@@ -1240,31 +1240,17 @@ impl SealedIntrinsicCatalog {
         declaration: &str,
         matches_source: impl Fn(BundledFile) -> bool,
     ) -> Option<SealedIntrinsic> {
-        if file == Path::new("hardware/assembly_packed_integer.omg")
-            && matches_source(BundledFile::CoreAssemblyPackedInteger)
-            && let Some(&primitive) = PackedIntegerPrimitive::ALL
-                .iter()
-                .find(|p| p.mnemonic() == declaration)
-        {
-            return Some(SealedIntrinsic::CompilerPrimitive(
-                CompilerPrimitive::PackedInteger(primitive),
-            ));
+        let bundled = BundledFile::from_core_relative_path(file)?;
+        if !matches_source(bundled) {
+            return None;
         }
-        ROWS.iter()
-            .find(|row| {
-                file == Path::new(row.file)
-                    && row.declaration.matches(declaration)
-                    && matches_source(row.source)
-            })
-            .map(|row| row.intrinsic)
+        Self::classify_bundled(bundled, declaration)
     }
 
     /// Returns the intrinsic for an already verified bundled core file and declaration.
     pub fn classify_bundled(file: BundledFile, declaration: &str) -> Option<SealedIntrinsic> {
         if file == BundledFile::CoreAssemblyPackedInteger
-            && let Some(&primitive) = PackedIntegerPrimitive::ALL
-                .iter()
-                .find(|p| p.mnemonic() == declaration)
+            && let Some(primitive) = PackedIntegerPrimitive::from_mnemonic(declaration)
         {
             return Some(SealedIntrinsic::CompilerPrimitive(
                 CompilerPrimitive::PackedInteger(primitive),

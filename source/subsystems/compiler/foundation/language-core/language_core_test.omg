@@ -12,6 +12,7 @@ use language-core/build_ops.omg as bo;
 use language-core/bundled_files.omg as bfiles;
 use language-core/native_arch.omg as na;
 use language-core/scratch_registers.omg as sr;
+use language-core/register_operations.omg as ro;
 
 public trait LanguageCoreTests {
     machine run()
@@ -530,6 +531,90 @@ machine test_native_arch_and_scratch_registers()
                 };
                 require_true(nm.length > 0u64 && ok);
                 walk_scratch(slot + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `inline_assembly/register_operations/tests.rs` + x86-64 architectural predicates
+machine test_register_operations_and_hardware_contracts()
+    satisfies LanguageCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    // Verify all 14 system registers: read/write intrinsics, catalog tags, admission, authority.
+    walk_sysregs(0u64);
+
+    // Verify x86 port/MSR/TSC/halt/swapgs/cli/sti/software-interrupt catalog tags & carriers.
+    let r_hlt: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name("asm#hlt");
+    let r_in16: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name("asm#port_in16");
+    let r_out32: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name("asm#port_out32");
+    let r_tsc: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name("asm#rdtsc");
+    let r_dmb: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name("asm#dmb_sy");
+    let sw_int: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_SOFTWARE_INTERRUPT, 0x80u8);
+    let sw_tag: u16 = |ro|::regop_catalog_tag(sw_int);
+    let sw_back: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(sw_tag);
+    let entry_wr: |ro|::AsmRegisterOperation = |ro|::regop_simple(|ro|::REGOP_MSR_ENTRY_WRITE);
+    let entry_back: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(|ro|::regop_catalog_tag(entry_wr));
+
+    let ops_ok: bool = r_hlt.found && |ro|::regop_catalog_tag(r_hlt.op) == 0x400u16 && |ro|::regop_requires_service_authority(r_hlt.op) && r_in16.found
+        && |ro|::regop_result_carrier(r_in16.op).found && |ro|::regop_result_carrier(r_in16.op).carrier == |ro|::CARRIER_U16 && |ro|::regop_input_count(r_in16.op) == 1u64
+        && r_out32.found && !|ro|::regop_result_carrier(r_out32.op).found && |ro|::regop_input_count(r_out32.op) == 2u64 && r_tsc.found && !|ro|::regop_requires_service_authority(r_tsc.op)
+        && |ro|::regop_result_carrier(r_tsc.op).carrier == |ro|::CARRIER_U64 && r_dmb.found && !|ro|::regop_requires_service_authority(r_dmb.op)
+        && |ro|::regop_target_applicability(r_dmb.op) == |sr|::ASM_TARGET_AARCH64 && sw_tag == 0x780u16 && sw_back.found && |ro|::regop_same(sw_back.op, sw_int)
+        && |ro|::regop_requires_service_authority(sw_int) && entry_back.found && |ro|::regop_same(entry_back.op, entry_wr) && |ro|::regop_input_count(entry_wr) == 1u64
+        && !|ro|::regop_from_catalog_tag(0x206u16).found && !|ro|::regop_from_catalog_tag(0x304u16).found && !|ro|::regop_from_catalog_tag(0x404u16).found;
+
+    // Architectural x86-64 predicates (CR3, canonical addr, trap RFLAGS, IRET selectors, STAR/LSTAR, FXSAVE).
+    mutable fx_buf: [u8; 32];
+    fx_buf[0] = 0x7fu8;
+    fx_buf[1] = 0x03u8;
+    fx_buf[24] = 0x80u8;
+    fx_buf[25] = 0x1fu8;
+    fx_buf[26] = 0u8;
+    fx_buf[27] = 0u8;
+    let star_valid: u64 = (0x0010u64 << 48u64) | (0x0008u64 << 32u64);
+    let arch_preds_ok: bool = |ro|::is_valid_x86_cr3_root(0x1000u64) && !|ro|::is_valid_x86_cr3_root(0x1001u64) && |ro|::is_canonical_x86_address(0x00007fffffffffffu64)
+        && |ro|::is_canonical_x86_address(0xffff800000000000u64) && !|ro|::is_canonical_x86_address(0x0000800000000000u64) && |ro|::is_safe_x86_trap_rflags(0x202u64)
+        && !|ro|::is_safe_x86_trap_rflags(0x3002u64) && |ro|::is_valid_x86_iret_selectors(0x08u64, 0x10u64) && |ro|::is_valid_x86_iret_selectors(
+        0x1bu64,
+        0x23u64
+    ) && !|ro|::is_valid_x86_iret_selectors(0x08u64, 0x23u64) && !|ro|::is_valid_x86_iret_selectors(0x00u64, 0x00u64) && |ro|::is_valid_x86_star_msr(star_valid)
+        && !|ro|::is_valid_x86_star_msr(0u64) && |ro|::is_valid_x86_lstar_msr(0xffffffff80001000u64) && !|ro|::is_valid_x86_lstar_msr(0u64) && |ro|::is_canonical_fxsave_control_state(@fx_buf[..])
+        && |ro|::hw_entry_frame_bytes(|ro|::HW_ENTRY_IDT_NO_ERROR) == 40u32 && |ro|::hw_entry_frame_bytes(|ro|::HW_ENTRY_IDT_ERROR) == 48u32 && |ro|::hw_entry_enters_with_user_gs(|ro|::HW_ENTRY_SYSCALL);
+
+    require_true(ops_ok && arch_preds_ok);
+
+    machine walk_sysregs(
+        id: u64
+    )
+        requires id <= |ro|::SYSREG_COUNT
+        crashes? Trap
+        terminates?
+    {
+        transition id >= |ro|::SYSREG_COUNT {
+            true -> {
+            },
+            _ -> {
+                let id8: u8 = id as u8;
+                let rd_op: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_SYSTEM_READ, id8);
+                let rd_name: @[u8] = |ro|::sysreg_read_intrinsic_name(id8);
+                let rd_by_name: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name(rd_name);
+                let rd_by_tag: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(|ro|::regop_catalog_tag(rd_op));
+                let wr_op: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_SYSTEM_WRITE, id8);
+                let wr_by_tag: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(|ro|::regop_catalog_tag(wr_op));
+                let writable: bool = |ro|::sysreg_is_writable(id8);
+                let wr_name: @[u8] = |ro|::sysreg_write_intrinsic_name(id8);
+                let wr_ok: bool = match writable {
+                    true -> {
+                        let wr_by_name: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name(wr_name);
+                        wr_by_tag.found && |ro|::regop_same(wr_by_tag.op, wr_op) && wr_by_name.found && |ro|::regop_same(wr_by_name.op, wr_op)
+                    },
+                    _ -> !wr_by_tag.found && wr_name.length == 0u64
+                };
+                require_true(rd_by_name.found && |ro|::regop_same(rd_by_name.op, rd_op) && rd_by_tag.found && |ro|::regop_same(rd_by_tag.op, rd_op)
+                    && |ro|::regop_is_admitted(wr_op) == writable && wr_ok);
+                walk_sysregs(id + 1u64)
             }
         }
     }

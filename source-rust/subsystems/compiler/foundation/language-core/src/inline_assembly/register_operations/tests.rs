@@ -177,3 +177,57 @@ fn software_interrupt_events_preserve_vector_and_catalog_identity() {
         assert_eq!(op.target_applicability(), AsmTargetApplicability::X86_64);
     }
 }
+
+#[test]
+fn direct_system_and_control_register_lookups_match_full_catalogs() {
+    use crate::inline_assembly::AsmControlRegister;
+    for control in AsmControlRegister::ALL {
+        assert_eq!(
+            AsmControlRegister::from_read_mnemonic(control.read_mnemonic()),
+            Some(control)
+        );
+        assert_eq!(
+            AsmControlRegister::from_read_intrinsic_name(control.read_intrinsic_name()),
+            Some(control)
+        );
+        if let Some(write) = control.write_mnemonic() {
+            assert_eq!(
+                AsmControlRegister::from_write_mnemonic(write),
+                Some(control)
+            );
+        }
+        if let Some(write) = control.write_intrinsic_name() {
+            assert_eq!(
+                AsmControlRegister::from_write_intrinsic_name(write),
+                Some(control)
+            );
+        }
+    }
+    for register in AsmSystemRegister::ALL {
+        assert_eq!(
+            AsmSystemRegister::from_catalog_id(register.catalog_id()),
+            Some(register)
+        );
+        assert_eq!(
+            AsmSystemRegister::from_read_mnemonic(register.read_mnemonic()),
+            Some(register)
+        );
+        assert_eq!(
+            AsmSystemRegister::from_read_intrinsic_name(register.read_intrinsic_name()),
+            Some(register)
+        );
+        if let Some(write) = register.write_mnemonic() {
+            assert_eq!(
+                AsmSystemRegister::from_write_mnemonic(write),
+                Some(register)
+            );
+        }
+        if let Some(write) = register.write_intrinsic_name() {
+            assert_eq!(
+                AsmSystemRegister::from_write_intrinsic_name(write),
+                Some(register)
+            );
+        }
+    }
+    assert_eq!(AsmSystemRegister::from_catalog_id(14), None);
+}

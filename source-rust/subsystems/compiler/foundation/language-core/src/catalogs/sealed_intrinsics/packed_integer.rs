@@ -249,6 +249,25 @@ pub enum PackedIntegerPrimitive {
     StoreLeF64x2,
 }
 
+macro_rules! packed_integer_mnemonics {
+    ($(Self::$variant:ident => $mnemonic:literal,)+) => {
+        /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
+        /// the name of its contract declaration.
+        pub const fn mnemonic(self) -> &'static str {
+            match self {
+                $(Self::$variant => $mnemonic,)+
+            }
+        }
+
+        pub fn from_mnemonic(mnemonic: &str) -> Option<Self> {
+            match mnemonic {
+                $($mnemonic => Some(Self::$variant),)+
+                _ => None,
+            }
+        }
+    };
+}
+
 impl PackedIntegerPrimitive {
     pub const ALL: [Self; 244] = [
         Self::WrappingAddI16x8,
@@ -497,11 +516,8 @@ impl PackedIntegerPrimitive {
         Self::StoreLeF64x2,
     ];
 
-    /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
-    /// the name of its contract declaration.
-    pub const fn mnemonic(self) -> &'static str {
-        match self {
-            Self::WrappingAddI16x8 => "vpaddw",
+    packed_integer_mnemonics! {
+        Self::WrappingAddI16x8 => "vpaddw",
             Self::WrappingSubI16x8 => "vpsubw",
             Self::UnpackLowWords => "vpunpcklwd",
             Self::UnpackHighWords => "vpunpckhwd",
@@ -748,13 +764,6 @@ impl PackedIntegerPrimitive {
             Self::StoreLeF32x4 => "vstore_le_f32x4",
             Self::LoadLeF64x2 => "vload_le_f64x2",
             Self::StoreLeF64x2 => "vstore_le_f64x2",
-        }
-    }
-
-    pub fn from_mnemonic(mnemonic: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|primitive| primitive.mnemonic() == mnemonic)
     }
 
     pub fn inputs(self) -> usize {
