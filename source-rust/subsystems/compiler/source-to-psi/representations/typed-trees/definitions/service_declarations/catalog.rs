@@ -149,15 +149,20 @@ impl PreparedServiceCatalog {
         context: ProviderPlanningContext<'_>,
         exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
     ) -> Self {
-        let signatures = Arc::new(super::signatures::PreparedBoundarySignatures::prepare(
-            context.typed,
-        ));
-        Self::assemble(context, signatures, exact_toolchain_sources)
+        let applied_roots = context.typed.applied_trait_roots();
+        let signatures = Arc::new(
+            super::signatures::PreparedBoundarySignatures::prepare_with_roots(
+                context.typed,
+                &applied_roots,
+            ),
+        );
+        Self::assemble(context, signatures, &applied_roots, exact_toolchain_sources)
     }
 
     fn assemble(
         context: ProviderPlanningContext<'_>,
         signatures: Arc<super::signatures::PreparedBoundarySignatures>,
+        applied_roots: &[AppliedTraitScope<'_>],
         exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
     ) -> Self {
         let program = context.typed;
@@ -192,7 +197,7 @@ impl PreparedServiceCatalog {
             boundary_trait_declarations.insert(declaration.symbol, handle);
         }
 
-        for root in program.applied_trait_roots() {
+        for root in applied_roots {
             root.visit(program, &mut |scope| {
                 if !scope.declaration.is_boundary || !context.contains(scope.declaration.symbol) {
                     return;

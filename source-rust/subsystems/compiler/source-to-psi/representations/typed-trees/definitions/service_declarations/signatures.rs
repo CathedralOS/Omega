@@ -66,7 +66,11 @@ pub(crate) mod abi_signatures {
         }
     }
 
-    pub(crate) fn prepare(catalog: &mut PreparedBoundarySignatures, typed: &TypedTrees) {
+    pub(crate) fn prepare(
+        catalog: &mut PreparedBoundarySignatures,
+        typed: &TypedTrees,
+        applied_roots: &[crate::source_state::trait_definition::AppliedTraitScope<'_>],
+    ) {
         let mut rows = Vec::new();
         let mut boundaries = Vec::new();
         for declaration in catalog.declarations() {
@@ -161,7 +165,7 @@ pub(crate) mod abi_signatures {
             boundaries.push((closed.signature.symbol, prepared));
         }
 
-        let roots = typed.applied_trait_roots().into_iter().chain(
+        let roots = applied_roots.iter().cloned().chain(
             typed
                 .captured_machine_applications
                 .iter()
@@ -1123,6 +1127,14 @@ pub struct PreparedBoundarySignatures {
 
 impl PreparedBoundarySignatures {
     pub(crate) fn prepare(typed: &TypedTrees) -> Self {
+        let applied_roots = typed.applied_trait_roots();
+        Self::prepare_with_roots(typed, &applied_roots)
+    }
+
+    pub(crate) fn prepare_with_roots(
+        typed: &TypedTrees,
+        applied_roots: &[crate::source_state::trait_definition::AppliedTraitScope<'_>],
+    ) -> Self {
         let product =
             ProviderPlanningContext::new(typed, source_provenance::DependencyScope::Product);
         let mut declarations = Arena::new();
@@ -1171,7 +1183,7 @@ impl PreparedBoundarySignatures {
             abi_signatures: Vec::new(),
             boundary_abis: Vec::new(),
         };
-        abi_signatures::prepare(&mut prepared, typed);
+        abi_signatures::prepare(&mut prepared, typed, applied_roots);
         prepared
     }
 
