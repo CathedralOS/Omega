@@ -1,0 +1,321 @@
+use contracts.omg as ct;
+use packages.omg as pkg;
+use suspension.omg as susp;
+use unoptimized_behavior.omg as unob;
+
+public trait PsiExecutionRuntimeTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine execution_contracts_and_packages_test()
+    satisfies PsiExecutionRuntimeTests::run
+    crashes? Trap
+    terminates?
+{
+    let decl_contracts: [|ct|::DeclarationContractRow; 2] = [
+        |ct|::DeclarationContractRow {
+            id: 100u64,
+            has_selected_application: true,
+            selected_realization: 10u64,
+            requires_start: 1u64,
+            requires_len: 2u64,
+            structural_params_start: 3u64,
+            structural_params_len: 4u64
+        },
+        |ct|::DeclarationContractRow {
+            id: 200u64,
+            has_selected_application: true,
+            selected_realization: 99u64,
+            requires_start: 5u64,
+            requires_len: 6u64,
+            structural_params_start: 7u64,
+            structural_params_len: 8u64
+        }
+    ];
+    let machines: [|ct|::MachineContractSummary; 1] = [|ct|::MachineContractSummary { machine_id: 10u64, contract_requires_start: 10u64, contract_requires_len: 1u64, contract_params_start: 20u64, contract_params_len: 2u64, body_params_start: 30u64, body_params_len: 3u64 }];
+    let boundaries: [|ct|::BoundaryContractSummary; 1] = [|ct|::BoundaryContractSummary { boundary_id: 50u64, scalar_requires_start: 40u64, scalar_requires_len: 5u64, structural_params_start: 50u64, structural_params_len: 6u64 }];
+
+    // Without required contract: uses machine's own contract
+    let req_own: |ct|::SpanLookup = |ct|::invocation_requires_span(
+        @machines[..],
+        1u64,
+        @boundaries[..],
+        1u64,
+        @decl_contracts[..],
+        2u64,
+        |ct|::TARGET_MACHINE,
+        10u64,
+        false,
+        0u64
+    );
+    expect(req_own.found && req_own.start == 10u64 && req_own.len == 1u64);
+
+    // With matching required declaration contract: uses declaration contract
+    let req_decl: |ct|::SpanLookup = |ct|::invocation_requires_span(
+        @machines[..],
+        1u64,
+        @boundaries[..],
+        1u64,
+        @decl_contracts[..],
+        2u64,
+        |ct|::TARGET_MACHINE,
+        10u64,
+        true,
+        100u64
+    );
+    expect(req_decl.found && req_decl.start == 1u64 && req_decl.len == 2u64);
+
+    // Mismatched realization (contract 200 targets 99, not 10): refused
+    let req_bad: |ct|::SpanLookup = |ct|::invocation_requires_span(
+        @machines[..],
+        1u64,
+        @boundaries[..],
+        1u64,
+        @decl_contracts[..],
+        2u64,
+        |ct|::TARGET_MACHINE,
+        10u64,
+        true,
+        200u64
+    );
+    expect(!req_bad.found);
+
+    // Boundary with required contract: refused; without required: returns boundary scalar_requires
+    let b_bad: |ct|::SpanLookup = |ct|::invocation_requires_span(
+        @machines[..],
+        1u64,
+        @boundaries[..],
+        1u64,
+        @decl_contracts[..],
+        2u64,
+        |ct|::TARGET_BOUNDARY,
+        50u64,
+        true,
+        100u64
+    );
+    let b_ok: |ct|::SpanLookup = |ct|::invocation_requires_span(
+        @machines[..],
+        1u64,
+        @boundaries[..],
+        1u64,
+        @decl_contracts[..],
+        2u64,
+        |ct|::TARGET_BOUNDARY,
+        50u64,
+        false,
+        0u64
+    );
+    expect(!b_bad.found && b_ok.found && b_ok.start == 40u64 && b_ok.len == 5u64);
+
+    // Structural parameters for invocation vs callable
+    let inv_p: |ct|::SpanLookup = |ct|::invocation_structural_params_span(
+        @machines[..],
+        1u64,
+        @boundaries[..],
+        1u64,
+        @decl_contracts[..],
+        2u64,
+        |ct|::TARGET_MACHINE,
+        10u64,
+        true,
+        100u64
+    );
+    let call_p: |ct|::SpanLookup = |ct|::callable_structural_params_span(@machines[..], 1u64, @boundaries[..], 1u64, |ct|::TARGET_MACHINE, 10u64);
+    expect(inv_p.found && inv_p.start == 3u64 && inv_p.len == 4u64);
+    expect(call_p.found && call_p.start == 30u64 && call_p.len == 3u64);
+
+    // Package abstract witnesses: sorted and deduplicated across schemas + openings
+    let pool: [u64; 6] = [30u64, 10u64, 20u64, 10u64, 40u64, 20u64];
+    let schemas: [|pkg|::TerminalPackageSchema; 1] = [|pkg|::TerminalPackageSchema { record_type: 1u64, witnesses_start: 0u64, witnesses_len: 3u64 }];
+    let openings: [|pkg|::TerminalPackageOpening; 1] = [|pkg|::TerminalPackageOpening { machine_id: 2u64, record_type: 1u64, subject_place: 5u64, witnesses_start: 3u64, witnesses_len: 3u64 }];
+    mutable witnesses: [u64; 8];
+    let wn: u64 = |pkg|::collect_abstract_witnesses(@schemas[..], 1u64, @openings[..], 1u64, @pool[..], @mutable witnesses[..]);
+    expect(wn == 4u64 && witnesses[0u64] == 10u64 && witnesses[1u64] == 20u64 && witnesses[2u64] == 30u64 && witnesses[3u64] == 40u64);
+}
+
+machine suspension_plan_value_ids_and_fingerprint_test()
+    satisfies PsiExecutionRuntimeTests::run
+    crashes? Trap
+    terminates?
+{
+    let segments: [|susp|::SuspensionPathSegment; 5] = [
+        |susp|::SuspensionPathSegment { kind: |susp|::SEG_FIELD, primary: 1u64, secondary: 0u64 },
+        |susp|::SuspensionPathSegment {
+            kind: |susp|::SEG_RUNTIME_INDEX,
+            primary: 101u64,
+            secondary: 1u64
+        },
+        |susp|::SuspensionPathSegment {
+            kind: |susp|::SEG_RUNTIME_INDEX,
+            primary: 202u64,
+            secondary: 2u64
+        },
+        |susp|::SuspensionPathSegment {
+            kind: |susp|::SEG_RUNTIME_INDEX,
+            primary: 303u64,
+            secondary: 3u64
+        },
+        |susp|::SuspensionPathSegment {
+            kind: |susp|::SEG_RUNTIME_INDEX,
+            primary: 404u64,
+            secondary: 4u64
+        }
+    ];
+    let lives: [|susp|::SuspensionLiveValue; 2] = [
+        |susp|::SuspensionLiveValue {
+            place_kind: |susp|::PLACE_SCALAR,
+            scalar_or_place_id: 77u64,
+            access: 0u8,
+            path_start: 0u64,
+            path_len: 0u64,
+            value_type_kind: 1u8,
+            value_type_id: 1u64,
+            storage: |susp|::STORAGE_PARAMETER,
+            claim_count: 0u32,
+            loan_kind: 1u8
+        },
+        |susp|::SuspensionLiveValue {
+            place_kind: |susp|::PLACE_STRUCTURAL,
+            scalar_or_place_id: 88u64,
+            access: 2u8,
+            path_start: 0u64,
+            path_len: 2u64,
+            value_type_kind: 2u8,
+            value_type_id: 9u64,
+            storage: |susp|::STORAGE_LOCAL,
+            claim_count: 1u32,
+            loan_kind: 2u8
+        }
+    ];
+    let loans: [|susp|::SuspensionLoanRow; 1] = [|susp|::SuspensionLoanRow { capture_kind: |susp|::LOAN_CAPTURE_CALL_INPUT, capture_path_start: 3u64, capture_path_len: 1u64, backing_kind: |susp|::LOAN_BACKING_INCOMING_REFERENT, backing_path_start: 4u64, backing_path_len: 1u64, resource_kind: 1u8, access: 2u8, active_at_call: true }];
+    let plan: |susp|::SuspensionCallPlan = |susp|::SuspensionCallPlan {
+        operation: 10u64,
+        crossing: 20u64,
+        target_kind: |susp|::TARGET_KIND_MACHINE,
+        target_a: 30u64,
+        target_b: 0u64,
+        live_value_count: 2u32,
+        live_start: 0u64,
+        live_len: 2u64,
+        loan_paths_start: 2u64,
+        loan_paths_len: 1u64,
+        loans_start: 0u64,
+        loans_len: 1u64
+    };
+
+    mutable ids: [u64; 8];
+    let n: u64 = |susp|::collect_plan_value_ids(plan, @lives[..], @loans[..], @segments[..], @mutable ids[..]);
+    expect(n == 5u64 && ids[0u64] == 77u64 && ids[1u64] == 101u64 && ids[2u64] == 202u64 && ids[3u64] == 303u64 && ids[4u64] == 404u64);
+
+    // Report identity distinguishes frames and places
+    let rid_f1: u64 = |susp|::suspension_place_report_identity(1u64, lives[0u64], @segments[..]);
+    let rid_f2: u64 = |susp|::suspension_place_report_identity(2u64, lives[0u64], @segments[..]);
+    let rid_p2: u64 = |susp|::suspension_place_report_identity(1u64, lives[1u64], @segments[..]);
+    expect(rid_f1 != rid_f2 && rid_f1 != rid_p2);
+
+    let fp1: u64 = |susp|::suspension_frontier_fingerprint(plan, @lives[..], @segments[..]);
+    let fp2: u64 = |susp|::suspension_frontier_fingerprint(plan, @lives[..], @segments[..]);
+    expect(fp1 == fp2 && fp1 != 0u64);
+}
+
+machine unoptimized_behavior_and_task_activation_test()
+    satisfies PsiExecutionRuntimeTests::run
+    crashes? Trap
+    terminates?
+{
+    let ops: [|unob|::OperationReachRow; 5] = [
+        |unob|::OperationReachRow {
+            operation_id: 1u64,
+            reach_kind: |unob|::REACH_MACHINE,
+            has_target: true,
+            target_id: 10u64
+        },
+        |unob|::OperationReachRow {
+            operation_id: 2u64,
+            reach_kind: |unob|::REACH_BOUNDARY,
+            has_target: true,
+            target_id: 20u64
+        },
+        |unob|::OperationReachRow {
+            operation_id: 3u64,
+            reach_kind: |unob|::REACH_INSTRUCTION_SERVICE,
+            has_target: true,
+            target_id: 30u64
+        },
+        |unob|::OperationReachRow {
+            operation_id: 4u64,
+            reach_kind: |unob|::REACH_INSTRUCTION_SERVICE,
+            has_target: false,
+            target_id: 0u64
+        },
+        |unob|::OperationReachRow {
+            operation_id: 5u64,
+            reach_kind: |unob|::REACH_COMPUTED_CALL,
+            has_target: true,
+            target_id: 40u64
+        }
+    ];
+    let cleanups: [|unob|::CleanupActionRow; 2] = [
+        |unob|::CleanupActionRow { is_invoke_owned: false, cleanup_machine: 0u64 },
+        |unob|::CleanupActionRow { is_invoke_owned: true, cleanup_machine: 99u64 }
+    ];
+    let blocks: [|unob|::BlockBehaviorSummary; 1] = [|unob|::BlockBehaviorSummary { block_id: 7u64, ops_start: 0u64, ops_len: 5u64, term_reach_kind: |unob|::REACH_BOUNDARY, term_reach_target: 55u64, term_is_crash: true, term_crash_cause: 1u8, cleanups_start: 0u64, cleanups_len: 2u64 }];
+
+    mutable captured: [|unob|::UnoptimizedBehaviorOp; 10];
+    let n: u64 = |unob|::capture_unoptimized_behavior(@blocks[..], 1u64, @ops[..], @cleanups[..], @mutable captured[..]);
+    // 3 ops (Machine, Boundary, InstructionService(Some)) + 1 term Boundary + 1 Crash + 1 InvokeOwned cleanup = 6
+    expect(n == 6u64);
+    expect(captured[0u64].kind == |unob|::BEHAVIOR_INVOCATION && captured[0u64].target_or_cause == 10u64);
+    expect(captured[1u64].kind == |unob|::BEHAVIOR_BOUNDARY_INVOCATION && captured[1u64].target_or_cause == 20u64);
+    expect(captured[2u64].kind == |unob|::BEHAVIOR_INSTRUCTION_SERVICE && captured[2u64].target_or_cause == 30u64);
+    expect(captured[3u64].kind == |unob|::BEHAVIOR_BOUNDARY_INVOCATION && captured[3u64].target_or_cause == 55u64);
+    expect(captured[4u64].kind == |unob|::BEHAVIOR_CRASH && captured[4u64].target_or_cause == 1u64);
+    expect(captured[5u64].kind == |unob|::BEHAVIOR_NOMINAL_CLEANUP && captured[5u64].target_or_cause == 99u64);
+
+    // Task activation storage & prepared entry validation
+    let origin_ok: |unob|::ActivationOriginSummary = |unob|::ActivationOriginSummary {
+        origin_kind: |unob|::ACTIVATION_ORIGIN_CALLER,
+        storage: |unob|::ACTIVATION_STORAGE_SPLIT,
+        preparation_boundary: 5u64,
+        entry_machine: 42u64
+    };
+    let binding_ok: |unob|::PreparedActivationBinding = |unob|::PreparedActivationBinding {
+        is_prepare_intrinsic: true,
+        arg_count: 4u64,
+        arg0_is_type: true,
+        arg1_is_type: true,
+        arg2_is_machine: true,
+        arg2_machine_id: 42u64,
+        arg3_is_const: true,
+        arg3_storage_mode: |unob|::ACTIVATION_STORAGE_SPLIT
+    };
+    let binding_wrong_storage: |unob|::PreparedActivationBinding = |unob|::PreparedActivationBinding {
+        is_prepare_intrinsic: true,
+        arg_count: 4u64,
+        arg0_is_type: true,
+        arg1_is_type: true,
+        arg2_is_machine: true,
+        arg2_machine_id: 42u64,
+        arg3_is_const: true,
+        arg3_storage_mode: |unob|::ACTIVATION_STORAGE_FIXED
+    };
+    expect(|unob|::activation_origin_storage(origin_ok) == |unob|::ACTIVATION_STORAGE_SPLIT);
+    expect(|unob|::prepared_activation_matches_binding(origin_ok, binding_ok));
+    expect(!|unob|::prepared_activation_matches_binding(origin_ok, binding_wrong_storage));
+}

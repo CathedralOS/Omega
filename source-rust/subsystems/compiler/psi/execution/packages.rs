@@ -62,15 +62,27 @@ impl TerminalPackageCatalog {
     /// The abstract binders whose references must store any admitted witness.
     /// Concrete witness identities at construction do not change their own layouts.
     pub fn abstract_witnesses(&self) -> Vec<StructuralTypeId> {
-        let mut types = self
+        let capacity = self
             .schemas
             .iter()
-            .flat_map(|row| &row.witnesses)
-            .chain(self.openings.iter().flat_map(|row| &row.witnesses))
-            .copied()
-            .collect::<Vec<_>>();
-        types.sort_unstable();
-        types.dedup();
+            .map(|row| row.witnesses.len())
+            .sum::<usize>()
+            + self
+                .openings
+                .iter()
+                .map(|row| row.witnesses.len())
+                .sum::<usize>();
+        let mut types = Vec::with_capacity(capacity);
+        for row in &self.schemas {
+            types.extend_from_slice(&row.witnesses);
+        }
+        for row in &self.openings {
+            types.extend_from_slice(&row.witnesses);
+        }
+        if types.len() > 1 {
+            types.sort_unstable();
+            types.dedup();
+        }
         types
     }
 }

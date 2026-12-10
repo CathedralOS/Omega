@@ -1,0 +1,371 @@
+// Port of `source-rust/subsystems/compiler/psi/execution/contracts.rs`.
+
+public const TARGET_MACHINE: u8 = 1u8;
+public const TARGET_BOUNDARY: u8 = 2u8;
+
+public data DeclarationContractRow [copy] {
+    id: u64;
+    has_selected_application: bool;
+    selected_realization: u64;
+    requires_start: u64;
+    requires_len: u64;
+    structural_params_start: u64;
+    structural_params_len: u64;
+}
+
+public data MachineContractSummary [copy] {
+    machine_id: u64;
+    contract_requires_start: u64;
+    contract_requires_len: u64;
+    contract_params_start: u64;
+    contract_params_len: u64;
+    body_params_start: u64;
+    body_params_len: u64;
+}
+
+public data BoundaryContractSummary [copy] {
+    boundary_id: u64;
+    scalar_requires_start: u64;
+    scalar_requires_len: u64;
+    structural_params_start: u64;
+    structural_params_len: u64;
+}
+
+public data SpanLookup [copy] {
+    found: bool;
+    start: u64;
+    len: u64;
+}
+
+machine bsearch_decl_contract_step(
+    contracts: @[DeclarationContractRow],
+    lo: u64,
+    hi: u64,
+    target_id: u64,
+    not_found: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= contracts.length
+    terminates?
+{
+    transition lo == hi {
+        true -> not_found,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: u64 = contracts[mid].id;
+            transition cur == target_id {
+                true -> mid,
+                false -> {
+                    transition cur < target_id {
+                        true -> bsearch_decl_contract_step(contracts, mid + 1u64, hi, target_id, not_found),
+                        false -> bsearch_decl_contract_step(contracts, lo, mid, target_id, not_found)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Psi::declaration_contract` (returns `len` when not found).
+public machine find_declaration_contract(
+    contracts: @[DeclarationContractRow],
+    len: u64,
+    target_id: u64
+) -> u64
+    requires len <= contracts.length
+    terminates?
+{
+    bsearch_decl_contract_step(contracts, 0u64, len, target_id, len)
+}
+
+machine find_machine_summary_step(
+    machines: @[MachineContractSummary],
+    idx: u64,
+    len: u64,
+    target_id: u64
+) -> u64
+    requires idx <= len
+    requires len <= machines.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition machines[idx].machine_id == target_id {
+                true -> idx,
+                false -> find_machine_summary_step(machines, idx + 1u64, len, target_id)
+            }
+        }
+    }
+}
+
+machine find_boundary_summary_step(
+    boundaries: @[BoundaryContractSummary],
+    idx: u64,
+    len: u64,
+    target_id: u64
+) -> u64
+    requires idx <= len
+    requires len <= boundaries.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition boundaries[idx].boundary_id == target_id {
+                true -> idx,
+                false -> find_boundary_summary_step(boundaries, idx + 1u64, len, target_id)
+            }
+        }
+    }
+}
+
+public data MachineContractLookup [copy] {
+    found: bool;
+    is_declaration_contract: bool;
+    index: u64;
+}
+
+// Mirrors `Psi::invocation_machine_contract`.
+public machine invocation_machine_contract(
+    machines: @[MachineContractSummary],
+    machines_len: u64,
+    decl_contracts: @[DeclarationContractRow],
+    decl_len: u64,
+    callee: u64,
+    has_required: bool,
+    required_id: u64
+) -> MachineContractLookup
+    requires machines_len <= machines.length
+    requires decl_len <= decl_contracts.length
+    terminates?
+{
+    let m_idx: u64 = find_machine_summary_step(machines, 0u64, machines_len, callee);
+    transition m_idx < machines_len {
+        false -> MachineContractLookup { found: false, is_declaration_contract: false, index: 0u64 },
+        true -> {
+            transition has_required {
+                false -> MachineContractLookup { found: true, is_declaration_contract: false, index: m_idx },
+                true -> {
+                    let c_idx: u64 = find_declaration_contract(decl_contracts, decl_len, required_id);
+                    transition c_idx < decl_len {
+                        false -> MachineContractLookup { found: false, is_declaration_contract: false, index: 0u64 },
+                        true -> {
+                            let row: DeclarationContractRow = decl_contracts[c_idx];
+                            transition row.has_selected_application && row.selected_realization == callee {
+                                true -> MachineContractLookup { found: true, is_declaration_contract: true, index: c_idx },
+                                false -> MachineContractLookup { found: false, is_declaration_contract: false, index: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Psi::invocation_requires`.
+public machine invocation_requires_span(
+    machines: @[MachineContractSummary],
+    machines_len: u64,
+    boundaries: @[BoundaryContractSummary],
+    boundaries_len: u64,
+    decl_contracts: @[DeclarationContractRow],
+    decl_len: u64,
+    target_kind: u8,
+    target_id: u64,
+    has_required: bool,
+    required_id: u64
+) -> SpanLookup
+    requires machines_len <= machines.length
+    requires boundaries_len <= boundaries.length
+    requires decl_len <= decl_contracts.length
+    terminates?
+{
+    transition target_kind == TARGET_MACHINE {
+        true -> {
+            let lookup: MachineContractLookup = invocation_machine_contract(
+                machines,
+                machines_len,
+                decl_contracts,
+                decl_len,
+                target_id,
+                has_required,
+                required_id
+            );
+            transition lookup.found {
+                false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                true -> {
+                    transition lookup.is_declaration_contract {
+                        true -> {
+                            let idx: u64 = lookup.index;
+                            transition idx < decl_len {
+                                false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                                true -> {
+                                    let row: DeclarationContractRow = decl_contracts[idx];
+                                    SpanLookup {
+                                        found: true,
+                                        start: row.requires_start,
+                                        len: row.requires_len
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let idx: u64 = lookup.index;
+                            transition idx < machines_len {
+                                false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                                true -> {
+                                    let m: MachineContractSummary = machines[idx];
+                                    SpanLookup {
+                                        found: true,
+                                        start: m.contract_requires_start,
+                                        len: m.contract_requires_len
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition has_required {
+                true -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                false -> {
+                    let b_idx: u64 = find_boundary_summary_step(boundaries, 0u64, boundaries_len, target_id);
+                    transition b_idx < boundaries_len {
+                        false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                        true -> {
+                            let b: BoundaryContractSummary = boundaries[b_idx];
+                            SpanLookup {
+                                found: true,
+                                start: b.scalar_requires_start,
+                                len: b.scalar_requires_len
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Psi::callable_structural_parameters`.
+public machine callable_structural_params_span(
+    machines: @[MachineContractSummary],
+    machines_len: u64,
+    boundaries: @[BoundaryContractSummary],
+    boundaries_len: u64,
+    target_kind: u8,
+    target_id: u64
+) -> SpanLookup
+    requires machines_len <= machines.length
+    requires boundaries_len <= boundaries.length
+    terminates?
+{
+    transition target_kind == TARGET_MACHINE {
+        true -> {
+            let m_idx: u64 = find_machine_summary_step(machines, 0u64, machines_len, target_id);
+            transition m_idx < machines_len {
+                false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                true -> {
+                    let m: MachineContractSummary = machines[m_idx];
+                    SpanLookup {
+                        found: true,
+                        start: m.body_params_start,
+                        len: m.body_params_len
+                    }
+                }
+            }
+        },
+        false -> {
+            let b_idx: u64 = find_boundary_summary_step(boundaries, 0u64, boundaries_len, target_id);
+            transition b_idx < boundaries_len {
+                false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                true -> {
+                    let b: BoundaryContractSummary = boundaries[b_idx];
+                    SpanLookup {
+                        found: true,
+                        start: b.structural_params_start,
+                        len: b.structural_params_len
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Psi::invocation_structural_parameters`.
+public machine invocation_structural_params_span(
+    machines: @[MachineContractSummary],
+    machines_len: u64,
+    boundaries: @[BoundaryContractSummary],
+    boundaries_len: u64,
+    decl_contracts: @[DeclarationContractRow],
+    decl_len: u64,
+    target_kind: u8,
+    target_id: u64,
+    has_required: bool,
+    required_id: u64
+) -> SpanLookup
+    requires machines_len <= machines.length
+    requires boundaries_len <= boundaries.length
+    requires decl_len <= decl_contracts.length
+    terminates?
+{
+    transition target_kind == TARGET_MACHINE {
+        true -> {
+            let lookup: MachineContractLookup = invocation_machine_contract(
+                machines,
+                machines_len,
+                decl_contracts,
+                decl_len,
+                target_id,
+                has_required,
+                required_id
+            );
+            transition lookup.found {
+                false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                true -> {
+                    transition lookup.is_declaration_contract {
+                        true -> {
+                            let idx: u64 = lookup.index;
+                            transition idx < decl_len {
+                                false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                                true -> {
+                                    let row: DeclarationContractRow = decl_contracts[idx];
+                                    SpanLookup {
+                                        found: true,
+                                        start: row.structural_params_start,
+                                        len: row.structural_params_len
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let idx: u64 = lookup.index;
+                            transition idx < machines_len {
+                                false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                                true -> {
+                                    let m: MachineContractSummary = machines[idx];
+                                    SpanLookup {
+                                        found: true,
+                                        start: m.contract_params_start,
+                                        len: m.contract_params_len
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition has_required {
+                true -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                false -> callable_structural_params_span(machines, machines_len, boundaries, boundaries_len, target_kind, target_id)
+            }
+        }
+    }
+}

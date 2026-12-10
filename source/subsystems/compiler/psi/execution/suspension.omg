@@ -1,0 +1,364 @@
+// Port of `source-rust/subsystems/compiler/psi/execution/suspension.rs`,
+// `dynamic_dispatch.rs`, and `static_reach.rs`.
+
+public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
+public const FNV1A_PRIME: u64 = 1099511628211u64;
+
+public const SEG_ALL_ELEMENTS: u8 = 10u8;
+public const SEG_CASE: u8 = 7u8;
+public const SEG_FIELD: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_REFERENT: u8 = 3u8;
+public const SEG_FIXED_RANGE: u8 = 4u8;
+public const SEG_RUNTIME_INDEX: u8 = 5u8;
+public const SEG_REPRESENTATION_VIEW: u8 = 8u8;
+
+public const TARGET_KIND_MACHINE: u8 = 1u8;
+public const TARGET_KIND_BOUNDARY: u8 = 2u8;
+public const TARGET_KIND_DYNAMIC: u8 = 5u8;
+public const TARGET_KIND_CALLABLE: u8 = 6u8;
+
+public const PLACE_SCALAR: u8 = 1u8;
+public const PLACE_STRUCTURAL: u8 = 2u8;
+
+public const STORAGE_PARAMETER: u8 = 2u8;
+public const STORAGE_LOCAL: u8 = 3u8;
+public const STORAGE_CALL_ARGUMENT: u8 = 4u8;
+
+public const LOAN_CAPTURE_UNRESOLVED: u8 = 0u8;
+public const LOAN_CAPTURE_REFERENCE: u8 = 1u8;
+public const LOAN_CAPTURE_RETAINED_VALUE: u8 = 2u8;
+public const LOAN_CAPTURE_COMPLETED_OUTPUT: u8 = 3u8;
+public const LOAN_CAPTURE_CALL_INPUT: u8 = 4u8;
+public const LOAN_CAPTURE_INPUT_DEPS: u8 = 5u8;
+public const LOAN_CAPTURE_DESCRIPTOR_TRANSFER: u8 = 6u8;
+
+public const LOAN_BACKING_UNRESOLVED: u8 = 0u8;
+public const LOAN_BACKING_RETAINED_OWNER: u8 = 1u8;
+public const LOAN_BACKING_INCOMING_REFERENT: u8 = 2u8;
+public const LOAN_BACKING_COMPLETED_OUTPUT: u8 = 3u8;
+public const LOAN_BACKING_INPUT_DEPS: u8 = 4u8;
+public const LOAN_BACKING_CAPTURED_INPUT: u8 = 5u8;
+
+public data SuspensionPathSegment [copy] {
+    kind: u8;
+    primary: u64;
+    secondary: u64;
+}
+
+public data SuspensionLiveValue [copy] {
+    place_kind: u8;
+    scalar_or_place_id: u64;
+    access: u8;
+    path_start: u64;
+    path_len: u64;
+    value_type_kind: u8;
+    value_type_id: u64;
+    storage: u8;
+    claim_count: u32;
+    loan_kind: u8;
+}
+
+public data SuspensionLoanRow [copy] {
+    capture_kind: u8;
+    capture_path_start: u64;
+    capture_path_len: u64;
+    backing_kind: u8;
+    backing_path_start: u64;
+    backing_path_len: u64;
+    resource_kind: u8;
+    access: u8;
+    active_at_call: bool;
+}
+
+public data SuspensionCallPlan [copy] {
+    operation: u64;
+    crossing: u64;
+    target_kind: u8;
+    target_a: u64;
+    target_b: u64;
+    live_value_count: u32;
+    live_start: u64;
+    live_len: u64;
+    loan_paths_start: u64;
+    loan_paths_len: u64;
+    loans_start: u64;
+    loans_len: u64;
+}
+
+machine collect_path_value_ids_step(
+    segments: @[SuspensionPathSegment],
+    idx: u64,
+    end: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= end
+    requires end <= segments.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition idx == end {
+        true -> out_len,
+        false -> {
+            let seg: SuspensionPathSegment = segments[idx];
+            transition seg.kind == SEG_RUNTIME_INDEX {
+                false -> collect_path_value_ids_step(segments, idx + 1u64, end, out, out_len),
+                true -> {
+                    transition out_len < out.length {
+                        false -> out_len,
+                        true -> {
+                            out[out_len] = seg.primary;
+                            collect_path_value_ids_step(segments, idx + 1u64, end, out, out_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_path_span(
+    segments: @[SuspensionPathSegment],
+    start: u64,
+    len: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires out_len <= out.length
+    terminates?
+{
+    transition start <= segments.length {
+        false -> out_len,
+        true -> {
+            transition len <= segments.length - start {
+                false -> out_len,
+                true -> collect_path_value_ids_step(segments, start, start + len, out, out_len)
+            }
+        }
+    }
+}
+
+machine collect_live_value_ids_step(
+    lives: @[SuspensionLiveValue],
+    idx: u64,
+    end: u64,
+    segments: @[SuspensionPathSegment],
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= end
+    requires end <= lives.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition idx == end {
+        true -> out_len,
+        false -> {
+            let live: SuspensionLiveValue = lives[idx];
+            transition live.place_kind == PLACE_SCALAR {
+                true -> {
+                    transition out_len < out.length {
+                        false -> out_len,
+                        true -> {
+                            out[out_len] = live.scalar_or_place_id;
+                            collect_live_value_ids_step(lives, idx + 1u64, end, segments, out, out_len + 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    let next_len: u64 = collect_path_span(segments, live.path_start, live.path_len, out, out_len);
+                    transition next_len <= out.length {
+                        false -> out_len,
+                        true -> collect_live_value_ids_step(lives, idx + 1u64, end, segments, out, next_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_optional_path_span(
+    enabled: bool,
+    segments: @[SuspensionPathSegment],
+    start: u64,
+    len: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires out_len <= out.length
+    terminates?
+{
+    transition enabled {
+        false -> out_len,
+        true -> collect_path_span(segments, start, len, out, out_len)
+    }
+}
+
+machine collect_loan_occurrence_ids_step(
+    loans: @[SuspensionLoanRow],
+    idx: u64,
+    end: u64,
+    segments: @[SuspensionPathSegment],
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= end
+    requires end <= loans.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition idx == end {
+        true -> out_len,
+        false -> {
+            let loan: SuspensionLoanRow = loans[idx];
+            let has_capture_arg: bool = loan.capture_kind == LOAN_CAPTURE_COMPLETED_OUTPUT || loan.capture_kind == LOAN_CAPTURE_CALL_INPUT;
+            let after_cap: u64 = collect_optional_path_span(has_capture_arg, segments, loan.capture_path_start, loan.capture_path_len, out, out_len);
+            transition after_cap <= out.length {
+                false -> out_len,
+                true -> {
+                    let after_back: u64 = collect_optional_path_span(
+                        loan.backing_kind == LOAN_BACKING_INCOMING_REFERENT,
+                        segments,
+                        loan.backing_path_start,
+                        loan.backing_path_len,
+                        out,
+                        after_cap
+                    );
+                    transition after_back <= out.length {
+                        false -> after_cap,
+                        true -> collect_loan_occurrence_ids_step(loans, idx + 1u64, end, segments, out, after_back)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalSuspensionCallPlan::visit_value_ids`.
+public machine collect_plan_value_ids(
+    plan: SuspensionCallPlan,
+    lives: @[SuspensionLiveValue],
+    loans: @[SuspensionLoanRow],
+    segments: @[SuspensionPathSegment],
+    out: @mutable [u64]
+) -> u64
+    requires plan.live_start <= lives.length
+    requires plan.live_len <= lives.length - plan.live_start
+    requires plan.loans_start <= loans.length
+    requires plan.loans_len <= loans.length - plan.loans_start
+    terminates?
+{
+    let n1: u64 = collect_live_value_ids_step(lives, plan.live_start, plan.live_start + plan.live_len, segments, out, 0u64);
+    transition n1 <= out.length {
+        false -> n1,
+        true -> {
+            let n2: u64 = collect_path_span(segments, plan.loan_paths_start, plan.loan_paths_len, out, n1);
+            transition n2 <= out.length {
+                false -> n2,
+                true -> collect_loan_occurrence_ids_step(loans, plan.loans_start, plan.loans_start + plan.loans_len, segments, out, n2)
+            }
+        }
+    }
+}
+
+machine mix_u64(
+    h: u64,
+    v: u64
+) -> u64 {
+    let x: u64 = h ^ v;
+    x *% FNV1A_PRIME
+}
+
+machine hash_path_step(
+    h: u64,
+    segments: @[SuspensionPathSegment],
+    idx: u64,
+    end: u64
+) -> u64
+    requires idx <= end
+    requires end <= segments.length
+    terminates?
+{
+    transition idx == end {
+        true -> h,
+        false -> {
+            let seg: SuspensionPathSegment = segments[idx];
+            let h1: u64 = mix_u64(h, seg.kind as u64);
+            let h2: u64 = mix_u64(h1, seg.primary);
+            let h3: u64 = mix_u64(h2, seg.secondary);
+            hash_path_step(h3, segments, idx + 1u64, end)
+        }
+    }
+}
+
+// Mirrors `TerminalSuspensionPlace::report_identity`.
+public machine suspension_place_report_identity(
+    frame: u64,
+    live: SuspensionLiveValue,
+    segments: @[SuspensionPathSegment]
+) -> u64
+    terminates?
+{
+    let h0: u64 = mix_u64(FNV1A_OFFSET_BASIS, frame);
+    let h1: u64 = mix_u64(h0, live.place_kind as u64);
+    let h2: u64 = mix_u64(h1, live.scalar_or_place_id);
+    transition live.place_kind == PLACE_SCALAR {
+        true -> h2,
+        false -> {
+            let h3: u64 = mix_u64(mix_u64(h2, live.access as u64), live.path_len);
+            transition live.path_start <= segments.length {
+                false -> h3,
+                true -> {
+                    transition live.path_len <= segments.length - live.path_start {
+                        false -> h3,
+                        true -> hash_path_step(h3, segments, live.path_start, live.path_start + live.path_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hash_lives_step(
+    h: u64,
+    lives: @[SuspensionLiveValue],
+    idx: u64,
+    end: u64,
+    segments: @[SuspensionPathSegment]
+) -> u64
+    requires idx <= end
+    requires end <= lives.length
+    terminates?
+{
+    transition idx == end {
+        true -> h,
+        false -> {
+            let live: SuspensionLiveValue = lives[idx];
+            let hp: u64 = suspension_place_report_identity(0u64, live, segments);
+            let h1: u64 = mix_u64(h, hp);
+            let h2: u64 = mix_u64(mix_u64(h1, live.value_type_kind as u64), live.value_type_id);
+            let h3: u64 = mix_u64(mix_u64(h2, live.storage as u64), live.claim_count as u64);
+            let h4: u64 = mix_u64(h3, live.loan_kind as u64);
+            hash_lives_step(h4, lives, idx + 1u64, end, segments)
+        }
+    }
+}
+
+// Mirrors `suspension_frontier_commitment` framing over target + live values + loans.
+public machine suspension_frontier_fingerprint(
+    plan: SuspensionCallPlan,
+    lives: @[SuspensionLiveValue],
+    segments: @[SuspensionPathSegment]
+) -> u64
+    requires plan.live_start <= lives.length
+    requires plan.live_len <= lives.length - plan.live_start
+    terminates?
+{
+    let h0: u64 = mix_u64(FNV1A_OFFSET_BASIS, plan.operation);
+    let h1: u64 = mix_u64(h0, plan.crossing);
+    let h2: u64 = mix_u64(mix_u64(mix_u64(h1, plan.target_kind as u64), plan.target_a), plan.target_b);
+    let h3: u64 = mix_u64(mix_u64(h2, plan.live_value_count as u64), plan.live_len);
+    let h4: u64 = hash_lives_step(h3, lives, plan.live_start, plan.live_start + plan.live_len, segments);
+    mix_u64(mix_u64(h4, plan.loan_paths_len), plan.loans_len)
+}
