@@ -471,7 +471,8 @@ impl<'a> Printer<'a> {
         }
 
         // Locate the body `{` or terminating `;`.
-        let body_or_semicolon_index = self.find_decl_body_or_semi(header_cursor, end_token_index);
+        let body_or_semicolon_index =
+            self.find_declaration_body_or_semicolon(header_cursor, end_token_index);
         let header_end_index = body_or_semicolon_index.unwrap_or(end_token_index);
 
         // Split `header_cursor..header_end_index` into optional immediate `-> RetType` + clauses.
@@ -1220,7 +1221,7 @@ impl<'a> Printer<'a> {
             || self.is_ident(declaration_keyword_index, "lemma");
 
         let body_delimiter_index =
-            self.find_decl_body_or_semi(declaration_start_index, item_limit_index);
+            self.find_declaration_body_or_semicolon(declaration_start_index, item_limit_index);
         let has_opening_brace = body_delimiter_index.is_some_and(|delimiter_index| {
             self.tokens[delimiter_index].kind == TokenKind::Punctuation(PunctuationKind::LeftBrace)
         });
@@ -1262,7 +1263,7 @@ impl<'a> Printer<'a> {
     ) -> usize {
         self.start_line(indent);
         let Some(open_brace_index) =
-            self.find_decl_body_or_semi(declaration_start_index, item_limit_index)
+            self.find_declaration_body_or_semicolon(declaration_start_index, item_limit_index)
         else {
             return self.format_statement(declaration_start_index, item_limit_index, indent);
         };
@@ -1272,10 +1273,10 @@ impl<'a> Printer<'a> {
 
         // Split header before `{` into head + optional clauses (`requires`, `ensures`, `access`).
         let header_end_token_index =
-            self.find_decl_clause_start(declaration_start_index, open_brace_index);
+            self.find_first_declaration_clause(declaration_start_index, open_brace_index);
         self.format_inline_tokens(declaration_start_index, header_end_token_index, indent);
         let first_scratch_clause_index = self.scratch_clauses.len();
-        self.split_decl_clauses_into(header_end_token_index, open_brace_index);
+        self.collect_declaration_clause_ranges(header_end_token_index, open_brace_index);
         let scratch_clause_limit_index = self.scratch_clauses.len();
         let has_clauses = scratch_clause_limit_index > first_scratch_clause_index;
         let mut header_has_trailing_comment = false;
@@ -2209,12 +2210,16 @@ impl<'a> Printer<'a> {
         false
     }
 
-    fn find_decl_body_or_semi(&self, start: usize, end: usize) -> Option<usize> {
-        let mut token_index = start;
+    fn find_declaration_body_or_semicolon(
+        &self,
+        declaration_start_index: usize,
+        item_limit_index: usize,
+    ) -> Option<usize> {
+        let mut token_index = declaration_start_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
-        while token_index < end {
+        while token_index < item_limit_index {
             let token_kind = self.tokens[token_index].kind;
             if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
                 if matches!(
@@ -2232,7 +2237,7 @@ impl<'a> Printer<'a> {
                     let encoded_closing_index = self.matching_delimiter_indexes[token_index];
                     if encoded_closing_index != 0 {
                         let closing_index = (encoded_closing_index - 1) as usize;
-                        if closing_index < end {
+                        if closing_index < item_limit_index {
                             token_index = closing_index + 1;
                             continue;
                         }
@@ -2399,11 +2404,15 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn find_decl_clause_start(&self, start: usize, end: usize) -> usize {
+    fn find_first_declaration_clause(
+        &self,
+        declaration_start_index: usize,
+        header_limit_index: usize,
+    ) -> usize {
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut generic_depth = 0usize;
-        for token_index in start..end {
+        for token_index in declaration_start_index..header_limit_index {
             let token_kind = self.tokens[token_index].kind;
             if parenthesis_depth == 0
                 && bracket_depth == 0
@@ -2438,18 +2447,22 @@ impl<'a> Printer<'a> {
                 _ => {}
             }
         }
-        end
+        header_limit_index
     }
 
-    fn split_decl_clauses_into(&mut self, start: usize, end: usize) {
-        if start >= end {
+    fn collect_declaration_clause_ranges(
+        &mut self,
+        first_clause_token_index: usize,
+        header_limit_index: usize,
+    ) {
+        if first_clause_token_index >= header_limit_index {
             return;
         }
-        let mut clause_start = start;
+        let mut clause_start_token_index = first_clause_token_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut generic_depth = 0usize;
-        for token_index in (start + 1)..end {
+        for token_index in (first_clause_token_index + 1)..header_limit_index {
             let token_kind = self.tokens[token_index].kind;
             if parenthesis_depth == 0
                 && bracket_depth == 0
@@ -2460,8 +2473,9 @@ impl<'a> Printer<'a> {
                     "requires" | "ensures" | "access"
                 )
             {
-                self.scratch_clauses.push((clause_start, token_index));
-                clause_start = token_index;
+                self.scratch_clauses
+                    .push((clause_start_token_index, token_index));
+                clause_start_token_index = token_index;
             }
             match token_kind {
                 TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
@@ -2485,8 +2499,9 @@ impl<'a> Printer<'a> {
                 _ => {}
             }
         }
-        if clause_start < end {
-            self.scratch_clauses.push((clause_start, end));
+        if clause_start_token_index < header_limit_index {
+            self.scratch_clauses
+                .push((clause_start_token_index, header_limit_index));
         }
     }
 
