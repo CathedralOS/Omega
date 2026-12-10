@@ -136,6 +136,46 @@ argument and clock services. Executing a CLI built through the bootstrap chain
 requires an appropriate target and providers. The source inventory check alone
 establishes neither build admission nor a hosted compiler executable.
 
+## Linux construction image size
+
+On Linux x86-64, the offline live-pair route rebuilt Beta and Gamma, then
+generated three identical native Gamma compiler binaries (SHA-256
+`4791e75194d39340b85bb235e97ac2db4e5864241a2522f9ca2df017ebe9a08b`).
+Its Delta compiler built the Epsilon compiler from the same immutable request
+used below. The next stages consumed the three-package construction deployment
+at `a675929dc4bc`, with the independently approved packet embedded in the
+Epsilon entry. The Epsilon compiler and Delta compiler were both seed-built.
+
+| Stage | Input bytes | Result | Wall time | Peak RSS |
+| --- | ---: | --- | ---: | ---: |
+| Epsilon → Delta module | 6,541,393 | 41,393,377 bytes, SHA-256 `c253f73aa399ae4f0dfd818b9df28fd7e35b95723bc48247f150e7d51e72a435` | 316.79 s | 9.65 GiB |
+| Framed Delta → Gamma | 41,508,588 | 116,084,761 bytes, SHA-256 `0080ef473590ff87e98383d19d600ee344511cc17da5d03f32f6f39ed3503743` | 368.77 s | 8.51 GiB |
+| Gamma → stock Linux ELF | 116,084,761 | Exit 254 at the 128 MiB publication bound, zero stdout/stderr | 514.71 s | 14.04 GiB |
+
+Two earlier attempts to compile the same Gamma stopped at host memory
+reserves. The completed stock attempt used 360.01 CPU seconds and reached
+the compiler's own refusal. Make the larger image profile explicitly from
+the fixed-point Linux compiler and the [two publication provisions](../../../bootstrap/gamma/compiler/linux_x86_64/image-size):
+
+```sh
+python3 tests/bootstrap/independent/linux_image_compiler.py "$work/compiled" "$work/image-profile" --check-output-bounds
+"$work/image-profile/gamma-image-compiler" < "$work/omega.gamma" > "$work/omega"
+```
+
+The first source selection builds a compiler that gives its generated
+publisher a 256 MiB output buffer. The second selection uses this buffer
+and permits 256 MiB ELF images, including the 216-byte ELF header and startup.
+Its generated applications retain their ordinary 128 MiB output budget.
+The buffer ends at the existing pair heap boundary. Both generations compile
+ordinary Gamma source. Compiling the second source twice produced the same
+55,141-byte image publisher (SHA-256
+`c0d6a6b0ba7bc64a126c4306e1b031777a3741debbf4ef336f6d2baa9f7ae1e9`).
+The optional controls exercise the output budgets and ELF publication
+separately. They append one inert field to the scalar program during final
+label layout. At exactly 128 MiB and 256 MiB, respectively, the stock and
+wide publishers produced ELF images that ran and wrote byte 42. One extra
+byte made each publisher exit 254 with zero output.
+
 ## Build from the seed
 
 The same complete Epsilon source can run in the evaluator or go through the
