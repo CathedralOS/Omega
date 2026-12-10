@@ -93,19 +93,23 @@ pub(crate) fn register_argument_count(call: &LegalizedScalarCall) -> usize {
 }
 
 pub(crate) fn register_argument_order(call: &LegalizedScalarCall) -> Vec<usize> {
-    let mut order = call
-        .arguments
-        .iter()
-        .enumerate()
-        .filter(|(_, argument)| placement_register_count(argument.placement()) != 0)
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    order.sort_by_key(|index| {
+    let mut order = Vec::with_capacity(call.arguments.len());
+    let is_fp_or_vec = |argument: &LegalizedScalarArgument| {
         matches!(
-            call.arguments[*index].placement().shape.class,
+            argument.placement().shape.class,
             calling_conventions::ValueClass::Float | calling_conventions::ValueClass::Vector128
         )
-    });
+    };
+    for (index, argument) in call.arguments.iter().enumerate() {
+        if placement_register_count(argument.placement()) != 0 && !is_fp_or_vec(argument) {
+            order.push(index);
+        }
+    }
+    for (index, argument) in call.arguments.iter().enumerate() {
+        if placement_register_count(argument.placement()) != 0 && is_fp_or_vec(argument) {
+            order.push(index);
+        }
+    }
     order
 }
 

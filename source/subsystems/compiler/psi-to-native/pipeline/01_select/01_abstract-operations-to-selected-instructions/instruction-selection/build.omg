@@ -1,0 +1,8 @@
+use instruction_selection_test.omg as istest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_instruction_selection" };
+    _ = builder.tests.group::<|istest|::InstructionSelectionTests::run, |istest|::with_is_bufs>();
+}
