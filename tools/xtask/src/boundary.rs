@@ -1552,6 +1552,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "backend_x86_64_encoding",
             "backend_isa_x86_64",
             "backend_isa_aarch64",
+            "backend_target_layout",
             "native_intrinsics",
             "optimization_core",
             "operation_evidence",
@@ -1689,6 +1690,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi-to-native/targets/isa-aarch64",
         "backend_isa_aarch64",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/targets/layout",
+        "backend_target_layout",
     ),
     (
         "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho",

@@ -1,0 +1,234 @@
+// Tests for `backend_target_layout`: target carrier geometry, layout identity
+// fingerprinting, record packing, HFA classification, capacity checks, and
+// opaque occurrence remapping/rollback.
+
+use {backend_target}/target_profile.omg as tp;
+use {backend_calling_conventions}/vocabulary.omg as voc;
+use layout.omg as lay;
+use boundary_values.omg as bv;
+
+public data LayoutTestBufs {
+    state_a: |bv|::BoundaryValueLayoutState;
+    state_b: |bv|::BoundaryValueLayoutState;
+    shapes_copy: [|bv|::BoundaryValueShape; 256];
+    fields_copy: [|bv|::BoundaryValueField; 256];
+    opaques_out: [|bv|::BoundaryOpaqueOccurrence; 64];
+}
+
+public trait TargetLayoutTests {
+    machine run(
+        bufs: @mutable LayoutTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TargetLayoutTestFn = machine(bufs: @mutable LayoutTestBufs) crashes? Trap terminates?;
+
+public machine with_layout_test_bufs<const Test: TargetLayoutTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: LayoutTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_carrier_geometry_and_layout_ids(
+    bufs: @mutable LayoutTestBufs
+)
+    satisfies TargetLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u64 = bufs.state_a.shape_len;
+    let p64: |lay|::TypeLayout = |lay|::pointer_layout(|tp|::target_macos_arm64());
+    let f64: |lay|::TypeLayout = |lay|::fat_descriptor_layout(|tp|::target_macos_arm64());
+    assert_true(p64.size == 8u64 && p64.alignment == 8u64 && f64.size == 16u64 && f64.alignment == 8u64);
+
+    let p32: |lay|::TypeLayout = |lay|::pointer_layout(|tp|::target_wasm32_wasi());
+    let f32: |lay|::TypeLayout = |lay|::fat_descriptor_layout(|tp|::target_wasm32_wasi());
+    assert_true(p32.size == 4u64 && p32.alignment == 4u64 && f32.size == 8u64 && f32.alignment == 4u64);
+
+    let lt_ok: |lay|::LayoutTarget = |lay|::layout_target_for_profile(|tp|::PROFILE_LINUX_X64);
+    assert_true(lt_ok.ok && lt_ok.has_profile && lt_ok.native.pointer_size == 8u64);
+    let lt_bad: |lay|::LayoutTarget = |lay|::layout_target_for_profile(250u8);
+    assert_true(!lt_bad.ok && lt_bad.error == |lay|::LAYOUT_ERR_NO_LAYOUT_FACTS);
+
+    let facts_ok: |lay|::TargetRealizationFacts = |lay|::TargetRealizationFacts {
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        little_endian: true
+    };
+    let facts_bad: |lay|::TargetRealizationFacts = |lay|::TargetRealizationFacts {
+        pointer_size: 4u64,
+        pointer_alignment: 4u64,
+        little_endian: true
+    };
+    let ids: |lay|::TerminalLayoutIds = |lay|::compute_terminal_layout_ids(
+        |tp|::PROFILE_LINUX_X64,
+        12345u64,
+        "pkg::Point",
+        "c_abi",
+        true,
+        "linux_x86_64",
+        facts_ok
+    );
+    assert_true(ids.ok && ids.data_layout != 0u64 && ids.slot_layout != 0u64 && ids.data_layout != ids.slot_layout);
+    let ids_bad_geom: |lay|::TerminalLayoutIds = |lay|::compute_terminal_layout_ids(
+        |tp|::PROFILE_LINUX_X64,
+        12345u64,
+        "pkg::Point",
+        "c_abi",
+        true,
+        "linux_x86_64",
+        facts_bad
+    );
+    assert_true(!ids_bad_geom.ok && ids_bad_geom.error == |lay|::LAYOUT_ERR_TARGET_MISMATCH);
+    let ids_empty: |lay|::TerminalLayoutIds = |lay|::compute_terminal_layout_ids(|tp|::PROFILE_LINUX_X64, 12345u64, "", "c_abi", false, "", facts_ok);
+    assert_true(!ids_empty.ok && ids_empty.error == |lay|::LAYOUT_ERR_EMPTY_IDENTITY);
+
+    // Closed scalar recipe projections.
+    let r_bool: |bv|::ScalarRecipeResult = |bv|::closed_scalar_recipe(|voc|::SCALAR_BOOLEAN, 1u16);
+    let r_u24: |bv|::ScalarRecipeResult = |bv|::closed_scalar_recipe(|voc|::SCALAR_FIXED_INTEGER, 24u16);
+    let r_f32: |bv|::ScalarRecipeResult = |bv|::closed_scalar_recipe(|voc|::SCALAR_IEEE_FLOAT, 32u16);
+    let r_u13: |bv|::ScalarRecipeResult = |bv|::closed_scalar_recipe(|voc|::SCALAR_FIXED_INTEGER, 13u16);
+    let r_fn: |bv|::ScalarRecipeResult = |bv|::closed_scalar_recipe(|voc|::SCALAR_CALLABLE, 64u16);
+    assert_true(r_bool.error == |bv|::BV_OK && r_bool.recipe.byte_size == 1u16);
+    assert_true(r_u24.error == |bv|::BV_OK && r_u24.recipe.byte_size == 3u16);
+    assert_true(r_f32.error == |bv|::BV_OK && r_f32.recipe.kind == |bv|::RECIPE_FLOAT && r_f32.recipe.byte_size == 4u16);
+    assert_true(r_u13.error == |bv|::BV_ERR_INVALID_SCALAR && r_fn.error == |bv|::BV_ERR_INVALID_SCALAR);
+}
+
+machine test_records_hfa_arrays_and_opaque_remapping(
+    bufs: @mutable LayoutTestBufs
+)
+    satisfies TargetLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    // Recipes:
+    // 0: u8, 1: u64, 2: f32, 3: u16, 4: [u16; 3], 5: ref(false), 6: ref(true),
+    // 7: Padded{u8, u64}, 8: Floats{f32, f32}, 9: Empty{}, 10: [u64; 8192] (overflow u16)
+    let recipes: [|bv|::BoundaryValueRecipe; 11] = [
+        |bv|::recipe_integer(1u16),
+        |bv|::recipe_integer(8u16),
+        |bv|::recipe_float(4u16),
+        |bv|::recipe_integer(2u16),
+        |bv|::recipe_fixed_array(3u16, 3u64),
+        |bv|::recipe_reference(false),
+        |bv|::recipe_reference(true),
+        |bv|::recipe_record(0u16, 2u16, false, 0u64, 1u64),
+        |bv|::recipe_record(2u16, 2u16, false, 0u64, 1u64),
+        |bv|::recipe_record(0u16, 0u16, false, 0u64, 1u64),
+        |bv|::recipe_fixed_array(1u16, 8192u64)
+    ];
+    let rfields: [|bv|::BoundaryFieldRecipe; 4] = [
+        |bv|::BoundaryFieldRecipe { value: 0u16, has_byte_offset: false, byte_offset: 0u64 },
+        |bv|::BoundaryFieldRecipe { value: 1u16, has_byte_offset: false, byte_offset: 0u64 },
+        |bv|::BoundaryFieldRecipe { value: 2u16, has_byte_offset: false, byte_offset: 0u64 },
+        |bv|::BoundaryFieldRecipe { value: 2u16, has_byte_offset: false, byte_offset: 0u64 }
+    ];
+
+    |bv|::init_boundary_layout(@mutable bufs.state_a, |tp|::target_macos_arm64());
+    let padded: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @recipes[..], @rfields[..], 7u16, 0u8);
+    assert_true(padded.error == |bv|::BV_OK && padded.shape.class_kind == |voc|::VAL_CLASS_INTEGER && padded.shape.byte_size == 16u32 && padded.shape.alignment == 8u16);
+    let floats: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @recipes[..], @rfields[..], 8u16, 0u8);
+    assert_true(floats.error == |bv|::BV_OK && floats.shape.class_kind == |voc|::VAL_CLASS_HFA && floats.shape.aux_a == 2u8 && floats.shape.byte_size == 8u32
+        && floats.shape.alignment == 4u16);
+    let repeated: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @recipes[..], @rfields[..], 7u16, 0u8);
+    assert_true(repeated.error == |bv|::BV_OK && repeated.root != padded.root);
+
+    // Structural match between padded and repeated, mismatch against floats.
+    let slen: u64 = bufs.state_a.shape_len;
+    let flen: u64 = bufs.state_a.field_len;
+    transition slen <= 256u64 && flen <= 256u64 {
+        true -> {
+            assert_true(|bv|::matches_value(@bufs.state_a, padded.root, @bufs.state_a.shapes[0u64..slen], @bufs.state_a.fields[0u64..flen], repeated.root));
+            assert_true(!|bv|::matches_value(@bufs.state_a, padded.root, @bufs.state_a.shapes[0u64..slen], @bufs.state_a.fields[0u64..flen], floats.root));
+
+            // FixedArray and thin/fat references.
+            let arr: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @recipes[..], @rfields[..], 4u16, 0u8);
+            assert_true(arr.error == |bv|::BV_OK && arr.shape.byte_size == 6u32 && arr.shape.alignment == 2u16);
+            let ref_thin: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @recipes[..], @rfields[..], 5u16, 0u8);
+            let ref_fat: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @recipes[..], @rfields[..], 6u16, 0u8);
+            assert_true(ref_thin.error == |bv|::BV_OK && ref_thin.shape.byte_size == 8u32 && ref_fat.error == |bv|::BV_OK && ref_fat.shape.byte_size == 16u32);
+
+            // Refusals: zero-sized record and >65535B array.
+            let empty_r: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @recipes[..], @rfields[..], 9u16, 0u8);
+            assert_true(empty_r.error == |bv|::BV_ERR_ZERO_SIZED);
+            let wide_r: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @recipes[..], @rfields[..], 10u16, 0u8);
+            assert_true(wide_r.error == |bv|::BV_ERR_EXCEEDS_U16);
+
+            // Opaque occurrences: shifted roots remap accurately, and mismatch rolls back partial appends.
+            let op_recipes: [|bv|::BoundaryValueRecipe; 3] = [
+                |bv|::recipe_integer(4u16),
+                |bv|::recipe_opaque(7u64, 0u16),
+                |bv|::recipe_record(0u16, 2u16, false, 0u64, 1u64)
+            ];
+            let op_fields: [|bv|::BoundaryFieldRecipe; 2] = [
+                |bv|::BoundaryFieldRecipe { value: 1u16, has_byte_offset: false, byte_offset: 0u64 },
+                |bv|::BoundaryFieldRecipe { value: 1u16, has_byte_offset: false, byte_offset: 0u64 }
+            ];
+            |bv|::init_boundary_layout(@mutable bufs.state_a, |tp|::target_windows_x64());
+            let exp: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @op_recipes[..], @op_fields[..], 2u16, 0u8);
+            assert_true(exp.error == |bv|::BV_OK && bufs.state_a.opaque_len == 2u64);
+
+            // Published layout inserts a leading scalar, shifting every shape index by +1.
+            |bv|::init_boundary_layout(@mutable bufs.state_b, |tp|::target_windows_x64());
+            let _lead: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_b, @op_recipes[..], @op_fields[..], 0u16, 0u8);
+            let pub_r: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_b, @op_recipes[..], @op_fields[..], 2u16, 0u8);
+            let b_slen: u64 = bufs.state_b.shape_len;
+            let b_flen: u64 = bufs.state_b.field_len;
+            transition exp.root < 256u16 && b_slen <= 256u64 && b_flen <= 256u64 {
+                true -> {
+                    assert_true(pub_r.error == |bv|::BV_OK && pub_r.root == exp.root + 1u16);
+                    let mr: |bv|::MatchResult = |bv|::matches_value_with_opaque_occurrences(
+                        @bufs.state_a,
+                        exp.root,
+                        @bufs.state_b.shapes[0u64..b_slen],
+                        @bufs.state_b.fields[0u64..b_flen],
+                        pub_r.root,
+                        @mutable bufs.opaques_out[..],
+                        0u64
+                    );
+                    assert_true(mr.matched && mr.next_opaque_len == 2u64);
+                    assert_true(bufs.opaques_out[0u64].selection_ordinal == 7u64 && bufs.opaques_out[0u64].shape_root == 1u16 && bufs.opaques_out[1u64].shape_root == 2u16);
+
+                    // Mutate second field shape byte_size -> must fail and roll back to initial_len == 1.
+                    bufs.state_b.shapes[2u64].byte_size = 8u16;
+                    bufs.opaques_out[0u64] = |bv|::BoundaryOpaqueOccurrence { selection_ordinal: 99u64, shape_root: 0u16 };
+                    let mr_bad: |bv|::MatchResult = |bv|::matches_value_with_opaque_occurrences(
+                        @bufs.state_a,
+                        exp.root,
+                        @bufs.state_b.shapes[0u64..b_slen],
+                        @bufs.state_b.fields[0u64..b_flen],
+                        pub_r.root,
+                        @mutable bufs.opaques_out[..],
+                        1u64
+                    );
+                    assert_true(!mr_bad.matched && mr_bad.next_opaque_len == 1u64 && bufs.opaques_out[0u64].selection_ordinal == 99u64);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}

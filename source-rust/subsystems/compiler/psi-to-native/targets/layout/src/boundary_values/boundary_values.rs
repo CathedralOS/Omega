@@ -158,7 +158,9 @@ impl BoundaryValueLayout {
         if !children_match {
             return false;
         }
-        if let Some(matched) = matched_opaques {
+        if let Some(matched) = matched_opaques
+            && !self.opaque_occurrences.is_empty()
+        {
             for occurrence in self
                 .opaque_occurrences
                 .iter()
@@ -287,7 +289,7 @@ impl BoundaryValueLayout {
         let mut alignment = 1u64;
         let mut float_member_size = None;
         let mut float_members = 0usize;
-        let mut record_fields = Vec::new();
+        let mut record_fields = Vec::with_capacity(fields.len());
         for field in fields {
             let (shape, field_root) = self.value_type(recipes, field.value)?;
             let field_alignment = u64::from(shape.alignment);
@@ -592,7 +594,7 @@ impl<'module> TerminalBoundaryRecipes<'module> {
                 }
             }
             StructuralTypeShape::Record { fields, storage } => {
-                self.record(structural_type, fields, *storage)?
+                self.record(structural_type, declaration.identity, fields, *storage)?
             }
             StructuralTypeShape::Sum { .. }
             | StructuralTypeShape::Mixed { .. }
@@ -609,11 +611,12 @@ impl<'module> TerminalBoundaryRecipes<'module> {
     fn record(
         &mut self,
         record: StructuralTypeId,
+        identity: terminal_psi::TerminalIdentityIndex,
         fields: &[StructuralFieldDeclaration],
         storage: StructuralRecordStorage,
     ) -> Result<BoundaryValueRecipe, String> {
         let selected = foreign_record_storage(self.module, record, storage, self.target)?;
-        let mut recipes = Vec::new();
+        let mut recipes = Vec::with_capacity(fields.len());
         for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
             let storage = selected.field(field)?;
             let value = match storage.as_ref().and_then(|storage| storage.stored_scalar()) {
@@ -656,12 +659,7 @@ impl<'module> TerminalBoundaryRecipes<'module> {
             name: self
                 .module
                 .identities
-                .text(
-                    self.module
-                        .structural_type(record)
-                        .ok_or("boundary record disappeared")?
-                        .identity,
-                )
+                .text(identity)
                 .ok_or("boundary record lost its declaration identity")?
                 .to_owned(),
             fields: self.recipes.fields.insert_many(recipes),
