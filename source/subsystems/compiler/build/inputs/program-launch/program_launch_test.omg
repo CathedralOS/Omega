@@ -1,0 +1,246 @@
+use program_launch.omg as pl;
+
+public trait BuildProgramLaunchTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_logical_path_validation_and_remapping()
+    satisfies BuildProgramLaunchTests::run
+    crashes? Trap
+    terminates?
+{
+    // "/tools/packer" (13)
+    let p_packer: [u8; 13] = [
+        47u8,
+        116u8,
+        111u8,
+        111u8,
+        108u8,
+        115u8,
+        47u8,
+        112u8,
+        97u8,
+        99u8,
+        107u8,
+        101u8,
+        114u8
+    ];
+    // "/tools/special/tool" (19)
+    let p_special: [u8; 19] = [
+        47u8,
+        116u8,
+        111u8,
+        111u8,
+        108u8,
+        115u8,
+        47u8,
+        115u8,
+        112u8,
+        101u8,
+        99u8,
+        105u8,
+        97u8,
+        108u8,
+        47u8,
+        116u8,
+        111u8,
+        111u8,
+        108u8
+    ];
+    // "/tools-other/p" (14)
+    let p_other: [u8; 14] = [
+        47u8,
+        116u8,
+        111u8,
+        111u8,
+        108u8,
+        115u8,
+        45u8,
+        111u8,
+        116u8,
+        104u8,
+        101u8,
+        114u8,
+        47u8,
+        112u8
+    ];
+    // "/" (1)
+    let root_only: [u8; 1] = [47u8];
+    // "/tools/../a" (11)
+    let bad_dotdot: [u8; 11] = [
+        47u8,
+        116u8,
+        111u8,
+        111u8,
+        108u8,
+        115u8,
+        47u8,
+        46u8,
+        46u8,
+        47u8,
+        97u8
+    ];
+
+    assert_true(|pl|::validate_logical_program_path(@p_packer[..]));
+    assert_true(!|pl|::validate_logical_program_path(@root_only[..]));
+    assert_true(!|pl|::validate_logical_program_path(@bad_dotdot[..]));
+    assert_true(|pl|::validate_logical_directory_path(@root_only[..]));
+
+    // Rule pool: "/tools" [0..6], "/sdk" [6..10], "/tools/special" [10..24], "/opt" [24..28]
+    let rule_pool: [u8; 28] = [
+        47u8,
+        116u8,
+        111u8,
+        111u8,
+        108u8,
+        115u8,
+        47u8,
+        115u8,
+        100u8,
+        107u8,
+        47u8,
+        116u8,
+        111u8,
+        111u8,
+        108u8,
+        115u8,
+        47u8,
+        115u8,
+        112u8,
+        101u8,
+        99u8,
+        105u8,
+        97u8,
+        108u8,
+        47u8,
+        111u8,
+        112u8,
+        116u8
+    ];
+    let rules: [|pl|::RemapRule; 2] = [
+        |pl|::RemapRule {
+            from_start: 0u64,
+            from_end: 6u64,
+            to_start: 6u64,
+            to_end: 10u64
+        },
+        |pl|::RemapRule {
+            from_start: 10u64,
+            from_end: 24u64,
+            to_start: 24u64,
+            to_end: 28u64
+        }
+    ];
+
+    mutable out: [u8; 32];
+    // "/tools/packer" -> "/sdk/packer" (11 bytes)
+    let r1: |pl|::RemapResult = |pl|::remap_logical_program_path(@p_packer[..], @rules[..], @rule_pool[..], @mutable out[..]);
+    assert_true(r1.ok && r1.out_len == 11u64 && out[1u64] == 115u8 && out[2u64] == 100u8);
+
+    // Longest prefix wins: "/tools/special/tool" -> "/opt/tool" (9 bytes)
+    let r2: |pl|::RemapResult = |pl|::remap_logical_program_path(@p_special[..], @rules[..], @rule_pool[..], @mutable out[..]);
+    assert_true(r2.ok && r2.out_len == 9u64 && out[1u64] == 111u8 && out[2u64] == 112u8);
+
+    // Sibling prefix does not match: "/tools-other/p" stays unchanged (14 bytes)
+    let r3: |pl|::RemapResult = |pl|::remap_logical_program_path(@p_other[..], @rules[..], @rule_pool[..], @mutable out[..]);
+    assert_true(r3.ok && r3.out_len == 14u64 && out[6u64] == 45u8);
+}
+
+machine test_sorted_launch_grants_and_fixture_upsert()
+    satisfies BuildProgramLaunchTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable left_rows: [|pl|::LaunchGrantRow; 8];
+    mutable left_pool: [u8; 64];
+    mutable left_count: u64 = 0u64;
+    mutable left_used: u64 = 0u64;
+
+    mutable right_rows: [|pl|::LaunchGrantRow; 8];
+    mutable right_pool: [u8; 64];
+    mutable right_count: u64 = 0u64;
+    mutable right_used: u64 = 0u64;
+
+    let path_b: [u8; 4] = [47u8, 98u8, 47u8, 120u8]; // "/b/x"
+    let path_a: [u8; 4] = [47u8, 97u8, 47u8, 120u8]; // "/a/x"
+
+    // Insert in opposite orders; sorted tables agree under O(n) zip same_launch_grants.
+    let l1: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable left_rows[..], left_count, @mutable left_pool[..], left_used, @path_b[..], 22u64, 5000u64);
+    assert_true(l1.status == |pl|::LAUNCH_OK);
+    left_count = l1.new_count;
+    left_used = l1.new_pool_used;
+    let l2: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable left_rows[..], left_count, @mutable left_pool[..], left_used, @path_a[..], 11u64, 1000u64);
+    assert_true(l2.status == |pl|::LAUNCH_OK);
+    left_count = l2.new_count;
+    left_used = l2.new_pool_used;
+
+    // Duplicate logical path is rejected.
+    let ldup: |pl|::TableMutation = |pl|::insert_launch_grant(
+        @mutable left_rows[..],
+        left_count,
+        @mutable left_pool[..],
+        left_used,
+        @path_a[..],
+        99u64,
+        1000u64
+    );
+    assert_true(ldup.status == |pl|::LAUNCH_ERR_DUPLICATE && ldup.new_count == 2u64);
+
+    let r1: |pl|::TableMutation = |pl|::insert_launch_grant(
+        @mutable right_rows[..],
+        right_count,
+        @mutable right_pool[..],
+        right_used,
+        @path_a[..],
+        11u64,
+        1000u64
+    );
+    right_count = r1.new_count;
+    right_used = r1.new_pool_used;
+    let r2: |pl|::TableMutation = |pl|::insert_launch_grant(
+        @mutable right_rows[..],
+        right_count,
+        @mutable right_pool[..],
+        right_used,
+        @path_b[..],
+        22u64,
+        5000u64
+    );
+    right_count = r2.new_count;
+    right_used = r2.new_pool_used;
+
+    assert_true(|pl|::same_launch_grants(@left_rows[..], left_count, @left_pool[..], @right_rows[..], right_count, @right_pool[..]));
+
+    // Fixture upsert updates existing entry in place without growing path pool.
+    let f_path: [u8; 5] = [105u8, 110u8, 46u8, 116u8, 120u8]; // "in.tx"
+    mutable fix_rows: [|pl|::LaunchGrantRow; 4];
+    mutable fix_pool: [u8; 32];
+    mutable fix_count: u64 = 0u64;
+    mutable fix_used: u64 = 0u64;
+
+    let u1: |pl|::TableMutation = |pl|::upsert_fixture_file(@mutable fix_rows[..], fix_count, @mutable fix_pool[..], fix_used, @f_path[..], 1u64, 10u64);
+    assert_true(u1.status == |pl|::LAUNCH_OK && u1.new_count == 1u64 && u1.new_pool_used == 5u64);
+    fix_count = u1.new_count;
+    fix_used = u1.new_pool_used;
+
+    let u2: |pl|::TableMutation = |pl|::upsert_fixture_file(@mutable fix_rows[..], fix_count, @mutable fix_pool[..], fix_used, @f_path[..], 2u64, 42u64);
+    assert_true(u2.status == |pl|::LAUNCH_OK && u2.new_count == 1u64 && u2.new_pool_used == 5u64);
+    assert_true(fix_rows[0u64].digest_tag == 2u64 && fix_rows[0u64].timeout_ms == 42u64);
+}

@@ -1,0 +1,8 @@
+use program_launch_test.omg as pltest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_inputs_program_launch" };
+    _ = builder.tests.group::<|pltest|::BuildProgramLaunchTests::run>();
+}

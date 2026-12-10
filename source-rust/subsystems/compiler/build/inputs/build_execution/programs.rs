@@ -201,7 +201,7 @@ impl ProgramGrant {
 /// Map of logical paths to pinned program grants for one Build.
 #[derive(Clone, Debug, Default)]
 pub struct ProgramLaunchTable {
-    grants: BTreeMap<String, ProgramGrant>,
+    grants: Vec<ProgramGrant>,
 }
 
 impl ProgramLaunchTable {
@@ -218,24 +218,31 @@ impl ProgramLaunchTable {
     }
 
     pub fn get(&self, logical_path: &str) -> Option<&ProgramGrant> {
-        self.grants.get(logical_path)
+        self.grants
+            .binary_search_by(|grant| grant.logical_path().cmp(logical_path))
+            .ok()
+            .map(|index| &self.grants[index])
     }
 
     pub fn values(&self) -> impl Iterator<Item = &ProgramGrant> {
-        self.grants.values()
+        self.grants.iter()
     }
 
     pub fn insert(&mut self, grant: ProgramGrant) -> Result<(), String> {
         validate_logical_program_path(grant.logical_path())?;
-        if self.grants.contains_key(grant.logical_path()) {
-            return Err(format!(
+        match self
+            .grants
+            .binary_search_by(|existing| existing.logical_path().cmp(grant.logical_path()))
+        {
+            Ok(_) => Err(format!(
                 "duplicate program grant for `{}`",
                 grant.logical_path()
-            ));
+            )),
+            Err(index) => {
+                self.grants.insert(index, grant);
+                Ok(())
+            }
         }
-        self.grants
-            .insert(grant.meaning.logical_path.clone(), grant);
-        Ok(())
     }
 
     /// Captures an executable image and inserts its grant into the table.
@@ -253,22 +260,21 @@ impl ProgramLaunchTable {
 
     pub fn same_grants(&self, other: &Self) -> bool {
         self.grants.len() == other.grants.len()
-            && self.grants.iter().all(|(path, grant)| {
-                other
-                    .grants
-                    .get(path)
-                    .is_some_and(|candidate| grant.same_grant(candidate))
-            })
+            && self
+                .grants
+                .iter()
+                .zip(&other.grants)
+                .all(|(left, right)| left.same_grant(right))
     }
 
     /// Returns the first path in `required` missing or mismatched in `self`.
     pub fn missing_from<'a>(&self, required: &'a Self) -> Option<&'a str> {
-        required.grants.iter().find_map(|(path, needed)| {
+        required.grants.iter().find_map(|needed| {
+            let path = needed.logical_path();
             let ok = self
-                .grants
                 .get(path)
                 .is_some_and(|available| needed.same_grant(available));
-            (!ok).then_some(path.as_str())
+            (!ok).then_some(path)
         })
     }
 }

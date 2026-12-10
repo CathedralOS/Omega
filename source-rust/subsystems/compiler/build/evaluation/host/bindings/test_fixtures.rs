@@ -5,15 +5,21 @@ use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLeas
 use source_compiler::registered_tests::{
     TestExpectations, TestFileExpectation, TestInvocationInputs,
 };
-use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct TestFixture {
     stdin: Option<Retained<Arc<[u8]>>>,
     stdout: Option<Retained<Arc<[u8]>>>,
     stderr: Option<Retained<Arc<[u8]>>>,
-    initial_files: BTreeMap<Vec<u8>, Retained<Arc<[u8]>>>,
-    expected_files: BTreeMap<Vec<u8>, Retained<TestFileExpectation>>,
+    initial_files: Vec<(Vec<u8>, Retained<Arc<[u8]>>)>,
+    expected_files: Vec<(Vec<u8>, Retained<TestFileExpectation>)>,
+}
+
+fn upsert_sorted<T>(entries: &mut Vec<(Vec<u8>, T)>, path: &[u8], value: T) {
+    match entries.binary_search_by(|(existing, _)| existing.as_slice().cmp(path)) {
+        Ok(index) => entries[index].1 = value,
+        Err(index) => entries.insert(index, (path.to_vec(), value)),
+    }
 }
 
 struct Retained<T> {
@@ -139,7 +145,7 @@ impl TerminalBuildBindingAdapter {
                     1 => fixture.stdout = Some(retained),
                     2 => fixture.stderr = Some(retained),
                     _ => {
-                        fixture.initial_files.insert(path.clone(), retained);
+                        upsert_sorted(&mut fixture.initial_files, path, retained);
                     }
                 }
             }
@@ -150,8 +156,9 @@ impl TerminalBuildBindingAdapter {
                     6 => TestFileExpectation::Bytes(Arc::from(bytes.as_slice())),
                     _ => return Err(refuse("only a file byte expectation accepts contents")),
                 };
-                fixture.expected_files.insert(
-                    path.clone(),
+                upsert_sorted(
+                    &mut fixture.expected_files,
+                    path,
                     Retained {
                         value,
                         size,
