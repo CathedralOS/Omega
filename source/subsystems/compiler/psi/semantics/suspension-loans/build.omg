@@ -1,0 +1,8 @@
+use suspension_loans_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "suspension_loans" };
+    _ = builder.tests.group::<|test|::SuspensionLoansTests::run>();
+}
