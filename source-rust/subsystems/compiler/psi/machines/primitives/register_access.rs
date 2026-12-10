@@ -162,8 +162,31 @@ impl<Operand> RegisterAccessEvent<Operand> {
 
 impl<Operand: Copy> RegisterAccessEvent<Operand> {
     pub fn map_operands(&mut self, mut map: impl FnMut(Operand) -> Operand) {
-        *self = self
-            .try_map_inputs::<Operand, std::convert::Infallible>(|value| Ok(map(*value)))
-            .unwrap();
+        match self {
+            Self::ProcessorHalt
+            | Self::SwapGsBase
+            | Self::SoftwareInterrupt { .. }
+            | Self::MemoryFence { .. }
+            | Self::InterruptControl { .. }
+            | Self::Read { .. }
+            | Self::TimeStampCounterRead => {}
+            Self::Write { value, .. } => *value = map(*value),
+            Self::PortRead { port } | Self::PortRead16 { port } | Self::PortRead32 { port } => {
+                *port = map(*port);
+            }
+            Self::PortWrite { port, value }
+            | Self::PortWrite16 { port, value }
+            | Self::PortWrite32 { port, value } => {
+                *port = map(*port);
+                *value = map(*value);
+            }
+            Self::ModelSpecificRead { index } | Self::ModelSpecificEntryWrite { index, .. } => {
+                *index = map(*index);
+            }
+            Self::ModelSpecificWrite { index, value } => {
+                *index = map(*index);
+                *value = map(*value);
+            }
+        }
     }
 }

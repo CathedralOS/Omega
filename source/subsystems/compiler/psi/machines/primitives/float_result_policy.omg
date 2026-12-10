@@ -1,0 +1,80 @@
+// Floating-point result policies (trapping vs saturating).
+// 1:1 port of source-rust/subsystems/compiler/psi/machines/primitives/float_result_policy.rs.
+
+public const FLOAT_POLICY_TRAPPING: u8 = 0u8;
+public const FLOAT_POLICY_SATURATING: u8 = 1u8;
+
+public const SCALAR_BOOLEAN: u8 = 1u8;
+public const SCALAR_F32: u8 = 2u8;
+public const SCALAR_F64: u8 = 3u8;
+
+public data FloatResultPolicy [copy] {
+    kind: u8;
+    raw_result: u64;
+    eligible: u64;
+}
+
+public data FloatOperands2 [copy] {
+    len: u64;
+    v0: u64;
+    v1: u64;
+}
+
+public machine float_policy_raw_result(
+    policy: FloatResultPolicy
+) -> u64 {
+    policy.raw_result
+}
+
+public machine float_policy_can_trap(
+    policy: FloatResultPolicy
+) -> bool {
+    policy.kind == FLOAT_POLICY_TRAPPING
+}
+
+public machine float_policy_operands(
+    policy: FloatResultPolicy
+) -> FloatOperands2 {
+    transition policy.kind == FLOAT_POLICY_TRAPPING {
+        true -> FloatOperands2 { len: 1u64, v0: policy.raw_result, v1: 0u64 },
+        false -> FloatOperands2 { len: 2u64, v0: policy.eligible, v1: policy.raw_result }
+    }
+}
+
+public machine float_policy_accepts_operand_types(
+    policy: FloatResultPolicy,
+    expected_float_scalar: u8,
+    raw_result_scalar: u8,
+    eligible_scalar: u8
+) -> bool {
+    transition raw_result_scalar != expected_float_scalar {
+        true -> false,
+        false -> {
+            transition policy.kind == FLOAT_POLICY_TRAPPING {
+                true -> true,
+                false -> {
+                    eligible_scalar == SCALAR_BOOLEAN
+                }
+            }
+        }
+    }
+}
+
+public machine float_policy_map_operands_add(
+    policy: @mutable FloatResultPolicy,
+    delta: u64
+)
+    requires delta <= 1000000u64
+    requires policy.raw_result <= 1000000u64
+    requires policy.eligible <= 1000000u64
+{
+    transition policy.kind == FLOAT_POLICY_TRAPPING {
+        true -> {
+            policy.raw_result = policy.raw_result + delta;
+        },
+        false -> {
+            policy.eligible = policy.eligible + delta;
+            policy.raw_result = policy.raw_result + delta;
+        }
+    }
+}
