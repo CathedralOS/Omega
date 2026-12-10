@@ -6861,7 +6861,16 @@ fn forty_live_scalar_float_scratch_registers_recover_via_direct_float_frame_spil
 }
 
 #[test]
-fn forty_live_vector128_registers_recover_via_aligned_packed128_frame_spills() {
+fn packed_zero_pressure_recovers_without_frame_spills() {
+    check_packed_pressure(true);
+}
+
+#[test]
+fn packed_load_pressure_recovers_via_aligned_frame_spills() {
+    check_packed_pressure(false);
+}
+
+fn check_packed_pressure(zeros: bool) {
     const COUNT: u32 = 40;
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
         let environment = baseline_target_register_environment(target).unwrap();
@@ -6881,11 +6890,7 @@ fn forty_live_vector128_registers_recover_via_aligned_packed128_frame_spills() {
             instructions: Vec::new(),
         };
         let mut registers = Vec::new();
-        for v in 0..COUNT {
-            body.push(SelectedInstructionKind::PackedMaterializeZero, zero, &[v]);
-            registers.push(scratch(v, vector_class, unsigned(128)));
-        }
-        let ptr = COUNT;
+        let ptr = 0;
         body.push(
             SelectedInstructionKind::FrameAddress {
                 slot: slot_of(array),
@@ -6895,10 +6900,24 @@ fn forty_live_vector128_registers_recover_via_aligned_packed128_frame_spills() {
             &[ptr],
         );
         registers.push(scratch(ptr, pointer_class, unsigned(64)));
-        for v in (0..COUNT).rev() {
+        for v in 1..=COUNT {
+            if zeros {
+                body.push(SelectedInstructionKind::PackedMaterializeZero, zero, &[v]);
+            } else {
+                body.push(
+                    SelectedInstructionKind::PackedLoad128 {
+                        byte_offset: 16 * (v - 1),
+                    },
+                    keys.packed_load_128.unwrap(),
+                    &[ptr, v],
+                );
+            }
+            registers.push(scratch(v, vector_class, unsigned(128)));
+        }
+        for v in (1..=COUNT).rev() {
             body.push(
                 SelectedInstructionKind::PackedStore128 {
-                    byte_offset: 16 * v,
+                    byte_offset: 16 * (v - 1),
                 },
                 store,
                 &[ptr, v],
@@ -6963,16 +6982,48 @@ fn forty_live_vector128_registers_recover_via_aligned_packed128_frame_spills() {
 
         let func = &recovered.function;
         let instrs = &func.blocks[0].instructions;
-        assert!(
-            instrs.iter().any(|inst| matches!(
-                inst.kind,
-                SelectedInstructionKind::PackedStore128Frame { .. }
-            )) && instrs.iter().any(|inst| matches!(
-                inst.kind,
-                SelectedInstructionKind::PackedLoad128Frame { .. }
-            )),
-            "{target:?}: expected direct PackedStore128Frame/PackedLoad128Frame spills"
+        let stores = instrs
+            .iter()
+            .filter(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedStore128Frame { .. }
+                )
+            })
+            .count();
+        let loads = instrs
+            .iter()
+            .filter(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedLoad128Frame { .. }
+                )
+            })
+            .count();
+        let spill_slots = func
+            .local_storage_slots
+            .iter()
+            .filter(|slot| matches!(slot.id, LocalStorageSlotId::Spill { .. }))
+            .count();
+        assert_eq!(
+            instrs
+                .iter()
+                .filter(|inst| matches!(inst.kind, SelectedInstructionKind::PackedStore128 { .. }))
+                .count(),
+            COUNT as usize
         );
+        if zeros {
+            assert_eq!(
+                (stores, loads, spill_slots),
+                (0, 0, 0),
+                "{target:?}: packed zero recovery"
+            );
+        } else {
+            assert!(
+                stores > 0 && loads > 0 && spill_slots > 0,
+                "{target:?}: loaded vectors must spill"
+            );
+        }
         for slot in &func.local_storage_slots {
             if matches!(slot.id, LocalStorageSlotId::Spill { .. }) {
                 assert_eq!(
