@@ -34,6 +34,14 @@ external libraries keep their package identity, import scope, and transitive
 dependencies. Acquiring source and registering an alias are separate steps, and
 neither grants host services.
 
+For a local project without explicit `--build-input` overrides, the frozen
+source view is strictly import-scoped: capture starts at the invoked entry
+(`build.omg`, plus `main.omg` when present) and includes only its transitively
+imported local `.omg` files and authored local successor entries. The compiler
+must never scan, enumerate, or hash unrelated files or sibling directories
+outside the entry point's declared import closure—doing so is a security
+boundary violation, not an admissible fallback.
+
 Every entry defines its immediate product, which can feed an interpreted Build,
 a native executable, or both—each with its own bindings. Below, the board uses
 a layout library to configure itself; building the board standalone or as a
