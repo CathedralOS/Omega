@@ -1,0 +1,355 @@
+// Requirement-based tests for `source/subsystems/compiler/foundation/language-core/`.
+// Mirrors Rust unit tests in `atomic/tests.rs`, `float_operations/tests.rs`,
+// `callable_contract.rs`, `call_acknowledgement_tests.rs`, and `place_root/tests.rs`,
+// plus exhaustive catalog roundtrips for all 104 float operations and 123 builtin functions.
+
+use language-core/atomic.omg as at;
+use language-core/byte_predicates.omg as bp;
+use language-core/float_operations.omg as fo;
+use language-core/builtin_function.omg as bf;
+use language-core/source_semantics.omg as ss;
+
+public trait LanguageCoreTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+// 1:1 port of `atomic/tests.rs`
+machine test_atomic_orderings_and_compare_exchange_schemas()
+    satisfies LanguageCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    let load_ok: bool = |at|::memory_ordering_valid_for_load(|at|::MEM_NO_ORDERING) && |at|::memory_ordering_valid_for_load(|at|::MEM_RECEIVE)
+        && |at|::memory_ordering_valid_for_load(|at|::MEM_GLOBAL_ORDER) && !|at|::memory_ordering_valid_for_load(|at|::MEM_PUBLISH) && !|at|::memory_ordering_valid_for_load(|at|::MEM_RECEIVE_PUBLISH);
+
+    let store_ok: bool = |at|::memory_ordering_valid_for_store(|at|::MEM_NO_ORDERING) && |at|::memory_ordering_valid_for_store(|at|::MEM_PUBLISH)
+        && |at|::memory_ordering_valid_for_store(|at|::MEM_GLOBAL_ORDER) && !|at|::memory_ordering_valid_for_store(|at|::MEM_RECEIVE) && !|at|::memory_ordering_valid_for_store(|at|::MEM_RECEIVE_PUBLISH);
+
+    let fail_ok: bool = |at|::memory_ordering_valid_compare_exchange_failure(|at|::MEM_RECEIVE, |at|::MEM_RECEIVE_PUBLISH) && |at|::memory_ordering_valid_compare_exchange_failure(
+        |at|::MEM_GLOBAL_ORDER,
+        |at|::MEM_GLOBAL_ORDER
+    ) && !|at|::memory_ordering_valid_compare_exchange_failure(|at|::MEM_PUBLISH, |at|::MEM_GLOBAL_ORDER) && !|at|::memory_ordering_valid_compare_exchange_failure(
+        |at|::MEM_GLOBAL_ORDER,
+        |at|::MEM_RECEIVE
+    ) && !|at|::memory_ordering_valid_compare_exchange_failure(|at|::MEM_RECEIVE, |at|::MEM_PUBLISH);
+
+    let mo_res: |at|::MemoryOrderingResult = |at|::memory_ordering_from_name("ReceivePublish");
+    let mo_bad: |at|::MemoryOrderingResult = |at|::memory_ordering_from_name("Acquire");
+    let mo_ok: bool = mo_res.found && mo_res.ordering == |at|::MEM_RECEIVE_PUBLISH && !mo_bad.found && bytes_eq(
+        |at|::memory_ordering_name(|at|::MEM_GLOBAL_ORDER),
+        "GlobalOrder"
+    ) && |at|::memory_ordering_publishes(|at|::MEM_PUBLISH) && !|at|::memory_ordering_publishes(|at|::MEM_RECEIVE) && |at|::memory_ordering_receives(|at|::MEM_RECEIVE)
+        && !|at|::memory_ordering_receives(|at|::MEM_PUBLISH) && |at|::fence_ordering_publishes(|at|::FENCE_RECEIVE_PUBLISH) && !|at|::fence_ordering_publishes(|at|::FENCE_RECEIVE)
+        && |at|::fence_ordering_receives(|at|::FENCE_RECEIVE) && !|at|::fence_ordering_receives(|at|::FENCE_PUBLISH);
+
+    let decisive: |at|::AtomicOrderingPlan = |at|::plan_compare_exchange(|at|::MEM_RECEIVE_PUBLISH, |at|::MEM_RECEIVE);
+    let single: |at|::AtomicOrderingPlan = |at|::plan_compare_exchange_once(|at|::MEM_RECEIVE_PUBLISH, |at|::MEM_RECEIVE);
+    let load_plan: |at|::AtomicOrderingPlan = |at|::plan_single(|at|::PLAN_LOAD, |at|::MEM_GLOBAL_ORDER);
+    let plan_ok: bool = !|at|::plan_same(decisive, single) && |at|::plan_success(decisive) == |at|::MEM_RECEIVE_PUBLISH && |at|::plan_failure(decisive).found
+        && |at|::plan_failure(decisive).ordering == |at|::MEM_RECEIVE && |at|::plan_failure(single).found && |at|::plan_failure(single).ordering == |at|::MEM_RECEIVE
+        && !|at|::plan_failure(load_plan).found;
+
+    let m_cx: |at|::AtomicCellMember = |at|::cell_member_from_name("compare_exchange");
+    let m_tx: |at|::AtomicCellMember = |at|::cell_member_from_name("try_exchange");
+    let m_cx1: |at|::AtomicCellMember = |at|::cell_member_from_name("compare_exchange_once");
+    let m_tx1: |at|::AtomicCellMember = |at|::cell_member_from_name("try_exchange_once");
+    let m_load: |at|::AtomicCellMember = |at|::cell_member_from_name("load");
+    let m_bad: |at|::AtomicCellMember = |at|::cell_member_from_name("bogus");
+
+    let scalar: |at|::AtomicExpressionResultCustody = |at|::custody_scalar();
+    let cx_custody: |at|::AtomicExpressionResultCustody = |at|::custody_exchange(|at|::OUTCOME_COMPARE_EXCHANGE);
+    let tx1_custody: |at|::AtomicExpressionResultCustody = |at|::custody_exchange(|at|::OUTCOME_TRY_EXCHANGE_ONCE);
+    let custody_ok: bool = m_cx.found && m_cx.tag == |at|::CELL_MEMBER_EXCHANGE && m_cx.exchange_outcome == |at|::OUTCOME_COMPARE_EXCHANGE && m_tx.found
+        && m_tx.exchange_outcome == |at|::OUTCOME_TRY_EXCHANGE && m_cx1.found && m_cx1.exchange_outcome == |at|::OUTCOME_COMPARE_EXCHANGE_ONCE
+        && m_tx1.found && m_tx1.exchange_outcome == |at|::OUTCOME_TRY_EXCHANGE_ONCE && m_load.found && m_load.tag == |at|::CELL_MEMBER_LOAD && !m_bad.found
+        && !|at|::custody_is_valid_for(scalar, decisive) && !|at|::custody_is_valid_for(scalar, single) && |at|::custody_is_valid_for(scalar, load_plan)
+        && |at|::custody_is_valid_for(cx_custody, decisive) && !|at|::custody_is_valid_for(cx_custody, single) && |at|::custody_is_valid_for(
+        tx1_custody,
+        single
+    ) && !|at|::custody_is_valid_for(tx1_custody, decisive) && |at|::custody_has_structural_result(cx_custody) && !|at|::custody_has_structural_result(scalar)
+        && |at|::cx_once_custody_is_canonical(|at|::cx_once_custody_for_observation(|at|::OBSERVATION_OBSERVING)) && |at|::cx_once_custody_is_canonical(|at|::cx_once_custody_for_observation(|at|::OBSERVATION_NON_OBSERVING));
+
+    // Verify all 4 outcome identities and their case schemas.
+    let c_obs_0: |at|::AtomicCompareExchangeOutcomeCaseSchema = |at|::outcome_identity_case_at(|at|::OUTCOME_COMPARE_EXCHANGE, 0u64);
+    let c_obs_1: |at|::AtomicCompareExchangeOutcomeCaseSchema = |at|::outcome_identity_case_at(|at|::OUTCOME_COMPARE_EXCHANGE, 1u64);
+    let c_non_2: |at|::AtomicCompareExchangeOutcomeCaseSchema = |at|::outcome_identity_case_at(|at|::OUTCOME_TRY_EXCHANGE_ONCE, 2u64);
+    let schema_ok: bool = |at|::outcome_identity_case_count(|at|::OUTCOME_COMPARE_EXCHANGE) == 2u64 && |at|::outcome_identity_case_count(|at|::OUTCOME_COMPARE_EXCHANGE_ONCE) == 3u64
+        && |at|::outcome_identity_case_count(|at|::OUTCOME_TRY_EXCHANGE) == 2u64 && |at|::outcome_identity_case_count(|at|::OUTCOME_TRY_EXCHANGE_ONCE) == 3u64
+        && c_obs_0.case_kind == |at|::OUTCOME_CASE_MISMATCHED && c_obs_0.tag == 0u8 && c_obs_0.payload == |at|::OUTCOME_PAYLOAD_OBSERVED && c_obs_1.case_kind == |at|::OUTCOME_CASE_EXCHANGED
+        && c_obs_1.tag == 1u8 && c_obs_1.payload == |at|::OUTCOME_PAYLOAD_NONE && c_non_2.case_kind == |at|::OUTCOME_CASE_UNCOMMITTED && c_non_2.tag == 2u8
+        && c_non_2.payload == |at|::OUTCOME_PAYLOAD_PROPOSED && bytes_eq(|at|::outcome_identity_name(|at|::OUTCOME_TRY_EXCHANGE), "AtomicTryExchangeOutcome")
+        && bytes_eq(|at|::outcome_case_name(|at|::OUTCOME_CASE_UNCOMMITTED), "Uncommitted") && bytes_eq(
+        |at|::outcome_payload_field_name(|at|::OUTCOME_PAYLOAD_DISPLACED),
+        "displaced"
+    ) && |at|::observing_op_outcome_identity(|at|::OBSERVING_OP_DECISIVE) == |at|::observing_shape_outcome_identity(|at|::observing_op_result_shape(|at|::OBSERVING_OP_DECISIVE))
+        && |at|::observing_op_outcome_identity(|at|::OBSERVING_OP_SINGLE_ATTEMPT) == |at|::observing_shape_outcome_identity(|at|::observing_op_result_shape(|at|::OBSERVING_OP_SINGLE_ATTEMPT));
+
+    require_true(load_ok && store_ok && fail_ok && mo_ok && plan_ok && custody_ok && schema_ok);
+}
+
+// Tests for `byte_predicates.omg` and exhaustive 104-entry `float_operations.omg` + 123-entry `builtin_function.omg`
+machine test_byte_predicates_float_ops_and_builtin_functions()
+    satisfies LanguageCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    // Byte predicates: valid ASCII, valid multi-byte UTF-8, invalid UTF-8 (overlong/surrogate/truncated), NUL, empty.
+    mutable utf8_ok_buf: [u8; 4] = [0xF0u8, 0x9Fu8, 0x98u8, 0x80u8]; // U+1F600
+    mutable utf8_bad_surrogate: [u8; 3] = [0xEDu8, 0xA0u8, 0x80u8]; // U+D800 surrogate
+    mutable utf8_bad_overlong: [u8; 2] = [0xC0u8, 0xAFu8];
+    mutable has_nul: [u8; 3] = [97u8, 0u8, 98u8];
+
+    let bp_ok: bool = |bp|::pred_holds_for(|bp|::PRED_VALID_UTF8, "hello") && |bp|::pred_holds_for(|bp|::PRED_ASCII_ONLY, "hello") && |bp|::pred_holds_for(
+        |bp|::PRED_NO_NUL,
+        "hello"
+    ) && |bp|::pred_holds_for(|bp|::PRED_NON_EMPTY, "hello") && !|bp|::pred_holds_for(|bp|::PRED_NON_EMPTY, "") && |bp|::pred_holds_for(
+        |bp|::PRED_VALID_UTF8,
+        @utf8_ok_buf[..]
+    ) && !|bp|::pred_holds_for(|bp|::PRED_ASCII_ONLY, @utf8_ok_buf[..]) && !|bp|::pred_holds_for(|bp|::PRED_VALID_UTF8, @utf8_bad_surrogate[..])
+        && !|bp|::pred_holds_for(|bp|::PRED_VALID_UTF8, @utf8_bad_overlong[..]) && !|bp|::pred_holds_for(|bp|::PRED_NO_NUL, @has_nul[..]) && |bp|::pred_implies(
+        |bp|::PRED_ASCII_ONLY,
+        |bp|::PRED_VALID_UTF8
+    ) && !|bp|::pred_implies(|bp|::PRED_VALID_UTF8, |bp|::PRED_ASCII_ONLY) && |bp|::pred_is_subslice_preserving(|bp|::PRED_NO_NUL) && !|bp|::pred_is_subslice_preserving(|bp|::PRED_VALID_UTF8)
+        && |bp|::pred_in_mask(|bp|::pred_mask_bit(|bp|::PRED_NO_NUL) | |bp|::pred_mask_bit(|bp|::PRED_NON_EMPTY), |bp|::PRED_NO_NUL) && !|bp|::pred_in_mask(
+        |bp|::pred_mask_bit(|bp|::PRED_NO_NUL),
+        |bp|::PRED_ASCII_ONLY
+    );
+
+    // Exhaustive roundtrip over all 104 canonical float operations.
+    walk_float_ops(0u64);
+
+    // Boundary extraction & longest-match / catalog-index tie-breaker checks.
+    let e_neg: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name("operator::F32::negate(x)");
+    let e_bound_bad: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name("my_F32::negate_extra");
+    let e_longest: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name("Float::add + F64::fused_multiply_add_toward_negative");
+    let e_tie: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name("F32::add_toward_zero vs F64::add_toward_zero");
+    let e_tie_rev: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name("F64::add_toward_zero vs F32::add_toward_zero");
+    let e_missing: |fo|::FloatOperationEntry = |fo|::float_declaration_lookup("I7::from_f32");
+    let float_ok: bool = e_neg.found && bytes_eq(|fo|::float_operation_name(e_neg.index), "F32::negate") && !e_bound_bad.found && e_longest.found
+        && bytes_eq(|fo|::float_operation_name(e_longest.index), "F64::fused_multiply_add_toward_negative") && e_tie.found && bytes_eq(
+        |fo|::float_operation_name(e_tie.index),
+        "F64::add_toward_zero"
+    ) && e_tie_rev.found && bytes_eq(|fo|::float_operation_name(e_tie_rev.index), "F64::add_toward_zero") && !e_missing.found;
+
+    // Exhaustive roundtrip over all 123 builtin functions, counting float-family and asm-intrinsic totals.
+    walk_builtins(0u64, 0u64, 0u64);
+
+    let bf_oob: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_ordinal(|bf|::BUILTIN_FUNCTION_COUNT);
+    let bf_bad: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name("not_a_builtin");
+    let bf_ok: bool = !bf_oob.found && !bf_bad.found && |bf|::builtin_fn_is_source_special_form(|bf|::BF_ADDRESS_OF) && !|bf|::builtin_fn_is_source_special_form(|bf|::BF_CONTENT_OLD)
+        && |bf|::builtin_fn_is_value_position_asm_intrinsic(|bf|::BF_ASM_READ_TSC) && !|bf|::builtin_fn_is_value_position_asm_intrinsic(|bf|::BF_ASM_HLT);
+
+    require_true(bp_ok && float_ok && bf_ok);
+
+    machine walk_float_ops(
+        idx: u64
+    )
+        requires idx <= |fo|::CANONICAL_FLOAT_OPERATION_COUNT
+        crashes? Trap
+        terminates?
+    {
+        transition idx >= |fo|::CANONICAL_FLOAT_OPERATION_COUNT {
+            true -> {
+            },
+            _ -> {
+                let row: |fo|::FloatOperationEntry = |fo|::float_operation_at(idx);
+                let row_name: @[u8] = |fo|::float_operation_name(idx);
+                let back: |fo|::FloatOperationEntry = |fo|::float_declaration_lookup(row_name);
+                let ext: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name(row_name);
+                require_true(row.found && row.name_len == row_name.length && back.found && back.index == idx && ext.found && ext.index == idx);
+                walk_float_ops(idx + 1u64)
+            }
+        }
+    }
+
+    machine walk_builtins(
+        ord: u64,
+        float_cnt: u64,
+        asm_cnt: u64
+    )
+        requires ord <= |bf|::BUILTIN_FUNCTION_COUNT, float_cnt <= ord, asm_cnt <= ord
+        crashes? Trap
+        terminates?
+    {
+        transition ord >= |bf|::BUILTIN_FUNCTION_COUNT {
+            true -> require_true(float_cnt == 50u64 && asm_cnt == 63u64),
+            _ -> {
+                let r: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_ordinal(ord);
+                let nm: @[u8] = |bf|::builtin_fn_name(ord);
+                let back: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name(nm);
+                let is_f: bool = |bf|::builtin_fn_is_float_family(ord);
+                let is_a: bool = |bf|::builtin_fn_is_asm_intrinsic(ord);
+                let starts_asm: bool = nm.length >= 4u64 && bytes_eq(@nm[0..4], "asm#");
+                let starts_float: bool = nm.length >= 6u64 && bytes_eq(@nm[0..6], "float#");
+                require_true(r.found && r.ordinal == ord && nm.length > 0u64 && back.found && back.ordinal == ord && is_a == starts_asm && is_f == starts_float);
+                let next_f: u64 = match is_f {
+                    true -> float_cnt + 1u64,
+                    _ -> float_cnt
+                };
+                let next_a: u64 = match is_a {
+                    true -> asm_cnt + 1u64,
+                    _ -> asm_cnt
+                };
+                walk_builtins(ord + 1u64, next_f, next_a)
+            }
+        }
+    }
+}
+
+// 1:1 port of `source_semantics/` tests (`callable_contract`, `call_acknowledgement`, `place_root`, `operator_spelling`, `carry_policy`, `logical_filename`)
+machine test_source_semantics_contracts_and_places()
+    satisfies LanguageCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    // CallableContractAxes
+    let open_axes: |ss|::CallableContractAxes = |ss|::callable_axes_open();
+    let closed_none: |ss|::CallableContractAxes = |ss|::callable_axes_closed_none();
+    let reach_only: |ss|::CallableContractAxesResult = |ss|::callable_axes_from_clauses(true, false, false);
+    let crash_only: |ss|::CallableContractAxesResult = |ss|::callable_axes_from_clauses(false, true, false);
+    let closed_routes: |ss|::CallableContractAxesResult = |ss|::callable_axes_from_clauses(true, false, true);
+    let conflicting: |ss|::CallableContractAxesResult = |ss|::callable_axes_from_clauses(true, true, true);
+    let axes_ok: bool = |ss|::callable_axes_require_closed(open_axes) == |ss|::OPEN_AXIS_REACHES && reach_only.ok && |ss|::callable_axes_require_closed(reach_only.axes) == |ss|::OPEN_AXIS_CRASHES
+        && crash_only.ok && |ss|::callable_axes_require_closed(crash_only.axes) == |ss|::OPEN_AXIS_REACHES && |ss|::callable_axes_require_closed(closed_none) == |ss|::OPEN_AXIS_NONE
+        && |ss|::callable_axes_is_closed(closed_none) && |ss|::callable_axes_declares_no_crash_route(closed_none) && closed_routes.ok && |ss|::callable_axes_require_closed(closed_routes.axes) == |ss|::OPEN_AXIS_NONE
+        && |ss|::callable_axes_has_crash_routes(closed_routes.axes) && !conflicting.ok && bytes_eq(
+        |ss|::open_axis_empty_clause(|ss|::OPEN_AXIS_REACHES),
+        "reaches none"
+    ) && bytes_eq(|ss|::open_axis_empty_clause(|ss|::OPEN_AXIS_CRASHES), "crashes none");
+
+    // OperationalModality & CallOperationalAcknowledgement
+    let ack_s: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
+        origin: |ss|::ACK_ORIGIN_SOURCE,
+        acknowledges_suspend: true,
+        acknowledges_block: false,
+        suspend_modality: |ss|::MODALITY_NEVER,
+        block_modality: |ss|::MODALITY_NEVER
+    };
+    let ack_b: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
+        origin: |ss|::ACK_ORIGIN_SOURCE,
+        acknowledges_suspend: false,
+        acknowledges_block: true,
+        suspend_modality: |ss|::MODALITY_NEVER,
+        block_modality: |ss|::MODALITY_NEVER
+    };
+    let ack_both: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
+        origin: |ss|::ACK_ORIGIN_SOURCE,
+        acknowledges_suspend: true,
+        acknowledges_block: true,
+        suspend_modality: |ss|::MODALITY_NEVER,
+        block_modality: |ss|::MODALITY_NEVER
+    };
+    let ack_must_s: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
+        origin: |ss|::ACK_ORIGIN_SOURCE,
+        acknowledges_suspend: true,
+        acknowledges_block: false,
+        suspend_modality: |ss|::MODALITY_MUST,
+        block_modality: |ss|::MODALITY_NEVER
+    };
+    let ack_ok: bool = |ss|::ack_require_envelope(ack_s, true, true) == |ss|::ACK_CHECK_NEED_BLOCK && |ss|::ack_require_envelope(ack_b, true, true) == |ss|::ACK_CHECK_NEED_SUSPEND
+        && |ss|::ack_require_envelope(ack_both, true, true) == |ss|::ACK_CHECK_OK && |ss|::ack_require_envelope(ack_both, false, false) == |ss|::ACK_CHECK_OK
+        && |ss|::ack_require_envelope(|ss|::ack_default(), false, true) == |ss|::ACK_CHECK_NEED_BLOCK && |ss|::ack_require_modalities(
+        ack_must_s,
+        |ss|::MODALITY_MAY,
+        |ss|::MODALITY_NEVER
+    ) == |ss|::ACK_CHECK_BARE_SUSPEND_REQUIRES_MUST && |ss|::ack_require_modalities(ack_must_s, |ss|::MODALITY_MUST, |ss|::MODALITY_NEVER) == |ss|::ACK_CHECK_OK
+        && |ss|::modality_join_branch(|ss|::MODALITY_NEVER, |ss|::MODALITY_MUST) == |ss|::MODALITY_MAY && |ss|::modality_compose_seq(
+        |ss|::MODALITY_MAY,
+        |ss|::MODALITY_MUST
+    ) == |ss|::MODALITY_MUST;
+
+    // ReferenceAccess & CarryPolicy
+    let strict: |ss|::CarryPolicy = |ss|::carry_policy_strict();
+    let perm: |ss|::CarryPolicy = |ss|::carry_policy_permissive();
+    let ref_carry_ok: bool = |ss|::ref_access_forms(|ss|::REF_MUTABLE, |ss|::REF_SHARED) && |ss|::ref_access_forms(|ss|::REF_MUTABLE, |ss|::REF_WRITE_ONLY)
+        && !|ss|::ref_access_forms(|ss|::REF_SHARED, |ss|::REF_MUTABLE) && !|ss|::ref_access_is_readable(|ss|::REF_WRITE_ONLY) && |ss|::ref_access_is_exclusive(|ss|::REF_WRITE_ONLY)
+        && |ss|::carry_policy_permits(perm, strict) && !|ss|::carry_policy_permits(strict, perm) && |ss|::carry_policy_same(
+        |ss|::carry_policy_intersect(perm, strict),
+        strict
+    );
+
+    // place_root & logical_filename & OperatorSpelling roundtrip
+    mutable lbl_buf: [u8; 32];
+    let lbl_len: u64 = |ss|::write_place_label("main", "items[0]", @mutable lbl_buf[..]);
+    let lbl_ok: bool = match lbl_len == 13u64 {
+        true -> bytes_eq(@lbl_buf[0..13], "main.items[0]"),
+        _ -> false
+    };
+    let pf_ok_span: |ss|::PlaceFieldSpan = |ss|::place_field_span("main", "main.a.b");
+    let pf_bad_span: |ss|::PlaceFieldSpan = |ss|::place_field_span("main", "mainline.a");
+    let place_ok: bool = lbl_ok && pf_ok_span.found && pf_ok_span.start == 5u64 && pf_ok_span.length == 3u64 && !pf_bad_span.found && |ss|::is_rooted_at(
+        "main",
+        "main"
+    ) && |ss|::is_rooted_at("main", "main.count") && !|ss|::is_rooted_at("main", "mainline") && !|ss|::is_rooted_at("self", "main.count") && |ss|::is_reserved_result("result")
+        && !|ss|::is_reserved_result("res") && |ss|::is_self_receiver("self") && !|ss|::is_self_receiver("this") && |ss|::logical_filename_is_valid("compiler/foo-bar_1.omg")
+        && !|ss|::logical_filename_is_valid("compiler//foo.omg") && !|ss|::logical_filename_is_valid("compiler/foo.rs") && !|ss|::logical_filename_is_valid(".omg");
+
+    walk_ops(0u64);
+
+    require_true(axes_ok && ack_ok && ref_carry_ok && place_ok);
+
+    machine walk_ops(
+        op: u64
+    )
+        requires op <= |ss|::OP_COUNT
+        crashes? Trap
+        terminates?
+    {
+        transition op >= |ss|::OP_COUNT {
+            true -> {
+            },
+            _ -> {
+                let op8: u8 = op as u8;
+                let sym: @[u8] = |ss|::operator_symbol(op8);
+                let back: |ss|::OperatorSpellingResult = |ss|::operator_from_symbol(sym);
+                require_true(sym.length > 0u64 && back.found && back.op == op8);
+                walk_ops(op + 1u64)
+            }
+        }
+    }
+}

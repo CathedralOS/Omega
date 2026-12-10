@@ -1,0 +1,962 @@
+// 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/source_semantics/`:
+// `cast_form.rs`, `operator_spelling.rs`, `callable_contract.rs`, `contract_result.rs`,
+// `logical_filename.rs`, `place_root.rs`, `receiver_binding.rs`, and `source_semantics.rs`.
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+// --- ReferenceAccess --------------------------------------------------------
+
+public const REF_SHARED: u8 = 0u8;
+public const REF_MUTABLE: u8 = 1u8;
+public const REF_WRITE_ONLY: u8 = 2u8;
+
+public machine ref_access_is_exclusive(
+    access: u8
+) -> bool
+    reaches none
+{
+    access == REF_MUTABLE || access == REF_WRITE_ONLY
+}
+
+public machine ref_access_is_readable(
+    access: u8
+) -> bool
+    reaches none
+{
+    access != REF_WRITE_ONLY
+}
+
+public machine ref_access_forms(
+    parent: u8,
+    lent: u8
+) -> bool
+    reaches none
+{
+    transition {
+        parent == REF_SHARED -> (lent == REF_SHARED),
+        parent == REF_MUTABLE -> (lent == REF_MUTABLE || lent == REF_SHARED || lent == REF_WRITE_ONLY),
+        parent == REF_WRITE_ONLY -> (lent == REF_WRITE_ONLY),
+        _ -> false
+    }
+}
+
+public machine ref_access_borrow_prefix(
+    access: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        access == REF_MUTABLE -> "@mutable ",
+        access == REF_WRITE_ONLY -> "@write ",
+        _ -> "@"
+    }
+}
+
+public machine ref_access_name(
+    access: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        access == REF_SHARED -> "shared",
+        access == REF_MUTABLE -> "mutable",
+        access == REF_WRITE_ONLY -> "write_only",
+        _ -> ""
+    }
+}
+
+// --- CastForm / CastEntryKind / CastEntry -----------------------------------
+
+public const CAST_FORM_VALUE: u8 = 0u8;
+public const CAST_FORM_RECAST: u8 = 1u8;
+public const CAST_FORM_ENTRY: u8 = 2u8;
+
+public const CAST_ENTRY_KEEP: u8 = 0u8;
+public const CAST_ENTRY_REMOVE: u8 = 1u8;
+public const CAST_ENTRY_ADD: u8 = 2u8;
+
+public machine cast_entry_kind_sign(
+    kind: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        kind == CAST_ENTRY_KEEP -> "=",
+        kind == CAST_ENTRY_REMOVE -> "-",
+        kind == CAST_ENTRY_ADD -> "+",
+        _ -> ""
+    }
+}
+
+public data CastEntry [copy] {
+    kind: u8;
+    first: bool;
+    after_carrier: bool;
+    slice_element: bool;
+}
+
+public data CastForm [copy] {
+    tag: u8;
+    recast_access: u8;
+    entry: CastEntry;
+}
+
+public machine cast_form_value(
+) -> CastForm
+    reaches none
+{
+    CastForm {
+        tag: CAST_FORM_VALUE,
+        recast_access: REF_SHARED,
+        entry: CastEntry {
+            kind: CAST_ENTRY_KEEP,
+            first: false,
+            after_carrier: false,
+            slice_element: false
+        }
+    }
+}
+
+public machine cast_form_recast(
+    access: u8
+) -> CastForm
+    reaches none
+{
+    CastForm {
+        tag: CAST_FORM_RECAST,
+        recast_access: access,
+        entry: CastEntry {
+            kind: CAST_ENTRY_KEEP,
+            first: false,
+            after_carrier: false,
+            slice_element: false
+        }
+    }
+}
+
+public machine cast_form_entry(
+    entry: CastEntry
+) -> CastForm
+    reaches none
+{
+    CastForm {
+        tag: CAST_FORM_ENTRY,
+        recast_access: REF_SHARED,
+        entry: entry
+    }
+}
+
+public machine cast_form_is_recast(
+    form: CastForm
+) -> bool
+    reaches none
+{
+    form.tag == CAST_FORM_RECAST
+}
+
+public machine cast_form_has_entry(
+    form: CastForm
+) -> bool
+    reaches none
+{
+    form.tag == CAST_FORM_ENTRY
+}
+
+// --- OperatorSpelling -------------------------------------------------------
+
+public const OP_ADD: u8 = 0u8;
+public const OP_SUBTRACT: u8 = 1u8;
+public const OP_MULTIPLY: u8 = 2u8;
+public const OP_DIVIDE: u8 = 3u8;
+public const OP_MODULO: u8 = 4u8;
+public const OP_BIT_AND: u8 = 5u8;
+public const OP_BIT_OR: u8 = 6u8;
+public const OP_BIT_XOR: u8 = 7u8;
+public const OP_BIT_NOT: u8 = 8u8;
+public const OP_SHIFT_LEFT: u8 = 9u8;
+public const OP_SHIFT_RIGHT: u8 = 10u8;
+public const OP_EQUAL: u8 = 11u8;
+public const OP_NOT_EQUAL: u8 = 12u8;
+public const OP_LESS: u8 = 13u8;
+public const OP_LESS_EQUAL: u8 = 14u8;
+public const OP_GREATER: u8 = 15u8;
+public const OP_GREATER_EQUAL: u8 = 16u8;
+public const OP_INDEX: u8 = 17u8;
+public const OP_RANGE: u8 = 18u8;
+public const OP_COUNT: u64 = 19u64;
+
+public data OperatorSpellingResult [copy] {
+    found: bool;
+    op: u8;
+}
+
+public machine operator_from_symbol(
+    symbol: @[u8]
+) -> OperatorSpellingResult
+    reaches none
+{
+    transition {
+        bytes_eq(symbol, "+") -> OperatorSpellingResult { found: true, op: OP_ADD },
+        bytes_eq(symbol, "-") -> OperatorSpellingResult { found: true, op: OP_SUBTRACT },
+        bytes_eq(symbol, "*") -> OperatorSpellingResult { found: true, op: OP_MULTIPLY },
+        bytes_eq(symbol, "/") -> OperatorSpellingResult { found: true, op: OP_DIVIDE },
+        bytes_eq(symbol, "%") -> OperatorSpellingResult { found: true, op: OP_MODULO },
+        bytes_eq(symbol, "&") -> OperatorSpellingResult { found: true, op: OP_BIT_AND },
+        bytes_eq(symbol, "|") -> OperatorSpellingResult { found: true, op: OP_BIT_OR },
+        bytes_eq(symbol, "^") -> OperatorSpellingResult { found: true, op: OP_BIT_XOR },
+        bytes_eq(symbol, "~") -> OperatorSpellingResult { found: true, op: OP_BIT_NOT },
+        bytes_eq(symbol, "<<") -> OperatorSpellingResult { found: true, op: OP_SHIFT_LEFT },
+        bytes_eq(symbol, ">>") -> OperatorSpellingResult { found: true, op: OP_SHIFT_RIGHT },
+        bytes_eq(symbol, "==") -> OperatorSpellingResult { found: true, op: OP_EQUAL },
+        bytes_eq(symbol, "!=") -> OperatorSpellingResult { found: true, op: OP_NOT_EQUAL },
+        bytes_eq(symbol, "<") -> OperatorSpellingResult { found: true, op: OP_LESS },
+        bytes_eq(symbol, "<=") -> OperatorSpellingResult { found: true, op: OP_LESS_EQUAL },
+        bytes_eq(symbol, ">") -> OperatorSpellingResult { found: true, op: OP_GREATER },
+        bytes_eq(symbol, ">=") -> OperatorSpellingResult { found: true, op: OP_GREATER_EQUAL },
+        bytes_eq(symbol, "[]") -> OperatorSpellingResult { found: true, op: OP_INDEX },
+        bytes_eq(symbol, "[..]") -> OperatorSpellingResult { found: true, op: OP_RANGE },
+        _ -> OperatorSpellingResult { found: false, op: OP_ADD }
+    }
+}
+
+public machine operator_symbol(
+    op: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        op == OP_ADD -> "+",
+        op == OP_SUBTRACT -> "-",
+        op == OP_MULTIPLY -> "*",
+        op == OP_DIVIDE -> "/",
+        op == OP_MODULO -> "%",
+        op == OP_BIT_AND -> "&",
+        op == OP_BIT_OR -> "|",
+        op == OP_BIT_XOR -> "^",
+        op == OP_BIT_NOT -> "~",
+        op == OP_SHIFT_LEFT -> "<<",
+        op == OP_SHIFT_RIGHT -> ">>",
+        op == OP_EQUAL -> "==",
+        op == OP_NOT_EQUAL -> "!=",
+        op == OP_LESS -> "<",
+        op == OP_LESS_EQUAL -> "<=",
+        op == OP_GREATER -> ">",
+        op == OP_GREATER_EQUAL -> ">=",
+        op == OP_INDEX -> "[]",
+        op == OP_RANGE -> "[..]",
+        _ -> ""
+    }
+}
+
+// --- CallableContractAxes ---------------------------------------------------
+
+public const REACH_AXIS_OPEN: u8 = 0u8;
+public const REACH_AXIS_CLOSED: u8 = 1u8;
+
+public const CRASH_AXIS_OPEN: u8 = 0u8;
+public const CRASH_AXIS_CLOSED_NONE: u8 = 1u8;
+public const CRASH_AXIS_CLOSED_ROUTES: u8 = 2u8;
+
+public const OPEN_AXIS_NONE: u8 = 0u8;
+public const OPEN_AXIS_REACHES: u8 = 1u8;
+public const OPEN_AXIS_CRASHES: u8 = 2u8;
+
+public machine open_axis_clause_name(
+    axis: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        axis == OPEN_AXIS_REACHES -> "reaches",
+        axis == OPEN_AXIS_CRASHES -> "crashes",
+        _ -> ""
+    }
+}
+
+public machine open_axis_empty_clause(
+    axis: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        axis == OPEN_AXIS_REACHES -> "reaches none",
+        axis == OPEN_AXIS_CRASHES -> "crashes none",
+        _ -> ""
+    }
+}
+
+public data CallableContractAxes [copy] {
+    reaches_axis: u8;
+    crashes_axis: u8;
+}
+
+public data CallableContractAxesResult [copy] {
+    ok: bool;
+    axes: CallableContractAxes;
+}
+
+public machine callable_axes_open(
+) -> CallableContractAxes
+    reaches none
+{
+    CallableContractAxes { reaches_axis: REACH_AXIS_OPEN, crashes_axis: CRASH_AXIS_OPEN }
+}
+
+public machine callable_axes_closed_none(
+) -> CallableContractAxes
+    reaches none
+{
+    CallableContractAxes {
+        reaches_axis: REACH_AXIS_CLOSED,
+        crashes_axis: CRASH_AXIS_CLOSED_NONE
+    }
+}
+
+public machine callable_axes_from_clauses(
+    has_reaches_clause: bool,
+    declares_no_crash_route: bool,
+    has_crash_routes: bool
+) -> CallableContractAxesResult
+    reaches none
+{
+    transition declares_no_crash_route && has_crash_routes {
+        true -> CallableContractAxesResult { ok: false, axes: callable_axes_open() },
+        _ -> {
+            let r: u8 = match has_reaches_clause {
+                true -> REACH_AXIS_CLOSED,
+                _ -> REACH_AXIS_OPEN
+            };
+            let c: u8 = match declares_no_crash_route {
+                true -> CRASH_AXIS_CLOSED_NONE,
+                _ ->
+                    match has_crash_routes {
+                        true -> CRASH_AXIS_CLOSED_ROUTES,
+                        _ -> CRASH_AXIS_OPEN
+                    }
+            };
+            CallableContractAxesResult {
+                ok: true,
+                axes: CallableContractAxes { reaches_axis: r, crashes_axis: c }
+            }
+        }
+    }
+}
+
+public machine callable_axes_require_closed(
+    axes: CallableContractAxes
+) -> u8
+    reaches none
+{
+    transition {
+        axes.reaches_axis == REACH_AXIS_OPEN -> OPEN_AXIS_REACHES,
+        axes.crashes_axis == CRASH_AXIS_OPEN -> OPEN_AXIS_CRASHES,
+        _ -> OPEN_AXIS_NONE
+    }
+}
+
+public machine callable_axes_is_closed(
+    axes: CallableContractAxes
+) -> bool
+    reaches none
+{
+    axes.reaches_axis == REACH_AXIS_CLOSED && axes.crashes_axis != CRASH_AXIS_OPEN
+}
+
+public machine callable_axes_declares_no_crash_route(
+    axes: CallableContractAxes
+) -> bool
+    reaches none
+{
+    axes.crashes_axis == CRASH_AXIS_CLOSED_NONE
+}
+
+public machine callable_axes_has_crash_routes(
+    axes: CallableContractAxes
+) -> bool
+    reaches none
+{
+    axes.crashes_axis == CRASH_AXIS_CLOSED_ROUTES
+}
+
+// --- Pattern / LocalBindingRole / Multiplicity / Relevance / Supply ---------
+
+public const PATTERN_COMPONENT_FIELDS: u8 = 0u8;
+public const PATTERN_COMPONENT_CASE: u8 = 1u8;
+
+public const PATTERN_SELECTOR_NAME: u8 = 0u8;
+public const PATTERN_SELECTOR_POSITION: u8 = 1u8;
+public const PATTERN_SELECTOR_REST: u8 = 2u8;
+
+public data PatternSelector [copy] {
+    tag: u8;
+    position: u32;
+}
+
+public const ROLE_VALUE: u8 = 0u8;
+public const ROLE_DISPATCH_SUBJECT: u8 = 1u8;
+public const ROLE_ASSEMBLY_REGISTER: u8 = 2u8;
+public const ROLE_ATOMIC_OBSERVED_RESULT: u8 = 3u8;
+public const ROLE_RECORD_PATTERN: u8 = 4u8;
+public const ROLE_ARM_PATTERN: u8 = 5u8;
+public const ROLE_DISPATCH_OBSERVATION: u8 = 6u8;
+
+public machine local_role_is_runtime_binding(
+    role: u8
+) -> bool
+    reaches none
+{
+    role == ROLE_VALUE || role == ROLE_DISPATCH_SUBJECT || role == ROLE_DISPATCH_OBSERVATION || role == ROLE_ATOMIC_OBSERVED_RESULT || role == ROLE_ASSEMBLY_REGISTER
+}
+
+public machine local_role_has_ordinary_initializer(
+    role: u8
+) -> bool
+    reaches none
+{
+    role == ROLE_VALUE || role == ROLE_DISPATCH_SUBJECT || role == ROLE_DISPATCH_OBSERVATION
+}
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const RELEVANCE_RELEVANT: u8 = 0u8;
+public const RELEVANCE_ERASED: u8 = 1u8;
+
+public machine relevance_is_erased(
+    r: u8
+) -> bool
+    reaches none
+{
+    r == RELEVANCE_ERASED
+}
+
+public const SUPPLY_CHECKED_SHAPE: u8 = 0u8;
+public const SUPPLY_BOUNDARY_OPAQUE: u8 = 1u8;
+
+// --- CarryPolicy ------------------------------------------------------------
+
+public const CARRY_SUSPENSION_FORBIDDEN: u8 = 0u8;
+public const CARRY_SUSPENSION_ALLOWED: u8 = 1u8;
+
+public const CARRY_CPU_ORIGIN: u8 = 0u8;
+public const CARRY_CPU_ANY: u8 = 1u8;
+
+public const CARRY_HOST_THREAD_ORIGIN: u8 = 0u8;
+public const CARRY_HOST_THREAD_ANY: u8 = 1u8;
+
+public const CARRY_ADDRESS_STABLE: u8 = 0u8;
+public const CARRY_ADDRESS_MOVABLE: u8 = 1u8;
+
+public data CarryPolicy [copy] {
+    suspension: u8;
+    cpu: u8;
+    host_thread: u8;
+    address: u8;
+}
+
+public machine carry_policy_strict(
+) -> CarryPolicy
+    reaches none
+{
+    CarryPolicy {
+        suspension: CARRY_SUSPENSION_FORBIDDEN,
+        cpu: CARRY_CPU_ORIGIN,
+        host_thread: CARRY_HOST_THREAD_ORIGIN,
+        address: CARRY_ADDRESS_STABLE
+    }
+}
+
+public machine carry_policy_permissive(
+) -> CarryPolicy
+    reaches none
+{
+    CarryPolicy {
+        suspension: CARRY_SUSPENSION_ALLOWED,
+        cpu: CARRY_CPU_ANY,
+        host_thread: CARRY_HOST_THREAD_ANY,
+        address: CARRY_ADDRESS_MOVABLE
+    }
+}
+
+public machine carry_policy_same(
+    a: CarryPolicy,
+    b: CarryPolicy
+) -> bool
+    reaches none
+{
+    a.suspension == b.suspension && a.cpu == b.cpu && a.host_thread == b.host_thread && a.address == b.address
+}
+
+public machine carry_policy_permits(
+    policy: CarryPolicy,
+    required: CarryPolicy
+) -> bool
+    reaches none
+{
+    (required.suspension == CARRY_SUSPENSION_FORBIDDEN || policy.suspension == CARRY_SUSPENSION_ALLOWED) && (required.cpu == CARRY_CPU_ORIGIN
+        || policy.cpu == CARRY_CPU_ANY) && (required.host_thread == CARRY_HOST_THREAD_ORIGIN || policy.host_thread == CARRY_HOST_THREAD_ANY) && (required.address == CARRY_ADDRESS_STABLE
+        || policy.address == CARRY_ADDRESS_MOVABLE)
+}
+
+public machine carry_policy_intersect(
+    a: CarryPolicy,
+    b: CarryPolicy
+) -> CarryPolicy
+    reaches none
+{
+    let susp: u8 = match a.suspension == CARRY_SUSPENSION_ALLOWED && b.suspension == CARRY_SUSPENSION_ALLOWED {
+        true -> CARRY_SUSPENSION_ALLOWED,
+        _ -> CARRY_SUSPENSION_FORBIDDEN
+    };
+    let cpu: u8 = match a.cpu == CARRY_CPU_ANY && b.cpu == CARRY_CPU_ANY {
+        true -> CARRY_CPU_ANY,
+        _ -> CARRY_CPU_ORIGIN
+    };
+    let thread: u8 = match a.host_thread == CARRY_HOST_THREAD_ANY && b.host_thread == CARRY_HOST_THREAD_ANY {
+        true -> CARRY_HOST_THREAD_ANY,
+        _ -> CARRY_HOST_THREAD_ORIGIN
+    };
+    let addr: u8 = match a.address == CARRY_ADDRESS_MOVABLE && b.address == CARRY_ADDRESS_MOVABLE {
+        true -> CARRY_ADDRESS_MOVABLE,
+        _ -> CARRY_ADDRESS_STABLE
+    };
+    CarryPolicy {
+        suspension: susp,
+        cpu: cpu,
+        host_thread: thread,
+        address: addr
+    }
+}
+
+// --- OperationalModality & CallOperationalAcknowledgement -------------------
+
+public const MODALITY_NEVER: u8 = 0u8;
+public const MODALITY_MAY: u8 = 1u8;
+public const MODALITY_MUST: u8 = 2u8;
+
+public machine modality_is_possible(
+    m: u8
+) -> bool
+    reaches none
+{
+    m != MODALITY_NEVER
+}
+
+public machine modality_is_guaranteed(
+    m: u8
+) -> bool
+    reaches none
+{
+    m == MODALITY_MUST
+}
+
+public machine modality_satisfies(
+    actual: u8,
+    ceiling: u8
+) -> bool
+    reaches none
+{
+    transition {
+        ceiling == MODALITY_MAY -> true,
+        ceiling == MODALITY_NEVER -> (actual == MODALITY_NEVER),
+        ceiling == MODALITY_MUST -> (actual == MODALITY_MUST),
+        _ -> false
+    }
+}
+
+public machine modality_join_branch(
+    a: u8,
+    b: u8
+) -> u8
+    reaches none
+{
+    transition {
+        a == MODALITY_NEVER && b == MODALITY_NEVER -> MODALITY_NEVER,
+        a == MODALITY_MUST && b == MODALITY_MUST -> MODALITY_MUST,
+        _ -> MODALITY_MAY
+    }
+}
+
+public machine modality_compose_seq(
+    a: u8,
+    b: u8
+) -> u8
+    reaches none
+{
+    transition {
+        a == MODALITY_MUST || b == MODALITY_MUST -> MODALITY_MUST,
+        a == MODALITY_MAY || b == MODALITY_MAY -> MODALITY_MAY,
+        _ -> MODALITY_NEVER
+    }
+}
+
+public machine modality_from_may_must(
+    may: bool,
+    must: bool
+) -> u8
+    reaches none
+{
+    transition {
+        must -> MODALITY_MUST,
+        may -> MODALITY_MAY,
+        _ -> MODALITY_NEVER
+    }
+}
+
+public const ACK_ORIGIN_SOURCE: u8 = 0u8;
+public const ACK_ORIGIN_COMPILER_SYNTHESIZED: u8 = 1u8;
+
+public data CallOperationalAcknowledgement [copy] {
+    origin: u8;
+    acknowledges_suspend: bool;
+    acknowledges_block: bool;
+    suspend_modality: u8;
+    block_modality: u8;
+}
+
+public machine ack_default(
+) -> CallOperationalAcknowledgement
+    reaches none
+{
+    CallOperationalAcknowledgement {
+        origin: ACK_ORIGIN_SOURCE,
+        acknowledges_suspend: false,
+        acknowledges_block: false,
+        suspend_modality: MODALITY_NEVER,
+        block_modality: MODALITY_NEVER
+    }
+}
+
+public machine ack_effective_suspend_modality(
+    ack: CallOperationalAcknowledgement
+) -> u8
+    reaches none
+{
+    transition ack.suspend_modality == MODALITY_NEVER && ack.acknowledges_suspend {
+        true -> MODALITY_MAY,
+        _ -> ack.suspend_modality
+    }
+}
+
+public machine ack_effective_block_modality(
+    ack: CallOperationalAcknowledgement
+) -> u8
+    reaches none
+{
+    transition ack.block_modality == MODALITY_NEVER && ack.acknowledges_block {
+        true -> MODALITY_MAY,
+        _ -> ack.block_modality
+    }
+}
+
+// 0 = OK, 1 = both mismatch, 2 = bare suspends on non-must, 3 = needs suspend,
+// 4 = bare blocks on non-must, 5 = needs block.
+public const ACK_CHECK_OK: u8 = 0u8;
+public const ACK_CHECK_NEED_BOTH: u8 = 1u8;
+public const ACK_CHECK_BARE_SUSPEND_REQUIRES_MUST: u8 = 2u8;
+public const ACK_CHECK_NEED_SUSPEND: u8 = 3u8;
+public const ACK_CHECK_BARE_BLOCK_REQUIRES_MUST: u8 = 4u8;
+public const ACK_CHECK_NEED_BLOCK: u8 = 5u8;
+
+public machine ack_require_modalities(
+    ack: CallOperationalAcknowledgement,
+    suspends: u8,
+    blocks: u8
+) -> u8
+    reaches none
+{
+    let ack_s: u8 = ack_effective_suspend_modality(ack);
+    let ack_b: u8 = ack_effective_block_modality(ack);
+    let s_ok: bool = modality_satisfies(suspends, ack_s);
+    let b_ok: bool = modality_satisfies(blocks, ack_b);
+    transition {
+        !s_ok && !b_ok -> ACK_CHECK_NEED_BOTH,
+        !s_ok && ack_s == MODALITY_MUST && suspends != MODALITY_MUST -> ACK_CHECK_BARE_SUSPEND_REQUIRES_MUST,
+        !s_ok -> ACK_CHECK_NEED_SUSPEND,
+        !b_ok && ack_b == MODALITY_MUST && blocks != MODALITY_MUST -> ACK_CHECK_BARE_BLOCK_REQUIRES_MUST,
+        !b_ok -> ACK_CHECK_NEED_BLOCK,
+        _ -> ACK_CHECK_OK
+    }
+}
+
+public machine ack_require_envelope(
+    ack: CallOperationalAcknowledgement,
+    suspends: bool,
+    blocks: bool
+) -> u8
+    reaches none
+{
+    let need_s: bool = suspends && !ack.acknowledges_suspend && !modality_is_possible(ack.suspend_modality);
+    let need_b: bool = blocks && !ack.acknowledges_block && !modality_is_possible(ack.block_modality);
+    transition {
+        need_s && need_b -> ACK_CHECK_NEED_BOTH,
+        need_s -> ACK_CHECK_NEED_SUSPEND,
+        need_b -> ACK_CHECK_NEED_BLOCK,
+        _ -> ACK_CHECK_OK
+    }
+}
+
+// --- DomainPredicatePresence & DomainClassification -------------------------
+
+public const DOMAIN_PRED_ABSENT: u8 = 0u8;
+public const DOMAIN_PRED_PRESENT: u8 = 1u8;
+
+public machine domain_pred_is_present(
+    p: u8
+) -> bool
+    reaches none
+{
+    p == DOMAIN_PRED_PRESENT
+}
+
+public machine domain_pred_as_str(
+    p: u8
+) -> @[u8]
+    reaches none
+{
+    transition p == DOMAIN_PRED_PRESENT {
+        true -> "present",
+        _ -> "bodyless"
+    }
+}
+
+public const DOMAIN_CLASS_PROGRESS_PROFILE: u8 = 0u8;
+
+public machine domain_class_as_str(
+    c: u8
+) -> @[u8]
+    reaches none
+{
+    let _c: u8 = c;
+    "progress_profile"
+}
+
+// --- contract_result / receiver_binding / place_root / logical_filename -----
+
+public const PLACE_MEMBER_SEPARATOR: u8 = 46u8; // '.'
+
+public machine reserved_result_name(
+) -> @[u8]
+    reaches none
+{
+    "result"
+}
+
+public machine self_receiver_name(
+) -> @[u8]
+    reaches none
+{
+    "self"
+}
+
+public machine is_reserved_result(
+    name: @[u8]
+) -> bool
+    reaches none
+{
+    bytes_eq(name, "result")
+}
+
+public machine is_self_receiver(
+    name: @[u8]
+) -> bool
+    reaches none
+{
+    bytes_eq(name, "self")
+}
+
+public data PlaceFieldSpan [copy] {
+    found: bool;
+    start: u64;
+    length: u64;
+}
+
+public machine place_field_span(
+    root: @[u8],
+    label: @[u8]
+) -> PlaceFieldSpan
+    reaches none
+{
+    transition {
+        label.length <= root.length -> PlaceFieldSpan { found: false, start: 0u64, length: 0u64 },
+        prefix_eq(root, label, 0u64) && label[root.length] == PLACE_MEMBER_SEPARATOR -> {
+            let start: u64 = root.length + 1u64;
+            PlaceFieldSpan { found: true, start: start, length: label.length - start }
+        },
+        _ -> PlaceFieldSpan { found: false, start: 0u64, length: 0u64 }
+    }
+
+    machine prefix_eq(
+        root: @[u8],
+        label: @[u8],
+        idx: u64
+    ) -> bool
+        requires root.length < label.length, idx <= root.length
+        reaches none
+        terminates by root.length - idx
+    {
+        transition {
+            idx >= root.length -> true,
+            root[idx] != label[idx] -> false,
+            _ -> prefix_eq(root, label, idx + 1u64)
+        }
+    }
+}
+
+public machine is_rooted_at(
+    root: @[u8],
+    label: @[u8]
+) -> bool
+    reaches none
+{
+    bytes_eq(root, label) || place_field_span(root, label).found
+}
+
+public machine write_place_label(
+    root: @[u8],
+    field: @[u8],
+    out: @mutable [u8]
+) -> u64
+    reaches none
+{
+    transition root.length >= out.length {
+        true -> 0u64,
+        _ -> {
+            let prefix: u64 = root.length + 1u64;
+            let avail: u64 = out.length - prefix;
+            transition field.length > avail {
+                true -> 0u64,
+                _ -> {
+                    copy_bytes(root, out, 0u64, 0u64);
+                    out[root.length] = PLACE_MEMBER_SEPARATOR;
+                    copy_bytes(field, out, prefix, 0u64);
+                    let unused: u64 = avail - field.length;
+                    out.length - unused
+                }
+            }
+        }
+    }
+
+    machine copy_bytes(
+        src: @[u8],
+        dst: @mutable [u8],
+        base: u64,
+        idx: u64
+    )
+        requires base <= dst.length, src.length <= dst.length - base, idx <= src.length
+        reaches none
+        terminates by src.length - idx
+    {
+        transition idx >= src.length {
+            true -> {
+            },
+            _ -> {
+                dst[base + idx] = src[idx];
+                copy_bytes(src, dst, base, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine is_ascii_alnum_or_sep(
+    b: u8
+) -> bool
+    reaches none
+{
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 || b == 45u8
+}
+
+public machine logical_filename_is_component(
+    text: @[u8]
+) -> bool
+    reaches none
+{
+    transition text.length == 0u64 {
+        true -> false,
+        _ -> check_all(text, 0u64)
+    }
+
+    machine check_all(
+        text: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= text.length
+        reaches none
+        terminates by text.length - idx
+    {
+        transition {
+            idx >= text.length -> true,
+            is_ascii_alnum_or_sep(text[idx]) -> check_all(text, idx + 1u64),
+            _ -> false
+        }
+    }
+}
+
+public machine logical_filename_is_valid(
+    text: @[u8]
+) -> bool
+    reaches none
+{
+    transition text.length <= 4u64 {
+        true -> false,
+        _ -> {
+            let stem_len: u64 = text.length - 4u64;
+            let has_ext: bool = text[stem_len] == 46u8 && text[stem_len + 1u64] == 111u8 && text[stem_len + 2u64] == 109u8 && text[stem_len + 3u64] == 103u8;
+            transition has_ext {
+                true -> check_stem(text, stem_len, 0u64, 0u64),
+                _ -> false
+            }
+        }
+    }
+
+    machine check_stem(
+        text: @[u8],
+        stem_len: u64,
+        idx: u64,
+        comp_len: u64
+    ) -> bool
+        requires stem_len <= text.length, idx <= stem_len, comp_len <= idx
+        reaches none
+        terminates by stem_len - idx
+    {
+        transition idx >= stem_len {
+            true -> (comp_len > 0u64),
+            _ -> {
+                let b: u8 = text[idx];
+                transition {
+                    b == 47u8 && comp_len == 0u64 -> false,
+                    b == 47u8 -> check_stem(text, stem_len, idx + 1u64, 0u64),
+                    is_ascii_alnum_or_sep(b) -> check_stem(text, stem_len, idx + 1u64, comp_len + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+}

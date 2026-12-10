@@ -6,6 +6,7 @@ use declaration-scope/declaration_scope_test.omg as dstest;
 use numerics/numerics_test.omg as numtest;
 use declaration-identity/declaration_identity_test.omg as ditest;
 use numeric-literals/numeric_literals_test.omg as nltest;
+use language-core/language_core_test.omg as lctest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -19,4 +20,5 @@ machine build(
     _ = builder.tests.group::<|numtest|::NumericsTests::run, |numtest|::with_numerics_bufs>();
     _ = builder.tests.group::<|ditest|::DeclIdTests::run>();
     _ = builder.tests.group::<|nltest|::NumericLiteralsTests::run, |nltest|::with_numlit_bufs>();
+    _ = builder.tests.group::<|lctest|::LanguageCoreTests::run>();
 }
