@@ -1,0 +1,941 @@
+// Packed flat-matrix dominator solver mirroring
+// `source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit/src/dominance.rs`
+// and `structural_places.rs::dominators`.
+//
+// Keeps exact dominator membership in a single contiguous `rows` buffer
+// (`block_count * word_count` 64-bit words) with CSR outgoing adjacency and
+// iterative reverse-postorder worklist traversal.
+
+public const MAX_DOM_BLOCKS: u64 = 128u64;
+public const MAX_DOM_WORDS: u64 = 2u64;
+public const MAX_DOM_MATRIX_WORDS: u64 = 256u64;
+public const MAX_DOM_EDGES: u64 = 512u64;
+const U64_ALL_ONES: u64 = 18446744073709551615u64;
+
+public data DominatorSets {
+    block_count: u64;
+    word_count: u64;
+    blocks: [u64; 128];
+    rows: [u64; 256];
+}
+
+public data DomScratch {
+    out_offsets: [u64; 129];
+    out_cursor: [u64; 128];
+    out_targets: [u64; 512];
+    order: [u64; 128];
+    seen: [bool; 128];
+    stack_node: [u64; 128];
+    stack_edge: [u64; 128];
+    dirty: [bool; 128];
+    next_row: [u64; 2];
+}
+
+public data DomLookup [copy] {
+    found: bool;
+    position: u64;
+}
+
+machine find_block_pos_loop(
+    blocks: @[u64],
+    count: u64,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> DomLookup
+    requires lo <= hi && hi <= count && count <=
+    blocks.length
+    ensures !result.found || result.position < count
+    terminates by rem
+{
+    transition lo < hi && rem > 0u64 {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let val: u64 = blocks[mid];
+            match val == target {
+                true -> DomLookup { found: true, position: mid },
+                _ ->
+                    match val < target {
+                        true -> find_block_pos_loop(blocks, count, target, mid + 1u64, hi, rem - 1u64),
+                        _ -> find_block_pos_loop(blocks, count, target, lo, mid, rem - 1u64)
+                    }
+            }
+        },
+        _ -> DomLookup { found: false, position: 0u64 }
+    }
+}
+
+machine find_block_pos(
+    blocks: @[u64],
+    count: u64,
+    target: u64
+) -> DomLookup
+    requires count <=
+    blocks.length
+    ensures !result.found || result.position < count
+{
+    find_block_pos_loop(blocks, count, target, 0u64, count, count)
+}
+
+machine check_blocks_sorted_loop(
+    blocks: @[u64],
+    i: u64
+) -> bool
+    requires
+    blocks.length > 1u64 && i <=
+    blocks.length - 1u64
+    terminates by
+    blocks.length - 1u64 - i
+{
+    transition i < blocks.length - 1u64 {
+        true ->
+            match blocks[i] >= blocks[i + 1u64] {
+                true -> false,
+                _ -> check_blocks_sorted_loop(blocks, i + 1u64)
+            },
+        _ -> true
+    }
+}
+
+machine blocks_strictly_sorted(
+    blocks: @[u64]
+) -> bool {
+    match blocks.length <= 1u64 {
+        true -> true,
+        _ -> check_blocks_sorted_loop(blocks, 0u64)
+    }
+}
+
+machine check_csr_offsets(
+    block_count: u64,
+    offsets: @[u64],
+    i: u64
+) -> bool
+    requires block_count <= MAX_DOM_BLOCKS && offsets.length == block_count + 1u64 && i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        true ->
+            match offsets[i] > offsets[i + 1u64] {
+                true -> false,
+                _ -> check_csr_offsets(block_count, offsets, i + 1u64)
+            },
+        _ -> true
+    }
+}
+
+machine check_csr_edges(
+    block_count: u64,
+    edges: @[u64],
+    total: u64,
+    e: u64
+) -> bool
+    requires total <= edges.length && e <= total
+    terminates by total - e
+{
+    transition e < total {
+        true ->
+            match edges[e] >= block_count {
+                true -> false,
+                _ -> check_csr_edges(block_count, edges, total, e + 1u64)
+            },
+        _ -> true
+    }
+}
+
+machine validate_csr(
+    block_count: u64,
+    offsets: @[u64],
+    edges: @[u64]
+) -> bool
+    requires block_count <= MAX_DOM_BLOCKS
+{
+    match offsets.length == block_count + 1u64 {
+        true ->
+            match offsets[0u64] == 0u64 && check_csr_offsets(block_count, offsets, 0u64) {
+                true -> {
+                    let total_edges: u64 = offsets[block_count];
+                    match total_edges <= edges.length && total_edges <= MAX_DOM_EDGES {
+                        true -> check_csr_edges(block_count, edges, total_edges, 0u64),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+machine zero_out_offsets(
+    scratch: @mutable DomScratch,
+    i: u64,
+    limit: u64
+)
+    requires limit <= MAX_DOM_BLOCKS + 1u64 && i <= limit
+    terminates by limit - i
+{
+    transition i < limit {
+        true -> {
+            scratch.out_offsets[i] = 0u64;
+            zero_out_offsets(scratch, i + 1u64, limit)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine count_pred_edges(
+    block_count: u64,
+    inc_sources: @[u64],
+    e: u64,
+    end: u64,
+    scratch: @mutable DomScratch
+)
+    requires block_count <= MAX_DOM_BLOCKS && e <= end && end <= inc_sources.length
+    terminates by end - e
+{
+    transition e < end {
+        true -> {
+            let pred: u64 = inc_sources[e];
+            match pred < block_count {
+                true -> {
+                    let next_slot: u64 = pred + 1u64;
+                    match scratch.out_offsets[next_slot] < MAX_DOM_EDGES {
+                        true -> {
+                            scratch.out_offsets[next_slot] = scratch.out_offsets[next_slot] + 1u64;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            count_pred_edges(block_count, inc_sources, e + 1u64, end, scratch)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine count_all_degrees(
+    block_count: u64,
+    inc_offsets: @[u64],
+    inc_sources: @[u64],
+    target: u64,
+    scratch: @mutable DomScratch
+)
+    requires block_count <= MAX_DOM_BLOCKS && inc_offsets.length == block_count + 1u64 && target <= block_count
+    terminates by block_count - target
+{
+    transition target < block_count {
+        true -> {
+            let start: u64 = inc_offsets[target];
+            let end: u64 = inc_offsets[target + 1u64];
+            match start <= end && end <= inc_sources.length {
+                true -> {
+                    count_pred_edges(block_count, inc_sources, start, end, scratch);
+                },
+                _ -> {
+                }
+            };
+            count_all_degrees(block_count, inc_offsets, inc_sources, target + 1u64, scratch)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine prefix_sum_offsets(
+    block_count: u64,
+    b: u64,
+    acc: u64,
+    scratch: @mutable DomScratch
+)
+    requires block_count <= MAX_DOM_BLOCKS && b <= block_count && acc <= MAX_DOM_EDGES
+    terminates by block_count - b
+{
+    transition b < block_count {
+        true -> {
+            let deg: u64 = scratch.out_offsets[b + 1u64];
+            scratch.out_offsets[b] = acc;
+            scratch.out_cursor[b] = acc;
+            let next_acc: u64 = match deg <= MAX_DOM_EDGES - acc {
+                true -> acc + deg,
+                _ -> MAX_DOM_EDGES
+            };
+            prefix_sum_offsets(block_count, b + 1u64, next_acc, scratch)
+        },
+        _ -> {
+            scratch.out_offsets[block_count] = acc;
+        }
+    }
+}
+
+machine scatter_pred_edges(
+    block_count: u64,
+    target: u64,
+    inc_sources: @[u64],
+    e: u64,
+    end: u64,
+    scratch: @mutable DomScratch
+)
+    requires block_count <= MAX_DOM_BLOCKS && e <= end && end <= inc_sources.length
+    terminates by end - e
+{
+    transition e < end {
+        true -> {
+            let pred: u64 = inc_sources[e];
+            match pred < block_count {
+                true -> {
+                    let pos: u64 = scratch.out_cursor[pred];
+                    match pos < MAX_DOM_EDGES {
+                        true -> {
+                            scratch.out_targets[pos] = target;
+                            scratch.out_cursor[pred] = pos + 1u64;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            scatter_pred_edges(block_count, target, inc_sources, e + 1u64, end, scratch)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine scatter_all_targets(
+    block_count: u64,
+    inc_offsets: @[u64],
+    inc_sources: @[u64],
+    target: u64,
+    scratch: @mutable DomScratch
+)
+    requires block_count <= MAX_DOM_BLOCKS && inc_offsets.length == block_count + 1u64 && target <= block_count
+    terminates by block_count - target
+{
+    transition target < block_count {
+        true -> {
+            let start: u64 = inc_offsets[target];
+            let end: u64 = inc_offsets[target + 1u64];
+            match start <= end && end <= inc_sources.length {
+                true -> {
+                    scatter_pred_edges(block_count, target, inc_sources, start, end, scratch);
+                },
+                _ -> {
+                }
+            };
+            scatter_all_targets(block_count, inc_offsets, inc_sources, target + 1u64, scratch)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dfs_step_loop(
+    block_count: u64,
+    scratch: @mutable DomScratch,
+    sp: u64,
+    finished: u64,
+    rem: u64
+) -> u64
+    requires block_count <= MAX_DOM_BLOCKS && sp <= MAX_DOM_BLOCKS && finished <= block_count
+    ensures result <= block_count
+    terminates by rem
+{
+    transition sp > 0u64 && rem > 0u64 {
+        true -> {
+            let top: u64 = sp - 1u64;
+            let node: u64 = scratch.stack_node[top];
+            let edge_idx: u64 = scratch.stack_edge[top];
+            match node < block_count {
+                true -> {
+                    let edge_end: u64 = scratch.out_offsets[node + 1u64];
+                    match edge_idx < edge_end && edge_idx < MAX_DOM_EDGES {
+                        true -> {
+                            scratch.stack_edge[top] = edge_idx + 1u64;
+                            let succ: u64 = scratch.out_targets[edge_idx];
+                            match succ < block_count && !scratch.seen[succ] && sp < MAX_DOM_BLOCKS {
+                                true -> {
+                                    scratch.seen[succ] = true;
+                                    scratch.stack_node[sp] = succ;
+                                    scratch.stack_edge[sp] = scratch.out_offsets[succ];
+                                    dfs_step_loop(block_count, scratch, sp + 1u64, finished, rem - 1u64)
+                                },
+                                _ -> dfs_step_loop(block_count, scratch, sp, finished, rem - 1u64)
+                            }
+                        },
+                        _ -> {
+                            let next_fin: u64 = match finished < block_count {
+                                true -> {
+                                    scratch.order[finished] = node;
+                                    finished + 1u64
+                                },
+                                _ -> finished
+                            };
+                            dfs_step_loop(block_count, scratch, top, next_fin, rem - 1u64)
+                        }
+                    }
+                },
+                _ -> dfs_step_loop(block_count, scratch, top, finished, rem - 1u64)
+            }
+        },
+        _ -> finished
+    }
+}
+
+machine dfs_from_root(
+    root: u64,
+    block_count: u64,
+    scratch: @mutable DomScratch,
+    finished: u64
+) -> u64
+    requires root < block_count && block_count <= MAX_DOM_BLOCKS && finished <= block_count
+    ensures result <= block_count
+{
+    match scratch.seen[root] {
+        true -> finished,
+        _ -> {
+            scratch.seen[root] = true;
+            scratch.stack_node[0u64] = root;
+            scratch.stack_edge[0u64] = scratch.out_offsets[root];
+            dfs_step_loop(block_count, scratch, 1u64, finished, MAX_DOM_BLOCKS * 2u64 + MAX_DOM_EDGES + 4u64)
+        }
+    }
+}
+
+machine init_rpo_arrays(
+    block_count: u64,
+    i: u64,
+    scratch: @mutable DomScratch
+)
+    requires block_count <= MAX_DOM_BLOCKS && i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        true -> {
+            scratch.seen[i] = false;
+            scratch.order[i] = i;
+            init_rpo_arrays(block_count, i + 1u64, scratch)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dfs_all_roots(
+    block_count: u64,
+    root: u64,
+    finished: u64,
+    scratch: @mutable DomScratch
+) -> u64
+    requires block_count <= MAX_DOM_BLOCKS && root <= block_count && finished <= block_count
+    ensures result <= block_count
+    terminates by block_count - root
+{
+    transition root < block_count {
+        true -> {
+            let next_fin: u64 = dfs_from_root(root, block_count, scratch, finished);
+            dfs_all_roots(block_count, root + 1u64, next_fin, scratch)
+        },
+        _ -> finished
+    }
+}
+
+machine reverse_order_loop(
+    scratch: @mutable DomScratch,
+    left: u64,
+    right: u64,
+    steps: u64
+)
+    requires left <= right && right < MAX_DOM_BLOCKS
+    terminates by steps
+{
+    transition left < right && steps > 0u64 {
+        true -> {
+            let tmp: u64 = scratch.order[left];
+            scratch.order[left] = scratch.order[right];
+            scratch.order[right] = tmp;
+            match left + 1u64 < right {
+                true -> reverse_order_loop(scratch, left + 1u64, right - 1u64, steps - 1u64),
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine word_bit(
+    bit_in_word: u64
+) -> u64
+    requires bit_in_word < 64u64
+{
+    1u64 << bit_in_word
+}
+
+machine copy_blocks_loop(
+    blocks: @[u64],
+    n: u64,
+    i: u64,
+    out: @mutable DominatorSets
+)
+    requires n <= MAX_DOM_BLOCKS && n ==
+    blocks.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            out.blocks[i] = blocks[i];
+            copy_blocks_loop(blocks, n, i + 1u64, out)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine init_row_words(
+    base: u64,
+    wc: u64,
+    w: u64,
+    last_mask: u64,
+    out: @mutable DominatorSets
+)
+    requires wc >= 1u64 && wc <= MAX_DOM_WORDS && w <= wc
+    terminates by wc - w
+{
+    transition w < wc {
+        true -> {
+            match base < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - base {
+                true -> {
+                    out.rows[base + w] = match w + 1u64 == wc {
+                        true -> last_mask,
+                        _ -> U64_ALL_ONES
+                    };
+                },
+                _ -> {
+                }
+            };
+            init_row_words(base, wc, w + 1u64, last_mask, out)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine init_all_rows(
+    n: u64,
+    wc: u64,
+    row_i: u64,
+    last_mask: u64,
+    scratch: @mutable DomScratch,
+    out: @mutable DominatorSets
+)
+    requires n <= MAX_DOM_BLOCKS && wc >= 1u64 && wc <= MAX_DOM_WORDS && row_i <= n
+    terminates by n - row_i
+{
+    transition row_i < n {
+        true -> {
+            init_row_words(row_i * wc, wc, 0u64, last_mask, out);
+            scratch.dirty[row_i] = true;
+            init_all_rows(n, wc, row_i + 1u64, last_mask, scratch, out)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine zero_entry_row(
+    ebase: u64,
+    wc: u64,
+    w: u64,
+    out: @mutable DominatorSets
+)
+    requires wc >= 1u64 && wc <= MAX_DOM_WORDS && w <= wc
+    terminates by wc - w
+{
+    transition w < wc {
+        true -> {
+            match ebase < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - ebase {
+                true -> {
+                    out.rows[ebase + w] = 0u64;
+                },
+                _ -> {
+                }
+            };
+            zero_entry_row(ebase, wc, w + 1u64, out)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine copy_row_to_next(
+    fbase: u64,
+    wc: u64,
+    w: u64,
+    out: @DominatorSets,
+    scratch: @mutable DomScratch
+)
+    requires wc >= 1u64 && wc <= MAX_DOM_WORDS && w <= wc
+    terminates by wc - w
+{
+    transition w < wc {
+        true -> {
+            scratch.next_row[w] = match fbase < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - fbase {
+                true -> out.rows[fbase + w],
+                _ -> 0u64
+            };
+            copy_row_to_next(fbase, wc, w + 1u64, out, scratch)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine intersect_row_into_next(
+    pbase: u64,
+    wc: u64,
+    w: u64,
+    out: @DominatorSets,
+    scratch: @mutable DomScratch
+)
+    requires wc >= 1u64 && wc <= MAX_DOM_WORDS && w <= wc
+    terminates by wc - w
+{
+    transition w < wc {
+        true -> {
+            let pword: u64 = match pbase < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - pbase {
+                true -> out.rows[pbase + w],
+                _ -> 0u64
+            };
+            scratch.next_row[w] = scratch.next_row[w] & pword;
+            intersect_row_into_next(pbase, wc, w + 1u64, out, scratch)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine intersect_preds_loop(
+    n: u64,
+    wc: u64,
+    inc_sources: @[u64],
+    pe: u64,
+    p_end: u64,
+    out: @DominatorSets,
+    scratch: @mutable DomScratch
+)
+    requires n <= MAX_DOM_BLOCKS && wc >= 1u64 && wc <= MAX_DOM_WORDS && pe <= p_end && p_end <= inc_sources.length
+    terminates by p_end - pe
+{
+    transition pe < p_end {
+        true -> {
+            let pred: u64 = inc_sources[pe];
+            match pred < n {
+                true -> {
+                    intersect_row_into_next(pred * wc, wc, 0u64, out, scratch);
+                },
+                _ -> {
+                }
+            };
+            intersect_preds_loop(n, wc, inc_sources, pe + 1u64, p_end, out, scratch)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine commit_next_row(
+    pos_base: u64,
+    wc: u64,
+    w: u64,
+    changed: bool,
+    scratch: @DomScratch,
+    out: @mutable DominatorSets
+) -> bool
+    requires wc >= 1u64 && wc <= MAX_DOM_WORDS && w <= wc
+    terminates by wc - w
+{
+    transition w < wc {
+        true -> {
+            let did_change: bool = match pos_base < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - pos_base {
+                true ->
+                    match out.rows[pos_base + w] != scratch.next_row[w] {
+                        true -> {
+                            out.rows[pos_base + w] = scratch.next_row[w];
+                            true
+                        },
+                        _ -> changed
+                    },
+                _ -> changed
+            };
+            commit_next_row(pos_base, wc, w + 1u64, did_change, scratch, out)
+        },
+        _ -> changed
+    }
+}
+
+machine mark_succs_dirty(
+    n: u64,
+    se: u64,
+    s_end: u64,
+    pending: u64,
+    scratch: @mutable DomScratch
+) -> u64
+    requires n <= MAX_DOM_BLOCKS && se <= s_end && s_end <= MAX_DOM_EDGES && pending <= MAX_DOM_BLOCKS
+    ensures result <= MAX_DOM_BLOCKS
+    terminates by s_end - se
+{
+    transition se < s_end {
+        true -> {
+            let succ: u64 = scratch.out_targets[se];
+            let next_pending: u64 = match succ < n && !scratch.dirty[succ] {
+                true -> {
+                    scratch.dirty[succ] = true;
+                    match pending < MAX_DOM_BLOCKS {
+                        true -> pending + 1u64,
+                        _ -> pending
+                    }
+                },
+                _ -> pending
+            };
+            mark_succs_dirty(n, se + 1u64, s_end, next_pending, scratch)
+        },
+        _ -> pending
+    }
+}
+
+machine compute_pred_intersection(
+    n: u64,
+    wc: u64,
+    inc_sources: @[u64],
+    p_start: u64,
+    p_end: u64,
+    out: @DominatorSets,
+    scratch: @mutable DomScratch
+)
+    requires n <= MAX_DOM_BLOCKS && wc >= 1u64 && wc <= MAX_DOM_WORDS && p_start < p_end && p_end <= inc_sources.length && p_end <= MAX_DOM_EDGES
+{
+    let first_pred: u64 = inc_sources[p_start];
+    match first_pred < n {
+        true -> {
+            copy_row_to_next(first_pred * wc, wc, 0u64, out, scratch);
+        },
+        _ -> {
+            scratch.next_row[0u64] = 0u64;
+            scratch.next_row[1u64] = 0u64;
+        }
+    };
+    intersect_preds_loop(n, wc, inc_sources, p_start + 1u64, p_end, out, scratch);
+}
+
+machine sweep_order_loop(
+    n: u64,
+    wc: u64,
+    inc_offsets: @[u64],
+    inc_sources: @[u64],
+    ord_i: u64,
+    pending: u64,
+    scratch: @mutable DomScratch,
+    out: @mutable DominatorSets
+) -> u64
+    requires n <= MAX_DOM_BLOCKS && wc >= 1u64 && wc <= MAX_DOM_WORDS && inc_offsets.length == n + 1u64 && ord_i <= n && pending <= MAX_DOM_BLOCKS
+    ensures result <= MAX_DOM_BLOCKS
+    terminates by n - ord_i
+{
+    transition ord_i < n {
+        true -> {
+            let pos: u64 = scratch.order[ord_i];
+            let next_pending: u64 = match pos < n && scratch.dirty[pos] {
+                true -> {
+                    scratch.dirty[pos] = false;
+                    let dec_pending: u64 = match pending > 0u64 {
+                        true -> pending - 1u64,
+                        _ -> 0u64
+                    };
+                    let p_start: u64 = inc_offsets[pos];
+                    let p_end: u64 = inc_offsets[pos + 1u64];
+                    match p_start < p_end {
+                        true ->
+                            match p_end <= inc_sources.length && p_end <= MAX_DOM_EDGES {
+                                true -> {
+                                    compute_pred_intersection(n, wc, inc_sources, p_start, p_end, out, scratch);
+                                },
+                                _ -> {
+                                    scratch.next_row[0u64] = 0u64;
+                                    scratch.next_row[1u64] = 0u64;
+                                }
+                            },
+                        _ -> {
+                            scratch.next_row[0u64] = 0u64;
+                            scratch.next_row[1u64] = 0u64;
+                        }
+                    };
+                    let self_word: u64 = pos / 64u64;
+                    let self_bit: u64 = pos % 64u64;
+                    match self_word < wc {
+                        true -> {
+                            scratch.next_row[self_word] = scratch.next_row[self_word] | word_bit(self_bit);
+                        },
+                        _ -> {
+                        }
+                    };
+                    let changed: bool = commit_next_row(pos * wc, wc, 0u64, false, scratch, out);
+                    match changed {
+                        true -> {
+                            let s_start: u64 = scratch.out_offsets[pos];
+                            let s_end: u64 = scratch.out_offsets[pos + 1u64];
+                            match s_start <= s_end && s_end <= MAX_DOM_EDGES {
+                                true -> mark_succs_dirty(n, s_start, s_end, dec_pending, scratch),
+                                _ -> dec_pending
+                            }
+                        },
+                        _ -> dec_pending
+                    }
+                },
+                _ -> pending
+            };
+            sweep_order_loop(n, wc, inc_offsets, inc_sources, ord_i + 1u64, next_pending, scratch, out)
+        },
+        _ -> pending
+    }
+}
+
+machine fixed_point_loop(
+    n: u64,
+    wc: u64,
+    inc_offsets: @[u64],
+    inc_sources: @[u64],
+    pending: u64,
+    rem: u64,
+    scratch: @mutable DomScratch,
+    out: @mutable DominatorSets
+)
+    requires n <= MAX_DOM_BLOCKS && wc >= 1u64 && wc <= MAX_DOM_WORDS && inc_offsets.length == n + 1u64 && pending <= MAX_DOM_BLOCKS
+    terminates by rem
+{
+    transition pending > 0u64 && rem > 0u64 {
+        true -> {
+            let next_pending: u64 = sweep_order_loop(n, wc, inc_offsets, inc_sources, 0u64, pending, scratch, out);
+            fixed_point_loop(n, wc, inc_offsets, inc_sources, next_pending, rem - 1u64, scratch, out)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Solves the greatest fixed point of the dominator equations over a sorted
+// roster of `blocks` and incoming predecessor CSR `(inc_offsets, inc_sources)`.
+public machine dom_solve(
+    blocks: @[u64],
+    has_entry: bool,
+    entry_block: u64,
+    inc_offsets: @[u64],
+    inc_sources: @[u64],
+    scratch: @mutable DomScratch,
+    out: @mutable DominatorSets
+) -> bool {
+    let n: u64 = blocks.length;
+    match n <= MAX_DOM_BLOCKS && inc_offsets.length == n + 1u64 && blocks_strictly_sorted(blocks) && validate_csr(n, inc_offsets, inc_sources) {
+        true -> {
+            out.block_count = n;
+            match n == 0u64 {
+                true -> {
+                    out.word_count = 0u64;
+                    true
+                },
+                _ -> {
+                    let wc: u64 = (n + 63u64) / 64u64;
+                    out.word_count = wc;
+                    copy_blocks_loop(blocks, n, 0u64, out);
+                    let entry_lookup: DomLookup = match has_entry {
+                        true -> find_block_pos(blocks, n, entry_block),
+                        _ -> DomLookup { found: false, position: 0u64 }
+                    };
+                    zero_out_offsets(scratch, 0u64, n + 1u64);
+                    count_all_degrees(n, inc_offsets, inc_sources, 0u64, scratch);
+                    prefix_sum_offsets(n, 0u64, 0u64, scratch);
+                    scatter_all_targets(n, inc_offsets, inc_sources, 0u64, scratch);
+                    init_rpo_arrays(n, 0u64, scratch);
+                    let fin0: u64 = match entry_lookup.found && entry_lookup.position < n {
+                        true -> dfs_from_root(entry_lookup.position, n, scratch, 0u64),
+                        _ -> 0u64
+                    };
+                    let finished: u64 = dfs_all_roots(n, 0u64, fin0, scratch);
+                    match finished > 1u64 && finished <= MAX_DOM_BLOCKS {
+                        true -> {
+                            reverse_order_loop(scratch, 0u64, finished - 1u64, finished);
+                        },
+                        _ -> {
+                        }
+                    };
+                    let rem_bits: u64 = n % 64u64;
+                    let last_mask: u64 = match rem_bits == 0u64 {
+                        true -> U64_ALL_ONES,
+                        _ -> (1u64 << rem_bits) - 1u64
+                    };
+                    init_all_rows(n, wc, 0u64, last_mask, scratch, out);
+                    let init_pending: u64 = match entry_lookup.found && entry_lookup.position < n {
+                        true -> {
+                            let ep: u64 = entry_lookup.position;
+                            let ebase: u64 = ep * wc;
+                            zero_entry_row(ebase, wc, 0u64, out);
+                            let eword: u64 = ep / 64u64;
+                            let ebit: u64 = ep % 64u64;
+                            match eword < wc && ebase < MAX_DOM_MATRIX_WORDS && eword < MAX_DOM_MATRIX_WORDS - ebase {
+                                true -> {
+                                    out.rows[ebase + eword] = word_bit(ebit);
+                                },
+                                _ -> {
+                                }
+                            };
+                            scratch.dirty[ep] = false;
+                            n - 1u64
+                        },
+                        _ -> n
+                    };
+                    fixed_point_loop(n, wc, inc_offsets, inc_sources, init_pending, n * n + 4u64, scratch, out);
+                    true
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// Queries whether `candidate_dom` dominates `target_block` in `sets`.
+public machine dom_contains(
+    sets: @DominatorSets,
+    target_block: u64,
+    candidate_dom: u64
+) -> bool {
+    let n: u64 = sets.block_count;
+    let wc: u64 = sets.word_count;
+    match n > 0u64 && n <= MAX_DOM_BLOCKS && wc > 0u64 && wc <= MAX_DOM_WORDS {
+        true -> {
+            let blocks_copy: [u64; 128] = sets.blocks;
+            let t_res: DomLookup = find_block_pos(@blocks_copy[..], n, target_block);
+            let c_res: DomLookup = find_block_pos(@blocks_copy[..], n, candidate_dom);
+            match t_res.found && c_res.found {
+                true -> {
+                    let word_idx: u64 = c_res.position / 64u64;
+                    let bit_idx: u64 = c_res.position % 64u64;
+                    let flat_idx: u64 = t_res.position * wc + word_idx;
+                    match word_idx < wc && flat_idx < MAX_DOM_MATRIX_WORDS {
+                        true -> (sets.rows[flat_idx] & word_bit(bit_idx)) != 0u64,
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}

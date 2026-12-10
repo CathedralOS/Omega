@@ -58,7 +58,7 @@ fn source_owned_cleanups(module: &TerminalModule) -> Vec<SourceOwnedCleanupInvoc
             }
         }
     }
-    rows.sort_by_key(|row| (row.machine, row.edge, row.action_ordinal));
+    rows.sort_unstable_by_key(|row| (row.machine, row.edge, row.action_ordinal));
     rows
 }
 impl RuntimeEvidenceCatalog {
@@ -189,35 +189,42 @@ pub fn validate_owned_cleanup_evidence(
     {
         return Err("cleanup source custody has a foreign or repeated action owner");
     }
+    let check_roster = |machine: MachineId,
+                        edge: semantic_vocabulary::EdgeId,
+                        actions: &[terminal_psi::TerminalAffineCleanupAction]|
+     -> Result<(), &'static str> {
+        for (ordinal, action) in actions.iter().enumerate() {
+            let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action else {
+                continue;
+            };
+            let ordinal = u32::try_from(ordinal)
+                .map_err(|_| "cleanup source owner ordinal exceeds canonical bound")?;
+            match &unit.runtime_evidence {
+                Some(catalog) if catalog.owns_cleanup(machine, edge, ordinal, cleanup) => {}
+                Some(_) => {
+                    return Err(
+                        "current cleanup differs from its exact source action, subject or requirement evidence",
+                    );
+                }
+                None if cleanup.requirement_obligations.is_empty() => {}
+                None => return Err("cleanup requirements have no verified source custody"),
+            }
+        }
+        Ok(())
+    };
     for function in &unit.functions {
         for node in function.block_nodes() {
-            let rosters: Vec<_> = if node.successors.is_empty() {
-                node.operation.cleanup_rosters().collect()
+            if node.successors.is_empty() {
+                for (edge, actions) in node.operation.cleanup_rosters() {
+                    check_roster(function.machine, edge, actions)?;
+                }
             } else {
-                node.successors
-                    .iter()
-                    .map(|edge| (edge.psi_edge, edge.cleanup_actions.as_slice()))
-                    .collect()
-            };
-            for (edge, actions) in rosters {
-                for (ordinal, action) in actions.iter().enumerate() {
-                    let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action
-                    else {
-                        continue;
-                    };
-                    let ordinal = u32::try_from(ordinal)
-                        .map_err(|_| "cleanup source owner ordinal exceeds canonical bound")?;
-                    match &unit.runtime_evidence {
-                        Some(catalog)
-                            if catalog.owns_cleanup(function.machine, edge, ordinal, cleanup) => {}
-                        Some(_) => {
-                            return Err(
-                                "current cleanup differs from its exact source action, subject or requirement evidence",
-                            );
-                        }
-                        None if cleanup.requirement_obligations.is_empty() => {}
-                        None => return Err("cleanup requirements have no verified source custody"),
-                    }
+                for edge in &node.successors {
+                    check_roster(
+                        function.machine,
+                        edge.psi_edge,
+                        edge.cleanup_actions.as_slice(),
+                    )?;
                 }
             }
         }
@@ -353,38 +360,47 @@ pub(crate) fn accepted_obligation_fact_identity(
     proposition: &[u8],
     scalar_receiving: Option<&SourceCheckedScalarReceiving>,
 ) -> AcceptedObligationFactIdentity {
-    let mut canonical = Vec::new();
-    canonical.extend_from_slice(b"omega.psi-accepted-obligation-fact.v2\0");
-    canonical.extend_from_slice(psi.program_fingerprint.as_bytes());
-    ::wire::codec_bytes::push_encoded(&mut canonical, psi.vocabulary_marker.get().to_le_bytes());
-    canonical.extend_from_slice(&proof_bundle_fingerprint);
-    ::wire::codec_bytes::push_encoded(&mut canonical, machine.get().to_le_bytes());
+    const FACT_DOMAIN: &[u8] = b"omega.psi-accepted-obligation-fact.v2\0";
+    const SCALAR_RECEIVING_DOMAIN: &[u8] = b"source-checked-scalar-receiving.v1\0";
+    const FACT_FIXED_LEN: u64 = FACT_DOMAIN.len() as u64 + 32 + 2 + 32 + 8 + 1 + 8 + 8 + 8;
+
+    let receiving_bytes = scalar_receiving.map(super::identity::scalar_receiving_identity_bytes);
+    let proposition_len =
+        u64::try_from(proposition.len()).expect("canonical proposition length fits u64");
+    let receiving_len = receiving_bytes.as_ref().map_or(0u64, |bytes| {
+        SCALAR_RECEIVING_DOMAIN.len() as u64
+            + u64::try_from(bytes.len()).expect("canonical scalar receiving length fits u64")
+    });
+    let mut encoder = AcceptedObligationFactIdentity::canonical_encoder(
+        FACT_FIXED_LEN + proposition_len + receiving_len,
+    );
+    encoder.update(FACT_DOMAIN);
+    encoder.update(psi.program_fingerprint.as_bytes());
+    encoder.update(&psi.vocabulary_marker.get().to_le_bytes());
+    encoder.update(&proof_bundle_fingerprint);
+    encoder.update(&machine.get().to_le_bytes());
     match owner {
         AcceptedObligationOwner::Operation(operation) => {
-            canonical.push(0);
-            ::wire::codec_bytes::push_encoded(&mut canonical, operation.get().to_le_bytes());
+            encoder.update(&[0]);
+            encoder.update(&operation.get().to_le_bytes());
         }
         AcceptedObligationOwner::Edge(edge) => {
-            canonical.push(1);
-            ::wire::codec_bytes::push_encoded(&mut canonical, edge.get().to_le_bytes());
+            encoder.update(&[1]);
+            encoder.update(&edge.get().to_le_bytes());
         }
         AcceptedObligationOwner::Terminator(block) => {
-            canonical.push(2);
-            ::wire::codec_bytes::push_encoded(&mut canonical, block.get().to_le_bytes());
+            encoder.update(&[2]);
+            encoder.update(&block.get().to_le_bytes());
         }
     }
-    ::wire::codec_bytes::push_encoded(&mut canonical, obligation.get().to_le_bytes());
-    canonical.extend_from_slice(
-        &u64::try_from(proposition.len())
-            .expect("canonical proposition length fits u64")
-            .to_le_bytes(),
-    );
-    canonical.extend_from_slice(proposition);
-    if let Some(receiving) = scalar_receiving {
-        canonical.extend_from_slice(b"source-checked-scalar-receiving.v1\0");
-        canonical.extend_from_slice(&super::identity::scalar_receiving_identity_bytes(receiving));
+    encoder.update(&obligation.get().to_le_bytes());
+    encoder.update(&proposition_len.to_le_bytes());
+    encoder.update(proposition);
+    if let Some(bytes) = &receiving_bytes {
+        encoder.update(SCALAR_RECEIVING_DOMAIN);
+        encoder.update(bytes);
     }
-    AcceptedObligationFactIdentity::from_canonical_bytes(&canonical)
+    AcceptedObligationFactIdentity::from_canonical_encoder(encoder)
 }
 
 pub fn attach_verified_module_context(
@@ -443,7 +459,7 @@ pub fn attach_accepted_obligation_facts(
     if facts.iter().any(|fact| !fact.has_canonical_identity()) {
         return Err(AcceptedObligationFactIndexError::InvalidFactIdentity);
     }
-    facts.sort_by_key(|fact| (fact.machine, fact.owner, fact.obligation));
+    facts.sort_unstable_by_key(|fact| (fact.machine, fact.owner, fact.obligation));
     if facts.windows(2).any(|pair| {
         (pair[0].machine, pair[0].owner, pair[0].obligation)
             == (pair[1].machine, pair[1].owner, pair[1].obligation)
@@ -453,4 +469,122 @@ pub fn attach_accepted_obligation_facts(
     unit.accepted_obligation_facts = facts;
     unit.identity = super::recompute_psi_optimization_unit_identity(&unit);
     Ok(unit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference_contiguous_identity(
+        psi: TerminalPsiIdentity,
+        proof_bundle_fingerprint: [u8; 32],
+        machine: MachineId,
+        owner: AcceptedObligationOwner,
+        obligation: ObligationId,
+        proposition: &[u8],
+        scalar_receiving: Option<&SourceCheckedScalarReceiving>,
+    ) -> AcceptedObligationFactIdentity {
+        let mut canonical = Vec::new();
+        canonical.extend_from_slice(b"omega.psi-accepted-obligation-fact.v2\0");
+        canonical.extend_from_slice(psi.program_fingerprint.as_bytes());
+        ::wire::codec_bytes::push_encoded(
+            &mut canonical,
+            psi.vocabulary_marker.get().to_le_bytes(),
+        );
+        canonical.extend_from_slice(&proof_bundle_fingerprint);
+        ::wire::codec_bytes::push_encoded(&mut canonical, machine.get().to_le_bytes());
+        match owner {
+            AcceptedObligationOwner::Operation(operation) => {
+                canonical.push(0);
+                ::wire::codec_bytes::push_encoded(&mut canonical, operation.get().to_le_bytes());
+            }
+            AcceptedObligationOwner::Edge(edge) => {
+                canonical.push(1);
+                ::wire::codec_bytes::push_encoded(&mut canonical, edge.get().to_le_bytes());
+            }
+            AcceptedObligationOwner::Terminator(block) => {
+                canonical.push(2);
+                ::wire::codec_bytes::push_encoded(&mut canonical, block.get().to_le_bytes());
+            }
+        }
+        ::wire::codec_bytes::push_encoded(&mut canonical, obligation.get().to_le_bytes());
+        canonical.extend_from_slice(
+            &u64::try_from(proposition.len())
+                .expect("canonical proposition length fits u64")
+                .to_le_bytes(),
+        );
+        canonical.extend_from_slice(proposition);
+        if let Some(receiving) = scalar_receiving {
+            canonical.extend_from_slice(b"source-checked-scalar-receiving.v1\0");
+            canonical.extend_from_slice(&super::super::identity::scalar_receiving_identity_bytes(
+                receiving,
+            ));
+        }
+        AcceptedObligationFactIdentity::from_canonical_bytes(&canonical)
+    }
+
+    #[test]
+    fn streamed_fact_identity_matches_contiguous_encoding() {
+        let psi = TerminalPsiIdentity {
+            vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([7; 32]),
+        };
+        let bundle = [42u8; 32];
+        let machine = MachineId::new(10).unwrap();
+        let obligation = ObligationId::new(1).unwrap();
+        let proposition = [1u8, 2, 3, 4];
+        let owners = [
+            AcceptedObligationOwner::Operation(semantic_vocabulary::OperationId::new(100).unwrap()),
+            AcceptedObligationOwner::Edge(semantic_vocabulary::EdgeId::new(100).unwrap()),
+            AcceptedObligationOwner::Terminator(semantic_vocabulary::BlockId::new(100).unwrap()),
+        ];
+        let receiving = SourceCheckedScalarReceiving {
+            value: semantic_vocabulary::ValueId::new(5).unwrap(),
+            restriction: terminal_psi::StructuralFieldType::Scalar(
+                semantic_vocabulary::ScalarType::Boolean,
+            ),
+        };
+        for owner in owners {
+            assert_eq!(
+                accepted_obligation_fact_identity(
+                    psi,
+                    bundle,
+                    machine,
+                    owner,
+                    obligation,
+                    &proposition,
+                    None,
+                ),
+                reference_contiguous_identity(
+                    psi,
+                    bundle,
+                    machine,
+                    owner,
+                    obligation,
+                    &proposition,
+                    None,
+                )
+            );
+            assert_eq!(
+                accepted_obligation_fact_identity(
+                    psi,
+                    bundle,
+                    machine,
+                    owner,
+                    obligation,
+                    &proposition,
+                    Some(&receiving),
+                ),
+                reference_contiguous_identity(
+                    psi,
+                    bundle,
+                    machine,
+                    owner,
+                    obligation,
+                    &proposition,
+                    Some(&receiving),
+                )
+            );
+        }
+    }
 }

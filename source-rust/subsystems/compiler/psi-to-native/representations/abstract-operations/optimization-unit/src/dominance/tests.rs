@@ -129,11 +129,9 @@ fn reversed_chains_keep_exact_membership_across_word_boundaries() {
                 .get(&block)
                 .map(|set: &BTreeSet<BlockId>| set.iter().copied().collect())
         });
-        assert_eq!(packed.rows.len(), count);
-        assert_eq!(
-            packed.rows.iter().map(Vec::len).sum::<usize>(),
-            count * count.div_ceil(64)
-        );
+        assert_eq!(packed.blocks.len(), count);
+        assert_eq!(packed.word_count, count.div_ceil(64));
+        assert_eq!(packed.rows.len(), count * count.div_ceil(64));
         for position in 0..count {
             let set = packed.get(&blocks[position]).unwrap();
             assert!(set.contains(&blocks[position]));
@@ -151,7 +149,7 @@ fn reversed_chains_keep_exact_membership_across_word_boundaries() {
             assert!(
                 packed
                     .rows
-                    .iter()
+                    .chunks_exact(packed.word_count)
                     .all(|row| row.last().unwrap() >> (count % 64) == 0)
             );
         }

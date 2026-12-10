@@ -1,0 +1,425 @@
+use {wire}/digest_encoder.omg as de;
+use dominance.omg as dom;
+use proof_and_graph.omg as pg;
+
+public data OuTestBufs {
+    sets: |dom|::DominatorSets;
+    scratch: |dom|::DomScratch;
+    enc: |de|::DomainDigestEncoder;
+    sorted_facts: [|pg|::AcceptedObligationFactRecord; 64];
+}
+
+public data OuTestFn = machine(bufs: @mutable OuTestBufs) crashes? Trap terminates?;
+
+public machine with_ou_bufs<const Test: OuTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: OuTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait OptimizationUnitTests {
+    machine run(
+        bufs: @mutable OuTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_chain65(
+    chain_blocks: @mutable [u64; 65],
+    chain_offsets: @mutable [u64; 66],
+    chain_sources: @mutable [u64; 64],
+    i: u64
+)
+    requires i <= 65u64
+    terminates by 65u64 - i
+{
+    transition i < 65u64 {
+        true -> {
+            chain_blocks[i] = 101u64 + i * 3u64;
+            chain_offsets[i] = i;
+            match i < 64u64 {
+                true -> {
+                    chain_sources[i] = i + 1u64;
+                },
+                _ -> {
+                }
+            };
+            fill_chain65(chain_blocks, chain_offsets, chain_sources, i + 1u64)
+        },
+        _ -> {
+            chain_offsets[65u64] = 64u64;
+        }
+    }
+}
+
+machine check_chain65(
+    sets: @|dom|::DominatorSets,
+    chain_blocks: @[u64; 65],
+    b: u64
+)
+    requires b <= 65u64
+    crashes? Trap
+    terminates by 65u64 - b
+{
+    transition b < 65u64 {
+        true -> {
+            require_ok((sets.rows[b * 2u64 + 1u64] >> 1u64) == 0u64);
+            require_ok(|dom|::dom_contains(sets, chain_blocks[b], chain_blocks[b]));
+            require_ok(|dom|::dom_contains(sets, chain_blocks[b], chain_blocks[64u64]));
+            match b > 0u64 {
+                true -> {
+                    require_ok(!|dom|::dom_contains(sets, chain_blocks[b], chain_blocks[b - 1u64]));
+                },
+                _ -> {
+                }
+            };
+            check_chain65(sets, chain_blocks, b + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine test_dominance_diamond_loop_and_word_boundary(
+    bufs: @mutable OuTestBufs
+)
+    satisfies OptimizationUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    // Graph:
+    //   10 (entry) -> 20, 30
+    //   20 -> 40
+    //   30 -> 40
+    //   40 -> 20 (back-edge loop)
+    //   50 (unreachable, no predecessors)
+    let blocks: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let inc_offsets: [u64; 6] = [0u64, 0u64, 2u64, 3u64, 5u64, 5u64];
+    let inc_sources: [u64; 5] = [0u64, 3u64, 0u64, 1u64, 2u64];
+    let ok: bool = |dom|::dom_solve(@blocks[..], true, 10u64, @inc_offsets[..], @inc_sources[..], @mutable bufs.scratch, @mutable bufs.sets);
+    require_ok(ok);
+    require_ok(bufs.sets.block_count == 5u64 && bufs.sets.word_count == 1u64);
+    require_ok(|dom|::dom_contains(@bufs.sets, 10u64, 10u64));
+    require_ok(!|dom|::dom_contains(@bufs.sets, 10u64, 20u64));
+    require_ok(|dom|::dom_contains(@bufs.sets, 20u64, 10u64));
+    require_ok(|dom|::dom_contains(@bufs.sets, 20u64, 20u64));
+    require_ok(!|dom|::dom_contains(@bufs.sets, 20u64, 40u64));
+    require_ok(|dom|::dom_contains(@bufs.sets, 40u64, 10u64));
+    require_ok(!|dom|::dom_contains(@bufs.sets, 40u64, 20u64));
+    require_ok(!|dom|::dom_contains(@bufs.sets, 40u64, 30u64));
+    require_ok(|dom|::dom_contains(@bufs.sets, 40u64, 40u64));
+    require_ok(|dom|::dom_contains(@bufs.sets, 50u64, 50u64));
+    require_ok(!|dom|::dom_contains(@bufs.sets, 50u64, 10u64));
+    require_ok(!|dom|::dom_contains(@bufs.sets, 99u64, 10u64));
+
+    // Reversed 65-block chain crossing the 64-bit word boundary:
+    mutable chain_blocks: [u64; 65];
+    mutable chain_offsets: [u64; 66];
+    mutable chain_sources: [u64; 64];
+    fill_chain65(@mutable chain_blocks, @mutable chain_offsets, @mutable chain_sources, 0u64);
+
+    let ok65: bool = |dom|::dom_solve(
+        @chain_blocks[..],
+        true,
+        chain_blocks[64u64],
+        @chain_offsets[..],
+        @chain_sources[..],
+        @mutable bufs.scratch,
+        @mutable bufs.sets
+    );
+    require_ok(ok65);
+    require_ok(bufs.sets.word_count == 2u64);
+    check_chain65(@bufs.sets, @chain_blocks, 0u64);
+    require_ok(|dom|::dom_contains(@bufs.sets, chain_blocks[0u64], chain_blocks[63u64]));
+    require_ok(|dom|::dom_contains(@bufs.sets, chain_blocks[0u64], chain_blocks[64u64]));
+    require_ok(!|dom|::dom_contains(@bufs.sets, chain_blocks[63u64], chain_blocks[0u64]));
+}
+
+public machine test_obligation_fact_identity_and_cleanup_custody(
+    bufs: @mutable OuTestBufs
+)
+    satisfies OptimizationUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable fp1: [u8; 32];
+    mutable fp2: [u8; 32];
+    mutable bundle_fp: [u8; 32];
+    fp1[0u64] = 7u8;
+    fp2[0u64] = 8u8;
+    bundle_fp[0u64] = 42u8;
+
+    let psi1: |pg|::TerminalPsiIdentity = |pg|::TerminalPsiIdentity { vocab_marker: 3u16, program_fp: fp1 };
+    let psi2: |pg|::TerminalPsiIdentity = |pg|::TerminalPsiIdentity { vocab_marker: 3u16, program_fp: fp2 };
+
+    let prop_arena: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+    let recv_arena: [u8; 4] = [9u8, 10u8, 11u8, 12u8];
+
+    let id_op: [u8; 32] = |pg|::accepted_obligation_fact_identity(
+        @mutable bufs.enc,
+        psi1,
+        bundle_fp,
+        10u64,
+        |pg|::OWNER_OPERATION,
+        100u64,
+        1u64,
+        @prop_arena[0u64..4u64],
+        false,
+        @recv_arena[0u64..0u64]
+    );
+    let id_edge: [u8; 32] = |pg|::accepted_obligation_fact_identity(
+        @mutable bufs.enc,
+        psi1,
+        bundle_fp,
+        10u64,
+        |pg|::OWNER_EDGE,
+        100u64,
+        1u64,
+        @prop_arena[0u64..4u64],
+        false,
+        @recv_arena[0u64..0u64]
+    );
+    let id_term_recv: [u8; 32] = |pg|::accepted_obligation_fact_identity(
+        @mutable bufs.enc,
+        psi1,
+        bundle_fp,
+        10u64,
+        |pg|::OWNER_TERMINATOR,
+        100u64,
+        1u64,
+        @prop_arena[0u64..4u64],
+        true,
+        @recv_arena[0u64..4u64]
+    );
+    require_ok(!|pg|::bytes32_eq(id_op, id_edge));
+    require_ok(!|pg|::bytes32_eq(id_op, id_term_recv));
+    require_ok(!|pg|::bytes32_eq(id_edge, id_term_recv));
+
+    let f_edge: |pg|::AcceptedObligationFactRecord = |pg|::AcceptedObligationFactRecord {
+        identity: id_edge,
+        psi: psi1,
+        proof_bundle_fp: bundle_fp,
+        machine: 10u64,
+        owner_kind: |pg|::OWNER_EDGE,
+        owner_id: 100u64,
+        obligation: 1u64,
+        prop_offset: 0u64,
+        prop_len: 4u64,
+        has_scalar_receiving: false,
+        recv_offset: 0u64,
+        recv_len: 0u64
+    };
+    let f_op: |pg|::AcceptedObligationFactRecord = |pg|::AcceptedObligationFactRecord {
+        identity: id_op,
+        psi: psi1,
+        proof_bundle_fp: bundle_fp,
+        machine: 10u64,
+        owner_kind: |pg|::OWNER_OPERATION,
+        owner_id: 100u64,
+        obligation: 1u64,
+        prop_offset: 0u64,
+        prop_len: 4u64,
+        has_scalar_receiving: false,
+        recv_offset: 0u64,
+        recv_len: 0u64
+    };
+    let valid_facts: [|pg|::AcceptedObligationFactRecord; 2] = [f_edge, f_op];
+    let rc_ok: u8 = |pg|::attach_accepted_obligation_facts(
+        @mutable bufs.enc,
+        false,
+        psi1,
+        @valid_facts[..],
+        @prop_arena[..],
+        @recv_arena[..],
+        @mutable bufs.sorted_facts
+    );
+    require_ok(rc_ok == |pg|::ATTACH_OK);
+    require_ok(bufs.sorted_facts[0u64].owner_kind == |pg|::OWNER_OPERATION);
+    require_ok(bufs.sorted_facts[1u64].owner_kind == |pg|::OWNER_EDGE);
+
+    require_ok(|pg|::attach_accepted_obligation_facts(
+        @mutable bufs.enc,
+        true,
+        psi1,
+        @valid_facts[..],
+        @prop_arena[..],
+        @recv_arena[..],
+        @mutable bufs.sorted_facts
+    ) == |pg|::ATTACH_ALREADY_ATTACHED);
+    require_ok(|pg|::attach_accepted_obligation_facts(
+        @mutable bufs.enc,
+        false,
+        psi2,
+        @valid_facts[..],
+        @prop_arena[..],
+        @recv_arena[..],
+        @mutable bufs.sorted_facts
+    ) == |pg|::ATTACH_PSI_MISMATCH);
+    mutable forged_fact: |pg|::AcceptedObligationFactRecord;
+    forged_fact = f_op;
+    forged_fact.identity[0u64] = forged_fact.identity[0u64] ^ 1u8;
+    let forged_list: [|pg|::AcceptedObligationFactRecord; 1] = [forged_fact];
+    require_ok(|pg|::attach_accepted_obligation_facts(
+        @mutable bufs.enc,
+        false,
+        psi1,
+        @forged_list[..],
+        @prop_arena[..],
+        @recv_arena[..],
+        @mutable bufs.sorted_facts
+    ) == |pg|::ATTACH_INVALID_IDENTITY);
+    let dup_list: [|pg|::AcceptedObligationFactRecord; 2] = [f_op, f_op];
+    require_ok(|pg|::attach_accepted_obligation_facts(
+        @mutable bufs.enc,
+        false,
+        psi1,
+        @dup_list[..],
+        @prop_arena[..],
+        @recv_arena[..],
+        @mutable bufs.sorted_facts
+    ) == |pg|::ATTACH_DUPLICATE_OWNER);
+
+    mutable inv_a: [u8; 32];
+    mutable inv_b: [u8; 32];
+    inv_a[0u64] = 11u8;
+    inv_b[0u64] = 22u8;
+    let cleanups: [|pg|::SourceOwnedCleanupRow; 2] = [
+        |pg|::SourceOwnedCleanupRow {
+            machine: 1u64,
+            edge: 5u64,
+            action_ordinal: 0u32,
+            invocation_digest: inv_a
+        },
+        |pg|::SourceOwnedCleanupRow {
+            machine: 1u64,
+            edge: 5u64,
+            action_ordinal: 1u32,
+            invocation_digest: inv_b
+        }
+    ];
+    require_ok(|pg|::cleanup_catalog_valid(psi1, psi1, @cleanups[..]));
+    require_ok(!|pg|::cleanup_catalog_valid(psi2, psi1, @cleanups[..]));
+    require_ok(|pg|::owns_cleanup(@cleanups[..], 1u64, 5u64, 1u32, inv_b));
+    require_ok(!|pg|::owns_cleanup(@cleanups[..], 1u64, 5u64, 1u32, inv_a));
+    require_ok(!|pg|::owns_cleanup(@cleanups[..], 1u64, 5u64, 2u32, inv_b));
+}
+
+public machine test_seed_order_unoptimized_and_structural_descent(
+    bufs: @mutable OuTestBufs
+)
+    satisfies OptimizationUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(bufs.sets.block_count == 0u64);
+    let good_fns: [|pg|::SeedFunctionHeader; 2] = [
+        |pg|::SeedFunctionHeader { machine: 1u64, block_offset: 0u64, block_count: 2u64 },
+        |pg|::SeedFunctionHeader { machine: 2u64, block_offset: 2u64, block_count: 1u64 }
+    ];
+    let good_blocks: [u64; 3] = [10u64, 20u64, 5u64];
+    require_ok(|pg|::validate_unit_seed_order(@good_fns[..], @good_blocks[..]) == |pg|::SEED_OK);
+
+    let bad_blocks: [u64; 3] = [20u64, 10u64, 5u64];
+    require_ok(|pg|::validate_unit_seed_order(@good_fns[..], @bad_blocks[..]) == |pg|::SEED_UNORDERED_BLOCK);
+
+    let empty_fn: [|pg|::SeedFunctionHeader; 1] = [|pg|::SeedFunctionHeader { machine: 1u64, block_offset: 0u64, block_count: 0u64 }];
+    require_ok(|pg|::validate_unit_seed_order(@empty_fn[..], @good_blocks[..]) == |pg|::SEED_MISSING_BLOCKS);
+
+    let bad_fns: [|pg|::SeedFunctionHeader; 2] = [
+        |pg|::SeedFunctionHeader { machine: 2u64, block_offset: 0u64, block_count: 1u64 },
+        |pg|::SeedFunctionHeader { machine: 2u64, block_offset: 1u64, block_count: 1u64 }
+    ];
+    require_ok(|pg|::validate_unit_seed_order(@bad_fns[..], @good_blocks[..]) == |pg|::SEED_UNORDERED_MACHINE);
+
+    mutable fp_a: [u8; 32];
+    mutable fp_b: [u8; 32];
+    fp_a[0u64] = 1u8;
+    fp_b[0u64] = 2u8;
+    let psi_a: |pg|::TerminalPsiIdentity = |pg|::TerminalPsiIdentity { vocab_marker: 1u16, program_fp: fp_a };
+    let psi_b: |pg|::TerminalPsiIdentity = |pg|::TerminalPsiIdentity { vocab_marker: 1u16, program_fp: fp_b };
+    require_ok(|pg|::validate_unoptimized_admission(0u64, psi_a, psi_a, 1u64, 1u64) == |pg|::UNOPT_OK);
+    require_ok(|pg|::validate_unoptimized_admission(1u64, psi_a, psi_a, 1u64, 1u64) == |pg|::UNOPT_UNCONSUMED_PSI_PHASE);
+    require_ok(|pg|::validate_unoptimized_admission(0u64, psi_a, psi_b, 1u64, 1u64) == |pg|::UNOPT_DETACHED_FROM_PLAN);
+    require_ok(|pg|::validate_unoptimized_admission(0u64, psi_a, psi_a, 1u64, 2u64) == |pg|::UNOPT_DETACHED_FROM_PLAN);
+
+    let types: [|pg|::StructuralTypeEntry; 5] = [
+        |pg|::StructuralTypeEntry {
+            type_id: 1u64,
+            shape_kind: |pg|::SHAPE_REFERENCE,
+            referent_or_element: 2u64,
+            access: |pg|::ACCESS_READ,
+            member_offset: 0u64,
+            member_count: 0u64
+        },
+        |pg|::StructuralTypeEntry {
+            type_id: 2u64,
+            shape_kind: |pg|::SHAPE_SUM,
+            referent_or_element: 0u64,
+            access: 0u8,
+            member_offset: 0u64,
+            member_count: 1u64
+        },
+        |pg|::StructuralTypeEntry {
+            type_id: 4u64,
+            shape_kind: |pg|::SHAPE_FIXED_ARRAY,
+            referent_or_element: 5u64,
+            access: 0u8,
+            member_offset: 0u64,
+            member_count: 0u64
+        },
+        |pg|::StructuralTypeEntry {
+            type_id: 5u64,
+            shape_kind: |pg|::SHAPE_REFERENCE,
+            referent_or_element: 6u64,
+            access: |pg|::ACCESS_WRITE_ONLY_BORROW,
+            member_offset: 0u64,
+            member_count: 0u64
+        },
+        |pg|::StructuralTypeEntry {
+            type_id: 6u64,
+            shape_kind: |pg|::SHAPE_RECORD,
+            referent_or_element: 0u64,
+            access: 0u8,
+            member_offset: 0u64,
+            member_count: 0u64
+        }
+    ];
+    let fields: [|pg|::StructuralFieldEntry; 1] = [|pg|::StructuralFieldEntry { field_id: 3u64, is_structural: true, next_type_id: 4u64 }];
+    let cases: [|pg|::StructuralCaseEntry; 1] = [|pg|::StructuralCaseEntry { case_id: 7u64, field_offset: 0u64, field_count: 1u64 }];
+
+    let good_path: [|pg|::PathSegment; 4] = [
+        |pg|::PathSegment { kind: |pg|::SEG_REFERENT, id_or_index: 0u64 },
+        |pg|::PathSegment { kind: |pg|::SEG_CASE, id_or_index: 7u64 },
+        |pg|::PathSegment { kind: |pg|::SEG_FIELD, id_or_index: 3u64 },
+        |pg|::PathSegment { kind: |pg|::SEG_FIXED_INDEX, id_or_index: 0u64 }
+    ];
+    let res_ok: |pg|::DescentResult = |pg|::descend_structural_path(1u64, @good_path[..], @types[..], @fields[..], @cases[..]);
+    require_ok(res_ok.found && res_ok.pos_kind == |pg|::POS_TYPE && res_ok.id_or_case_idx == 5u64);
+
+    let wo_path: [|pg|::PathSegment; 5] = [
+        |pg|::PathSegment { kind: |pg|::SEG_REFERENT, id_or_index: 0u64 },
+        |pg|::PathSegment { kind: |pg|::SEG_CASE, id_or_index: 7u64 },
+        |pg|::PathSegment { kind: |pg|::SEG_FIELD, id_or_index: 3u64 },
+        |pg|::PathSegment { kind: |pg|::SEG_FIXED_INDEX, id_or_index: 0u64 },
+        |pg|::PathSegment { kind: |pg|::SEG_REFERENT, id_or_index: 0u64 }
+    ];
+    let res_wo: |pg|::DescentResult = |pg|::descend_structural_path(1u64, @wo_path[..], @types[..], @fields[..], @cases[..]);
+    require_ok(!res_wo.found);
+}

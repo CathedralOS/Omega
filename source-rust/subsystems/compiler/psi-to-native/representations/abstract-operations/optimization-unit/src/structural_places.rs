@@ -254,25 +254,22 @@ pub fn dominators(
     let entry_position = blocks.binary_search(&entry).ok();
     // The entry's incoming row and extra map rows were never consulted. Missing
     // nonentry rows or foreign predecessors retain the original invariant errors.
-    let incoming: Vec<Vec<_>> = blocks
-        .iter()
-        .map(|block| {
-            if *block == entry {
-                Vec::new()
-            } else {
-                predecessors(*block)
-                    .expect("all blocks indexed")
-                    .into_iter()
-                    .map(|predecessor| {
-                        blocks
-                            .binary_search(&predecessor)
-                            .expect("predecessor block is declared")
-                    })
-                    .collect()
+    let mut inc_offsets = Vec::with_capacity(blocks.len() + 1);
+    let mut inc_sources = Vec::with_capacity(blocks.len());
+    inc_offsets.push(0);
+    for &block in &blocks {
+        if block != entry {
+            for predecessor in predecessors(block).expect("all blocks indexed") {
+                inc_sources.push(
+                    blocks
+                        .binary_search(&predecessor)
+                        .expect("predecessor block is declared"),
+                );
             }
-        })
-        .collect();
-    super::dominance::solve(blocks, entry_position, incoming)
+        }
+        inc_offsets.push(inc_sources.len());
+    }
+    super::dominance::solve(blocks, entry_position, &inc_offsets, &inc_sources)
 }
 
 pub(crate) fn roster_cases(
