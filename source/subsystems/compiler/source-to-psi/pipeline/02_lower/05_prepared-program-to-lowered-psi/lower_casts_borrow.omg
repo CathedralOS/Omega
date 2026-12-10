@@ -3174,9 +3174,75 @@ public machine lower_borrow_arg(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        transition i < 4092 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET {
-            true -> |lidx|::lower_index_read(src, prog, ts, i, base, want_bty, ir),
+        let named: bool = i < 4092 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT;
+        let next: u16 = match named && i < 4092 {
+            true -> |lcor|::tok_kind(ts, i + 1),
+            _ -> |lex|::TOK_EOF
+        };
+        transition {
+            named && i < 4092 && next == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, i + 2)) ->
+                lend_field_argument(src, prog, ts, i, want_bty, base, ir),
+            named && next == |lex|::TOK_LBRACKET -> |lidx|::lower_index_read(src, prog, ts, i, base, want_bty, ir),
             _ -> lower_pass_ident(src, prog, ts, i, want_bty, base, ir)
+        }
+    }
+    machine lend_field_argument(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        i: u64,
+        want_bty: u16,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires i < 4093
+        terminates?
+    {
+        let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+        let field: |lcor|::ExprResult = lower_field_read_mode(src, prog, ts, i, base, want_bty, false, true, ir);
+        let elem: u16 = match field.val_id > 0 && field.val_id < |fir|::MAX_VALS {
+            true -> ir.val_elem_types[field.val_id],
+            _ -> |fir|::TY_NONE
+        };
+        let referent: u16 = |fir|::strip_domains(prog, elem);
+        let did: u64 = |fir|::data_decl_id(referent);
+        let fields: u64 = match did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 {
+            true -> |llfp|::count_data_leaves(src, prog, did),
+            _ -> 1
+        };
+        let captured: u64 = match field.val_id > 0 && elem != |fir|::TY_NONE {
+            true ->
+                |fir|::push_place(
+                    ir,
+                    |fir|::Place {
+                        kind: |fir|::PLACE_LOCAL,
+                        type_id: field.type_id,
+                        elem_type: elem,
+                        copy_kind: |lcor|::type_copy_kind(prog, field.type_id),
+                        field_count: fields,
+                        ..
+                    },
+                    pos
+                ),
+            _ -> 0
+        };
+        let stored: bool = captured > 0 && |fir|::push_inst(
+            ir,
+            |fir|::Inst {
+                op: |fir|::OP_STORE,
+                type_id: field.type_id,
+                dst: captured,
+                arg0: field.val_id,
+                src_tok: pos,
+                ..
+            },
+            pos
+        ) > 0;
+        // Call completion ends the child loan. The original descriptor remains
+        // installed in its field, including when a later argument replaces it.
+        transition stored && captured < |fir|::MAX_PLACES {
+            true -> emit_reborrow_arg(prog, field.next_tok, captured, want_bty, pos, ir),
+            _ -> |lcor|::err_expr_d(ir, 125, pos)
         }
     }
     machine lower_pass_ident(
@@ -3573,13 +3639,30 @@ public machine lower_field_read_ex(
     requires i < 4093
     terminates?
 {
+    lower_field_read_mode(src, prog, ts, i, base, expected_ty, force_move, false, ir)
+}
+
+machine lower_field_read_mode(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    expected_ty: u16,
+    force_move: bool,
+    lend: bool,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    requires i < 4093
+    terminates?
+{
     let v_pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     let v_len: u64 = |lcor|::tok_len(ts, i);
     let f_pos: u64 = |lcor|::tok_abs_start(ts, i + 2, base);
     let f_len: u64 = |lcor|::tok_len(ts, i + 2);
     let pid: u64 = |lcor|::lookup_place(src, ir, v_pos, v_len);
     transition pid > 0 && pid < |fir|::MAX_PLACES {
-        true -> check_field(src, prog, ts, i + 1, i + 3, v_pos, pid, f_pos, f_len, expected_ty, force_move, base, ir),
+        true -> check_field(src, prog, ts, i + 1, i + 3, v_pos, pid, f_pos, f_len, expected_ty, force_move, lend, base, ir),
         _ -> |lcor|::err_expr_d(ir, 201, v_pos)
     }
     machine check_field(
@@ -3594,6 +3677,7 @@ public machine lower_field_read_ex(
         f_len: u64,
         expected_ty: u16,
         force_move: bool,
+        lend: bool,
         base: u64,
         ir: @mutable |fir|::FlatIR
     ) -> |lcor|::ExprResult
@@ -3615,6 +3699,9 @@ public machine lower_field_read_ex(
         let cur_ic: u64 = ir.inst_count;
         let arr_fc: u64 = ir.places[pid].field_count;
         transition {
+            lend && (|fir|::is_data_type(rec_ty) || |fir|::is_layout_storage_type(rec_ty)) ->
+                lookup_chain(src, prog, ts, dot_i, pos, pid, rec_ty, is_deref, expected_ty, force_move, lend, base, ir),
+            lend -> |lcor|::err_expr_d(ir, 125, pos),
             p_base == |fir|::TY_SLICE && |lcor|::span_eq(src, f_pos, f_len, @len_kw[..]) && (expected_ty == |fir|::TY_NONE || expected_ty == |fir|::TY_U64) && cur_ic < 1023 ->
                 emit_slen(next_i, pos, cur_ic + 1, pid, ir),
             p_base == |fir|::TY_ARRAY && |lcor|::span_eq(src, f_pos, f_len, @len_kw[..]) && (expected_ty == |fir|::TY_NONE || expected_ty == |fir|::TY_U64) && cur_ic < 1023 ->
@@ -3622,7 +3709,7 @@ public machine lower_field_read_ex(
             |fir|::is_atomic_type(rec_ty) && !force_move -> member_direct(src, prog, ts, dot_i, pos, pid, rec_ty, is_deref, expected_ty, base, ir),
             rec_ty == |fir|::TY_CODE_LAYOUT && !force_move -> lower_code_layout_field(src, prog, ts, dot_i, pos, pid, is_deref, expected_ty, base, ir),
             |fir|::is_data_type(rec_ty) || |fir|::is_layout_storage_type(rec_ty) ->
-                lookup_chain(src, prog, ts, dot_i, pos, pid, rec_ty, is_deref, expected_ty, force_move, base, ir),
+                lookup_chain(src, prog, ts, dot_i, pos, pid, rec_ty, is_deref, expected_ty, force_move, lend, base, ir),
             _ -> |lcor|::err_expr_d(ir, 202, pos)
         }
     }
@@ -3701,6 +3788,7 @@ public machine lower_field_read_ex(
         is_deref: bool,
         expected_ty: u16,
         force_move: bool,
+        lend: bool,
         base: u64,
         ir: @mutable |fir|::FlatIR
     ) -> |lcor|::ExprResult
@@ -3760,6 +3848,7 @@ public machine lower_field_read_ex(
             fp.next_tok
         ) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, fp.next_tok + 1)) && cur_ic < 1016;
         transition {
+            lend -> read_argument_field(src, prog, ts, fp, pos, pid, rec_ty, is_deref, expected_ty, fidx, fw_k, owner_did, is_bits, ir),
             carrier != 0 && !force_move -> member(src, prog, ts, base, pid, fp, is_deref, carrier, expected_ty, pos, ir),
             is_arr_len && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4093 -> lower_field_arr_len(prog, fp.member_slot, fp.next_tok + 2, pos, ir),
             is_dyn_arr -> lower_dyn_arr_read(src, prog, ts, fp.next_tok + 1, pos, pid, fp.byte_off, fp.member_slot, expected_ty, base, ir),
@@ -3835,6 +3924,57 @@ public machine lower_field_read_ex(
                 ),
             fp.ok -> |lcor|::err_expr_d(ir, 212, pos),
             _ -> |lcor|::err_expr_d(ir, 203, pos)
+        }
+        machine read_argument_field(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            ts: @|lex|::TokenStream,
+            fp: |lcor|::FieldPathResult,
+            pos: u64,
+            pid: u64,
+            rec_ty: u16,
+            is_deref: bool,
+            expected_ty: u16,
+            fidx: u64,
+            fw_k: u8,
+            owner_did: u64,
+            is_bits: bool,
+            ir: @mutable |fir|::FlatIR
+        ) -> |lcor|::ExprResult
+            requires pid < |fir|::MAX_PLACES
+            terminates?
+        {
+            let field_ty: u16 = |fir|::strip_domains(prog, fp.type_id);
+            let wanted: u16 = |fir|::strip_domains(prog, expected_ty);
+            let root_ty: u16 = |fir|::strip_domains(prog, ir.places[pid].type_id);
+            let suffix: u16 = |lcor|::tok_kind(ts, fp.next_tok);
+            transition {
+                !fp.ok || is_bits || fw_k != 0 || suffix == |lex|::TOK_DOT || suffix == |lex|::TOK_LBRACKET || !|fir|::is_borrow_type(field_ty) || !|fir|::is_borrow_type(wanted) ->
+                    |lcor|::err_expr_d(ir, 125, pos),
+                root_ty == |fir|::TY_BORROW_WRITE || (root_ty == |fir|::TY_BORROW && field_ty != |fir|::TY_BORROW) || (field_ty != wanted && field_ty != |fir|::TY_BORROW_MUT) -> {
+                    _ = |fir|::fail_ir_kind(ir, |arena|::CHK_IMMUTABLE_WRITE, pos);
+                    |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+                },
+                true ->
+                    finish_fr(
+                        src,
+                        prog,
+                        fp.next_tok,
+                        pos,
+                        pid,
+                        rec_ty,
+                        fp.leaf_slot,
+                        fp.byte_off,
+                        fp.type_id,
+                        fidx,
+                        fp.member_slot,
+                        is_deref,
+                        false,
+                        fw_k,
+                        owner_did,
+                        ir
+                    )
+            }
         }
         machine continue_borrow_chain(
             src: @[u8],
