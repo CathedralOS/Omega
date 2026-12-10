@@ -108,9 +108,23 @@ public machine allocate_machine_body_with_ipra(
 ) -> |tp|::MachineBodySummary
     terminates?
 {
+    allocate_machine_body_with_ipra_opts(hdr, prog, ir, ipra_tbl, record_callee, false, plan)
+}
+
+public machine allocate_machine_body_with_ipra_opts(
+    hdr: |tp|::TargetProgramHeader,
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    ipra_tbl: @mutable |ra|::IpraClobberTable,
+    record_callee: bool,
+    preserve_arg_regs: bool,
+    plan: @mutable |ra|::RegAllocPlan
+) -> |tp|::MachineBodySummary
+    terminates?
+{
     transition !hdr.ok || !ir.ok || ir.place_count >= 128 || ir.val_count >= 1024 {
         true -> fail_body(|tp|::NATIVE_ERR_FRAME_LIMIT, hdr),
-        _ -> run_plan_ipra(hdr, prog, ir, ipra_tbl, record_callee, plan)
+        _ -> run_plan_ipra(hdr, prog, ir, ipra_tbl, record_callee, preserve_arg_regs, plan)
     }
 
     machine run_plan_ipra(
@@ -119,13 +133,14 @@ public machine allocate_machine_body_with_ipra(
         ir: @|fir|::FlatIR,
         ipra_tbl: @mutable |ra|::IpraClobberTable,
         record_callee: bool,
+        preserve_arg_regs: bool,
         plan: @mutable |ra|::RegAllocPlan
     ) -> |tp|::MachineBodySummary
         requires ir.place_count < 128, ir.val_count < 1024
         terminates?
     {
         let self_sret: bool = |ra|::plan_needs_sret(prog, ir, hdr.regalloc_arch);
-        |ra|::plan_regalloc_with_ipra(prog, ir, hdr.regalloc_arch, self_sret, ipra_tbl, plan);
+        |ra|::plan_regalloc_with_ipra_opts(prog, ir, hdr.regalloc_arch, self_sret, ipra_tbl, preserve_arg_regs, plan);
         let ok_plan: bool = |ipra|::verify_ipra_plan(ir, plan);
         transition ok_plan {
             true -> finish_ipra_body(hdr, prog, ir, ipra_tbl, record_callee, plan),

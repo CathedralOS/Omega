@@ -29,6 +29,7 @@ public data CallGraph {
     decl_ids: [u32; 128];
     has_self_loop: [u8; 128];
     is_hw_entry: [u8; 128];
+    has_direct_caller: [u8; 128];
     head_edge: [u16; 128]; // 1-based edge index, 0 = none
     edge_to: [u16; 1024]; // destination node index `0..node_count`
     edge_next: [u16; 1024]; // next 1-based edge index for same caller, 0 = end
@@ -37,9 +38,13 @@ public data CallGraph {
 // Bottom-up (callee-before-caller) allocation order over `CallGraph`.
 // `ipra_eligible[i] == 1` iff `node_idx[i]` is in a singleton acyclic SCC
 // (no self-recursion, no mutual recursion) and is not a hardware entry.
+// `preserve_arg_regs[i] == 1` iff `ipra_eligible[i] == 1` and `node_idx[i]`
+// has at least one direct internal caller (`OP_CALL`), so steering temporaries
+// into non-argument scratch registers keeps caller arguments live across calls.
 public data CallGraphOrder {
     node_idx: [u16; 128];
     ipra_eligible: [u8; 128];
+    preserve_arg_regs: [u8; 128];
     count: u16;
 }
 
@@ -81,6 +86,7 @@ public machine call_graph_init(
         cg.decl_ids[i] = 0;
         cg.has_self_loop[i] = 0;
         cg.is_hw_entry[i] = 0;
+        cg.has_direct_caller[i] = 0;
         cg.head_edge[i] = 0;
         transition {
             _ -> clr_nodes(cg, i + 1, lim)
@@ -222,6 +228,7 @@ public machine call_graph_add_edge(
         cg.edge_next[ec] = cg.head_edge[u];
         cg.head_edge[u] = (ec + 1) as u16;
         cg.edge_count = (ec + 1) as u16;
+        cg.has_direct_caller[v] = 1;
         true
     }
 }
@@ -780,7 +787,11 @@ public machine compute_call_graph_order(
             true -> 1,
             _ -> 0
         };
-        push_order(node as u16, elig, order);
+        let pres: u8 = match elig != 0 && cg.has_direct_caller[node] != 0 {
+            true -> 1,
+            _ -> 0
+        };
+        push_order(node as u16, elig, pres, order);
     }
     machine emit_cycle_sorted(
         scc: @mutable [u16; 128],
@@ -887,7 +898,7 @@ public machine compute_call_graph_order(
         requires i < MAX_CG_NODES
         terminates?
     {
-        push_order(scc[i], 0, order);
+        push_order(scc[i], 0, 0, order);
         transition {
             _ -> emit_all(scc, len, i + 1, order)
         }
@@ -895,13 +906,14 @@ public machine compute_call_graph_order(
     machine push_order(
         node: u16,
         elig: u8,
+        pres: u8,
         order: @mutable CallGraphOrder
     )
         terminates?
     {
         let c: u64 = order.count as u64;
         transition c < MAX_CG_NODES {
-            true -> wr_ord(c, node, elig, order),
+            true -> wr_ord(c, node, elig, pres, order),
             _ -> {
             }
         }
@@ -910,6 +922,7 @@ public machine compute_call_graph_order(
         c: u64,
         node: u16,
         elig: u8,
+        pres: u8,
         order: @mutable CallGraphOrder
     )
         requires c < MAX_CG_NODES
@@ -917,6 +930,7 @@ public machine compute_call_graph_order(
     {
         order.node_idx[c] = node;
         order.ipra_eligible[c] = elig;
+        order.preserve_arg_regs[c] = pres;
         order.count = (c + 1) as u16;
     }
 }
@@ -1016,6 +1030,94 @@ public machine compute_callee_clobbers(
             }
         }
     }
+    machine is_unwritten_coalesced_param_place(
+        plan: @|ra|::RegAllocPlan,
+        pid: u64
+    ) -> bool
+        requires pid < 128
+        terminates?
+    {
+        let pf: u8 = plan.place_flags[pid];
+        let r: u8 = plan.place_reg[pid];
+        let ok_hdr: bool = r != |ra|::REG_NONE && (pf & |ra|::PF_PARAM) != 0 && (pf & |ra|::PF_WRITTEN) == 0;
+        let is_fp: bool = (pf & |ra|::PF_FLOAT) != 0;
+        transition ok_hdr {
+            true -> match_param_slot(plan, pid as u8, r, is_fp, 0),
+            _ -> false
+        }
+    }
+    machine match_param_slot(
+        plan: @|ra|::RegAllocPlan,
+        pid8: u8,
+        r: u8,
+        is_fp: bool,
+        k: u64
+    ) -> bool
+        terminates?
+    {
+        transition k < 8 {
+            true -> step_mps(plan, pid8, r, is_fp, k),
+            _ -> false
+        }
+    }
+    machine step_mps(
+        plan: @|ra|::RegAllocPlan,
+        pid8: u8,
+        r: u8,
+        is_fp: bool,
+        k: u64
+    ) -> bool
+        requires k < 8
+        terminates?
+    {
+        let hit: bool = match is_fp {
+            true -> (plan.vec_param_places[k] == pid8 && r == (k as u8)),
+            _ -> (plan.param_places[k] == pid8 && r == |ra|::abi_arg_reg(plan.arch, k))
+        };
+        transition hit {
+            true -> true,
+            _ -> match_param_slot(plan, pid8, r, is_fp, k + 1)
+        }
+    }
+    machine is_unwritten_coalesced_param_read(
+        ir: @|fir|::FlatIR,
+        plan: @|ra|::RegAllocPlan,
+        v: u64
+    ) -> bool
+        requires v < 1024
+        terminates?
+    {
+        let di: u64 = plan.val_def[v] as u64;
+        transition di > 0 && di < 1024 {
+            true -> chk_ucpr(ir, plan, v, di),
+            _ -> false
+        }
+    }
+    machine chk_ucpr(
+        ir: @|fir|::FlatIR,
+        plan: @|ra|::RegAllocPlan,
+        v: u64,
+        di: u64
+    ) -> bool
+        requires v < 1024, di < 1024
+        terminates?
+    {
+        let ins: |fir|::Inst = ir.insts[di];
+        transition ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < 128 {
+            true -> chk_ucpr_p(plan, v, ins.arg0),
+            _ -> false
+        }
+    }
+    machine chk_ucpr_p(
+        plan: @|ra|::RegAllocPlan,
+        v: u64,
+        pid: u64
+    ) -> bool
+        requires v < 1024, pid < 128
+        terminates?
+    {
+        plan.val_reg[v] == plan.place_reg[pid] && is_unwritten_coalesced_param_place(plan, pid)
+    }
     machine step_pr_c(
         ir: @|fir|::FlatIR,
         plan: @|ra|::RegAllocPlan,
@@ -1030,7 +1132,8 @@ public machine compute_callee_clobbers(
         let r: u8 = plan.place_reg[pid];
         let b: u32 = |ra|::bit_u32(r);
         let is_fp: bool = (plan.place_flags[pid] & |ra|::PF_FLOAT) != 0;
-        match r != |ra|::REG_NONE {
+        let writes_reg: bool = r != |ra|::REG_NONE && !is_unwritten_coalesced_param_place(plan, pid);
+        match writes_reg {
             true ->
                 match is_fp {
                     true -> {
@@ -1078,7 +1181,8 @@ public machine compute_callee_clobbers(
         let r: u8 = plan.val_reg[v];
         let b: u32 = |ra|::bit_u32(r);
         let is_fp: bool = (plan.val_flags[v] & |ra|::VF_FLOAT) != 0;
-        match r != |ra|::REG_NONE {
+        let writes_reg: bool = r != |ra|::REG_NONE && !is_unwritten_coalesced_param_read(ir, plan, v);
+        match writes_reg {
             true ->
                 match is_fp {
                     true -> {
@@ -1186,6 +1290,36 @@ public machine verify_ipra_plan(
             _ -> true
         }
     }
+    machine has_matching_cold_split(
+        plan: @|ra|::RegAllocPlan,
+        v: u64,
+        r: u8,
+        cm: u16,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < (plan.cold_split_count as u64) && i < |ra|::MAX_COLD_SPLITS {
+            true -> step_mcs(plan, v, r, cm, i),
+            _ -> false
+        }
+    }
+    machine step_mcs(
+        plan: @|ra|::RegAllocPlan,
+        v: u64,
+        r: u8,
+        cm: u16,
+        i: u64
+    ) -> bool
+        requires i < |ra|::MAX_COLD_SPLITS
+        terminates?
+    {
+        let hit: bool = (plan.cold_split_val[i] as u64) == v && plan.cold_split_reg[i] == r && plan.cold_split_call_mask[i] == cm;
+        transition hit {
+            true -> true,
+            _ -> has_matching_cold_split(plan, v, r, cm, i + 1)
+        }
+    }
     machine step_v(
         ir: @|fir|::FlatIR,
         plan: @|ra|::RegAllocPlan,
@@ -1196,6 +1330,7 @@ public machine verify_ipra_plan(
     {
         let r: u8 = plan.val_reg[v];
         let is_fp: bool = (plan.val_flags[v] & |ra|::VF_FLOAT) != 0;
+        let is_cold_split: bool = (plan.val_flags[v] & |ra|::VF_COLD_SPLIT) != 0;
         let is_scalar_fp: bool = |ra|::is_scalar_float_type(ir.vals[v].type_id);
         let d: u16 = plan.val_def[v];
         let u: u16 = plan.val_last_use[v];
@@ -1208,7 +1343,26 @@ public machine verify_ipra_plan(
             true -> (!|ra|::is_fp_callee_saved(plan.arch, r) || (plan.callee_saved_fp_mask & b) != 0),
             _ -> (!|ra|::is_callee_saved(plan.arch, r) || (plan.callee_saved_mask & b) != 0)
         };
-        let ok: bool = r == |ra|::REG_NONE || ((call_clob & b) == 0 && cs_ok);
+        let cm: u16 = match is_cold_split {
+            true -> |ra|::cold_call_mask_if_only_cold(plan, d, u),
+            _ -> 0u16
+        };
+        let split_clob_ok: bool = match is_fp {
+            true -> ((plan.clobber_mask & 2147483648u32) == 0),
+            _ -> ((plan.clobber_mask & b) == 0)
+        };
+        let slot: u16 = plan.val_spill_slot[v];
+        let ok: bool = match is_cold_split {
+            true ->
+                (r != |ra|::REG_NONE && cm != 0 && slot > 0 && slot <= plan.spill_slot_count && split_clob_ok && cs_ok && has_matching_cold_split(
+                    plan,
+                    v,
+                    r,
+                    cm,
+                    0
+                )),
+            _ -> (r == |ra|::REG_NONE || ((call_clob & b) == 0 && cs_ok))
+        };
         transition ok {
             true -> check_vals(ir, plan, v + 1),
             _ -> false

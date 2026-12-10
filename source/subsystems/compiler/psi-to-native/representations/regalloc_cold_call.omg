@@ -338,6 +338,7 @@ public machine compute_loop_depths_and_weights(
     backedge_count: u8,
     has_self_tail: u8,
     block_loop_depth: @mutable [u8; 512],
+    block_is_cold_call: @mutable [u8; 512],
     cold_call_blocks_discounted: @mutable u8,
     val_loop_weight: @mutable [u32; 1024]
 )
@@ -345,7 +346,7 @@ public machine compute_loop_depths_and_weights(
 {
     let bc: u64 = ir.block_count;
     match bc > 0 && bc < 512 && backedge_count > 0 {
-        true -> run_ld(prog, ir, arch, self_sret, has_self_tail, bc, block_loop_depth, cold_call_blocks_discounted),
+        true -> run_ld(prog, ir, arch, self_sret, has_self_tail, bc, block_loop_depth, block_is_cold_call, cold_call_blocks_discounted),
         _ -> {
         }
     };
@@ -359,6 +360,7 @@ public machine compute_loop_depths_and_weights(
         has_self_tail: u8,
         bc: u64,
         block_loop_depth: @mutable [u8; 512],
+        block_is_cold_call: @mutable [u8; 512],
         cold_call_blocks_discounted: @mutable u8
     )
         requires bc > 0, bc < 512
@@ -370,7 +372,7 @@ public machine compute_loop_depths_and_weights(
         idom[1] = 1;
         solve_idom(ir, bc, 0, @mutable idom);
         walk_nl(prog, ir, arch, self_sret, has_self_tail, bc, 1, @idom, @mutable is_latch, block_loop_depth);
-        walk_dcc(prog, ir, arch, self_sret, bc, 1, @idom, @is_latch, block_loop_depth, cold_call_blocks_discounted);
+        walk_dcc(prog, ir, arch, self_sret, bc, 1, @idom, @is_latch, block_loop_depth, block_is_cold_call, cold_call_blocks_discounted);
     }
     machine clear_ld_arrs(
         idom: @mutable [u16; 512],
@@ -739,13 +741,14 @@ public machine compute_loop_depths_and_weights(
         idom: @[u16; 512],
         is_latch: @[u8; 512],
         block_loop_depth: @mutable [u8; 512],
+        block_is_cold_call: @mutable [u8; 512],
         cold_call_blocks_discounted: @mutable u8
     )
         requires bc < 512
         terminates?
     {
         transition bi <= bc && bi < 512 {
-            true -> step_dcc(prog, ir, arch, self_sret, bc, bi, idom, is_latch, block_loop_depth, cold_call_blocks_discounted),
+            true -> step_dcc(prog, ir, arch, self_sret, bc, bi, idom, is_latch, block_loop_depth, block_is_cold_call, cold_call_blocks_discounted),
             _ -> {
             }
         }
@@ -760,6 +763,7 @@ public machine compute_loop_depths_and_weights(
         idom: @[u16; 512],
         is_latch: @[u8; 512],
         block_loop_depth: @mutable [u8; 512],
+        block_is_cold_call: @mutable [u8; 512],
         cold_call_blocks_discounted: @mutable u8
     )
         requires bc < 512, bi < 512
@@ -771,12 +775,16 @@ public machine compute_loop_depths_and_weights(
             true -> (d - 1),
             _ -> d
         };
+        block_is_cold_call[bi] = match disc {
+            true -> 1,
+            _ -> 0
+        };
         $cold_call_blocks_discounted = match disc && $cold_call_blocks_discounted < 255 {
             true -> ($cold_call_blocks_discounted + 1),
             _ -> $cold_call_blocks_discounted
         };
         transition {
-            _ -> walk_dcc(prog, ir, arch, self_sret, bc, bi + 1, idom, is_latch, block_loop_depth, cold_call_blocks_discounted)
+            _ -> walk_dcc(prog, ir, arch, self_sret, bc, bi + 1, idom, is_latch, block_loop_depth, block_is_cold_call, cold_call_blocks_discounted)
         }
     }
     machine walk_vlw_b(
@@ -961,5 +969,232 @@ public machine compute_loop_depths_and_weights(
         transition {
             _ -> add_ca_w(ir, first_a, argc, k + 1, w, val_loop_weight)
         }
+    }
+}
+
+// Classify each recorded call site `0..call_count` as cold (`1`) iff it resides inside
+// a conditional cold-call loop block (does not dominate any natural-loop back-edge latch).
+// Saturated call tables (`call_count >= 16`) conservatively mark all sites non-cold (`0`).
+public machine classify_cold_calls(
+    block_count: u64,
+    block_start: @[u16; 512],
+    block_end: @[u16; 512],
+    block_is_cold_call: @[u8; 512],
+    call_count: u8,
+    call_pos: @[u16; 16],
+    call_is_cold: @mutable [u8; 16]
+)
+    terminates?
+{
+    let sat: bool = call_count >= 16;
+    walk_cc(block_count, block_start, block_end, block_is_cold_call, call_count as u64, sat, 0, call_pos, call_is_cold);
+
+    machine walk_cc(
+        bc: u64,
+        bs: @[u16; 512],
+        be: @[u16; 512],
+        bic: @[u8; 512],
+        cc: u64,
+        sat: bool,
+        i: u64,
+        cpos: @[u16; 16],
+        cis: @mutable [u8; 16]
+    )
+        terminates?
+    {
+        transition i < 16 {
+            true -> step_cc(bc, bs, be, bic, cc, sat, i, cpos, cis),
+            _ -> {
+            }
+        }
+    }
+    machine step_cc(
+        bc: u64,
+        bs: @[u16; 512],
+        be: @[u16; 512],
+        bic: @[u8; 512],
+        cc: u64,
+        sat: bool,
+        i: u64,
+        cpos: @[u16; 16],
+        cis: @mutable [u8; 16]
+    )
+        requires i < 16
+        terminates?
+    {
+        cis[i] = match !sat && i < cc {
+            true -> find_blk_cold(bc, bs, be, bic, cpos[i], 1),
+            _ -> 0
+        };
+        transition {
+            _ -> walk_cc(bc, bs, be, bic, cc, sat, i + 1, cpos, cis)
+        }
+    }
+    machine find_blk_cold(
+        bc: u64,
+        bs: @[u16; 512],
+        be: @[u16; 512],
+        bic: @[u8; 512],
+        pos: u16,
+        bi: u64
+    ) -> u8
+        terminates?
+    {
+        transition bi <= bc && bi < 512 {
+            true -> step_fbc(bc, bs, be, bic, pos, bi),
+            _ -> 0
+        }
+    }
+    machine step_fbc(
+        bc: u64,
+        bs: @[u16; 512],
+        be: @[u16; 512],
+        bic: @[u8; 512],
+        pos: u16,
+        bi: u64
+    ) -> u8
+        requires bi < 512
+        terminates?
+    {
+        transition pos >= bs[bi] && pos <= be[bi] {
+            true -> bic[bi],
+            _ -> find_blk_cold(bc, bs, be, bic, pos, bi + 1)
+        }
+    }
+}
+
+// Return the non-zero 16-bit mask of crossed cold call indices iff `[start, end_i]`
+// crosses at least one conditional cold call and ZERO non-cold calls (and `call_count < 16`).
+// Unconditional call blocks dominating a back-edge latch have `call_is_cold[i] == 0`,
+// so this returns `0` whenever any such call is crossed.
+public machine cold_call_mask_if_only_cold(
+    has_call: u8,
+    call_count: u8,
+    call_pos: @[u16; 16],
+    call_is_cold: @[u8; 16],
+    start: u16,
+    end_i: u16
+) -> u16
+    terminates?
+{
+    transition has_call == 0 || call_count == 0 || call_count >= 16 {
+        true -> 0u16,
+        _ -> walk_cm(call_count as u64, call_pos, call_is_cold, start, end_i, 0, 0u16)
+    }
+    machine walk_cm(
+        cc: u64,
+        cpos: @[u16; 16],
+        cis: @[u8; 16],
+        s: u16,
+        e: u16,
+        i: u64,
+        acc: u16
+    ) -> u16
+        terminates?
+    {
+        transition i < cc && i < 16 {
+            true -> step_cm(cc, cpos, cis, s, e, i, acc),
+            _ -> acc
+        }
+    }
+    machine step_cm(
+        cc: u64,
+        cpos: @[u16; 16],
+        cis: @[u8; 16],
+        s: u16,
+        e: u16,
+        i: u64,
+        acc: u16
+    ) -> u16
+        requires i < 16
+        terminates?
+    {
+        let cp: u16 = cpos[i];
+        let crosses: bool = cp > s && cp < e;
+        transition {
+            crosses && cis[i] == 0 -> 0u16,
+            crosses -> walk_cm(cc, cpos, cis, s, e, i + 1, acc | ((1u32 << (i as u32)) as u16)),
+            _ -> walk_cm(cc, cpos, cis, s, e, i + 1, acc)
+        }
+    }
+}
+
+// Record a true cold-call live-range split entry `(val_id, reg, call_mask)`.
+// Returns false (fail-closed to normal spilling) if the 32-entry table is full.
+public machine record_cold_split(
+    v: u64,
+    r: u8,
+    call_mask: u16,
+    cold_split_count: @mutable u8,
+    cold_split_val: @mutable [u16; 32],
+    cold_split_reg: @mutable [u8; 32],
+    cold_split_call_mask: @mutable [u16; 32]
+) -> bool
+    terminates?
+{
+    let c: u64 = $cold_split_count as u64;
+    transition c < 32 && v > 0 && v < 1024 && call_mask != 0 {
+        true -> wr_cs(c, v as u16, r, call_mask, cold_split_count, cold_split_val, cold_split_reg, cold_split_call_mask),
+        _ -> false
+    }
+    machine wr_cs(
+        c: u64,
+        v16: u16,
+        r: u8,
+        call_mask: u16,
+        cold_split_count: @mutable u8,
+        cold_split_val: @mutable [u16; 32],
+        cold_split_reg: @mutable [u8; 32],
+        cold_split_call_mask: @mutable [u16; 32]
+    ) -> bool
+        requires c < 32
+        terminates?
+    {
+        cold_split_val[c] = v16;
+        cold_split_reg[c] = r;
+        cold_split_call_mask[c] = call_mask;
+        $cold_split_count = (c + 1) as u8;
+        true
+    }
+}
+
+// Attempt true cold-call live-range splitting for one GPR/FP `Val`:
+// if `[start, end_i]` crosses ONLY conditional cold calls, pick a free caller-saved
+// register ignoring call clobbers and record the split site (returning the reg or REG_NONE).
+public machine try_pick_cold_split_reg(
+    arch: u8,
+    is_fp: bool,
+    preserve_arg_regs: bool,
+    v: u64,
+    start: u16,
+    end_i: u16,
+    busy_nocall: u32,
+    has_call: u8,
+    call_count: u8,
+    call_pos: @[u16; 16],
+    call_is_cold: @[u8; 16],
+    cold_split_count: @mutable u8,
+    cold_split_val: @mutable [u16; 32],
+    cold_split_reg: @mutable [u8; 32],
+    cold_split_call_mask: @mutable [u16; 32]
+) -> u8
+    terminates?
+{
+    let cm: u16 = cold_call_mask_if_only_cold(has_call, call_count, call_pos, call_is_cold, start, end_i);
+    let r_cold: u8 = match cm != 0 {
+        true ->
+            match is_fp {
+                true -> |peep|::scan_fp_reg_opts(arch, preserve_arg_regs, busy_nocall),
+                _ -> |peep|::pick_free_gpr_opts(arch, false, preserve_arg_regs, busy_nocall)
+            },
+        _ -> |peep|::REG_NONE
+    };
+    let ok: bool = match r_cold != |peep|::REG_NONE {
+        true -> record_cold_split(v, r_cold, cm, cold_split_count, cold_split_val, cold_split_reg, cold_split_call_mask),
+        _ -> false
+    };
+    match ok {
+        true -> r_cold,
+        _ -> |peep|::REG_NONE
     }
 }

@@ -46,6 +46,8 @@ public const VF_CONST_IMM: u8 = 2;
 public const VF_FOLDED_ALL: u8 = 4;
 public const VF_FLOAT: u8 = 8;
 public const VF_SIMD_2SLOT: u8 = 32;
+public const VF_COLD_SPLIT: u8 = 64;
+public const MAX_COLD_SPLITS: u64 = 32;
 
 // Place flags (`place_flags[128]`):
 public const PF_ADDR_TAKEN: u8 = 1;
@@ -92,6 +94,7 @@ public data RegAllocPlan {
     block_start: [u16; 512]; // first inst idx of block
     block_end: [u16; 512]; // last inst idx of block
     block_loop_depth: [u8; 512]; // effective natural-loop depth after cold-call discounting
+    block_is_cold_call: [u8; 512]; // 1 if conditional cold-call loop block (does not dominate any latch)
     backedge_src: [u16; 8]; // jump/branch/self-tail inst idx
     backedge_dst: [u16; 8]; // target loop header inst idx
     param_places: [u8; 8]; // PlaceId of non-erased GPR params 0..7
@@ -101,6 +104,10 @@ public data RegAllocPlan {
     call_clobber_fp_lo: [u32; 16]; // exact FP low-64 clobber mask per call site
     call_clobber_fp_hi: [u32; 16]; // exact FP high-64 clobber mask per call site
     call_target_decl: [u32; 16]; // internal callee decl_id (0 for FFI/IO/indirect/exit)
+    call_is_cold: [u8; 16]; // 1 if call_pos[i] lies in a conditional cold-call loop block
+    cold_split_val: [u16; 32]; // ValId split strictly around cold calls
+    cold_split_reg: [u8; 32]; // physical reg kept live in hot loop and saved/reloaded around cold calls
+    cold_split_call_mask: [u16; 32]; // bitmask of call_pos indices (0..15) for store-before/reload-after
     spill_slot_count: u16; // total compacted 8B Val spill slots (<= 2048)
     callee_saved_mask: u32; // bitmask of callee-saved GPRs used
     callee_saved_fp_mask: u32; // bitmask of callee-saved scalar FP regs used (AArch64 d8..d15)
@@ -114,6 +121,9 @@ public data RegAllocPlan {
     call_count: u8; // <= 16 (16 = saturated >=16)
     ipra_narrowed_calls: u8; // count of direct internal call sites narrowed by IPRA
     cold_call_blocks_discounted: u8; // count of conditional cold-call loop blocks discounted
+    cold_split_count: u8; // count of cold-call split live ranges (<= 32)
+    preserve_arg_regs: u8; // 1 if planned with closed-world internal arg-reg preservation
+    allow_cold_split: u8; // 1 if true cold-call live-range splitting is enabled
     param_count: u8; // non-erased GPR param count (<= 8 for self-tail)
     vec_param_count: u8; // non-erased 128-bit SIMD param count (<= 8)
     has_call: u8; // 1 if any real call exists
@@ -362,6 +372,29 @@ public machine abi_max_reg_args(
     terminates?
 {
     |peep|::abi_max_reg_args(arch)
+}
+public machine abi_arg_gpr_mask(
+    arch: u8
+) -> u32
+    terminates?
+{
+    |peep|::abi_arg_gpr_mask(arch)
+}
+public machine abi_arg_fp_mask(
+    arch: u8
+) -> u32
+    terminates?
+{
+    |peep|::abi_arg_fp_mask(arch)
+}
+public machine cold_call_mask_if_only_cold(
+    plan: @RegAllocPlan,
+    s: u16,
+    e: u16
+) -> u16
+    terminates?
+{
+    |cold|::cold_call_mask_if_only_cold(plan.has_call, plan.call_count, @plan.call_pos, @plan.call_is_cold, s, e)
 }
 public machine is_callee_saved(
     arch: u8,
@@ -773,49 +806,6 @@ machine is_reg_eligible_val(
     plan.val_def[vid] > 0 && (f & (VF_FUSED_CMP | VF_FOLDED_ALL | VF_PIN_STACK)) == 0 && (is_scalar_gpr_type(bty) || is_fp_or_vec_type(plan.arch, bty))
 }
 
-// Check if `[s, e]` crosses any recorded real call.
-machine crosses_call(
-    plan: @RegAllocPlan,
-    s: u16,
-    e: u16
-) -> bool
-    terminates?
-{
-    transition {
-        plan.has_call == 0 -> false,
-        plan.call_count >= 16 -> true,
-        _ -> walk(plan, s, e, 0)
-    }
-    machine walk(
-        plan: @RegAllocPlan,
-        s: u16,
-        e: u16,
-        i: u64
-    ) -> bool
-        terminates?
-    {
-        transition i < (plan.call_count as u64) && i < 16 {
-            true -> step(plan, s, e, i),
-            _ -> false
-        }
-    }
-    machine step(
-        plan: @RegAllocPlan,
-        s: u16,
-        e: u16,
-        i: u64
-    ) -> bool
-        requires i < 16
-        terminates?
-    {
-        let cp: u16 = plan.call_pos[i];
-        transition cp > s && cp < e {
-            true -> true,
-            _ -> walk(plan, s, e, i + 1)
-        }
-    }
-}
-
 // Union of exact GPR clobber masks for all real calls strictly inside `(s, e)`.
 // Falls back to full target ABI caller-saved clobbers when `call_count` saturated (>= 16).
 public machine clobbered_gpr_across(
@@ -962,7 +952,7 @@ public machine plan_regalloc(
 {
     mutable empty_ipra: IpraClobberTable;
     ipra_clear(@mutable empty_ipra, arch);
-    plan_regalloc_core(prog, ir, arch, self_sret, false, @empty_ipra, plan);
+    plan_regalloc_core(prog, ir, arch, self_sret, false, false, false, @empty_ipra, plan);
 }
 
 public machine plan_regalloc_with_ipra(
@@ -975,7 +965,21 @@ public machine plan_regalloc_with_ipra(
 )
     terminates?
 {
-    plan_regalloc_core(prog, ir, arch, self_sret, true, ipra, plan);
+    plan_regalloc_core(prog, ir, arch, self_sret, true, false, true, ipra, plan);
+}
+
+public machine plan_regalloc_with_ipra_opts(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    arch: u8,
+    self_sret: bool,
+    ipra: @IpraClobberTable,
+    preserve_arg_regs: bool,
+    plan: @mutable RegAllocPlan
+)
+    terminates?
+{
+    plan_regalloc_core(prog, ir, arch, self_sret, true, preserve_arg_regs, true, ipra, plan);
 }
 
 machine plan_regalloc_core(
@@ -984,12 +988,14 @@ machine plan_regalloc_core(
     arch: u8,
     self_sret: bool,
     use_ipra: bool,
+    preserve_arg_regs: bool,
+    allow_cold_split: bool,
     ipra: @IpraClobberTable,
     plan: @mutable RegAllocPlan
 )
     terminates?
 {
-    init_plan(ir, arch, self_sret, plan);
+    init_plan(ir, arch, self_sret, preserve_arg_regs, allow_cold_split, plan);
     classify_places(prog, ir, arch, self_sret, plan);
     scan_blocks(prog, ir, arch, self_sret, use_ipra, ipra, plan);
     |peep|::extend_backedges(
@@ -1010,8 +1016,18 @@ machine plan_regalloc_core(
         plan.backedge_count,
         plan.has_self_tail,
         @mutable plan.block_loop_depth,
+        @mutable plan.block_is_cold_call,
         @mutable plan.cold_call_blocks_discounted,
         @mutable plan.val_loop_weight
+    );
+    |cold|::classify_cold_calls(
+        ir.block_count,
+        @plan.block_start,
+        @plan.block_end,
+        @plan.block_is_cold_call,
+        plan.call_count,
+        @plan.call_pos,
+        @mutable plan.call_is_cold
     );
     |peep|::detect_fused_cmps(ir, arch, @plan.val_use_count, @mutable plan.val_flags);
     |peep|::detect_foldable_consts(ir, arch, @plan.val_def, @plan.val_use_count, @mutable plan.fold_uses, @mutable plan.val_flags);
@@ -1038,6 +1054,8 @@ machine plan_regalloc_core(
         ir: @|fir|::FlatIR,
         arch: u8,
         self_sret: bool,
+        preserve_arg_regs: bool,
+        allow_cold_split: bool,
         plan: @mutable RegAllocPlan
     )
         terminates?
@@ -1055,6 +1073,15 @@ machine plan_regalloc_core(
         plan.call_count = 0;
         plan.ipra_narrowed_calls = 0;
         plan.cold_call_blocks_discounted = 0;
+        plan.cold_split_count = 0;
+        plan.preserve_arg_regs = match preserve_arg_regs {
+            true -> 1,
+            _ -> 0
+        };
+        plan.allow_cold_split = match allow_cold_split {
+            true -> 1,
+            _ -> 0
+        };
         plan.param_count = 0;
         plan.vec_param_count = 0;
         plan.has_call = 0;
@@ -1100,6 +1127,7 @@ machine plan_regalloc_core(
         plan.call_clobber_fp_lo[i] = 0;
         plan.call_clobber_fp_hi[i] = 0;
         plan.call_target_decl[i] = 0;
+        plan.call_is_cold[i] = 0;
         transition {
             _ -> clear_calls(plan, i + 1)
         }
@@ -1189,6 +1217,7 @@ machine plan_regalloc_core(
         plan.block_start[i] = 0;
         plan.block_end[i] = 0;
         plan.block_loop_depth[i] = 0;
+        plan.block_is_cold_call[i] = 0;
         transition {
             _ -> clear_blocks(plan, i + 1, lim)
         }
@@ -2194,7 +2223,7 @@ machine plan_regalloc_core(
         requires pid < 128
         terminates?
     {
-        let r: u8 = |peep|::scan_fp_reg(arch, busy_fp);
+        let r: u8 = |peep|::scan_fp_reg_opts(arch, plan.preserve_arg_regs != 0, busy_fp);
         transition {
             r != REG_NONE -> set_fp_p(pid, r, bit_u32(r), used_fp, plan),
             arch == ARCH_A64 && is_scalar_fp -> try_fp_cs_p(arch, pid, 0, used_fp, plan),
@@ -2273,7 +2302,7 @@ machine plan_regalloc_core(
         terminates?
     {
         let busy: u32 = $used_gpr | plan.clobber_mask | plan.all_calls_clobber_gpr;
-        let r: u8 = |peep|::pick_free_gpr(arch, false, busy);
+        let r: u8 = |peep|::pick_free_gpr_opts(arch, false, plan.preserve_arg_regs != 0, busy);
         transition r != REG_NONE {
             true -> set_gpr_p(arch, pid, r, used_gpr, plan),
             _ -> mark_stk_p(plan)
@@ -2559,14 +2588,60 @@ machine plan_regalloc_core(
         terminates?
     {
         let active_m: u32 = |peep|::expire_active(start, ag, ag_c, @plan.val_reg, @plan.val_last_use);
-        let busy: u32 = active_m | pg_mask | plan.clobber_mask | call_clob;
-        let pref: u8 = |peep|::pref_gpr_reg(ir, arch, start, busy, @plan.val_reg, @plan.val_flags);
+        let busy_nocall: u32 = active_m | pg_mask | plan.clobber_mask;
+        let busy: u32 = busy_nocall | call_clob;
+        let pres: bool = plan.preserve_arg_regs != 0;
+        let pref_busy: u32 = match pres {
+            true -> (busy | abi_arg_gpr_mask(arch)),
+            _ -> busy
+        };
+        let pref: u8 = |peep|::pref_gpr_reg(ir, arch, start, pref_busy, @plan.val_reg, @plan.val_flags);
         let r: u8 = match pref != REG_NONE {
             true -> pref,
-            _ -> |peep|::pick_free_gpr(arch, false, busy)
+            _ -> |peep|::pick_free_gpr_opts(arch, false, pres, busy)
         };
         transition {
             r != REG_NONE -> assign_gpr_v(arch, v, r, ag, ag_c, plan),
+            plan.allow_cold_split != 0 -> try_cold_split_gpr(arch, v, start, end_i, call_clob, busy_nocall, ag, ag_c, plan),
+            _ -> spill_furthest_gpr(v, end_i, call_clob, ag, ag_c, plan)
+        }
+    }
+    machine try_cold_split_gpr(
+        arch: u8,
+        v: u64,
+        start: u16,
+        end_i: u16,
+        call_clob: u32,
+        busy_nocall: u32,
+        ag: @mutable [u16; 24],
+        ag_c: @mutable u64,
+        plan: @mutable RegAllocPlan
+    ) -> bool
+        requires v < 1024
+        terminates?
+    {
+        let r_cold: u8 = |cold|::try_pick_cold_split_reg(
+            arch,
+            false,
+            plan.preserve_arg_regs != 0,
+            v,
+            start,
+            end_i,
+            busy_nocall,
+            plan.has_call,
+            plan.call_count,
+            @plan.call_pos,
+            @plan.call_is_cold,
+            @mutable plan.cold_split_count,
+            @mutable plan.cold_split_val,
+            @mutable plan.cold_split_reg,
+            @mutable plan.cold_split_call_mask
+        );
+        transition r_cold != REG_NONE {
+            true -> {
+                plan.val_flags[v] = plan.val_flags[v] | VF_COLD_SPLIT;
+                assign_gpr_v(arch, v, r_cold, ag, ag_c, plan)
+            },
             _ -> spill_furthest_gpr(v, end_i, call_clob, ag, ag_c, plan)
         }
     }
@@ -2740,7 +2815,7 @@ machine plan_regalloc_core(
         let _e: u16 = end_i;
         transition (plan.clobber_mask & 2147483648u32) != 0 {
             true -> mark_val_spill(plan),
-            _ -> try_alloc_fp_ipra(ir, arch, v, start, is_scalar_fp, call_clob, pf_mask, af, af_c, plan)
+            _ -> try_alloc_fp_ipra(ir, arch, v, start, end_i, is_scalar_fp, call_clob, pf_mask, af, af_c, plan)
         }
     }
     machine try_alloc_fp_ipra(
@@ -2748,6 +2823,7 @@ machine plan_regalloc_core(
         arch: u8,
         v: u64,
         start: u16,
+        end_i: u16,
         is_scalar_fp: bool,
         call_clob: u32,
         pf_mask: u32,
@@ -2758,15 +2834,22 @@ machine plan_regalloc_core(
         requires v < 1024
         terminates?
     {
-        let busy_vol: u32 = |peep|::expire_active(start, af, af_c, @plan.val_reg, @plan.val_last_use) | pf_mask | call_clob;
-        let pref: u8 = |peep|::pref_fp_reg(ir, arch, start, false, busy_vol, @plan.val_reg, @plan.val_flags);
+        let busy_nocall: u32 = |peep|::expire_active(start, af, af_c, @plan.val_reg, @plan.val_last_use) | pf_mask;
+        let busy_vol: u32 = busy_nocall | call_clob;
+        let pres: bool = plan.preserve_arg_regs != 0;
+        let pref_busy: u32 = match pres {
+            true -> (busy_vol | abi_arg_fp_mask(arch)),
+            _ -> busy_vol
+        };
+        let pref: u8 = |peep|::pref_fp_reg(ir, arch, start, false, pref_busy, @plan.val_reg, @plan.val_flags);
         let r: u8 = match pref != REG_NONE {
             true -> pref,
-            _ -> |peep|::scan_fp_reg(arch, busy_vol)
+            _ -> |peep|::scan_fp_reg_opts(arch, pres, busy_vol)
         };
         transition {
             r != REG_NONE -> assign_fp_v(v, r, af, af_c, plan),
-            arch == ARCH_A64 && is_scalar_fp -> try_alloc_fp_cs(ir, arch, v, start, call_clob, pf_mask, af, af_c, plan),
+            arch == ARCH_A64 && is_scalar_fp -> try_alloc_fp_cs(ir, arch, v, start, end_i, call_clob, busy_nocall, pf_mask, af, af_c, plan),
+            plan.allow_cold_split != 0 -> try_cold_split_fp(arch, v, start, end_i, busy_nocall, af, af_c, plan),
             _ -> mark_val_spill(plan)
         }
     }
@@ -2775,7 +2858,9 @@ machine plan_regalloc_core(
         arch: u8,
         v: u64,
         start: u16,
+        end_i: u16,
         call_clob: u32,
+        busy_nocall: u32,
         pf_mask: u32,
         af: @mutable [u16; 24],
         af_c: @mutable u64,
@@ -2784,14 +2869,54 @@ machine plan_regalloc_core(
         requires v < 1024
         terminates?
     {
-        let busy: u32 = |peep|::expire_active(start, af, af_c, @plan.val_reg, @plan.val_last_use) | pf_mask | call_clob;
+        let _pf: u32 = pf_mask;
+        let busy: u32 = busy_nocall | call_clob;
         let pref: u8 = |peep|::pref_fp_reg(ir, arch, start, true, busy, @plan.val_reg, @plan.val_flags);
         let r: u8 = match pref != REG_NONE {
             true -> pref,
             _ -> |peep|::scan_fp_cs_reg(arch, busy)
         };
-        transition r != REG_NONE {
-            true -> assign_fp_cs_v(arch, v, r, af, af_c, plan),
+        transition {
+            r != REG_NONE -> assign_fp_cs_v(arch, v, r, af, af_c, plan),
+            plan.allow_cold_split != 0 -> try_cold_split_fp(arch, v, start, end_i, busy_nocall, af, af_c, plan),
+            _ -> mark_val_spill(plan)
+        }
+    }
+    machine try_cold_split_fp(
+        arch: u8,
+        v: u64,
+        start: u16,
+        end_i: u16,
+        busy_nocall: u32,
+        af: @mutable [u16; 24],
+        af_c: @mutable u64,
+        plan: @mutable RegAllocPlan
+    ) -> bool
+        requires v < 1024
+        terminates?
+    {
+        let r_cold: u8 = |cold|::try_pick_cold_split_reg(
+            arch,
+            true,
+            plan.preserve_arg_regs != 0,
+            v,
+            start,
+            end_i,
+            busy_nocall,
+            plan.has_call,
+            plan.call_count,
+            @plan.call_pos,
+            @plan.call_is_cold,
+            @mutable plan.cold_split_count,
+            @mutable plan.cold_split_val,
+            @mutable plan.cold_split_reg,
+            @mutable plan.cold_split_call_mask
+        );
+        transition r_cold != REG_NONE {
+            true -> {
+                plan.val_flags[v] = plan.val_flags[v] | VF_COLD_SPLIT;
+                assign_fp_v(v, r_cold, af, af_c, plan)
+            },
             _ -> mark_val_spill(plan)
         }
     }
