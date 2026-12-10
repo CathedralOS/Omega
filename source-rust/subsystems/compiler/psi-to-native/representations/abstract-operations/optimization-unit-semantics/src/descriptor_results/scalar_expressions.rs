@@ -21,17 +21,22 @@ fn build_first_wins<K: Copy + Ord, V>(mut rows: Vec<(K, V)>) -> Vec<(K, V)> {
 
 fn build_last_wins<K: Copy + Ord, V>(mut rows: Vec<(K, V)>) -> Vec<(K, V)> {
     rows.sort_by_key(|row| row.0);
-    let mut compacted: Vec<(K, V)> = Vec::with_capacity(rows.len());
-    for (key, value) in rows {
-        if let Some(last) = compacted.last_mut()
-            && last.0 == key
-        {
-            last.1 = value;
+    if rows.len() <= 1 {
+        return rows;
+    }
+    let mut write = 0usize;
+    for read in 1..rows.len() {
+        if rows[write].0 == rows[read].0 {
+            rows.swap(write, read);
         } else {
-            compacted.push((key, value));
+            write += 1;
+            if write != read {
+                rows.swap(write, read);
+            }
         }
     }
-    compacted
+    rows.truncate(write + 1);
+    rows
 }
 
 fn lookup<K: Copy + Ord, V>(rows: &[(K, V)], key: K) -> Option<&V> {

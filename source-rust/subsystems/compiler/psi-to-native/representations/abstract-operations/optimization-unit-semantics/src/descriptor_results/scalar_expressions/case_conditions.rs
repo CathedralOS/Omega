@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeSet;
 use terminal_psi::StructuralTypeDeclaration;
 use terminal_semantics::descriptor_results::{DescriptorCasePredicate, DescriptorMachine};
 
@@ -21,6 +20,7 @@ impl ScalarExpressions<'_> {
         graph: &mut DescriptorMachine,
     ) {
         let mut conditions = Vec::new();
+        let mut active = Vec::new();
         for &(_, block) in &self.blocks {
             for (index, node) in block.nodes.iter().enumerate() {
                 let O::Conditional {
@@ -31,13 +31,10 @@ impl ScalarExpressions<'_> {
                 else {
                     continue;
                 };
-                let Some(test) = self.case_test(
-                    types,
-                    graph,
-                    *condition,
-                    (block.id, index),
-                    &mut BTreeSet::new(),
-                ) else {
+                active.clear();
+                let Some(test) =
+                    self.case_test(types, graph, *condition, (block.id, index), &mut active)
+                else {
                     continue;
                 };
                 let predicates = node
@@ -74,11 +71,13 @@ impl ScalarExpressions<'_> {
         graph: &DescriptorMachine,
         value: ValueId,
         position: Position,
-        active: &mut BTreeSet<(ValueId, Position)>,
+        active: &mut Vec<(ValueId, Position)>,
     ) -> Option<CapturedTest> {
-        if !active.insert((value, position)) {
+        let key = (value, position);
+        if active.contains(&key) {
             return None;
         }
+        active.push(key);
         let result = (|| {
             if let Some(definition) = self.definition(value) {
                 let node = definition.node;
@@ -142,7 +141,7 @@ impl ScalarExpressions<'_> {
             }
             selected
         })();
-        active.remove(&(value, position));
+        active.pop();
         result
     }
 

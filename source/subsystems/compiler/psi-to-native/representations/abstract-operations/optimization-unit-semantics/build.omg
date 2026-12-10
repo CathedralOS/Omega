@@ -1,0 +1,8 @@
+use optimization_unit_semantics_test.omg as oustest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_optimization_unit_semantics" };
+    _ = builder.tests.group::<|oustest|::OptimizationUnitSemanticsTests::run, |oustest|::with_ous_bufs>();
+}

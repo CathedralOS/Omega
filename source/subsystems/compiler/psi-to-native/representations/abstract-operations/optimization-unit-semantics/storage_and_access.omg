@@ -1,0 +1,460 @@
+// Loan-freedom type graph queries and structural access / view-recipe
+// contracts mirroring `current_ownership/storage_regions.rs` and
+// `unit_validation/operation_contracts/structural_access.rs`.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const SHAPE_PRIMITIVE_OR_ATOMIC: u8 = 0u8;
+public const SHAPE_BYTE_SEQUENCE: u8 = 1u8;
+public const SHAPE_RECORD: u8 = 2u8;
+public const SHAPE_FIXED_ARRAY: u8 = 3u8;
+public const SHAPE_SUM: u8 = 4u8;
+public const SHAPE_MIXED: u8 = 5u8;
+public const SHAPE_BORROWING_OR_OPAQUE: u8 = 6u8;
+
+public const FIELD_SCALAR_OR_ATOMIC: u8 = 0u8;
+public const FIELD_BYTE_SEQUENCE: u8 = 1u8;
+public const FIELD_STRUCTURAL: u8 = 2u8;
+public const FIELD_ERASED: u8 = 3u8;
+
+public const MAX_TYPES: u64 = 64u64;
+
+public data LoanTypeDecl [copy] {
+    type_id: u64;
+    shape_kind: u8;
+    is_borrowed: bool;
+    element_type_id: u64;
+    field_offset: u64;
+    field_count: u64;
+    case_offset: u64;
+    case_count: u64;
+}
+
+public data LoanFieldDecl [copy] {
+    field_kind: u8;
+    is_borrowed: bool;
+    child_type_id: u64;
+    is_erased_relevance: bool;
+}
+
+public data LoanCaseDecl [copy] {
+    field_offset: u64;
+    field_count: u64;
+}
+
+public data LoanFreedomMemo {
+    computed: bool;
+    loan_free: [bool; 64];
+}
+
+// View recipe provenance nodes mirroring `structural_access.rs::view_access`.
+public const VIEW_ROOT_PARAM: u8 = 0u8;
+public const VIEW_ROOT_BYTE_LITERAL: u8 = 1u8;
+public const VIEW_ROOT_MATERIALIZED_OWNED: u8 = 2u8;
+public const VIEW_STEP_SUBSLICE: u8 = 3u8;
+public const VIEW_STEP_ELEMENT_VIEW: u8 = 4u8;
+
+public data ViewNode [copy] {
+    kind: u8;
+    access: u8;
+    multiplicity: u8;
+    source_access: u8;
+    parent_idx: u64;
+    has_disallowed_quals: bool;
+}
+
+public data OptAccess [copy] {
+    some: bool;
+    access: u8;
+}
+
+// Exact 4x4 access supply lattice (`structural_access.rs::structural_access_can_supply`).
+public machine structural_access_can_supply(
+    source: u8,
+    presented: u8
+) -> bool {
+    match source == ACCESS_OWNED {
+        true -> true,
+        _ ->
+            match source == ACCESS_SHARED_BORROW {
+                true -> presented == ACCESS_SHARED_BORROW,
+                _ ->
+                    match source == ACCESS_MUTABLE_BORROW {
+                        true -> presented == ACCESS_SHARED_BORROW || presented == ACCESS_MUTABLE_BORROW || presented == ACCESS_WRITE_ONLY_BORROW,
+                        _ ->
+                            match source == ACCESS_WRITE_ONLY_BORROW {
+                                true -> presented == ACCESS_WRITE_ONLY_BORROW,
+                                _ -> false
+                            }
+                    }
+            }
+    }
+}
+
+machine clear_memo_loop(
+    memo: @mutable LoanFreedomMemo,
+    i: u64
+)
+    requires i <= MAX_TYPES
+    terminates by MAX_TYPES - i
+{
+    transition i < MAX_TYPES {
+        true -> {
+            memo.loan_free[i] = false;
+            clear_memo_loop(memo, i + 1u64)
+        },
+        _ -> {
+            memo.computed = false;
+        }
+    }
+}
+
+public machine clear_loan_freedom_memo(
+    memo: @mutable LoanFreedomMemo
+) {
+    clear_memo_loop(memo, 0u64);
+}
+
+machine find_type_idx_loop(
+    types: @[LoanTypeDecl],
+    type_id: u64,
+    i: u64
+) -> u64
+    requires i <= types.length
+    ensures result <= types.length
+    terminates by types.length - i
+{
+    transition i < types.length {
+        true ->
+            match types[i].type_id == type_id {
+                true -> i,
+                _ -> find_type_idx_loop(types, type_id, i + 1u64)
+            },
+        _ -> types.length
+    }
+}
+
+machine check_fields_ready(
+    types: @[LoanTypeDecl],
+    fields: @[LoanFieldDecl],
+    offset: u64,
+    count: u64,
+    i: u64,
+    memo: @LoanFreedomMemo
+) -> bool
+    requires offset <= fields.length && count <= fields.length - offset && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            let f: LoanFieldDecl = fields[offset + i];
+            let ok: bool = match f.field_kind == FIELD_SCALAR_OR_ATOMIC {
+                true -> true,
+                _ ->
+                    match f.field_kind == FIELD_BYTE_SEQUENCE {
+                        true -> !f.is_borrowed,
+                        _ ->
+                            match f.field_kind == FIELD_ERASED {
+                                true -> f.is_erased_relevance,
+                                _ ->
+                                    match f.field_kind == FIELD_STRUCTURAL {
+                                        true -> {
+                                            let c_idx: u64 = find_type_idx_loop(types, f.child_type_id, 0u64);
+                                            match c_idx < types.length && c_idx < MAX_TYPES {
+                                                true -> memo.loan_free[c_idx],
+                                                _ -> false
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                            }
+                    }
+            };
+            match ok {
+                true -> check_fields_ready(types, fields, offset, count, i + 1u64, memo),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine check_cases_ready(
+    types: @[LoanTypeDecl],
+    fields: @[LoanFieldDecl],
+    cases: @[LoanCaseDecl],
+    offset: u64,
+    count: u64,
+    i: u64,
+    memo: @LoanFreedomMemo
+) -> bool
+    requires offset <= cases.length && count <= cases.length - offset && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            let c: LoanCaseDecl = cases[offset + i];
+            let ok: bool = match c.field_offset <= fields.length && c.field_count <= fields.length - c.field_offset {
+                true -> check_fields_ready(types, fields, c.field_offset, c.field_count, 0u64, memo),
+                _ -> false
+            };
+            match ok {
+                true -> check_cases_ready(types, fields, cases, offset, count, i + 1u64, memo),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine eval_type_loan_free_step(
+    types: @[LoanTypeDecl],
+    fields: @[LoanFieldDecl],
+    cases: @[LoanCaseDecl],
+    decl: LoanTypeDecl,
+    memo: @LoanFreedomMemo
+) -> bool {
+    match decl.shape_kind == SHAPE_PRIMITIVE_OR_ATOMIC {
+        true -> true,
+        _ ->
+            match decl.shape_kind == SHAPE_BYTE_SEQUENCE {
+                true -> !decl.is_borrowed,
+                _ ->
+                    match decl.shape_kind == SHAPE_RECORD {
+                        true ->
+                            match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
+                                true -> check_fields_ready(types, fields, decl.field_offset, decl.field_count, 0u64, memo),
+                                _ -> false
+                            },
+                        _ ->
+                            match decl.shape_kind == SHAPE_FIXED_ARRAY {
+                                true -> {
+                                    let e_idx: u64 = find_type_idx_loop(types, decl.element_type_id, 0u64);
+                                    match e_idx < types.length && e_idx < MAX_TYPES {
+                                        true -> memo.loan_free[e_idx],
+                                        _ -> false
+                                    }
+                                },
+                                _ ->
+                                    match decl.shape_kind == SHAPE_SUM {
+                                        true ->
+                                            match decl.case_offset <= cases.length && decl.case_count <= cases.length - decl.case_offset {
+                                                true -> check_cases_ready(types, fields, cases, decl.case_offset, decl.case_count, 0u64, memo),
+                                                _ -> false
+                                            },
+                                        _ ->
+                                            match decl.shape_kind == SHAPE_MIXED {
+                                                true -> {
+                                                    let f_ok: bool = match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
+                                                        true -> check_fields_ready(types, fields, decl.field_offset, decl.field_count, 0u64, memo),
+                                                        _ -> false
+                                                    };
+                                                    match f_ok && decl.case_offset <= cases.length && decl.case_count <= cases.length - decl.case_offset {
+                                                        true -> check_cases_ready(types, fields, cases, decl.case_offset, decl.case_count, 0u64, memo),
+                                                        _ -> false
+                                                    }
+                                                },
+                                                _ -> false
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine loan_free_sweep_types(
+    types: @[LoanTypeDecl],
+    fields: @[LoanFieldDecl],
+    cases: @[LoanCaseDecl],
+    n: u64,
+    i: u64,
+    changed: bool,
+    memo: @mutable LoanFreedomMemo
+) -> bool
+    requires n <= MAX_TYPES && n <= types.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let next_changed: bool = match !memo.loan_free[i] {
+                true ->
+                    match eval_type_loan_free_step(types, fields, cases, types[i], memo) {
+                        true -> {
+                            memo.loan_free[i] = true;
+                            true
+                        },
+                        _ -> changed
+                    },
+                _ -> changed
+            };
+            loan_free_sweep_types(types, fields, cases, n, i + 1u64, next_changed, memo)
+        },
+        _ -> changed
+    }
+}
+
+machine loan_free_fixpoint(
+    types: @[LoanTypeDecl],
+    fields: @[LoanFieldDecl],
+    cases: @[LoanCaseDecl],
+    n: u64,
+    rem: u64,
+    memo: @mutable LoanFreedomMemo
+)
+    requires n <= MAX_TYPES && n <= types.length
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true ->
+            match loan_free_sweep_types(types, fields, cases, n, 0u64, false, memo) {
+                true -> loan_free_fixpoint(types, fields, cases, n, rem - 1u64, memo),
+                _ -> {
+                }
+            },
+        _ -> {
+        }
+    }
+}
+
+// Least-fixed-point loan-freedom analysis mirroring
+// `current_ownership/storage_regions.rs::storage_cannot_retain_loan`:
+// cycles stay `false` (fail closed), and every finite loan-free DAG converges
+// in at most `types.length` passes with zero recursion.
+public machine storage_cannot_retain_loan(
+    types: @[LoanTypeDecl],
+    fields: @[LoanFieldDecl],
+    cases: @[LoanCaseDecl],
+    type_id: u64,
+    memo: @mutable LoanFreedomMemo
+) -> bool {
+    let n: u64 = match types.length <= MAX_TYPES {
+        true -> types.length,
+        _ -> MAX_TYPES
+    };
+    match !memo.computed {
+        true -> {
+            loan_free_fixpoint(types, fields, cases, n, n + 1u64, memo);
+            memo.computed = true;
+        },
+        _ -> {
+        }
+    };
+    let idx: u64 = find_type_idx_loop(types, type_id, 0u64);
+    match idx < n {
+        true -> memo.loan_free[idx],
+        _ -> false
+    }
+}
+
+machine view_chain_loop(
+    nodes: @[ViewNode],
+    cur_idx: u64,
+    has_requested: bool,
+    requested: u8,
+    required: u8,
+    rem: u64
+) -> OptAccess
+    terminates by rem
+{
+    transition rem > 0u64 && cur_idx < nodes.length {
+        true -> {
+            let node: ViewNode = nodes[cur_idx];
+            match node.kind == VIEW_ROOT_PARAM {
+                true ->
+                    match (node.access == ACCESS_SHARED_BORROW || node.access == ACCESS_MUTABLE_BORROW) && structural_access_can_supply(node.access, required) {
+                        true -> OptAccess { some: has_requested, access: requested },
+                        _ -> OptAccess { some: false, access: 0u8 }
+                    },
+                _ ->
+                    match node.kind == VIEW_ROOT_BYTE_LITERAL {
+                        true ->
+                            match required == ACCESS_SHARED_BORROW {
+                                true -> OptAccess { some: has_requested, access: requested },
+                                _ -> OptAccess { some: false, access: 0u8 }
+                            },
+                        _ ->
+                            match node.kind == VIEW_ROOT_MATERIALIZED_OWNED {
+                                true ->
+                                    match node.multiplicity == MULT_UNRESTRICTED {
+                                        true ->
+                                            match structural_access_can_supply(ACCESS_SHARED_BORROW, required) {
+                                                true -> OptAccess { some: has_requested, access: requested },
+                                                _ -> OptAccess { some: false, access: 0u8 }
+                                            },
+                                        _ ->
+                                            match node.multiplicity == MULT_AFFINE {
+                                                true ->
+                                                    match structural_access_can_supply(ACCESS_MUTABLE_BORROW, required) {
+                                                        true -> OptAccess { some: has_requested, access: requested },
+                                                        _ -> OptAccess { some: false, access: 0u8 }
+                                                    },
+                                                _ -> OptAccess { some: false, access: 0u8 }
+                                            }
+                                    },
+                                _ ->
+                                    match node.kind == VIEW_STEP_SUBSLICE {
+                                        true ->
+                                            match !node.has_disallowed_quals && (node.multiplicity == MULT_UNRESTRICTED || node.multiplicity == MULT_AFFINE) {
+                                                true -> {
+                                                    let step_access: u8 = match node.multiplicity == MULT_UNRESTRICTED {
+                                                        true -> ACCESS_SHARED_BORROW,
+                                                        _ -> ACCESS_MUTABLE_BORROW
+                                                    };
+                                                    match structural_access_can_supply(step_access, required) && structural_access_can_supply(
+                                                            node.source_access,
+                                                            step_access
+                                                        ) {
+                                                        true -> {
+                                                            let next_req: u8 = match has_requested {
+                                                                true -> requested,
+                                                                _ -> step_access
+                                                            };
+                                                            view_chain_loop(nodes, node.parent_idx, true, next_req, step_access, rem - 1u64)
+                                                        },
+                                                        _ -> OptAccess { some: false, access: 0u8 }
+                                                    }
+                                                },
+                                                _ -> OptAccess { some: false, access: 0u8 }
+                                            },
+                                        _ ->
+                                            match node.kind == VIEW_STEP_ELEMENT_VIEW {
+                                                true -> {
+                                                    let pair_ok: bool = (node.source_access == ACCESS_SHARED_BORROW && node.multiplicity == MULT_UNRESTRICTED)
+                                                        || (node.source_access == ACCESS_MUTABLE_BORROW && node.multiplicity == MULT_AFFINE);
+                                                    match !node.has_disallowed_quals && pair_ok && structural_access_can_supply(node.source_access, required) {
+                                                        true -> {
+                                                            let next_req: u8 = match has_requested {
+                                                                true -> requested,
+                                                                _ -> node.source_access
+                                                            };
+                                                            view_chain_loop(nodes, node.parent_idx, true, next_req, node.source_access, rem - 1u64)
+                                                        },
+                                                        _ -> OptAccess { some: false, access: 0u8 }
+                                                    }
+                                                },
+                                                _ -> OptAccess { some: false, access: 0u8 }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        },
+        _ -> OptAccess { some: false, access: 0u8 }
+    }
+}
+
+// Resolves the admitted access of a view recipe chain (`structural_access.rs::view_access`).
+public machine view_access_supply_chain(
+    nodes: @[ViewNode],
+    start_idx: u64
+) -> OptAccess {
+    view_chain_loop(nodes, start_idx, false, 0u8, ACCESS_SHARED_BORROW, nodes.length)
+}

@@ -1,0 +1,727 @@
+// Descriptor access-result derivation/reconciliation, case-condition tracing,
+// and first/last-wins sorted scalar lookup tables mirroring
+// `descriptor_results/access_results.rs`, `scalar_expressions.rs`, and
+// `scalar_expressions/case_conditions.rs`.
+
+public const DERIVE_INCOMPLETE: u8 = 0u8;
+public const DERIVE_OK: u8 = 1u8;
+public const DERIVE_CONFLICT: u8 = 2u8;
+
+public data OptU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+public data DeriveOutcome [copy] {
+    status: u8;
+    value: u64;
+}
+
+public data SlotDescriptor [copy] {
+    path_hash: u64;
+    source_offset: u64;
+    source_count: u64;
+}
+
+// Mirrors `access_results.rs::derive`: returns DERIVE_OK if all alternatives
+// are present and equal, DERIVE_CONFLICT if any two present values differ, or
+// DERIVE_INCOMPLETE if empty or any alternative is absent without conflict.
+machine derive_loop(
+    alts: @[OptU64],
+    i: u64,
+    end: u64,
+    has_sel: bool,
+    sel: u64,
+    incomplete: bool
+) -> DeriveOutcome
+    requires i <= end && end <= alts.length
+    terminates by end - i
+{
+    transition i < end {
+        true -> {
+            let item: OptU64 = alts[i];
+            match !item.some {
+                true -> derive_loop(alts, i + 1u64, end, has_sel, sel, true),
+                _ ->
+                    match has_sel && sel != item.value {
+                        true -> DeriveOutcome { status: DERIVE_CONFLICT, value: 0u64 },
+                        _ -> derive_loop(alts, i + 1u64, end, true, item.value, incomplete)
+                    }
+            }
+        },
+        _ ->
+            match incomplete || !has_sel {
+                true -> DeriveOutcome { status: DERIVE_INCOMPLETE, value: 0u64 },
+                _ -> DeriveOutcome { status: DERIVE_OK, value: sel }
+            }
+    }
+}
+
+public machine derive_interpretations(
+    alts: @[OptU64],
+    offset: u64,
+    count: u64
+) -> DeriveOutcome {
+    match offset <= alts.length && count <= alts.length - offset {
+        true -> derive_loop(alts, offset, offset + count, false, 0u64, false),
+        _ -> DeriveOutcome { status: DERIVE_INCOMPLETE, value: 0u64 }
+    }
+}
+
+// Mirrors `access_results.rs::agree`: requires every alternative to be present
+// and equal.
+machine agree_loop(
+    alts: @[OptU64],
+    i: u64,
+    has_sel: bool,
+    sel: u64
+) -> OptU64
+    requires i <= alts.length
+    terminates by alts.length - i
+{
+    transition i < alts.length {
+        true -> {
+            let item: OptU64 = alts[i];
+            match !item.some {
+                true -> OptU64 { some: false, value: 0u64 },
+                _ ->
+                    match has_sel && sel != item.value {
+                        true -> OptU64 { some: false, value: 0u64 },
+                        _ -> agree_loop(alts, i + 1u64, true, item.value)
+                    }
+            }
+        },
+        _ -> OptU64 { some: has_sel, value: sel }
+    }
+}
+
+public machine agree_interpretations(
+    alts: @[OptU64]
+) -> OptU64 {
+    agree_loop(alts, 0u64, false, 0u64)
+}
+
+// Mirrors `access_results.rs::reconcile`.
+public machine reconcile_interpretations(
+    public_interp: OptU64,
+    private_outcome: DeriveOutcome
+) -> OptU64 {
+    match private_outcome.status == DERIVE_CONFLICT {
+        true -> OptU64 { some: false, value: 0u64 },
+        _ ->
+            match public_interp.some && private_outcome.status == DERIVE_OK {
+                true ->
+                    match public_interp.value == private_outcome.value {
+                        true -> OptU64 { some: true, value: private_outcome.value },
+                        _ -> OptU64 { some: false, value: 0u64 }
+                    },
+                _ ->
+                    match public_interp.some {
+                        true -> public_interp,
+                        _ ->
+                            match private_outcome.status == DERIVE_OK {
+                                true -> OptU64 { some: true, value: private_outcome.value },
+                                _ -> OptU64 { some: false, value: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `access_results.rs::resolve`: finds the unique slot for `path_hash`.
+machine find_unique_slot_loop(
+    slots: @[SlotDescriptor],
+    path_hash: u64,
+    i: u64,
+    match_count: u64,
+    found_idx: u64
+) -> DeriveOutcome
+    requires i <= slots.length
+    terminates by slots.length - i
+{
+    transition i < slots.length {
+        true ->
+            match slots[i].path_hash == path_hash {
+                true ->
+                    match match_count > 0u64 {
+                        true -> DeriveOutcome { status: DERIVE_CONFLICT, value: 0u64 },
+                        _ -> find_unique_slot_loop(slots, path_hash, i + 1u64, 1u64, i)
+                    },
+                _ -> find_unique_slot_loop(slots, path_hash, i + 1u64, match_count, found_idx)
+            },
+        _ ->
+            match match_count == 1u64 {
+                true -> DeriveOutcome { status: DERIVE_OK, value: found_idx },
+                _ -> DeriveOutcome { status: DERIVE_INCOMPLETE, value: 0u64 }
+            }
+    }
+}
+
+public machine resolve_result_slot(
+    slots: @[SlotDescriptor],
+    sources: @[OptU64],
+    path_hash: u64
+) -> DeriveOutcome {
+    let found: DeriveOutcome = find_unique_slot_loop(slots, path_hash, 0u64, 0u64, 0u64);
+    match found.status == DERIVE_OK && found.value < slots.length {
+        true -> {
+            let slot: SlotDescriptor = slots[found.value];
+            derive_interpretations(sources, slot.source_offset, slot.source_count)
+        },
+        _ -> found
+    }
+}
+
+// Iterative explicit-worklist case-condition tracer mirroring
+// `scalar_expressions/case_conditions.rs` with zero non-tail recursion.
+public const DEF_OTHER: u8 = 0u8;
+public const DEF_CASE_MEMBERSHIP: u8 = 1u8;
+public const DEF_BOOL_NOT: u8 = 2u8;
+public const DEF_BLOCK_PARAM: u8 = 3u8;
+
+public const MAX_CASE_STACK: u64 = 32u64;
+
+public data CaseValueDef [copy] {
+    value_id: u64;
+    kind: u8;
+    block_id: u64;
+    node_idx: u64;
+    subject_id: u64;
+    case_id: u64;
+    operand_value: u64;
+}
+
+public data CaseIncomingEdge [copy] {
+    target_block: u64;
+    source_block: u64;
+    source_node: u64;
+    has_structural_bindings: bool;
+    param_value: u64;
+    arg_value: u64;
+}
+
+public data CaseMutatingNode [copy] {
+    block_id: u64;
+    node_idx: u64;
+}
+
+public data CapturedCaseTest [copy] {
+    found: bool;
+    obs_block: u64;
+    obs_node: u64;
+    subject_id: u64;
+    case_id: u64;
+    truth: bool;
+}
+
+public data CaseWorkItem [copy] {
+    value_id: u64;
+    block_id: u64;
+    node_idx: u64;
+    flip: bool;
+}
+
+public data CaseTraceScratch {
+    worklist: [CaseWorkItem; 32];
+    visited: [CaseWorkItem; 32];
+}
+
+data PushEdgesResult [copy] {
+    ok: bool;
+    new_sp: u64;
+    matched_count: u64;
+}
+
+machine captured_eq(
+    a: CapturedCaseTest,
+    b: CapturedCaseTest
+) -> bool {
+    a.found == b.found && a.obs_block == b.obs_block && a.obs_node == b.obs_node && a.subject_id == b.subject_id && a.case_id == b.case_id && a.truth == b.truth
+}
+
+machine visited_contains_loop(
+    scratch: @CaseTraceScratch,
+    len: u64,
+    i: u64,
+    value_id: u64,
+    block_id: u64,
+    node_idx: u64
+) -> bool
+    requires len <= MAX_CASE_STACK && i <= len
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            let f: CaseWorkItem = scratch.visited[i];
+            match f.value_id == value_id && f.block_id == block_id && f.node_idx == node_idx {
+                true -> true,
+                _ -> visited_contains_loop(scratch, len, i + 1u64, value_id, block_id, node_idx)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine interval_unchanged_loop(
+    mutating: @[CaseMutatingNode],
+    block_id: u64,
+    start_node: u64,
+    end_node: u64,
+    i: u64
+) -> bool
+    requires i <= mutating.length
+    terminates by mutating.length - i
+{
+    transition i < mutating.length {
+        true -> {
+            let m: CaseMutatingNode = mutating[i];
+            match m.block_id == block_id && m.node_idx >= start_node && m.node_idx < end_node {
+                true -> false,
+                _ -> interval_unchanged_loop(mutating, block_id, start_node, end_node, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine find_value_def_loop(
+    defs: @[CaseValueDef],
+    value_id: u64,
+    i: u64
+) -> u64
+    requires i <= defs.length
+    ensures result <= defs.length
+    terminates by defs.length - i
+{
+    transition i < defs.length {
+        true ->
+            match defs[i].value_id == value_id {
+                true -> i,
+                _ -> find_value_def_loop(defs, value_id, i + 1u64)
+            },
+        _ -> defs.length
+    }
+}
+
+machine push_incoming_edges_loop(
+    edges: @[CaseIncomingEdge],
+    target_block: u64,
+    param_value: u64,
+    flip: bool,
+    e_idx: u64,
+    sp: u64,
+    matched: u64,
+    scratch: @mutable CaseTraceScratch
+) -> PushEdgesResult
+    requires e_idx <= edges.length && sp <= MAX_CASE_STACK
+    ensures result.new_sp <= MAX_CASE_STACK
+    terminates by edges.length - e_idx
+{
+    transition e_idx < edges.length {
+        true -> {
+            let edge: CaseIncomingEdge = edges[e_idx];
+            match edge.target_block == target_block {
+                true ->
+                    match edge.has_structural_bindings || edge.param_value != param_value || sp >= MAX_CASE_STACK {
+                        true -> PushEdgesResult { ok: false, new_sp: sp, matched_count: matched },
+                        _ -> {
+                            scratch.worklist[sp] = CaseWorkItem {
+                                value_id: edge.arg_value,
+                                block_id: edge.source_block,
+                                node_idx: edge.source_node,
+                                flip: flip
+                            };
+                            let next_matched: u64 = match matched < MAX_CASE_STACK {
+                                true -> matched + 1u64,
+                                _ -> matched
+                            };
+                            push_incoming_edges_loop(edges, target_block, param_value, flip, e_idx + 1u64, sp + 1u64, next_matched, scratch)
+                        }
+                    },
+                _ -> push_incoming_edges_loop(edges, target_block, param_value, flip, e_idx + 1u64, sp, matched, scratch)
+            }
+        },
+        _ -> PushEdgesResult { ok: matched > 0u64, new_sp: sp, matched_count: matched }
+    }
+}
+
+machine trace_worklist_loop(
+    defs: @[CaseValueDef],
+    edges: @[CaseIncomingEdge],
+    mutating: @[CaseMutatingNode],
+    sp: u64,
+    vlen: u64,
+    has_sel: bool,
+    sel: CapturedCaseTest,
+    rem: u64,
+    scratch: @mutable CaseTraceScratch
+) -> CapturedCaseTest
+    requires sp <= MAX_CASE_STACK && vlen <= MAX_CASE_STACK
+    terminates by rem
+{
+    transition sp > 0u64 && rem > 0u64 {
+        true -> {
+            let item: CaseWorkItem = scratch.worklist[sp - 1u64];
+            let next_sp: u64 = sp - 1u64;
+            match visited_contains_loop(scratch, vlen, 0u64, item.value_id, item.block_id, item.node_idx) || vlen >= MAX_CASE_STACK {
+                true -> CapturedCaseTest {
+                        found: false,
+                        obs_block: 0u64,
+                        obs_node: 0u64,
+                        subject_id: 0u64,
+                        case_id: 0u64,
+                        truth: false
+                    },
+                _ -> {
+                    scratch.visited[vlen] = item;
+                    let next_vlen: u64 = vlen + 1u64;
+                    let def_idx: u64 = find_value_def_loop(defs, item.value_id, 0u64);
+                    match def_idx < defs.length {
+                        true -> {
+                            let def: CaseValueDef = defs[def_idx];
+                            match def.kind == DEF_CASE_MEMBERSHIP {
+                                true ->
+                                    match def.block_id == item.block_id && def.node_idx < item.node_idx && interval_unchanged_loop(
+                                            mutating,
+                                            item.block_id,
+                                            def.node_idx + 1u64,
+                                            item.node_idx,
+                                            0u64
+                                        ) {
+                                        true -> {
+                                            let cand: CapturedCaseTest = CapturedCaseTest {
+                                                found: true,
+                                                obs_block: def.block_id,
+                                                obs_node: def.node_idx,
+                                                subject_id: def.subject_id,
+                                                case_id: def.case_id,
+                                                truth: !item.flip
+                                            };
+                                            match has_sel && !captured_eq(sel, cand) {
+                                                true ->
+                                                    CapturedCaseTest {
+                                                        found: false,
+                                                        obs_block: 0u64,
+                                                        obs_node: 0u64,
+                                                        subject_id: 0u64,
+                                                        case_id: 0u64,
+                                                        truth: false
+                                                    },
+                                                _ -> trace_worklist_loop(defs, edges, mutating, next_sp, next_vlen, true, cand, rem - 1u64, scratch)
+                                            }
+                                        },
+                                        _ -> CapturedCaseTest {
+                                                found: false,
+                                                obs_block: 0u64,
+                                                obs_node: 0u64,
+                                                subject_id: 0u64,
+                                                case_id: 0u64,
+                                                truth: false
+                                            }
+                                    },
+                                _ ->
+                                    match def.kind == DEF_BOOL_NOT {
+                                        true ->
+                                            match def.block_id == item.block_id && def.node_idx < item.node_idx && interval_unchanged_loop(
+                                                    mutating,
+                                                    item.block_id,
+                                                    def.node_idx + 1u64,
+                                                    item.node_idx,
+                                                    0u64
+                                                ) && next_sp < MAX_CASE_STACK {
+                                                true -> {
+                                                    scratch.worklist[next_sp] = CaseWorkItem {
+                                                        value_id: def.operand_value,
+                                                        block_id: def.block_id,
+                                                        node_idx: def.node_idx,
+                                                        flip: !item.flip
+                                                    };
+                                                    trace_worklist_loop(defs, edges, mutating, next_sp + 1u64, next_vlen, has_sel, sel, rem - 1u64, scratch)
+                                                },
+                                                _ ->
+                                                    CapturedCaseTest {
+                                                        found: false,
+                                                        obs_block: 0u64,
+                                                        obs_node: 0u64,
+                                                        subject_id: 0u64,
+                                                        case_id: 0u64,
+                                                        truth: false
+                                                    }
+                                            },
+                                        _ ->
+                                            match def.kind == DEF_BLOCK_PARAM && def.block_id == item.block_id && interval_unchanged_loop(
+                                                    mutating,
+                                                    item.block_id,
+                                                    0u64,
+                                                    item.node_idx,
+                                                    0u64
+                                                ) {
+                                                true -> {
+                                                    let pushed: PushEdgesResult = push_incoming_edges_loop(
+                                                        edges,
+                                                        item.block_id,
+                                                        item.value_id,
+                                                        item.flip,
+                                                        0u64,
+                                                        next_sp,
+                                                        0u64,
+                                                        scratch
+                                                    );
+                                                    match pushed.ok {
+                                                        true ->
+                                                            trace_worklist_loop(
+                                                                defs,
+                                                                edges,
+                                                                mutating,
+                                                                pushed.new_sp,
+                                                                next_vlen,
+                                                                has_sel,
+                                                                sel,
+                                                                rem - 1u64,
+                                                                scratch
+                                                            ),
+                                                        _ ->
+                                                            CapturedCaseTest {
+                                                                found: false,
+                                                                obs_block: 0u64,
+                                                                obs_node: 0u64,
+                                                                subject_id: 0u64,
+                                                                case_id: 0u64,
+                                                                truth: false
+                                                            }
+                                                    }
+                                                },
+                                                _ ->
+                                                    CapturedCaseTest {
+                                                        found: false,
+                                                        obs_block: 0u64,
+                                                        obs_node: 0u64,
+                                                        subject_id: 0u64,
+                                                        case_id: 0u64,
+                                                        truth: false
+                                                    }
+                                            }
+                                    }
+                            }
+                        },
+                        _ -> CapturedCaseTest {
+                                found: false,
+                                obs_block: 0u64,
+                                obs_node: 0u64,
+                                subject_id: 0u64,
+                                case_id: 0u64,
+                                truth: false
+                            }
+                    }
+                }
+            }
+        },
+        _ ->
+            match sp == 0u64 && has_sel {
+                true -> sel,
+                _ -> CapturedCaseTest {
+                        found: false,
+                        obs_block: 0u64,
+                        obs_node: 0u64,
+                        subject_id: 0u64,
+                        case_id: 0u64,
+                        truth: false
+                    }
+            }
+    }
+}
+
+public machine trace_case_condition(
+    defs: @[CaseValueDef],
+    edges: @[CaseIncomingEdge],
+    mutating: @[CaseMutatingNode],
+    cond_value: u64,
+    block_id: u64,
+    node_idx: u64,
+    scratch: @mutable CaseTraceScratch
+) -> CapturedCaseTest {
+    scratch.worklist[0u64] = CaseWorkItem {
+        value_id: cond_value,
+        block_id: block_id,
+        node_idx: node_idx,
+        flip: false
+    };
+    let empty: CapturedCaseTest = CapturedCaseTest {
+        found: false,
+        obs_block: 0u64,
+        obs_node: 0u64,
+        subject_id: 0u64,
+        case_id: 0u64,
+        truth: false
+    };
+    trace_worklist_loop(defs, edges, mutating, 1u64, 0u64, false, empty, MAX_CASE_STACK, scratch)
+}
+
+// Flat sorted key-value tables mirroring `scalar_expressions.rs`
+// (`build_first_wins`, in-place `build_last_wins`, and binary-search `lookup`).
+public const MAX_KV_ROWS: u64 = 64u64;
+
+public data KvPair [copy] {
+    key: u64;
+    value: u64;
+}
+
+public data SortedKvTable {
+    count: u64;
+    rows: [KvPair; 64];
+}
+
+machine copy_kv_loop(
+    src: @[KvPair],
+    n: u64,
+    i: u64,
+    dst: @mutable SortedKvTable
+)
+    requires n <= MAX_KV_ROWS && n == src.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst.rows[i] = src[i];
+            copy_kv_loop(src, n, i + 1u64, dst)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Stable insertion sort preserves relative order of duplicate keys so
+// first-wins / last-wins compaction has exact Rust semantics.
+machine insert_kv_shift(
+    dst: @mutable SortedKvTable,
+    item: KvPair,
+    j: u64
+) -> u64
+    requires j < MAX_KV_ROWS
+    ensures result < MAX_KV_ROWS
+    terminates by j
+{
+    transition j > 0u64 && item.key < dst.rows[j - 1u64].key {
+        true -> {
+            dst.rows[j] = dst.rows[j - 1u64];
+            insert_kv_shift(dst, item, j - 1u64)
+        },
+        _ -> j
+    }
+}
+
+machine sort_kv_loop(
+    dst: @mutable SortedKvTable,
+    s: u64,
+    n: u64
+)
+    requires n <= MAX_KV_ROWS && s <= n
+    terminates by n - s
+{
+    transition s < n {
+        true -> {
+            let item: KvPair = dst.rows[s];
+            let pos: u64 = insert_kv_shift(dst, item, s);
+            dst.rows[pos] = item;
+            sort_kv_loop(dst, s + 1u64, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine compact_kv_loop(
+    dst: @mutable SortedKvTable,
+    read_i: u64,
+    write_i: u64,
+    n: u64,
+    last_wins: bool
+) -> u64
+    requires n <= MAX_KV_ROWS && read_i <= n && write_i <= read_i
+    ensures result <= n
+    terminates by n - read_i
+{
+    transition read_i < n {
+        true -> {
+            let cur: KvPair = dst.rows[read_i];
+            match write_i > 0u64 && dst.rows[write_i - 1u64].key == cur.key {
+                true -> {
+                    match last_wins {
+                        true -> {
+                            dst.rows[write_i - 1u64] = cur;
+                        },
+                        _ -> {
+                        }
+                    };
+                    compact_kv_loop(dst, read_i + 1u64, write_i, n, last_wins)
+                },
+                _ -> {
+                    dst.rows[write_i] = cur;
+                    compact_kv_loop(dst, read_i + 1u64, write_i + 1u64, n, last_wins)
+                }
+            }
+        },
+        _ -> write_i
+    }
+}
+
+public machine build_kv_table(
+    src: @[KvPair],
+    last_wins: bool,
+    out: @mutable SortedKvTable
+) -> bool {
+    let n: u64 = src.length;
+    match n <= MAX_KV_ROWS {
+        true -> {
+            copy_kv_loop(src, n, 0u64, out);
+            match n > 1u64 {
+                true -> {
+                    sort_kv_loop(out, 1u64, n);
+                    out.count = compact_kv_loop(out, 0u64, 0u64, n, last_wins);
+                },
+                _ -> {
+                    out.count = n;
+                }
+            };
+            true
+        },
+        _ -> false
+    }
+}
+
+machine lookup_kv_loop(
+    table: @SortedKvTable,
+    key: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> OptU64
+    requires lo <= hi && hi <= MAX_KV_ROWS
+    terminates by rem
+{
+    transition lo < hi && rem > 0u64 {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let row: KvPair = table.rows[mid];
+            match row.key == key {
+                true -> OptU64 { some: true, value: row.value },
+                _ ->
+                    match row.key < key {
+                        true -> lookup_kv_loop(table, key, mid + 1u64, hi, rem - 1u64),
+                        _ -> lookup_kv_loop(table, key, lo, mid, rem - 1u64)
+                    }
+            }
+        },
+        _ -> OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine lookup_kv(
+    table: @SortedKvTable,
+    key: u64
+) -> OptU64 {
+    match table.count <= MAX_KV_ROWS {
+        true -> lookup_kv_loop(table, key, 0u64, table.count, table.count),
+        _ -> OptU64 { some: false, value: 0u64 }
+    }
+}
