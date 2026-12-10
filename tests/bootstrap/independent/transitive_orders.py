@@ -3021,6 +3021,96 @@ machine main() -> u8 terminates? {
     )
 
 
+def unsigned_div_and_shift_interval_cases():
+    pos_src = rb"""
+data Words [copy] {
+    limbs: [u64; 16];
+}
+
+machine set_bit(w: @mutable Words, bit: u64)
+requires bit < 1024 terminates? {
+    let idx: u64 = bit / 64;
+    let sh: u64 = bit % 64;
+    w.limbs[idx] = w.limbs[idx] | (1u64 << (sh as u8));
+}
+
+machine need_shl(ws: u64, bs: u64) -> u64
+requires ws <= 16, bs < 64 terminates? {
+    ws + bs
+}
+
+machine check_shl(bits: u64) -> u64
+requires bits <= 1087 terminates? {
+    let ws: u64 = bits / 64;
+    let bs: u64 = bits % 64;
+    need_shl(ws, bs)
+}
+
+machine top_nibble(v: u64) -> u8 terminates? {
+    let tbl: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 42];
+    let idx: u64 = v >> 60;
+    tbl[idx]
+}
+
+machine main() -> u8 terminates? {
+    mutable w: Words = Words { limbs: [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] };
+    set_bit(@mutable w, 1023);
+    let s: u64 = check_shl(1087);
+    let n: u8 = top_nibble(18446744073709551615u64);
+    transition w.limbs[15] == 9223372036854775808u64 && s == 79 && n == 42 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_div_oob = rb"""
+data Words [copy] { limbs: [u64; 16]; }
+machine bad_set(w: @mutable Words, bit: u64)
+requires bit <= 1024 terminates? {
+    let idx: u64 = bit / 64;
+    w.limbs[idx] = 1;
+}
+machine main() -> u8 terminates? {
+    mutable w: Words = Words { limbs: [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] };
+    bad_set(@mutable w, 0);
+    42
+}
+"""
+    neg_div_scaled_oob = rb"""
+machine need_16(ws: u64) -> u64 requires ws <= 16 terminates? { ws }
+machine bad_shl(bits: u64) -> u64 requires bits <= 1088 terminates? {
+    let ws: u64 = bits / 64;
+    need_16(ws)
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_shl(0);
+    42
+}
+"""
+    neg_shr_oob = rb"""
+machine bad_nibble(v: u64) -> u8 terminates? {
+    let tbl: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 42];
+    let idx: u64 = v >> 59;
+    tbl[idx]
+}
+machine main() -> u8 terminates? { bad_nibble(0) }
+"""
+    return (
+        [
+            ("unsigned-div-and-shift-interval-bounds",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("unsigned-div-interval-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_div_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("unsigned-div-scaled-ceiling-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_div_scaled_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("unsigned-shr-interval-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_shr_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -3114,4 +3204,7 @@ if __name__ == "__main__":
     eu_pos, eu_neg = exact_u64_upper_bound_cases()
     programs.extend(eu_pos)
     refusals.extend(eu_neg)
+    ud_pos, ud_neg = unsigned_div_and_shift_interval_cases()
+    programs.extend(ud_pos)
+    refusals.extend(ud_neg)
     run_cases(__doc__, programs, refusals)
