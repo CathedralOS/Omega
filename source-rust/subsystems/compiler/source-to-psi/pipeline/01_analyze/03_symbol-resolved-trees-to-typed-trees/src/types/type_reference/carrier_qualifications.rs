@@ -139,20 +139,18 @@ impl CarrierQualifications {
             constraints,
         } = *program.type_reference_table.type_reference(qualified)
         {
-            for node in program
-                .type_reference_table
-                .constraints(constraints)
-                .to_vec()
-            {
+            let mut domains = Vec::new();
+            for node in program.type_reference_table.constraints(constraints) {
                 match node {
-                    TypeConstraintNode::Domain(domain) => {
-                        available.include(source, program, carrier, DomainUse::from(&domain))
-                    }
+                    TypeConstraintNode::Domain(domain) => domains.push(domain.clone()),
                     TypeConstraintNode::ArithmeticDomain(policy) => {
-                        available.include_policy(policy)
+                        available.include_policy(*policy)
                     }
                     TypeConstraintNode::Named(_) => {}
                 }
+            }
+            for domain in &domains {
+                available.include(source, program, carrier, DomainUse::from(domain));
             }
             qualified = base_type;
         }
@@ -182,10 +180,11 @@ impl CarrierQualifications {
                 };
                 let mut indices = indices.into_owned();
                 while let Some(declaration) = program.domain_definition(symbol) {
-                    self.domains.push((symbol, indices.clone()));
                     let Some(parent) = refinement_parent(program, declaration) else {
+                        self.domains.push((symbol, indices));
                         break;
                     };
+                    self.domains.push((symbol, indices.clone()));
                     let parent_symbol = parent.domain_symbol;
                     let mut arguments = program
                         .type_reference_table
@@ -281,6 +280,9 @@ impl CarrierQualifications {
         arguments: &[TypeReferenceHandle],
         substitutions: &[(SymbolHandle, IndexIdentityArgument<'_>)],
     ) -> bool {
+        if !self.domains.iter().any(|(supplied, _)| *supplied == symbol) {
+            return false;
+        }
         let Some(declaration) = program.domain_definition(symbol) else {
             return false;
         };

@@ -120,7 +120,7 @@ pub(crate) fn expand_domain_reference(
         symbol: symbols::SymbolHandle,
         path: Vec<resolved::name::DiagnosticName>,
         stack: &mut Vec<symbols::SymbolHandle>,
-        seen: &mut [bool],
+        visited: &mut Vec<symbols::SymbolHandle>,
     ) -> Result<Vec<ExpandedDomainReference>, Diagnostic> {
         if let Some(cycle_start) = stack.iter().position(|candidate| *candidate == symbol) {
             let cycle = stack[cycle_start..]
@@ -149,9 +149,10 @@ pub(crate) fn expand_domain_reference(
                 application: None,
             }]);
         };
-        if std::mem::replace(&mut seen[symbol.arena_index() as usize], true) {
+        if visited.contains(&symbol) {
             return Ok(Vec::new());
         }
+        visited.push(symbol);
         if alias.constituents.is_empty() {
             return Err(Diagnostic::error(format!(
                 "domain alias `{}` must name at least one constituent",
@@ -170,7 +171,7 @@ pub(crate) fn expand_domain_reference(
                 constituent.domain_symbol,
                 constituent_path,
                 stack,
-                seen,
+                visited,
             )?);
         }
         if let Some(declaration) = typed.domain_definition(symbol) {
@@ -199,7 +200,7 @@ pub(crate) fn expand_domain_reference(
                         required,
                         vec![written.name.clone()],
                         stack,
-                        seen,
+                        visited,
                     )?);
                 } else {
                     let identity = if !identity.is_valid() && member.type_parameters.is_empty() {
@@ -242,7 +243,7 @@ pub(crate) fn expand_domain_reference(
         symbol,
         path,
         &mut Vec::new(),
-        &mut vec![false; program.symbols.symbols().nodes().len()],
+        &mut Vec::new(),
     )?;
     let mut seen = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
     members.retain(|member| {
