@@ -1,0 +1,276 @@
+// Target-authored process-entry calling conventions, physical arrival rows,
+// and Linux x86-64 / ARM64 supervisor-call entry plans.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/calling-conventions/src/process_entry.rs` 1:1.
+
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use vocabulary.omg as voc;
+
+public const REPLAY_NONE: u8 = 0u8;
+public const REPLAY_ORDINARY: u8 = 1u8;
+public const REPLAY_LINUX_X86_64: u8 = 2u8;
+public const REPLAY_LINUX_ARM64: u8 = 3u8;
+
+public data PhysicalArrival [copy] {
+    valid: bool;
+    calling_convention: u8;
+    policy: u8;
+    parameter_count: u8;
+    parameter_shapes: [|voc|::ValueShape; 4];
+    has_result: bool;
+    result_shape: |voc|::ValueShape;
+    replay_kind: u8;
+    has_entry_stack_closure: bool;
+}
+
+public data ProcessEntryPlan [copy] {
+    policy: u8;
+    parameter_location: |voc|::ValueLocation;
+    result_location: |voc|::ValueLocation;
+    stack_alignment: u16;
+    shadow_bytes: u16;
+    entry_control: |voc|::EntryControl;
+    state: |voc|::StatePlan;
+}
+
+public machine process_entry_state_plan(
+    initial_regime: |voc|::MachineRegime
+) -> |voc|::StatePlan {
+    let permitted: u16 = |voc|::mstate_bit(|voc|::MSTATE_GENERAL_REGISTERS) | |voc|::mstate_bit(|voc|::MSTATE_VECTOR_REGISTERS) | |voc|::mstate_bit(|voc|::MSTATE_FLAGS) | |voc|::mstate_bit(|voc|::MSTATE_INSTRUCTION_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_CONTROL_STATE);
+    |voc|::StatePlan {
+        initial_regime: initial_regime,
+        interrupted_state: |voc|::mstate_set_empty(),
+        saved_state: |voc|::mstate_set_empty(),
+        restored_state: |voc|::mstate_set_empty(),
+        permitted_transitive_use: |voc|::MachineStateSet { bits: permitted },
+        stack: |voc|::EntryStack { kind: |voc|::ESTACK_PROVIDER_SELECTED, dedicated_class: 0u16 },
+        preemption: |voc|::Preemption { kind: |voc|::PREEMPT_NOT_APPLICABLE, maximum_depth: 0u16 }
+    }
+}
+
+machine zero_shape(
+) -> |voc|::ValueShape {
+    |voc|::shape_integer(0u32, 0u16)
+}
+
+machine int32_shape(
+) -> |voc|::ValueShape {
+    |voc|::shape_integer(4u32, 4u16)
+}
+
+machine int64_shape(
+) -> |voc|::ValueShape {
+    |voc|::shape_integer(8u32, 8u16)
+}
+
+// O(1) lookup of all 12 closed `ProgramEntryPhysicalContractPackage` arrival rows.
+public machine physical_arrival(
+    pkg: u8
+) -> PhysicalArrival {
+    let z: |voc|::ValueShape = zero_shape();
+    let i32s: |voc|::ValueShape = int32_shape();
+    let addr: |voc|::ValueShape = int64_shape();
+    match pkg {
+        // ENTRY_PKG_UEFI_X64 = 1
+        1u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_MICROSOFT_X64,
+                policy: |voc|::POLICY_MICROSOFT_X64,
+                parameter_count: 2u8,
+                parameter_shapes: [addr, addr, z, z],
+                has_result: true,
+                result_shape: addr,
+                replay_kind: REPLAY_NONE,
+                has_entry_stack_closure: true
+            },
+        // ENTRY_PKG_MACOS_ARM64 = 2
+        2u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_AAPCS64,
+                policy: |voc|::POLICY_DARWIN_AAPCS64,
+                parameter_count: 4u8,
+                parameter_shapes: [i32s, addr, addr, addr],
+                has_result: true,
+                result_shape: i32s,
+                replay_kind: REPLAY_ORDINARY,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_MACOS_X64 = 3
+        3u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_SYSTEM_V_AMD64,
+                policy: |voc|::POLICY_SYSTEM_V_AMD64,
+                parameter_count: 4u8,
+                parameter_shapes: [i32s, addr, addr, addr],
+                has_result: true,
+                result_shape: i32s,
+                replay_kind: REPLAY_ORDINARY,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_LINUX_X64 = 4
+        4u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_SYSTEM_V_AMD64,
+                policy: |voc|::POLICY_SYSTEM_V_AMD64,
+                parameter_count: 1u8,
+                parameter_shapes: [addr, z, z, z],
+                has_result: true,
+                result_shape: i32s,
+                replay_kind: REPLAY_LINUX_X86_64,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_LINUX_ARM64 = 5
+        5u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_AAPCS64,
+                policy: |voc|::POLICY_AAPCS64,
+                parameter_count: 1u8,
+                parameter_shapes: [addr, z, z, z],
+                has_result: true,
+                result_shape: i32s,
+                replay_kind: REPLAY_LINUX_ARM64,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_WINDOWS_X64 = 6
+        6u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_MICROSOFT_X64,
+                policy: |voc|::POLICY_MICROSOFT_X64,
+                parameter_count: 0u8,
+                parameter_shapes: [z, z, z, z],
+                has_result: true,
+                result_shape: i32s,
+                replay_kind: REPLAY_ORDINARY,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_WINDOWS_ARM64 = 7
+        7u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_AAPCS64,
+                policy: |voc|::POLICY_AAPCS64,
+                parameter_count: 0u8,
+                parameter_shapes: [z, z, z, z],
+                has_result: true,
+                result_shape: i32s,
+                replay_kind: REPLAY_ORDINARY,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_WASM32_WASI = 8
+        8u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_WASM_CORE,
+                policy: |voc|::POLICY_WASM32_CORE,
+                parameter_count: 0u8,
+                parameter_shapes: [z, z, z, z],
+                has_result: false,
+                result_shape: z,
+                replay_kind: REPLAY_ORDINARY,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_WASM32_FREESTANDING = 9
+        9u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_WASM_CORE,
+                policy: |voc|::POLICY_WASM32_CORE,
+                parameter_count: 0u8,
+                parameter_shapes: [z, z, z, z],
+                has_result: false,
+                result_shape: z,
+                replay_kind: REPLAY_ORDINARY,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_WASM32_WASI_P2 = 10
+        10u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_WASM_CANONICAL_ABI,
+                policy: |voc|::POLICY_WASM_CANONICAL_ABI,
+                parameter_count: 0u8,
+                parameter_shapes: [z, z, z, z],
+                has_result: true,
+                result_shape: i32s,
+                replay_kind: REPLAY_ORDINARY,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_WASM64_WASI = 11
+        11u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_WASM_CORE,
+                policy: |voc|::POLICY_WASM64_CORE,
+                parameter_count: 0u8,
+                parameter_shapes: [z, z, z, z],
+                has_result: false,
+                result_shape: z,
+                replay_kind: REPLAY_ORDINARY,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_WASM64_FREESTANDING = 12
+        12u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_WASM_CORE,
+                policy: |voc|::POLICY_WASM64_CORE,
+                parameter_count: 0u8,
+                parameter_shapes: [z, z, z, z],
+                has_result: false,
+                result_shape: z,
+                replay_kind: REPLAY_ORDINARY,
+                has_entry_stack_closure: false
+            },
+        _ ->
+            PhysicalArrival {
+                valid: false,
+                calling_convention: 0u8,
+                policy: |voc|::POLICY_NONE,
+                parameter_count: 0u8,
+                parameter_shapes: [z, z, z, z],
+                has_result: false,
+                result_shape: z,
+                replay_kind: REPLAY_NONE,
+                has_entry_stack_closure: false
+            }
+    }
+}
+
+public machine linux_x86_64_entry_plan(
+) -> ProcessEntryPlan {
+    ProcessEntryPlan {
+        policy: |voc|::POLICY_SYSTEM_V_AMD64,
+        parameter_location: |voc|::loc_register(|na|::reg_x86_gpr(4u8), 0u32, 8u32),
+        result_location: |voc|::loc_register(|na|::reg_x86_gpr(7u8), 0u32, 4u32),
+        stack_alignment: 16u16,
+        shadow_bytes: 0u16,
+        entry_control: |voc|::EntryControl {
+            kind: |voc|::ENTRY_CTRL_SUPERVISOR_CALL,
+            number_register: |na|::reg_x86_gpr(0u8),
+            immediate: 231u16
+        },
+        state: process_entry_state_plan(|voc|::MachineRegime { kind: |voc|::REGIME_X86_LONG64, exception_level: 0u8 })
+    }
+}
+
+public machine linux_arm64_entry_plan(
+) -> ProcessEntryPlan {
+    ProcessEntryPlan {
+        policy: |voc|::POLICY_AAPCS64,
+        parameter_location: |voc|::loc_stack(0u32, 0u32, 8u32, 8u16),
+        result_location: |voc|::loc_register(|na|::reg_aarch64_x(0u8), 0u32, 4u32),
+        stack_alignment: 16u16,
+        shadow_bytes: 0u16,
+        entry_control: |voc|::EntryControl {
+            kind: |voc|::ENTRY_CTRL_SUPERVISOR_CALL,
+            number_register: |na|::reg_aarch64_x(8u8),
+            immediate: 94u16
+        },
+        state: process_entry_state_plan(|voc|::MachineRegime { kind: |voc|::REGIME_AARCH64_A64, exception_level: 0u8 })
+    }
+}

@@ -1,0 +1,399 @@
+// Tests for `backend_calling_conventions` core modules (`vocabulary`, `plan_identity`,
+// `frame_unwind`, `aggregate_layout`, `host_operations`, `process_entry`).
+
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_psi}/layouts/geometry/geometry.omg as geom;
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/entry_contract.omg as ec;
+use vocabulary.omg as voc;
+use plan_identity.omg as pi;
+use frame_unwind.omg as fu;
+use aggregate_layout.omg as agg;
+use host_operations.omg as ho;
+use process_entry.omg as pe;
+
+public data CallingConvBufs {
+    hasher: |pi|::PlanHasher;
+    clobbers: [|na|::MachineRegister; 48];
+    scratch_common_geom: [|geom|::StorageGeometry; 8];
+    scratch_case_geom: [|geom|::StorageGeometry; 16];
+    scratch_common_offs: [u64; 8];
+    scratch_case_offs: [u64; 16];
+    out_case_ranges: [|geom|::U64SliceRange; 8];
+    out_common_fields: [|agg|::PackedFieldLayout; 8];
+    out_case_fields: [|agg|::PackedFieldLayout; 16];
+}
+
+public trait CallingConventionsTests {
+    machine run(
+        bufs: @mutable CallingConvBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data CallingConvTestFn = machine(bufs: @mutable CallingConvBufs) crashes? Trap terminates?;
+
+public machine with_cc_bufs<const Test: CallingConvTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: CallingConvBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine test_vocabulary_shapes_clobbers_and_state_plan(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Standalone vs field integer alignment caps.
+    let s8: |voc|::OptValueShape = |voc|::shape_standalone_integer(8u16);
+    let f8: |voc|::OptValueShape = |voc|::shape_field_integer(8u16);
+    assert_true(s8.some && |voc|::shape_eq(s8.shape, |voc|::shape_integer(1u32, 1u16)));
+    assert_true(f8.some && |voc|::shape_eq(f8.shape, |voc|::shape_integer(1u32, 1u16)));
+
+    let s24: |voc|::OptValueShape = |voc|::shape_standalone_integer(24u16);
+    assert_true(s24.some && |voc|::shape_eq(s24.shape, |voc|::shape_integer(3u32, 4u16)));
+
+    let s128: |voc|::OptValueShape = |voc|::shape_standalone_integer(128u16);
+    let f128: |voc|::OptValueShape = |voc|::shape_field_integer(128u16);
+    assert_true(s128.some && |voc|::shape_eq(s128.shape, |voc|::shape_integer(16u32, 8u16)));
+    assert_true(f128.some && |voc|::shape_eq(f128.shape, |voc|::shape_integer(16u32, 16u16)));
+
+    // Internal scalar shapes: 1..64 bits round up to 1/2/4/8; multiword limbs 8-byte aligned.
+    let i1: |voc|::OptValueShape = |voc|::shape_for_internal_scalar(|voc|::SCALAR_FIXED_INTEGER, 1u16);
+    let i13: |voc|::OptValueShape = |voc|::shape_for_internal_scalar(|voc|::SCALAR_FIXED_INTEGER, 13u16);
+    let i25: |voc|::OptValueShape = |voc|::shape_for_internal_scalar(|voc|::SCALAR_FIXED_INTEGER, 25u16);
+    let i65: |voc|::OptValueShape = |voc|::shape_for_internal_scalar(|voc|::SCALAR_FIXED_INTEGER, 65u16);
+    let i4096: |voc|::OptValueShape = |voc|::shape_for_internal_scalar(|voc|::SCALAR_FIXED_INTEGER, 4096u16);
+    assert_true(i1.some && |voc|::shape_eq(i1.shape, |voc|::shape_integer(1u32, 1u16)));
+    assert_true(i13.some && |voc|::shape_eq(i13.shape, |voc|::shape_integer(2u32, 2u16)));
+    assert_true(i25.some && |voc|::shape_eq(i25.shape, |voc|::shape_integer(4u32, 4u16)));
+    assert_true(i65.some && |voc|::shape_eq(i65.shape, |voc|::shape_integer(16u32, 8u16)));
+    assert_true(i4096.some && |voc|::shape_eq(i4096.shape, |voc|::shape_integer(512u32, 8u16)));
+
+    // Closed raw integer ABI floor rejects non-power-of-two widths.
+    assert_true(!|voc|::shape_for_closed_integer(false, 24u16).some);
+    assert_true(|voc|::shape_for_closed_integer(true, 64u16).some);
+    assert_true(!|voc|::shape_for_closed_integer(true, 24u16).some);
+
+    // Pre-sorted ordinary clobber counts and binary-search lookup.
+    let n_win: u64 = |voc|::policy_ordinary_clobbers(|voc|::POLICY_MICROSOFT_X64, @mutable bufs.clobbers[..]);
+    assert_true(n_win == 13u64);
+    assert_true(|voc|::register_set_contains(@bufs.clobbers[0u64..13u64], |na|::reg_x86_gpr(0u8)));
+    assert_true(|voc|::register_set_contains(@bufs.clobbers[0u64..13u64], |na|::reg_x86_xmm(5u8)));
+    assert_true(!|voc|::register_set_contains(@bufs.clobbers[0u64..13u64], |na|::reg_x86_xmm(6u8)));
+
+    let n_sysv: u64 = |voc|::policy_ordinary_clobbers(|voc|::POLICY_SYSTEM_V_AMD64, @mutable bufs.clobbers[..]);
+    assert_true(n_sysv == 25u64);
+    let n_aapcs: u64 = |voc|::policy_ordinary_clobbers(|voc|::POLICY_AAPCS64, @mutable bufs.clobbers[..]);
+    assert_true(n_aapcs == 42u64);
+    assert_true(|voc|::register_set_contains(@bufs.clobbers[0u64..42u64], |na|::reg_aarch64_v(31u8)));
+    assert_true(!|voc|::register_set_contains(@bufs.clobbers[0u64..42u64], |na|::reg_aarch64_x(18u8)));
+    assert_true(|voc|::policy_ordinary_clobbers(|voc|::POLICY_WASM32_CORE, @mutable bufs.clobbers[..]) == 0u64);
+
+    // Canonicalize unsorted duplicate register set.
+    mutable raw_regs: [|na|::MachineRegister; 4] = [
+        |na|::reg_x86_xmm(2u8),
+        |na|::reg_x86_gpr(11u8),
+        |na|::reg_x86_gpr(0u8),
+        |na|::reg_x86_gpr(11u8)
+    ];
+    let ulen: u64 = |voc|::canonicalize_register_set(@mutable raw_regs[..], 4u64);
+    assert_true(ulen == 3u64);
+    assert_true(|voc|::reg_eq(raw_regs[0u64], |na|::reg_x86_gpr(0u8)));
+    assert_true(|voc|::reg_eq(raw_regs[1u64], |na|::reg_x86_gpr(11u8)));
+    assert_true(|voc|::reg_eq(raw_regs[2u64], |na|::reg_x86_xmm(2u8)));
+
+    // Adapter register view names & architecture helpers.
+    assert_true(|tp|::bytes_eq(|voc|::adapter_register_view_name(|na|::reg_x86_gpr(7u8), 8u8), "rdi"));
+    assert_true(|tp|::bytes_eq(|voc|::adapter_register_view_name(|na|::reg_aarch64_v(4u8), 16u8), "q4"));
+    assert_true(|tp|::bytes_eq(|voc|::adapter_register_view_name(|na|::reg_aarch64_v(4u8), 8u8), "d4"));
+    assert_true(|voc|::gpr_code(|na|::reg_x86_gpr(15u8)).some && |voc|::gpr_code(|na|::reg_x86_gpr(15u8)).value == 15u8);
+    assert_true(!|voc|::gpr_code(|na|::reg_x86_xmm(0u8)).some);
+    assert_true(|voc|::link_register(|tp|::ARCH_AARCH64).some);
+    assert_true(|voc|::indirect_result_return_register(|tp|::ARCH_X86_64).some);
+
+    // StatePlan opportunistic vector register permission and encoding.
+    let sp: |voc|::StatePlan = |pe|::process_entry_state_plan(|voc|::MachineRegime { kind: |voc|::REGIME_X86_LONG64, exception_level: 0u8 });
+    assert_true(|voc|::state_plan_permits_opportunistic_vector_registers(sp));
+    mutable enc_buf: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let wr: |voc|::OptU32 = |voc|::OptU32 {
+        some: |voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, sp).ok,
+        value: 0u32
+    };
+    assert_true(wr.some);
+    assert_true(enc_buf[0u64] == 1u8);
+}
+
+machine test_aggregate_sum_layouts_and_unwind(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Payloadless 2-case sum -> 4-byte tag only.
+    let no_common: [|voc|::ValueShape; 0] = [];
+    let no_case_fields: [|voc|::ValueShape; 0] = [];
+    let two_empty: [|geom|::U64SliceRange; 2] = [
+        |geom|::slice_range(0u64, 0u64),
+        |geom|::slice_range(0u64, 0u64)
+    ];
+    let r0: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_conventional_sum_layout(
+        @no_common[..],
+        @two_empty[..],
+        @no_case_fields[..],
+        @mutable bufs.scratch_common_geom[..],
+        @mutable bufs.scratch_case_geom[..],
+        @mutable bufs.scratch_common_offs[..],
+        @mutable bufs.out_case_ranges[..],
+        @mutable bufs.scratch_case_offs[..],
+        @mutable bufs.out_common_fields[..],
+        @mutable bufs.out_case_fields[..]
+    );
+    assert_true(r0.error == |agg|::AGG_LAYOUT_OK);
+    assert_true(|voc|::shape_eq(r0.shape, |voc|::shape_integer(4u32, 4u16)));
+    assert_true(r0.tag_byte_offset == 0u32 && r0.payload_byte_offset == 4u32 && r0.case_count == 2u64);
+
+    // Mixed record-sum: common u8 at 4, payload base aligned to 8, total size 16, align 8.
+    let common1: [|voc|::ValueShape; 1] = [|voc|::shape_integer(1u32, 1u16)];
+    let case_shapes: [|voc|::ValueShape; 2] = [
+        |voc|::shape_integer(2u32, 2u16),
+        |voc|::shape_integer(8u32, 8u16)
+    ];
+    let case_ranges: [|geom|::U64SliceRange; 2] = [
+        |geom|::slice_range(0u64, 1u64),
+        |geom|::slice_range(1u64, 1u64)
+    ];
+    let r1: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_conventional_sum_layout(
+        @common1[..],
+        @case_ranges[..],
+        @case_shapes[..],
+        @mutable bufs.scratch_common_geom[..],
+        @mutable bufs.scratch_case_geom[..],
+        @mutable bufs.scratch_common_offs[..],
+        @mutable bufs.out_case_ranges[..],
+        @mutable bufs.scratch_case_offs[..],
+        @mutable bufs.out_common_fields[..],
+        @mutable bufs.out_case_fields[..]
+    );
+    assert_true(r1.error == |agg|::AGG_LAYOUT_OK);
+    assert_true(bufs.out_common_fields[0u64].byte_offset == 4u32);
+    assert_true(r1.payload_byte_offset == 8u32);
+    assert_true(bufs.out_case_fields[0u64].byte_offset == 8u32);
+    assert_true(bufs.out_case_fields[1u64].byte_offset == 8u32);
+    assert_true(|voc|::shape_eq(r1.shape, |voc|::shape_integer(16u32, 8u16)));
+
+    // Empty case set rejected.
+    let zero_cases: [|geom|::U64SliceRange; 0] = [];
+    let r_empty: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_conventional_sum_layout(
+        @no_common[..],
+        @zero_cases[..],
+        @no_case_fields[..],
+        @mutable bufs.scratch_common_geom[..],
+        @mutable bufs.scratch_case_geom[..],
+        @mutable bufs.scratch_common_offs[..],
+        @mutable bufs.out_case_ranges[..],
+        @mutable bufs.scratch_case_offs[..],
+        @mutable bufs.out_common_fields[..],
+        @mutable bufs.out_case_fields[..]
+    );
+    assert_true(r_empty.error == |agg|::AGG_LAYOUT_ERR_EMPTY_CASE_SET);
+
+    // Zero-sentinel sum layout.
+    let rs: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_zero_sentinel_sum_layout(
+        |voc|::shape_integer(8u32, 8u16),
+        @mutable bufs.out_case_ranges[..],
+        @mutable bufs.scratch_case_offs[..],
+        @mutable bufs.out_case_fields[..]
+    );
+    assert_true(rs.error == |agg|::AGG_LAYOUT_OK && rs.discriminant == |geom|::SUM_DISC_ZERO_SENTINEL);
+    assert_true(|voc|::shape_eq(rs.shape, |voc|::shape_integer(8u32, 8u16)));
+
+    // Frame unwind step tracking & frameless detection.
+    mutable steps: [|fu|::FrameProtocolStep; 4];
+    let p0: |fu|::PushStepResult = |fu|::push_frame_protocol_step(@mutable steps[..], 0u64, 4u64, |fu|::effect_unchanged());
+    assert_true(p0.ok && p0.next_len == 1u64);
+    assert_true(|fu|::unwind_is_frameless(@steps[0u64..1u64]));
+    assert_true(|fu|::unwind_sequence_byte_count(@steps[0u64..1u64]) == 4u32);
+    let p1: |fu|::PushStepResult = |fu|::push_frame_protocol_step(@mutable steps[..], 1u64, 8u64, |fu|::effect_adjust_stack(32u32));
+    assert_true(p1.ok && p1.next_len == 2u64);
+    assert_true(!|fu|::unwind_is_frameless(@steps[0u64..2u64]));
+    assert_true(|fu|::unwind_sequence_byte_count(@steps[0u64..2u64]) == 8u32);
+}
+
+machine test_host_operations_idt_gate_and_process_entry(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Roundtrip all 11 built-in HostCapability and key HostOperation spellings.
+    assert_true(|ho|::host_capability_from_name("Process") == |ho|::CAP_PROCESS);
+    assert_true(|ho|::host_capability_from_name("CoreGraphics") == |ho|::CAP_CORE_GRAPHICS);
+    assert_true(|ho|::host_capability_from_name("CustomCap") == |ho|::CAP_CUSTOM);
+    assert_true(|ho|::host_operation_from_name("exit_group") == |ho|::OP_EXIT_GROUP);
+    assert_true(|ho|::host_operation_from_name("open_path_handle") == |ho|::OP_CREATE_FILE);
+    assert_true(|ho|::host_operation_from_name("foreground_window") == |ho|::OP_FOREGROUND_WINDOW);
+    assert_true(|ho|::host_operation_from_name("nonexistent_op") == |ho|::OP_CUSTOM);
+
+    // Valid 64-bit x86-64 IDT gate at byte offset 16 (3 scattered fragments covering bits 0..15, 16..31, 32..63).
+    let valid_gate: [|ho|::BitPlacementInput; 3] = [
+        |ho|::BitPlacementInput {
+            is_bits: true,
+            container: 16u64,
+            container_width: 16u64,
+            destination_lsb: 0u64,
+            source_lsb: 0u64,
+            width: 16u64
+        },
+        |ho|::BitPlacementInput {
+            is_bits: true,
+            container: 22u64,
+            container_width: 16u64,
+            destination_lsb: 0u64,
+            source_lsb: 16u64,
+            width: 16u64
+        },
+        |ho|::BitPlacementInput {
+            is_bits: true,
+            container: 24u64,
+            container_width: 32u64,
+            destination_lsb: 0u64,
+            source_lsb: 32u64,
+            width: 32u64
+        }
+    ];
+    let gr: |ho|::InterruptGateAddressResult = |ho|::interrupt_gate_address(@valid_gate[..], 32u32);
+    assert_true(gr.error == |ho|::GATE_OK && gr.gate_byte_offset == 16u32 && gr.envelope_offset == 16u32);
+
+    // Reject incomplete 64-bit IDT gate.
+    let incomplete_gate: [|ho|::BitPlacementInput; 2] = [valid_gate[0u64], valid_gate[1u64]];
+    assert_true(|ho|::interrupt_gate_address(@incomplete_gate[..], 32u32).error == |ho|::GATE_ERR_INCOMPLETE_64_BITS);
+
+    // Reject table too small for 16-byte gate.
+    assert_true(|ho|::interrupt_gate_address(@valid_gate[..], 28u32).error == |ho|::GATE_ERR_EXCEEDS_TABLE);
+
+    // All 12 closed physical arrival rows.
+    let arr_lin64: |pe|::PhysicalArrival = |pe|::physical_arrival(|ec|::ENTRY_PKG_LINUX_X64);
+    assert_true(arr_lin64.valid && arr_lin64.policy == |voc|::POLICY_SYSTEM_V_AMD64 && arr_lin64.parameter_count == 1u8 && arr_lin64.replay_kind == |pe|::REPLAY_LINUX_X86_64);
+    let arr_uefi: |pe|::PhysicalArrival = |pe|::physical_arrival(|ec|::ENTRY_PKG_UEFI_X64);
+    assert_true(arr_uefi.valid && arr_uefi.has_entry_stack_closure && arr_uefi.replay_kind == |pe|::REPLAY_NONE);
+    let arr_mac_arm: |pe|::PhysicalArrival = |pe|::physical_arrival(|ec|::ENTRY_PKG_MACOS_ARM64);
+    assert_true(arr_mac_arm.valid && arr_mac_arm.policy == |voc|::POLICY_DARWIN_AAPCS64 && arr_mac_arm.parameter_count == 4u8);
+
+    // Linux supervisor-call entry plans + PlanHasher determinism & callback tag sensitivity.
+    let lx: |pe|::ProcessEntryPlan = |pe|::linux_x86_64_entry_plan();
+    assert_true(lx.entry_control.immediate == 231u16 && lx.stack_alignment == 16u16);
+    let la: |pe|::ProcessEntryPlan = |pe|::linux_arm64_entry_plan();
+    assert_true(la.entry_control.immediate == 94u16 && la.stack_alignment == 16u16);
+
+    let dom: [u8; 20] = "omega.test.call-plan";
+    let locs: [|voc|::ValueLocation; 2] = [lx.parameter_location, lx.result_location];
+    let params: [|pi|::PlacementRef; 1] = [|pi|::PlacementRef { shape: |voc|::shape_integer(8u32, 8u16), locations: |pi|::SliceRange { start: 0u64, end: 1u64 } }];
+    let res_ref: |pi|::PlacementRef = |pi|::PlacementRef {
+        shape: |voc|::shape_integer(4u32, 4u16),
+        locations: |pi|::SliceRange { start: 1u64, end: 2u64 }
+    };
+    let clob_n: u64 = |voc|::policy_ordinary_clobbers(lx.policy, @mutable bufs.clobbers[..]);
+    let no_cbs: [|pi|::CallbackMatRef; 0] = [];
+    let no_slots: [u64; 0] = [];
+
+    |pi|::ph_init_strong(@mutable bufs.hasher, @dom[..]);
+    |pi|::ph_call_plan(
+        @mutable bufs.hasher,
+        lx.stack_alignment,
+        lx.shadow_bytes,
+        lx.entry_control,
+        @params[..],
+        true,
+        res_ref,
+        @locs[..],
+        @bufs.clobbers[0u64..clob_n],
+        @no_cbs[..],
+        @no_slots[..]
+    );
+    |pi|::ph_state_plan(@mutable bufs.hasher, lx.state);
+    let fp1: u64 = |pi|::ph_finish_compact(@bufs.hasher);
+    let dig1: [u8; 32] = |pi|::ph_finish_strong(@bufs.hasher);
+
+    // Adding a callback materialization row changes both FNV-1a and BLAKE3 identities.
+    let one_cb: [|pi|::CallbackMatRef; 1] = [|pi|::CallbackMatRef { binder: 7u64, place_kind: |pi|::NATIVE_PLACE_PARAM, parameter: 1u64, layout: 0u64, field_path: |pi|::SliceRange { start: 0u64, end: 0u64 } }];
+    |pi|::ph_init_strong(@mutable bufs.hasher, @dom[..]);
+    |pi|::ph_call_plan(
+        @mutable bufs.hasher,
+        lx.stack_alignment,
+        lx.shadow_bytes,
+        lx.entry_control,
+        @params[..],
+        true,
+        res_ref,
+        @locs[..],
+        @bufs.clobbers[0u64..clob_n],
+        @one_cb[..],
+        @no_slots[..]
+    );
+    |pi|::ph_state_plan(@mutable bufs.hasher, lx.state);
+    let fp2: u64 = |pi|::ph_finish_compact(@bufs.hasher);
+    let dig2: [u8; 32] = |pi|::ph_finish_strong(@bufs.hasher);
+    assert_true(fp1 != fp2);
+    assert_true(dig1[0u64] != dig2[0u64] || dig1[1u64] != dig2[1u64]);
+}

@@ -1,0 +1,13 @@
+use {omega}/build/dependency.omg;
+use calling_conventions_test.omg as cctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_calling_conventions" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
+    _ = builder.tests.group::<|cctest|::CallingConventionsTests::run, |cctest|::with_cc_bufs>();
+}

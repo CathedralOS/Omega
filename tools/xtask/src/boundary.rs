@@ -1542,6 +1542,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "psi_program_identity",
             "backend_target",
             "backend_register_model",
+            "backend_calling_conventions",
             "native_intrinsics",
             "optimization_core",
             "operation_evidence",
@@ -1627,6 +1628,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi-to-native/targets/register-model",
         "backend_register_model",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/targets/calling-conventions",
+        "backend_calling_conventions",
     ),
     (
         "source/subsystems/compiler/psi-to-native/verification/installation-admission/conditions",

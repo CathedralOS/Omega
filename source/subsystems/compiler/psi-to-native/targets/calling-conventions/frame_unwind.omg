@@ -1,0 +1,126 @@
+// Frame-protocol unwind descriptors recorded alongside emitted prologues and epilogues.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/calling-conventions/src/frame_unwind.rs` 1:1.
+
+use {compiler_foundation}/language-core/native_arch.omg as na;
+
+// FrameProtocolEffect kinds (0..=3).
+public const FRAME_EFF_ADJUST_STACK: u8 = 0u8;
+public const FRAME_EFF_REGISTER: u8 = 1u8;
+public const FRAME_EFF_REGISTER_PAIR: u8 = 2u8;
+public const FRAME_EFF_UNCHANGED: u8 = 3u8;
+
+public data FrameProtocolEffect [copy] {
+    kind: u8;
+    // `bytes` for AdjustStack, or `frame_offset_bytes` for Register / RegisterPair.
+    bytes_or_offset: u32;
+    first: |na|::MachineRegister;
+    second: |na|::MachineRegister;
+}
+
+public data FrameProtocolStep [copy] {
+    end_offset: u32;
+    effect: FrameProtocolEffect;
+}
+
+public data PushStepResult [copy] {
+    ok: bool;
+    next_len: u64;
+}
+
+public machine effect_adjust_stack(
+    bytes: u32
+) -> FrameProtocolEffect {
+    FrameProtocolEffect {
+        kind: FRAME_EFF_ADJUST_STACK,
+        bytes_or_offset: bytes,
+        first: |na|::reg_x86_gpr(0u8),
+        second: |na|::reg_x86_gpr(0u8)
+    }
+}
+
+public machine effect_register(
+    reg: |na|::MachineRegister,
+    frame_offset_bytes: u32
+) -> FrameProtocolEffect {
+    FrameProtocolEffect {
+        kind: FRAME_EFF_REGISTER,
+        bytes_or_offset: frame_offset_bytes,
+        first: reg,
+        second: |na|::reg_x86_gpr(0u8)
+    }
+}
+
+public machine effect_register_pair(
+    first: |na|::MachineRegister,
+    second: |na|::MachineRegister,
+    frame_offset_bytes: u32
+) -> FrameProtocolEffect {
+    FrameProtocolEffect {
+        kind: FRAME_EFF_REGISTER_PAIR,
+        bytes_or_offset: frame_offset_bytes,
+        first: first,
+        second: second
+    }
+}
+
+public machine effect_unchanged(
+) -> FrameProtocolEffect {
+    FrameProtocolEffect {
+        kind: FRAME_EFF_UNCHANGED,
+        bytes_or_offset: 0u32,
+        first: |na|::reg_x86_gpr(0u8),
+        second: |na|::reg_x86_gpr(0u8)
+    }
+}
+
+public machine unwind_is_frameless(
+    prologue: @[FrameProtocolStep]
+) -> bool
+    terminates?
+{
+    walk(prologue, 0u64)
+
+    machine walk(
+        steps: @[FrameProtocolStep],
+        i: u64
+    ) -> bool
+        requires i <= steps.length
+        terminates?
+    {
+        transition i < steps.length {
+            true -> {
+                transition steps[i].effect.kind == FRAME_EFF_UNCHANGED {
+                    true -> walk(steps, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine unwind_sequence_byte_count(
+    steps: @[FrameProtocolStep]
+) -> u32 {
+    transition steps.length == 0u64 {
+        true -> 0u32,
+        _ -> steps[steps.length - 1u64].end_offset
+    }
+}
+
+public machine push_frame_protocol_step(
+    steps: @mutable [FrameProtocolStep],
+    cur_len: u64,
+    encoded_byte_len: u64,
+    effect: FrameProtocolEffect
+) -> PushStepResult
+    requires cur_len <= steps.length
+{
+    transition cur_len < steps.length && encoded_byte_len <= 4294967295u64 {
+        true -> {
+            steps[cur_len] = FrameProtocolStep { end_offset: encoded_byte_len as u32, effect: effect };
+            PushStepResult { ok: true, next_len: cur_len + 1u64 }
+        },
+        _ -> PushStepResult { ok: false, next_len: cur_len }
+    }
+}

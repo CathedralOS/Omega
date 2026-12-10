@@ -44,7 +44,6 @@ pub fn exact_hosted_physical_boundary_entry_plan(
 
 /// Physical arrival requirements of one installed target entry package.
 pub struct PhysicalArrival {
-    package: Package,
     calling_convention: Convention,
     policy: CallingPolicy,
     parameter_shapes: &'static [ValueShape],
@@ -90,7 +89,6 @@ impl PhysicalArrival {
 }
 
 const fn row(
-    package: Package,
     calling_convention: Convention,
     policy: CallingPolicy,
     parameter_shapes: &'static [ValueShape],
@@ -99,7 +97,6 @@ const fn row(
     entry_stack_closure: Option<fn(TargetProfile) -> Result<TargetEntryStackGuarantee, String>>,
 ) -> PhysicalArrival {
     PhysicalArrival {
-        package,
         calling_convention,
         policy,
         parameter_shapes,
@@ -111,7 +108,6 @@ const fn row(
 
 const ARRIVALS: [PhysicalArrival; 12] = [
     row(
-        Package::WindowsX64,
         Convention::MicrosoftX64,
         CallingPolicy::MicrosoftX64,
         &[],
@@ -120,7 +116,6 @@ const ARRIVALS: [PhysicalArrival; 12] = [
         None,
     ),
     row(
-        Package::WindowsArm64,
         Convention::Aapcs64,
         CallingPolicy::Aapcs64,
         &[],
@@ -129,7 +124,6 @@ const ARRIVALS: [PhysicalArrival; 12] = [
         None,
     ),
     row(
-        Package::MacosX64,
         Convention::SystemVAMD64,
         CallingPolicy::SystemVAMD64,
         &[INTEGER32, ADDRESS, ADDRESS, ADDRESS],
@@ -138,7 +132,6 @@ const ARRIVALS: [PhysicalArrival; 12] = [
         None,
     ),
     row(
-        Package::MacosArm64,
         Convention::Aapcs64,
         CallingPolicy::DarwinAapcs64,
         &[INTEGER32, ADDRESS, ADDRESS, ADDRESS],
@@ -147,7 +140,6 @@ const ARRIVALS: [PhysicalArrival; 12] = [
         None,
     ),
     row(
-        Package::LinuxX86_64,
         Convention::SystemVAMD64,
         CallingPolicy::SystemVAMD64,
         &[ADDRESS],
@@ -156,7 +148,6 @@ const ARRIVALS: [PhysicalArrival; 12] = [
         None,
     ),
     row(
-        Package::LinuxArm64,
         Convention::Aapcs64,
         CallingPolicy::Aapcs64,
         &[ADDRESS],
@@ -165,7 +156,6 @@ const ARRIVALS: [PhysicalArrival; 12] = [
         None,
     ),
     row(
-        Package::UefiX64,
         Convention::MicrosoftX64,
         CallingPolicy::MicrosoftX64,
         &[ADDRESS, ADDRESS],
@@ -174,7 +164,6 @@ const ARRIVALS: [PhysicalArrival; 12] = [
         Some(close_uefi_entry_stack),
     ),
     row(
-        Package::Wasm32Wasi,
         Convention::WasmCore,
         CallingPolicy::Wasm32Core,
         &[],
@@ -183,7 +172,6 @@ const ARRIVALS: [PhysicalArrival; 12] = [
         None,
     ),
     row(
-        Package::Wasm32Freestanding,
         Convention::WasmCore,
         CallingPolicy::Wasm32Core,
         &[],
@@ -192,7 +180,6 @@ const ARRIVALS: [PhysicalArrival; 12] = [
         None,
     ),
     row(
-        Package::Wasm32WasiP2,
         Convention::WasmCanonicalAbi,
         CallingPolicy::WasmCanonicalAbi,
         &[],
@@ -201,7 +188,6 @@ const ARRIVALS: [PhysicalArrival; 12] = [
         None,
     ),
     row(
-        Package::Wasm64Wasi,
         Convention::WasmCore,
         CallingPolicy::Wasm64Core,
         &[],
@@ -210,7 +196,6 @@ const ARRIVALS: [PhysicalArrival; 12] = [
         None,
     ),
     row(
-        Package::Wasm64Freestanding,
         Convention::WasmCore,
         CallingPolicy::Wasm64Core,
         &[],
@@ -220,11 +205,22 @@ const ARRIVALS: [PhysicalArrival; 12] = [
     ),
 ];
 
-pub fn physical_arrival(package: Package) -> &'static PhysicalArrival {
-    ARRIVALS
-        .iter()
-        .find(|arrival| arrival.package == package)
-        .expect("every closed physical contract package has one arrival row")
+pub const fn physical_arrival(package: Package) -> &'static PhysicalArrival {
+    let index = match package {
+        Package::WindowsX64 => 0,
+        Package::WindowsArm64 => 1,
+        Package::MacosX64 => 2,
+        Package::MacosArm64 => 3,
+        Package::LinuxX86_64 => 4,
+        Package::LinuxArm64 => 5,
+        Package::UefiX64 => 6,
+        Package::Wasm32Wasi => 7,
+        Package::Wasm32Freestanding => 8,
+        Package::Wasm32WasiP2 => 9,
+        Package::Wasm64Wasi => 10,
+        Package::Wasm64Freestanding => 11,
+    };
+    &ARRIVALS[index]
 }
 
 fn ordinary_arrival(

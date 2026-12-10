@@ -1,0 +1,1410 @@
+// Calling-plan and machine-state vocabulary: register sets, value classes and
+// shapes, value locations and placements, calling policies, machine-state sets,
+// regimes, entry stacks, preemption, and canonical StatePlan identity encoding.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/calling-conventions/src/plans/vocabulary.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_psi}/semantics/default_integer_layouts.omg as dil;
+use {backend_target}/target_profile.omg as tp;
+
+// SystemVEightbyteClass tags (0..=1).
+public const SYSV_EIGHTBYTE_INTEGER: u8 = 0u8;
+public const SYSV_EIGHTBYTE_SSE: u8 = 1u8;
+
+// ValueClass tags (matching `plan_identity.rs` canonical wire codes).
+public const VAL_CLASS_INTEGER: u8 = 0u8;
+public const VAL_CLASS_FLOAT: u8 = 1u8;
+public const VAL_CLASS_HFA: u8 = 2u8;
+public const VAL_CLASS_SYSV_AGGREGATE: u8 = 3u8;
+public const VAL_CLASS_BORROWED_REF: u8 = 4u8;
+public const VAL_CLASS_BORROWED_SCALAR_REF: u8 = 5u8;
+public const VAL_CLASS_INTEGER_AGGREGATE: u8 = 6u8;
+public const VAL_CLASS_VECTOR128: u8 = 7u8;
+
+// ValueLocation kinds (0..=2).
+public const LOC_REGISTER: u8 = 0u8;
+public const LOC_STACK: u8 = 1u8;
+public const LOC_INDIRECT: u8 = 2u8;
+
+// IndirectPointerLocation kinds (0..=1).
+public const INDIR_PTR_REGISTER: u8 = 0u8;
+public const INDIR_PTR_STACK: u8 = 1u8;
+
+// CallingPolicy tags (0..=8).
+public const POLICY_MICROSOFT_X64: u8 = 0u8;
+public const POLICY_SYSTEM_V_AMD64: u8 = 1u8;
+public const POLICY_AAPCS64: u8 = 2u8;
+public const POLICY_LINUX_SYSCALL_X86_64: u8 = 3u8;
+public const POLICY_LINUX_SYSCALL_AARCH64: u8 = 4u8;
+public const POLICY_DARWIN_AAPCS64: u8 = 5u8;
+public const POLICY_WASM32_CORE: u8 = 6u8;
+public const POLICY_WASM64_CORE: u8 = 7u8;
+public const POLICY_WASM_CANONICAL_ABI: u8 = 8u8;
+public const POLICY_NONE: u8 = 255u8;
+
+// ProgramEntryCallingConvention tags (matching `target/entry_contract`).
+public const ENTRY_CONV_MICROSOFT_X64: u8 = 0u8;
+public const ENTRY_CONV_AAPCS64: u8 = 1u8;
+public const ENTRY_CONV_SYSTEM_V_AMD64: u8 = 2u8;
+public const ENTRY_CONV_WASM_CORE: u8 = 3u8;
+public const ENTRY_CONV_WASM_CANONICAL_ABI: u8 = 4u8;
+
+// EntryControl kinds (0..=2).
+public const ENTRY_CTRL_CALL_RETURN: u8 = 0u8;
+public const ENTRY_CTRL_SUPERVISOR_CALL: u8 = 1u8;
+public const ENTRY_CTRL_INTERRUPT_RETURN: u8 = 2u8;
+
+// MachineState bit indices (0..=8).
+public const MSTATE_GENERAL_REGISTERS: u8 = 0u8;
+public const MSTATE_VECTOR_REGISTERS: u8 = 1u8;
+public const MSTATE_FLAGS: u8 = 2u8;
+public const MSTATE_INSTRUCTION_POINTER: u8 = 3u8;
+public const MSTATE_STACK_POINTER: u8 = 4u8;
+public const MSTATE_SEGMENT_STATE: u8 = 5u8;
+public const MSTATE_CONTROL_STATE: u8 = 6u8;
+public const MSTATE_DEBUG_STATE: u8 = 7u8;
+public const MSTATE_EXTENDED_STATE: u8 = 8u8;
+
+// MachineRegime kinds (0..=3).
+public const REGIME_X86_LONG64: u8 = 0u8;
+public const REGIME_AARCH64_A64: u8 = 1u8;
+public const REGIME_WASM32_LINEAR: u8 = 2u8;
+public const REGIME_WASM64_LINEAR: u8 = 3u8;
+
+// EntryStack kinds (0..=2).
+public const ESTACK_INTERRUPTED: u8 = 0u8;
+public const ESTACK_DEDICATED: u8 = 1u8;
+public const ESTACK_PROVIDER_SELECTED: u8 = 2u8;
+
+// Preemption kinds (0..=3).
+public const PREEMPT_NOT_APPLICABLE: u8 = 0u8;
+public const PREEMPT_MASKED: u8 = 1u8;
+public const PREEMPT_NESTABLE: u8 = 2u8;
+public const PREEMPT_PROVIDER_DEFINED: u8 = 3u8;
+
+// Scalar kind tags for `ValueShape::for_closed_scalar` / `for_internal_scalar`.
+public const SCALAR_CALLABLE: u8 = 0u8;
+public const SCALAR_BOOLEAN: u8 = 1u8;
+public const SCALAR_IEEE_FLOAT: u8 = 2u8;
+public const SCALAR_FIXED_INTEGER: u8 = 3u8;
+public const SCALAR_ADDRESS_INTEGER: u8 = 4u8;
+
+public data ValueShape [copy] {
+    class_kind: u8;
+    // HFA `members`, or SystemVAggregate `first` eightbyte class.
+    aux_a: u8;
+    // SystemVAggregate `second` eightbyte class.
+    aux_b: u8;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data OptValueShape [copy] {
+    some: bool;
+    shape: ValueShape;
+}
+
+public data ValueLocation [copy] {
+    kind: u8;
+    register: |na|::MachineRegister;
+    pointer_kind: u8;
+    stack_byte_offset: u32;
+    value_byte_offset: u32;
+    has_copy_stack_offset: bool;
+    copy_stack_byte_offset: u32;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data OptU32 [copy] {
+    some: bool;
+    value: u32;
+}
+
+public data OptU8 [copy] {
+    some: bool;
+    value: u8;
+}
+
+public data OptMachineRegister [copy] {
+    some: bool;
+    reg: |na|::MachineRegister;
+}
+
+public data EntryControl [copy] {
+    kind: u8;
+    number_register: |na|::MachineRegister;
+    immediate: u16;
+}
+
+public data MachineStateSet [copy] {
+    bits: u16;
+}
+
+public data MachineRegime [copy] {
+    kind: u8;
+    exception_level: u8;
+}
+
+public data EntryStack [copy] {
+    kind: u8;
+    dedicated_class: u16;
+}
+
+public data Preemption [copy] {
+    kind: u8;
+    maximum_depth: u16;
+}
+
+public data StatePlan [copy] {
+    initial_regime: MachineRegime;
+    interrupted_state: MachineStateSet;
+    saved_state: MachineStateSet;
+    restored_state: MachineStateSet;
+    permitted_transitive_use: MachineStateSet;
+    stack: EntryStack;
+    preemption: Preemption;
+}
+
+public machine reg_eq(
+    a: |na|::MachineRegister,
+    b: |na|::MachineRegister
+) -> bool {
+    a.wire_class == b.wire_class && a.index == b.index
+}
+
+public machine register_code(
+    reg: |na|::MachineRegister
+) -> u16 {
+    let cls: u16 = match reg.wire_class > 0u8 {
+        true -> (reg.wire_class - 1u8) as u16,
+        _ -> 0u16
+    };
+    (cls << 8u16) | (reg.index as u16)
+}
+
+public machine gpr_code(
+    reg: |na|::MachineRegister
+) -> OptU8 {
+    let code: u16 = register_code(reg);
+    transition code <= 15u16 {
+        true -> OptU8 { some: true, value: code as u8 },
+        _ -> OptU8 { some: false, value: 0u8 }
+    }
+}
+
+public machine is_vector_register(
+    reg: |na|::MachineRegister
+) -> bool {
+    reg.wire_class == |na|::REG_CLASS_X86_XMM || reg.wire_class == |na|::REG_CLASS_AARCH64_V
+}
+
+public machine machine_state_for_register(
+    reg: |na|::MachineRegister
+) -> u8 {
+    match is_vector_register(reg) {
+        true -> MSTATE_VECTOR_REGISTERS,
+        _ -> MSTATE_GENERAL_REGISTERS
+    }
+}
+
+// Canonicalizes `regs[0..len]` by `register_code` ascending and deduplicates in place.
+public machine canonicalize_register_set(
+    regs: @mutable [|na|::MachineRegister],
+    len: u64
+) -> u64
+    requires len <= regs.length
+    ensures result <= len
+    terminates?
+{
+    transition len <= 1u64 {
+        true -> len,
+        _ -> {
+            sort_outer(regs, len, 1u64);
+            dedup_walk(regs, len, 1u64, 1u64)
+        }
+    }
+
+    machine done() {
+    }
+
+    machine sort_outer(
+        regs: @mutable [|na|::MachineRegister],
+        len: u64,
+        i: u64
+    )
+        requires len <= regs.length && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let key: |na|::MachineRegister = regs[i];
+                sort_insert(regs, key, register_code(key), i);
+                sort_outer(regs, len, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine sort_insert(
+        regs: @mutable [|na|::MachineRegister],
+        key: |na|::MachineRegister,
+        key_code: u16,
+        j: u64
+    )
+        requires j < regs.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: |na|::MachineRegister = regs[j - 1u64];
+                transition register_code(prev) > key_code {
+                    true -> {
+                        regs[j] = prev;
+                        sort_insert(regs, key, key_code, j - 1u64)
+                    },
+                    _ -> {
+                        regs[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                regs[0u64] = key;
+            }
+        }
+    }
+
+    machine dedup_walk(
+        regs: @mutable [|na|::MachineRegister],
+        len: u64,
+        read_i: u64,
+        write_i: u64
+    ) -> u64
+        requires len <= regs.length && write_i >= 1u64 && write_i <= read_i && read_i <= len
+        ensures result <= len
+        terminates?
+    {
+        transition read_i < len {
+            true -> {
+                let cur: |na|::MachineRegister = regs[read_i];
+                let prev: |na|::MachineRegister = regs[write_i - 1u64];
+                transition !reg_eq(cur, prev) {
+                    true -> {
+                        regs[write_i] = cur;
+                        dedup_walk(regs, len, read_i + 1u64, write_i + 1u64)
+                    },
+                    _ -> dedup_walk(regs, len, read_i + 1u64, write_i)
+                }
+            },
+            _ -> write_i
+        }
+    }
+}
+
+public machine register_set_contains(
+    regs: @[|na|::MachineRegister],
+    target: |na|::MachineRegister
+) -> bool
+    terminates?
+{
+    bsearch(regs, register_code(target), 0u64, regs.length)
+
+    machine bsearch(
+        regs: @[|na|::MachineRegister],
+        needle: u16,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires lo <= hi && hi <= regs.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let mc: u16 = register_code(regs[mid]);
+                transition mc == needle {
+                    true -> true,
+                    _ -> {
+                        transition mc < needle {
+                            true -> bsearch(regs, needle, mid + 1u64, hi),
+                            _ -> bsearch(regs, needle, lo, mid)
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine value_class_is_integer(
+    class_kind: u8
+) -> bool {
+    class_kind == VAL_CLASS_INTEGER || class_kind == VAL_CLASS_INTEGER_AGGREGATE
+}
+
+public machine shape_integer(
+    byte_size: u32,
+    alignment: u16
+) -> ValueShape {
+    ValueShape {
+        class_kind: VAL_CLASS_INTEGER,
+        aux_a: 0u8,
+        aux_b: 0u8,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+public machine shape_integer_aggregate(
+    byte_size: u32,
+    alignment: u16
+) -> ValueShape {
+    ValueShape {
+        class_kind: VAL_CLASS_INTEGER_AGGREGATE,
+        aux_a: 0u8,
+        aux_b: 0u8,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+public machine shape_float(
+    byte_size: u16
+) -> ValueShape {
+    ValueShape {
+        class_kind: VAL_CLASS_FLOAT,
+        aux_a: 0u8,
+        aux_b: 0u8,
+        byte_size: byte_size as u32,
+        alignment: byte_size
+    }
+}
+
+public machine shape_vector128(
+    alignment: u16
+) -> ValueShape {
+    ValueShape {
+        class_kind: VAL_CLASS_VECTOR128,
+        aux_a: 0u8,
+        aux_b: 0u8,
+        byte_size: 16u32,
+        alignment: alignment
+    }
+}
+
+public machine shape_borrowed_reference(
+    byte_size: u32,
+    alignment: u16
+) -> ValueShape {
+    ValueShape {
+        class_kind: VAL_CLASS_BORROWED_REF,
+        aux_a: 0u8,
+        aux_b: 0u8,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+public machine shape_borrowed_scalar_reference(
+) -> ValueShape {
+    ValueShape {
+        class_kind: VAL_CLASS_BORROWED_SCALAR_REF,
+        aux_a: 0u8,
+        aux_b: 0u8,
+        byte_size: 16u32,
+        alignment: 8u16
+    }
+}
+
+public machine shape_hfa(
+    member_size: u16,
+    members: u8
+) -> ValueShape {
+    ValueShape {
+        class_kind: VAL_CLASS_HFA,
+        aux_a: members,
+        aux_b: 0u8,
+        byte_size: (member_size as u32) * (members as u32),
+        alignment: member_size
+    }
+}
+
+public machine shape_system_v_aggregate(
+    byte_size: u32,
+    alignment: u16,
+    first: u8,
+    second: u8
+) -> ValueShape {
+    ValueShape {
+        class_kind: VAL_CLASS_SYSV_AGGREGATE,
+        aux_a: first,
+        aux_b: second,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+public machine shape_eq(
+    a: ValueShape,
+    b: ValueShape
+) -> bool {
+    a.class_kind == b.class_kind && a.aux_a == b.aux_a && a.aux_b == b.aux_b && a.byte_size == b.byte_size && a.alignment == b.alignment
+}
+
+public machine shape_for_closed_integer(
+    is_address: bool,
+    bits: u16
+) -> OptValueShape {
+    transition is_address {
+        true -> {
+            transition bits == 32u16 || bits == 64u16 {
+                true -> {
+                    let bytes: u16 = bits / 8u16;
+                    OptValueShape { some: true, shape: shape_integer(bytes as u32, bytes) }
+                },
+                _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
+            }
+        },
+        _ -> {
+            transition bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16 {
+                true -> {
+                    let bytes: u16 = bits / 8u16;
+                    OptValueShape { some: true, shape: shape_integer(bytes as u32, bytes) }
+                },
+                _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
+            }
+        }
+    }
+}
+
+public machine shape_standalone_integer(
+    bits: u16
+) -> OptValueShape {
+    let g: |dil|::StorageGeometryResult = |dil|::standalone_integer_geometry(bits);
+    transition g.found && g.geometry.byte_size <= 4294967295u64 && g.geometry.byte_alignment <= 65535u64 {
+        true -> OptValueShape {
+                some: true,
+                shape: shape_integer(g.geometry.byte_size as u32, g.geometry.byte_alignment as u16)
+            },
+        _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
+    }
+}
+
+public machine shape_field_integer(
+    bits: u16
+) -> OptValueShape {
+    let g: |dil|::StorageGeometryResult = |dil|::field_integer_geometry(bits);
+    transition g.found && g.geometry.byte_size <= 4294967295u64 && g.geometry.byte_alignment <= 65535u64 {
+        true -> OptValueShape {
+                some: true,
+                shape: shape_integer(g.geometry.byte_size as u32, g.geometry.byte_alignment as u16)
+            },
+        _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
+    }
+}
+
+public machine shape_for_closed_scalar(
+    scalar_kind: u8,
+    bits_or_bytes: u16
+) -> OptValueShape {
+    transition scalar_kind {
+        0u8 -> OptValueShape { some: true, shape: shape_integer(8u32, 8u16) },
+        1u8 -> OptValueShape { some: true, shape: shape_integer(1u32, 1u16) },
+        2u8 -> OptValueShape { some: true, shape: shape_float(bits_or_bytes) },
+        3u8 -> shape_for_closed_integer(false, bits_or_bytes),
+        4u8 -> shape_for_closed_integer(true, bits_or_bytes),
+        _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
+    }
+}
+
+// Mirrors `ValueShape::for_internal_scalar` for closed scalars (`1..=4096` bit fixed ints).
+public machine shape_for_internal_scalar(
+    scalar_kind: u8,
+    bits_or_bytes: u16
+) -> OptValueShape {
+    transition scalar_kind == SCALAR_FIXED_INTEGER && bits_or_bytes >= 1u16 && bits_or_bytes <= 4096u16 {
+        true -> {
+            transition bits_or_bytes <= 64u16 {
+                true -> {
+                    let bytes: u16 = match bits_or_bytes <= 8u16 {
+                        true -> 1u16,
+                        _ ->
+                            match bits_or_bytes <= 16u16 {
+                                true -> 2u16,
+                                _ ->
+                                    match bits_or_bytes <= 32u16 {
+                                        true -> 4u16,
+                                        _ -> 8u16
+                                    }
+                            }
+                    };
+                    OptValueShape { some: true, shape: shape_integer(bytes as u32, bytes) }
+                },
+                _ -> {
+                    let limbs: u32 = (((bits_or_bytes - 1u16) / 64u16) + 1u16) as u32;
+                    OptValueShape { some: true, shape: shape_integer(limbs * 8u32, 8u16) }
+                }
+            }
+        },
+        _ -> shape_for_closed_scalar(scalar_kind, bits_or_bytes)
+    }
+}
+
+public machine loc_register(
+    reg: |na|::MachineRegister,
+    value_byte_offset: u32,
+    byte_size: u32
+) -> ValueLocation {
+    ValueLocation {
+        kind: LOC_REGISTER,
+        register: reg,
+        pointer_kind: 0u8,
+        stack_byte_offset: 0u32,
+        value_byte_offset: value_byte_offset,
+        has_copy_stack_offset: false,
+        copy_stack_byte_offset: 0u32,
+        byte_size: byte_size,
+        alignment: 0u16
+    }
+}
+
+public machine loc_stack(
+    stack_byte_offset: u32,
+    value_byte_offset: u32,
+    byte_size: u32,
+    alignment: u16
+) -> ValueLocation {
+    ValueLocation {
+        kind: LOC_STACK,
+        register: |na|::reg_x86_gpr(0u8),
+        pointer_kind: 0u8,
+        stack_byte_offset: stack_byte_offset,
+        value_byte_offset: value_byte_offset,
+        has_copy_stack_offset: false,
+        copy_stack_byte_offset: 0u32,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+public machine loc_indirect_register(
+    reg: |na|::MachineRegister,
+    has_copy_stack_offset: bool,
+    copy_stack_byte_offset: u32,
+    byte_size: u32,
+    alignment: u16
+) -> ValueLocation {
+    ValueLocation {
+        kind: LOC_INDIRECT,
+        register: reg,
+        pointer_kind: INDIR_PTR_REGISTER,
+        stack_byte_offset: 0u32,
+        value_byte_offset: 0u32,
+        has_copy_stack_offset: has_copy_stack_offset,
+        copy_stack_byte_offset: copy_stack_byte_offset,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+public machine loc_indirect_stack(
+    ptr_stack_offset: u32,
+    ptr_alignment: u16,
+    has_copy_stack_offset: bool,
+    copy_stack_byte_offset: u32,
+    byte_size: u32,
+    alignment: u16
+) -> ValueLocation {
+    ValueLocation {
+        kind: LOC_INDIRECT,
+        register: |na|::reg_x86_gpr(0u8),
+        pointer_kind: INDIR_PTR_STACK,
+        stack_byte_offset: ptr_stack_offset,
+        value_byte_offset: ptr_alignment as u32,
+        has_copy_stack_offset: has_copy_stack_offset,
+        copy_stack_byte_offset: copy_stack_byte_offset,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+public machine loc_eq(
+    a: ValueLocation,
+    b: ValueLocation
+) -> bool {
+    a.kind == b.kind && reg_eq(a.register, b.register) && a.pointer_kind == b.pointer_kind && a.stack_byte_offset == b.stack_byte_offset && a.value_byte_offset == b.value_byte_offset
+        && a.has_copy_stack_offset == b.has_copy_stack_offset && a.copy_stack_byte_offset == b.copy_stack_byte_offset && a.byte_size == b.byte_size
+        && a.alignment == b.alignment
+}
+
+public machine loc_direct_register(
+    loc: ValueLocation
+) -> OptMachineRegister {
+    transition loc.kind == LOC_REGISTER || (loc.kind == LOC_INDIRECT && loc.pointer_kind == INDIR_PTR_REGISTER) {
+        true -> OptMachineRegister { some: true, reg: loc.register },
+        _ -> OptMachineRegister { some: false, reg: |na|::reg_x86_gpr(0u8) }
+    }
+}
+
+public machine byte_size_at_offset_zero(
+    locations: @[ValueLocation]
+) -> OptU32 {
+    transition locations.length == 1u64 {
+        true -> {
+            let loc: ValueLocation = locations[0u64];
+            transition (loc.kind == LOC_REGISTER || loc.kind == LOC_STACK) && loc.value_byte_offset == 0u32 {
+                true -> OptU32 { some: true, value: loc.byte_size },
+                _ -> OptU32 { some: false, value: 0u32 }
+            }
+        },
+        _ -> OptU32 { some: false, value: 0u32 }
+    }
+}
+
+public machine placement_is_complete_scalar_result(
+    shape: ValueShape,
+    locations: @[ValueLocation]
+) -> bool {
+    transition locations.length == 1u64 {
+        true -> {
+            let loc: ValueLocation = locations[0u64];
+            transition loc.kind == LOC_REGISTER && loc.value_byte_offset == 0u32 {
+                true -> {
+                    loc.byte_size == shape.byte_size
+                },
+                _ -> {
+                    loc.kind == LOC_INDIRECT && loc.pointer_kind == INDIR_PTR_REGISTER && !loc.has_copy_stack_offset && loc.byte_size == shape.byte_size
+                        && loc.alignment == shape.alignment
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine placement_has_same_parameter_transport(
+    self_shape: ValueShape,
+    self_locs: @[ValueLocation],
+    boundary_shape: ValueShape,
+    boundary_locs: @[ValueLocation]
+) -> bool
+    terminates?
+{
+    transition shape_eq(self_shape, boundary_shape) && locs_slice_eq(self_locs, boundary_locs, 0u64) {
+        true -> true,
+        _ -> {
+            transition self_shape.class_kind == VAL_CLASS_BORROWED_REF && shape_eq(boundary_shape, shape_integer(8u32, 8u16)) && self_locs.length == 1u64
+                    && boundary_locs.length == 1u64 {
+                true -> {
+                    let s: ValueLocation = self_locs[0u64];
+                    let b: ValueLocation = boundary_locs[0u64];
+                    transition s.kind == LOC_INDIRECT && !s.has_copy_stack_offset {
+                        true -> {
+                            transition s.pointer_kind == INDIR_PTR_REGISTER && b.kind == LOC_REGISTER && b.value_byte_offset == 0u32 && b.byte_size == 8u32 {
+                                true -> reg_eq(s.register, b.register),
+                                _ -> {
+                                    s.pointer_kind == INDIR_PTR_STACK && b.kind == LOC_STACK && b.value_byte_offset == 0u32 && b.byte_size == 8u32
+                                        && s.stack_byte_offset == b.stack_byte_offset && s.value_byte_offset == (b.alignment as u32)
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine locs_slice_eq(
+        a: @[ValueLocation],
+        b: @[ValueLocation],
+        i: u64
+    ) -> bool
+        requires i <= a.length
+        terminates?
+    {
+        transition a.length != b.length {
+            true -> false,
+            _ -> {
+                transition i < a.length {
+                    true -> {
+                        transition loc_eq(a[i], b[i]) {
+                            true -> locs_slice_eq(a, b, i + 1u64),
+                            _ -> false
+                        }
+                    },
+                    _ -> true
+                }
+            }
+        }
+    }
+}
+
+// --- CallingPolicy helpers --------------------------------------------------
+
+public machine policy_is_aapcs64(
+    policy: u8
+) -> bool {
+    policy == POLICY_AAPCS64 || policy == POLICY_DARWIN_AAPCS64
+}
+
+public machine policy_is_wasm(
+    policy: u8
+) -> bool {
+    policy == POLICY_WASM32_CORE || policy == POLICY_WASM64_CORE || policy == POLICY_WASM_CANONICAL_ABI
+}
+
+public machine policy_architecture(
+    policy: u8
+) -> u8 {
+    match policy {
+        0u8 -> |tp|::ARCH_X86_64,
+        1u8 -> |tp|::ARCH_X86_64,
+        3u8 -> |tp|::ARCH_X86_64,
+        2u8 -> |tp|::ARCH_AARCH64,
+        4u8 -> |tp|::ARCH_AARCH64,
+        5u8 -> |tp|::ARCH_AARCH64,
+        7u8 -> |tp|::ARCH_WASM64,
+        _ -> |tp|::ARCH_WASM32
+    }
+}
+
+public machine policy_for_program_entry_convention(
+    conv: u8
+) -> u8 {
+    match conv {
+        0u8 -> POLICY_MICROSOFT_X64,
+        1u8 -> POLICY_AAPCS64,
+        2u8 -> POLICY_SYSTEM_V_AMD64,
+        3u8 -> POLICY_WASM32_CORE,
+        _ -> POLICY_WASM_CANONICAL_ABI
+    }
+}
+
+public machine policy_matches_program_entry_convention(
+    policy: u8,
+    conv: u8
+) -> bool {
+    match conv {
+        0u8 -> policy == POLICY_MICROSOFT_X64,
+        1u8 -> policy_is_aapcs64(policy),
+        2u8 -> policy == POLICY_SYSTEM_V_AMD64,
+        3u8 -> policy == POLICY_WASM32_CORE || policy == POLICY_WASM64_CORE,
+        4u8 -> policy == POLICY_WASM_CANONICAL_ABI,
+        _ -> false
+    }
+}
+
+public machine policy_native_for_target(
+    target: |tp|::NativeTarget
+) -> u8 {
+    transition target.architecture == |tp|::ARCH_X86_64 {
+        true -> {
+            transition target.object_format == |tp|::FMT_COFF {
+                true -> POLICY_MICROSOFT_X64,
+                _ -> POLICY_SYSTEM_V_AMD64
+            }
+        },
+        _ -> {
+            transition target.architecture == |tp|::ARCH_AARCH64 {
+                true -> {
+                    transition target.object_format == |tp|::FMT_MACHO {
+                        true -> POLICY_DARWIN_AAPCS64,
+                        _ -> POLICY_AAPCS64
+                    }
+                },
+                _ -> {
+                    transition target.object_format == |tp|::FMT_WASM_COMPONENT {
+                        true -> POLICY_WASM_CANONICAL_ABI,
+                        _ -> {
+                            transition target.architecture == |tp|::ARCH_WASM64 {
+                                true -> POLICY_WASM64_CORE,
+                                _ -> POLICY_WASM32_CORE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine policy_native_syscall_for_target(
+    target: |tp|::NativeTarget
+) -> u8 {
+    transition target.object_format == |tp|::FMT_ELF {
+        true -> {
+            transition target.architecture == |tp|::ARCH_X86_64 {
+                true -> POLICY_LINUX_SYSCALL_X86_64,
+                _ -> {
+                    transition target.architecture == |tp|::ARCH_AARCH64 {
+                        true -> POLICY_LINUX_SYSCALL_AARCH64,
+                        _ -> POLICY_NONE
+                    }
+                }
+            }
+        },
+        _ -> POLICY_NONE
+    }
+}
+
+public machine policy_callback_field_scratch(
+    policy: u8
+) -> OptMachineRegister {
+    let arch: u8 = policy_architecture(policy);
+    transition arch == |tp|::ARCH_X86_64 {
+        true -> OptMachineRegister { some: true, reg: |na|::reg_x86_gpr(11u8) },
+        _ -> {
+            transition arch == |tp|::ARCH_AARCH64 {
+                true -> OptMachineRegister { some: true, reg: |na|::reg_aarch64_x(16u8) },
+                _ -> OptMachineRegister { some: false, reg: |na|::reg_x86_gpr(0u8) }
+            }
+        }
+    }
+}
+
+// Writes the pre-sorted canonical ordinary clobber register set into `out` and
+// returns the number of registers written (max 42 for AAPCS64).
+public machine policy_ordinary_clobbers(
+    policy: u8,
+    out: @mutable [|na|::MachineRegister]
+) -> u64
+    requires out.length >= 42u64
+    ensures result <= 42u64
+    terminates?
+{
+    transition policy {
+        0u8 -> {
+            out[0u64] = |na|::reg_x86_gpr(0u8);
+            out[1u64] = |na|::reg_x86_gpr(1u8);
+            out[2u64] = |na|::reg_x86_gpr(2u8);
+            out[3u64] = |na|::reg_x86_gpr(8u8);
+            out[4u64] = |na|::reg_x86_gpr(9u8);
+            out[5u64] = |na|::reg_x86_gpr(10u8);
+            out[6u64] = |na|::reg_x86_gpr(11u8);
+            fill_x86_xmm(out, 7u64, 0u64, 6u64);
+            13u64
+        },
+        1u8 -> {
+            out[0u64] = |na|::reg_x86_gpr(0u8);
+            out[1u64] = |na|::reg_x86_gpr(1u8);
+            out[2u64] = |na|::reg_x86_gpr(2u8);
+            out[3u64] = |na|::reg_x86_gpr(6u8);
+            out[4u64] = |na|::reg_x86_gpr(7u8);
+            out[5u64] = |na|::reg_x86_gpr(8u8);
+            out[6u64] = |na|::reg_x86_gpr(9u8);
+            out[7u64] = |na|::reg_x86_gpr(10u8);
+            out[8u64] = |na|::reg_x86_gpr(11u8);
+            fill_x86_xmm(out, 9u64, 0u64, 16u64);
+            25u64
+        },
+        2u8 -> fill_aapcs64_clobbers(out),
+        5u8 -> fill_aapcs64_clobbers(out),
+        3u8 -> {
+            out[0u64] = |na|::reg_x86_gpr(0u8);
+            out[1u64] = |na|::reg_x86_gpr(1u8);
+            out[2u64] = |na|::reg_x86_gpr(11u8);
+            3u64
+        },
+        4u8 -> {
+            fill_aarch64_x(out, 0u64, 0u64, 6u64);
+            out[6u64] = |na|::reg_aarch64_x(8u8);
+            7u64
+        },
+        _ -> 0u64
+    }
+
+    machine done() {
+    }
+
+    machine fill_x86_xmm(
+        out: @mutable [|na|::MachineRegister],
+        pos: u64,
+        start_idx: u64,
+        count: u64
+    )
+        requires pos <= out.length && count <= out.length - pos && start_idx <= 16u64 && count <= 16u64 - start_idx
+        terminates?
+    {
+        walk(out, pos, start_idx, count, 0u64)
+
+        machine walk(
+            out: @mutable [|na|::MachineRegister],
+            pos: u64,
+            start_idx: u64,
+            count: u64,
+            i: u64
+        )
+            requires pos <= out.length && count <= out.length - pos && i <= count && start_idx <= 16u64 && count <= 16u64 - start_idx
+            terminates?
+        {
+            transition i < count {
+                true -> {
+                    out[pos + i] = |na|::reg_x86_xmm((start_idx + i) as u8);
+                    walk(out, pos, start_idx, count, i + 1u64)
+                },
+                _ -> done()
+            }
+        }
+    }
+
+    machine fill_aarch64_x(
+        out: @mutable [|na|::MachineRegister],
+        pos: u64,
+        start_idx: u64,
+        count: u64
+    )
+        requires pos <= out.length && count <= out.length - pos && start_idx <= 31u64 && count <= 31u64 - start_idx
+        terminates?
+    {
+        walk(out, pos, start_idx, count, 0u64)
+
+        machine walk(
+            out: @mutable [|na|::MachineRegister],
+            pos: u64,
+            start_idx: u64,
+            count: u64,
+            i: u64
+        )
+            requires pos <= out.length && count <= out.length - pos && i <= count && start_idx <= 31u64 && count <= 31u64 - start_idx
+            terminates?
+        {
+            transition i < count {
+                true -> {
+                    out[pos + i] = |na|::reg_aarch64_x((start_idx + i) as u8);
+                    walk(out, pos, start_idx, count, i + 1u64)
+                },
+                _ -> done()
+            }
+        }
+    }
+
+    machine fill_aarch64_v(
+        out: @mutable [|na|::MachineRegister],
+        pos: u64,
+        start_idx: u64,
+        count: u64
+    )
+        requires pos <= out.length && count <= out.length - pos && start_idx <= 32u64 && count <= 32u64 - start_idx
+        terminates?
+    {
+        walk(out, pos, start_idx, count, 0u64)
+
+        machine walk(
+            out: @mutable [|na|::MachineRegister],
+            pos: u64,
+            start_idx: u64,
+            count: u64,
+            i: u64
+        )
+            requires pos <= out.length && count <= out.length - pos && i <= count && start_idx <= 32u64 && count <= 32u64 - start_idx
+            terminates?
+        {
+            transition i < count {
+                true -> {
+                    out[pos + i] = |na|::reg_aarch64_v((start_idx + i) as u8);
+                    walk(out, pos, start_idx, count, i + 1u64)
+                },
+                _ -> done()
+            }
+        }
+    }
+
+    machine fill_aapcs64_clobbers(
+        out: @mutable [|na|::MachineRegister]
+    ) -> u64
+        requires out.length >= 42u64
+        ensures result <= 42u64
+        terminates?
+    {
+        fill_aarch64_x(out, 0u64, 0u64, 18u64);
+        fill_aarch64_v(out, 18u64, 0u64, 8u64);
+        fill_aarch64_v(out, 26u64, 16u64, 16u64);
+        42u64
+    }
+}
+
+// --- MachineStateSet & StatePlan -------------------------------------------
+
+public machine mstate_bit(
+    state: u8
+) -> u16 {
+    match state {
+        0u8 -> 1u16,
+        1u8 -> 2u16,
+        2u8 -> 4u16,
+        3u8 -> 8u16,
+        4u8 -> 16u16,
+        5u8 -> 32u16,
+        6u8 -> 64u16,
+        7u8 -> 128u16,
+        8u8 -> 256u16,
+        _ -> 0u16
+    }
+}
+
+public machine mstate_set_empty(
+) -> MachineStateSet {
+    MachineStateSet { bits: 0u16 }
+}
+
+public machine mstate_set_contains_all(
+    self_set: MachineStateSet,
+    other: MachineStateSet
+) -> bool {
+    (self_set.bits & other.bits) == other.bits
+}
+
+public machine mstate_set_union(
+    a: MachineStateSet,
+    b: MachineStateSet
+) -> MachineStateSet {
+    MachineStateSet { bits: a.bits | b.bits }
+}
+
+public machine mstate_set_intersection(
+    a: MachineStateSet,
+    b: MachineStateSet
+) -> MachineStateSet {
+    MachineStateSet { bits: a.bits & b.bits }
+}
+
+public machine regime_architecture(
+    regime: MachineRegime
+) -> u8 {
+    match regime.kind {
+        0u8 -> |tp|::ARCH_X86_64,
+        1u8 -> |tp|::ARCH_AARCH64,
+        2u8 -> |tp|::ARCH_WASM32,
+        _ -> |tp|::ARCH_WASM64
+    }
+}
+
+public machine state_plan_permits_opportunistic_vector_registers(
+    plan: StatePlan
+) -> bool {
+    let vec_set: MachineStateSet = MachineStateSet { bits: mstate_bit(MSTATE_VECTOR_REGISTERS) };
+    mstate_set_contains_all(plan.permitted_transitive_use, vec_set) && (!mstate_set_contains_all(plan.interrupted_state, vec_set) || mstate_set_contains_all(
+        plan.restored_state,
+        vec_set
+    ))
+}
+
+// Canonical one-based byte-stream encoding mirroring `encode_state_plan_identity`.
+public machine encode_state_plan_identity(
+    out: @mutable [u8],
+    pos: u64,
+    state: StatePlan
+) -> |cb|::WriteResult
+    terminates?
+{
+    let w0: |cb|::WriteResult = write_regime(out, pos, state.initial_regime);
+    transition !w0.ok {
+        true -> w0,
+        _ -> {
+            let w1: |cb|::WriteResult = |cb|::write_u16(out, w0.next_pos, state.interrupted_state.bits);
+            transition !w1.ok {
+                true -> w1,
+                _ -> {
+                    let w2: |cb|::WriteResult = |cb|::write_u16(out, w1.next_pos, state.saved_state.bits);
+                    transition !w2.ok {
+                        true -> w2,
+                        _ -> {
+                            let w3: |cb|::WriteResult = |cb|::write_u16(out, w2.next_pos, state.restored_state.bits);
+                            transition !w3.ok {
+                                true -> w3,
+                                _ -> {
+                                    let w4: |cb|::WriteResult = |cb|::write_u16(out, w3.next_pos, state.permitted_transitive_use.bits);
+                                    transition !w4.ok {
+                                        true -> w4,
+                                        _ -> {
+                                            let w5: |cb|::WriteResult = write_stack(out, w4.next_pos, state.stack);
+                                            transition !w5.ok {
+                                                true -> w5,
+                                                _ -> write_preemption(out, w5.next_pos, state.preemption)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_regime(
+        out: @mutable [u8],
+        pos: u64,
+        r: MachineRegime
+    ) -> |cb|::WriteResult {
+        transition r.kind {
+            0u8 -> |cb|::write_byte(out, pos, 1u8),
+            1u8 -> {
+                let a: |cb|::WriteResult = |cb|::write_byte(out, pos, 2u8);
+                transition !a.ok {
+                    true -> a,
+                    _ -> |cb|::write_byte(out, a.next_pos, r.exception_level)
+                }
+            },
+            2u8 -> |cb|::write_byte(out, pos, 3u8),
+            _ -> |cb|::write_byte(out, pos, 4u8)
+        }
+    }
+
+    machine write_stack(
+        out: @mutable [u8],
+        pos: u64,
+        s: EntryStack
+    ) -> |cb|::WriteResult
+        terminates?
+    {
+        transition s.kind {
+            0u8 -> |cb|::write_byte(out, pos, 1u8),
+            1u8 -> {
+                let a: |cb|::WriteResult = |cb|::write_byte(out, pos, 2u8);
+                transition !a.ok {
+                    true -> a,
+                    _ -> |cb|::write_u16(out, a.next_pos, s.dedicated_class)
+                }
+            },
+            _ -> |cb|::write_byte(out, pos, 3u8)
+        }
+    }
+
+    machine write_preemption(
+        out: @mutable [u8],
+        pos: u64,
+        p: Preemption
+    ) -> |cb|::WriteResult
+        terminates?
+    {
+        transition p.kind {
+            0u8 -> |cb|::write_byte(out, pos, 1u8),
+            1u8 -> |cb|::write_byte(out, pos, 2u8),
+            2u8 -> {
+                let a: |cb|::WriteResult = |cb|::write_byte(out, pos, 3u8);
+                transition !a.ok {
+                    true -> a,
+                    _ -> |cb|::write_u16(out, a.next_pos, p.maximum_depth)
+                }
+            },
+            _ -> |cb|::write_byte(out, pos, 4u8)
+        }
+    }
+}
+
+// --- Architecture adapter helpers ------------------------------------------
+
+public machine requires_distinct_address_scratch(
+    architecture: u8
+) -> bool {
+    architecture == |tp|::ARCH_AARCH64
+}
+
+public machine link_register(
+    architecture: u8
+) -> OptMachineRegister {
+    transition architecture == |tp|::ARCH_AARCH64 {
+        true -> OptMachineRegister { some: true, reg: |na|::reg_aarch64_x(30u8) },
+        _ -> OptMachineRegister { some: false, reg: |na|::reg_x86_gpr(0u8) }
+    }
+}
+
+public machine indirect_result_return_register(
+    architecture: u8
+) -> OptMachineRegister {
+    transition architecture == |tp|::ARCH_X86_64 {
+        true -> OptMachineRegister { some: true, reg: |na|::reg_x86_gpr(0u8) },
+        _ -> OptMachineRegister { some: false, reg: |na|::reg_x86_gpr(0u8) }
+    }
+}
+
+public machine adapter_register_view_name(
+    reg: |na|::MachineRegister,
+    size: u8
+) -> @[u8] {
+    transition reg.wire_class {
+        1u8 -> x86_gpr_name(reg.index),
+        2u8 -> x86_xmm_name(reg.index),
+        3u8 -> aarch64_x_name(reg.index),
+        4u8 -> {
+            transition size == 16u8 {
+                true -> aarch64_q_name(reg.index),
+                _ -> aarch64_d_name(reg.index)
+            }
+        },
+        _ -> ""
+    }
+
+    machine x86_gpr_name(
+        idx: u8
+    ) -> @[u8] {
+        match idx {
+            0u8 -> "rax",
+            1u8 -> "rcx",
+            2u8 -> "rdx",
+            3u8 -> "rbx",
+            4u8 -> "rsp",
+            5u8 -> "rbp",
+            6u8 -> "rsi",
+            7u8 -> "rdi",
+            8u8 -> "r8",
+            9u8 -> "r9",
+            10u8 -> "r10",
+            11u8 -> "r11",
+            12u8 -> "r12",
+            13u8 -> "r13",
+            14u8 -> "r14",
+            15u8 -> "r15",
+            _ -> ""
+        }
+    }
+
+    machine x86_xmm_name(
+        idx: u8
+    ) -> @[u8] {
+        match idx {
+            0u8 -> "xmm0",
+            1u8 -> "xmm1",
+            2u8 -> "xmm2",
+            3u8 -> "xmm3",
+            4u8 -> "xmm4",
+            5u8 -> "xmm5",
+            6u8 -> "xmm6",
+            7u8 -> "xmm7",
+            8u8 -> "xmm8",
+            9u8 -> "xmm9",
+            10u8 -> "xmm10",
+            11u8 -> "xmm11",
+            12u8 -> "xmm12",
+            13u8 -> "xmm13",
+            14u8 -> "xmm14",
+            15u8 -> "xmm15",
+            _ -> ""
+        }
+    }
+
+    machine aarch64_x_name(
+        idx: u8
+    ) -> @[u8] {
+        match idx {
+            0u8 -> "x0",
+            1u8 -> "x1",
+            2u8 -> "x2",
+            3u8 -> "x3",
+            4u8 -> "x4",
+            5u8 -> "x5",
+            6u8 -> "x6",
+            7u8 -> "x7",
+            8u8 -> "x8",
+            9u8 -> "x9",
+            10u8 -> "x10",
+            11u8 -> "x11",
+            12u8 -> "x12",
+            13u8 -> "x13",
+            14u8 -> "x14",
+            15u8 -> "x15",
+            16u8 -> "x16",
+            17u8 -> "x17",
+            18u8 -> "x18",
+            19u8 -> "x19",
+            20u8 -> "x20",
+            21u8 -> "x21",
+            22u8 -> "x22",
+            23u8 -> "x23",
+            24u8 -> "x24",
+            25u8 -> "x25",
+            26u8 -> "x26",
+            27u8 -> "x27",
+            28u8 -> "x28",
+            29u8 -> "x29",
+            30u8 -> "x30",
+            _ -> ""
+        }
+    }
+
+    machine aarch64_d_name(
+        idx: u8
+    ) -> @[u8] {
+        match idx {
+            0u8 -> "d0",
+            1u8 -> "d1",
+            2u8 -> "d2",
+            3u8 -> "d3",
+            4u8 -> "d4",
+            5u8 -> "d5",
+            6u8 -> "d6",
+            7u8 -> "d7",
+            8u8 -> "d8",
+            9u8 -> "d9",
+            10u8 -> "d10",
+            11u8 -> "d11",
+            12u8 -> "d12",
+            13u8 -> "d13",
+            14u8 -> "d14",
+            15u8 -> "d15",
+            16u8 -> "d16",
+            17u8 -> "d17",
+            18u8 -> "d18",
+            19u8 -> "d19",
+            20u8 -> "d20",
+            21u8 -> "d21",
+            22u8 -> "d22",
+            23u8 -> "d23",
+            24u8 -> "d24",
+            25u8 -> "d25",
+            26u8 -> "d26",
+            27u8 -> "d27",
+            28u8 -> "d28",
+            29u8 -> "d29",
+            30u8 -> "d30",
+            31u8 -> "d31",
+            _ -> ""
+        }
+    }
+
+    machine aarch64_q_name(
+        idx: u8
+    ) -> @[u8] {
+        match idx {
+            0u8 -> "q0",
+            1u8 -> "q1",
+            2u8 -> "q2",
+            3u8 -> "q3",
+            4u8 -> "q4",
+            5u8 -> "q5",
+            6u8 -> "q6",
+            7u8 -> "q7",
+            8u8 -> "q8",
+            9u8 -> "q9",
+            10u8 -> "q10",
+            11u8 -> "q11",
+            12u8 -> "q12",
+            13u8 -> "q13",
+            14u8 -> "q14",
+            15u8 -> "q15",
+            16u8 -> "q16",
+            17u8 -> "q17",
+            18u8 -> "q18",
+            19u8 -> "q19",
+            20u8 -> "q20",
+            21u8 -> "q21",
+            22u8 -> "q22",
+            23u8 -> "q23",
+            24u8 -> "q24",
+            25u8 -> "q25",
+            26u8 -> "q26",
+            27u8 -> "q27",
+            28u8 -> "q28",
+            29u8 -> "q29",
+            30u8 -> "q30",
+            31u8 -> "q31",
+            _ -> ""
+        }
+    }
+}
