@@ -271,7 +271,7 @@ fn check_prepared_machine(
     // In multi-machine batches, keep small machines sequential to avoid nested
     // Rayon overhead, but allow outlier heavy machines to fan out obligations
     // across idle workers (reusing the existing `SharedKnowledgeIndex`).
-    const HEAVY_MACHINE_OBLIGATION_THRESHOLD: usize = 64;
+    const HEAVY_MACHINE_OBLIGATION_THRESHOLD: usize = 16;
     let can_parallelize_obligations = (allow_nested_parallel
         || tables.obligations.len() >= HEAVY_MACHINE_OBLIGATION_THRESHOLD)
         && worker_budget::current_workers() > 1

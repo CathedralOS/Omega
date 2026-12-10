@@ -1054,7 +1054,7 @@ impl SourceMap {
             dependency_scope: DependencyScope,
             origin: SourceOrigin,
             resolution_stratum: SourceResolutionStratum,
-            source: Arc<str>,
+            source_digest: [u8; 32],
             location: CanonicalLocation,
         }
 
@@ -1103,13 +1103,21 @@ impl SourceMap {
                     },
                 }
             };
+            let source_digest = if file.origin.is_toolchain() {
+                match self.toolchain_digests.get(index) {
+                    Some(Some(Ok(digest))) => *digest,
+                    _ => source_provenance::source_content_digest(file.source.as_bytes()),
+                }
+            } else {
+                source_provenance::source_content_digest(file.source.as_bytes())
+            };
             files.push(CanonicalFile {
                 source_id: file.source_id,
                 package_identity: file.package_identity,
                 dependency_scope: file.dependency_scope,
                 origin: file.origin,
                 resolution_stratum: file.resolution_stratum,
-                source: Arc::clone(&file.source),
+                source_digest,
                 location,
             });
         }
