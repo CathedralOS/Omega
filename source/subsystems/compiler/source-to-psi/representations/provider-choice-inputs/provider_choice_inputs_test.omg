@@ -1,0 +1,331 @@
+// Unit tests for provider_choice_inputs mirroring Rust invariants.
+
+use {omega_source_text}/source_text.omg as st;
+use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+use {compiler_foundation}/semantic-records/source_selections.omg as ssel;
+use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+use {source_admission}/custody.omg as cu;
+use provider_choice_inputs.omg as pci;
+
+public data ProviderChoiceTestBufs {
+    coords: [|pci|::ProviderOperatorFamilyCoordinate; 8];
+    text_pool: [u8; 256];
+}
+
+public data ProviderChoiceTestFn = machine(bufs: @mutable ProviderChoiceTestBufs) crashes? Trap terminates?;
+
+public machine with_provider_choice_bufs<const Test: ProviderChoiceTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ProviderChoiceTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine copy_bytes(
+    src: @[u8],
+    dst: @mutable [u8],
+    offset: u64
+) -> |cu|::TextSpan
+    requires offset <= dst.length && src.length <= dst.length - offset
+    terminates?
+{
+    loop (src, dst, offset, 0u64);
+    |cu|::TextSpan { start: offset, len: src.length }
+
+    machine loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        offset: u64,
+        idx: u64
+    )
+        requires offset <= dst.length && src.length <= dst.length - offset && idx <= src.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            true -> {
+                dst[offset + idx] = src[idx];
+                loop (src, dst, offset, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine sym_h(
+    raw: u32
+) -> |sym|::SymbolHandle
+    reaches none
+{
+    |sym|::SymbolHandle { raw: raw }
+}
+
+machine pkg_key(
+    tag: u8
+) -> |sp|::PackageKeyIdentity
+    reaches none
+{
+    mutable d: [u8; 32];
+    d[0] = tag;
+    |sp|::PackageKeyIdentity { digest: d }
+}
+
+public trait ProviderChoiceInputsTests {
+    machine run(
+        bufs: @mutable ProviderChoiceTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public machine test_application_id_and_materialization(
+    bufs: @mutable ProviderChoiceTestBufs
+)
+    satisfies ProviderChoiceInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    let def_id: |pci|::ProviderApplicationId = |pci|::provider_application_id_default();
+    assert_true(!|pci|::provider_application_id_is_valid(def_id));
+    let id1: |pci|::ProviderApplicationId = |pci|::provider_application_id_from_parts(7u32, 3u32);
+    assert_true(|pci|::provider_application_id_is_valid(id1));
+    assert_true(|pci|::provider_application_id_eq(id1, |pci|::provider_application_id_from_parts(7u32, 3u32)));
+    assert_true(!|pci|::provider_application_id_eq(id1, |pci|::provider_application_id_from_parts(7u32, 4u32)));
+
+    let req_id: |cu|::TextSpan = copy_bytes("svc::open", @mutable bufs.text_pool[..], 0u64);
+    let closed_req_id: |cu|::TextSpan = copy_bytes("svc::open<u64>", @mutable bufs.text_pool[..], 16u64);
+    let prod_id: |cu|::TextSpan = copy_bytes("build::bind", @mutable bufs.text_pool[..], 32u64);
+    mutable svc_digest: [u8; 32];
+    svc_digest[0] = 0xabu8;
+    mutable occ_digest: [u8; 32];
+    occ_digest[0] = 0xcdu8;
+
+    let sel: |pci|::NativeBindingSelection = |pci|::NativeBindingSelection {
+        has_application: true,
+        application: id1,
+        subject: sym_h(10u32),
+        requirement: sym_h(20u32),
+        requirement_identity: req_id,
+        service_declaration: svc_digest,
+        target: |ssel|::TARGET_LINUX_X86_64,
+        locator_kind: 2u8,
+        locator_ref: 99u64,
+        producer_callable_identity: prod_id,
+        source_occurrence_digest: occ_digest,
+        supplier_package: pkg_key(1u8),
+        source_span: |st|::source_span_new(|st|::source_id_new(3u64), |st|::span_new(5u64, 12u64))
+    };
+    let supply: |pci|::NativeBuildSupply = |pci|::NativeBuildSupply { selection: sel, evaluation_id: 42u64 };
+    let m0: |pci|::NativeBindingMaterializationView = |pci|::supply_materialization(supply);
+    assert_true(m0.requirement_identity.start == req_id.start && m0.requirement_identity.len == req_id.len);
+    assert_true(m0.service_declaration[0] == 0xabu8 && m0.evaluation_id == 42u64 && m0.target == |ssel|::TARGET_LINUX_X86_64);
+
+    let m1: |pci|::NativeBindingMaterializationView = |pci|::supply_materialization_with_identity(supply, closed_req_id);
+    assert_true(m1.requirement_identity.start == closed_req_id.start && m1.requirement_identity.len == closed_req_id.len);
+    assert_true(m1.producer_identity.start == prod_id.start && m1.source_occurrence_digest[0] == 0xcdu8);
+
+    // Canonical requirement & owner validation checks.
+    let ok_facts: |pci|::RequirementOwnerFacts = |pci|::RequirementOwnerFacts {
+        found: true,
+        owner_symbol: sym_h(10u32),
+        owner_is_boundary: true,
+        signature_symbol: sym_h(20u32),
+        has_closed_template: true,
+        closed_template: sym_h(19u32),
+        declaration_in_owner_sigs: true,
+        owner_type_param_count: 0u64,
+        owner_lifetime_param_count: 0u64,
+        has_closed_app: true,
+        closed_app_declaring_trait: sym_h(10u32),
+        closed_app_signature_symbol: sym_h(20u32)
+    };
+    assert_true(|pci|::validate_canonical_requirement(sel, ok_facts) == |pci|::REQ_OK);
+
+    // Wrong declaring boundary trait -> REQ_ERR_CHANGES_BOUNDARY_TRAIT.
+    mutable bad_owner: |pci|::RequirementOwnerFacts = ok_facts;
+    bad_owner.owner_symbol = sym_h(11u32);
+    assert_true(|pci|::validate_canonical_requirement(sel, bad_owner) == |pci|::REQ_ERR_CHANGES_BOUNDARY_TRAIT);
+
+    // Non-empty static trait params -> REQ_ERR_INCOMPLETE_TRAIT_APP.
+    mutable generic_owner: |pci|::RequirementOwnerFacts = ok_facts;
+    generic_owner.owner_type_param_count = 1u64;
+    assert_true(|pci|::validate_canonical_requirement(sel, generic_owner) == |pci|::REQ_ERR_INCOMPLETE_TRAIT_APP);
+
+    // Unapplied binding pointing at closed requirement -> REQ_ERR_LOST_COMPLETE_APP.
+    mutable unapplied_sel: |pci|::NativeBindingSelection = sel;
+    unapplied_sel.has_application = false;
+    assert_true(|pci|::validate_canonical_requirement(unapplied_sel, ok_facts) == |pci|::REQ_ERR_LOST_COMPLETE_APP);
+}
+
+public machine test_operator_family_sorting_and_ambiguity(
+    bufs: @mutable ProviderChoiceTestBufs
+)
+    satisfies ProviderChoiceInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    let id_c: |cu|::TextSpan = copy_bytes("op::c", @mutable bufs.text_pool[..], 0u64);
+    let id_a: |cu|::TextSpan = copy_bytes("op::a", @mutable bufs.text_pool[..], 8u64);
+    let id_b: |cu|::TextSpan = copy_bytes("op::b", @mutable bufs.text_pool[..], 16u64);
+    let id_b2: |cu|::TextSpan = copy_bytes("op::b", @mutable bufs.text_pool[..], 24u64);
+
+    // Empty slice refused.
+    assert_true(|pci|::build_provider_operator_family_coordinates(@mutable bufs.coords[0..0], @bufs.text_pool[..]) == |pci|::OP_FAM_ERR_EMPTY);
+
+    // Unsorted coordinates sorted in-place into strict ascending order.
+    bufs.coords[0] = |pci|::ProviderOperatorFamilyCoordinate {
+        symbol: sym_h(3u32),
+        requirement_identity: id_c,
+        static_parameter_count: 1u64
+    };
+    bufs.coords[1] = |pci|::ProviderOperatorFamilyCoordinate {
+        symbol: sym_h(1u32),
+        requirement_identity: id_a,
+        static_parameter_count: 2u64
+    };
+    bufs.coords[2] = |pci|::ProviderOperatorFamilyCoordinate {
+        symbol: sym_h(2u32),
+        requirement_identity: id_b,
+        static_parameter_count: 0u64
+    };
+
+    assert_true(|pci|::build_provider_operator_family_coordinates(@mutable bufs.coords[0..3], @bufs.text_pool[..]) == |pci|::OP_FAM_OK);
+    assert_true(bufs.coords[0].symbol.raw == 1u32);
+    assert_true(bufs.coords[1].symbol.raw == 2u32);
+    assert_true(bufs.coords[2].symbol.raw == 3u32);
+
+    // Ambiguous duplicate coordinate (distinct byte ranges, identical content) refused.
+    bufs.coords[3] = |pci|::ProviderOperatorFamilyCoordinate {
+        symbol: sym_h(4u32),
+        requirement_identity: id_b2,
+        static_parameter_count: 0u64
+    };
+    assert_true(|pci|::build_provider_operator_family_coordinates(@mutable bufs.coords[0..4], @bufs.text_pool[..]) == |pci|::OP_FAM_ERR_AMBIGUOUS_COORDINATE);
+}
+
+public machine test_subject_equivalence_and_accessors(
+    bufs: @mutable ProviderChoiceTestBufs
+)
+    satisfies ProviderChoiceInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    let canon1: |cu|::TextSpan = copy_bytes("pkg::Clock", @mutable bufs.text_pool[..], 0u64);
+    let canon2: |cu|::TextSpan = copy_bytes("pkg::Clock", @mutable bufs.text_pool[..], 16u64);
+    let auth1: |cu|::TextSpan = copy_bytes("Clock", @mutable bufs.text_pool[..], 32u64);
+    let app1: |cu|::TextSpan = copy_bytes("<u64>", @mutable bufs.text_pool[..], 40u64);
+    let app2: |cu|::TextSpan = copy_bytes("<u64>", @mutable bufs.text_pool[..], 48u64);
+    let app_other: |cu|::TextSpan = copy_bytes("<u32>", @mutable bufs.text_pool[..], 56u64);
+
+    let fam_empty: |pci|::ProviderOperatorFamilySelection = |pci|::ProviderOperatorFamilySelection {
+        has_package: false,
+        package: |sp|::package_key_zero(),
+        canonical_path: canon1,
+        authored_path: auth1,
+        coord_start: 0u64,
+        coord_len: 0u64
+    };
+    let id_left: |pci|::ProviderSelectionIdentity = |pci|::ProviderSelectionIdentity {
+        symbol: sym_h(50u32),
+        application: |pci|::provider_application_id_from_parts(1u32, 1u32),
+        applied: true,
+        has_application_identity: true,
+        application_identity: app1,
+        has_package: true,
+        package: pkg_key(9u8),
+        canonical_path: canon1,
+        authored_path: auth1
+    };
+    mutable id_right: |pci|::ProviderSelectionIdentity = id_left;
+    id_right.application_identity = app2;
+
+    let subj_t1: |pci|::ProviderSelectionSubject = |pci|::ProviderSelectionSubject {
+        kind: |pci|::SUBJ_BOUNDARY_TRAIT,
+        identity: id_left,
+        family: fam_empty
+    };
+    let subj_t2: |pci|::ProviderSelectionSubject = |pci|::ProviderSelectionSubject {
+        kind: |pci|::SUBJ_BOUNDARY_TRAIT,
+        identity: id_right,
+        family: fam_empty
+    };
+    assert_true(|pci|::subject_same_declaration_as(subj_t1, subj_t2, @bufs.text_pool[..]));
+    assert_true(|pci|::subject_has_package(subj_t1) && |sp|::package_key_eq(|pci|::subject_package(subj_t1), pkg_key(9u8)));
+    assert_true(|pci|::subject_canonical_path(subj_t1).len == 10u64 && |pci|::subject_authored_path(subj_t1).len == 5u64);
+
+    // Different application identity or different subject kind -> not same declaration.
+    mutable id_diff: |pci|::ProviderSelectionIdentity = id_left;
+    id_diff.application_identity = app_other;
+    let subj_t3: |pci|::ProviderSelectionSubject = |pci|::ProviderSelectionSubject {
+        kind: |pci|::SUBJ_BOUNDARY_TRAIT,
+        identity: id_diff,
+        family: fam_empty
+    };
+    assert_true(!|pci|::subject_same_declaration_as(subj_t1, subj_t3, @bufs.text_pool[..]));
+
+    let subj_req: |pci|::ProviderSelectionSubject = |pci|::ProviderSelectionSubject {
+        kind: |pci|::SUBJ_BOUNDARY_REQUIREMENT,
+        identity: id_left,
+        family: fam_empty
+    };
+    assert_true(!|pci|::subject_same_declaration_as(subj_t1, subj_req, @bufs.text_pool[..]));
+
+    // Operator family matches on (package, canonical_path).
+    let fam1: |pci|::ProviderOperatorFamilySelection = |pci|::ProviderOperatorFamilySelection {
+        has_package: true,
+        package: pkg_key(5u8),
+        canonical_path: canon1,
+        authored_path: auth1,
+        coord_start: 0u64,
+        coord_len: 2u64
+    };
+    let fam2: |pci|::ProviderOperatorFamilySelection = |pci|::ProviderOperatorFamilySelection {
+        has_package: true,
+        package: pkg_key(5u8),
+        canonical_path: canon2,
+        authored_path: auth1,
+        coord_start: 2u64,
+        coord_len: 1u64
+    };
+    let fam3: |pci|::ProviderOperatorFamilySelection = |pci|::ProviderOperatorFamilySelection {
+        has_package: true,
+        package: pkg_key(6u8),
+        canonical_path: canon2,
+        authored_path: auth1,
+        coord_start: 2u64,
+        coord_len: 1u64
+    };
+    let sf1: |pci|::ProviderSelectionSubject = |pci|::ProviderSelectionSubject {
+        kind: |pci|::SUBJ_BOUNDARY_OPERATOR_FAMILY,
+        identity: id_left,
+        family: fam1
+    };
+    let sf2: |pci|::ProviderSelectionSubject = |pci|::ProviderSelectionSubject {
+        kind: |pci|::SUBJ_BOUNDARY_OPERATOR_FAMILY,
+        identity: id_left,
+        family: fam2
+    };
+    let sf3: |pci|::ProviderSelectionSubject = |pci|::ProviderSelectionSubject {
+        kind: |pci|::SUBJ_BOUNDARY_OPERATOR_FAMILY,
+        identity: id_left,
+        family: fam3
+    };
+    assert_true(|pci|::subject_same_declaration_as(sf1, sf2, @bufs.text_pool[..]));
+    assert_true(!|pci|::subject_same_declaration_as(sf1, sf3, @bufs.text_pool[..]));
+}

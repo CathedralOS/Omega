@@ -1,0 +1,13 @@
+use {omega}/build/dependency.omg;
+use provider_choice_inputs_test.omg as ptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_choice_inputs" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../source-files/custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../symbol-resolved-trees/declarations" }));
+    _ = builder.tests.group::<|ptest|::ProviderChoiceInputsTests::run, |ptest|::with_provider_choice_bufs>();
+}

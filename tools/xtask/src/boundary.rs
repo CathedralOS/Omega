@@ -1623,6 +1623,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "retained_product_selections",
     ),
     (
+        "source/subsystems/compiler/source-to-psi/representations/provider-choice-inputs",
+        "provider_choice_inputs",
+    ),
+    (
         "source/subsystems/compiler/psi-to-native",
         "compiler_psi_to_native",
     ),
