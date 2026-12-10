@@ -1,0 +1,163 @@
+use {wire}/codec_bytes.omg as cb;
+use bound_installations.omg as bi;
+
+public trait BoundInstallationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine count_error_code_vectors(
+    v: u32,
+    acc: u32
+) -> u32
+    requires v <= 256u32
+    requires acc <= 256u32
+    terminates?
+{
+    transition v < 256u32 {
+        true ->
+            match |bi|::x86_vector_has_error_code(v) {
+                true ->
+                    match acc < 256u32 {
+                        true -> count_error_code_vectors(v + 1u32, acc + 1u32),
+                        _ -> acc
+                    },
+                _ -> count_error_code_vectors(v + 1u32, acc)
+            },
+        _ -> acc
+    }
+}
+
+public machine test_vectors_installations_entries_and_stacks()
+    satisfies BoundInstallationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exactly 10 x86-64 vectors push hardware error codes: 8, 10..14, 17, 21, 29, 30.
+    require_true(count_error_code_vectors(0u32, 0u32) == 10u32);
+    require_true(|bi|::x86_vector_has_error_code(8u32) && |bi|::x86_vector_has_error_code(14u32) && |bi|::x86_vector_has_error_code(30u32));
+    require_true(!|bi|::x86_vector_has_error_code(0u32) && !|bi|::x86_vector_has_error_code(9u32) && !|bi|::x86_vector_has_error_code(32u32));
+
+    let inst1: |bi|::BoundInterruptInstallation = |bi|::BoundInterruptInstallation {
+        machine_id: 1u64,
+        service_id: 2u64,
+        operation_id: 10u64,
+        boundary_id: 3u64,
+        table_type: 4u64,
+        context_type: 5u64,
+        validator: 6u64,
+        work: 7u64,
+        acknowledgement_application: 1u32,
+        completion: 8u64
+    };
+    let acks: [|bi|::BoundAcknowledgementInterruptEntry; 1] = [|bi|::BoundAcknowledgementInterruptEntry { application: 4u32, gate_byte_offset: 64u32, machine_id: 9u64, has_error_code: true }];
+    require_true(|bi|::is_acknowledgement_application(inst1, @acks[..], 1u32));
+    require_true(|bi|::is_acknowledgement_application(inst1, @acks[..], 4u32));
+    require_true(!|bi|::is_acknowledgement_application(inst1, @acks[..], 5u32));
+
+    let insts_one: [|bi|::BoundInterruptInstallation; 1] = [inst1];
+    let hit_i: |cb|::OptU64 = |bi|::find_unique_installation(@insts_one[..], 1u64, 10u64);
+    require_true(hit_i.some && hit_i.value == 0u64);
+    let insts_dup: [|bi|::BoundInterruptInstallation; 2] = [inst1, inst1];
+    require_true(!|bi|::find_unique_installation(@insts_dup[..], 1u64, 10u64).some);
+
+    // Collect entries in application order.
+    let entries: [|bi|::BoundInterruptEntry; 3] = [
+        |bi|::BoundInterruptEntry {
+            machine_id: 1u64,
+            operation_id: 10u64,
+            placement_index: 2u64,
+            application: 7u32,
+            callback_function_hash: 20u64,
+            has_table_placements: false
+        },
+        |bi|::BoundInterruptEntry {
+            machine_id: 2u64,
+            operation_id: 10u64,
+            placement_index: 0u64,
+            application: 1u32,
+            callback_function_hash: 10u64,
+            has_table_placements: false
+        },
+        |bi|::BoundInterruptEntry {
+            machine_id: 1u64,
+            operation_id: 10u64,
+            placement_index: 1u64,
+            application: 3u32,
+            callback_function_hash: 30u64,
+            has_table_placements: true
+        }
+    ];
+    mutable sorted: [|bi|::BoundInterruptEntry; 3];
+    let n: u64 = |bi|::collect_installation_entries_sorted(@entries[..], 1u64, 10u64, @mutable sorted[..]);
+    require_true(n == 2u64 && sorted[0u64].application == 3u32 && sorted[1u64].application == 7u32);
+
+    // Unique stack requirement lookup.
+    let reqs: [|bi|::StackRequirementKey; 2] = [
+        |bi|::StackRequirementKey {
+            installation_machine: 1u64,
+            operation_id: 10u64,
+            placement_index: 0u64,
+            required_bytes: 4096u64
+        },
+        |bi|::StackRequirementKey {
+            installation_machine: 1u64,
+            operation_id: 10u64,
+            placement_index: 1u64,
+            required_bytes: 8192u64
+        }
+    ];
+    let sr: |cb|::OptU64 = |bi|::find_unique_stack_requirement(@reqs[..], 1u64, 10u64, 1u64);
+    require_true(sr.some && sr.value == 1u64);
+    require_true(!|bi|::find_unique_stack_requirement(@reqs[..], 1u64, 10u64, 2u64).some);
+}
+
+// Mirrors `a_helper_is_accepted_only_as_the_kind_admission_answered`.
+public machine test_helper_require_kind_and_refusal()
+    satisfies BoundInstallationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty: [|bi|::BoundInterruptHelper; 0] = [];
+    require_true(|bi|::require_helper(@empty[..], 1u64, 3u64, |bi|::INTERRUPT_OP_CONTEXT) == |bi|::REQUIRE_ERR_NO_ASSOCIATION);
+
+    mutable helpers: [|bi|::BoundInterruptHelper; 2] = [
+        |bi|::BoundInterruptHelper {
+            machine_id: 1u64,
+            operation_id: 3u64,
+            kind: |bi|::INTERRUPT_OP_CONTEXT,
+            refusal_code: |bi|::REQUIRE_OK
+        },
+        |bi|::BoundInterruptHelper {
+            machine_id: 2u64,
+            operation_id: 3u64,
+            kind: |bi|::INTERRUPT_OP_BEGIN_COMPLETION,
+            refusal_code: |bi|::REQUIRE_OK
+        }
+    ];
+    require_true(|bi|::require_helper(@helpers[..], 1u64, 3u64, |bi|::INTERRUPT_OP_CONTEXT) == |bi|::REQUIRE_OK);
+    require_true(|bi|::require_helper(@helpers[..], 2u64, 3u64, |bi|::INTERRUPT_OP_CONTEXT) == |bi|::REQUIRE_ERR_CHANGED_KIND_OR_DUP_ROOT);
+    require_true(|bi|::require_helper(@helpers[..], 1u64, 3u64, |bi|::INTERRUPT_OP_INSTALL) == |bi|::REQUIRE_ERR_INSTALL_NOT_HELPER);
+
+    helpers[0u64].refusal_code = |bi|::REQUIRE_ERR_REFUSED_BY_ADMISSION;
+    require_true(|bi|::require_helper(@helpers[..], 1u64, 3u64, |bi|::INTERRUPT_OP_CONTEXT) == |bi|::REQUIRE_ERR_REFUSED_BY_ADMISSION);
+}
