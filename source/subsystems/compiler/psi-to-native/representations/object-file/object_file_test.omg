@@ -1,0 +1,219 @@
+use {wire}/codec_bytes.omg as cb;
+use target_matrix.omg as tm;
+use names.omg as nm;
+use relocation_free_object.omg as rfo;
+
+public trait ObjectFileTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_target_matrix_and_symbol_names()
+    satisfies ObjectFileTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: [u8; 128];
+
+    // Target policy matrix: linux_arm64, macos_arm64, windows_arm64, linux_x64, macos_x64, wasm32.
+    let p_mac_a64: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(|tm|::ARCH_AARCH64, |tm|::FMT_MACHO);
+    require_true(p_mac_a64.text_section_alignment == 4u64 && p_mac_a64.entry_symbol == |tm|::ENTRY_UNDERSCORE_MAIN);
+    let p_win_a64: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(|tm|::ARCH_AARCH64, |tm|::FMT_COFF);
+    require_true(p_win_a64.text_section_alignment == 4u64 && p_win_a64.entry_symbol == |tm|::ENTRY_MAIN);
+    let p_lin_x64: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(|tm|::ARCH_X86_64, |tm|::FMT_ELF);
+    require_true(p_lin_x64.text_section_alignment == 1u64 && p_lin_x64.entry_symbol == |tm|::ENTRY_MAIN);
+
+    let w_entry: |tm|::WriteNameResult = |tm|::write_entry_symbol_name(|tm|::ARCH_AARCH64, |tm|::FMT_MACHO, @mutable buf[..]);
+    let exp_umain: [u8; 5] = "_main";
+    require_true(w_entry.ok && w_entry.len == 5u64 && |tm|::bytes_eq(@buf[0u64..5u64], @exp_umain[..]));
+
+    let w_sect: |tm|::WriteNameResult = |tm|::write_section_name(|tm|::ARCH_AARCH64, |tm|::FMT_MACHO, |tm|::SECTION_TEXT, @mutable buf[..]);
+    let exp_msect: [u8; 13] = "__TEXT,__text";
+    require_true(w_sect.ok && w_sect.len == 13u64 && |tm|::bytes_eq(@buf[0u64..13u64], @exp_msect[..]));
+
+    // Foreign import symbol spelling (`__omega_foreign_import_<16-hex>`).
+    let w_fi: |tm|::WriteNameResult = |nm|::write_foreign_import_symbol_name(258u64, @mutable buf[..]);
+    let exp_fi: [u8; 39] = "__omega_foreign_import_0000000000000102";
+    require_true(w_fi.ok && w_fi.len == 39u64 && |tm|::bytes_eq(@buf[0u64..39u64], @exp_fi[..]));
+
+    // Component import symbol spelling (`__omega_component_import_<64-hex>`).
+    let digest: [u8; 32] = "00000000000000000000000000000000";
+    let w_ci: |tm|::WriteNameResult = |nm|::write_component_import_symbol_name(digest, @mutable buf[..]);
+    require_true(w_ci.ok && w_ci.len == 89u64 && buf[25u64] == 51u8 && buf[26u64] == 48u8); // '0' = 0x30 -> "30"
+
+    // Private callback symbol spelling (`__omega_callback_v1_<64-hex>_p7`).
+    let w_cb: |tm|::WriteNameResult = |nm|::write_private_callback_symbol_name(1u16, digest, 7u64, @mutable buf[..]);
+    require_true(w_cb.ok && w_cb.len == 87u64 && buf[85u64] == 112u8 && buf[86u64] == 55u8);
+
+    // Fail-closed import & function symbol lookups (reject duplicates).
+    let syms: [|nm|::SymbolPlanView; 2] = [
+        |nm|::SymbolPlanView {
+            kind: |nm|::SYM_KIND_IMPORT,
+            section: |nm|::SYM_SECT_NONE,
+            offset: 0u64,
+            size: 0u64
+        },
+        |nm|::SymbolPlanView {
+            kind: |nm|::SYM_KIND_FUNCTION,
+            section: |nm|::SYM_SECT_TEXT,
+            offset: 0u64,
+            size: 16u64
+        }
+    ];
+    let imp_one: [|nm|::NormalizedImportRow; 1] = [|nm|::NormalizedImportRow { symbol_index: 0u64, locator_digest: digest }];
+    let imp_dup: [|nm|::NormalizedImportRow; 2] = [
+        |nm|::NormalizedImportRow { symbol_index: 0u64, locator_digest: digest },
+        |nm|::NormalizedImportRow { symbol_index: 0u64, locator_digest: digest }
+    ];
+    let hit_imp: |cb|::OptU64 = |nm|::find_unique_import_symbol(@imp_one[..], @syms[..], digest);
+    require_true(hit_imp.some && hit_imp.value == 0u64);
+    require_true(!|nm|::find_unique_import_symbol(@imp_dup[..], @syms[..], digest).some);
+
+    let fn_one: [|nm|::FunctionSymbolRow; 1] = [|nm|::FunctionSymbolRow { symbol_index: 1u64, identity_valid: true, identity_hash: 42u64 }];
+    let hit_fn: |cb|::OptU64 = |nm|::find_unique_function_symbol(@fn_one[..], @syms[..], true, 42u64);
+    require_true(hit_fn.some && hit_fn.value == 1u64);
+    require_true(!|nm|::find_unique_function_symbol(@fn_one[..], @syms[..], false, 42u64).some);
+}
+
+public machine test_validate_relocation_free_object()
+    satisfies ObjectFileTests::run
+    crashes? Trap
+    terminates?
+{
+    let text_name: [u8; 5] = ".text";
+    let pool: [u8; 72] = "__omega_terminal_machine_7__omega_terminal_normalized_foreign_import_9_0";
+    // "__omega_terminal_machine_7" is 26 bytes [0..26].
+    // "__omega_terminal_normalized_foreign_import_9_0" is 46 bytes [26..72].
+    let syms: [|rfo|::RelocationFreeFunctionSymbolView; 1] = [|rfo|::RelocationFreeFunctionSymbolView { symbol_id: 1u64, source_function_index: 0u64, machine_id: 7u64, name_start: 0u64, name_len: 26u64, section_offset: 0u64, byte_count: 16u64, role: |rfo|::ROLE_SEMANTIC_ENTRY_V1 }];
+    let imps: [|rfo|::RelocationFreeImportView; 1] = [|rfo|::RelocationFreeImportView { symbol_id: 2u64, boundary_id: 9u64, ordinal: 0u32, name_start: 26u64, name_len: 46u64 }];
+    let fcalls: [|rfo|::RelocationFreeForeignCallView; 1] = [|rfo|::RelocationFreeForeignCallView { symbol_id: 2u64, boundary_id: 9u64, ordinal: 0u32, kind: |rfo|::RES_KIND_AARCH64_BL26, field_byte_width: 4u8, field_section_offset: 4u64 }];
+    let no_fixed: [|rfo|::RelocationFreeFixedActivationView; 0] = [];
+    let no_imgs: [|rfo|::RelocationFreeImageAddressView; 0] = [];
+    mutable scratch: [bool; 4];
+
+    // 1. Valid relocation-free object with 1 unresolved foreign import on linux_arm64.
+    let hdr_imp: |rfo|::RelocationFreeObjectHeader = |rfo|::RelocationFreeObjectHeader {
+        arch: |tm|::ARCH_AARCH64,
+        object_format: |tm|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        text_alignment: 4u64,
+        text_byte_count: 16u64,
+        actual_text_bytes_len: 16u64,
+        semantic_entry: 7u64,
+        semantic_entry_symbol: 1u64,
+        relocation_record_count: 1u64,
+        relocation_requirements: |rfo|::REQ_UNRESOLVED_FOREIGN_IMPORTS_V1
+    };
+    require_true(|rfo|::validate_relocation_free_object(
+        hdr_imp,
+        @text_name[..],
+        @syms[..],
+        @imps[..],
+        @fcalls[..],
+        @no_fixed[..],
+        @no_imgs[..],
+        @pool[..],
+        @mutable scratch[..]
+    ) == |rfo|::ERR_OK);
+
+    // 2. Unused foreign import is refused (O(1) direct index check).
+    let no_fcalls: [|rfo|::RelocationFreeForeignCallView; 0] = [];
+    require_true(|rfo|::validate_relocation_free_object(
+        hdr_imp,
+        @text_name[..],
+        @syms[..],
+        @imps[..],
+        @no_fcalls[..],
+        @no_fixed[..],
+        @no_imgs[..],
+        @pool[..],
+        @mutable scratch[..]
+    ) == |rfo|::ERR_UNRESOLVED_FOREIGN_CALLS_MISSING);
+
+    // 3. Foreign call outside text section is refused.
+    let bad_fcalls: [|rfo|::RelocationFreeForeignCallView; 1] = [|rfo|::RelocationFreeForeignCallView { symbol_id: 2u64, boundary_id: 9u64, ordinal: 0u32, kind: |rfo|::RES_KIND_AARCH64_BL26, field_byte_width: 4u8, field_section_offset: 13u64 }];
+    require_true(|rfo|::validate_relocation_free_object(
+        hdr_imp,
+        @text_name[..],
+        @syms[..],
+        @imps[..],
+        @bad_fcalls[..],
+        @no_fixed[..],
+        @no_imgs[..],
+        @pool[..],
+        @mutable scratch[..]
+    ) == |rfo|::ERR_FOREIGN_FIELD_OUTSIDE_TEXT_SECTION);
+
+    // 4. Valid fully-resolved object (0 relocations).
+    let no_imps: [|rfo|::RelocationFreeImportView; 0] = [];
+    let hdr_none: |rfo|::RelocationFreeObjectHeader = |rfo|::RelocationFreeObjectHeader {
+        arch: |tm|::ARCH_AARCH64,
+        object_format: |tm|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        text_alignment: 4u64,
+        text_byte_count: 16u64,
+        actual_text_bytes_len: 16u64,
+        semantic_entry: 7u64,
+        semantic_entry_symbol: 1u64,
+        relocation_record_count: 0u64,
+        relocation_requirements: |rfo|::REQ_PROVEN_NONE_V1
+    };
+    require_true(|rfo|::validate_relocation_free_object(
+        hdr_none,
+        @text_name[..],
+        @syms[..],
+        @no_imps[..],
+        @no_fcalls[..],
+        @no_fixed[..],
+        @no_imgs[..],
+        @pool[..],
+        @mutable scratch[..]
+    ) == |rfo|::ERR_OK);
+
+    // 5. Wrong text section alignment is refused.
+    let hdr_bad_align: |rfo|::RelocationFreeObjectHeader = |rfo|::RelocationFreeObjectHeader {
+        arch: |tm|::ARCH_AARCH64,
+        object_format: |tm|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        text_alignment: 1u64,
+        text_byte_count: 16u64,
+        actual_text_bytes_len: 16u64,
+        semantic_entry: 7u64,
+        semantic_entry_symbol: 1u64,
+        relocation_record_count: 0u64,
+        relocation_requirements: |rfo|::REQ_PROVEN_NONE_V1
+    };
+    require_true(|rfo|::validate_relocation_free_object(
+        hdr_bad_align,
+        @text_name[..],
+        @syms[..],
+        @no_imps[..],
+        @no_fcalls[..],
+        @no_fixed[..],
+        @no_imgs[..],
+        @pool[..],
+        @mutable scratch[..]
+    ) == |rfo|::ERR_WRONG_TEXT_SECTION_ALIGNMENT);
+}

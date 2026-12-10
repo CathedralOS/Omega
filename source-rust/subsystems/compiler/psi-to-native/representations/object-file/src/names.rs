@@ -77,12 +77,15 @@ pub fn normalized_import_symbol_name(locator: target::NormalizedImportLocatorRef
             normalized_foreign_import_symbol_name(locator)
         }
         target::NormalizedImportLocatorRef::Component(locator) => {
-            use std::fmt::Write;
-            let mut name = String::from("__omega_component_import_");
-            for byte in locator.identity_digest() {
-                write!(&mut name, "{byte:02x}").expect("writing a String");
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            const PREFIX: &[u8; 25] = b"__omega_component_import_";
+            let mut buf = [0u8; 89];
+            buf[..25].copy_from_slice(PREFIX);
+            for (i, &byte) in locator.identity_digest().iter().enumerate() {
+                buf[25 + i * 2] = HEX[(byte >> 4) as usize];
+                buf[25 + i * 2 + 1] = HEX[(byte & 0x0f) as usize];
             }
-            name
+            String::from_utf8(buf.to_vec()).expect("ASCII hex symbol name")
         }
     }
 }
