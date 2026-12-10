@@ -1,0 +1,842 @@
+// The builtin roster: source-free types, their members, and fixed core
+// declarations, each installed at an exact root-child ordinal.
+// Mirrors `source-rust/subsystems/compiler/foundation/declaration-identity/src/builtin.rs` 1:1.
+
+public const BUILTIN_TYPE_COUNT: u64 = 27u64;
+
+public const INT_SIGN_SIGNED: u8 = 0u8;
+public const INT_SIGN_UNSIGNED: u8 = 1u8;
+
+public data FixedInteger [copy] {
+    width: u16;
+    signed: bool;
+}
+
+public data ParseFixedInt [copy] {
+    found: bool;
+    carrier: FixedInteger;
+}
+
+public machine fixed_int_signed(
+    width: u16
+) -> FixedInteger
+    reaches none
+{
+    FixedInteger { width: width, signed: true }
+}
+
+public machine fixed_int_unsigned(
+    width: u16
+) -> FixedInteger
+    reaches none
+{
+    FixedInteger { width: width, signed: false }
+}
+
+public machine fixed_int_u8(
+) -> FixedInteger
+    reaches none
+{
+    FixedInteger { width: 8u16, signed: false }
+}
+
+public machine fixed_int_u64(
+) -> FixedInteger
+    reaches none
+{
+    FixedInteger { width: 64u16, signed: false }
+}
+
+// Native scalar byte width (1, 2, 4, 8), or 0 when width has no native scalar.
+public machine fixed_int_native_scalar_bytes(
+    carrier: FixedInteger
+) -> u64
+    reaches none
+{
+    match carrier.width {
+        8u16 -> 1u64,
+        16u16 -> 2u64,
+        32u16 -> 4u64,
+        64u16 -> 8u64,
+        _ -> 0u64
+    }
+}
+
+public machine fixed_int_from_decimal_spelling(
+    name: @[u8]
+) -> ParseFixedInt
+    reaches none
+    terminates?
+{
+    transition name.length >= 2u64 && (name[0] == 105u8 || name[0] == 117u8) {
+        true -> parse_digits(name, name[0] == 105u8, 1u64, 0u64),
+        _ -> ParseFixedInt {
+                found: false,
+                carrier: FixedInteger { width: 0u16, signed: false }
+            }
+    }
+    machine parse_digits(
+        name: @[u8],
+        signed: bool,
+        i: u64,
+        acc: u64
+    ) -> ParseFixedInt
+        requires i >= 1u64
+        reaches none
+        terminates?
+    {
+        transition i < name.length {
+            true -> step(name, signed, i, acc),
+            _ -> finish(signed, acc)
+        }
+    }
+    machine step(
+        name: @[u8],
+        signed: bool,
+        i: u64,
+        acc: u64
+    ) -> ParseFixedInt
+        requires i >= 1u64, i < name.length
+        reaches none
+        terminates?
+    {
+        let c: u8 = name[i];
+        transition {
+            i == 1u64 && c == 48u8 -> ParseFixedInt {
+                    found: false,
+                    carrier: FixedInteger { width: 0u16, signed: false }
+                },
+            c >= 48u8 && c <= 57u8 && acc <= 6553u64 -> {
+                let next: u64 = acc * 10u64 + ((c - 48u8) as u64);
+                transition next <= 65535u64 {
+                    true -> parse_digits(name, signed, i + 1u64, next),
+                    _ -> ParseFixedInt {
+                            found: false,
+                            carrier: FixedInteger { width: 0u16, signed: false }
+                        }
+                }
+            },
+            _ -> ParseFixedInt {
+                    found: false,
+                    carrier: FixedInteger { width: 0u16, signed: false }
+                }
+        }
+    }
+    machine finish(
+        signed: bool,
+        acc: u64
+    ) -> ParseFixedInt
+        reaches none
+    {
+        transition acc >= 1u64 && acc <= 65535u64 {
+            true -> ParseFixedInt {
+                    found: true,
+                    carrier: FixedInteger { width: acc as u16, signed: signed }
+                },
+            _ -> ParseFixedInt {
+                    found: false,
+                    carrier: FixedInteger { width: 0u16, signed: false }
+                }
+        }
+    }
+}
+
+public machine fixed_int_format_spelling(
+    carrier: FixedInteger,
+    out: @mutable [u8]
+) -> u64
+    reaches none
+    terminates?
+{
+    transition out.length >= 6u64 {
+        true -> do_fmt(carrier, out),
+        _ -> 0u64
+    }
+    machine do_fmt(
+        carrier: FixedInteger,
+        out: @mutable [u8]
+    ) -> u64
+        requires out.length >= 6u64
+        reaches none
+        terminates?
+    {
+        out[0] = match carrier.signed {
+            true -> 105u8,
+            _ -> 117u8
+        };
+        mutable digits: [u8; 5];
+        let dcnt: u64 = rev_digits(carrier.width as u64, @mutable digits, 0u64);
+        copy_rev(@digits, dcnt, out, 1u64)
+    }
+    machine rev_digits(
+        v: u64,
+        digits: @mutable [u8; 5],
+        k: u64
+    ) -> u64
+        requires k <= 5u64
+        ensures result <= 5u64
+        reaches none
+        terminates?
+    {
+        transition k == 0u64 && v == 0u64 {
+            true -> {
+                digits[0] = 48u8;
+                1u64
+            },
+            _ -> loop_d(v, digits, k)
+        }
+    }
+    machine loop_d(
+        v: u64,
+        digits: @mutable [u8; 5],
+        k: u64
+    ) -> u64
+        requires k <= 5u64
+        ensures result <= 5u64
+        reaches none
+        terminates?
+    {
+        transition v > 0u64 && k < 5u64 {
+            true -> {
+                digits[k] = (48u64 + (v % 10u64)) as u8;
+                loop_d(v / 10u64, digits, k + 1u64)
+            },
+            _ -> k
+        }
+    }
+    machine copy_rev(
+        digits: @[u8; 5],
+        rem: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> u64
+        requires rem <= 5u64, pos <= 6u64, out.length >= 6u64
+        reaches none
+        terminates?
+    {
+        transition rem > 0u64 && pos < 6u64 {
+            true -> step_c(digits, rem - 1u64, out, pos),
+            _ -> pos
+        }
+    }
+    machine step_c(
+        digits: @[u8; 5],
+        idx: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> u64
+        requires idx < 5u64, pos < 6u64, out.length >= 6u64
+        reaches none
+        terminates?
+    {
+        out[pos] = digits[idx];
+        copy_rev(digits, idx, out, pos + 1u64)
+    }
+}
+
+// --- BuiltinTypeAtom --------------------------------------------------------
+
+public const ATOM_BOOL: u8 = 0u8;
+public const ATOM_INTEGER: u8 = 1u8;
+public const ATOM_ADDRESS: u8 = 2u8;
+public const ATOM_F32: u8 = 3u8;
+public const ATOM_F64: u8 = 4u8;
+public const ATOM_SLICE: u8 = 5u8;
+public const ATOM_SYSCALL_RESULT: u8 = 6u8;
+public const ATOM_TERMINAL: u8 = 7u8;
+public const ATOM_UINT: u8 = 8u8;
+public const ATOM_INT: u8 = 9u8;
+public const ATOM_ATOMIC_BOOL: u8 = 10u8;
+public const ATOM_ATOMIC_I8: u8 = 11u8;
+public const ATOM_ATOMIC_I16: u8 = 12u8;
+public const ATOM_ATOMIC_I32: u8 = 13u8;
+public const ATOM_ATOMIC_I64: u8 = 14u8;
+public const ATOM_ATOMIC_U8: u8 = 15u8;
+public const ATOM_ATOMIC_U16: u8 = 16u8;
+public const ATOM_ATOMIC_U32: u8 = 17u8;
+public const ATOM_ATOMIC_U64: u8 = 18u8;
+public const ATOM_ATOMIC: u8 = 19u8;
+public const ATOM_UNBOUNDED_INTEGER: u8 = 20u8;
+
+public data BuiltinTypeAtom [copy] {
+    tag: u8;
+    int_width: u16;
+    int_signed: bool;
+}
+
+public data OrdinalResult [copy] {
+    found: bool;
+    ordinal: u64;
+}
+
+public data AtomResult [copy] {
+    found: bool;
+    atom: BuiltinTypeAtom;
+}
+
+public machine atom_simple(
+    tag: u8
+) -> BuiltinTypeAtom
+    reaches none
+{
+    BuiltinTypeAtom { tag: tag, int_width: 0u16, int_signed: false }
+}
+
+public machine atom_integer(
+    carrier: FixedInteger
+) -> BuiltinTypeAtom
+    reaches none
+{
+    BuiltinTypeAtom {
+        tag: ATOM_INTEGER,
+        int_width: carrier.width,
+        int_signed: carrier.signed
+    }
+}
+
+public machine atom_unbounded_integer(
+    signed: bool
+) -> BuiltinTypeAtom
+    reaches none
+{
+    BuiltinTypeAtom {
+        tag: ATOM_UNBOUNDED_INTEGER,
+        int_width: 0u16,
+        int_signed: signed
+    }
+}
+
+public machine atom_u8(
+) -> BuiltinTypeAtom
+    reaches none
+{
+    BuiltinTypeAtom { tag: ATOM_INTEGER, int_width: 8u16, int_signed: false }
+}
+
+public machine atom_u64(
+) -> BuiltinTypeAtom
+    reaches none
+{
+    BuiltinTypeAtom { tag: ATOM_INTEGER, int_width: 64u16, int_signed: false }
+}
+
+public machine atom_same(
+    a: BuiltinTypeAtom,
+    b: BuiltinTypeAtom
+) -> bool
+    reaches none
+{
+    transition {
+        a.tag != b.tag -> false,
+        a.tag == ATOM_INTEGER -> (a.int_width == b.int_width && a.int_signed == b.int_signed),
+        a.tag == ATOM_UNBOUNDED_INTEGER -> (a.int_signed == b.int_signed),
+        _ -> true
+    }
+}
+
+// O(1) direct root-slot ordinal lookup matching `BuiltinTypeAtom::ALL` order.
+public machine atom_roster_ordinal(
+    atom: BuiltinTypeAtom
+) -> OrdinalResult
+    reaches none
+{
+    transition {
+        atom.tag == ATOM_BOOL -> OrdinalResult { found: true, ordinal: 0u64 },
+        atom.tag == ATOM_INTEGER && atom.int_signed && atom.int_width == 8u16 -> OrdinalResult { found: true, ordinal: 1u64 },
+        atom.tag == ATOM_INTEGER && atom.int_signed && atom.int_width == 16u16 -> OrdinalResult { found: true, ordinal: 2u64 },
+        atom.tag == ATOM_INTEGER && atom.int_signed && atom.int_width == 32u16 -> OrdinalResult { found: true, ordinal: 3u64 },
+        atom.tag == ATOM_INTEGER && atom.int_signed && atom.int_width == 64u16 -> OrdinalResult { found: true, ordinal: 4u64 },
+        atom.tag == ATOM_INTEGER && !atom.int_signed && atom.int_width == 8u16 -> OrdinalResult { found: true, ordinal: 5u64 },
+        atom.tag == ATOM_INTEGER && !atom.int_signed && atom.int_width == 16u16 -> OrdinalResult { found: true, ordinal: 6u64 },
+        atom.tag == ATOM_INTEGER && !atom.int_signed && atom.int_width == 32u16 -> OrdinalResult { found: true, ordinal: 7u64 },
+        atom.tag == ATOM_INTEGER && !atom.int_signed && atom.int_width == 64u16 -> OrdinalResult { found: true, ordinal: 8u64 },
+        atom.tag == ATOM_ADDRESS -> OrdinalResult { found: true, ordinal: 9u64 },
+        atom.tag == ATOM_F32 -> OrdinalResult { found: true, ordinal: 10u64 },
+        atom.tag == ATOM_F64 -> OrdinalResult { found: true, ordinal: 11u64 },
+        atom.tag == ATOM_SLICE -> OrdinalResult { found: true, ordinal: 12u64 },
+        atom.tag == ATOM_SYSCALL_RESULT -> OrdinalResult { found: true, ordinal: 13u64 },
+        atom.tag == ATOM_TERMINAL -> OrdinalResult { found: true, ordinal: 14u64 },
+        atom.tag == ATOM_UINT -> OrdinalResult { found: true, ordinal: 15u64 },
+        atom.tag == ATOM_INT -> OrdinalResult { found: true, ordinal: 16u64 },
+        atom.tag == ATOM_ATOMIC_BOOL -> OrdinalResult { found: true, ordinal: 17u64 },
+        atom.tag == ATOM_ATOMIC_I8 -> OrdinalResult { found: true, ordinal: 18u64 },
+        atom.tag == ATOM_ATOMIC_I16 -> OrdinalResult { found: true, ordinal: 19u64 },
+        atom.tag == ATOM_ATOMIC_I32 -> OrdinalResult { found: true, ordinal: 20u64 },
+        atom.tag == ATOM_ATOMIC_I64 -> OrdinalResult { found: true, ordinal: 21u64 },
+        atom.tag == ATOM_ATOMIC_U8 -> OrdinalResult { found: true, ordinal: 22u64 },
+        atom.tag == ATOM_ATOMIC_U16 -> OrdinalResult { found: true, ordinal: 23u64 },
+        atom.tag == ATOM_ATOMIC_U32 -> OrdinalResult { found: true, ordinal: 24u64 },
+        atom.tag == ATOM_ATOMIC_U64 -> OrdinalResult { found: true, ordinal: 25u64 },
+        atom.tag == ATOM_ATOMIC -> OrdinalResult { found: true, ordinal: 26u64 },
+        _ -> OrdinalResult { found: false, ordinal: 0u64 }
+    }
+}
+
+public machine atom_from_ordinal(
+    ordinal: u64
+) -> AtomResult
+    reaches none
+{
+    match ordinal {
+        0u64 -> AtomResult { found: true, atom: atom_simple(ATOM_BOOL) },
+        1u64 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(8u16)) },
+        2u64 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(16u16)) },
+        3u64 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(32u16)) },
+        4u64 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(64u16)) },
+        5u64 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(8u16)) },
+        6u64 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(16u16)) },
+        7u64 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(32u16)) },
+        8u64 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(64u16)) },
+        9u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ADDRESS) },
+        10u64 -> AtomResult { found: true, atom: atom_simple(ATOM_F32) },
+        11u64 -> AtomResult { found: true, atom: atom_simple(ATOM_F64) },
+        12u64 -> AtomResult { found: true, atom: atom_simple(ATOM_SLICE) },
+        13u64 -> AtomResult { found: true, atom: atom_simple(ATOM_SYSCALL_RESULT) },
+        14u64 -> AtomResult { found: true, atom: atom_simple(ATOM_TERMINAL) },
+        15u64 -> AtomResult { found: true, atom: atom_simple(ATOM_UINT) },
+        16u64 -> AtomResult { found: true, atom: atom_simple(ATOM_INT) },
+        17u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_BOOL) },
+        18u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_I8) },
+        19u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_I16) },
+        20u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_I32) },
+        21u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_I64) },
+        22u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_U8) },
+        23u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_U16) },
+        24u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_U32) },
+        25u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_U64) },
+        26u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC) },
+        _ -> AtomResult { found: false, atom: atom_simple(ATOM_BOOL) }
+    }
+}
+
+public machine atom_is_fixed_integer(
+    atom: BuiltinTypeAtom
+) -> bool
+    reaches none
+{
+    atom.tag == ATOM_INTEGER
+}
+
+public machine atom_fixed_integer(
+    atom: BuiltinTypeAtom
+) -> ParseFixedInt
+    reaches none
+{
+    transition atom.tag == ATOM_INTEGER {
+        true -> ParseFixedInt {
+                found: true,
+                carrier: FixedInteger { width: atom.int_width, signed: atom.int_signed }
+            },
+        _ -> ParseFixedInt {
+                found: false,
+                carrier: FixedInteger { width: 0u16, signed: false }
+            }
+    }
+}
+
+public machine atom_is_atomic(
+    atom: BuiltinTypeAtom
+) -> bool
+    reaches none
+{
+    atom.tag >= ATOM_ATOMIC_BOOL && atom.tag <= ATOM_ATOMIC
+}
+
+public machine atom_atomic_shorthand_resident(
+    atom: BuiltinTypeAtom
+) -> AtomResult
+    reaches none
+{
+    transition {
+        atom.tag == ATOM_ATOMIC_BOOL -> AtomResult { found: true, atom: atom_simple(ATOM_BOOL) },
+        atom.tag == ATOM_ATOMIC_I8 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(8u16)) },
+        atom.tag == ATOM_ATOMIC_I16 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(16u16)) },
+        atom.tag == ATOM_ATOMIC_I32 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(32u16)) },
+        atom.tag == ATOM_ATOMIC_I64 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(64u16)) },
+        atom.tag == ATOM_ATOMIC_U8 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(8u16)) },
+        atom.tag == ATOM_ATOMIC_U16 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(16u16)) },
+        atom.tag == ATOM_ATOMIC_U32 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(32u16)) },
+        atom.tag == ATOM_ATOMIC_U64 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(64u16)) },
+        _ -> AtomResult { found: false, atom: atom_simple(ATOM_BOOL) }
+    }
+}
+
+public machine atom_is_canonical_const_scalar(
+    atom: BuiltinTypeAtom
+) -> bool
+    reaches none
+{
+    atom.tag == ATOM_BOOL || atom.tag == ATOM_ADDRESS || atom.tag == ATOM_UNBOUNDED_INTEGER || atom.tag == ATOM_INTEGER
+}
+
+machine str_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+    terminates?
+{
+    transition a.length == b.length {
+        true -> walk(a, b, 0u64),
+        _ -> false
+    }
+    machine walk(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length
+        reaches none
+        terminates?
+    {
+        transition i < a.length {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length, i < a.length
+        reaches none
+        terminates?
+    {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1u64),
+            _ -> false
+        }
+    }
+}
+
+machine copy_lit(
+    lit: @[u8],
+    out: @mutable [u8]
+) -> u64
+    reaches none
+    terminates?
+{
+    transition lit.length <= out.length {
+        true -> {
+            walk(lit, out, 0u64);
+            lit.length
+        },
+        _ -> 0u64
+    }
+    machine walk(
+        lit: @[u8],
+        out: @mutable [u8],
+        i: u64
+    )
+        requires lit.length <= out.length
+        reaches none
+        terminates?
+    {
+        transition i < lit.length {
+            true -> step(lit, out, i),
+            _ -> {
+            }
+        }
+    }
+    machine step(
+        lit: @[u8],
+        out: @mutable [u8],
+        i: u64
+    )
+        requires lit.length <= out.length, i < lit.length
+        reaches none
+        terminates?
+    {
+        out[i] = lit[i];
+        walk(lit, out, i + 1u64)
+    }
+}
+
+machine all_ascii_digits(
+    s: @[u8],
+    i: u64
+) -> bool
+    reaches none
+    terminates?
+{
+    transition i < s.length {
+        true -> step(s, i),
+        _ -> true
+    }
+    machine step(
+        s: @[u8],
+        i: u64
+    ) -> bool
+        requires i < s.length
+        reaches none
+        terminates?
+    {
+        transition s[i] >= 48u8 && s[i] <= 57u8 {
+            true -> all_ascii_digits(s, i + 1u64),
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `BuiltinTypeAtom::is_builtin_type_spelling` 1:1.
+public machine atom_is_builtin_type_spelling(
+    name: @[u8]
+) -> bool
+    reaches none
+    terminates?
+{
+    transition name.length == 0u64 {
+        true -> false,
+        _ -> check_nonempty(name)
+    }
+    machine check_nonempty(
+        name: @[u8]
+    ) -> bool
+        requires name.length > 0u64
+        reaches none
+        terminates?
+    {
+        let b0: u8 = name[0];
+        let is_int_fam: bool = (b0 == 105u8 || b0 == 117u8) && all_ascii_digits(name, 1u64);
+        transition is_int_fam {
+            true -> true,
+            _ ->
+                match b0 {
+                    97u8 -> str_eq(name, "address"),
+                    98u8 -> str_eq(name, "bool"),
+                    102u8 -> str_eq(name, "f32") || str_eq(name, "f64"),
+                    65u8 ->
+                        str_eq(name, "Atomic") || str_eq(name, "AtomicBool") || str_eq(name, "AtomicI8") || str_eq(name, "AtomicI16") || str_eq(
+                            name,
+                            "AtomicI32"
+                        ) || str_eq(name, "AtomicI64") || str_eq(name, "AtomicU8") || str_eq(name, "AtomicU16") || str_eq(name, "AtomicU32") || str_eq(
+                            name,
+                            "AtomicU64"
+                        ),
+                    73u8 -> str_eq(name, "Int"),
+                    83u8 -> str_eq(name, "Slice") || str_eq(name, "SyscallResult"),
+                    84u8 -> str_eq(name, "Terminal"),
+                    85u8 -> str_eq(name, "UInt"),
+                    _ -> false
+                }
+        }
+    }
+}
+
+public machine atom_identity(
+    atom: BuiltinTypeAtom,
+    out: @mutable [u8]
+) -> u64
+    reaches none
+    terminates?
+{
+    transition {
+        atom.tag == ATOM_BOOL -> copy_lit("bool", out),
+        atom.tag == ATOM_INTEGER -> fixed_int_format_spelling(FixedInteger { width: atom.int_width, signed: atom.int_signed }, out),
+        atom.tag == ATOM_ADDRESS -> copy_lit("address", out),
+        atom.tag == ATOM_F32 -> copy_lit("f32", out),
+        atom.tag == ATOM_F64 -> copy_lit("f64", out),
+        atom.tag == ATOM_SLICE -> copy_lit("slice", out),
+        atom.tag == ATOM_SYSCALL_RESULT -> copy_lit("syscall-result", out),
+        atom.tag == ATOM_TERMINAL -> copy_lit("terminal", out),
+        atom.tag == ATOM_UINT -> copy_lit("uint", out),
+        atom.tag == ATOM_INT -> copy_lit("int", out),
+        atom.tag == ATOM_ATOMIC_BOOL -> copy_lit("atomic-bool", out),
+        atom.tag == ATOM_ATOMIC_I8 -> copy_lit("atomic-i8", out),
+        atom.tag == ATOM_ATOMIC_I16 -> copy_lit("atomic-i16", out),
+        atom.tag == ATOM_ATOMIC_I32 -> copy_lit("atomic-i32", out),
+        atom.tag == ATOM_ATOMIC_I64 -> copy_lit("atomic-i64", out),
+        atom.tag == ATOM_ATOMIC_U8 -> copy_lit("atomic-u8", out),
+        atom.tag == ATOM_ATOMIC_U16 -> copy_lit("atomic-u16", out),
+        atom.tag == ATOM_ATOMIC_U32 -> copy_lit("atomic-u32", out),
+        atom.tag == ATOM_ATOMIC_U64 -> copy_lit("atomic-u64", out),
+        atom.tag == ATOM_ATOMIC -> copy_lit("atomic", out),
+        atom.tag == ATOM_UNBOUNDED_INTEGER && atom.int_signed -> copy_lit("i", out),
+        atom.tag == ATOM_UNBOUNDED_INTEGER -> copy_lit("u", out),
+        _ -> 0u64
+    }
+}
+
+public machine atom_symbol_name(
+    atom: BuiltinTypeAtom,
+    out: @mutable [u8]
+) -> u64
+    reaches none
+    terminates?
+{
+    transition {
+        atom.tag == ATOM_BOOL -> copy_lit("bool", out),
+        atom.tag == ATOM_INTEGER -> fixed_int_format_spelling(FixedInteger { width: atom.int_width, signed: atom.int_signed }, out),
+        atom.tag == ATOM_ADDRESS -> copy_lit("address", out),
+        atom.tag == ATOM_F32 -> copy_lit("f32", out),
+        atom.tag == ATOM_F64 -> copy_lit("f64", out),
+        atom.tag == ATOM_SLICE -> copy_lit("Slice", out),
+        atom.tag == ATOM_SYSCALL_RESULT -> copy_lit("SyscallResult", out),
+        atom.tag == ATOM_TERMINAL -> copy_lit("Terminal", out),
+        atom.tag == ATOM_UINT -> copy_lit("UInt", out),
+        atom.tag == ATOM_INT -> copy_lit("Int", out),
+        atom.tag == ATOM_ATOMIC_BOOL -> copy_lit("AtomicBool", out),
+        atom.tag == ATOM_ATOMIC_I8 -> copy_lit("AtomicI8", out),
+        atom.tag == ATOM_ATOMIC_I16 -> copy_lit("AtomicI16", out),
+        atom.tag == ATOM_ATOMIC_I32 -> copy_lit("AtomicI32", out),
+        atom.tag == ATOM_ATOMIC_I64 -> copy_lit("AtomicI64", out),
+        atom.tag == ATOM_ATOMIC_U8 -> copy_lit("AtomicU8", out),
+        atom.tag == ATOM_ATOMIC_U16 -> copy_lit("AtomicU16", out),
+        atom.tag == ATOM_ATOMIC_U32 -> copy_lit("AtomicU32", out),
+        atom.tag == ATOM_ATOMIC_U64 -> copy_lit("AtomicU64", out),
+        atom.tag == ATOM_ATOMIC -> copy_lit("Atomic", out),
+        atom.tag == ATOM_UNBOUNDED_INTEGER && atom.int_signed -> copy_lit("i", out),
+        atom.tag == ATOM_UNBOUNDED_INTEGER -> copy_lit("u", out),
+        _ -> 0u64
+    }
+}
+
+// --- BuiltinType (`UInt` / `Int`) -------------------------------------------
+
+public const BUILTIN_TYPE_NONE: u8 = 0u8;
+public const BUILTIN_TYPE_UINT: u8 = 1u8;
+public const BUILTIN_TYPE_INT: u8 = 2u8;
+
+public machine builtin_type_from_name(
+    name: @[u8]
+) -> u8
+    reaches none
+    terminates?
+{
+    transition {
+        str_eq(name, "UInt") -> BUILTIN_TYPE_UINT,
+        str_eq(name, "Int") -> BUILTIN_TYPE_INT,
+        _ -> BUILTIN_TYPE_NONE
+    }
+}
+
+public machine builtin_type_name(
+    kind: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        kind == BUILTIN_TYPE_UINT -> "UInt",
+        kind == BUILTIN_TYPE_INT -> "Int",
+        _ -> ""
+    }
+}
+
+public machine builtin_type_ordinal(
+    kind: u8
+) -> OrdinalResult
+    reaches none
+{
+    transition {
+        kind == BUILTIN_TYPE_UINT -> atom_roster_ordinal(atom_simple(ATOM_UINT)),
+        kind == BUILTIN_TYPE_INT -> atom_roster_ordinal(atom_simple(ATOM_INT)),
+        _ -> OrdinalResult { found: false, ordinal: 0u64 }
+    }
+}
+
+// --- FixedCoreDeclaration (`core::Level` .. `core::Box`) --------------------
+
+public const CORE_DECL_COUNT: u64 = 6u64;
+public const CORE_DECL_NONE: u8 = 255u8;
+public const CORE_LEVEL: u8 = 0u8;
+public const CORE_TYPE: u8 = 1u8;
+public const CORE_STRICT: u8 = 2u8;
+public const CORE_SQUASH: u8 = 3u8;
+public const CORE_IDENTITY: u8 = 4u8;
+public const CORE_BOX: u8 = 5u8;
+
+public machine core_decl_identity(
+    decl: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        decl == CORE_LEVEL -> "proof-level",
+        decl == CORE_TYPE -> "proof-type",
+        decl == CORE_STRICT -> "proof-strict",
+        decl == CORE_SQUASH -> "proof-squash",
+        decl == CORE_IDENTITY -> "proof-identity",
+        decl == CORE_BOX -> "proof-box",
+        _ -> ""
+    }
+}
+
+public machine core_decl_name(
+    decl: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        decl == CORE_LEVEL -> "core::Level",
+        decl == CORE_TYPE -> "core::Type",
+        decl == CORE_STRICT -> "core::Strict",
+        decl == CORE_SQUASH -> "core::Squash",
+        decl == CORE_IDENTITY -> "core::Identity",
+        decl == CORE_BOX -> "core::Box",
+        _ -> ""
+    }
+}
+
+public machine core_decl_ordinal(
+    decl: u8
+) -> OrdinalResult
+    reaches none
+{
+    transition decl < 6u8 {
+        true -> OrdinalResult { found: true, ordinal: decl as u64 },
+        _ -> OrdinalResult { found: false, ordinal: 0u64 }
+    }
+}
+
+public machine core_decl_from_ordinal(
+    ordinal: u64
+) -> u8
+    reaches none
+{
+    transition ordinal < CORE_DECL_COUNT {
+        true -> ordinal as u8,
+        _ -> CORE_DECL_NONE
+    }
+}
+
+public machine core_decl_from_foundation_member(
+    member: @[u8]
+) -> u8
+    reaches none
+    terminates?
+{
+    transition {
+        str_eq(member, "Level") -> CORE_LEVEL,
+        str_eq(member, "Type") -> CORE_TYPE,
+        str_eq(member, "Strict") -> CORE_STRICT,
+        str_eq(member, "Squash") -> CORE_SQUASH,
+        str_eq(member, "Identity") -> CORE_IDENTITY,
+        str_eq(member, "Box") -> CORE_BOX,
+        _ -> CORE_DECL_NONE
+    }
+}
+
+// --- BuiltinTypeMember ------------------------------------------------------
+
+public const MEMBER_ADDRESS_BOUND: u8 = 0u8;
+
+public machine builtin_member_owner(
+    member: u8
+) -> BuiltinTypeAtom
+    reaches none
+{
+    match member {
+        _ -> atom_simple(ATOM_ADDRESS)
+    }
+}
+
+public machine builtin_member_ordinal(
+    member: u8
+) -> u64
+    reaches none
+{
+    match member {
+        _ -> 0u64
+    }
+}

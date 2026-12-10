@@ -65,10 +65,31 @@ impl BuiltinTypeAtom {
         let integer_family = name
             .strip_prefix(['i', 'u'])
             .is_some_and(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()));
-        integer_family
-            || Self::SPELLINGS
-                .iter()
-                .any(|(_, _, symbol_name)| *symbol_name == name)
+        if integer_family {
+            return true;
+        }
+        matches!(
+            name,
+            "bool"
+                | "address"
+                | "f32"
+                | "f64"
+                | "Slice"
+                | "SyscallResult"
+                | "Terminal"
+                | "UInt"
+                | "Int"
+                | "AtomicBool"
+                | "AtomicI8"
+                | "AtomicI16"
+                | "AtomicI32"
+                | "AtomicI64"
+                | "AtomicU8"
+                | "AtomicU16"
+                | "AtomicU32"
+                | "AtomicU64"
+                | "Atomic"
+        )
     }
 
     pub const ALL: [Self; BUILTIN_TYPE_COUNT] = [
@@ -121,52 +142,40 @@ impl BuiltinTypeAtom {
         }
     }
 
-    /* The root slot of a roster member, compared in const context. */
+    /* The root slot of a roster member in O(1), matching [`Self::ALL`] order. */
     pub const fn roster_ordinal(self) -> Option<usize> {
-        let mut index = 0;
-        while index < BUILTIN_TYPE_COUNT {
-            if Self::ALL[index].same_atom(self) {
-                return Some(index);
-            }
-            index += 1;
-        }
-        None
-    }
-
-    const fn same_atom(self, other: Self) -> bool {
-        match (self, other) {
-            (Self::Integer(left), Self::Integer(right)) => {
-                left.width() == right.width() && left.is_signed() == right.is_signed()
-            }
-            (Self::Integer(_), _) | (_, Self::Integer(_)) => false,
-            _ => self.payload_free_tag() == other.payload_free_tag(),
-        }
-    }
-
-    const fn payload_free_tag(self) -> u8 {
         match self {
-            Self::Bool => 0,
-            Self::Integer(_) => 1,
-            Self::Address => 2,
-            Self::F32 => 3,
-            Self::F64 => 4,
-            Self::Slice => 5,
-            Self::SyscallResult => 6,
-            Self::Terminal => 7,
-            Self::UInt => 9,
-            Self::Int => 10,
-            Self::AtomicBool => 11,
-            Self::AtomicU32 => 12,
-            Self::AtomicU64 => 13,
-            Self::UnboundedInteger(IntegerSign::Signed) => 14,
-            Self::UnboundedInteger(IntegerSign::Unsigned) => 15,
-            Self::AtomicI8 => 16,
-            Self::AtomicI16 => 17,
-            Self::AtomicI32 => 18,
-            Self::AtomicI64 => 19,
-            Self::AtomicU8 => 20,
-            Self::AtomicU16 => 21,
-            Self::Atomic => 22,
+            Self::Bool => Some(0),
+            Self::Integer(carrier) => match (carrier.is_signed(), carrier.width()) {
+                (true, 8) => Some(1),
+                (true, 16) => Some(2),
+                (true, 32) => Some(3),
+                (true, 64) => Some(4),
+                (false, 8) => Some(5),
+                (false, 16) => Some(6),
+                (false, 32) => Some(7),
+                (false, 64) => Some(8),
+                _ => None,
+            },
+            Self::Address => Some(9),
+            Self::F32 => Some(10),
+            Self::F64 => Some(11),
+            Self::Slice => Some(12),
+            Self::SyscallResult => Some(13),
+            Self::Terminal => Some(14),
+            Self::UInt => Some(15),
+            Self::Int => Some(16),
+            Self::AtomicBool => Some(17),
+            Self::AtomicI8 => Some(18),
+            Self::AtomicI16 => Some(19),
+            Self::AtomicI32 => Some(20),
+            Self::AtomicI64 => Some(21),
+            Self::AtomicU8 => Some(22),
+            Self::AtomicU16 => Some(23),
+            Self::AtomicU32 => Some(24),
+            Self::AtomicU64 => Some(25),
+            Self::Atomic => Some(26),
+            Self::UnboundedInteger(_) => None,
         }
     }
 
@@ -407,22 +416,36 @@ impl FixedCoreDeclaration {
         [`Self::ALL`]. The root-child position is
         `BUILTIN_TYPE_COUNT + BuiltinFunction::COUNT + ordinal`.
     */
-    pub fn ordinal(self) -> usize {
-        Self::ALL
-            .iter()
-            .position(|candidate| *candidate == self)
-            .expect("fixed core declaration belongs to its closed inventory")
+    pub const fn ordinal(self) -> usize {
+        match self {
+            Self::Level => 0,
+            Self::Type => 1,
+            Self::Strict => 2,
+            Self::Squash => 3,
+            Self::Identity => 4,
+            Self::Box => 5,
+        }
     }
 
-    pub fn from_ordinal(ordinal: usize) -> Option<Self> {
-        Self::ALL.get(ordinal).copied()
+    pub const fn from_ordinal(ordinal: usize) -> Option<Self> {
+        if ordinal < Self::COUNT {
+            Some(Self::ALL[ordinal])
+        } else {
+            None
+        }
     }
 
     /// Select a member after a file import has identified the installed foundation.
     pub fn from_foundation_member(member: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|declaration| declaration.name().strip_prefix("core::") == Some(member))
+        match member {
+            "Level" => Some(Self::Level),
+            "Type" => Some(Self::Type),
+            "Strict" => Some(Self::Strict),
+            "Squash" => Some(Self::Squash),
+            "Identity" => Some(Self::Identity),
+            "Box" => Some(Self::Box),
+            _ => None,
+        }
     }
 }
 

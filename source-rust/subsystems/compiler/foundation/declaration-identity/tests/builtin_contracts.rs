@@ -47,3 +47,42 @@ fn integer_atoms_are_carriers_and_only_roster_spellings_have_slots() {
         assert_eq!(atom.fixed_integer(), None);
     }
 }
+
+#[test]
+fn direct_lookup_matches_builtin_spellings_and_core_declarations() {
+    use symbols::FixedCoreDeclaration;
+
+    for (_, _, symbol_name) in BuiltinTypeAtom::SPELLINGS {
+        assert!(
+            BuiltinTypeAtom::is_builtin_type_spelling(symbol_name),
+            "expected builtin spelling `{symbol_name}`"
+        );
+    }
+    assert!(BuiltinTypeAtom::is_builtin_type_spelling("u13"));
+    assert!(BuiltinTypeAtom::is_builtin_type_spelling("i256"));
+    assert!(BuiltinTypeAtom::is_builtin_type_spelling("u"));
+    assert!(!BuiltinTypeAtom::is_builtin_type_spelling(""));
+    assert!(!BuiltinTypeAtom::is_builtin_type_spelling("AtomicCustom"));
+    assert!(!BuiltinTypeAtom::is_builtin_type_spelling("Result"));
+
+    for (index, decl) in FixedCoreDeclaration::ALL.into_iter().enumerate() {
+        assert_eq!(decl.ordinal(), index);
+        assert_eq!(FixedCoreDeclaration::from_ordinal(index), Some(decl));
+        let member = decl
+            .name()
+            .strip_prefix("core::")
+            .expect("core declaration name starts with core::");
+        assert_eq!(
+            FixedCoreDeclaration::from_foundation_member(member),
+            Some(decl)
+        );
+    }
+    assert_eq!(
+        FixedCoreDeclaration::from_ordinal(FixedCoreDeclaration::COUNT),
+        None
+    );
+    assert_eq!(
+        FixedCoreDeclaration::from_foundation_member("Missing"),
+        None
+    );
+}
