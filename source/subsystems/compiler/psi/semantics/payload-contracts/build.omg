@@ -1,0 +1,8 @@
+use payload_contracts_test.omg as pctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_payload_contracts" };
+    _ = builder.tests.group::<|pctest|::PsiSemanticsPayloadContractsTests::run>();
+}

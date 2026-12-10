@@ -1,0 +1,430 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/predicates.rs`.
+
+public const INTRO_NONE: u8 = 0u8;
+public const INTRO_TRUTH: u8 = 1u8;
+public const INTRO_SINGLE: u8 = 2u8;
+public const INTRO_CONJUNCTION: u8 = 3u8;
+
+public const EXP_LEAF: u8 = 0u8;
+public const EXP_VALUE: u8 = 1u8;
+public const EXP_UNARY: u8 = 2u8;
+public const EXP_BINARY: u8 = 3u8;
+
+public data ScalarObsRow [copy] {
+    path_key: u64;
+    has_value: bool;
+    value_key: u64;
+    has_entry: bool;
+    entry_key: u64;
+}
+
+public data IntersectResult [copy] {
+    changed: bool;
+    kept_len: u64;
+}
+
+public data DomainCandidateRow [copy] {
+    domain_id: u32;
+    carrier: u32;
+    has_content_projection: bool;
+    has_establishment_routes: bool;
+    has_intro_predicate: bool;
+}
+
+public data MissingReqRow [copy] {
+    has_content_projection: bool;
+    has_establishment_routes: bool;
+    has_predicate: bool;
+    predicate_closed: bool;
+    is_truth: bool;
+}
+
+public data ExprExpandNode [copy] {
+    kind: u8;
+    scalar_type: u32;
+    actual_type: u32;
+    has_denotation: bool;
+    denotation_idx: u64;
+    left_idx: u64;
+    right_idx: u64;
+}
+
+data ExpandFrame [copy] {
+    node_idx: u64;
+    depth: u64;
+}
+
+machine find_unique_obs_step(
+    incoming: @[ScalarObsRow],
+    idx: u64,
+    path_key: u64,
+    found_count: u64,
+    found_idx: u64
+) -> u64
+    requires idx <= incoming.length
+    terminates?
+{
+    // Returns unique index in `0..incoming.length`, or `incoming.length` if 0 or >=2 matches.
+    transition idx == incoming.length {
+        true -> {
+            transition found_count == 1u64 {
+                true -> found_idx,
+                false -> incoming.length
+            }
+        },
+        false -> {
+            transition incoming[idx].path_key == path_key {
+                false -> find_unique_obs_step(incoming, idx + 1u64, path_key, found_count, found_idx),
+                true -> {
+                    transition found_count >= 1u64 {
+                        true -> incoming.length,
+                        false -> find_unique_obs_step(incoming, idx + 1u64, path_key, 1u64, idx)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine intersect_obs_step(
+    retained: @mutable [ScalarObsRow],
+    ret_len: u64,
+    read_idx: u64,
+    write_idx: u64,
+    incoming: @[ScalarObsRow],
+    changed: bool
+) -> IntersectResult
+    requires ret_len <= retained.length
+    requires read_idx <= ret_len
+    requires write_idx <= ret_len
+    terminates?
+{
+    transition read_idx == ret_len {
+        true -> IntersectResult { changed: changed, kept_len: write_idx },
+        false -> {
+            let obs: ScalarObsRow = retained[read_idx];
+            let pos: u64 = find_unique_obs_step(incoming, 0u64, obs.path_key, 0u64, 0u64);
+            transition pos < incoming.length {
+                false -> intersect_obs_step(retained, ret_len, read_idx + 1u64, write_idx, incoming, true),
+                true -> {
+                    let inc: ScalarObsRow = incoming[pos];
+                    let val_same: bool = obs.has_value == inc.has_value && (!obs.has_value || obs.value_key == inc.value_key);
+                    let drop_val: bool = !val_same && obs.has_value;
+                    let next_has_val: bool = obs.has_value && val_same;
+                    let ent_same: bool = obs.has_entry == inc.has_entry && (!obs.has_entry || obs.entry_key == inc.entry_key);
+                    let drop_ent: bool = !ent_same && obs.has_entry;
+                    let next_has_ent: bool = obs.has_entry && ent_same;
+                    let next_changed: bool = changed || drop_val || drop_ent;
+                    transition next_has_val || next_has_ent {
+                        false -> intersect_obs_step(retained, ret_len, read_idx + 1u64, write_idx, incoming, true),
+                        true -> {
+                            transition write_idx < ret_len {
+                                false -> IntersectResult { changed: next_changed, kept_len: write_idx },
+                                true -> {
+                                    retained[write_idx] = ScalarObsRow {
+                                        path_key: obs.path_key,
+                                        has_value: next_has_val,
+                                        value_key: obs.value_key,
+                                        has_entry: next_has_ent,
+                                        entry_key: obs.entry_key
+                                    };
+                                    intersect_obs_step(retained, ret_len, read_idx + 1u64, write_idx + 1u64, incoming, next_changed)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PayloadScalarObservation::intersect` with empty fast-paths.
+public machine intersect_scalar_observations(
+    retained: @mutable [ScalarObsRow],
+    ret_len: u64,
+    incoming: @[ScalarObsRow]
+) -> IntersectResult
+    requires ret_len <= retained.length
+    terminates?
+{
+    transition ret_len == 0u64 {
+        true -> IntersectResult { changed: false, kept_len: 0u64 },
+        false -> {
+            transition incoming.length == 0u64 {
+                true -> IntersectResult { changed: true, kept_len: 0u64 },
+                false -> intersect_obs_step(retained, ret_len, 0u64, 0u64, incoming, false)
+            }
+        }
+    }
+}
+
+machine quals_contains_step(
+    quals: @[u32],
+    idx: u64,
+    target: u32
+) -> bool
+    requires idx <= quals.length
+    terminates?
+{
+    transition idx == quals.length {
+        true -> false,
+        false -> {
+            transition quals[idx] == target {
+                true -> true,
+                false -> quals_contains_step(quals, idx + 1u64, target)
+            }
+        }
+    }
+}
+
+machine quals_unsorted_step(
+    quals: @[u32],
+    idx: u64
+) -> bool
+    requires idx < quals.length
+    terminates?
+{
+    transition idx + 1u64 == quals.length {
+        true -> false,
+        false -> {
+            transition quals[idx] >= quals[idx + 1u64] {
+                true -> true,
+                false -> quals_unsorted_step(quals, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine has_new_domain_step(
+    quals: @[u32],
+    domains: @[DomainCandidateRow],
+    idx: u64,
+    carrier: u32
+) -> bool
+    requires idx <= domains.length
+    terminates?
+{
+    transition idx == domains.length {
+        true -> false,
+        false -> {
+            let d: DomainCandidateRow = domains[idx];
+            let eligible: bool = d.carrier == carrier && !d.has_content_projection && !d.has_establishment_routes && d.has_intro_predicate && !quals_contains_step(
+                quals,
+                0u64,
+                d.domain_id
+            );
+            transition eligible {
+                true -> true,
+                false -> has_new_domain_step(quals, domains, idx + 1u64, carrier)
+            }
+        }
+    }
+}
+
+// Mirrors `closure_may_change`.
+public machine closure_may_change(
+    quals: @[u32],
+    domains: @[DomainCandidateRow],
+    carrier: u32
+) -> bool
+    terminates?
+{
+    transition quals.length > 1u64 {
+        true -> {
+            transition quals_unsorted_step(quals, 0u64) {
+                true -> true,
+                false -> has_new_domain_step(quals, domains, 0u64, carrier)
+            }
+        },
+        false -> has_new_domain_step(quals, domains, 0u64, carrier)
+    }
+}
+
+machine intro_clauses_step(
+    rows: @[MissingReqRow],
+    idx: u64,
+    kept: u64
+) -> u8
+    requires idx <= rows.length
+    terminates?
+{
+    transition idx == rows.length {
+        true -> {
+            transition kept == 0u64 {
+                true -> INTRO_TRUTH,
+                false -> {
+                    transition kept == 1u64 {
+                        true -> INTRO_SINGLE,
+                        false -> INTRO_CONJUNCTION
+                    }
+                }
+            }
+        },
+        false -> {
+            let r: MissingReqRow = rows[idx];
+            let ok: bool = !r.has_content_projection && !r.has_establishment_routes && r.has_predicate && r.predicate_closed;
+            transition ok {
+                false -> INTRO_NONE,
+                true -> {
+                    transition r.is_truth {
+                        true -> intro_clauses_step(rows, idx + 1u64, kept),
+                        false -> {
+                            transition kept < 2u64 {
+                                true -> intro_clauses_step(rows, idx + 1u64, kept + 1u64),
+                                false -> intro_clauses_step(rows, idx + 1u64, kept)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `introduction_predicate` clause eligibility and shape classification.
+public machine classify_introduction_predicate(
+    has_domain_predicate: bool,
+    missing_rows: @[MissingReqRow]
+) -> u8
+    terminates?
+{
+    transition has_domain_predicate {
+        false -> INTRO_NONE,
+        true -> intro_clauses_step(missing_rows, 0u64, 0u64)
+    }
+}
+
+machine expand_expr_loop(
+    nodes: @[ExprExpandNode],
+    stack: @mutable [ExpandFrame],
+    sp: u64,
+    remaining: u64,
+    max_depth: u64
+) -> bool
+    requires sp <= stack.length
+    terminates?
+{
+    transition sp == 0u64 {
+        true -> true,
+        false -> {
+            transition remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let fr: ExpandFrame = stack[top];
+                    transition fr.depth > max_depth {
+                        true -> false,
+                        false -> {
+                            transition fr.node_idx < nodes.length {
+                                false -> false,
+                                true -> {
+                                    let n: ExprExpandNode = nodes[fr.node_idx];
+                                    transition n.kind {
+                                        1u8 -> {
+                                            transition n.actual_type == n.scalar_type {
+                                                false -> false,
+                                                true -> {
+                                                    transition n.has_denotation {
+                                                        false -> expand_expr_loop(nodes, stack, top, remaining - 1u64, max_depth),
+                                                        true -> {
+                                                            transition fr.depth < max_depth {
+                                                                false -> false,
+                                                                true -> {
+                                                                    stack[top] = ExpandFrame { node_idx: n.denotation_idx, depth: fr.depth + 1u64 };
+                                                                    expand_expr_loop(nodes, stack, sp, remaining - 1u64, max_depth)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        2u8 -> {
+                                            transition fr.depth < max_depth {
+                                                false -> false,
+                                                true -> {
+                                                    stack[top] = ExpandFrame { node_idx: n.left_idx, depth: fr.depth + 1u64 };
+                                                    expand_expr_loop(nodes, stack, sp, remaining - 1u64, max_depth)
+                                                }
+                                            }
+                                        },
+                                        3u8 -> {
+                                            transition fr.depth < max_depth {
+                                                false -> false,
+                                                true -> {
+                                                    transition sp < stack.length {
+                                                        false -> false,
+                                                        true -> {
+                                                            stack[top] = ExpandFrame { node_idx: n.left_idx, depth: fr.depth + 1u64 };
+                                                            stack[sp] = ExpandFrame { node_idx: n.right_idx, depth: fr.depth + 1u64 };
+                                                            expand_expr_loop(nodes, stack, sp + 1u64, remaining - 1u64, max_depth)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> expand_expr_loop(nodes, stack, top, remaining - 1u64, max_depth)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_payload_expression` bounded denotation expansion.
+public machine expand_scalar_expression_limits(
+    nodes: @[ExprExpandNode],
+    root_idx: u64,
+    max_depth: u64,
+    max_nodes: u64
+) -> bool
+    terminates?
+{
+    transition root_idx < nodes.length && max_nodes > 0u64 {
+        false -> false,
+        true -> {
+            let empty: ExpandFrame = ExpandFrame { node_idx: 0u64, depth: 0u64 };
+            mutable stack: [ExpandFrame; 32] = [
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty
+            ];
+            stack[0u64] = ExpandFrame { node_idx: root_idx, depth: 0u64 };
+            expand_expr_loop(nodes, @mutable stack[..], 1u64, max_nodes, max_depth)
+        }
+    }
+}
