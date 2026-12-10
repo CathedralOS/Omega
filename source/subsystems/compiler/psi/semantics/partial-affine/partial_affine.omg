@@ -1,0 +1,297 @@
+// 1:1 Omega port of core partial-affine partition, prefix-free path validation,
+// scoped erased-field checking, and reverse-order residual emission from
+// `psi/semantics/src/structural/partial_affine.rs`.
+
+public const SEG_FIELD: u32 = 0u32;
+public const SEG_FIXED_INDEX: u32 = 1u32;
+public const SEG_CASE: u32 = 2u32;
+public const SEG_OTHER: u32 = 3u32;
+
+public const PART_OK: u32 = 0u32;
+public const PART_ERR_INVALID: u32 = 1u32;
+public const PART_ERR_LIMIT: u32 = 2u32;
+
+public data PathSeg [copy] {
+    kind: u32;
+    id: u64;
+}
+
+public data PathSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data RecordFieldDesc [copy] {
+    field_id: u64;
+    is_erased: bool;
+    has_structural_child: bool;
+    child_type: u64;
+}
+
+public data ResidualItem [copy] {
+    seg_kind: u32;
+    seg_id: u64;
+    child_type: u64;
+}
+
+public data ResidualResult [copy] {
+    status: u32;
+    count: u64;
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// Returns true iff every segment in `segs[p.start .. p.start + p.len]` is a
+/// valid partial-affine segment (`Field`, `FixedIndex`, or `Case`).
+public machine is_partial_affine_path_syntax(
+    segs: @[PathSeg],
+    p: PathSlice,
+    allow_empty: bool
+) -> bool
+    requires segs.length <= 256u64
+{
+    match p.len == 0u64 {
+        true -> allow_empty,
+        _ ->
+            match p.start <= 256u64 && p.len <= 256u64 && p.start + p.len <= segs.length {
+                false -> false,
+                _ -> check(segs, p.start, p.len, 0u64)
+            }
+    }
+
+    machine check(
+        segs: @[PathSeg],
+        start: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires segs.length <= 256u64 && start <= 256u64 && len <= 256u64 && start + len <= segs.length && i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            true -> {
+                let s: PathSeg = segs[start + i];
+                match s.kind == SEG_FIELD || s.kind == SEG_FIXED_INDEX || s.kind == SEG_CASE {
+                    true -> check(segs, start, len, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+/// Returns true iff `path` starts with `prefix`.
+public machine path_starts_with(
+    segs: @[PathSeg],
+    path: PathSlice,
+    prefix: PathSlice
+) -> bool
+    requires segs.length <= 256u64
+{
+    match prefix.len > path.len {
+        true -> false,
+        _ ->
+            match path.start <= 256u64 && path.len <= 256u64 && path.start + path.len <= segs.length && prefix.start <= 256u64 && prefix.len <= 256u64
+                    && path.start + prefix.len <= segs.length && prefix.start + prefix.len <= segs.length {
+                false -> false,
+                _ -> eq_prefix(segs, path.start, prefix.start, prefix.len, 0u64)
+            }
+    }
+
+    machine eq_prefix(
+        segs: @[PathSeg],
+        a_start: u64,
+        b_start: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires segs.length <= 256u64
+            && a_start <= 256u64
+            && b_start <= 256u64
+            && len <= 256u64
+            && a_start + len <= segs.length
+            && b_start + len <= segs.length
+            && i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            true -> {
+                let sa: PathSeg = segs[a_start + i];
+                let sb: PathSeg = segs[b_start + i];
+                match sa.kind == sb.kind && sa.id == sb.id {
+                    true -> eq_prefix(segs, a_start, b_start, len, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+/// O(N) prefix-free validation for strictly lexicographically sorted path slices,
+/// matching `partition_slices` in `partial_affine.rs`.
+public machine is_prefix_free_sorted(
+    segs: @[PathSeg],
+    paths: @[PathSlice]
+) -> bool
+    requires segs.length <= 256u64
+{
+    match paths.length <= 1u64 {
+        true -> true,
+        _ -> scan(segs, paths, 1u64)
+    }
+
+    machine scan(
+        segs: @[PathSeg],
+        paths: @[PathSlice],
+        i: u64
+    ) -> bool
+        requires segs.length <= 256u64 && i >= 1u64 && i <= paths.length
+        terminates by paths.length - i
+    {
+        transition i < paths.length {
+            true ->
+                match path_starts_with(segs, paths[i], paths[i - 1u64]) {
+                    true -> false,
+                    _ -> scan(segs, paths, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+}
+
+/// 1:1 port of reverse-declaration-order record field residual partitioning
+/// (`fields_residuals` for direct whole-field moves and optional scoped regions).
+/// - `moved_mask`: bit `i` set if field `i` was moved out completely.
+/// - `has_regions`: if true, only fields with bit `i` set in `region_mask` are in scope.
+///   Erased sibling fields outside `region_mask` are skipped without error;
+///   an erased field in scope returns `PART_ERR_INVALID`.
+public machine record_field_residuals(
+    fields: @[RecordFieldDesc],
+    num_fields: u64,
+    moved_mask: u64,
+    has_regions: bool,
+    region_mask: u64,
+    max_residuals: u64,
+    out: @mutable [ResidualItem]
+) -> ResidualResult
+    requires num_fields <= 64u64 && num_fields <= fields.length && max_residuals <= out.length
+{
+    match num_fields == 0u64 {
+        true -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 },
+        _ -> walk_rev(fields, moved_mask, has_regions, region_mask, max_residuals, out, num_fields, 0u64)
+    }
+
+    machine walk_rev(
+        fields: @[RecordFieldDesc],
+        moved_mask: u64,
+        has_regions: bool,
+        region_mask: u64,
+        max_residuals: u64,
+        out: @mutable [ResidualItem],
+        rem: u64,
+        emitted: u64
+    ) -> ResidualResult
+        requires rem <= 64u64 && rem <= fields.length && max_residuals <= out.length && emitted <= max_residuals
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let idx: u64 = rem - 1u64;
+                let bit: u64 = bit_u64(idx);
+                let in_scope: bool = !has_regions || ((region_mask & bit) != 0u64);
+                match !in_scope {
+                    true -> walk_rev(fields, moved_mask, has_regions, region_mask, max_residuals, out, idx, emitted),
+                    _ -> {
+                        let f: RecordFieldDesc = fields[idx];
+                        match f.is_erased {
+                            true -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 },
+                            _ ->
+                                match !f.has_structural_child || ((moved_mask & bit) != 0u64) {
+                                    true -> walk_rev(fields, moved_mask, has_regions, region_mask, max_residuals, out, idx, emitted),
+                                    _ ->
+                                        match emitted < max_residuals {
+                                            false -> ResidualResult { status: PART_ERR_LIMIT, count: emitted },
+                                            _ -> {
+                                                out[emitted] = ResidualItem {
+                                                    seg_kind: SEG_FIELD,
+                                                    seg_id: f.field_id,
+                                                    child_type: f.child_type
+                                                };
+                                                walk_rev(fields, moved_mask, has_regions, region_mask, max_residuals, out, idx, emitted + 1u64)
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> ResidualResult { status: PART_OK, count: emitted }
+        }
+    }
+}
+
+/// 1:1 port of reverse-order `FixedArray` residual emission & vacancy check
+/// (for arrays up to 64 elements with direct element moves).
+public machine fixed_array_residuals(
+    array_len: u64,
+    element_type: u64,
+    moved_mask: u64,
+    has_regions: bool,
+    region_mask: u64,
+    max_residuals: u64,
+    out: @mutable [ResidualItem]
+) -> ResidualResult
+    requires array_len <= 64u64 && max_residuals <= out.length
+{
+    match array_len == 0u64 {
+        true -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 },
+        _ -> walk_rev(element_type, moved_mask, has_regions, region_mask, max_residuals, out, array_len, 0u64)
+    }
+
+    machine walk_rev(
+        element_type: u64,
+        moved_mask: u64,
+        has_regions: bool,
+        region_mask: u64,
+        max_residuals: u64,
+        out: @mutable [ResidualItem],
+        rem: u64,
+        emitted: u64
+    ) -> ResidualResult
+        requires rem <= 64u64 && max_residuals <= out.length && emitted <= max_residuals
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let idx: u64 = rem - 1u64;
+                let bit: u64 = bit_u64(idx);
+                let in_scope: bool = !has_regions || ((region_mask & bit) != 0u64);
+                match !in_scope || ((moved_mask & bit) != 0u64) {
+                    true -> walk_rev(element_type, moved_mask, has_regions, region_mask, max_residuals, out, idx, emitted),
+                    _ ->
+                        match emitted < max_residuals {
+                            false -> ResidualResult { status: PART_ERR_LIMIT, count: emitted },
+                            _ -> {
+                                out[emitted] = ResidualItem {
+                                    seg_kind: SEG_FIXED_INDEX,
+                                    seg_id: idx,
+                                    child_type: element_type
+                                };
+                                walk_rev(element_type, moved_mask, has_regions, region_mask, max_residuals, out, idx, emitted + 1u64)
+                            }
+                        }
+                }
+            },
+            _ -> ResidualResult { status: PART_OK, count: emitted }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+use partial_affine_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "partial_affine" };
+    _ = builder.tests.group::<|test|::PartialAffineTests::run>();
+}
