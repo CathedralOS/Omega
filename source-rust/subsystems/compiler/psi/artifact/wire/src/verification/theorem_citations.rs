@@ -83,6 +83,15 @@ pub fn theorem_citation_actual(
     budget: &mut Budget,
 ) -> Result<ProofTerm, &'static str> {
     let context = theorem_citation_context(module, citation)?;
+    theorem_citation_actual_with_context(module, citation, &context, budget)
+}
+
+fn theorem_citation_actual_with_context(
+    module: &TerminalModule,
+    citation: &TheoremCitation,
+    context: &TheoremCitationContext<'_>,
+    budget: &mut Budget,
+) -> Result<ProofTerm, &'static str> {
     let expected = &context.callee.contract.erased_proof_formals[citation.proof_position as usize];
     let carrier = module
         .types
@@ -95,7 +104,7 @@ pub fn theorem_citation_actual(
             if !citation.instantiation.is_empty() {
                 return Err("forwarded theorem acquired an instantiation");
             }
-            validate_forwarded_theorem(module, citation, &context, position, &carrier.carrier_key)?;
+            validate_forwarded_theorem(module, citation, context, position, &carrier.carrier_key)?;
             Ok(ProofTerm::InvocationFormal { position })
         }
         TheoremSource::Named(source) => {
@@ -195,7 +204,14 @@ pub fn validate_theorem_evidence(
             .actuals
             .get(citation.proof_position as usize)
             .ok_or("call lost an explicit theorem argument")?;
-        if *actual != theorem_citation_actual(module, citation, &mut Budget::new(allowance))? {
+        if *actual
+            != theorem_citation_actual_with_context(
+                module,
+                citation,
+                &context,
+                &mut Budget::new(allowance),
+            )?
+        {
             return Err("theorem argument differs from its checked source derivation");
         }
     }
@@ -303,12 +319,10 @@ pub fn validate_theorem_supply_sites(module: &TerminalModule) -> Result<(), &'st
 /// Validate the lowered source's correspondence between a declared implication
 /// and its independent mathematical type before the checker uses it.
 pub fn validate_theorem_parameters(module: &TerminalModule) -> Result<(), &'static str> {
+    let sums = terminal_semantics::theorems::module_sums(module);
     validate_parameters_with(module, |contract, stored| {
-        let expected = terminal_semantics::theorems::contract_type(
-            contract,
-            &terminal_semantics::theorems::module_sums(module),
-            &mut Budget::default(),
-        )?;
+        let expected =
+            terminal_semantics::theorems::contract_type(contract, &sums, &mut Budget::default())?;
         let key = crate::theorem_implication_key(
             &expected.arena,
             &mathematical_kernel::MathematicalCertificate {

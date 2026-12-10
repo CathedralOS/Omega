@@ -3,6 +3,7 @@ use {wire}/digest_encoder.omg as de;
 use {psi_optimization_selections}/optimization_selections.omg as optsel;
 use loading_and_sections.omg as wire;
 use observation_profile.omg as obs;
+use verification.omg as ver;
 
 public trait PsiArtifactWireTests {
     machine run()
@@ -308,4 +309,74 @@ public machine test_observation_profile_header_ordering_and_validation()
     let bad_bk: [|obs|::ObservationBoundaryCrashKey; 2] = [bk2, bk1];
     require_true(|obs|::boundary_crash_keys_strictly_increasing(@ok_bk[..]));
     require_true(!|obs|::boundary_crash_keys_strictly_increasing(@bad_bk[..]));
+}
+
+public machine test_wire_verification_seals_citations_and_identity_rows()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+    terminates?
+{
+    // Obligation evidence seal fingerprinting and tamper sensitivity.
+    mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
+    let parts_a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let parts_b: [u8; 4] = [1u8, 2u8, 3u8, 5u8];
+    let fp_a: [u8; 32] = |ver|::evidence_seal_fingerprint(@mutable enc, @parts_a[..]);
+    require_true(|ver|::evidence_seal_intact(@mutable enc, @parts_a[..], fp_a));
+    require_true(!|ver|::evidence_seal_intact(@mutable enc, @parts_b[..], fp_a));
+
+    // Identity formation catalog validation & suffix contiguity.
+    let no_rows: [|ver|::IdentityFormationRow; 0] = [];
+    let no_spans: [|ver|::OriginSpan; 0] = [];
+    require_true(|ver|::validate_identity_formation_rows(@no_rows[..], @no_spans[..], false, 0u64) == |ver|::VERIFY_OK);
+    require_true(|ver|::validate_identity_formation_rows(@no_rows[..], @no_spans[..], true, 0u64) == |ver|::VERIFY_ERR_EMPTY_WITH_CERT);
+
+    let spans_ok: [|ver|::OriginSpan; 2] = [
+        |ver|::OriginSpan { start: 10u32, end: 20u32 },
+        |ver|::OriginSpan { start: 25u32, end: 25u32 }
+    ];
+    let spans_bad: [|ver|::OriginSpan; 1] = [|ver|::OriginSpan { start: 30u32, end: 20u32 }];
+    let rows_ok: [|ver|::IdentityFormationRow; 2] = [
+        |ver|::IdentityFormationRow {
+            declaration: 3u32,
+            has_owner_identity: true,
+            has_carrier_identity: true,
+            origins_start: 0u32,
+            origins_len: 1u32,
+            carriers_len: 1u32
+        },
+        |ver|::IdentityFormationRow {
+            declaration: 4u32,
+            has_owner_identity: true,
+            has_carrier_identity: true,
+            origins_start: 1u32,
+            origins_len: 1u32,
+            carriers_len: 1u32
+        }
+    ];
+    require_true(|ver|::validate_identity_formation_rows(@rows_ok[..], @spans_ok[..], true, 5u64) == |ver|::VERIFY_OK);
+    require_true(|ver|::verify_identity_formation_suffix(@rows_ok[..], 5u64) == |ver|::VERIFY_OK);
+    require_true(|ver|::verify_identity_formation_suffix(@rows_ok[..], 6u64) == |ver|::VERIFY_ERR_UNASSOCIATED_DECLARATIONS);
+
+    let row_inv: [|ver|::IdentityFormationRow; 1] = [|ver|::IdentityFormationRow { declaration: 0u32, has_owner_identity: true, has_carrier_identity: true, origins_start: 0u32, origins_len: 1u32, carriers_len: 1u32 }];
+    require_true(|ver|::validate_identity_formation_rows(@row_inv[..], @spans_bad[..], true, 1u64) == |ver|::VERIFY_ERR_INVALID_ORIGINS);
+
+    // Theorem citation strict ordering and O(log N) site range partition points.
+    let cits: [|ver|::TheoremCitationKey; 4] = [
+        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 0u32 },
+        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 },
+        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 1u32 },
+        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 0u32 }
+    ];
+    require_true(|ver|::validate_citation_order(@cits[..]) == |ver|::VERIFY_OK);
+    let r25: |ver|::CitationRange = |ver|::citation_range_for_site(@cits[..], 2u64, 5u64);
+    require_true(r25.start == 1u64 && r25.end == 3u64);
+    let r_miss: |ver|::CitationRange = |ver|::citation_range_for_site(@cits[..], 2u64, 7u64);
+    require_true(r_miss.start == r_miss.end);
+
+    // Closed callable catalog binary search.
+    let callables: [u64; 3] = [10u64, 42u64, 99u64];
+    require_true(|ver|::closed_callable_contains(@callables[..], 10u64));
+    require_true(|ver|::closed_callable_contains(@callables[..], 42u64));
+    require_true(|ver|::closed_callable_contains(@callables[..], 99u64));
+    require_true(!|ver|::closed_callable_contains(@callables[..], 41u64));
 }
