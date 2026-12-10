@@ -352,21 +352,14 @@ fn two(
     reader: &mut Reader<'_>,
     children: &mut TableChildren<'_, ScalarTerm>,
 ) -> Result<(ScalarTerm, ScalarTerm), CodecError> {
-    let mut operands = children.take(reader, 2)?.into_iter();
-    match (operands.next(), operands.next()) {
-        (Some(left), Some(right)) => Ok((left, right)),
-        _ => Err(CodecError::NonCanonicalTermTable("scalar term")),
-    }
+    children.take_two(reader)
 }
 
 fn one(
     reader: &mut Reader<'_>,
     children: &mut TableChildren<'_, ScalarTerm>,
 ) -> Result<ScalarTerm, CodecError> {
-    children
-        .take(reader, 1)?
-        .pop()
-        .ok_or(CodecError::NonCanonicalTermTable("scalar term"))
+    children.take_one(reader)
 }
 
 fn binary_row(

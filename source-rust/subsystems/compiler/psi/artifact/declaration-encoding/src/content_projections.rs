@@ -87,38 +87,28 @@ impl TermEncoding for CapacityTable {
         children: &mut TableChildren<'_, Self::Term>,
     ) -> Result<Self::Term, CodecError> {
         let tag = reader.u8()?;
-        let arity = match tag {
-            1..=3 => 0,
-            4 => 1,
-            5..=7 => 2,
-            tag => return Err(CodecError::InvalidTag("ContentProjectionScalar", tag)),
-        };
-        let leaf = match tag {
-            1 => Some(ContentProjectionScalar::SubjectField(
-                reader.strings("program-local capacity field path")?,
-            )),
-            2 => Some(ContentProjectionScalar::RuntimeScalarEmbedding(
-                reader.strings("program-local capacity field path")?,
-            )),
-            3 => Some(ContentProjectionScalar::Natural(
-                reader.string("program-local natural")?,
-            )),
-            _ => None,
-        };
-        if let Some(leaf) = leaf {
-            return Ok(leaf);
-        }
-        let mut operands = children.take(reader, arity)?.into_iter().map(Box::new);
-        let mut operand = || {
-            operands
-                .next()
-                .ok_or(CodecError::NonCanonicalTermTable(Self::LABEL))
-        };
         Ok(match tag {
-            4 => ContentProjectionScalar::Successor(operand()?),
-            5 => ContentProjectionScalar::Add(operand()?, operand()?),
-            6 => ContentProjectionScalar::Subtract(operand()?, operand()?),
-            _ => ContentProjectionScalar::Multiply(operand()?, operand()?),
+            1 => ContentProjectionScalar::SubjectField(
+                reader.strings("program-local capacity field path")?,
+            ),
+            2 => ContentProjectionScalar::RuntimeScalarEmbedding(
+                reader.strings("program-local capacity field path")?,
+            ),
+            3 => ContentProjectionScalar::Natural(reader.string("program-local natural")?),
+            4 => ContentProjectionScalar::Successor(Box::new(children.take_one(reader)?)),
+            5 => {
+                let (left, right) = children.take_two(reader)?;
+                ContentProjectionScalar::Add(Box::new(left), Box::new(right))
+            }
+            6 => {
+                let (left, right) = children.take_two(reader)?;
+                ContentProjectionScalar::Subtract(Box::new(left), Box::new(right))
+            }
+            7 => {
+                let (left, right) = children.take_two(reader)?;
+                ContentProjectionScalar::Multiply(Box::new(left), Box::new(right))
+            }
+            tag => return Err(CodecError::InvalidTag("ContentProjectionScalar", tag)),
         })
     }
 }

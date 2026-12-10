@@ -1,0 +1,827 @@
+// Port of postorder term-table framing (`terms/table.rs`), IEEE float / canonical
+// structural field codecs (`structural_fields.rs`), structural place kinds (`places.rs`),
+// and capacity-scalar postorder wire encoding (`content_projections.rs`) from
+// `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/`.
+
+use error.omg as err;
+use wire.omg as w;
+
+// --- IEEE float & canonical structural field tags (`structural_fields.rs`) ---
+
+public const IEEE_FMT_BINARY32: u8 = 1u8;
+public const IEEE_FMT_BINARY64: u8 = 2u8;
+
+public const IEEE_CMP_EQUAL: u8 = 1u8;
+public const IEEE_CMP_NOT_EQUAL: u8 = 2u8;
+public const IEEE_CMP_LESS_THAN: u8 = 3u8;
+public const IEEE_CMP_LESS_OR_EQUAL: u8 = 4u8;
+public const IEEE_CMP_NOT_LESS_THAN: u8 = 5u8;
+public const IEEE_CMP_NOT_LESS_OR_EQUAL: u8 = 6u8;
+
+public const CANON_SEG_FIELD: u8 = 1u8;
+public const CANON_SEG_FIXED_INDEX: u8 = 2u8;
+public const CANON_SEG_CASE: u8 = 3u8;
+public const CANON_SEG_REFERENT: u8 = 4u8;
+
+// --- Structural place kind tags (`places.rs`) ---
+
+public const PLACE_PARAMETER: u8 = 1u8;
+public const PLACE_RESULT: u8 = 2u8;
+public const PLACE_TRIVIAL_AFFINE_LOCAL: u8 = 3u8;
+public const PLACE_BYTE_SEQUENCE_LITERAL: u8 = 4u8;
+public const PLACE_PROVIDER_ATTACHMENT: u8 = 5u8;
+public const PLACE_OPERATION_RESULT: u8 = 6u8;
+public const PLACE_TRIVIAL_AFFINE_LOCAL_CONSTRUCTED: u8 = 7u8;
+public const PLACE_BLOCK_PARAMETER: u8 = 8u8;
+
+public const REF_ORIGIN_ELEMENT: u8 = 9u8;
+public const PATH_SEG_ALL_ELEMENTS: u8 = 10u8;
+
+// --- Capacity scalar postorder node tags (`content_projections.rs`) ---
+
+public const CAP_EXPR_INTERVAL_SET: u8 = 1u8;
+public const CAP_EXPR_COUNTED_QUANTITY: u8 = 2u8;
+
+public const CAP_SCALAR_SUBJECT_FIELD: u8 = 1u8;
+public const CAP_SCALAR_RUNTIME_EMBEDDING: u8 = 2u8;
+public const CAP_SCALAR_NATURAL: u8 = 3u8;
+public const CAP_SCALAR_SUCCESSOR: u8 = 4u8;
+public const CAP_SCALAR_ADD: u8 = 5u8;
+public const CAP_SCALAR_SUBTRACT: u8 = 6u8;
+public const CAP_SCALAR_MULTIPLY: u8 = 7u8;
+
+// --- Postorder term-table stack verifier (`terms/table.rs`) ---
+
+public const TERM_STACK_CAP: u64 = 64u64;
+
+// Tracks unconsumed row handles during postorder decoding with zero heap allocation.
+public data TermTableStack [copy] {
+    row_count: u32;
+    current_row: u32;
+    len: u64;
+    handles: [u32; 64];
+}
+
+public data TermTableBeginResult [copy] {
+    status: u8;
+    stack: TermTableStack;
+}
+
+public data TakeOneHandleResult [copy] {
+    status: u8;
+    child: u32;
+}
+
+public data TakeTwoHandlesResult [copy] {
+    status: u8;
+    left: u32;
+    right: u32;
+}
+
+public machine term_table_begin(
+    rd: @mutable |w|::WireReader,
+    input: @[u8],
+    minimum_row_bytes: u64
+) -> TermTableBeginResult
+    requires minimum_row_bytes >= 1u64
+    terminates?
+{
+    mutable st: TermTableStack;
+    st.row_count = 0u32;
+    st.current_row = 0u32;
+    st.len = 0u64;
+    let cnt: |w|::ReadU64Result = |w|::read_bounded_count(rd, input, minimum_row_bytes);
+    match cnt.status != |err|::CODEC_OK {
+        true -> TermTableBeginResult { status: cnt.status, stack: st },
+        false ->
+            match cnt.value > |w|::U32_MAX_U64 {
+                true -> TermTableBeginResult { status: |err|::CODEC_ERR_COLLECTION_TOO_LONG, stack: st },
+                false -> {
+                    st.row_count = cnt.value as u32;
+                    TermTableBeginResult { status: |err|::CODEC_OK, stack: st }
+                }
+            }
+    }
+}
+
+// Validates `count` child handles in order against the top of the unconsumed stack,
+// preserving exact error order (`UnexpectedEnd` -> `TermTableForwardRef` -> `NonCanonicalTermTable`).
+public machine term_table_take_n(
+    st: @mutable TermTableStack,
+    rd: @mutable |w|::WireReader,
+    input: @[u8],
+    count: u64
+) -> u8
+    terminates?
+{
+    let cur_len: u64 = st.len;
+    let has_enough: bool = cur_len >= count;
+    let base: u64 = match has_enough {
+        true -> cur_len - count,
+        false -> 0u64
+    };
+    let status: u8 = check_handles(st, rd, input, has_enough, base, 0u64, count);
+    match status != |err|::CODEC_OK {
+        true -> status,
+        false ->
+            match has_enough {
+                false -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                true -> {
+                    st.len = base;
+                    |err|::CODEC_OK
+                }
+            }
+    }
+
+    machine check_handles(
+        s: @TermTableStack,
+        r: @mutable |w|::WireReader,
+        buf: @[u8],
+        enough: bool,
+        b: u64,
+        pos: u64,
+        n: u64
+    ) -> u8
+        requires pos <= n
+        terminates?
+    {
+        match pos == n {
+            true -> |err|::CODEC_OK,
+            false -> {
+                let h: |w|::ReadU32Result = |w|::read_u32(r, buf);
+                match h.status != |err|::CODEC_OK {
+                    true -> h.status,
+                    false ->
+                        match h.value >= s.current_row {
+                            true -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
+                            false ->
+                                match enough && b <= TERM_STACK_CAP && pos < TERM_STACK_CAP - b {
+                                    false -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                                    true ->
+                                        match s.handles[b + pos] == h.value {
+                                            false -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                                            true -> check_handles(s, r, buf, enough, b, pos + 1u64, n)
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine term_table_take_one(
+    st: @mutable TermTableStack,
+    rd: @mutable |w|::WireReader,
+    input: @[u8]
+) -> TakeOneHandleResult
+    terminates?
+{
+    let h: |w|::ReadU32Result = |w|::read_u32(rd, input);
+    match h.status != |err|::CODEC_OK {
+        true -> TakeOneHandleResult { status: h.status, child: 0u32 },
+        false ->
+            match h.value >= st.current_row {
+                true -> TakeOneHandleResult { status: |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF, child: 0u32 },
+                false ->
+                    match st.len == 0u64 || st.len > TERM_STACK_CAP {
+                        true -> TakeOneHandleResult {
+                                status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                                child: 0u32
+                            },
+                        false -> {
+                            let top: u64 = st.len - 1u64;
+                            match st.handles[top] != h.value {
+                                true -> TakeOneHandleResult {
+                                        status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                                        child: 0u32
+                                    },
+                                false -> {
+                                    st.len = top;
+                                    TakeOneHandleResult { status: |err|::CODEC_OK, child: h.value }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine term_table_take_two(
+    st: @mutable TermTableStack,
+    rd: @mutable |w|::WireReader,
+    input: @[u8]
+) -> TakeTwoHandlesResult
+    terminates?
+{
+    let h0: |w|::ReadU32Result = |w|::read_u32(rd, input);
+    match h0.status != |err|::CODEC_OK {
+        true -> TakeTwoHandlesResult { status: h0.status, left: 0u32, right: 0u32 },
+        false ->
+            match h0.value >= st.current_row {
+                true -> TakeTwoHandlesResult {
+                        status: |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
+                        left: 0u32,
+                        right: 0u32
+                    },
+                false ->
+                    match st.len < 2u64 || st.len > TERM_STACK_CAP {
+                        true -> TakeTwoHandlesResult {
+                                status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                                left: 0u32,
+                                right: 0u32
+                            },
+                        false -> {
+                            let base: u64 = st.len - 2u64;
+                            match st.handles[base] != h0.value {
+                                true -> TakeTwoHandlesResult {
+                                        status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                                        left: 0u32,
+                                        right: 0u32
+                                    },
+                                false -> {
+                                    let h1: |w|::ReadU32Result = |w|::read_u32(rd, input);
+                                    match h1.status != |err|::CODEC_OK {
+                                        true -> TakeTwoHandlesResult { status: h1.status, left: 0u32, right: 0u32 },
+                                        false ->
+                                            match h1.value >= st.current_row {
+                                                true -> TakeTwoHandlesResult {
+                                                        status: |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
+                                                        left: 0u32,
+                                                        right: 0u32
+                                                    },
+                                                false ->
+                                                    match st.handles[base + 1u64] != h1.value {
+                                                        true ->
+                                                            TakeTwoHandlesResult {
+                                                                status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                                                                left: 0u32,
+                                                                right: 0u32
+                                                            },
+                                                        false -> {
+                                                            st.len = base;
+                                                            TakeTwoHandlesResult { status: |err|::CODEC_OK, left: h0.value, right: h1.value }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine term_table_push_row(
+    st: @mutable TermTableStack
+) -> u8
+    terminates?
+{
+    match st.len >= TERM_STACK_CAP || st.current_row >= st.row_count {
+        true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+        false -> {
+            st.handles[st.len] = st.current_row;
+            st.len = st.len + 1u64;
+            st.current_row = st.current_row + 1u32;
+            |err|::CODEC_OK
+        }
+    }
+}
+
+public machine term_table_finish_single_root(
+    st: @TermTableStack
+) -> u8
+    terminates?
+{
+    match st.current_row == st.row_count && st.len == 1u64 {
+        true -> |err|::CODEC_OK,
+        false -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE
+    }
+}
+
+// --- IEEE float & canonical structural field codecs (`structural_fields.rs`) ---
+
+public data CanonicalStructuralSegment [copy] {
+    tag: u8;
+    id_or_index: u64;
+}
+
+public data ReadCanonicalSegmentResult [copy] {
+    status: u8;
+    segment: CanonicalStructuralSegment;
+}
+
+public machine encode_ieee_float_format(
+    wr: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    format: u8
+) -> u8
+    terminates?
+{
+    match format == IEEE_FMT_BINARY32 || format == IEEE_FMT_BINARY64 {
+        false -> |err|::CODEC_ERR_INVALID_TAG,
+        true -> |w|::write_u8(wr, buf, format)
+    }
+}
+
+public machine decode_ieee_float_format(
+    rd: @mutable |w|::WireReader,
+    input: @[u8]
+) -> |w|::ReadU8Result
+    terminates?
+{
+    let r: |w|::ReadU8Result = |w|::read_u8(rd, input);
+    match r.status != |err|::CODEC_OK {
+        true -> r,
+        false ->
+            match r.value == IEEE_FMT_BINARY32 || r.value == IEEE_FMT_BINARY64 {
+                true -> r,
+                false -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+            }
+    }
+}
+
+public machine encode_ieee_float_comparison_kind(
+    wr: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    kind: u8
+) -> u8
+    terminates?
+{
+    match kind >= IEEE_CMP_EQUAL && kind <= IEEE_CMP_NOT_LESS_OR_EQUAL {
+        false -> |err|::CODEC_ERR_INVALID_TAG,
+        true -> |w|::write_u8(wr, buf, kind)
+    }
+}
+
+public machine decode_ieee_float_comparison_kind(
+    rd: @mutable |w|::WireReader,
+    input: @[u8]
+) -> |w|::ReadU8Result
+    terminates?
+{
+    let r: |w|::ReadU8Result = |w|::read_u8(rd, input);
+    match r.status != |err|::CODEC_OK {
+        true -> r,
+        false ->
+            match r.value >= IEEE_CMP_EQUAL && r.value <= IEEE_CMP_NOT_LESS_OR_EQUAL {
+                true -> r,
+                false -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+            }
+    }
+}
+
+public machine encode_canonical_structural_segment(
+    wr: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    seg: CanonicalStructuralSegment
+) -> u8
+    terminates?
+{
+    match seg.tag == CANON_SEG_REFERENT {
+        true -> |w|::write_u8(wr, buf, CANON_SEG_REFERENT),
+        false ->
+            match seg.tag == CANON_SEG_FIELD || seg.tag == CANON_SEG_CASE {
+                true ->
+                    match seg.id_or_index == 0u64 {
+                        true -> |err|::CODEC_ERR_ZERO_IDENTITY,
+                        false -> {
+                            let s0: u8 = |w|::write_u8(wr, buf, seg.tag);
+                            match s0 != |err|::CODEC_OK {
+                                true -> s0,
+                                false -> |w|::write_u64(wr, buf, seg.id_or_index)
+                            }
+                        }
+                    },
+                false ->
+                    match seg.tag == CANON_SEG_FIXED_INDEX {
+                        true -> {
+                            let s0: u8 = |w|::write_u8(wr, buf, CANON_SEG_FIXED_INDEX);
+                            match s0 != |err|::CODEC_OK {
+                                true -> s0,
+                                false -> |w|::write_u64(wr, buf, seg.id_or_index)
+                            }
+                        },
+                        false -> |err|::CODEC_ERR_INVALID_TAG
+                    }
+            }
+    }
+}
+
+public machine decode_canonical_structural_segment(
+    rd: @mutable |w|::WireReader,
+    input: @[u8]
+) -> ReadCanonicalSegmentResult
+    terminates?
+{
+    let empty: CanonicalStructuralSegment = CanonicalStructuralSegment { tag: 0u8, id_or_index: 0u64 };
+    let t: |w|::ReadU8Result = |w|::read_u8(rd, input);
+    match t.status != |err|::CODEC_OK {
+        true -> ReadCanonicalSegmentResult { status: t.status, segment: empty },
+        false ->
+            match t.value == CANON_SEG_REFERENT {
+                true ->
+                    ReadCanonicalSegmentResult {
+                        status: |err|::CODEC_OK,
+                        segment: CanonicalStructuralSegment { tag: CANON_SEG_REFERENT, id_or_index: 0u64 }
+                    },
+                false ->
+                    match t.value == CANON_SEG_FIELD || t.value == CANON_SEG_CASE {
+                        true -> {
+                            let id: |w|::ReadU64Result = |w|::read_id(rd, input);
+                            match id.status != |err|::CODEC_OK {
+                                true -> ReadCanonicalSegmentResult { status: id.status, segment: empty },
+                                false ->
+                                    ReadCanonicalSegmentResult {
+                                        status: |err|::CODEC_OK,
+                                        segment: CanonicalStructuralSegment { tag: t.value, id_or_index: id.value }
+                                    }
+                            }
+                        },
+                        false ->
+                            match t.value == CANON_SEG_FIXED_INDEX {
+                                true -> {
+                                    let ix: |w|::ReadU64Result = |w|::read_u64(rd, input);
+                                    match ix.status != |err|::CODEC_OK {
+                                        true -> ReadCanonicalSegmentResult { status: ix.status, segment: empty },
+                                        false ->
+                                            ReadCanonicalSegmentResult {
+                                                status: |err|::CODEC_OK,
+                                                segment: CanonicalStructuralSegment { tag: CANON_SEG_FIXED_INDEX, id_or_index: ix.value }
+                                            }
+                                    }
+                                },
+                                false -> ReadCanonicalSegmentResult { status: |err|::CODEC_ERR_INVALID_TAG, segment: empty }
+                            }
+                    }
+            }
+    }
+}
+
+// --- Structural place kind codec (`places.rs`) ---
+
+public data StructuralPlaceKindRecord [copy] {
+    tag: u8;
+    u32_field: u32;
+    id_a: u64;
+    id_b: u64;
+    id_c: u64;
+    construction_index: u64;
+}
+
+public data ReadStructuralPlaceKindResult [copy] {
+    status: u8;
+    record: StructuralPlaceKindRecord;
+}
+
+public machine encode_structural_place_kind(
+    wr: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    rec: StructuralPlaceKindRecord
+) -> u8
+    terminates?
+{
+    let t: u8 = rec.tag;
+    match t < PLACE_PARAMETER || t > PLACE_BLOCK_PARAMETER {
+        true -> |err|::CODEC_ERR_INVALID_TAG,
+        false -> {
+            let s0: u8 = |w|::write_u8(wr, buf, t);
+            match s0 != |err|::CODEC_OK {
+                true -> s0,
+                false ->
+                    match t == PLACE_PARAMETER {
+                        true -> |w|::write_u32(wr, buf, rec.u32_field),
+                        false ->
+                            match t == PLACE_RESULT {
+                                true -> |err|::CODEC_OK,
+                                false ->
+                                    match t == PLACE_TRIVIAL_AFFINE_LOCAL || t == PLACE_BYTE_SEQUENCE_LITERAL {
+                                        true -> {
+                                            let s1: u8 = |w|::write_u32(wr, buf, rec.u32_field);
+                                            match s1 != |err|::CODEC_OK {
+                                                true -> s1,
+                                                false -> |w|::write_u64(wr, buf, rec.id_a)
+                                            }
+                                        },
+                                        false ->
+                                            match t == PLACE_TRIVIAL_AFFINE_LOCAL_CONSTRUCTED {
+                                                true -> {
+                                                    let s1: u8 = |w|::write_u32(wr, buf, rec.u32_field);
+                                                    match s1 != |err|::CODEC_OK {
+                                                        true -> s1,
+                                                        false -> {
+                                                            let s2: u8 = |w|::write_u64(wr, buf, rec.id_a);
+                                                            match s2 != |err|::CODEC_OK {
+                                                                true -> s2,
+                                                                false -> {
+                                                                    let s3: u8 = |w|::write_u64(wr, buf, rec.id_b);
+                                                                    match s3 != |err|::CODEC_OK {
+                                                                        true -> s3,
+                                                                        false -> |w|::write_u64(wr, buf, rec.construction_index)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false ->
+                                                    match t == PLACE_PROVIDER_ATTACHMENT {
+                                                        true -> {
+                                                            let s1: u8 = |w|::write_u64(wr, buf, rec.id_a);
+                                                            match s1 != |err|::CODEC_OK {
+                                                                true -> s1,
+                                                                false -> {
+                                                                    let s2: u8 = |w|::write_u64(wr, buf, rec.id_b);
+                                                                    match s2 != |err|::CODEC_OK {
+                                                                        true -> s2,
+                                                                        false -> |w|::write_u64(wr, buf, rec.id_c)
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match t == PLACE_OPERATION_RESULT {
+                                                                true -> {
+                                                                    let s1: u8 = |w|::write_u64(wr, buf, rec.id_a);
+                                                                    match s1 != |err|::CODEC_OK {
+                                                                        true -> s1,
+                                                                        false -> |w|::write_u64(wr, buf, rec.id_b)
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    // PLACE_BLOCK_PARAMETER: block id + u32 position
+                                                                    let s1: u8 = |w|::write_u64(wr, buf, rec.id_a);
+                                                                    match s1 != |err|::CODEC_OK {
+                                                                        true -> s1,
+                                                                        false -> |w|::write_u32(wr, buf, rec.u32_field)
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine decode_structural_place_kind(
+    rd: @mutable |w|::WireReader,
+    input: @[u8]
+) -> ReadStructuralPlaceKindResult
+    terminates?
+{
+    mutable out: StructuralPlaceKindRecord = StructuralPlaceKindRecord {
+        tag: 0u8,
+        u32_field: 0u32,
+        id_a: 0u64,
+        id_b: 0u64,
+        id_c: 0u64,
+        construction_index: 0u64
+    };
+    let t: |w|::ReadU8Result = |w|::read_u8(rd, input);
+    match t.status != |err|::CODEC_OK {
+        true -> ReadStructuralPlaceKindResult { status: t.status, record: out },
+        false -> {
+            out.tag = t.value;
+            match t.value == PLACE_PARAMETER {
+                true -> {
+                    let pos: |w|::ReadU32Result = |w|::read_u32(rd, input);
+                    match pos.status != |err|::CODEC_OK {
+                        true -> ReadStructuralPlaceKindResult { status: pos.status, record: out },
+                        false -> {
+                            out.u32_field = pos.value;
+                            ReadStructuralPlaceKindResult { status: |err|::CODEC_OK, record: out }
+                        }
+                    }
+                },
+                false ->
+                    match t.value == PLACE_RESULT {
+                        true -> ReadStructuralPlaceKindResult { status: |err|::CODEC_OK, record: out },
+                        false ->
+                            match t.value == PLACE_TRIVIAL_AFFINE_LOCAL || t.value == PLACE_BYTE_SEQUENCE_LITERAL {
+                                true -> {
+                                    let ord: |w|::ReadU32Result = |w|::read_u32(rd, input);
+                                    match ord.status != |err|::CODEC_OK {
+                                        true -> ReadStructuralPlaceKindResult { status: ord.status, record: out },
+                                        false -> {
+                                            let st: |w|::ReadU64Result = |w|::read_id(rd, input);
+                                            match st.status != |err|::CODEC_OK {
+                                                true -> ReadStructuralPlaceKindResult { status: st.status, record: out },
+                                                false -> {
+                                                    out.u32_field = ord.value;
+                                                    out.id_a = st.value;
+                                                    ReadStructuralPlaceKindResult { status: |err|::CODEC_OK, record: out }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match t.value == PLACE_TRIVIAL_AFFINE_LOCAL_CONSTRUCTED {
+                                        true -> {
+                                            let ord: |w|::ReadU32Result = |w|::read_u32(rd, input);
+                                            match ord.status != |err|::CODEC_OK {
+                                                true -> ReadStructuralPlaceKindResult { status: ord.status, record: out },
+                                                false -> {
+                                                    let st: |w|::ReadU64Result = |w|::read_id(rd, input);
+                                                    match st.status != |err|::CODEC_OK {
+                                                        true -> ReadStructuralPlaceKindResult { status: st.status, record: out },
+                                                        false -> {
+                                                            let root_st: |w|::ReadU64Result = |w|::read_id(rd, input);
+                                                            match root_st.status != |err|::CODEC_OK {
+                                                                true -> ReadStructuralPlaceKindResult { status: root_st.status, record: out },
+                                                                false -> {
+                                                                    let cidx: |w|::ReadU64Result = |w|::read_u64(rd, input);
+                                                                    match cidx.status != |err|::CODEC_OK {
+                                                                        true -> ReadStructuralPlaceKindResult { status: cidx.status, record: out },
+                                                                        false -> {
+                                                                            out.u32_field = ord.value;
+                                                                            out.id_a = st.value;
+                                                                            out.id_b = root_st.value;
+                                                                            out.construction_index = cidx.value;
+                                                                            ReadStructuralPlaceKindResult { status: |err|::CODEC_OK, record: out }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false ->
+                                            match t.value == PLACE_PROVIDER_ATTACHMENT {
+                                                true -> {
+                                                    let a: |w|::ReadU64Result = |w|::read_id(rd, input);
+                                                    match a.status != |err|::CODEC_OK {
+                                                        true -> ReadStructuralPlaceKindResult { status: a.status, record: out },
+                                                        false -> {
+                                                            let f: |w|::ReadU64Result = |w|::read_id(rd, input);
+                                                            match f.status != |err|::CODEC_OK {
+                                                                true -> ReadStructuralPlaceKindResult { status: f.status, record: out },
+                                                                false -> {
+                                                                    let b: |w|::ReadU64Result = |w|::read_id(rd, input);
+                                                                    match b.status != |err|::CODEC_OK {
+                                                                        true -> ReadStructuralPlaceKindResult { status: b.status, record: out },
+                                                                        false -> {
+                                                                            out.id_a = a.value;
+                                                                            out.id_b = f.value;
+                                                                            out.id_c = b.value;
+                                                                            ReadStructuralPlaceKindResult { status: |err|::CODEC_OK, record: out }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false ->
+                                                    match t.value == PLACE_OPERATION_RESULT {
+                                                        true -> {
+                                                            let prod: |w|::ReadU64Result = |w|::read_id(rd, input);
+                                                            match prod.status != |err|::CODEC_OK {
+                                                                true -> ReadStructuralPlaceKindResult { status: prod.status, record: out },
+                                                                false -> {
+                                                                    let st: |w|::ReadU64Result = |w|::read_id(rd, input);
+                                                                    match st.status != |err|::CODEC_OK {
+                                                                        true -> ReadStructuralPlaceKindResult { status: st.status, record: out },
+                                                                        false -> {
+                                                                            out.id_a = prod.value;
+                                                                            out.id_b = st.value;
+                                                                            ReadStructuralPlaceKindResult { status: |err|::CODEC_OK, record: out }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match t.value == PLACE_BLOCK_PARAMETER {
+                                                                true -> {
+                                                                    let blk: |w|::ReadU64Result = |w|::read_id(rd, input);
+                                                                    match blk.status != |err|::CODEC_OK {
+                                                                        true -> ReadStructuralPlaceKindResult { status: blk.status, record: out },
+                                                                        false -> {
+                                                                            let pos: |w|::ReadU32Result = |w|::read_u32(rd, input);
+                                                                            match pos.status != |err|::CODEC_OK {
+                                                                                true -> ReadStructuralPlaceKindResult { status: pos.status, record: out },
+                                                                                false -> {
+                                                                                    out.id_a = blk.value;
+                                                                                    out.u32_field = pos.value;
+                                                                                    ReadStructuralPlaceKindResult { status: |err|::CODEC_OK, record: out }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> ReadStructuralPlaceKindResult { status: |err|::CODEC_ERR_INVALID_TAG, record: out }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// --- Capacity scalar postorder wire validator (`content_projections.rs`) ---
+
+// Validates one postorder `ContentProjectionScalar` table directly from wire bytes
+// using `TermTableStack` (zero heap allocation, exact postorder tree check).
+public machine validate_capacity_scalar_wire(
+    rd: @mutable |w|::WireReader,
+    input: @[u8]
+) -> u8
+    terminates?
+{
+    let beg: TermTableBeginResult = term_table_begin(rd, input, 1u64);
+    match beg.status != |err|::CODEC_OK {
+        true -> beg.status,
+        false -> {
+            mutable st: TermTableStack = beg.stack;
+            let total_rows: u64 = st.row_count as u64;
+            let row_status: u8 = decode_all(@mutable st, rd, input, total_rows);
+            match row_status != |err|::CODEC_OK {
+                true -> row_status,
+                false -> term_table_finish_single_root(@st)
+            }
+        }
+    }
+
+    machine skip_strings(
+        r: @mutable |w|::WireReader,
+        buf: @[u8],
+        rem: u64
+    ) -> u8
+        terminates?
+    {
+        match rem == 0u64 {
+            true -> |err|::CODEC_OK,
+            false -> {
+                let sp: |w|::ReadSpanResult = |w|::read_string_span(r, buf);
+                match sp.status != |err|::CODEC_OK {
+                    true -> sp.status,
+                    false -> skip_strings(r, buf, rem - 1u64)
+                }
+            }
+        }
+    }
+
+    machine decode_all(
+        s: @mutable TermTableStack,
+        r: @mutable |w|::WireReader,
+        buf: @[u8],
+        rem: u64
+    ) -> u8
+        terminates?
+    {
+        match rem == 0u64 {
+            true -> |err|::CODEC_OK,
+            false -> {
+                let tag: |w|::ReadU8Result = |w|::read_u8(r, buf);
+                match tag.status != |err|::CODEC_OK {
+                    true -> tag.status,
+                    false -> {
+                        let body_status: u8 = match tag.value == CAP_SCALAR_SUBJECT_FIELD || tag.value == CAP_SCALAR_RUNTIME_EMBEDDING {
+                            true -> {
+                                let cnt: |w|::ReadU64Result = |w|::read_bounded_count(r, buf, 4u64);
+                                match cnt.status != |err|::CODEC_OK {
+                                    true -> cnt.status,
+                                    false -> skip_strings(r, buf, cnt.value)
+                                }
+                            },
+                            false ->
+                                match tag.value == CAP_SCALAR_NATURAL {
+                                    true -> |w|::read_string_span(r, buf).status,
+                                    false ->
+                                        match tag.value == CAP_SCALAR_SUCCESSOR {
+                                            true -> term_table_take_one(s, r, buf).status,
+                                            false ->
+                                                match tag.value >= CAP_SCALAR_ADD && tag.value <= CAP_SCALAR_MULTIPLY {
+                                                    true -> term_table_take_two(s, r, buf).status,
+                                                    false -> |err|::CODEC_ERR_INVALID_TAG
+                                                }
+                                        }
+                                }
+                        };
+                        match body_status != |err|::CODEC_OK {
+                            true -> body_status,
+                            false -> {
+                                let push_st: u8 = term_table_push_row(s);
+                                match push_st != |err|::CODEC_OK {
+                                    true -> push_st,
+                                    false -> decode_all(s, r, buf, rem - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -456,13 +456,10 @@ fn read_proposition_row(
             Proposition::Conjunction(children.take(reader, count)?)
         }
         8 => {
-            let mut operands = children.take(reader, 2)?.into_iter();
-            match (operands.next(), operands.next()) {
-                (Some(premise), Some(conclusion)) => Proposition::Implication {
-                    premise: Box::new(premise),
-                    conclusion: Box::new(conclusion),
-                },
-                _ => return Err(CodecError::NonCanonicalTermTable("proposition")),
+            let (premise, conclusion) = children.take_two(reader)?;
+            Proposition::Implication {
+                premise: Box::new(premise),
+                conclusion: Box::new(conclusion),
             }
         }
         9 => {
@@ -516,32 +513,22 @@ fn read_proposition_row(
             target: decode_ieee_float_format(reader)?,
         },
         23 => Proposition::DeclarationIdentity(read_identity(reader)?),
-        24 => {
-            let mut operands = children.take(reader, 1)?.into_iter();
-            match operands.next() {
-                Some(inner) => Proposition::IsMere(Box::new(inner)),
-                None => return Err(CodecError::NonCanonicalTermTable("proposition")),
-            }
-        }
+        24 => Proposition::IsMere(Box::new(children.take_one(reader)?)),
         tag @ (26 | 27) => {
-            let mut operands = children.take(reader, 1)?.into_iter();
-            match (tag, operands.next()) {
-                (26, Some(inner)) => Proposition::Squash(Box::new(inner)),
-                (_, Some(inner)) => Proposition::Boxed(Box::new(inner)),
-                (_, None) => return Err(CodecError::NonCanonicalTermTable("proposition")),
+            let inner = Box::new(children.take_one(reader)?);
+            match tag {
+                26 => Proposition::Squash(inner),
+                _ => Proposition::Boxed(inner),
             }
         }
         25 => {
             let carrier = reader.id("StructuralTypeId")?;
             let binder = reader.id("PlaceId")?;
-            let mut operands = children.take(reader, 1)?.into_iter();
-            match operands.next() {
-                Some(body) => Proposition::Universal {
-                    carrier,
-                    binder,
-                    body: Box::new(body),
-                },
-                None => return Err(CodecError::NonCanonicalTermTable("proposition")),
+            let body = Box::new(children.take_one(reader)?);
+            Proposition::Universal {
+                carrier,
+                binder,
+                body,
             }
         }
         28 => Proposition::PortWritten {

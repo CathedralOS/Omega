@@ -3,6 +3,7 @@
 use error.omg as err;
 use wire.omg as w;
 use tags.omg;
+use terms_table_and_fields.omg as ttf;
 
 public trait PsiDeclarationEncodingTests {
     machine run()
@@ -13,18 +14,15 @@ public trait PsiDeclarationEncodingTests {
 machine require_true(
     ok: bool
 )
+    ensures ok
     crashes? Trap
 {
-    transition ok {
-        true -> pass(),
-        _ -> fail()
-    }
-    machine pass() {
-    }
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
     }
 }
 
@@ -410,4 +408,133 @@ public machine test_declaration_record_roundtrips_and_crash_routes()
     let k_preds_bad: [u64; 2] = [20u64, 10u64];
     require_true(|tags|::crash_route_guards_canonical(@g_preds[..], @k_preds_ok[..]));
     require_true(!|tags|::crash_route_guards_canonical(@g_preds[..], @k_preds_bad[..]));
+}
+
+public machine test_postorder_term_table_and_capacity_scalar_wire()
+    satisfies PsiDeclarationEncodingTests::run
+    crashes? Trap
+    terminates?
+{
+    // Build a 4-row postorder capacity scalar: Add(Successor(Natural("7")), Natural("3"))
+    // Row 0: Natural("7")
+    // Row 1: Successor(0)
+    // Row 2: Natural("3")
+    // Row 3: Add(1, 2)
+    mutable buf: [u8; 64];
+    mutable wr: |w|::WireWriter = |w|::writer_new();
+    require_true(|w|::write_u32(@mutable wr, @mutable buf[..], 4u32) == |err|::CODEC_OK);
+    // Row 0
+    require_true(|w|::write_u8(@mutable wr, @mutable buf[..], |ttf|::CAP_SCALAR_NATURAL) == |err|::CODEC_OK);
+    require_true(|w|::write_string(@mutable wr, @mutable buf[..], "7") == |err|::CODEC_OK);
+    // Row 1
+    require_true(|w|::write_u8(@mutable wr, @mutable buf[..], |ttf|::CAP_SCALAR_SUCCESSOR) == |err|::CODEC_OK);
+    require_true(|w|::write_u32(@mutable wr, @mutable buf[..], 0u32) == |err|::CODEC_OK);
+    // Row 2
+    require_true(|w|::write_u8(@mutable wr, @mutable buf[..], |ttf|::CAP_SCALAR_NATURAL) == |err|::CODEC_OK);
+    require_true(|w|::write_string(@mutable wr, @mutable buf[..], "3") == |err|::CODEC_OK);
+    // Row 3
+    require_true(|w|::write_u8(@mutable wr, @mutable buf[..], |ttf|::CAP_SCALAR_ADD) == |err|::CODEC_OK);
+    let handle_offset: u64 = wr.offset;
+    require_true(|w|::write_u32(@mutable wr, @mutable buf[..], 1u32) == |err|::CODEC_OK);
+    require_true(|w|::write_u32(@mutable wr, @mutable buf[..], 2u32) == |err|::CODEC_OK);
+    let end_off: u64 = wr.offset;
+    require_true(end_off <= 64u64 && handle_offset <= 60u64);
+
+    // Valid postorder tree validates cleanly and consumes all bytes.
+    mutable rd: |w|::WireReader = |w|::reader_new();
+    require_true(|ttf|::validate_capacity_scalar_wire(@mutable rd, @buf[0u64..end_off]) == |err|::CODEC_OK);
+    require_true(|w|::reader_remaining(@rd, @buf[0u64..end_off]) == 0u64);
+
+    // Forward reference (handle == current_row == 3) is refused with TERM_TABLE_FORWARD_REF.
+    buf[handle_offset] = 3u8;
+    mutable rd_fwd: |w|::WireReader = |w|::reader_new();
+    require_true(|ttf|::validate_capacity_scalar_wire(@mutable rd_fwd, @buf[0u64..end_off]) == |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+
+    // Consumed/out-of-order handle (handle == 0 instead of 1) is refused with NON_CANONICAL_TERM_TABLE.
+    buf[handle_offset] = 0u8;
+    mutable rd_nc: |w|::WireReader = |w|::reader_new();
+    require_true(|ttf|::validate_capacity_scalar_wire(@mutable rd_nc, @buf[0u64..end_off]) == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+
+    // Two unconsumed roots (row_count == 2 with two Natural leaves) fails finish_single_root.
+    mutable buf2: [u8; 32];
+    mutable wr2: |w|::WireWriter = |w|::writer_new();
+    require_true(|w|::write_u32(@mutable wr2, @mutable buf2[..], 2u32) == |err|::CODEC_OK);
+    require_true(|w|::write_u8(@mutable wr2, @mutable buf2[..], |ttf|::CAP_SCALAR_NATURAL) == |err|::CODEC_OK);
+    require_true(|w|::write_string(@mutable wr2, @mutable buf2[..], "1") == |err|::CODEC_OK);
+    require_true(|w|::write_u8(@mutable wr2, @mutable buf2[..], |ttf|::CAP_SCALAR_NATURAL) == |err|::CODEC_OK);
+    require_true(|w|::write_string(@mutable wr2, @mutable buf2[..], "2") == |err|::CODEC_OK);
+    require_true(wr2.offset == 16u64);
+    mutable rd2: |w|::WireReader = |w|::reader_new();
+    require_true(|ttf|::validate_capacity_scalar_wire(@mutable rd2, @buf2[0u64..16u64]) == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+}
+
+public machine test_structural_fields_and_place_kind_roundtrip()
+    satisfies PsiDeclarationEncodingTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: [u8; 64];
+    mutable wr: |w|::WireWriter = |w|::writer_new();
+
+    // IEEE float format & comparison kind roundtrip.
+    require_true(|ttf|::encode_ieee_float_format(@mutable wr, @mutable buf[..], |ttf|::IEEE_FMT_BINARY64) == |err|::CODEC_OK);
+    require_true(|ttf|::encode_ieee_float_comparison_kind(@mutable wr, @mutable buf[..], |ttf|::IEEE_CMP_NOT_LESS_OR_EQUAL) == |err|::CODEC_OK);
+    // Reject out-of-range tags.
+    require_true(|ttf|::encode_ieee_float_format(@mutable wr, @mutable buf[..], 3u8) == |err|::CODEC_ERR_INVALID_TAG);
+    require_true(|ttf|::encode_ieee_float_comparison_kind(@mutable wr, @mutable buf[..], 7u8) == |err|::CODEC_ERR_INVALID_TAG);
+
+    // Canonical structural segments: Field(99), FixedIndex(4), Referent.
+    let seg_f: |ttf|::CanonicalStructuralSegment = |ttf|::CanonicalStructuralSegment { tag: |ttf|::CANON_SEG_FIELD, id_or_index: 99u64 };
+    let seg_i: |ttf|::CanonicalStructuralSegment = |ttf|::CanonicalStructuralSegment { tag: |ttf|::CANON_SEG_FIXED_INDEX, id_or_index: 4u64 };
+    let seg_r: |ttf|::CanonicalStructuralSegment = |ttf|::CanonicalStructuralSegment { tag: |ttf|::CANON_SEG_REFERENT, id_or_index: 0u64 };
+    require_true(|ttf|::encode_canonical_structural_segment(@mutable wr, @mutable buf[..], seg_f) == |err|::CODEC_OK);
+    require_true(|ttf|::encode_canonical_structural_segment(@mutable wr, @mutable buf[..], seg_i) == |err|::CODEC_OK);
+    require_true(|ttf|::encode_canonical_structural_segment(@mutable wr, @mutable buf[..], seg_r) == |err|::CODEC_OK);
+
+    // Zero identity on Field segment rejected.
+    let seg_zero: |ttf|::CanonicalStructuralSegment = |ttf|::CanonicalStructuralSegment { tag: |ttf|::CANON_SEG_FIELD, id_or_index: 0u64 };
+    require_true(|ttf|::encode_canonical_structural_segment(@mutable wr, @mutable buf[..], seg_zero) == |err|::CODEC_ERR_ZERO_IDENTITY);
+
+    // StructuralPlaceKind: TrivialAffineLocalConstructed (tag 7) + BlockParameter (tag 8).
+    let pk1: |ttf|::StructuralPlaceKindRecord = |ttf|::StructuralPlaceKindRecord {
+        tag: |ttf|::PLACE_TRIVIAL_AFFINE_LOCAL_CONSTRUCTED,
+        u32_field: 5u32,
+        id_a: 11u64,
+        id_b: 22u64,
+        id_c: 0u64,
+        construction_index: 33u64
+    };
+    let pk2: |ttf|::StructuralPlaceKindRecord = |ttf|::StructuralPlaceKindRecord {
+        tag: |ttf|::PLACE_BLOCK_PARAMETER,
+        u32_field: 2u32,
+        id_a: 77u64,
+        id_b: 0u64,
+        id_c: 0u64,
+        construction_index: 0u64
+    };
+    require_true(|ttf|::encode_structural_place_kind(@mutable wr, @mutable buf[..], pk1) == |err|::CODEC_OK);
+    require_true(|ttf|::encode_structural_place_kind(@mutable wr, @mutable buf[..], pk2) == |err|::CODEC_OK);
+    // Exact wire width: 1 + 1 + 9 + 9 + 1 + 29 + 13 = 63 bytes.
+    require_true(wr.offset == 63u64);
+
+    // Decode all records in order and verify exact values.
+    mutable rd: |w|::WireReader = |w|::reader_new();
+    let rf: |w|::ReadU8Result = |ttf|::decode_ieee_float_format(@mutable rd, @buf[0u64..63u64]);
+    require_true(rf.status == |err|::CODEC_OK && rf.value == |ttf|::IEEE_FMT_BINARY64);
+    let rc: |w|::ReadU8Result = |ttf|::decode_ieee_float_comparison_kind(@mutable rd, @buf[0u64..63u64]);
+    require_true(rc.status == |err|::CODEC_OK && rc.value == |ttf|::IEEE_CMP_NOT_LESS_OR_EQUAL);
+
+    let df: |ttf|::ReadCanonicalSegmentResult = |ttf|::decode_canonical_structural_segment(@mutable rd, @buf[0u64..63u64]);
+    require_true(df.status == |err|::CODEC_OK && df.segment.tag == |ttf|::CANON_SEG_FIELD && df.segment.id_or_index == 99u64);
+    let di: |ttf|::ReadCanonicalSegmentResult = |ttf|::decode_canonical_structural_segment(@mutable rd, @buf[0u64..63u64]);
+    require_true(di.status == |err|::CODEC_OK && di.segment.tag == |ttf|::CANON_SEG_FIXED_INDEX && di.segment.id_or_index == 4u64);
+    let dr: |ttf|::ReadCanonicalSegmentResult = |ttf|::decode_canonical_structural_segment(@mutable rd, @buf[0u64..63u64]);
+    require_true(dr.status == |err|::CODEC_OK && dr.segment.tag == |ttf|::CANON_SEG_REFERENT);
+
+    let dp1: |ttf|::ReadStructuralPlaceKindResult = |ttf|::decode_structural_place_kind(@mutable rd, @buf[0u64..63u64]);
+    require_true(dp1.status == |err|::CODEC_OK && dp1.record.tag == |ttf|::PLACE_TRIVIAL_AFFINE_LOCAL_CONSTRUCTED && dp1.record.u32_field == 5u32
+        && dp1.record.id_a == 11u64 && dp1.record.id_b == 22u64 && dp1.record.construction_index == 33u64);
+    let dp2: |ttf|::ReadStructuralPlaceKindResult = |ttf|::decode_structural_place_kind(@mutable rd, @buf[0u64..63u64]);
+    require_true(dp2.status == |err|::CODEC_OK && dp2.record.tag == |ttf|::PLACE_BLOCK_PARAMETER && dp2.record.id_a == 77u64 && dp2.record.u32_field == 2u32);
+    require_true(|w|::reader_remaining(@rd, @buf[0u64..63u64]) == 0u64);
 }
