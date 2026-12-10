@@ -62,7 +62,8 @@ pub(crate) fn canonical_referenced_imports(
             .filter(|&&(slot, generation, _)| (slot, generation) == key)
             .map(|&(_, _, row)| row)
     };
-    let mut normalized_imports = std::collections::BTreeMap::new();
+    let mut normalized_imports: Vec<(u64, FinalImageSymbolHandle, &NormalizedImportLocator)> =
+        Vec::with_capacity(imports.len());
 
     for (row, (_, import)) in imports.iter().enumerate() {
         if row_for(import.symbol_handle) != Some(row) {
@@ -136,21 +137,23 @@ pub(crate) fn canonical_referenced_imports(
                         image.target,
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
                 }
-                if let Some((earlier_handle, earlier_locator)) = normalized_imports.insert(
-                    locator.non_authoritative_compatibility_fingerprint(),
-                    (import.symbol_handle, locator),
-                ) {
-                    let detail = if earlier_locator == locator {
-                        "the same exact locator is attached to more than one import symbol"
-                    } else {
-                        "distinct locators collide on one normalized identity"
-                    };
-                    return Err(Diagnostic::error(format!(
-                        "ELF normalized import identity 0x{:016x} is ambiguous between symbol handles {:?} and {:?}: {detail}",
-                        locator.non_authoritative_compatibility_fingerprint(),
-                        earlier_handle,
-                        import.symbol_handle,
-                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
+                let identity = locator.non_authoritative_compatibility_fingerprint();
+                match normalized_imports.binary_search_by_key(&identity, |&(id, _, _)| id) {
+                    Ok(existing) => {
+                        let (_, earlier_handle, earlier_locator) = normalized_imports[existing];
+                        let detail = if earlier_locator == locator {
+                            "the same exact locator is attached to more than one import symbol"
+                        } else {
+                            "distinct locators collide on one normalized identity"
+                        };
+                        return Err(Diagnostic::error(format!(
+                            "ELF normalized import identity 0x{identity:016x} is ambiguous between symbol handles {earlier_handle:?} and {:?}: {detail}",
+                            import.symbol_handle,
+                        )).with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
+                    }
+                    Err(slot) => {
+                        normalized_imports.insert(slot, (identity, import.symbol_handle, locator));
+                    }
                 }
                 normalized
             }

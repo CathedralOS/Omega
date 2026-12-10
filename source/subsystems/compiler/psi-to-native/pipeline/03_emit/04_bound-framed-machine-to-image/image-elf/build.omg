@@ -1,0 +1,12 @@
+use {omega}/build/dependency.omg;
+use image_elf_test.omg as etest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_image_elf" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image" }));
+    _ = builder.tests.group::<|etest|::ElfImageTests::run, |etest|::with_elf_bufs>();
+}
