@@ -105,7 +105,11 @@ impl BitSetBuilder {
     }
 
     fn finish(self) -> SparseBitSet {
-        let mut out = Vec::with_capacity(self.dense.len().min(16) + self.overflow.0.len());
+        if self.dense.is_empty() {
+            return self.overflow;
+        }
+        let dense_active = self.dense.iter().filter(|&&bits| bits != 0).count();
+        let mut out = Vec::with_capacity(dense_active + self.overflow.0.len());
         for (word, bits) in self.dense.into_iter().enumerate() {
             if bits != 0 {
                 out.push((word as u32, bits));
@@ -138,13 +142,21 @@ impl SparseBitSet {
     }
 
     #[inline]
-    fn test(&self, id: u32) -> bool {
-        let word = id >> 6;
-        let mask = 1u64 << (id & 63);
-        match self.0.binary_search_by_key(&word, |&(w, _)| w) {
-            Ok(idx) => (self.0[idx].1 & mask) != 0,
-            Err(_) => false,
+    fn find_word(&self, word: u32) -> Option<usize> {
+        let distance = word.checked_sub(self.0.first()?.0)? as usize;
+        if self.0.get(distance).is_some_and(|&(id, _)| id == word) {
+            Some(distance)
+        } else {
+            self.0.binary_search_by_key(&word, |&(id, _)| id).ok()
         }
+    }
+
+    #[inline]
+    fn test(&self, id: u32) -> bool {
+        let Some(idx) = self.find_word(id >> 6) else {
+            return false;
+        };
+        (self.0[idx].1 & (1u64 << (id & 63))) != 0
     }
 
     #[inline]
@@ -156,13 +168,7 @@ impl SparseBitSet {
     /// Adjacent words are directly addressable even when their first ID is large.
     #[inline]
     fn word_and_rank(&self, register: VirtualRegisterId) -> Option<(usize, usize)> {
-        let word = register.0 >> 6;
-        let distance = word.checked_sub(self.0.first()?.0)? as usize;
-        let index = if self.0.get(distance).is_some_and(|&(id, _)| id == word) {
-            distance
-        } else {
-            self.0.binary_search_by_key(&word, |&(id, _)| id).ok()?
-        };
+        let index = self.find_word(register.0 >> 6)?;
         let bits = self.0[index].1;
         let mask = 1u64 << (register.0 & 63);
         (bits & mask != 0).then(|| (index, (bits & (mask - 1)).count_ones() as usize))
@@ -1317,12 +1323,35 @@ mod span_tests {
         builder.set_register(VirtualRegisterId(64));
         builder.set_register(VirtualRegisterId(131_072));
         let set = builder.finish();
+        assert_eq!(set.0.len(), set.0.capacity());
+        assert_eq!(set.word_and_rank(VirtualRegisterId(0)), Some((0, 0)));
+        assert_eq!(set.word_and_rank(VirtualRegisterId(63)), Some((0, 1)));
+        assert_eq!(set.word_and_rank(VirtualRegisterId(64)), Some((1, 0)));
+        assert_eq!(set.word_and_rank(VirtualRegisterId(1)), None);
         for reg in [0_u32, 63, 64, 65_535, 65_536, 131_072, u32::MAX] {
             assert!(set.test_register(VirtualRegisterId(reg)));
         }
         for absent in [1_u32, 62, 65, 65_534, 65_537, 131_071, u32::MAX - 1] {
             assert!(!set.test_register(VirtualRegisterId(absent)));
         }
+
+        // Overflow-only builder returns overflow directly without allocating dense storage.
+        let mut overflow_only = BitSetBuilder::default();
+        overflow_only.set_register(VirtualRegisterId(131_072));
+        let overflow_set = overflow_only.finish();
+        assert!(overflow_set.test_register(VirtualRegisterId(131_072)));
+        assert!(!overflow_set.test_register(VirtualRegisterId(0)));
+
+        // Offset contiguous words hit the O(1) distance fast path in `find_word`.
+        let mut offset_dense = SparseBitSet::default();
+        for reg in [640_u32, 704, 768] {
+            offset_dense.set(reg);
+        }
+        assert!(!offset_dense.test(639));
+        assert!(offset_dense.test(640));
+        assert!(offset_dense.test(704));
+        assert!(offset_dense.test(768));
+        assert_eq!(offset_dense.max_word_count(), 13);
     }
 
     #[test]
