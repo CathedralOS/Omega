@@ -173,6 +173,7 @@ machine OmegaScalarCompiler::wide_bits(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::WidthBoundArithmetic -> return self.value_payloads[expression]
         OmegaCheckedValueKind::ExactWordArithmetic -> return omega_unsigned_word_bits(self.value_payloads[expression])
         OmegaCheckedValueKind::RepresentationCast -> return self.wide_bits(self.value_payloads[expression])
+        OmegaCheckedValueKind::ExactSubtraction -> return self.wide_bits(self.parser.binary_expressions[self.value_payloads[expression]].left)
         OmegaCheckedValueKind::WordOperation -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
         _ -> carrier()
@@ -266,12 +267,30 @@ machine OmegaScalarCompiler::exact_shift_bits(
         }
     }
     machine bounded(bits: i32, maximum: i32, upper: i32) {
-        transition upper <= maximum { true -> result(bits, 0, upper) _ -> proved(bits, maximum) }
+        transition upper <= maximum { true -> narrow_if_left(bits, upper) _ -> proved(bits, maximum) }
     }
     machine proved(bits: i32, maximum: i32) {
         transition self.prove_bound(source, state_index, before, row.right, 0, maximum, self.value_guard.condition, self.value_guard.truth) {
-            1 -> result(bits, 0, maximum)
+            1 -> narrow_if_left(bits, maximum)
             _ -> return -1
+        }
+    }
+    machine narrow_if_left(bits: i32, upper: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::ShiftLeft -> narrow_upper(bits, 0, upper)
+            _ -> result(bits, 0, upper)
+        }
+    }
+    machine narrow_upper(bits: i32, low: i32, high: i32) {
+        transition low < high {
+            true -> narrow_probe(bits, low, high, (low + high) / 2)
+            _ -> result(bits, 0, high)
+        }
+    }
+    machine narrow_probe(bits: i32, low: i32, high: i32, mid: i32) {
+        transition self.prove_bound(source, state_index, before, row.right, 0, mid, self.value_guard.condition, self.value_guard.truth) {
+            1 -> narrow_upper(bits, low, mid)
+            _ -> narrow_upper(bits, mid + 1, high)
         }
     }
     machine result(bits: i32, lower: i32, upper: i32) {
@@ -1038,8 +1057,7 @@ machine OmegaScalarCompiler::expr_u64_upper(
             OmegaBinaryOperatorKind::Multiply -> return omega_word_upper_min(carrier, omega_u64_mul_upper(
                 self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1),
                 self.expr_u64_upper(source, state_index, before, row.right, guard, truth, depth - 1)))
-            OmegaBinaryOperatorKind::Subtract -> return omega_word_upper_min(carrier,
-                self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1))
+            OmegaBinaryOperatorKind::Subtract -> subtract(carrier, row)
             OmegaBinaryOperatorKind::BitwiseAnd -> return omega_word_upper_min(carrier, omega_word_upper_min(
                 self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1),
                 self.expr_u64_upper(source, state_index, before, row.right, guard, truth, depth - 1)))
@@ -1056,6 +1074,14 @@ machine OmegaScalarCompiler::expr_u64_upper(
             _ -> return carrier
         }
     }
+    machine subtract(carrier: OmegaWordUpper, row: OmegaBinaryExpressionSyntax) {
+        let left: OmegaWordUpper = self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1);
+        let amount: i32 = self.expr_const_pos_i32(row.right);
+        transition amount > 0 {
+            true -> return omega_word_upper_min(carrier, omega_u64_sub_small(left, amount))
+            _ -> return omega_word_upper_min(carrier, left)
+        }
+    }
     machine shift_right(carrier: OmegaWordUpper, row: OmegaBinaryExpressionSyntax) {
         let left: OmegaWordUpper = self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1);
         let shift: i32 = self.expr_const_shift(row.right);
@@ -1069,6 +1095,19 @@ machine OmegaScalarCompiler::expr_u64_upper(
         transition shift >= 0 {
             true -> return omega_word_upper_min(carrier, omega_u64_shl_upper(
                 self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1), shift))
+            _ -> shift_left_bounded(carrier, row, self.expr_u64_upper(source, state_index, before, row.right, guard, truth, depth - 1))
+        }
+    }
+    machine shift_left_bounded(carrier: OmegaWordUpper, row: OmegaBinaryExpressionSyntax, right: OmegaWordUpper) {
+        transition right {
+            OmegaWordUpper::AtMost{low, high} -> shift_left_check(carrier, row, low, high)
+            _ -> return carrier
+        }
+    }
+    machine shift_left_check(carrier: OmegaWordUpper, row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
+        transition (high == 0) && (low >= 0) && (low <= 63) {
+            true -> return omega_word_upper_min(carrier, omega_u64_shl_upper(
+                self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1), low))
             _ -> return carrier
         }
     }
@@ -1100,6 +1139,34 @@ machine OmegaScalarCompiler::expr_u64_upper(
             true -> return omega_word_upper_min(carrier, omega_word_upper_min(left,
                 OmegaWordUpper::AtMost(omega_previous_limb(low), omega_previous_high(low, high))))
             _ -> return omega_word_upper_min(carrier, left)
+        }
+    }
+}
+
+// Subtract a positive signed i32 constant from a 64-bit unsigned upper bound
+// using 16-bit half-limbs so host i32 never overflows.
+machine omega_u64_sub_small(value: OmegaWordUpper, k: i32) -> OmegaWordUpper {
+    transition value {
+        OmegaWordUpper::AtMost{low, high} -> check(low, high)
+        _ -> return OmegaWordUpper::Unbounded
+    }
+    machine check(low: i32, high: i32) {
+        transition (k > 0) && (omega_word_at_most(k, 0, low, high) == 1) {
+            true -> sub(low, high)
+            _ -> return OmegaWordUpper::AtMost(low, high)
+        }
+    }
+    machine sub(low: i32, high: i32) {
+        let d0: i32 = (low & 65535) - (k & 65535);
+        let b0: i32 = d0 < 0;
+        let r0: i32 = d0 + (b0 << 16);
+        let d1: i32 = ((low >> 16) & 65535) - ((k >> 16) & 65535) - b0;
+        let b1: i32 = d1 < 0;
+        let r1: i32 = d1 + (b1 << 16);
+        let new_low: i32 = (r1 << 16) | r0;
+        transition b1 == 1 {
+            true -> return OmegaWordUpper::AtMost(new_low, omega_previous_limb(high))
+            _ -> return OmegaWordUpper::AtMost(new_low, high)
         }
     }
 }

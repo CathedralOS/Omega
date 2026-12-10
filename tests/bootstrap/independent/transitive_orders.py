@@ -3224,6 +3224,68 @@ machine main() -> u8 terminates? {
     )
 
 
+def shifted_mask_and_bounds_cases():
+    pos_src = rb"""
+machine qnan_bits(exp_bits: u64, frac_bits: u64) -> u64
+requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, exp_bits + frac_bits <= 63 terminates? {
+    (((1u64 << (exp_bits as u8)) - 1) << (frac_bits as u8)) | (1u64 << ((frac_bits - 1) as u8))
+}
+
+machine main() -> u8 terminates? {
+    let q64: u64 = qnan_bits(11, 52);
+    let q32: u64 = qnan_bits(8, 23);
+    transition q64 == 9221120237041090560u64 && q32 == 2143289344u64 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_zero_base = rb"""
+machine bad_zero(s: u64) -> u64
+requires s <= 11 terminates? {
+    (0u64 << (s as u8)) - 1
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_zero(3);
+    42
+}
+"""
+    neg_unbounded_base = rb"""
+machine bad_base(x: u64, s: u64) -> u64
+requires x <= 15, s <= 4 terminates? {
+    (x << (s as u8)) - 1
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_base(1, 2);
+    42
+}
+"""
+    neg_shift_overflow = rb"""
+machine bad_qnan(exp_bits: u64, frac_bits: u64) -> u64
+requires exp_bits >= 2, exp_bits <= 12, frac_bits >= 1, frac_bits <= 53 terminates? {
+    ((1u64 << (exp_bits as u8)) - 1) << (frac_bits as u8)
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_qnan(8, 23);
+    42
+}
+"""
+    return (
+        [
+            ("shifted-mask-lower-and-tight-width",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("shifted-mask-zero-base-sub-underflow-refused",
+             encode([("app", 0)], [], [(0, neg_zero_base)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("shifted-mask-unbounded-base-sub-underflow-refused",
+             encode([("app", 0)], [], [(0, neg_unbounded_base)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("shifted-mask-chained-shift-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_shift_overflow)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -3323,4 +3385,7 @@ if __name__ == "__main__":
     sn_pos, sn_neg = signed_negation_and_exit_contract_cases()
     programs.extend(sn_pos)
     refusals.extend(sn_neg)
+    sm_pos, sm_neg = shifted_mask_and_bounds_cases()
+    programs.extend(sm_pos)
+    refusals.extend(sm_neg)
     run_cases(__doc__, programs, refusals)
