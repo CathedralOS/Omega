@@ -1,0 +1,8 @@
+use address_mode_fold_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "address_mode_fold" };
+    _ = builder.tests.group::<|test|::AddressModeFoldTests::run>();
+}

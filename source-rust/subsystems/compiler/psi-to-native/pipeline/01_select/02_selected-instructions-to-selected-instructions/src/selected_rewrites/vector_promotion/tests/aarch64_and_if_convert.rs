@@ -1545,7 +1545,8 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
     };
 
     let empty_slots = std::collections::HashMap::new();
-    let empty_multi_def = std::collections::HashSet::new();
+    let empty_multi_def: std::collections::HashSet<VirtualRegisterId> =
+        std::collections::HashSet::new();
 
     // Positive: low GPR pressure (3 live GPRs) -> AddressOffset hoists to preheader.
     let mut low_pressure = build_loop_func(3);
@@ -1829,7 +1830,11 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
 
     let multi_def = super::collect_multi_def_vregs(&func);
     let folded = super::address_mode_fold::fold_load_store_addressing_modes(
-        &mut func, &env, &keys, gpr, &multi_def,
+        &mut func,
+        &env,
+        &keys,
+        gpr,
+        |v| multi_def.contains(&v),
     );
     assert!(folded, "expected addressing modes to fold");
 
@@ -2038,7 +2043,11 @@ fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_a
     let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(10), ret_key);
     let multi = super::collect_multi_def_vregs(&func);
     let folded = super::address_mode_fold::fold_load_store_addressing_modes(
-        &mut func, &env, &keys, gpr64, &multi,
+        &mut func,
+        &env,
+        &keys,
+        gpr64,
+        |v| multi.contains(&v),
     );
     assert!(folded, "expected addressing-mode folding to fire");
 
@@ -2919,7 +2928,8 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
         func
     };
 
-    let empty_multi_def = std::collections::HashSet::new();
+    let empty_multi_def: std::collections::HashSet<VirtualRegisterId> =
+        std::collections::HashSet::new();
 
     // Positive: dead condition_flags allows folding both Store(4) -> Store32Frame and Load64 -> Load64Frame.
     let mut dead_flags = build_func(false);
@@ -2928,7 +2938,7 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
         &env,
         &keys,
         gpr_class,
-        &empty_multi_def,
+        |v| empty_multi_def.contains(&v),
     ));
     let kinds: Vec<_> = dead_flags.blocks[0]
         .instructions
@@ -2961,7 +2971,7 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
         &env,
         &keys,
         gpr_class,
-        &empty_multi_def,
+        |v| empty_multi_def.contains(&v),
     ));
     let kinds: Vec<_> = live_flags.blocks[0]
         .instructions
@@ -3591,7 +3601,7 @@ fn address_mode_fold_preserves_structural_observation_loads() {
         &env,
         &keys,
         gpr_class,
-        &HashSet::new(),
+        |_| false,
     );
     assert!(
         !changed,
@@ -4119,7 +4129,7 @@ fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
         &env,
         &keys,
         gpr_class,
-        &HashSet::new(),
+        |_| false,
     );
     assert!(changed);
     let insts = &func.blocks[0].instructions;
@@ -4899,7 +4909,8 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
     };
 
     let empty_slots = std::collections::HashMap::new();
-    let empty_multi_def = std::collections::HashSet::new();
+    let empty_multi_def: std::collections::HashSet<VirtualRegisterId> =
+        std::collections::HashSet::new();
 
     // Positive: immutable Incoming header loads hoist to preheader, and duplicate
     // `AddressOffset { byte_offset: 0x20 }` CSEs into a single hoisted instruction.
@@ -10546,7 +10557,7 @@ fn fold_packed_128_indexed_across_targets() {
             &env,
             &keys,
             gpr_class,
-            &HashSet::new(),
+            |_| false,
         ));
         let expected_scale = if is_aarch64 { 16 } else { 1 };
         let load_inst = &func.blocks[0].instructions[2];
@@ -10604,7 +10615,7 @@ fn fold_packed_128_indexed_across_targets() {
             &env,
             &keys,
             gpr_class,
-            &HashSet::new(),
+            |_| false,
         );
         let disp_load = &func_disp.blocks[0].instructions[2];
         if is_aarch64 {

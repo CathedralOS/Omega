@@ -1,0 +1,118 @@
+use address_mode_fold.omg as amf;
+
+public trait AddressModeFoldTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_isa_offsets_frame_bounds_and_indexed_rules()
+    satisfies AddressModeFoldTests::run
+    crashes? Trap
+    terminates?
+{
+    // AArch64 scaled & unscaled offset admission vs x86-64 & Wasm.
+    require_true(|amf|::offset_admitted(|amf|::ARCH_AARCH64, 32760u32, 8u32, false));
+    require_true(!|amf|::offset_admitted(|amf|::ARCH_AARCH64, 32768u32, 8u32, false));
+    require_true(!|amf|::offset_admitted(|amf|::ARCH_AARCH64, 12u32, 8u32, false));
+    require_true(|amf|::offset_admitted(|amf|::ARCH_AARCH64, 12u32, 8u32, true));
+    require_true(!|amf|::offset_admitted(|amf|::ARCH_AARCH64, 260u32, 8u32, true));
+    require_true(|amf|::offset_admitted(|amf|::ARCH_X86_64, |amf|::I32_MAX_U32, 8u32, false));
+    require_true(!|amf|::offset_admitted(|amf|::ARCH_WASM, 8u32, 8u32, false));
+
+    // Frame range and Store64 alignment guards.
+    require_true(|amf|::in_frame_range(|amf|::ARCH_AARCH64, true, 64u32, 56u32, 8u32));
+    require_true(!|amf|::in_frame_range(|amf|::ARCH_AARCH64, true, 64u32, 60u32, 8u32));
+    require_true(|amf|::frame_store8_admitted(|amf|::ARCH_AARCH64, 8u16, 16u32, false));
+    require_true(!|amf|::frame_store8_admitted(|amf|::ARCH_AARCH64, 8u16, 12u32, false));
+    require_true(!|amf|::frame_store8_admitted(|amf|::ARCH_AARCH64, 8u16, 16u32, true));
+    require_true(|amf|::frame_store8_admitted(|amf|::ARCH_X86_64, 16u16, 12u32, false));
+
+    // Indexed shift admission & AArch64 pair-mate detection.
+    require_true(|amf|::indexed_shift_admitted(|amf|::ARCH_AARCH64, |amf|::MEM_SCALAR_LOAD_4, 2u8));
+    require_true(!|amf|::indexed_shift_admitted(|amf|::ARCH_AARCH64, |amf|::MEM_SCALAR_LOAD_4, 3u8));
+    require_true(|amf|::indexed_shift_admitted(|amf|::ARCH_AARCH64, |amf|::MEM_PACKED_LOAD_128, 4u8));
+    require_true(|amf|::indexed_shift_admitted(|amf|::ARCH_X86_64, |amf|::MEM_PACKED_LOAD_128, 3u8));
+    require_true(!|amf|::indexed_shift_admitted(|amf|::ARCH_X86_64, |amf|::MEM_PACKED_LOAD_128, 4u8));
+
+    require_true(|amf|::aarch64_pair_mate_bit(|amf|::MEM_SCALAR_LOAD_8, 0u32, 8u32) == 1u8);
+    require_true(|amf|::aarch64_pair_mate_bit(|amf|::MEM_SCALAR_STORE_8, 4u32, 4u32) == 2u8);
+    require_true(|amf|::aarch64_pair_mate_bit(|amf|::MEM_PACKED_LOAD_128, 8u32, 8u32) == 4u8);
+    require_true(|amf|::aarch64_pair_mate_bit(|amf|::MEM_PACKED_STORE_128, 16u32, 0u32) == 8u8);
+    require_true(|amf|::aarch64_pair_mate_bit(|amf|::MEM_SCALAR_LOAD_8, 0u32, 16u32) == 0u8);
+
+    // x86-64 indexed displacement accumulation: 16 + 8 + (-3)*4 = 12; overflow rejected.
+    let ok_disp: |amf|::DispFoldResult = |amf|::compute_x86_indexed_disp(16i32, 8u32, -3i32, 4u8);
+    require_true(ok_disp.valid && ok_disp.disp == 12i32);
+    let bad_disp: |amf|::DispFoldResult = |amf|::compute_x86_indexed_disp(2000000000i32, 2000000000u32, 0i32, 1u8);
+    require_true(!bad_disp.valid);
+}
+
+public machine test_copy_propagation_and_x86_flag_scans()
+    satisfies AddressModeFoldTests::run
+    crashes? Trap
+    terminates?
+{
+    // Two-hop CopyI64 alias propagation: v1 = (base=0, off=24) -> v2 -> v3.
+    let copies: [|amf|::CopyEdge; 2] = [
+        |amf|::CopyEdge { src: 2u32, dst: 3u32 },
+        |amf|::CopyEdge { src: 1u32, dst: 2u32 }
+    ];
+    mutable table: [|amf|::AddrOffEntry; 4] = [
+        |amf|::AddrOffEntry { known: false, base: 0u32, byte_offset: 0u32 },
+        |amf|::AddrOffEntry { known: true, base: 0u32, byte_offset: 24u32 },
+        |amf|::AddrOffEntry { known: false, base: 0u32, byte_offset: 0u32 },
+        |amf|::AddrOffEntry { known: false, base: 0u32, byte_offset: 0u32 }
+    ];
+    |amf|::propagate_copy_addr_off(@copies[..], 2u64, @mutable table[..]);
+    require_true(table[2u64].known && table[2u64].base == 0u32 && table[2u64].byte_offset == 24u32);
+    require_true(table[3u64].known && table[3u64].base == 0u32 && table[3u64].byte_offset == 24u32);
+
+    // Load8 + CompareI64Immediate flag scan: unsigned reader + unsigned branch allowed;
+    // signed reader rejected; flag overwrite cuts off terminator dependence.
+    let safe_after: [|amf|::FlagEffect; 2] = [
+        |amf|::FlagEffect {
+            removed: false,
+            read_kind: |amf|::FLAG_READ_UNSIGNED_OR_EQ,
+            writes_or_clobbers_flags: false
+        },
+        |amf|::FlagEffect {
+            removed: false,
+            read_kind: |amf|::FLAG_READ_NONE,
+            writes_or_clobbers_flags: true
+        }
+    ];
+    require_true(|amf|::check_x86_load8_cmp_imm_flags_safe(true, @safe_after[..], 0u64, false));
+    require_true(!|amf|::check_x86_load8_cmp_imm_flags_safe(false, @safe_after[..], 0u64, true));
+
+    let signed_after: [|amf|::FlagEffect; 1] = [|amf|::FlagEffect { removed: false, read_kind: |amf|::FLAG_READ_OTHER, writes_or_clobbers_flags: false }];
+    require_true(!|amf|::check_x86_load8_cmp_imm_flags_safe(true, @signed_after[..], 0u64, true));
+
+    // AddMemI64 dead-RFLAGS scan: killed before read -> true; live into reader -> false;
+    // return terminator without flag read -> true; branch terminator -> false.
+    let kill_after: [|amf|::FlagEffect; 1] = [|amf|::FlagEffect { removed: false, read_kind: |amf|::FLAG_READ_NONE, writes_or_clobbers_flags: true }];
+    require_true(|amf|::check_x86_add_mem_flags_dead(@kill_after[..], 0u64, true, false));
+    require_true(!|amf|::check_x86_add_mem_flags_dead(@safe_after[..], 0u64, false, true));
+    require_true(|amf|::check_x86_add_mem_flags_dead(@kill_after[..], 1u64, false, true));
+    require_true(!|amf|::check_x86_add_mem_flags_dead(@kill_after[..], 1u64, false, false));
+}
