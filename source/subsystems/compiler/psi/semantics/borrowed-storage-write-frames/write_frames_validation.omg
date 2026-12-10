@@ -1,0 +1,177 @@
+// 1:1 port of `storage/borrowed_storage/write_frames.rs`:
+// `translate_storage_location`, `translate_native_formal`, `validate_write_frames`.
+
+public data FormalOrdinalResult [copy] {
+    ok: bool;
+    code: u64;
+    ordinal: u64;
+}
+
+data FormalMatch [copy] {
+    count: u64;
+    pos: u64;
+}
+
+machine find_structural_formal_loop(
+    structural_param_places: @[u64],
+    root_place: u64,
+    idx: u64,
+    found_pos: u64,
+    count: u64
+) -> FormalMatch
+    requires idx <= structural_param_places.length
+    terminates by structural_param_places.length - idx
+{
+    transition (idx >= structural_param_places.length) {
+        true -> FormalMatch { count: count, pos: found_pos },
+        false -> {
+            transition (structural_param_places[idx] == root_place) {
+                true -> {
+                    transition (count == 0u64) {
+                        true -> find_structural_formal_loop(structural_param_places, root_place, idx + 1u64, idx, 1u64),
+                        false -> FormalMatch { count: 2u64, pos: found_pos }
+                    }
+                },
+                false -> find_structural_formal_loop(structural_param_places, root_place, idx + 1u64, found_pos, count)
+            }
+        }
+    }
+}
+
+// SegmentKind: 0 = Field, 1 = NonField (Case / FixedIndex / Referent / etc.)
+machine all_field_segments_loop(
+    segment_kinds: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= segment_kinds.length
+    terminates by segment_kinds.length - idx
+{
+    transition (idx >= segment_kinds.length) {
+        true -> true,
+        false -> {
+            transition (segment_kinds[idx] == 0u64) {
+                true -> all_field_segments_loop(segment_kinds, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `write_frames::translate_storage_location`.
+// Codes: 0 = Ok, 1 = OutsideStructuralFormals, 2 = AmbiguousFormal, 3 = NonFieldStep
+public machine translate_storage_location(
+    structural_param_places: @[u64],
+    root_place: u64,
+    segment_kinds: @[u64]
+) -> FormalOrdinalResult {
+    let m: FormalMatch = find_structural_formal_loop(structural_param_places, root_place, 0u64, 0u64, 0u64);
+    transition (m.count == 0u64) {
+        true -> FormalOrdinalResult { ok: false, code: 1u64, ordinal: 0u64 },
+        false -> {
+            transition (m.count > 1u64) {
+                true -> FormalOrdinalResult { ok: false, code: 2u64, ordinal: 0u64 },
+                false -> {
+                    transition (all_field_segments_loop(segment_kinds, 0u64)) {
+                        true -> FormalOrdinalResult { ok: true, code: 0u64, ordinal: m.pos },
+                        false -> FormalOrdinalResult { ok: false, code: 3u64, ordinal: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_scalar_formal_loop(
+    scalar_param_ids: @[u64],
+    target_id: u64,
+    idx: u64
+) -> FormalMatch
+    requires idx <= scalar_param_ids.length
+    terminates by scalar_param_ids.length - idx
+{
+    transition (idx >= scalar_param_ids.length) {
+        true -> FormalMatch { count: 0u64, pos: 0u64 },
+        false -> {
+            transition (scalar_param_ids[idx] == target_id) {
+                true -> FormalMatch { count: 1u64, pos: idx },
+                false -> find_scalar_formal_loop(scalar_param_ids, target_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `write_frames::translate_native_formal`.
+public machine translate_native_formal(
+    structural_param_count: u64,
+    scalar_param_ids: @[u64],
+    formal_id: u64
+) -> FormalOrdinalResult {
+    let m: FormalMatch = find_scalar_formal_loop(scalar_param_ids, formal_id, 0u64);
+    transition (m.count == 1u64 && structural_param_count <= 1000000u64 && m.pos <= 1000000u64) {
+        true -> FormalOrdinalResult {
+                ok: true,
+                code: 0u64,
+                ordinal: structural_param_count + m.pos
+            },
+        false -> FormalOrdinalResult { ok: false, code: 4u64, ordinal: 0u64 }
+    }
+}
+
+public data MachineWriteFrameCheckRow [copy] {
+    machine_id: u64;
+    has_published_writes: bool;
+    published_fingerprint: u64;
+    has_inferred_writes: bool;
+    inferred_fingerprint: u64;
+}
+
+// Codes:
+//   0 = Valid
+//   1 = BodylessContractHasPublishedWrites
+//   2 = CannotInferPublishedBodyWrites
+//   3 = PublishedDiffersFromInferred
+public data WriteFrameValidationResult [copy] {
+    ok: bool;
+    code: u64;
+    failing_machine: u64;
+}
+
+machine check_machines_frames_loop(
+    rows: @[MachineWriteFrameCheckRow],
+    idx: u64
+) -> WriteFrameValidationResult
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition (idx >= rows.length) {
+        true -> WriteFrameValidationResult { ok: true, code: 0u64, failing_machine: 0u64 },
+        false -> {
+            let r: MachineWriteFrameCheckRow = rows[idx];
+            transition (r.has_published_writes) {
+                false -> check_machines_frames_loop(rows, idx + 1u64),
+                true -> {
+                    transition (r.has_inferred_writes) {
+                        false -> WriteFrameValidationResult { ok: false, code: 2u64, failing_machine: r.machine_id },
+                        true -> {
+                            transition (r.published_fingerprint == r.inferred_fingerprint) {
+                                true -> check_machines_frames_loop(rows, idx + 1u64),
+                                false -> WriteFrameValidationResult { ok: false, code: 3u64, failing_machine: r.machine_id }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `write_frames::validate_write_frames`.
+public machine validate_write_frames_summary(
+    any_bodyless_has_published_writes: bool,
+    machines: @[MachineWriteFrameCheckRow]
+) -> WriteFrameValidationResult {
+    transition (any_bodyless_has_published_writes) {
+        true -> WriteFrameValidationResult { ok: false, code: 1u64, failing_machine: 0u64 },
+        false -> check_machines_frames_loop(machines, 0u64)
+    }
+}

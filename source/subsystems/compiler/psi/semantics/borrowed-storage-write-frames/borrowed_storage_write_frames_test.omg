@@ -1,0 +1,274 @@
+use structural_locals_and_referents.omg as slr;
+use write_frames_validation.omg as wf;
+
+public trait BorrowedStorageWriteFramesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_vacant_structural_local_validation()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable decls: [|slr|::TypeDeclRow; 4];
+    // 1 = Record, 2 = Reference, 3 = FixedArray, 4 = ByteView
+    decls[0u64] = |slr|::TypeDeclRow {
+        type_id: 1u64,
+        shape_kind: 0u64,
+        ref_or_elem_access: 0u64,
+        has_ref_or_elem_access: false,
+        target_type: 0u64,
+        array_has_literal_len: false,
+        array_literal_len: 0u64,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    decls[1u64] = |slr|::TypeDeclRow {
+        type_id: 2u64,
+        shape_kind: 2u64,
+        ref_or_elem_access: 1u64,
+        has_ref_or_elem_access: true,
+        target_type: 1u64,
+        array_has_literal_len: false,
+        array_literal_len: 0u64,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    decls[2u64] = |slr|::TypeDeclRow {
+        type_id: 3u64,
+        shape_kind: 3u64,
+        ref_or_elem_access: 0u64,
+        has_ref_or_elem_access: false,
+        target_type: 1u64,
+        array_has_literal_len: true,
+        array_literal_len: 4u64,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    decls[3u64] = |slr|::TypeDeclRow {
+        type_id: 4u64,
+        shape_kind: 5u64,
+        ref_or_elem_access: 0u64,
+        has_ref_or_elem_access: false,
+        target_type: 0u64,
+        array_has_literal_len: false,
+        array_literal_len: 0u64,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+
+    mutable ref_proj: [|slr|::ProjectedQualRow; 1];
+    ref_proj[0u64] = |slr|::ProjectedQualRow { starts_with_referent: true, is_element_membership: false };
+
+    mutable elem_proj: [|slr|::ProjectedQualRow; 1];
+    elem_proj[0u64] = |slr|::ProjectedQualRow { starts_with_referent: false, is_element_membership: true };
+
+    // Record local with whole + projected quals is valid.
+    let r_rec: |slr|::LocalCheckResult = |slr|::validate_vacant_structural_local(@decls[..], 1u64, false, true, @ref_proj[..]);
+    assert_true(r_rec.ok);
+
+    // Reference local with referent-prefixed projected quals and no whole quals is valid; whole quals refused (code 4).
+    let r_ref_ok: |slr|::LocalCheckResult = |slr|::validate_vacant_structural_local(@decls[..], 2u64, false, false, @ref_proj[..]);
+    assert_true(r_ref_ok.ok);
+    let r_ref_bad: |slr|::LocalCheckResult = |slr|::validate_vacant_structural_local(@decls[..], 2u64, false, true, @ref_proj[..]);
+    assert_true((!r_ref_bad.ok) && r_ref_bad.code == 4u64);
+
+    // FixedArray local accepts element memberships, rejects non-element memberships.
+    let r_arr_ok: |slr|::LocalCheckResult = |slr|::validate_vacant_structural_local(@decls[..], 3u64, false, false, @elem_proj[..]);
+    assert_true(r_arr_ok.ok);
+    let r_arr_bad: |slr|::LocalCheckResult = |slr|::validate_vacant_structural_local(@decls[..], 3u64, false, false, @ref_proj[..]);
+    assert_true((!r_arr_bad.ok) && r_arr_bad.code == 4u64);
+
+    // Introducing claims/establishments on a vacant local is refused (code 3).
+    let r_custody: |slr|::LocalCheckResult = |slr|::validate_vacant_structural_local(@decls[..], 1u64, true, false, @ref_proj[..]);
+    assert_true((!r_custody.ok) && r_custody.code == 3u64);
+}
+
+public machine test_carried_writable_referents_and_sum_reachability()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable decls: [|slr|::TypeDeclRow; 7];
+    // 10 = Scalar
+    decls[0u64] = |slr|::TypeDeclRow {
+        type_id: 10u64,
+        shape_kind: 6u64,
+        ref_or_elem_access: 0u64,
+        has_ref_or_elem_access: false,
+        target_type: 0u64,
+        array_has_literal_len: false,
+        array_literal_len: 0u64,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    // 11 = MutableRef(10)
+    decls[1u64] = |slr|::TypeDeclRow {
+        type_id: 11u64,
+        shape_kind: 2u64,
+        ref_or_elem_access: 1u64,
+        has_ref_or_elem_access: true,
+        target_type: 10u64,
+        array_has_literal_len: false,
+        array_literal_len: 0u64,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    // 12 = SharedRef(10)
+    decls[2u64] = |slr|::TypeDeclRow {
+        type_id: 12u64,
+        shape_kind: 2u64,
+        ref_or_elem_access: 2u64,
+        has_ref_or_elem_access: true,
+        target_type: 10u64,
+        array_has_literal_len: false,
+        array_literal_len: 0u64,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    // 13 = FixedArray[MutableRef(10); 3]
+    decls[3u64] = |slr|::TypeDeclRow {
+        type_id: 13u64,
+        shape_kind: 3u64,
+        ref_or_elem_access: 0u64,
+        has_ref_or_elem_access: false,
+        target_type: 11u64,
+        array_has_literal_len: true,
+        array_literal_len: 3u64,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    // 14 = Record { a: 13, b: 12 }
+    decls[4u64] = |slr|::TypeDeclRow {
+        type_id: 14u64,
+        shape_kind: 0u64,
+        ref_or_elem_access: 0u64,
+        has_ref_or_elem_access: false,
+        target_type: 0u64,
+        array_has_literal_len: false,
+        array_literal_len: 0u64,
+        child_a: 13u64,
+        child_b: 12u64
+    };
+    // 15 = Recursive Record { a: 15 }
+    decls[5u64] = |slr|::TypeDeclRow {
+        type_id: 15u64,
+        shape_kind: 0u64,
+        ref_or_elem_access: 0u64,
+        has_ref_or_elem_access: false,
+        target_type: 0u64,
+        array_has_literal_len: false,
+        array_literal_len: 0u64,
+        child_a: 15u64,
+        child_b: 0u64
+    };
+    // 16 = Sum { a: 10 }
+    decls[6u64] = |slr|::TypeDeclRow {
+        type_id: 16u64,
+        shape_kind: 1u64,
+        ref_or_elem_access: 0u64,
+        has_ref_or_elem_access: false,
+        target_type: 0u64,
+        array_has_literal_len: false,
+        array_literal_len: 0u64,
+        child_a: 10u64,
+        child_b: 0u64
+    };
+
+    // Without upgrade: Owned Record 14 carries 3 exact writable referents from FixedArray[MutRef; 3] (SharedRef ignored).
+    let s_no_up: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], 14u64, 0u64, false);
+    assert_true(s_no_up.finite && s_no_up.exact_count == 3u64 && s_no_up.element_view_count == 0u64);
+
+    // With upgrade: SharedBorrow of Record 14 includes the SharedRef too (3 + 1 = 4).
+    let s_up: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], 14u64, 2u64, true);
+    assert_true(s_up.finite && s_up.exact_count == 4u64);
+
+    // SharedBorrow without upgrade grants 0 writable referents.
+    let s_shared: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], 14u64, 2u64, false);
+    assert_true(s_shared.finite && s_shared.exact_count == 0u64);
+
+    // Recursive type 15 is not finite.
+    let s_rec: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], 15u64, 0u64, false);
+    assert_true(!s_rec.finite);
+
+    // Sum reachability: Record 14 does not reach a sum; Sum 16 does.
+    assert_true(!|slr|::type_may_reach_sum(@decls[..], 14u64));
+    assert_true(|slr|::type_may_reach_sum(@decls[..], 16u64));
+}
+
+public machine test_write_frames_translation_and_validation()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable s_places: [u64; 2];
+    s_places[0u64] = 10u64;
+    s_places[1u64] = 20u64;
+
+    mutable field_segs: [u64; 2];
+    field_segs[0u64] = 0u64;
+    field_segs[1u64] = 0u64;
+    let t_ok: |wf|::FormalOrdinalResult = |wf|::translate_storage_location(@s_places[..], 20u64, @field_segs[..]);
+    assert_true(t_ok.ok && t_ok.ordinal == 1u64);
+
+    mutable non_field_segs: [u64; 2];
+    non_field_segs[0u64] = 0u64;
+    non_field_segs[1u64] = 1u64;
+    let t_nonfield: |wf|::FormalOrdinalResult = |wf|::translate_storage_location(@s_places[..], 20u64, @non_field_segs[..]);
+    assert_true((!t_nonfield.ok) && t_nonfield.code == 3u64);
+
+    mutable sc_ids: [u64; 2];
+    sc_ids[0u64] = 100u64;
+    sc_ids[1u64] = 101u64;
+    let t_nat: |wf|::FormalOrdinalResult = |wf|::translate_native_formal(2u64, @sc_ids[..], 101u64);
+    assert_true(t_nat.ok && t_nat.ordinal == 3u64);
+
+    mutable rows: [|wf|::MachineWriteFrameCheckRow; 2];
+    rows[0u64] = |wf|::MachineWriteFrameCheckRow {
+        machine_id: 1u64,
+        has_published_writes: true,
+        published_fingerprint: 77u64,
+        has_inferred_writes: true,
+        inferred_fingerprint: 77u64
+    };
+    rows[1u64] = |wf|::MachineWriteFrameCheckRow {
+        machine_id: 2u64,
+        has_published_writes: false,
+        published_fingerprint: 0u64,
+        has_inferred_writes: false,
+        inferred_fingerprint: 0u64
+    };
+    let v_ok: |wf|::WriteFrameValidationResult = |wf|::validate_write_frames_summary(false, @rows[..]);
+    assert_true(v_ok.ok);
+
+    // Bodyless contract with published writes is refused (code 1).
+    let v_bodyless: |wf|::WriteFrameValidationResult = |wf|::validate_write_frames_summary(true, @rows[..]);
+    assert_true((!v_bodyless.ok) && v_bodyless.code == 1u64);
+
+    // Published write frame differing from inferred body writes is refused (code 3).
+    rows[0u64] = |wf|::MachineWriteFrameCheckRow {
+        machine_id: 1u64,
+        has_published_writes: true,
+        published_fingerprint: 77u64,
+        has_inferred_writes: true,
+        inferred_fingerprint: 88u64
+    };
+    let v_diff: |wf|::WriteFrameValidationResult = |wf|::validate_write_frames_summary(false, @rows[..]);
+    assert_true((!v_diff.ok) && v_diff.code == 3u64 && v_diff.failing_machine == 1u64);
+}

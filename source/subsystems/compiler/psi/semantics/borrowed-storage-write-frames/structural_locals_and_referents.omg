@@ -1,0 +1,606 @@
+// 1:1 port of `storage/structural_locals.rs` (`validate_vacant_structural_local`)
+// and `storage/borrowed_storage/borrowed_storage.rs` (`carried_writable_referents`
+// and `type_may_reach_sum`).
+// ShapeKind:
+//   0 = Record
+//   1 = Sum / Mixed / TargetSum
+//   2 = Reference
+//   3 = FixedArray
+//   4 = ElementView
+//   5 = ByteView (borrowed byte view)
+//   6 = ScalarOrOpaqueOrAtomic
+//   7 = TypeParameter
+//
+// AccessKind:
+//   0 = Owned
+//   1 = MutableBorrow
+//   2 = SharedBorrow
+//   3 = WriteOnlyBorrow
+
+public data TypeDeclRow [copy] {
+    type_id: u64;
+    shape_kind: u64;
+    ref_or_elem_access: u64;
+    has_ref_or_elem_access: bool;
+    target_type: u64;
+    array_has_literal_len: bool;
+    array_literal_len: u64;
+    child_a: u64;
+    child_b: u64;
+}
+
+public data ProjectedQualRow [copy] {
+    starts_with_referent: bool;
+    is_element_membership: bool;
+}
+
+// Validation codes:
+//   0 = Valid
+//   1 = MissingType
+//   2 = DuplicateType
+//   3 = IntroducesValueCustody
+//   4 = InvalidDeclaredQualifications
+public data LocalCheckResult [copy] {
+    ok: bool;
+    code: u64;
+}
+
+data TypeLookup [copy] {
+    count: u64;
+    idx: u64;
+}
+
+machine find_unique_type_loop(
+    decls: @[TypeDeclRow],
+    target_id: u64,
+    idx: u64,
+    found_idx: u64,
+    count: u64
+) -> TypeLookup
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    transition (idx >= decls.length) {
+        true -> TypeLookup { count: count, idx: found_idx },
+        false -> {
+            transition (decls[idx].type_id == target_id) {
+                true -> {
+                    transition (count == 0u64) {
+                        true -> find_unique_type_loop(decls, target_id, idx + 1u64, idx, 1u64),
+                        false -> TypeLookup { count: 2u64, idx: found_idx }
+                    }
+                },
+                false -> find_unique_type_loop(decls, target_id, idx + 1u64, found_idx, count)
+            }
+        }
+    }
+}
+
+machine all_referent_projected_loop(
+    proj: @[ProjectedQualRow],
+    idx: u64
+) -> bool
+    requires idx <= proj.length
+    terminates by proj.length - idx
+{
+    transition (idx >= proj.length) {
+        true -> true,
+        false -> {
+            transition (proj[idx].starts_with_referent) {
+                true -> all_referent_projected_loop(proj, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine all_element_projected_loop(
+    proj: @[ProjectedQualRow],
+    idx: u64
+) -> bool
+    requires idx <= proj.length
+    terminates by proj.length - idx
+{
+    transition (idx >= proj.length) {
+        true -> true,
+        false -> {
+            transition (proj[idx].is_element_membership) {
+                true -> all_element_projected_loop(proj, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `storage/structural_locals.rs::validate_vacant_structural_local`.
+public machine validate_vacant_structural_local(
+    decls: @[TypeDeclRow],
+    structural_type: u64,
+    has_claims_or_establishments: bool,
+    whole_quals_non_empty: bool,
+    projected: @[ProjectedQualRow]
+) -> LocalCheckResult {
+    let lu: TypeLookup = find_unique_type_loop(decls, structural_type, 0u64, 0u64, 0u64);
+    transition (lu.count == 0u64) {
+        true -> LocalCheckResult { ok: false, code: 1u64 },
+        false -> {
+            transition (lu.count > 1u64) {
+                true -> LocalCheckResult { ok: false, code: 2u64 },
+                false -> {
+                    transition (has_claims_or_establishments) {
+                        true -> LocalCheckResult { ok: false, code: 3u64 },
+                        false -> {
+                            transition (lu.idx < decls.length) {
+                                false -> LocalCheckResult { ok: false, code: 1u64 },
+                                true -> {
+                                    let d: TypeDeclRow = decls[lu.idx];
+                                    let is_byte_view: bool = d.shape_kind == 5u64;
+                                    let is_record_like: bool = d.shape_kind == 0u64 || d.shape_kind == 1u64;
+                                    let declares_contents: bool = is_record_like || (d.shape_kind == 2u64 && all_referent_projected_loop(projected, 0u64))
+                                        || ((d.shape_kind == 3u64 || d.shape_kind == 4u64) && all_element_projected_loop(projected, 0u64)) || (d.shape_kind >= 5u64
+                                        && projected.length == 0u64);
+                                    transition ((!declares_contents) || (whole_quals_non_empty && (!is_byte_view) && (!is_record_like))) {
+                                        true -> LocalCheckResult { ok: false, code: 4u64 },
+                                        false -> LocalCheckResult { ok: true, code: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Tail-recursive cycle-safe stack for `type_may_reach_sum` & `carried_writable_referents`.
+data IdStack [copy] {
+    len: u64;
+    items: [u64; 32];
+}
+
+machine empty_id_stack(
+) -> IdStack
+    ensures result.len <= 32u64
+{
+    mutable arr: [u64; 32];
+    arr[0u64] = 0u64;
+    arr[1u64] = 0u64;
+    arr[2u64] = 0u64;
+    arr[3u64] = 0u64;
+    arr[4u64] = 0u64;
+    arr[5u64] = 0u64;
+    arr[6u64] = 0u64;
+    arr[7u64] = 0u64;
+    arr[8u64] = 0u64;
+    arr[9u64] = 0u64;
+    arr[10u64] = 0u64;
+    arr[11u64] = 0u64;
+    arr[12u64] = 0u64;
+    arr[13u64] = 0u64;
+    arr[14u64] = 0u64;
+    arr[15u64] = 0u64;
+    arr[16u64] = 0u64;
+    arr[17u64] = 0u64;
+    arr[18u64] = 0u64;
+    arr[19u64] = 0u64;
+    arr[20u64] = 0u64;
+    arr[21u64] = 0u64;
+    arr[22u64] = 0u64;
+    arr[23u64] = 0u64;
+    arr[24u64] = 0u64;
+    arr[25u64] = 0u64;
+    arr[26u64] = 0u64;
+    arr[27u64] = 0u64;
+    arr[28u64] = 0u64;
+    arr[29u64] = 0u64;
+    arr[30u64] = 0u64;
+    arr[31u64] = 0u64;
+    IdStack { len: 0u64, items: arr }
+}
+
+machine stack_contains_loop(
+    st: IdStack,
+    target: u64,
+    idx: u64
+) -> bool
+    requires st.len <= 32u64
+    requires idx <= st.len
+    terminates by st.len - idx
+{
+    transition (idx >= st.len) {
+        true -> false,
+        false -> {
+            transition (st.items[idx] == target) {
+                true -> true,
+                false -> stack_contains_loop(st, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine stack_push(
+    st: IdStack,
+    val: u64
+) -> IdStack
+    requires st.len <= 32u64
+    ensures result.len <= 32u64
+{
+    transition (st.len >= 32u64) {
+        true -> st,
+        false -> {
+            mutable arr: [u64; 32] = st.items;
+            arr[st.len] = val;
+            IdStack { len: st.len + 1u64, items: arr }
+        }
+    }
+}
+
+machine stack_push_nonzero(
+    st: IdStack,
+    val: u64
+) -> IdStack
+    requires st.len <= 32u64
+    ensures result.len <= 32u64
+{
+    transition (val == 0u64) {
+        true -> st,
+        false -> stack_push(st, val)
+    }
+}
+
+machine find_type_idx_loop(
+    decls: @[TypeDeclRow],
+    target_id: u64,
+    idx: u64
+) -> TypeLookup
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    transition (idx >= decls.length) {
+        true -> TypeLookup { count: 0u64, idx: 0u64 },
+        false -> {
+            transition (decls[idx].type_id == target_id) {
+                true -> TypeLookup { count: 1u64, idx: idx },
+                false -> find_type_idx_loop(decls, target_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine type_may_reach_sum_loop(
+    decls: @[TypeDeclRow],
+    pending: IdStack,
+    visited: IdStack,
+    fuel: u64
+) -> bool
+    requires pending.len <= 32u64
+    requires visited.len <= 32u64
+    terminates by fuel
+{
+    transition (pending.len == 0u64) {
+        true -> false,
+        false -> {
+            transition (fuel == 0u64 || visited.len >= 32u64) {
+                true -> true,
+                false -> {
+                    let top_idx: u64 = pending.len - 1u64;
+                    let id: u64 = pending.items[top_idx];
+                    let popped: IdStack = IdStack { len: top_idx, items: pending.items };
+                    let next_fuel: u64 = fuel - 1u64;
+                    transition (stack_contains_loop(visited, id, 0u64)) {
+                        true -> type_may_reach_sum_loop(decls, popped, visited, next_fuel),
+                        false -> {
+                            let next_visited: IdStack = stack_push(visited, id);
+                            let lu: TypeLookup = find_type_idx_loop(decls, id, 0u64);
+                            transition (lu.count == 1u64 && lu.idx < decls.length) {
+                                false -> true,
+                                true -> {
+                                    let d: TypeDeclRow = decls[lu.idx];
+                                    transition (d.shape_kind == 1u64 || d.shape_kind == 7u64) {
+                                        true -> true,
+                                        false -> {
+                                            transition (d.shape_kind == 2u64 || d.shape_kind == 3u64 || d.shape_kind == 4u64) {
+                                                true -> type_may_reach_sum_loop(decls, stack_push_nonzero(popped, d.target_type), next_visited, next_fuel),
+                                                false -> {
+                                                    transition (d.shape_kind == 0u64) {
+                                                        true -> {
+                                                            let st1: IdStack = stack_push_nonzero(popped, d.child_a);
+                                                            let st2: IdStack = stack_push_nonzero(st1, d.child_b);
+                                                            type_may_reach_sum_loop(decls, st2, next_visited, next_fuel)
+                                                        },
+                                                        false -> type_may_reach_sum_loop(decls, popped, next_visited, next_fuel)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `borrowed_storage::type_may_reach_sum`.
+public machine type_may_reach_sum(
+    decls: @[TypeDeclRow],
+    root: u64
+) -> bool {
+    let p0: IdStack = stack_push(empty_id_stack(), root);
+    type_may_reach_sum_loop(decls, p0, empty_id_stack(), 64u64)
+}
+
+// CarriedWritableSummary: finite == false mirrors `None` (recursive / unbounded array).
+public data CarriedWritableSummary [copy] {
+    finite: bool;
+    exact_count: u64;
+    element_view_count: u64;
+}
+
+data WalkItem [copy] {
+    is_pop: bool;
+    type_id: u64;
+    multiplier: u64;
+}
+
+data WalkStack [copy] {
+    len: u64;
+    items: [WalkItem; 32];
+}
+
+machine empty_walk_stack(
+) -> WalkStack
+    ensures result.len <= 32u64
+{
+    let z: WalkItem = WalkItem { is_pop: false, type_id: 0u64, multiplier: 1u64 };
+    mutable arr: [WalkItem; 32];
+    arr[0u64] = z;
+    arr[1u64] = z;
+    arr[2u64] = z;
+    arr[3u64] = z;
+    arr[4u64] = z;
+    arr[5u64] = z;
+    arr[6u64] = z;
+    arr[7u64] = z;
+    arr[8u64] = z;
+    arr[9u64] = z;
+    arr[10u64] = z;
+    arr[11u64] = z;
+    arr[12u64] = z;
+    arr[13u64] = z;
+    arr[14u64] = z;
+    arr[15u64] = z;
+    arr[16u64] = z;
+    arr[17u64] = z;
+    arr[18u64] = z;
+    arr[19u64] = z;
+    arr[20u64] = z;
+    arr[21u64] = z;
+    arr[22u64] = z;
+    arr[23u64] = z;
+    arr[24u64] = z;
+    arr[25u64] = z;
+    arr[26u64] = z;
+    arr[27u64] = z;
+    arr[28u64] = z;
+    arr[29u64] = z;
+    arr[30u64] = z;
+    arr[31u64] = z;
+    WalkStack { len: 0u64, items: arr }
+}
+
+machine wstack_push(
+    st: WalkStack,
+    item: WalkItem
+) -> WalkStack
+    requires st.len <= 32u64
+    ensures result.len <= 32u64
+{
+    transition (st.len >= 32u64) {
+        true -> st,
+        false -> {
+            mutable arr: [WalkItem; 32] = st.items;
+            arr[st.len] = item;
+            WalkStack { len: st.len + 1u64, items: arr }
+        }
+    }
+}
+
+machine wstack_push_nonzero(
+    st: WalkStack,
+    type_id: u64,
+    mult: u64
+) -> WalkStack
+    requires st.len <= 32u64
+    ensures result.len <= 32u64
+{
+    transition (type_id == 0u64) {
+        true -> st,
+        false -> wstack_push(st, WalkItem { is_pop: false, type_id: type_id, multiplier: mult })
+    }
+}
+
+machine active_pop(
+    st: IdStack
+) -> IdStack
+    requires st.len <= 32u64
+    ensures result.len <= 32u64
+{
+    transition (st.len == 0u64) {
+        true -> st,
+        false -> IdStack { len: st.len - 1u64, items: st.items }
+    }
+}
+
+machine carried_walk_loop(
+    decls: @[TypeDeclRow],
+    upgrade: bool,
+    st: WalkStack,
+    active: IdStack,
+    exact_acc: u64,
+    view_acc: u64,
+    fuel: u64
+) -> CarriedWritableSummary
+    requires st.len <= 32u64
+    requires active.len <= 32u64
+    terminates by fuel
+{
+    transition (st.len == 0u64) {
+        true -> CarriedWritableSummary {
+                finite: true,
+                exact_count: exact_acc,
+                element_view_count: view_acc
+            },
+        false -> {
+            transition (fuel == 0u64) {
+                true -> CarriedWritableSummary { finite: false, exact_count: 0u64, element_view_count: 0u64 },
+                false -> {
+                    let top_idx: u64 = st.len - 1u64;
+                    let item: WalkItem = st.items[top_idx];
+                    let popped: WalkStack = WalkStack { len: top_idx, items: st.items };
+                    let next_fuel: u64 = fuel - 1u64;
+                    transition (item.is_pop) {
+                        true -> carried_walk_loop(decls, upgrade, popped, active_pop(active), exact_acc, view_acc, next_fuel),
+                        false -> {
+                            let mult: u64 = item.multiplier;
+                            transition (stack_contains_loop(active, item.type_id, 0u64) || active.len >= 32u64 || popped.len >= 28u64) {
+                                true -> CarriedWritableSummary { finite: false, exact_count: 0u64, element_view_count: 0u64 },
+                                false -> {
+                                    transition (mult <= 4096u64 && exact_acc <= 1000000u64 && view_acc <= 1000000u64) {
+                                        false -> CarriedWritableSummary { finite: false, exact_count: 0u64, element_view_count: 0u64 },
+                                        true -> {
+                                            let lu: TypeLookup = find_type_idx_loop(decls, item.type_id, 0u64);
+                                            transition (lu.count == 1u64 && lu.idx < decls.length) {
+                                                false -> CarriedWritableSummary { finite: false, exact_count: 0u64, element_view_count: 0u64 },
+                                                true -> {
+                                                    let d: TypeDeclRow = decls[lu.idx];
+                                                    let next_active: IdStack = stack_push(active, item.type_id);
+                                                    let st_pop: WalkStack = wstack_push(
+                                                        popped,
+                                                        WalkItem { is_pop: true, type_id: item.type_id, multiplier: 1u64 }
+                                                    );
+                                                    transition (d.shape_kind) {
+                                                        2u64 -> {
+                                                            // Reference
+                                                            let can_walk_ref: bool = (d.ref_or_elem_access == 1u64) || (upgrade && d.ref_or_elem_access == 2u64);
+                                                            transition (can_walk_ref) {
+                                                                true ->
+                                                                    carried_walk_loop(
+                                                                        decls,
+                                                                        upgrade,
+                                                                        wstack_push_nonzero(st_pop, d.target_type, mult),
+                                                                        next_active,
+                                                                        exact_acc + mult,
+                                                                        view_acc,
+                                                                        next_fuel
+                                                                    ),
+                                                                false -> {
+                                                                    transition (d.ref_or_elem_access == 3u64) {
+                                                                        true ->
+                                                                            carried_walk_loop(
+                                                                                decls,
+                                                                                upgrade,
+                                                                                st_pop,
+                                                                                next_active,
+                                                                                exact_acc + mult,
+                                                                                view_acc,
+                                                                                next_fuel
+                                                                            ),
+                                                                        false ->
+                                                                            carried_walk_loop(
+                                                                                decls,
+                                                                                upgrade,
+                                                                                st_pop,
+                                                                                next_active,
+                                                                                exact_acc,
+                                                                                view_acc,
+                                                                                next_fuel
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        4u64 -> {
+                                                            // ElementView
+                                                            let writable_view: bool = d.has_ref_or_elem_access && (upgrade || d.ref_or_elem_access == 1u64);
+                                                            transition (writable_view) {
+                                                                true ->
+                                                                    carried_walk_loop(
+                                                                        decls,
+                                                                        upgrade,
+                                                                        wstack_push_nonzero(st_pop, d.target_type, 0u64),
+                                                                        next_active,
+                                                                        exact_acc,
+                                                                        view_acc + mult,
+                                                                        next_fuel
+                                                                    ),
+                                                                false -> carried_walk_loop(decls, upgrade, st_pop, next_active, exact_acc, view_acc, next_fuel)
+                                                            }
+                                                        },
+                                                        3u64 -> {
+                                                            // FixedArray
+                                                            let alen: u64 = d.array_literal_len;
+                                                            transition (d.array_has_literal_len && alen <= 4096u64) {
+                                                                false -> CarriedWritableSummary { finite: false, exact_count: 0u64, element_view_count: 0u64 },
+                                                                true -> {
+                                                                    let scaled: u64 = mult * alen;
+                                                                    carried_walk_loop(
+                                                                        decls,
+                                                                        upgrade,
+                                                                        wstack_push_nonzero(st_pop, d.target_type, scaled),
+                                                                        next_active,
+                                                                        exact_acc,
+                                                                        view_acc,
+                                                                        next_fuel
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        0u64 -> {
+                                                            // Record
+                                                            let s1: WalkStack = wstack_push_nonzero(st_pop, d.child_a, item.multiplier);
+                                                            let s2: WalkStack = wstack_push_nonzero(s1, d.child_b, item.multiplier);
+                                                            carried_walk_loop(decls, upgrade, s2, next_active, exact_acc, view_acc, next_fuel)
+                                                        },
+                                                        1u64 -> {
+                                                            // Sum / Mixed
+                                                            let s1: WalkStack = wstack_push_nonzero(st_pop, d.child_a, item.multiplier);
+                                                            let s2: WalkStack = wstack_push_nonzero(s1, d.child_b, item.multiplier);
+                                                            carried_walk_loop(decls, upgrade, s2, next_active, exact_acc, view_acc, next_fuel)
+                                                        },
+                                                        _ -> carried_walk_loop(decls, upgrade, st_pop, next_active, exact_acc, view_acc, next_fuel)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `borrowed_storage::carried_writable_referents_indexed`.
+public machine carried_writable_referents(
+    decls: @[TypeDeclRow],
+    structural_type: u64,
+    access: u64,
+    upgrade: bool
+) -> CarriedWritableSummary {
+    let grants_walk: bool = access == 0u64 || access == 1u64 || (upgrade && access == 2u64);
+    transition (grants_walk) {
+        false -> CarriedWritableSummary { finite: true, exact_count: 0u64, element_view_count: 0u64 },
+        true -> {
+            let st0: WalkStack = wstack_push(empty_walk_stack(), WalkItem { is_pop: false, type_id: structural_type, multiplier: 1u64 });
+            carried_walk_loop(decls, upgrade, st0, empty_id_stack(), 0u64, 0u64, 64u64)
+        }
+    }
+}

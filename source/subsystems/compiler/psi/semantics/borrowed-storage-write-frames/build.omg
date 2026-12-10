@@ -1,0 +1,8 @@
+use borrowed_storage_write_frames_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_borrowed_storage_write_frames" };
+    _ = builder.tests.group::<|tests|::BorrowedStorageWriteFramesTests::run>();
+}
