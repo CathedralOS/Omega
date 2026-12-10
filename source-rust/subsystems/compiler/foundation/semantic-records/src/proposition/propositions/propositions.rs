@@ -137,14 +137,6 @@ impl Proposition {
             return self.validate_iterative();
         }
         match self {
-            Self::Truth
-            | Self::Falsehood
-            | Self::Atom(_)
-            | Self::StructuralCaseMembership { .. } => Ok(()),
-            Self::Equal(left, right) => require_same_type(left, right),
-            Self::LessThan(left, right) | Self::LessOrEqual(left, right) => {
-                require_same_integer_type(left, right)
-            }
             Self::Conjunction(conjuncts) => {
                 if conjuncts.len() < 2 {
                     return Err(PropositionError::NonCanonicalConjunctionArity(
@@ -178,98 +170,165 @@ impl Proposition {
             | Self::Squash(inner)
             | Self::Boxed(inner)
             | Self::Universal { body: inner, .. } => inner.validate_bounded(depth - 1),
-            _ => self.validate_iterative(),
+            _ => self.validate_leaf(),
+        }
+    }
+
+    #[inline]
+    fn validate_leaf(&self) -> Result<(), PropositionError> {
+        match self {
+            Self::Truth
+            | Self::Falsehood
+            | Self::Atom(_)
+            | Self::StructuralCaseMembership { .. } => Ok(()),
+            Self::DeclarationIdentity(clause) => clause.validate(),
+            Self::FloatIntegerConversion(clause) => clause
+                .validate()
+                .map_err(|error| PropositionError::InvalidFloatIntegerConversion(Box::new(error))),
+            Self::IeeeFloatIntegerExact { source, target } => {
+                source.validate()?;
+                if source.scalar_type().as_ieee_float().is_none() {
+                    return Err(PropositionError::InvalidFloatIntegerConversion(Box::new(
+                        crate::FloatIntegerConversionError::Signature(
+                            "exact integer cast source has no IEEE float format",
+                        ),
+                    )));
+                }
+                crate::fixed_integer_type(*target).map_err(|detail| {
+                    PropositionError::InvalidFloatIntegerConversion(Box::new(
+                        crate::FloatIntegerConversionError::Signature(detail),
+                    ))
+                })?;
+                Ok(())
+            }
+            Self::IntegerIeeeFloatExact { source, .. } => {
+                source.validate()?;
+                let Some(carrier) = source.scalar_type().as_integer() else {
+                    return Err(PropositionError::InvalidFloatIntegerConversion(Box::new(
+                        crate::FloatIntegerConversionError::Signature(
+                            "exact float cast source is not an integer",
+                        ),
+                    )));
+                };
+                crate::fixed_integer_type(carrier).map_err(|detail| {
+                    PropositionError::InvalidFloatIntegerConversion(Box::new(
+                        crate::FloatIntegerConversionError::Signature(detail),
+                    ))
+                })?;
+                Ok(())
+            }
+            Self::Equal(left, right) => require_same_type(left, right),
+            Self::LessThan(left, right) | Self::LessOrEqual(left, right) => {
+                require_same_integer_type(left, right)
+            }
+            Self::IntegerMathEqual(left, right) => {
+                left.validate()?;
+                right.validate()?;
+                if left > right {
+                    return Err(PropositionError::NonCanonicalIntegerMathEqualityOperands);
+                }
+                Ok(())
+            }
+            Self::IntegerMathLessThan(left, right) | Self::IntegerMathLessOrEqual(left, right) => {
+                left.validate()?;
+                right.validate()
+            }
+            Self::IeeeFloatComparison {
+                kind, left, right, ..
+            } => {
+                if left.path.is_empty() || right.path.is_empty() {
+                    return Err(PropositionError::EmptyIeeeFloatStructuralFieldPath);
+                }
+                if kind.is_symmetric() && left > right {
+                    return Err(PropositionError::NonCanonicalIeeeFloatComparisonOperands);
+                }
+                Ok(())
+            }
+            Self::ScalarIeeeFloatComparison {
+                kind,
+                format,
+                left,
+                right,
+            } => {
+                require_ieee_float_operands(*format, left, right)?;
+                if kind.is_symmetric() && left > right {
+                    return Err(PropositionError::NonCanonicalScalarIeeeFloatComparisonOperands);
+                }
+                Ok(())
+            }
+            Self::ContentConservation(conservation) => conservation.validate(),
+            Self::PortWritten { port, byte } => {
+                port.validate()?;
+                byte.validate()?;
+                let u16_ty = ScalarType::Integer(
+                    IntegerType::new(crate::IntegerSign::Unsigned, 16)
+                        .expect("u16 is a valid integer carrier"),
+                );
+                let u8_ty = ScalarType::Integer(
+                    IntegerType::new(crate::IntegerSign::Unsigned, 8)
+                        .expect("u8 is a valid integer carrier"),
+                );
+                if port.scalar_type() != u16_ty {
+                    return Err(PropositionError::MismatchedScalarTypes {
+                        left: u16_ty,
+                        right: port.scalar_type(),
+                    });
+                }
+                if byte.scalar_type() != u8_ty {
+                    return Err(PropositionError::MismatchedScalarTypes {
+                        left: u8_ty,
+                        right: byte.scalar_type(),
+                    });
+                }
+                Ok(())
+            }
+            Self::ModelSpecificWritten { index, value } => {
+                index.validate()?;
+                value.validate()?;
+                let u32_ty = ScalarType::Integer(
+                    IntegerType::new(crate::IntegerSign::Unsigned, 32)
+                        .expect("u32 is a valid integer carrier"),
+                );
+                let u64_ty = ScalarType::Integer(
+                    IntegerType::new(crate::IntegerSign::Unsigned, 64)
+                        .expect("u64 is a valid integer carrier"),
+                );
+                if index.scalar_type() != u32_ty {
+                    return Err(PropositionError::MismatchedScalarTypes {
+                        left: u32_ty,
+                        right: index.scalar_type(),
+                    });
+                }
+                if value.scalar_type() != u64_ty {
+                    return Err(PropositionError::MismatchedScalarTypes {
+                        left: u64_ty,
+                        right: value.scalar_type(),
+                    });
+                }
+                Ok(())
+            }
+            Self::Conjunction(_)
+            | Self::Disjunction(_)
+            | Self::Implication { .. }
+            | Self::IsMere(_)
+            | Self::Squash(_)
+            | Self::Boxed(_)
+            | Self::Universal { .. } => unreachable!("recursive variants handled by caller"),
         }
     }
 
     #[cold]
     fn validate_iterative(&self) -> Result<(), PropositionError> {
-        // Most propositions are one comparison. Visit the root before
-        // touching the stack, so they validate without allocating.
         let mut pending = Vec::new();
         let mut next = Some(self);
         while let Some(proposition) = next.take().or_else(|| pending.pop()) {
             match proposition {
-                Self::Truth | Self::Falsehood => {}
-                Self::Atom(_) => {}
-                Self::DeclarationIdentity(clause) => clause.validate()?,
-                Self::IsMere(inner) | Self::Squash(inner) | Self::Boxed(inner) => {
-                    pending.push(inner.as_ref())
+                Self::IsMere(inner)
+                | Self::Squash(inner)
+                | Self::Boxed(inner)
+                | Self::Universal { body: inner, .. } => {
+                    next = Some(inner.as_ref());
                 }
-                Self::Universal { body, .. } => pending.push(body.as_ref()),
-                Self::FloatIntegerConversion(clause) => clause.validate().map_err(|error| {
-                    PropositionError::InvalidFloatIntegerConversion(Box::new(error))
-                })?,
-                Self::IeeeFloatIntegerExact { source, target } => {
-                    source.validate()?;
-                    if source.scalar_type().as_ieee_float().is_none() {
-                        return Err(PropositionError::InvalidFloatIntegerConversion(Box::new(
-                            crate::FloatIntegerConversionError::Signature(
-                                "exact integer cast source has no IEEE float format",
-                            ),
-                        )));
-                    }
-                    crate::fixed_integer_type(*target).map_err(|detail| {
-                        PropositionError::InvalidFloatIntegerConversion(Box::new(
-                            crate::FloatIntegerConversionError::Signature(detail),
-                        ))
-                    })?;
-                }
-                Self::IntegerIeeeFloatExact { source, .. } => {
-                    source.validate()?;
-                    let Some(carrier) = source.scalar_type().as_integer() else {
-                        return Err(PropositionError::InvalidFloatIntegerConversion(Box::new(
-                            crate::FloatIntegerConversionError::Signature(
-                                "exact float cast source is not an integer",
-                            ),
-                        )));
-                    };
-                    crate::fixed_integer_type(carrier).map_err(|detail| {
-                        PropositionError::InvalidFloatIntegerConversion(Box::new(
-                            crate::FloatIntegerConversionError::Signature(detail),
-                        ))
-                    })?;
-                }
-                Self::Equal(left, right) => require_same_type(left, right)?,
-                Self::LessThan(left, right) | Self::LessOrEqual(left, right) => {
-                    require_same_integer_type(left, right)?
-                }
-                Self::IntegerMathEqual(left, right) => {
-                    left.validate()?;
-                    right.validate()?;
-                    if left > right {
-                        return Err(PropositionError::NonCanonicalIntegerMathEqualityOperands);
-                    }
-                }
-                Self::IntegerMathLessThan(left, right)
-                | Self::IntegerMathLessOrEqual(left, right) => {
-                    left.validate()?;
-                    right.validate()?;
-                }
-                Self::IeeeFloatComparison {
-                    kind, left, right, ..
-                } => {
-                    if left.path.is_empty() || right.path.is_empty() {
-                        return Err(PropositionError::EmptyIeeeFloatStructuralFieldPath);
-                    }
-                    if kind.is_symmetric() && left > right {
-                        return Err(PropositionError::NonCanonicalIeeeFloatComparisonOperands);
-                    }
-                }
-                Self::ScalarIeeeFloatComparison {
-                    kind,
-                    format,
-                    left,
-                    right,
-                } => {
-                    require_ieee_float_operands(*format, left, right)?;
-                    if kind.is_symmetric() && left > right {
-                        return Err(
-                            PropositionError::NonCanonicalScalarIeeeFloatComparisonOperands,
-                        );
-                    }
-                }
-                Self::StructuralCaseMembership { .. } => {}
                 Self::Conjunction(conjuncts) => {
                     if conjuncts.len() < 2 {
                         return Err(PropositionError::NonCanonicalConjunctionArity(
@@ -295,57 +354,9 @@ impl Proposition {
                     conclusion,
                 } => {
                     pending.push(conclusion);
-                    pending.push(premise);
+                    next = Some(premise);
                 }
-                Self::ContentConservation(conservation) => conservation.validate()?,
-                Self::PortWritten { port, byte } => {
-                    port.validate()?;
-                    byte.validate()?;
-                    let u16_ty = ScalarType::Integer(
-                        IntegerType::new(crate::IntegerSign::Unsigned, 16)
-                            .expect("u16 is a valid integer carrier"),
-                    );
-                    let u8_ty = ScalarType::Integer(
-                        IntegerType::new(crate::IntegerSign::Unsigned, 8)
-                            .expect("u8 is a valid integer carrier"),
-                    );
-                    if port.scalar_type() != u16_ty {
-                        return Err(PropositionError::MismatchedScalarTypes {
-                            left: u16_ty,
-                            right: port.scalar_type(),
-                        });
-                    }
-                    if byte.scalar_type() != u8_ty {
-                        return Err(PropositionError::MismatchedScalarTypes {
-                            left: u8_ty,
-                            right: byte.scalar_type(),
-                        });
-                    }
-                }
-                Self::ModelSpecificWritten { index, value } => {
-                    index.validate()?;
-                    value.validate()?;
-                    let u32_ty = ScalarType::Integer(
-                        IntegerType::new(crate::IntegerSign::Unsigned, 32)
-                            .expect("u32 is a valid integer carrier"),
-                    );
-                    let u64_ty = ScalarType::Integer(
-                        IntegerType::new(crate::IntegerSign::Unsigned, 64)
-                            .expect("u64 is a valid integer carrier"),
-                    );
-                    if index.scalar_type() != u32_ty {
-                        return Err(PropositionError::MismatchedScalarTypes {
-                            left: u32_ty,
-                            right: index.scalar_type(),
-                        });
-                    }
-                    if value.scalar_type() != u64_ty {
-                        return Err(PropositionError::MismatchedScalarTypes {
-                            left: u64_ty,
-                            right: value.scalar_type(),
-                        });
-                    }
-                }
+                leaf => leaf.validate_leaf()?,
             }
         }
         Ok(())
@@ -412,37 +423,53 @@ impl PropositionContext {
         value_types: impl IntoIterator<Item = (ValueId, ScalarType)>,
         structural_places: impl IntoIterator<Item = (PlaceId, StructuralPlaceKind)>,
     ) -> Result<Self, PropositionError> {
-        let mut context = Self::default();
-        for (id, scalar_type) in value_types {
-            match context
-                .value_types
-                .binary_search_by_key(&id, |&(entry_id, _)| entry_id)
-            {
-                Ok(index) => {
-                    let previous = context.value_types[index].1;
-                    if previous != scalar_type {
-                        return Err(PropositionError::ConflictingValueType {
-                            id,
-                            first: previous,
-                            second: scalar_type,
-                        });
-                    }
+        let mut sorted_values: Vec<(ValueId, ScalarType)> = value_types.into_iter().collect();
+        sorted_values.sort_by_key(|&(id, _)| id);
+        let mut write = 0usize;
+        for read in 0..sorted_values.len() {
+            let entry = sorted_values[read];
+            if write > 0 && sorted_values[write - 1].0 == entry.0 {
+                let previous = sorted_values[write - 1].1;
+                if previous != entry.1 {
+                    return Err(PropositionError::ConflictingValueType {
+                        id: entry.0,
+                        first: previous,
+                        second: entry.1,
+                    });
                 }
-                Err(index) => context.value_types.insert(index, (id, scalar_type)),
+            } else {
+                sorted_values[write] = entry;
+                write += 1;
             }
         }
-        for (id, kind) in structural_places {
-            if let Some(previous) = context.set_place_kind(id, kind)
-                && previous != kind
-            {
-                return Err(PropositionError::ConflictingStructuralPlaceKind {
-                    id,
-                    first: previous,
-                    second: kind,
-                });
+        sorted_values.truncate(write);
+
+        let mut sorted_places: Vec<(PlaceId, StructuralPlaceKind)> =
+            structural_places.into_iter().collect();
+        sorted_places.sort_by_key(|&(id, _)| id);
+        let mut write_place = 0usize;
+        for read in 0..sorted_places.len() {
+            let entry = sorted_places[read];
+            if write_place > 0 && sorted_places[write_place - 1].0 == entry.0 {
+                let previous = sorted_places[write_place - 1].1;
+                if previous != entry.1 {
+                    return Err(PropositionError::ConflictingStructuralPlaceKind {
+                        id: entry.0,
+                        first: previous,
+                        second: entry.1,
+                    });
+                }
+            } else {
+                sorted_places[write_place] = entry;
+                write_place += 1;
             }
         }
-        Ok(context)
+        sorted_places.truncate(write_place);
+
+        Ok(Self {
+            value_types: sorted_values,
+            structural_places: sorted_places,
+        })
     }
 
     pub fn validate(&self, proposition: &Proposition) -> Result<(), PropositionError> {
@@ -505,13 +532,15 @@ impl PropositionContext {
                 }
                 Proposition::IsMere(inner)
                 | Proposition::Squash(inner)
-                | Proposition::Boxed(inner) => pending.push(Pending::Proposition(inner.as_ref())),
+                | Proposition::Boxed(inner) => {
+                    next = Some(Pending::Proposition(inner.as_ref()));
+                }
                 Proposition::Universal { binder, body, .. } => {
                     let previous = context
                         .to_mut()
                         .set_place_kind(*binder, StructuralPlaceKind::Parameter { position: 0 });
                     pending.push(Pending::Restore(*binder, previous));
-                    pending.push(Pending::Proposition(body));
+                    next = Some(Pending::Proposition(body));
                 }
                 Proposition::FloatIntegerConversion(clause) => {
                     context.validate_term(&clause.source)?;
@@ -555,7 +584,7 @@ impl PropositionContext {
                     conclusion,
                 } => {
                     pending.push(Pending::Proposition(conclusion));
-                    pending.push(Pending::Proposition(premise));
+                    next = Some(Pending::Proposition(premise));
                 }
                 Proposition::ContentConservation(conservation) => {
                     context.validate_content_term(conservation.left())?;
@@ -574,7 +603,56 @@ impl PropositionContext {
         Ok(())
     }
 
+    #[inline]
     fn validate_integer_math_term(&self, term: &IntegerMathTerm) -> Result<(), PropositionError> {
+        self.validate_integer_math_term_bounded(term, INLINE_PROP_VALIDATE_DEPTH)
+    }
+
+    fn validate_integer_math_term_bounded(
+        &self,
+        term: &IntegerMathTerm,
+        depth: u8,
+    ) -> Result<(), PropositionError> {
+        if depth == 0 {
+            return self.validate_integer_math_term_iterative(term);
+        }
+        match term {
+            IntegerMathTerm::Embed(term) => self.validate_term(term),
+            IntegerMathTerm::MathValue { source_type, value } => {
+                let Some(expected) = self.value_type(*value) else {
+                    return Err(PropositionError::UnknownValue(*value));
+                };
+                let actual = ScalarType::Integer(*source_type);
+                if expected != actual {
+                    return Err(PropositionError::ValueTypeMismatch {
+                        id: *value,
+                        expected,
+                        actual,
+                    });
+                }
+                Ok(())
+            }
+            IntegerMathTerm::IntegerLiteral(_) => Ok(()),
+            IntegerMathTerm::Add(left, right)
+            | IntegerMathTerm::Subtract(left, right)
+            | IntegerMathTerm::Multiply(left, right)
+            | IntegerMathTerm::Quotient(left, right)
+            | IntegerMathTerm::Remainder(left, right) => {
+                self.validate_integer_math_term_bounded(left, depth - 1)?;
+                self.validate_integer_math_term_bounded(right, depth - 1)
+            }
+            IntegerMathTerm::ShiftLeft { value, count } => {
+                self.validate_integer_math_term_bounded(value, depth - 1)?;
+                self.validate_integer_math_term_bounded(count, depth - 1)
+            }
+        }
+    }
+
+    #[cold]
+    fn validate_integer_math_term_iterative(
+        &self,
+        term: &IntegerMathTerm,
+    ) -> Result<(), PropositionError> {
         let mut pending = Vec::new();
         let mut next = Some(term);
         while let Some(term) = next.take().or_else(|| pending.pop()) {
@@ -600,43 +678,73 @@ impl PropositionContext {
                 | IntegerMathTerm::Quotient(left, right)
                 | IntegerMathTerm::Remainder(left, right) => {
                     pending.push(right);
-                    pending.push(left);
+                    next = Some(left);
                 }
                 IntegerMathTerm::ShiftLeft { value, count } => {
                     pending.push(count);
-                    pending.push(value);
+                    next = Some(value);
                 }
             }
         }
         Ok(())
     }
 
+    fn validate_content_projection(
+        &self,
+        root: PlaceId,
+        version: ContentPlaceVersion,
+    ) -> Result<(), PropositionError> {
+        let Some(kind) = self.place_kind(root) else {
+            return Err(PropositionError::UnknownStructuralPlace(root));
+        };
+        if version == ContentPlaceVersion::Entry
+            && matches!(
+                kind,
+                StructuralPlaceKind::Result | StructuralPlaceKind::OperationResult { .. }
+            )
+        {
+            return Err(PropositionError::EntryResultStructuralPlace(root));
+        }
+        if matches!(
+            kind,
+            StructuralPlaceKind::TrivialAffineLocal { .. }
+                | StructuralPlaceKind::BlockParameter { .. }
+        ) {
+            return Err(PropositionError::UnsupportedContentLocalStructuralPlace(
+                root,
+            ));
+        }
+        Ok(())
+    }
+
     fn validate_content_term(&self, term: &ContentTerm) -> Result<(), PropositionError> {
+        match term {
+            ContentTerm::Projection { subject, .. } => {
+                self.validate_content_projection(subject.root, subject.version)
+            }
+            ContentTerm::Separate(terms)
+                if terms
+                    .iter()
+                    .all(|child| matches!(child, ContentTerm::Projection { .. })) =>
+            {
+                for child in terms {
+                    if let ContentTerm::Projection { subject, .. } = child {
+                        self.validate_content_projection(subject.root, subject.version)?;
+                    }
+                }
+                Ok(())
+            }
+            _ => self.validate_content_term_iterative(term),
+        }
+    }
+
+    #[cold]
+    fn validate_content_term_iterative(&self, term: &ContentTerm) -> Result<(), PropositionError> {
         let mut pending = vec![term];
         while let Some(term) = pending.pop() {
             match term {
                 ContentTerm::Projection { subject, .. } => {
-                    let Some(kind) = self.place_kind(subject.root) else {
-                        return Err(PropositionError::UnknownStructuralPlace(subject.root));
-                    };
-                    if subject.version == ContentPlaceVersion::Entry
-                        && matches!(
-                            kind,
-                            StructuralPlaceKind::Result
-                                | StructuralPlaceKind::OperationResult { .. }
-                        )
-                    {
-                        return Err(PropositionError::EntryResultStructuralPlace(subject.root));
-                    }
-                    if matches!(
-                        kind,
-                        StructuralPlaceKind::TrivialAffineLocal { .. }
-                            | StructuralPlaceKind::BlockParameter { .. }
-                    ) {
-                        return Err(PropositionError::UnsupportedContentLocalStructuralPlace(
-                            subject.root,
-                        ));
-                    }
+                    self.validate_content_projection(subject.root, subject.version)?;
                 }
                 ContentTerm::Separate(terms) => {
                     for term in terms.iter().rev() {
@@ -648,9 +756,73 @@ impl PropositionContext {
         Ok(())
     }
 
+    #[inline]
     fn validate_term(&self, term: &ScalarTerm) -> Result<(), PropositionError> {
-        // Most terms are one value or literal: check the root before
-        // touching the stack, so they validate without allocating.
+        self.validate_term_bounded(term, INLINE_PROP_VALIDATE_DEPTH)
+    }
+
+    fn validate_term_bounded(&self, term: &ScalarTerm, depth: u8) -> Result<(), PropositionError> {
+        if depth == 0 {
+            return self.validate_term_iterative(term);
+        }
+        match term {
+            ScalarTerm::Value { id, scalar_type } => {
+                let Some(expected) = self.value_type(*id) else {
+                    return Err(PropositionError::UnknownValue(*id));
+                };
+                if expected != *scalar_type {
+                    return Err(PropositionError::ValueTypeMismatch {
+                        id: *id,
+                        expected,
+                        actual: *scalar_type,
+                    });
+                }
+                Ok(())
+            }
+            ScalarTerm::StructuralRead { root, path, .. } => {
+                if self.place_kind(*root).is_none() {
+                    return Err(PropositionError::UnknownStructuralPlace(*root));
+                }
+                for projection in path {
+                    if let crate::ScalarReadProjection::Index(index) = projection {
+                        self.validate_term_bounded(index, depth - 1)?;
+                    }
+                }
+                Ok(())
+            }
+            crate::scalar_term_predicate_quint_pattern!(root, ..) => {
+                let Some(kind) = self.place_kind(*root) else {
+                    return Err(PropositionError::UnknownStructuralPlace(*root));
+                };
+                if term.field_version() == Some(ContentPlaceVersion::Entry)
+                    && !matches!(kind, StructuralPlaceKind::Parameter { .. })
+                {
+                    return Err(PropositionError::EntryNonInputStructuralPlace(*root));
+                }
+                Ok(())
+            }
+            ScalarTerm::Boolean(_)
+            | crate::scalar_integer_literal!()
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Application { .. } => Ok(()),
+            ScalarTerm::DeclarationApplication { arguments, .. } => {
+                for argument in arguments {
+                    self.validate_term_bounded(argument, depth - 1)?;
+                }
+                Ok(())
+            }
+            crate::scalar_term_unary_operand!(operand) => {
+                self.validate_term_bounded(operand, depth - 1)
+            }
+            crate::scalar_term_binary_operands!(left, right) => {
+                self.validate_term_bounded(left, depth - 1)?;
+                self.validate_term_bounded(right, depth - 1)
+            }
+        }
+    }
+
+    #[cold]
+    fn validate_term_iterative(&self, term: &ScalarTerm) -> Result<(), PropositionError> {
         let mut pending = Vec::new();
         let mut next = Some(term);
         while let Some(term) = next.take().or_else(|| pending.pop()) {

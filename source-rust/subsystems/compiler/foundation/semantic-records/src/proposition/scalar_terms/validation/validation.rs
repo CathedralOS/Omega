@@ -101,11 +101,12 @@ impl ScalarTerm {
                 }) {
                     return Err(PropositionError::NonCanonicalScalarReadProjection);
                 }
-                for operand in self.operands() {
-                    if operand
-                        .scalar_type()
-                        .as_integer()
-                        .is_none_or(|integer| integer.is_address())
+                for projection in path {
+                    if let super::ScalarReadProjection::Index(operand) = projection
+                        && operand
+                            .scalar_type()
+                            .as_integer()
+                            .is_none_or(|integer| integer.is_address())
                     {
                         return Err(PropositionError::StructuralReadIndexType(
                             operand.scalar_type(),
