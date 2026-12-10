@@ -35,6 +35,7 @@ CLI_PACKAGES = (
     ('omega_package_manager', 'source/subsystems/package-manager', 0),
     ('compiler_math_kernel', 'source/subsystems/compiler/math-kernel', 0),
     ('omega_bignum', 'source/foundation/bignum', 0),
+    ('wire', 'source/foundation/wire', 0),
     ('system', 'source/library/system', 2),
     ('omega_language_core', 'source/library/core', 1),
 )
@@ -42,9 +43,11 @@ CLI_DEPENDENCIES = {
     'omega': ('omega_source', 'compiler_foundation', 'compiler_source_to_psi',
               'compiler_psi_to_native', 'omega_interpreter', 'omega_package_manager',
               'compiler_math_kernel', 'omega_bignum', 'system'),
-    'compiler_source_to_psi': ('omega_source', 'compiler_foundation', 'omega_bignum'),
-    'compiler_psi_to_native': ('omega_source', 'compiler_foundation', 'compiler_source_to_psi'),
-    'omega_interpreter': ('compiler_foundation', 'compiler_source_to_psi'),
+    'compiler_foundation': ('wire',),
+    'compiler_source_to_psi': ('omega_source', 'compiler_foundation', 'compiler_math_kernel',
+                               'omega_bignum', 'system'),
+    'compiler_psi_to_native': ('compiler_foundation',),
+    'omega_interpreter': ('compiler_foundation',),
 }
 CONSTRUCTION_PACKAGES = (
     ('omega_construction', 'source/application/construction', 0),
@@ -125,10 +128,12 @@ def _encode(packages, edges, units, entry_unit, entry_name, paths, build_sources
     if build_sources is not None:
         build_rows = [(supplier, *retain(data), *retain(path.encode('utf-8')))
                       for supplier, path, data in build_sources]
-    if len(package_rows) > 64 or len(edge_rows) > 256 or len(unit_rows) > 512:
-        raise ValueError('constructor row capacity exceeded')
-    if len(buffer) > 8 * 1024 * 1024:
-        raise ValueError('constructor byte capacity exceeded')
+    # This adapter captures inputs for multiple routes. A constructor with a
+    # smaller execution profile must receive and reject the actual packet.
+    if len(package_rows) > 64 or len(edge_rows) > 256 or len(unit_rows) + len(build_rows) > 1024:
+        raise ValueError('source inventory row capacity exceeded')
+    if len(buffer) > 0xffffffff:
+        raise ValueError('source arena length does not fit a wire word')
     version = 1 if build_sources is None else 2
     words = [0, version, len(package_rows), len(edge_rows), len(unit_rows), entry_unit,
              entry_start, entry_end, len(buffer)]
@@ -176,6 +181,9 @@ def compiler_input(with_build_sources=False, *, product_cli=False, revision=None
         files = (working_sources(snapshot, root) if revision is None else
                  committed_sources(snapshot, revision, root))
         build_inputs = {PurePosixPath('build.omg')}
+        if product_cli and package == 0:
+            # The outer Build selects this authored interpreted Build entry.
+            build_inputs.add(PurePosixPath('product.omg'))
         if role == 1:
             build_inputs.add(PurePosixPath('defaults/build.omg'))
         for relative, data in files:

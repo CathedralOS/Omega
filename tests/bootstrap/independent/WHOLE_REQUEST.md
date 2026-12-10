@@ -6,6 +6,64 @@ exact bytes to the complete Epsilon bootstrap compiler and construction entry.
 The evaluator receives both the Epsilon source and the guest stdin in one sealed
 EEREQ packet. [Construction input format](../../../source/application/construction/README.md)
 
+## Hosted CLI input and construction fixed point
+
+The accelerated macOS ARM64 route [reproduced the seven-unit construction
+application](../../../wiki/development/bootstrap/macos-arm64.md) from its full
+authored deployment. The second and third tapes were identical, and both
+generations compiled fresh controls. The source root for that result was
+`source/application/construction/`. That run recorded a deterministic tape
+fixed point. The [final optimized rebuild](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
+also needs recorded rule selections and corresponding product behavior checks.
+
+The hosted CLI selects `source/application/main.omg` through
+`source/application/build.omg` and its interpreted Build, `product.omg`.
+To capture this customer from immutable sources and check its complete file
+inventory against the same Git commit, run from the repository root:
+
+```sh
+revision=$(git rev-parse HEAD)
+work=/tmp/omega-hosted-cli
+python3 tests/bootstrap/independent/whole_request.py "$work" --product-cli --deployment-revision "$revision"
+python3 tests/bootstrap/independent/deployment_origins.py . "$revision" "$work/product.bin" "$work/roots" \
+  source/application source/subsystems/source source/subsystems/compiler/foundation \
+  source/subsystems/compiler/source-to-psi source/subsystems/compiler/psi-to-native \
+  source/subsystems/interpreter source/subsystems/package-manager source/subsystems/compiler/math-kernel \
+  source/foundation/bignum source/foundation/wire source/library/system source/library/core
+```
+
+At `0f2caac0356e`, the hosted packet contained 12 packages, 17 direct dependency
+edges, 639 Product sources and 13 Build sources. Its 20,248,808-byte arena
+produced a 20,262,400-byte packet with SHA-256
+`5516f0092fc32a7e2035d3b84be16c5e2b2e1d22b599d789b73819cb19b2e492`.
+The independent Omega source-row reader and the Git blob comparison verified
+every path and source byte. The explicit package edges describe the selected
+deployment. Running the authored Builds and checking their grants remains a
+constructor responsibility.
+
+On Linux x86-64, the offline launcher below rebuilt Beta, Gamma, the Delta
+compiler, and the Epsilon compiler from the audited seed and repository inputs:
+
+```sh
+tests/bootstrap/linux_x86_64/bootstrap --delta . "$work/compiled" "$work/compiler.dcreq"
+"$work/compiled/successor" < "$work/whole.epsilon" > "$work/module.out"
+```
+
+The rebuilt Epsilon compiler (SHA-256
+`063edab5642db52ceab8f681c12991d9edb776d16591d1d51097d1f97d73553e`)
+returned status 253 and wrote zero bytes on the 24,267,073-byte
+`whole.epsilon`. Its [construction input adapter](../../../bootstrap/delta/compiler/support/construction.gamma)
+admits 8 MiB. Here the constructor's source contains an independently approved
+copy of the complete deployment. The compiled route stops at this input bound
+before it can check the constructor source.
+
+Farther along the route, the bootstrap compiler's input header admits at most
+512 Product units and an 8 MiB arena. Both bounds are exceeded before source checking can
+begin. The CLI also binds its entry to hosted targets and uses filesystem,
+argument and clock services. Executing a CLI built through the bootstrap chain
+requires an appropriate target and providers. The source inventory check alone
+establishes neither build admission nor a hosted compiler executable.
+
 ## Build from the seed
 
 The same complete Epsilon source can run in the evaluator or go through the
