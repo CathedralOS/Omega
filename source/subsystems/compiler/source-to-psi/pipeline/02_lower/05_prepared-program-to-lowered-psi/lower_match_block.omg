@@ -6563,6 +6563,179 @@ public machine lower_one_match_arm(
     }
 }
 
+// A fixed-array payload uses a value backed by fully initialized array storage.
+machine lower_case_argument(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    base: u64,
+    member_ty: u16,
+    expected: u16,
+    pos: u64,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let tid: u64 = member_ty as u64;
+    let ty: |ptab|::TypeEntry = match tid > 0 && tid < |arena|::MAX_TYPES {
+        true -> prog.types[tid],
+        _ -> |ptab|::TypeEntry { .. }
+    };
+    transition {
+        expected == |fir|::TY_ARRAY && |lcor|::tok_kind(ts, cur) == |lex|::TOK_LBRACKET && cur < |lex|::TOK_LAST && tid > 0 && tid < |arena|::MAX_TYPES ->
+            start_array(src, prog, mono, prov, ts, cur + 1, base, ty, pos, ir),
+        _ -> |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, cur, base, expected, ir)
+    }
+
+    machine start_array(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        base: u64,
+        ty: |ptab|::TypeEntry,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let et_idx: u64 = ty.elem_ty as u64;
+        let elem: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES {
+            true -> |lcor|::resolve_type_entry_to_fir(prog, et_idx),
+            _ -> |fir|::TY_NONE
+        };
+        let plain: u16 = |fir|::strip_domains(prog, elem);
+        let stride: u64 = |fir|::scalar_byte_size(plain);
+        let scalar: bool = |lcor|::is_int_type_p(prog, elem) || plain == |fir|::TY_BOOL || |fir|::is_float_type(plain);
+        let pid: u64 = match ty.kind == |arena|::TYK_ARRAY && scalar && ty.array_len > 0 && ty.array_len <= 128 && stride > 0 && stride <= 8 && ty.byte_size == stride * ty.array_len {
+            true ->
+                |fir|::push_place_sized(
+                    ir,
+                    |fir|::Place {
+                        kind: |fir|::PLACE_LOCAL,
+                        mutable_flag: 1,
+                        copy_kind: |arena|::COPY_COPY,
+                        type_id: |fir|::TY_ARRAY,
+                        elem_type: elem,
+                        field_count: ty.array_len,
+                        ..
+                    },
+                    ty.byte_size,
+                    ty.align,
+                    pos
+                ),
+            _ -> 0
+        };
+        transition pid > 0 && ty.array_len <= 128 && stride <= 8 {
+            true -> walk(src, prog, mono, prov, ts, cur, base, pid, elem, ty.array_len, stride, 0, pos, ir),
+            _ -> |lcor|::err_expr_d(ir, 188, pos)
+        }
+    }
+
+    machine walk(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        base: u64,
+        pid: u64,
+        elem: u16,
+        count: u64,
+        stride: u64,
+        k: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires count <= 128, stride <= 8
+        terminates?
+    {
+        let token: u16 = |lcor|::tok_kind(ts, cur);
+        transition {
+            k == count && cur < |lex|::TOK_LAST && token == |lex|::TOK_RBRACKET -> finish(cur + 1, pid, elem, pos, ir),
+            k < count && cur < |lex|::TOK_LAST && token != |lex|::TOK_RBRACKET ->
+                lower_element(src, prog, mono, prov, ts, cur, base, pid, elem, count, stride, k, pos, ir),
+            _ -> |lcor|::err_expr_d(ir, 188, pos)
+        }
+    }
+
+    machine lower_element(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        base: u64,
+        pid: u64,
+        elem: u16,
+        count: u64,
+        stride: u64,
+        k: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires count <= 128, stride <= 8, k < count
+        terminates?
+    {
+        let e: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, cur, base, elem, ir);
+        let sep: u16 = |lcor|::tok_kind(ts, e.next_tok);
+        let valid_sep: bool = sep == |lex|::TOK_COMMA || (sep == |lex|::TOK_RBRACKET && k + 1 == count);
+        let iid: u64 = match e.val_id > 0 && e.type_id == elem && valid_sep && e.next_tok > cur && e.next_tok < |lex|::TOK_LAST {
+            true ->
+                |fir|::push_inst(
+                    ir,
+                    |fir|::Inst {
+                        op: |fir|::OP_FIELD_WRITE,
+                        type_id: elem,
+                        dst: pid,
+                        arg0: e.val_id,
+                        arg1: k,
+                        imm: k * stride,
+                        src_tok: pos
+                    },
+                    pos
+                ),
+            _ -> 0
+        };
+        transition iid > 0 && e.next_tok < |lex|::TOK_LAST {
+            true -> {
+                let next_i: u64 = match sep == |lex|::TOK_COMMA {
+                    true -> e.next_tok + 1,
+                    _ -> e.next_tok
+                };
+                walk(src, prog, mono, prov, ts, next_i, base, pid, elem, count, stride, k + 1, pos, ir)
+            },
+            _ -> |lcor|::err_expr_d(ir, 188, pos)
+        }
+    }
+
+    machine finish(
+        next_i: u64,
+        pid: u64,
+        elem: u16,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let vid: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, |fir|::TY_ARRAY, pid, 0, 0, pos, ir);
+        transition vid > 0 && vid < |fir|::MAX_VALS {
+            true -> {
+                ir.val_elem_types[vid] = elem;
+                |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_ARRAY, next_tok: next_i }
+            },
+            _ -> |lcor|::err_expr_d(ir, 188, pos)
+        }
+    }
+}
+
 // Standalone acyclic helper: lower one `{ field: expr }` entry for a sum variant -> next_tok (0 = fail).
 machine lower_one_sum_brace_field(
     src: @[u8],
@@ -6571,7 +6744,7 @@ machine lower_one_sum_brace_field(
     prov: @|ptab|::ProviderTable,
     ts: @|lex|::TokenStream,
     cur: u64,
-    vi: |lcor|::VariantInfo,
+    m_slot: u64,
     k: u64,
     arg_vals: @mutable [u64; 16],
     arg_offs: @mutable [u64; 16],
@@ -6582,7 +6755,6 @@ machine lower_one_sum_brace_field(
     requires k < 16, cur < 4093
     terminates?
 {
-    let m_slot: u64 = |lcor|::find_variant_field(src, prog, vi, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur));
     transition |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON && m_slot > 0 && m_slot < |arena|::MAX_MEMBERS {
         true -> eval_bf(src, prog, mono, prov, ts, cur + 2, k, m_slot, arg_vals, arg_offs, pos, base, ir),
         _ -> |lcor|::fail_zero_d(ir, 188, pos)
@@ -6611,7 +6783,7 @@ machine lower_one_sum_brace_field(
             _ -> prog.mods.active_fid
         };
         let exp_ty: u16 = |llfp|::resolve_variant_member_ty(src, prog, cur_fid, m);
-        let e: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, expr_i, base, exp_ty, ir);
+        let e: |lcor|::ExprResult = lower_case_argument(src, prog, mono, prov, ts, expr_i, base, m.type_id, exp_ty, pos, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
             true -> e.next_tok + 1,
             _ -> e.next_tok
@@ -6697,7 +6869,7 @@ machine lower_sum_paren_fields(
             _ -> prog.mods.active_fid
         };
         let exp_ty: u16 = |llfp|::resolve_variant_member_ty(src, prog, cur_fid, m);
-        let e: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, cur, base, exp_ty, ir);
+        let e: |lcor|::ExprResult = lower_case_argument(src, prog, mono, prov, ts, cur, base, m.type_id, exp_ty, pos, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
             true -> e.next_tok + 1,
             _ -> e.next_tok
@@ -6765,13 +6937,14 @@ machine lower_sum_brace_fields(
 {
     mutable arg_vals: [u64; 16];
     mutable arg_offs: [u64; 16];
+    mutable seen: [u64; 16];
     let o_scan: |ro|::RecordOmissionScan = |ro|::scan_record_omission(ts, start_i);
     let zii_ok: bool = match o_scan.ok && o_scan.has_dot2 {
         true -> sum_ty != |fir|::TY_NONE && |ro|::emit_record_zero_init(sum_ty, pid, pos, ir),
         _ -> o_scan.ok
     };
     transition zii_ok {
-        true -> walk(src, prog, mono, prov, ts, start_i, pid, vi, 0, @mutable arg_vals, @mutable arg_offs, pos, base, ir),
+        true -> walk(src, prog, mono, prov, ts, start_i, pid, vi, 0, @mutable seen, @mutable arg_vals, @mutable arg_offs, pos, base, ir),
         _ -> |lcor|::fail_zero_d(ir, 190, pos)
     }
 
@@ -6785,6 +6958,7 @@ machine lower_sum_brace_fields(
         pid: u64,
         vi: |lcor|::VariantInfo,
         k: u64,
+        seen: @mutable [u64; 16],
         arg_vals: @mutable [u64; 16],
         arg_offs: @mutable [u64; 16],
         pos: u64,
@@ -6798,7 +6972,7 @@ machine lower_sum_brace_fields(
                 commit_mc(cur + 2, pid, arg_vals, arg_offs, vi.field_count, vi.tag, pos, ir),
             cur < 4093 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_DOT2 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_RBRACE && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_SEMI && k <= vi.field_count && k <= 16 ->
                 commit_mc(cur + 3, pid, arg_vals, arg_offs, k, vi.tag, pos, ir),
-            k < vi.field_count && k < 16 && cur < 4093 -> step(src, prog, mono, prov, ts, cur, pid, vi, k, arg_vals, arg_offs, pos, base, ir),
+            k < vi.field_count && k < 16 && cur < 4093 -> step(src, prog, mono, prov, ts, cur, pid, vi, k, seen, arg_vals, arg_offs, pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 190, pos)
         }
     }
@@ -6812,6 +6986,7 @@ machine lower_sum_brace_fields(
         pid: u64,
         vi: |lcor|::VariantInfo,
         k: u64,
+        seen: @mutable [u64; 16],
         arg_vals: @mutable [u64; 16],
         arg_offs: @mutable [u64; 16],
         pos: u64,
@@ -6821,10 +6996,32 @@ machine lower_sum_brace_fields(
         requires k < 16, cur < 4093
         terminates?
     {
-        let next_i: u64 = lower_one_sum_brace_field(src, prog, mono, prov, ts, cur, vi, k, arg_vals, arg_offs, pos, base, ir);
+        let m_slot: u64 = |lcor|::find_variant_field(src, prog, vi, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur));
+        let next_i: u64 = match m_slot > 0 && !contains_field(seen, k, m_slot) {
+            true -> lower_one_sum_brace_field(src, prog, mono, prov, ts, cur, m_slot, k, arg_vals, arg_offs, pos, base, ir),
+            _ -> |lcor|::fail_zero_d(ir, 188, pos)
+        };
         transition next_i > 0 {
-            true -> walk(src, prog, mono, prov, ts, next_i, pid, vi, k + 1, arg_vals, arg_offs, pos, base, ir),
+            true -> {
+                seen[k] = m_slot;
+                walk(src, prog, mono, prov, ts, next_i, pid, vi, k + 1, seen, arg_vals, arg_offs, pos, base, ir)
+            },
             _ -> 0
+        }
+    }
+    machine contains_field(
+        seen: @[u64; 16],
+        remaining: u64,
+        m_slot: u64
+    ) -> bool
+        requires remaining <= 16
+        terminates?
+    {
+        transition {
+            remaining == 0 -> false,
+            remaining > 0 && seen[remaining - 1] == m_slot -> true,
+            remaining > 0 -> contains_field(seen, remaining - 1, m_slot),
+            _ -> false
         }
     }
     machine commit_mc(

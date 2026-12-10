@@ -1506,6 +1506,93 @@ public machine emit_arr_dot_probe(
 // --- Expression lowering (bidirectional expected_ty, left-associative + / -) ---
 
 // Lower a borrow/reborrow expression: `@[mutable|write] x`, `@[mutable|write] x.f`, `@[mutable|write] $r`, `@[mutable|write] r.f`.
+// The member table describes every variant. Borrow payload storage only
+// after the checker has proved that the member's variant is active.
+machine prove_array_case(
+    prog: @|pops|::ProgramArena,
+    root_ty: u16,
+    fp: |lcor|::FieldPathResult,
+    pid: u64,
+    deref: bool,
+    pos: u64,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
+    let did: u64 = fp.owner_did;
+    let root: u64 = |fir|::data_decl_id(root_ty);
+    transition {
+        did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 ->
+            (did == root && prove_tag(prog, prog.decls[did], fp.member_slot, pid, deref, pos, ir)),
+        _ -> true
+    }
+
+    machine prove_tag(
+        prog: @|pops|::ProgramArena,
+        decl: |ptab|::Decl,
+        member: u64,
+        pid: u64,
+        deref: bool,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        terminates?
+    {
+        let tag: u64 = find_tag(prog, decl.first_member, decl.member_count, member, 0);
+        let deref_flag: u64 = match deref {
+            true -> 1,
+            _ -> 0
+        };
+        let actual: u64 = match tag < 64 {
+            true -> |lcor|::emit_val_inst_local(|fir|::OP_GET_TAG, |fir|::TY_U8, pid, 0, deref_flag, pos, ir),
+            _ -> 0
+        };
+        let expected: u64 = match actual > 0 {
+            true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U8, 0, 0, tag, pos, ir),
+            _ -> 0
+        };
+        let eq: u64 = match expected > 0 {
+            true -> |lcor|::emit_val_inst_local(|fir|::OP_CMP_EQ, |fir|::TY_BOOL, actual, expected, 0, pos, ir),
+            _ -> 0
+        };
+        eq > 0 && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASSERT_REQ, type_id: |fir|::TY_BOOL, arg0: eq, src_tok: pos,.. }, pos) > 0
+    }
+
+    machine find_tag(
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        count: u64,
+        member: u64,
+        k: u64
+    ) -> u64
+        terminates?
+    {
+        transition first < |arena|::MAX_VARIANTS && k < count && k < 64 && first + k < |arena|::MAX_VARIANTS {
+            true -> inspect(prog, first, count, member, k, prog.variants[first + k]),
+            _ -> 64
+        }
+    }
+
+    machine inspect(
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        count: u64,
+        member: u64,
+        k: u64,
+        variant: |ptab|::Variant
+    ) -> u64
+        requires k < 64
+        terminates?
+    {
+        let start: u64 = variant.first_field;
+        let fields: u64 = variant.field_count;
+        transition start < |arena|::MAX_MEMBERS && fields < |arena|::MAX_MEMBERS && member >= start && member < start + fields {
+            true -> variant.tag as u64,
+            _ -> find_tag(prog, first, count, member, k + 1)
+        }
+    }
+}
+
 public machine lower_borrow_expr(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -2566,9 +2653,15 @@ public machine lower_borrow_expr(
         transition {
             is_bitfield_borrow -> fail_bf_borrow(ir, pos),
             fp.next_tok < 4092 && is_sl_full && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
-                emit_fb_slice(prog, fp.next_tok + 3, op, pid, fp, access, pos, ir),
+                match prove_array_case(prog, rec_bty, fp, pid, is_rb, pos, ir) {
+                    true -> emit_fb_slice(prog, fp.next_tok + 3, op, pid, fp, access, pos, ir),
+                    _ -> |lcor|::err_expr_d(ir, 125, pos)
+                },
             fp.next_tok < 4090 && is_sl_rng && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
-                emit_fb_subslice(src, prog, ts, fp.next_tok + 1, op, pid, fp, access, pos, base, ir),
+                match prove_array_case(prog, rec_bty, fp, pid, is_rb, pos, ir) {
+                    true -> emit_fb_subslice(src, prog, ts, fp.next_tok + 1, op, pid, fp, access, pos, base, ir),
+                    _ -> |lcor|::err_expr_d(ir, 125, pos)
+                },
             fp.ok && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 -> {
                 let loan: |lcor|::ExprResult = emit_op(fp.next_tok, op, bty, projected, pid, fp.leaf_slot, (access << 32) | fp.byte_off, cur_ic + 1, pos, ir);
                 match array && arr_mask != 0 && loan.val_id > 0 && loan.val_id < |fir|::MAX_VALS {
