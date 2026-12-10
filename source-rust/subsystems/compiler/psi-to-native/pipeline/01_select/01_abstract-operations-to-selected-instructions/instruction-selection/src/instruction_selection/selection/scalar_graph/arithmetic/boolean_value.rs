@@ -47,6 +47,44 @@ pub(crate) fn emit(
             left,
             right,
         } => {
+            if let Some(folded) = immediate_constants.static_compare(operation) {
+                let left_folded =
+                    folded.folded_constant.is_some() && folded.folded_constant_value == Some(left);
+                let right_folded =
+                    folded.folded_constant.is_some() && folded.folded_constant_value == Some(right);
+                if !left_folded {
+                    let (_, _, _, actual_left_type) = state
+                        .resolve(left)
+                        .ok_or(SelectedInstructionError::custody())?;
+                    if actual_left_type != operand_type {
+                        return Err(SelectedInstructionError::custody());
+                    }
+                }
+                if !right_folded {
+                    let (_, _, _, actual_right_type) = state
+                        .resolve(right)
+                        .ok_or(SelectedInstructionError::custody())?;
+                    if actual_right_type != right_operand_type {
+                        return Err(SelectedInstructionError::custody());
+                    }
+                }
+                let output = state.register(
+                    result.value,
+                    result.definition_site,
+                    semantic_vocabulary::ClosedScalarType::Boolean,
+                )?;
+                state.emit_materialize_i64(
+                    IntegerValue::Unsigned(u128::from(folded.result)),
+                    output,
+                    merged_operation_provenance(
+                        folded.folded_constant,
+                        operation,
+                        vec![left, right, result.value],
+                        Vec::new(),
+                    ),
+                )?;
+                return Ok(output);
+            }
             if let Some(folded) =
                 immediate_constants.compare_immediate(operation, compare_capabilities(state), false)
             {
@@ -175,6 +213,7 @@ pub(crate) fn emit_branch_comparison(
     operation: &legalized_operations::LegalizedScalarInstruction,
     immediate_constants: &ImmediateConstants<'_>,
     builder: &mut Builder<'_>,
+    allow_static_fold: bool,
 ) -> Result<(), SelectedInstructionError> {
     let invalid = || SelectedInstructionError::unsupported_shape(function);
     let result = operation.result.ok_or_else(invalid)?;
@@ -193,6 +232,39 @@ pub(crate) fn emit_branch_comparison(
         return Err(invalid());
     }
     comparison_signedness(*operand_type, *predicate).ok_or_else(invalid)?;
+    if allow_static_fold && let Some(folded) = immediate_constants.static_compare(operation) {
+        let left_folded =
+            folded.folded_constant.is_some() && folded.folded_constant_value == Some(*left);
+        let right_folded =
+            folded.folded_constant.is_some() && folded.folded_constant_value == Some(*right);
+        if !left_folded {
+            let (_, _, _, actual_left_type) = builder.resolve(*left).ok_or_else(invalid)?;
+            if actual_left_type != *operand_type {
+                return Err(invalid());
+            }
+        }
+        if !right_folded {
+            let (_, _, _, actual_right_type) = builder.resolve(*right).ok_or_else(invalid)?;
+            if actual_right_type != *right_operand_type {
+                return Err(invalid());
+            }
+        }
+        if scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
+            return Err(invalid());
+        }
+        builder.branch_compare_inverted = false;
+        builder.static_branch_result = Some((
+            folded.result,
+            merged_operation_provenance(
+                folded.folded_constant,
+                operation,
+                vec![*left, *right, result.value],
+                Vec::new(),
+            ),
+        ));
+        return Ok(());
+    }
+    builder.static_branch_result = None;
     if let Some(folded) =
         immediate_constants.compare_immediate(operation, compare_capabilities(builder), true)
     {
@@ -258,6 +330,25 @@ pub(crate) fn emit_branch_comparison(
         operation_provenance(operation, vec![*left, *right, result.value]),
     )?;
     Ok(())
+}
+
+pub(crate) fn merge_static_branch_provenance(
+    compare_provenance: super::super::SelectedInstructionProvenance,
+    not_rows: &[&legalized_operations::LegalizedScalarInstruction],
+    condition: semantic_vocabulary::ValueId,
+) -> super::super::SelectedInstructionProvenance {
+    let mut data = compare_provenance.into_data();
+    for not_row in not_rows {
+        data.operations.push(not_row.operation);
+        if let Some(res) = not_row.result {
+            data.values.push(res.value);
+        }
+        data.work.extend(not_row.work.iter().copied());
+    }
+    if not_rows.is_empty() && !data.values.contains(&condition) {
+        data.values.push(condition);
+    }
+    super::super::SelectedInstructionProvenance::from_data(data)
 }
 
 pub(super) fn comparison_signedness(

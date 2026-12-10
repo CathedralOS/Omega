@@ -66,6 +66,7 @@ pub(crate) struct ImmediateConstants<'a> {
     entries: Vec<ConstantEntry<'a>>,
     folded_constant_ops: Vec<semantic_vocabulary::OperationId>,
     add_i64_immediate: bool,
+    proved_ranges: Option<&'a operation_evidence::value_ranges::MachineValueRanges>,
 }
 
 pub(crate) struct FoldedByteSubsliceIndex<'a> {
@@ -113,6 +114,20 @@ struct FoldedPowerOfTwoShift<'a> {
     folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
 }
 
+struct FoldedPowerOfTwoRemainder<'a> {
+    dividend: semantic_vocabulary::ValueId,
+    constant: semantic_vocabulary::ValueId,
+    constant_type: semantic_vocabulary::ClosedScalarType,
+    shift: u8,
+    folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
+}
+
+pub(crate) struct FoldedStaticCompare<'a> {
+    pub result: bool,
+    pub folded_constant_value: Option<semantic_vocabulary::ValueId>,
+    pub folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
+}
+
 pub(crate) struct FoldedCompareImmediate<'a> {
     pub operand: semantic_vocabulary::ValueId,
     pub constant: semantic_vocabulary::ValueId,
@@ -140,9 +155,11 @@ impl<'a> ImmediateConstants<'a> {
             publication,
             None,
             &[],
+            None,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn analyze_with_aliases(
         source: &'a legalized_operations::LegalizedScalarFunction,
         capabilities: ImmediateCapabilities,
@@ -154,6 +171,7 @@ impl<'a> ImmediateConstants<'a> {
             &crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
         >,
         absorbed_branch_constants: &[semantic_vocabulary::OperationId],
+        proved_ranges: Option<&'a operation_evidence::value_ranges::MachineValueRanges>,
     ) -> Self {
         let mut entries = Vec::new();
         let mut subslice_byte_places = Vec::new();
@@ -193,7 +211,10 @@ impl<'a> ImmediateConstants<'a> {
             }
         }
         if entries.is_empty() {
-            return Self::default();
+            return Self {
+                proved_ranges,
+                ..Self::default()
+            };
         }
         entries.sort_unstable_by_key(|entry| entry.value);
         subslice_byte_places.sort_unstable();
@@ -283,12 +304,16 @@ impl<'a> ImmediateConstants<'a> {
                 let is_branch_compare = index == branch_suffix
                     && super::super::control::boolean_constant_equality(source, instruction)
                         .is_none();
+                let allow_static_compare =
+                    !is_branch_compare || block.terminator.cleanup_calls().next().is_none();
                 let Some(constant_value) = selected_constant_for(
                     instruction,
                     &entries,
                     capabilities,
                     is_branch_compare,
+                    allow_static_compare,
                     &subslice_byte_places,
+                    proved_ranges,
                 ) else {
                     continue;
                 };
@@ -312,6 +337,7 @@ impl<'a> ImmediateConstants<'a> {
             entries,
             folded_constant_ops,
             add_i64_immediate: capabilities.add_i64_immediate,
+            proved_ranges,
         }
     }
 
@@ -484,7 +510,7 @@ impl<'a> ImmediateConstants<'a> {
         operation: &legalized_operations::LegalizedScalarInstruction,
     ) -> Option<FoldedPowerOfTwoShift<'a>> {
         let (other, constant, entry, shift, is_divide) =
-            match_power_of_two_multiply_or_divide(operation, &self.entries)?;
+            match_power_of_two_multiply_or_divide(operation, &self.entries, self.proved_ranges)?;
         Some(FoldedPowerOfTwoShift {
             other,
             constant,
@@ -492,6 +518,41 @@ impl<'a> ImmediateConstants<'a> {
             shift,
             is_divide,
             folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+        })
+    }
+
+    fn power_of_two_remainder(
+        &self,
+        operation: &legalized_operations::LegalizedScalarInstruction,
+    ) -> Option<FoldedPowerOfTwoRemainder<'a>> {
+        let (dividend, constant, entry, shift) =
+            match_power_of_two_remainder(operation, &self.entries, self.proved_ranges)?;
+        Some(FoldedPowerOfTwoRemainder {
+            dividend,
+            constant,
+            constant_type: entry.scalar_type,
+            shift,
+            folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+        })
+    }
+
+    pub(crate) fn static_compare(
+        &self,
+        operation: &legalized_operations::LegalizedScalarInstruction,
+    ) -> Option<FoldedStaticCompare<'a>> {
+        let (result, folded_entry) =
+            match_static_compare(operation, &self.entries, self.proved_ranges)?;
+        let (folded_constant_value, folded_constant) = match folded_entry {
+            Some(entry) => (
+                Some(entry.value),
+                (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+            ),
+            None => (None, None),
+        };
+        Some(FoldedStaticCompare {
+            result,
+            folded_constant_value,
+            folded_constant,
         })
     }
 
@@ -782,10 +843,22 @@ fn decode_power_of_two_shift(value: IntegerValue, value_bits: u16) -> Option<u8>
     (u16::from(shift) < value_bits && shift <= 63).then_some(shift)
 }
 
+fn value_range_of(
+    value: semantic_vocabulary::ValueId,
+    entries: &[ConstantEntry<'_>],
+    proved_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
+) -> Option<operation_evidence::value_ranges::ValueRange> {
+    if let Some(entry) = lookup_constant_entry(entries, value) {
+        return operation_evidence::value_ranges::ValueRange::from_constant(entry.constant);
+    }
+    proved_ranges.and_then(|ranges| ranges.parameter(value))
+}
+
 #[allow(clippy::type_complexity)]
 fn match_power_of_two_multiply_or_divide<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     entries: &'b [ConstantEntry<'a>],
+    proved_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
 ) -> Option<(
     semantic_vocabulary::ValueId,
     semantic_vocabulary::ValueId,
@@ -811,7 +884,13 @@ fn match_power_of_two_multiply_or_divide<'b, 'a>(
             left,
             right,
             ..
-        } if value_integer.sign() == IntegerSign::Unsigned => {
+        }
+        | LegalizedScalarInstructionKind::WrappingDivide { left, right, .. }
+            if value_integer.sign() == IntegerSign::Unsigned
+                || proved_ranges
+                    .and_then(|ranges| ranges.parameter(left))
+                    .is_some_and(operation_evidence::value_ranges::ValueRange::is_non_negative) =>
+        {
             (true, [(right, left), (right, left)])
         }
         _ => return None,
@@ -836,12 +915,103 @@ fn match_power_of_two_multiply_or_divide<'b, 'a>(
     None
 }
 
+#[allow(clippy::type_complexity)]
+fn match_power_of_two_remainder<'b, 'a>(
+    instruction: &legalized_operations::LegalizedScalarInstruction,
+    entries: &'b [ConstantEntry<'a>],
+    proved_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
+) -> Option<(
+    semantic_vocabulary::ValueId,
+    semantic_vocabulary::ValueId,
+    &'b ConstantEntry<'a>,
+    u8,
+)> {
+    let result = instruction.result?;
+    let value_integer = fixed_integer_word(result.scalar_type)?;
+    if value_integer.sign() != IntegerSign::Signed {
+        return None;
+    }
+    let (left, right) = match instruction.kind {
+        LegalizedScalarInstructionKind::ExactBinary {
+            operator: legalized_operations::LegalizedExactIntegerOperator::Remainder,
+            left,
+            right,
+            ..
+        }
+        | LegalizedScalarInstructionKind::WrappingRemainder { left, right, .. } => (left, right),
+        _ => return None,
+    };
+    if !proved_ranges
+        .and_then(|ranges| ranges.parameter(left))
+        .is_some_and(operation_evidence::value_ranges::ValueRange::is_non_negative)
+    {
+        return None;
+    }
+    let entry = lookup_constant_entry(entries, right)?;
+    if entry.scalar_type != result.scalar_type {
+        return None;
+    }
+    let shift = decode_power_of_two_shift(entry.constant, value_integer.bits())?;
+    Some((left, right, entry, shift))
+}
+
+fn match_static_compare<'b, 'a>(
+    instruction: &legalized_operations::LegalizedScalarInstruction,
+    entries: &'b [ConstantEntry<'a>],
+    proved_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
+) -> Option<(bool, Option<&'b ConstantEntry<'a>>)> {
+    let LegalizedScalarInstructionKind::Compare {
+        predicate,
+        operand_type,
+        right_operand_type,
+        left,
+        right,
+    } = instruction.kind
+    else {
+        return None;
+    };
+    let result = instruction.result?;
+    if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
+        return None;
+    }
+    let supported_operand = |ty: semantic_vocabulary::ClosedScalarType| {
+        ty == semantic_vocabulary::ClosedScalarType::Boolean || fixed_integer_word(ty).is_some()
+    };
+    if !supported_operand(operand_type) || !supported_operand(right_operand_type) {
+        return None;
+    }
+    let proved_ranges = proved_ranges?;
+    let left_proved = proved_ranges.parameter(left);
+    let right_proved = proved_ranges.parameter(right);
+    if left_proved.is_none() && right_proved.is_none() {
+        return None;
+    }
+    let left_range = value_range_of(left, entries, Some(proved_ranges))?;
+    let right_range = value_range_of(right, entries, Some(proved_ranges))?;
+    let decided = match predicate {
+        legalized_operations::LegalizedScalarComparison::Equal => {
+            left_range.compare_equal(right_range)?
+        }
+        legalized_operations::LegalizedScalarComparison::LessThan => {
+            left_range.compare_less_than(right_range)?
+        }
+        legalized_operations::LegalizedScalarComparison::LessOrEqual => {
+            left_range.compare_less_or_equal(right_range)?
+        }
+    };
+    let folded_entry = lookup_constant_entry(entries, right)
+        .or_else(|| lookup_constant_entry(entries, left));
+    Some((decided, folded_entry))
+}
+
 fn selected_constant_for(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     entries: &[ConstantEntry<'_>],
     capabilities: ImmediateCapabilities,
     is_branch_compare: bool,
+    allow_static_compare: bool,
     subslice_byte_places: &[semantic_vocabulary::PlaceId],
+    proved_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
 ) -> Option<semantic_vocabulary::ValueId> {
     if let Some((_, constant, _, _, _, _)) =
         match_exact_add_subtract_immediate(instruction, entries, capabilities)
@@ -849,9 +1019,19 @@ fn selected_constant_for(
         return Some(constant);
     }
     if let Some((_, constant, _, _, _)) =
-        match_power_of_two_multiply_or_divide(instruction, entries)
+        match_power_of_two_multiply_or_divide(instruction, entries, proved_ranges)
     {
         return Some(constant);
+    }
+    if let Some((_, constant, _, _)) =
+        match_power_of_two_remainder(instruction, entries, proved_ranges)
+    {
+        return Some(constant);
+    }
+    if allow_static_compare
+        && let Some((_, folded_entry)) = match_static_compare(instruction, entries, proved_ranges)
+    {
+        return folded_entry.map(|entry| entry.value);
     }
     if let Some((_, constant, _, _, _)) =
         match_compare_immediate(instruction, entries, capabilities, is_branch_compare)
@@ -1453,16 +1633,70 @@ pub(crate) fn emit(
             obligation,
             accepted_fact,
         } => {
+            let divides = matches!(
+                operation.kind,
+                LegalizedScalarInstructionKind::WrappingDivide { .. }
+            );
+            if divides
+                && let Some(folded) = immediate_constants.power_of_two_multiply_or_divide(operation)
+            {
+                let (_, other_register, _, other_type) =
+                    builder.resolve(folded.other).ok_or_else(invalid)?;
+                let constant_type = if folded.folded_constant.is_some() {
+                    folded.constant_type
+                } else {
+                    builder.resolve(folded.constant).ok_or_else(invalid)?.3
+                };
+                if other_type != scalar_type
+                    || constant_type != scalar_type
+                    || fixed_integer_word(scalar_type).is_none()
+                {
+                    return Err(invalid());
+                }
+                let output = builder.register(result.value, result.definition_site, scalar_type)?;
+                let (kind, key) = if folded.shift == 0 {
+                    (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
+                } else {
+                    (
+                        SelectedInstructionKind::ShiftRightU64Immediate {
+                            shift: folded.shift,
+                        },
+                        constraints.keys.extend_integer_word,
+                    )
+                };
+                builder.emit_integer(
+                    kind,
+                    key,
+                    &[other_register, output],
+                    merged_operation_provenance(
+                        folded.folded_constant,
+                        operation,
+                        vec![*left, *right, result.value],
+                        vec![*obligation],
+                    ),
+                )?;
+                return Ok(output);
+            }
+            if !divides
+                && let Some(folded) = immediate_constants.power_of_two_remainder(operation)
+            {
+                return emit_folded_power_of_two_remainder(
+                    function,
+                    builder,
+                    operation,
+                    result,
+                    *left,
+                    *right,
+                    *obligation,
+                    folded,
+                );
+            }
             let (_, left_register, _, left_type) = builder.resolve(*left).ok_or_else(invalid)?;
             let (_, right_register, _, right_type) = builder.resolve(*right).ok_or_else(invalid)?;
             let integer = fixed_integer_word(scalar_type).ok_or_else(invalid)?;
             if left_type != scalar_type || right_type != scalar_type {
                 return Err(invalid());
             }
-            let divides = matches!(
-                operation.kind,
-                LegalizedScalarInstructionKind::WrappingDivide { .. }
-            );
             if !divides
                 && let Some(output) = power_of_two_remainder(
                     builder,
@@ -1897,6 +2131,18 @@ pub(crate) fn emit(
                 )?;
                 return Ok(output);
             }
+            if let Some(folded) = immediate_constants.power_of_two_remainder(operation) {
+                return emit_folded_power_of_two_remainder(
+                    function,
+                    builder,
+                    operation,
+                    result,
+                    *left,
+                    *right,
+                    *obligation,
+                    folded,
+                );
+            }
             let (_, left_register, _, left_type) = builder.resolve(*left).ok_or_else(invalid)?;
             let (_, right_register, _, right_type) = builder.resolve(*right).ok_or_else(invalid)?;
             let operands_match = if *operator
@@ -2036,6 +2282,68 @@ pub(crate) fn emit(
         }
         _ => return Err(invalid()),
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_folded_power_of_two_remainder(
+    function: usize,
+    builder: &mut Builder<'_>,
+    operation: &legalized_operations::LegalizedScalarInstruction,
+    result: legalized_operations::LegalizedValueDefinition,
+    left: semantic_vocabulary::ValueId,
+    right: semantic_vocabulary::ValueId,
+    obligation: semantic_vocabulary::ObligationId,
+    folded: FoldedPowerOfTwoRemainder<'_>,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let invalid = || SelectedInstructionError::unsupported_shape(function);
+    let scalar_type = result.scalar_type;
+    let (_, dividend_register, _, dividend_type) =
+        builder.resolve(folded.dividend).ok_or_else(invalid)?;
+    let constant_type = if folded.folded_constant.is_some() {
+        folded.constant_type
+    } else {
+        builder.resolve(folded.constant).ok_or_else(invalid)?.3
+    };
+    if dividend_type != scalar_type
+        || constant_type != scalar_type
+        || fixed_integer_word(scalar_type).is_none()
+    {
+        return Err(invalid());
+    }
+    let provenance = merged_operation_provenance(
+        folded.folded_constant,
+        operation,
+        vec![left, right, result.value],
+        vec![obligation],
+    );
+    let output = builder.register(result.value, result.definition_site, scalar_type)?;
+    if folded.shift == 0 {
+        builder.emit_materialize_i64(IntegerValue::Unsigned(0), output, provenance)?;
+        return Ok(output);
+    }
+    let mask = (1u64 << folded.shift) - 1;
+    if let Some(width) = bitwise_and_mask_width(mask, builder.environment.target().architecture) {
+        builder.emit_integer(
+            SelectedInstructionKind::BitwiseAndI64Mask { width },
+            builder.constraints.keys.extend_integer_word,
+            &[dividend_register, output],
+            provenance,
+        )?;
+        return Ok(output);
+    }
+    let mask_register = instruction_scratch(builder, 0, IntegerSign::Unsigned)?;
+    builder.emit_materialize_i64(
+        IntegerValue::Unsigned(u128::from(mask)),
+        mask_register,
+        provenance.clone(),
+    )?;
+    builder.emit_integer(
+        SelectedInstructionKind::BitwiseAndI64,
+        builder.constraints.keys.subtract_i64,
+        &[dividend_register, mask_register, output],
+        provenance,
+    )?;
+    Ok(output)
 }
 
 fn power_of_two_remainder(

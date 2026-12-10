@@ -325,6 +325,7 @@ pub(crate) fn select_function(
         conversion_alias_plan: integer_conversion::ConversionAliasPlan::default(),
         available_addresses: BlockAddressTable::default(),
         branch_compare_inverted: false,
+        static_branch_result: None,
         transport: structural::Transport {
             place_aliasing,
             byte_slice_aliases,
@@ -379,6 +380,7 @@ pub(crate) fn select_function(
     let absorbed_branch_constants = control::function_absorbed_branch_constants(source, |v| {
         builder.required_values.contains(&v)
     });
+    let proved_ranges = input.plan().proved_value_ranges.machine(source.machine);
     let immediate_constants = integer_arithmetic::ImmediateConstants::analyze_with_aliases(
         source,
         immediate_capabilities,
@@ -388,6 +390,7 @@ pub(crate) fn select_function(
         publication,
         Some(&builder.transport.byte_slice_aliases),
         &absorbed_branch_constants,
+        proved_ranges,
     );
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {
@@ -984,6 +987,7 @@ pub(crate) fn select_function(
                             operation,
                             &immediate_constants,
                             &mut builder,
+                            block.terminator.cleanup_calls().next().is_none(),
                         )?;
                         continue;
                     }
@@ -1394,6 +1398,7 @@ pub(crate) struct Builder<'a> {
     pub(crate) conversion_alias_plan: integer_conversion::ConversionAliasPlan,
     pub(crate) available_addresses: BlockAddressTable,
     pub(crate) branch_compare_inverted: bool,
+    pub(crate) static_branch_result: Option<(bool, SelectedInstructionProvenance)>,
 }
 
 impl Builder<'_> {
