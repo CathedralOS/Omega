@@ -1,0 +1,670 @@
+// Nominal callback-binder to native-place plans and exact-join validation.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/calling-conventions/src/callback_materializations.rs` 1:1.
+
+use {wire}/fnv1a.omg as fnv;
+use {wire}/codec_bytes.omg as cb;
+use plan_identity.omg as pi;
+
+public const CB_OK: u8 = 0u8;
+public const CB_ERR_EMPTY_FIELD_PATH: u8 = 1u8;
+public const CB_ERR_CTX_DUPLICATE_BINDER: u8 = 2u8;
+public const CB_ERR_CTX_OVERLAPPING_DEMANDS: u8 = 3u8;
+public const CB_ERR_UNKNOWN_BINDER: u8 = 4u8;
+public const CB_ERR_DUPLICATE_BINDER_ROW: u8 = 5u8;
+public const CB_ERR_OVERLAPPING_ROW_DEST: u8 = 6u8;
+public const CB_ERR_UNDECLARED_DEMAND: u8 = 7u8;
+public const CB_ERR_REQUIREMENT_MISMATCH: u8 = 8u8;
+public const CB_ERR_OMITTED_BINDER: u8 = 9u8;
+public const CB_ERR_UNSATISFIED_DEMAND: u8 = 10u8;
+public const CB_ERR_INVALID_SLOT_RANGE: u8 = 11u8;
+
+public data NativePlaceRef [copy] {
+    place_kind: u8;
+    parameter: u64;
+    layout: u64;
+    field_path: |pi|::SliceRange;
+}
+
+public data CallbackBinderRequirement [copy] {
+    binder: u64;
+    requirement: u64;
+}
+
+public data NativeCallbackDemand [copy] {
+    destination: NativePlaceRef;
+    requirement: u64;
+}
+
+public machine place_parameter(
+    parameter: u64
+) -> NativePlaceRef {
+    NativePlaceRef {
+        place_kind: |pi|::NATIVE_PLACE_PARAM,
+        parameter: parameter,
+        layout: 0u64,
+        field_path: |pi|::SliceRange { start: 0u64, end: 0u64 }
+    }
+}
+
+public machine place_field(
+    parameter: u64,
+    layout: u64,
+    field_path: |pi|::SliceRange
+) -> NativePlaceRef {
+    NativePlaceRef {
+        place_kind: |pi|::NATIVE_PLACE_FIELD,
+        parameter: parameter,
+        layout: layout,
+        field_path: field_path
+    }
+}
+
+public machine callback_row_place(
+    row: |pi|::CallbackMatRef
+) -> NativePlaceRef {
+    NativePlaceRef {
+        place_kind: row.place_kind,
+        parameter: row.parameter,
+        layout: row.layout,
+        field_path: row.field_path
+    }
+}
+
+public machine callback_requirement_id(
+    canonical_requirement: @[u8]
+) -> u64
+    terminates?
+{
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    let dom: [u8; 29] = "omega.callback-requirement.v1";
+    |fnv|::fnv1a_bytes_framed(@mutable h, @dom[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_requirement);
+    |fnv|::fnv1a_finish_or(h, 1u64)
+}
+
+public machine nominal_callback_native_parameter_id(
+    canonical_requirement: @[u8],
+    canonical_parameter_name: @[u8]
+) -> u64
+    terminates?
+{
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    let dom: [u8; 34] = "omega.callback-native-parameter.v2";
+    |fnv|::fnv1a_bytes_framed(@mutable h, @dom[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_requirement);
+    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_parameter_name);
+    |fnv|::fnv1a_finish_or(h, 1u64)
+}
+
+public machine callback_layout_plan_id(
+    native_layout_report_fingerprint: u64,
+    pointer_size: u64,
+    pointer_alignment: u64
+) -> u64
+    terminates?
+{
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    let dom: [u8; 29] = "omega.callback-layout-plan.v1";
+    let fp_b: [u8; 8] = |cb|::u64_to_le_bytes(native_layout_report_fingerprint);
+    let sz_b: [u8; 8] = |cb|::u64_to_le_bytes(pointer_size);
+    let al_b: [u8; 8] = |cb|::u64_to_le_bytes(pointer_alignment);
+    |fnv|::fnv1a_bytes_framed(@mutable h, @dom[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, @fp_b[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, @sz_b[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, @al_b[..]);
+    |fnv|::fnv1a_finish_or(h, 1u64)
+}
+
+public machine callback_plan_laid_layout_id(
+    native_layout_report_fingerprint: u64,
+    canonical_data_identity: @[u8],
+    canonical_layout_subject: @[u8],
+    pointer_size: u64,
+    pointer_alignment: u64
+) -> u64
+    terminates?
+{
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    let dom: [u8; 34] = "omega.callback-plan-laid-layout.v1";
+    let fp_b: [u8; 8] = |cb|::u64_to_le_bytes(native_layout_report_fingerprint);
+    let sz_b: [u8; 8] = |cb|::u64_to_le_bytes(pointer_size);
+    let al_b: [u8; 8] = |cb|::u64_to_le_bytes(pointer_alignment);
+    |fnv|::fnv1a_bytes_framed(@mutable h, @dom[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, @fp_b[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_data_identity);
+    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_layout_subject);
+    |fnv|::fnv1a_bytes_framed(@mutable h, @sz_b[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, @al_b[..]);
+    |fnv|::fnv1a_finish_or(h, 1u64)
+}
+
+public machine callback_layout_slot_id(
+    layout: u64,
+    canonical_slot: @[u8]
+) -> u64
+    terminates?
+{
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    let dom: [u8; 29] = "omega.callback-layout-slot.v1";
+    let lay_b: [u8; 8] = |cb|::u64_to_le_bytes(layout);
+    |fnv|::fnv1a_bytes_framed(@mutable h, @dom[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, @lay_b[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_slot);
+    |fnv|::fnv1a_finish_or(h, 1u64)
+}
+
+public machine callback_layout_field_slot_id(
+    layout: u64,
+    canonical_field: @[u8]
+) -> u64
+    terminates?
+{
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    let dom: [u8; 35] = "omega.callback-layout-field-slot.v1";
+    let lay_b: [u8; 8] = |cb|::u64_to_le_bytes(layout);
+    |fnv|::fnv1a_bytes_framed(@mutable h, @dom[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, @lay_b[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_field);
+    |fnv|::fnv1a_finish_or(h, 1u64)
+}
+
+machine u64_slices_eq(
+    a: @[u64],
+    b: @[u64]
+) -> bool
+    terminates?
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> walk(a, b, 0u64)
+    }
+
+    machine walk(
+        a: @[u64],
+        b: @[u64],
+        i: u64
+    ) -> bool
+        requires a.length == b.length && i <= a.length
+        terminates?
+    {
+        transition i < a.length {
+            true -> {
+                transition a[i] != b[i] {
+                    true -> false,
+                    _ -> walk(a, b, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine u64_slice_starts_with(
+    haystack: @[u64],
+    prefix: @[u64]
+) -> bool
+    terminates?
+{
+    transition prefix.length > haystack.length {
+        true -> false,
+        _ -> walk(haystack, prefix, 0u64)
+    }
+
+    machine walk(
+        haystack: @[u64],
+        prefix: @[u64],
+        i: u64
+    ) -> bool
+        requires prefix.length <= haystack.length && i <= prefix.length
+        terminates?
+    {
+        transition i < prefix.length {
+            true -> {
+                transition haystack[i] != prefix[i] {
+                    true -> false,
+                    _ -> walk(haystack, prefix, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine validate_native_place(
+    place: NativePlaceRef,
+    slot_pool_len: u64
+) -> u8 {
+    transition place.place_kind == |pi|::NATIVE_PLACE_FIELD {
+        true -> {
+            transition place.field_path.start > place.field_path.end || place.field_path.end > slot_pool_len {
+                true -> CB_ERR_INVALID_SLOT_RANGE,
+                _ -> {
+                    transition place.field_path.start == place.field_path.end {
+                        true -> CB_ERR_EMPTY_FIELD_PATH,
+                        _ -> CB_OK
+                    }
+                }
+            }
+        },
+        _ -> CB_OK
+    }
+}
+
+public machine native_place_eq(
+    left: NativePlaceRef,
+    right: NativePlaceRef,
+    slot_pool: @[u64]
+) -> bool
+    terminates?
+{
+    transition left.place_kind != right.place_kind || left.parameter != right.parameter {
+        true -> false,
+        _ -> {
+            transition left.place_kind == |pi|::NATIVE_PLACE_PARAM {
+                true -> true,
+                _ -> {
+                    transition left.layout != right.layout {
+                        true -> false,
+                        _ -> compare_paths(left.field_path, right.field_path, slot_pool)
+                    }
+                }
+            }
+        }
+    }
+
+    machine compare_paths(
+        lr: |pi|::SliceRange,
+        rr: |pi|::SliceRange,
+        slot_pool: @[u64]
+    ) -> bool
+        terminates?
+    {
+        transition lr.start <= lr.end && lr.end <= slot_pool.length {
+            true -> {
+                transition rr.start <= rr.end && rr.end <= slot_pool.length {
+                    true -> u64_slices_eq(slot_pool[lr.start..lr.end], slot_pool[rr.start..rr.end]),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine native_places_overlap(
+    left: NativePlaceRef,
+    right: NativePlaceRef,
+    slot_pool: @[u64]
+) -> bool
+    terminates?
+{
+    transition left.parameter != right.parameter {
+        true -> false,
+        _ -> {
+            transition left.place_kind == |pi|::NATIVE_PLACE_PARAM || right.place_kind == |pi|::NATIVE_PLACE_PARAM {
+                true -> true,
+                _ -> {
+                    transition left.layout != right.layout {
+                        true -> true,
+                        _ -> check_prefix_overlap(left.field_path, right.field_path, slot_pool)
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_prefix_overlap(
+        lr: |pi|::SliceRange,
+        rr: |pi|::SliceRange,
+        slot_pool: @[u64]
+    ) -> bool
+        terminates?
+    {
+        transition lr.start <= lr.end && lr.end <= slot_pool.length {
+            true -> {
+                transition rr.start <= rr.end && rr.end <= slot_pool.length {
+                    true -> {
+                        let lp: @[u64] = slot_pool[lr.start..lr.end];
+                        let rp: @[u64] = slot_pool[rr.start..rr.end];
+                        u64_slice_starts_with(lp, rp) || u64_slice_starts_with(rp, lp)
+                    },
+                    _ -> true
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine validate_callback_materializations(
+    rows: @[|pi|::CallbackMatRef],
+    binders: @[CallbackBinderRequirement],
+    demands: @[NativeCallbackDemand],
+    slot_pool: @[u64]
+) -> u8
+    terminates?
+{
+    let b_err: u8 = check_ctx_binders(binders, 0u64);
+    transition b_err != CB_OK {
+        true -> b_err,
+        _ -> {
+            let d_err: u8 = check_ctx_demands(demands, slot_pool, 0u64);
+            transition d_err != CB_OK {
+                true -> d_err,
+                _ -> {
+                    let r_err: u8 = check_rows(rows, binders, demands, slot_pool, 0u64);
+                    transition r_err != CB_OK {
+                        true -> r_err,
+                        _ -> {
+                            transition !all_binders_covered(binders, rows, 0u64) {
+                                true -> CB_ERR_OMITTED_BINDER,
+                                _ -> {
+                                    transition !all_demands_satisfied(demands, rows, slot_pool, 0u64) {
+                                        true -> CB_ERR_UNSATISFIED_DEMAND,
+                                        _ -> CB_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_prior_binder(
+        binders: @[CallbackBinderRequirement],
+        limit: u64,
+        target: u64,
+        j: u64
+    ) -> bool
+        requires limit <= binders.length && j <= limit
+        terminates?
+    {
+        transition j < limit {
+            true -> {
+                transition binders[j].binder == target {
+                    true -> true,
+                    _ -> has_prior_binder(binders, limit, target, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine check_ctx_binders(
+        binders: @[CallbackBinderRequirement],
+        i: u64
+    ) -> u8
+        requires i <= binders.length
+        terminates?
+    {
+        transition i < binders.length {
+            true -> {
+                transition has_prior_binder(binders, i, binders[i].binder, 0u64) {
+                    true -> CB_ERR_CTX_DUPLICATE_BINDER,
+                    _ -> check_ctx_binders(binders, i + 1u64)
+                }
+            },
+            _ -> CB_OK
+        }
+    }
+
+    machine has_prior_overlapping_demand(
+        demands: @[NativeCallbackDemand],
+        slot_pool: @[u64],
+        limit: u64,
+        place: NativePlaceRef,
+        j: u64
+    ) -> bool
+        requires limit <= demands.length && j <= limit
+        terminates?
+    {
+        transition j < limit {
+            true -> {
+                transition native_places_overlap(demands[j].destination, place, slot_pool) {
+                    true -> true,
+                    _ -> has_prior_overlapping_demand(demands, slot_pool, limit, place, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine check_ctx_demands(
+        demands: @[NativeCallbackDemand],
+        slot_pool: @[u64],
+        i: u64
+    ) -> u8
+        requires i <= demands.length
+        terminates?
+    {
+        transition i < demands.length {
+            true -> {
+                let d: NativeCallbackDemand = demands[i];
+                let p_err: u8 = validate_native_place(d.destination, slot_pool.length);
+                transition p_err != CB_OK {
+                    true -> p_err,
+                    _ -> {
+                        transition has_prior_overlapping_demand(demands, slot_pool, i, d.destination, 0u64) {
+                            true -> CB_ERR_CTX_OVERLAPPING_DEMANDS,
+                            _ -> check_ctx_demands(demands, slot_pool, i + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> CB_OK
+        }
+    }
+
+    machine find_binder_index(
+        binders: @[CallbackBinderRequirement],
+        target: u64,
+        j: u64
+    ) -> u64
+        requires j <= binders.length
+        ensures result <= binders.length
+        terminates?
+    {
+        transition j < binders.length {
+            true -> {
+                transition binders[j].binder == target {
+                    true -> j,
+                    _ -> find_binder_index(binders, target, j + 1u64)
+                }
+            },
+            _ -> binders.length
+        }
+    }
+
+    machine find_demand_index(
+        demands: @[NativeCallbackDemand],
+        place: NativePlaceRef,
+        slot_pool: @[u64],
+        j: u64
+    ) -> u64
+        requires j <= demands.length
+        ensures result <= demands.length
+        terminates?
+    {
+        transition j < demands.length {
+            true -> {
+                transition native_place_eq(demands[j].destination, place, slot_pool) {
+                    true -> j,
+                    _ -> find_demand_index(demands, place, slot_pool, j + 1u64)
+                }
+            },
+            _ -> demands.length
+        }
+    }
+
+    machine has_prior_row_binder(
+        rows: @[|pi|::CallbackMatRef],
+        limit: u64,
+        target: u64,
+        j: u64
+    ) -> bool
+        requires limit <= rows.length && j <= limit
+        terminates?
+    {
+        transition j < limit {
+            true -> {
+                transition rows[j].binder == target {
+                    true -> true,
+                    _ -> has_prior_row_binder(rows, limit, target, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine has_prior_row_overlap(
+        rows: @[|pi|::CallbackMatRef],
+        slot_pool: @[u64],
+        limit: u64,
+        place: NativePlaceRef,
+        j: u64
+    ) -> bool
+        requires limit <= rows.length && j <= limit
+        terminates?
+    {
+        transition j < limit {
+            true -> {
+                transition native_places_overlap(callback_row_place(rows[j]), place, slot_pool) {
+                    true -> true,
+                    _ -> has_prior_row_overlap(rows, slot_pool, limit, place, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine check_rows(
+        rows: @[|pi|::CallbackMatRef],
+        binders: @[CallbackBinderRequirement],
+        demands: @[NativeCallbackDemand],
+        slot_pool: @[u64],
+        i: u64
+    ) -> u8
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let row: |pi|::CallbackMatRef = rows[i];
+                let dest: NativePlaceRef = callback_row_place(row);
+                let p_err: u8 = validate_native_place(dest, slot_pool.length);
+                transition p_err != CB_OK {
+                    true -> p_err,
+                    _ -> {
+                        let bi: u64 = find_binder_index(binders, row.binder, 0u64);
+                        transition bi >= binders.length {
+                            true -> CB_ERR_UNKNOWN_BINDER,
+                            _ -> {
+                                transition has_prior_row_binder(rows, i, row.binder, 0u64) {
+                                    true -> CB_ERR_DUPLICATE_BINDER_ROW,
+                                    _ -> {
+                                        transition has_prior_row_overlap(rows, slot_pool, i, dest, 0u64) {
+                                            true -> CB_ERR_OVERLAPPING_ROW_DEST,
+                                            _ -> {
+                                                let di: u64 = find_demand_index(demands, dest, slot_pool, 0u64);
+                                                transition di >= demands.length {
+                                                    true -> CB_ERR_UNDECLARED_DEMAND,
+                                                    _ -> {
+                                                        transition binders[bi].requirement != demands[di].requirement {
+                                                            true -> CB_ERR_REQUIREMENT_MISMATCH,
+                                                            _ -> check_rows(rows, binders, demands, slot_pool, i + 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> CB_OK
+        }
+    }
+
+    machine rows_has_binder(
+        rows: @[|pi|::CallbackMatRef],
+        target: u64,
+        j: u64
+    ) -> bool
+        requires j <= rows.length
+        terminates?
+    {
+        transition j < rows.length {
+            true -> {
+                transition rows[j].binder == target {
+                    true -> true,
+                    _ -> rows_has_binder(rows, target, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine all_binders_covered(
+        binders: @[CallbackBinderRequirement],
+        rows: @[|pi|::CallbackMatRef],
+        i: u64
+    ) -> bool
+        requires i <= binders.length
+        terminates?
+    {
+        transition i < binders.length {
+            true -> {
+                transition !rows_has_binder(rows, binders[i].binder, 0u64) {
+                    true -> false,
+                    _ -> all_binders_covered(binders, rows, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine rows_has_dest(
+        rows: @[|pi|::CallbackMatRef],
+        place: NativePlaceRef,
+        slot_pool: @[u64],
+        j: u64
+    ) -> bool
+        requires j <= rows.length
+        terminates?
+    {
+        transition j < rows.length {
+            true -> {
+                transition native_place_eq(callback_row_place(rows[j]), place, slot_pool) {
+                    true -> true,
+                    _ -> rows_has_dest(rows, place, slot_pool, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine all_demands_satisfied(
+        demands: @[NativeCallbackDemand],
+        rows: @[|pi|::CallbackMatRef],
+        slot_pool: @[u64],
+        i: u64
+    ) -> bool
+        requires i <= demands.length
+        terminates?
+    {
+        transition i < demands.length {
+            true -> {
+                transition !rows_has_dest(rows, demands[i].destination, slot_pool, 0u64) {
+                    true -> false,
+                    _ -> all_demands_satisfied(demands, rows, slot_pool, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}

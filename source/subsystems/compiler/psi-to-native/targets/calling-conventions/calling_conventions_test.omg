@@ -11,6 +11,9 @@ use frame_unwind.omg as fu;
 use aggregate_layout.omg as agg;
 use host_operations.omg as ho;
 use process_entry.omg as pe;
+use callback_materializations.omg as cm;
+use call_plan_evaluation.omg as cpe;
+use plans.omg as pl;
 
 public data CallingConvBufs {
     hasher: |pi|::PlanHasher;
@@ -22,6 +25,12 @@ public data CallingConvBufs {
     out_case_ranges: [|geom|::U64SliceRange; 8];
     out_common_fields: [|agg|::PackedFieldLayout; 8];
     out_case_fields: [|agg|::PackedFieldLayout; 16];
+    params_out: [|pi|::PlacementRef; 16];
+    locs_out: [|voc|::ValueLocation; 32];
+    scratch_ranges: [|cpe|::ByteInterval; 16];
+    scratch_stack: [|cpe|::ByteInterval; 32];
+    gen_reads: [|na|::MachineRegister; 16];
+    gen_writes: [|na|::MachineRegister; 16];
 }
 
 public trait CallingConventionsTests {
@@ -396,4 +405,491 @@ machine test_host_operations_idt_gate_and_process_entry(
     let dig2: [u8; 32] = |pi|::ph_finish_strong(@bufs.hasher);
     assert_true(fp1 != fp2);
     assert_true(dig1[0u64] != dig2[0u64] || dig1[1u64] != dig2[1u64]);
+}
+
+machine test_call_plan_evaluation_all_policies(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let i64_s: |voc|::ValueShape = |voc|::shape_integer(8u32, 8u16);
+    let i32_s: |voc|::ValueShape = |voc|::shape_integer(4u32, 4u16);
+    let f32_s: |voc|::ValueShape = |voc|::shape_float(4u16);
+    let f64_s: |voc|::ValueShape = |voc|::shape_float(8u16);
+    let v128_s: |voc|::ValueShape = |voc|::shape_vector128(16u16);
+    let zst_s: |voc|::ValueShape = |voc|::shape_integer(0u32, 1u16);
+    let big24: |voc|::ValueShape = |voc|::shape_integer(24u32, 8u16);
+
+    // 1. Microsoft x64: 5 params -> rcx, rdx, r8, r9, then shadow+32 stack; indirect 24B result uses rcx and shifts params.
+    let ms_p: [|voc|::ValueShape; 5] = [i64_s, f64_s, i64_s, i64_s, i32_s];
+    let ms1: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_MICROSOFT_X64,
+        @ms_p[..],
+        true,
+        i64_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(ms1.error == |cpe|::PLAN_OK && ms1.shadow_bytes == 32u16 && ms1.param_count == 5u64);
+    assert_true(bufs.locs_out[0u64].kind == |voc|::LOC_REGISTER && |voc|::reg_eq(bufs.locs_out[0u64].register, |na|::reg_x86_gpr(1u8)));
+    assert_true(bufs.locs_out[1u64].kind == |voc|::LOC_REGISTER && |voc|::reg_eq(bufs.locs_out[1u64].register, |na|::reg_x86_xmm(1u8)));
+    assert_true(bufs.locs_out[4u64].kind == |voc|::LOC_STACK && bufs.locs_out[4u64].stack_byte_offset == 32u32);
+
+    let ms_indir_p: [|voc|::ValueShape; 2] = [i64_s, big24];
+    let ms2: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_MICROSOFT_X64,
+        @ms_indir_p[..],
+        true,
+        big24,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(ms2.error == |cpe|::PLAN_OK);
+    // Param 0 shifts to rdx (slot 1), Param 1 indirect pointer in r8 (slot 2) with reserved copy at offset 32.
+    assert_true(|voc|::reg_eq(bufs.locs_out[0u64].register, |na|::reg_x86_gpr(2u8)));
+    assert_true(bufs.locs_out[1u64].kind == |voc|::LOC_INDIRECT && bufs.locs_out[1u64].has_copy_stack_offset && bufs.locs_out[1u64].copy_stack_byte_offset == 32u32);
+    // Vector128 rejected on Microsoft x64.
+    let v_p: [|voc|::ValueShape; 1] = [v128_s];
+    let ms_bad_v: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_MICROSOFT_X64,
+        @v_p[..],
+        false,
+        i64_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(ms_bad_v.error == |cpe|::PLAN_ERR_BAD_VECTOR128);
+
+    // 2. System V AMD64: mixed SystemVAggregate, 3-f32 HFA (2 XMM eightbytes), ZST + borrowed reference, >16B indirect result.
+    let sysv_mixed: |voc|::ValueShape = |voc|::shape_system_v_aggregate(16u32, 8u16, |voc|::SYSV_EIGHTBYTE_INTEGER, |voc|::SYSV_EIGHTBYTE_SSE);
+    let hfa3: |voc|::ValueShape = |voc|::shape_hfa(4u16, 3u8);
+    let bref: |voc|::ValueShape = |voc|::shape_borrowed_reference(64u32, 8u16);
+    let sv_p: [|voc|::ValueShape; 4] = [zst_s, sysv_mixed, hfa3, bref];
+    let sv1: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_SYSTEM_V_AMD64,
+        @sv_p[..],
+        true,
+        sysv_mixed,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(sv1.error == |cpe|::PLAN_OK);
+    // Param 0 (ZST) has empty location slice.
+    assert_true(bufs.params_out[0u64].locations.start == bufs.params_out[0u64].locations.end);
+    // Param 1 (mixed): rdi + xmm0.
+    assert_true(bufs.params_out[1u64].locations.start == 0u64 && bufs.params_out[1u64].locations.end == 2u64);
+    assert_true(|voc|::reg_eq(bufs.locs_out[0u64].register, |na|::reg_x86_gpr(7u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[1u64].register, |na|::reg_x86_xmm(0u8)));
+    // Param 2 (3x f32 HFA on SysV): 2 XMM eightbytes (xmm1, xmm2) of sizes 8 and 4.
+    assert_true(bufs.params_out[2u64].locations.start == 2u64 && bufs.params_out[2u64].locations.end == 4u64);
+    assert_true(|voc|::reg_eq(bufs.locs_out[2u64].register, |na|::reg_x86_xmm(1u8)) && bufs.locs_out[2u64].byte_size == 8u32);
+    assert_true(|voc|::reg_eq(bufs.locs_out[3u64].register, |na|::reg_x86_xmm(2u8)) && bufs.locs_out[3u64].byte_size == 4u32);
+    // Param 3 (borrowed ref): indirect in rsi with NO copy stack offset.
+    assert_true(bufs.locs_out[4u64].kind == |voc|::LOC_INDIRECT && !bufs.locs_out[4u64].has_copy_stack_offset && |voc|::reg_eq(
+        bufs.locs_out[4u64].register,
+        |na|::reg_x86_gpr(6u8)
+    ));
+
+    // 9x Vector128 on System V: first 8 in xmm0..xmm7, 9th spills as two 8-byte stack slots.
+    let v9: [|voc|::ValueShape; 9] = [
+        v128_s,
+        v128_s,
+        v128_s,
+        v128_s,
+        v128_s,
+        v128_s,
+        v128_s,
+        v128_s,
+        v128_s
+    ];
+    let sv_v9: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_SYSTEM_V_AMD64,
+        @v9[..],
+        true,
+        v128_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(sv_v9.error == |cpe|::PLAN_OK);
+    assert_true(bufs.params_out[8u64].locations.start == 8u64 && bufs.params_out[8u64].locations.end == 10u64);
+    assert_true(bufs.locs_out[8u64].kind == |voc|::LOC_STACK && bufs.locs_out[8u64].stack_byte_offset == 0u32);
+    assert_true(bufs.locs_out[9u64].kind == |voc|::LOC_STACK && bufs.locs_out[9u64].stack_byte_offset == 8u32);
+
+    // 3. AAPCS64 vs Darwin AAPCS64: 16B aligned integer after 1 GPR starts at x2 (AAPCS64) vs x1 (Darwin).
+    let i128_s: |voc|::ValueShape = |voc|::shape_integer(16u32, 16u16);
+    let arm_al_p: [|voc|::ValueShape; 2] = [i64_s, i128_s];
+    let aapcs_r: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_AAPCS64,
+        @arm_al_p[..],
+        false,
+        i64_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(aapcs_r.error == |cpe|::PLAN_OK);
+    assert_true(|voc|::reg_eq(bufs.locs_out[1u64].register, |na|::reg_aarch64_x(2u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[2u64].register, |na|::reg_aarch64_x(3u8)));
+
+    let darwin_r: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_DARWIN_AAPCS64,
+        @arm_al_p[..],
+        false,
+        i64_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(darwin_r.error == |cpe|::PLAN_OK);
+    assert_true(|voc|::reg_eq(bufs.locs_out[1u64].register, |na|::reg_aarch64_x(1u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[2u64].register, |na|::reg_aarch64_x(2u8)));
+
+    // 4. Linux x86-64 and AArch64 syscalls: register pins + capacity & non-integer rejections.
+    let sc_p: [|voc|::ValueShape; 4] = [i64_s, i64_s, i64_s, i64_s];
+    let sc_x: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_LINUX_SYSCALL_X86_64,
+        @sc_p[..],
+        true,
+        i64_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(sc_x.error == |cpe|::PLAN_OK && sc_x.entry_control.kind == |voc|::ENTRY_CTRL_SUPERVISOR_CALL);
+    assert_true(|voc|::reg_eq(bufs.locs_out[3u64].register, |na|::reg_x86_gpr(10u8)));
+
+    let sc_bad_f: [|voc|::ValueShape; 1] = [f32_s];
+    let sc_err: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_LINUX_SYSCALL_AARCH64,
+        @sc_bad_f[..],
+        false,
+        i64_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(sc_err.error == |cpe|::PLAN_ERR_SYSCALL_NON_INTEGER_PARAM);
+
+    // 5. Wasm32Core: stack-placed values + borrowed ref rejected as result.
+    let wasm_p: [|voc|::ValueShape; 2] = [i32_s, bref];
+    let wasm_r: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_WASM32_CORE,
+        @wasm_p[..],
+        true,
+        i32_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(wasm_r.error == |cpe|::PLAN_OK && wasm_r.clobber_count == 0u64);
+    assert_true(bufs.locs_out[0u64].kind == |voc|::LOC_STACK && bufs.locs_out[0u64].stack_byte_offset == 0u32);
+    assert_true(bufs.locs_out[1u64].kind == |voc|::LOC_INDIRECT && bufs.locs_out[1u64].stack_byte_offset == 8u32);
+
+    let bad_bref_res: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_WASM32_CORE,
+        @wasm_p[..],
+        true,
+        bref,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(bad_bref_res.error == |cpe|::PLAN_ERR_BORROWED_RESULT);
+}
+
+machine test_boundary_plans_and_generated_entry_evidence(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let i64_s: |voc|::ValueShape = |voc|::shape_integer(8u32, 8u16);
+    let sig_p: [|voc|::ValueShape; 2] = [i64_s, i64_s];
+
+    let ord: |pl|::BoundaryEntryResult = |pl|::evaluate_ordinary_boundary_entry_plan(
+        |voc|::POLICY_SYSTEM_V_AMD64,
+        @sig_p[..],
+        true,
+        i64_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(ord.error == 0u8 && ord.state.initial_regime.kind == |voc|::REGIME_X86_LONG64);
+    assert_true(|voc|::state_plan_permits_opportunistic_vector_registers(ord.state));
+
+    // Boundary state plan rejections: architecture mismatch, unsaved permitted state, clobbers exceed ceiling.
+    let bad_arch_state: |voc|::StatePlan = |voc|::StatePlan {
+        initial_regime: |voc|::MachineRegime { kind: |voc|::REGIME_AARCH64_A64, exception_level: 0u8 },
+        interrupted_state: ord.state.interrupted_state,
+        saved_state: ord.state.saved_state,
+        restored_state: ord.state.restored_state,
+        permitted_transitive_use: ord.state.permitted_transitive_use,
+        stack: ord.state.stack,
+        preemption: ord.state.preemption
+    };
+    let clob_slice: @[|na|::MachineRegister] = @bufs.clobbers[0u64..25u64];
+    assert_true(|pl|::validate_boundary_state_plan(|voc|::POLICY_SYSTEM_V_AMD64, clob_slice, bad_arch_state) == |pl|::BSTATE_ERR_ARCH_MISMATCH);
+
+    let unsaved_state: |voc|::StatePlan = |voc|::StatePlan {
+        initial_regime: ord.state.initial_regime,
+        interrupted_state: |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_GENERAL_REGISTERS) },
+        saved_state: |voc|::mstate_set_empty(),
+        restored_state: |voc|::mstate_set_empty(),
+        permitted_transitive_use: ord.state.permitted_transitive_use,
+        stack: ord.state.stack,
+        preemption: ord.state.preemption
+    };
+    assert_true(|pl|::validate_boundary_state_plan(|voc|::POLICY_SYSTEM_V_AMD64, clob_slice, unsaved_state) == |pl|::BSTATE_ERR_UNSAVED_PERMITTED_STATE);
+
+    // GeneratedEntryEvidence: valid 3-instruction sequence (prologue branch to ret, call at offset 4, ret at offset 9).
+    let reg_pool: [|na|::MachineRegister; 3] = [
+        |na|::reg_x86_gpr(7u8),
+        |na|::reg_x86_gpr(0u8),
+        |na|::reg_x86_xmm(0u8)
+    ];
+    let empty_r: |pi|::SliceRange = |pi|::SliceRange { start: 0u64, end: 0u64 };
+    let insts: [|pl|::GeneratedEntryInstruction; 3] = [
+        |pl|::GeneratedEntryInstruction {
+            byte_offset: 0u32,
+            byte_count: 4u32,
+            effects: |pl|::StateEffectsSummary {
+                reads_range: |pi|::SliceRange { start: 0u64, end: 1u64 },
+                writes_range: |pi|::SliceRange { start: 1u64, end: 2u64 },
+                machine_state: |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_FLAGS) },
+                clobbered_state: |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_FLAGS) }
+            },
+            control_kind: |pl|::GEN_CTRL_BRANCH,
+            target_byte_offset: 9i64,
+            conditional: true,
+            field_byte_offset: 0u32
+        },
+        |pl|::GeneratedEntryInstruction {
+            byte_offset: 4u32,
+            byte_count: 5u32,
+            effects: |pl|::StateEffectsSummary {
+                reads_range: empty_r,
+                writes_range: |pi|::SliceRange { start: 2u64, end: 3u64 },
+                machine_state: |voc|::mstate_set_empty(),
+                clobbered_state: |voc|::mstate_set_empty()
+            },
+            control_kind: |pl|::GEN_CTRL_CALL,
+            target_byte_offset: 0i64,
+            conditional: false,
+            field_byte_offset: 5u32
+        },
+        |pl|::GeneratedEntryInstruction {
+            byte_offset: 9u32,
+            byte_count: 1u32,
+            effects: |pl|::StateEffectsSummary {
+                reads_range: empty_r,
+                writes_range: empty_r,
+                machine_state: |voc|::mstate_set_empty(),
+                clobbered_state: |voc|::mstate_set_empty()
+            },
+            control_kind: |pl|::GEN_CTRL_RETURN,
+            target_byte_offset: 0i64,
+            conditional: false,
+            field_byte_offset: 0u32
+        }
+    ];
+    let gres: |pl|::GeneratedEntryResult = |pl|::validate_generated_entry_evidence(
+        10u64,
+        @insts[..],
+        @reg_pool[..],
+        true,
+        5u32,
+        @mutable bufs.gen_reads[..],
+        @mutable bufs.gen_writes[..]
+    );
+    assert_true(gres.error == |pl|::GEN_OK && gres.reads_count == 1u64 && gres.writes_count == 2u64);
+    assert_true(|pl|::validate_state_effects(gres.machine_state, gres.clobbered_state, ord.state) == |pl|::EFFECTS_OK);
+
+    // Mismatched body call relocation rejects.
+    let gbad_call: |pl|::GeneratedEntryResult = |pl|::validate_generated_entry_evidence(
+        10u64,
+        @insts[..],
+        @reg_pool[..],
+        true,
+        6u32,
+        @mutable bufs.gen_reads[..],
+        @mutable bufs.gen_writes[..]
+    );
+    assert_true(gbad_call.error == |pl|::GEN_ERR_CALL_RELOCATION_MISMATCH);
+
+    // Branch leaving instruction boundaries rejects.
+    let bad_branch: [|pl|::GeneratedEntryInstruction; 1] = [|pl|::GeneratedEntryInstruction { byte_offset: 0u32, byte_count: 4u32, effects: |pl|::StateEffectsSummary { reads_range: empty_r, writes_range: empty_r, machine_state: |voc|::mstate_set_empty(), clobbered_state: |voc|::mstate_set_empty() }, control_kind: |pl|::GEN_CTRL_BRANCH, target_byte_offset: 2i64, conditional: false, field_byte_offset: 0u32 }];
+    let gbad_br: |pl|::GeneratedEntryResult = |pl|::validate_generated_entry_evidence(
+        4u64,
+        @bad_branch[..],
+        @reg_pool[..],
+        false,
+        0u32,
+        @mutable bufs.gen_reads[..],
+        @mutable bufs.gen_writes[..]
+    );
+    assert_true(gbad_br.error == |pl|::GEN_ERR_BRANCH_OUT_OF_BOUNDS);
+}
+
+machine test_callback_materializations_and_ids(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let req_s: [u8; 32] = "package::Registrar::install#exac";
+    let p_proc: [u8; 9] = "procedure";
+    let p_mod: [u8; 6] = "module";
+    let req_id: u64 = |cm|::callback_requirement_id(@req_s[..]);
+    let np1: u64 = |cm|::nominal_callback_native_parameter_id(@req_s[..], @p_proc[..]);
+    let np2: u64 = |cm|::nominal_callback_native_parameter_id(@req_s[..], @p_mod[..]);
+    assert_true(req_id != 0u64 && np1 != 0u64 && np1 != np2);
+    assert_true(np1 == |cm|::nominal_callback_native_parameter_id(@req_s[..], @p_proc[..]));
+
+    let lp_id: u64 = |cm|::callback_layout_plan_id(12345u64, 8u64, 8u64);
+    let slot_a: u64 = |cm|::callback_layout_slot_id(lp_id, @p_proc[..]);
+    let slot_b: u64 = |cm|::callback_layout_field_slot_id(lp_id, @p_proc[..]);
+    assert_true(lp_id != 0u64 && slot_a != 0u64 && slot_b != 0u64 && slot_a != slot_b);
+
+    // Exact join of nominal binder -> nested field path [slot_a, slot_b].
+    let slot_pool: [u64; 3] = [slot_a, slot_b, slot_a];
+    let path_ab: |pi|::SliceRange = |pi|::SliceRange { start: 0u64, end: 2u64 };
+    let path_a: |pi|::SliceRange = |pi|::SliceRange { start: 2u64, end: 3u64 };
+    let binders: [|cm|::CallbackBinderRequirement; 1] = [|cm|::CallbackBinderRequirement { binder: 11u64, requirement: req_id }];
+    let demands: [|cm|::NativeCallbackDemand; 1] = [|cm|::NativeCallbackDemand { destination: |cm|::place_field(np1, lp_id, path_ab), requirement: req_id }];
+    let rows: [|pi|::CallbackMatRef; 1] = [|pi|::CallbackMatRef { binder: 11u64, place_kind: |pi|::NATIVE_PLACE_FIELD, parameter: np1, layout: lp_id, field_path: path_ab }];
+    assert_true(|cm|::validate_callback_materializations(@rows[..], @binders[..], @demands[..], @slot_pool[..]) == |cm|::CB_OK);
+
+    // Missing binder row rejects.
+    let no_rows: [|pi|::CallbackMatRef; 0] = [];
+    assert_true(|cm|::validate_callback_materializations(@no_rows[..], @binders[..], @demands[..], @slot_pool[..]) == |cm|::CB_ERR_OMITTED_BINDER);
+
+    // Requirement mismatch rejects.
+    let bad_demands: [|cm|::NativeCallbackDemand; 1] = [|cm|::NativeCallbackDemand { destination: |cm|::place_field(np1, lp_id, path_ab), requirement: req_id ^ 1u64 }];
+    assert_true(|cm|::validate_callback_materializations(@rows[..], @binders[..], @bad_demands[..], @slot_pool[..]) == |cm|::CB_ERR_REQUIREMENT_MISMATCH);
+
+    // Overlapping field demands ([slot_a] vs [slot_a, slot_b]) reject.
+    let overlap_demands: [|cm|::NativeCallbackDemand; 2] = [
+        |cm|::NativeCallbackDemand {
+            destination: |cm|::place_field(np1, lp_id, path_a),
+            requirement: req_id
+        },
+        |cm|::NativeCallbackDemand {
+            destination: |cm|::place_field(np1, lp_id, path_ab),
+            requirement: req_id
+        }
+    ];
+    let no_binders: [|cm|::CallbackBinderRequirement; 0] = [];
+    assert_true(|cm|::validate_callback_materializations(@no_rows[..], @no_binders[..], @overlap_demands[..], @slot_pool[..]) == |cm|::CB_ERR_CTX_OVERLAPPING_DEMANDS);
+
+    // Canonicalizing callback rows sorts by binder ID and shifts contract report fingerprint.
+    mutable unsorted: [|pi|::CallbackMatRef; 2] = [
+        |pi|::CallbackMatRef {
+            binder: 20u64,
+            place_kind: |pi|::NATIVE_PLACE_PARAM,
+            parameter: np2,
+            layout: 0u64,
+            field_path: |pi|::SliceRange { start: 0u64, end: 0u64 }
+        },
+        |pi|::CallbackMatRef {
+            binder: 11u64,
+            place_kind: |pi|::NATIVE_PLACE_FIELD,
+            parameter: np1,
+            layout: lp_id,
+            field_path: path_ab
+        }
+    ];
+    |pl|::canonicalize_callback_rows(@mutable unsorted[..]);
+    assert_true(unsorted[0u64].binder == 11u64 && unsorted[1u64].binder == 20u64);
+
+    let no_sig: [|voc|::ValueShape; 0] = [];
+    let ord: |pl|::BoundaryEntryResult = |pl|::evaluate_ordinary_boundary_entry_plan(
+        |voc|::POLICY_MICROSOFT_X64,
+        @no_sig[..],
+        false,
+        |voc|::shape_integer(0u32, 1u16),
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(ord.error == 0u8);
+    let empty_p: [|pi|::PlacementRef; 0] = [];
+    let clobs: @[|na|::MachineRegister] = @bufs.clobbers[0u64..13u64];
+    let fp_base: u64 = |pl|::boundary_contract_report_fingerprint(
+        @mutable bufs.hasher,
+        ord.call,
+        ord.state,
+        @empty_p[..],
+        @bufs.locs_out[0u64..0u64],
+        clobs,
+        @no_rows[..],
+        @slot_pool[..]
+    );
+    let fp_cb: u64 = |pl|::boundary_contract_report_fingerprint(
+        @mutable bufs.hasher,
+        ord.call,
+        ord.state,
+        @empty_p[..],
+        @bufs.locs_out[0u64..0u64],
+        clobs,
+        @rows[..],
+        @slot_pool[..]
+    );
+    assert_true(fp_base != fp_cb);
+    let dig_cb: [u8; 32] = |pl|::boundary_contract_commitment_digest(
+        @mutable bufs.hasher,
+        ord.call,
+        ord.state,
+        @empty_p[..],
+        @bufs.locs_out[0u64..0u64],
+        clobs,
+        @rows[..],
+        @slot_pool[..]
+    );
+    let dig_base: [u8; 32] = |pl|::boundary_contract_commitment_digest(
+        @mutable bufs.hasher,
+        ord.call,
+        ord.state,
+        @empty_p[..],
+        @bufs.locs_out[0u64..0u64],
+        clobs,
+        @no_rows[..],
+        @slot_pool[..]
+    );
+    assert_true(dig_cb[0u64] != dig_base[0u64] || dig_cb[1u64] != dig_base[1u64]);
 }

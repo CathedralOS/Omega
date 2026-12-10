@@ -261,13 +261,12 @@ impl GeneratedEntryEvidence {
         body_call_field: Option<u32>,
     ) -> Result<Self, &'static str> {
         let mut cursor = 0usize;
-        let mut calls = Vec::new();
-        let mut effects = StateEffectsEvidence::new(
-            RegisterSet::default(),
-            RegisterSet::default(),
-            MachineStateSet::empty(),
-            MachineStateSet::empty(),
-        );
+        let mut call_count = 0usize;
+        let mut first_call = None;
+        let mut reads = Vec::new();
+        let mut writes = Vec::new();
+        let mut use_state = MachineStateSet::empty();
+        let mut clobbered_state = MachineStateSet::empty();
         for row in &instructions {
             if body_call_field.is_none()
                 && matches!(row.control, GeneratedEntryControl::LocalCall { .. })
@@ -284,14 +283,24 @@ impl GeneratedEntryEvidence {
                 return Err("generated entry instruction exceeds its byte image");
             }
             if let GeneratedEntryControl::Call { field_byte_offset } = row.control {
-                calls.push(field_byte_offset);
+                if call_count == 0 {
+                    first_call = Some(field_byte_offset);
+                }
+                call_count += 1;
             }
-            effects = effects.compose(&row.effects);
+            reads.extend_from_slice(row.effects.registers_read().as_slice());
+            writes.extend_from_slice(row.effects.registers().as_slice());
+            use_state = use_state.union(row.effects.machine_state());
+            clobbered_state = clobbered_state.union(row.effects.clobbered_state());
         }
         if cursor != byte_count {
             return Err("generated entry instructions do not cover every byte");
         }
-        if calls.as_slice() != body_call_field.as_slice() {
+        let calls_match = match body_call_field {
+            Some(expected) => call_count == 1 && first_call == Some(expected),
+            None => call_count == 0,
+        };
+        if !calls_match {
             return Err("generated entry body call differs from its exact relocation");
         }
         for row in &instructions {
@@ -299,13 +308,21 @@ impl GeneratedEntryEvidence {
                 target_byte_offset, ..
             }
             | GeneratedEntryControl::LocalCall { target_byte_offset } = row.control
-                && !instructions
-                    .iter()
-                    .any(|target| i64::from(target.byte_offset) == target_byte_offset)
+                && instructions
+                    .binary_search_by_key(&target_byte_offset, |target| {
+                        i64::from(target.byte_offset)
+                    })
+                    .is_err()
             {
                 return Err("generated entry branch leaves its instruction boundaries");
             }
         }
+        let effects = StateEffectsEvidence::new(
+            RegisterSet::new(reads),
+            RegisterSet::new(writes),
+            use_state,
+            clobbered_state,
+        );
         Ok(Self {
             instructions,
             effects,
