@@ -1,0 +1,199 @@
+use domain_aliases.omg as da;
+use domain_constraints_and_qualifications.omg as dcq;
+
+public trait DomainConstraintsAndAliasesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_domain_alias_expansion_cycle_and_dedup()
+    satisfies DomainConstraintsAndAliasesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 0: leaf D0, 1: leaf D1, 2: alias A2 = D0 + D1 (carrier 10), 3: alias A3 = A2 + D1 (dedup D1),
+    // 4: cyclic alias A4 -> A5, 5: cyclic alias A5 -> A4, 6: empty alias A6.
+    let decls: [|da|::DomainDecl; 7] = [
+        |da|::DomainDecl {
+            symbol: 0u32,
+            is_alias: false,
+            constituent_start: 0u64,
+            constituent_end: 0u64,
+            carrier_type: 10u32
+        },
+        |da|::DomainDecl {
+            symbol: 1u32,
+            is_alias: false,
+            constituent_start: 0u64,
+            constituent_end: 0u64,
+            carrier_type: 10u32
+        },
+        |da|::DomainDecl {
+            symbol: 2u32,
+            is_alias: true,
+            constituent_start: 0u64,
+            constituent_end: 2u64,
+            carrier_type: 10u32
+        },
+        |da|::DomainDecl {
+            symbol: 3u32,
+            is_alias: true,
+            constituent_start: 2u64,
+            constituent_end: 4u64,
+            carrier_type: 10u32
+        },
+        |da|::DomainDecl {
+            symbol: 4u32,
+            is_alias: true,
+            constituent_start: 4u64,
+            constituent_end: 5u64,
+            carrier_type: 10u32
+        },
+        |da|::DomainDecl {
+            symbol: 5u32,
+            is_alias: true,
+            constituent_start: 5u64,
+            constituent_end: 6u64,
+            carrier_type: 10u32
+        },
+        |da|::DomainDecl {
+            symbol: 6u32,
+            is_alias: true,
+            constituent_start: 6u64,
+            constituent_end: 6u64,
+            carrier_type: 10u32
+        }
+    ];
+    let constituents: [u32; 6] = [0u32, 1u32, 2u32, 1u32, 5u32, 4u32];
+    let empty_f: |da|::AliasFrame = |da|::AliasFrame { symbol: 0u32, c_idx: 0u64, c_end: 0u64, carrier: 0u32 };
+    let empty_m: |da|::ExpandedMember = |da|::ExpandedMember { symbol: 0u32, carrier_type: 0u32 };
+    mutable frames: [|da|::AliasFrame; 8] = [
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f
+    ];
+    mutable visited: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable out: [|da|::ExpandedMember; 8] = [
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m
+    ];
+
+    // Nested alias A3 expands to deduplicated {D0, D1}.
+    let ok: |da|::ExpandResult = |da|::expand_domain_alias(@decls[..], @constituents[..], 3u32, @mutable frames[..], @mutable visited[..], @mutable out[..]);
+    require_true(ok.status == 0u8);
+    require_true(ok.member_count == 2u64);
+    require_true(out[0u64].symbol == 0u32 && out[0u64].carrier_type == 10u32);
+    require_true(out[1u64].symbol == 1u32 && out[1u64].carrier_type == 10u32);
+
+    // Cycle A4 -> A5 -> A4 returns status 1 (AliasCycle).
+    let cyc: |da|::ExpandResult = |da|::expand_domain_alias(@decls[..], @constituents[..], 4u32, @mutable frames[..], @mutable visited[..], @mutable out[..]);
+    require_true(cyc.status == 1u8);
+    require_true(cyc.offending_symbol == 4u32);
+
+    // Empty alias A6 returns status 2 (EmptyAlias).
+    let emp: |da|::ExpandResult = |da|::expand_domain_alias(@decls[..], @constituents[..], 6u32, @mutable frames[..], @mutable visited[..], @mutable out[..]);
+    require_true(emp.status == 2u8);
+}
+
+public machine test_domain_constraint_selection_arity_ambiguity_and_qualifications()
+    satisfies DomainConstraintsAndAliasesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Policy-only constraint span triggers fast-path skips.
+    let policy_only: [|dcq|::ConstraintEntry; 2] = [
+        |dcq|::ConstraintEntry {
+            is_domain: false,
+            is_declared: false,
+            has_arguments: false,
+            policy_id: 1u8
+        },
+        |dcq|::ConstraintEntry {
+            is_domain: false,
+            is_declared: false,
+            has_arguments: false,
+            policy_id: 2u8
+        }
+    ];
+    require_true(!|dcq|::span_has_domain_constraint(@policy_only[..]));
+    require_true(!|dcq|::span_has_parameterized_domain(@policy_only[..]));
+
+    let with_param_dom: [|dcq|::ConstraintEntry; 2] = [
+        |dcq|::ConstraintEntry {
+            is_domain: false,
+            is_declared: false,
+            has_arguments: false,
+            policy_id: 1u8
+        },
+        |dcq|::ConstraintEntry {
+            is_domain: true,
+            is_declared: true,
+            has_arguments: true,
+            policy_id: 0u8
+        }
+    ];
+    require_true(|dcq|::span_has_domain_constraint(@with_param_dom[..]));
+    require_true(|dcq|::span_has_parameterized_domain(@with_param_dom[..]));
+
+    // 2. Competing domain candidates disambiguated by CarrierQualifications.
+    let candidates: [|dcq|::DomainCandidate; 2] = [
+        |dcq|::DomainCandidate {
+            symbol: 10u32,
+            expected_arity: 1u32,
+            accepts_carrier: true,
+            requires_policy: 2u8,
+            requires_domain: 50u32
+        },
+        |dcq|::DomainCandidate {
+            symbol: 20u32,
+            expected_arity: 1u32,
+            accepts_carrier: true,
+            requires_policy: 1u8,
+            requires_domain: 0u32
+        }
+    ];
+    let pols_wrapping: [u8; 1] = [1u8];
+    let doms_empty: [u32; 1] = [0u32];
+    let sel_ok: |dcq|::CandidateSelection = |dcq|::select_written_domain_candidate(@candidates[..], 1u32, @pols_wrapping[..], @doms_empty[..]);
+    require_true(sel_ok.status == 0u8);
+    require_true(sel_ok.selected_symbol == 20u32);
+
+    // Wrong arity on uniquely qualified candidate returns status 1 (ArityMismatch).
+    let sel_arity: |dcq|::CandidateSelection = |dcq|::select_written_domain_candidate(@candidates[..], 2u32, @pols_wrapping[..], @doms_empty[..]);
+    require_true(sel_arity.status == 1u8);
+    require_true(sel_arity.selected_symbol == 20u32);
+
+    // Both candidates satisfied -> status 2 (Ambiguous).
+    let pols_both: [u8; 2] = [1u8, 2u8];
+    let doms_50: [u32; 1] = [50u32];
+    let sel_ambig: |dcq|::CandidateSelection = |dcq|::select_written_domain_candidate(@candidates[..], 1u32, @pols_both[..], @doms_50[..]);
+    require_true(sel_ambig.status == 2u8);
+    require_true(sel_ambig.match_count == 2u64);
+}

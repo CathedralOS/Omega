@@ -1,0 +1,8 @@
+use domain_constraints_and_aliases_test.omg as dcatest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "domain_constraints_and_aliases" };
+    _ = builder.tests.group::<|dcatest|::DomainConstraintsAndAliasesTests::run>();
+}

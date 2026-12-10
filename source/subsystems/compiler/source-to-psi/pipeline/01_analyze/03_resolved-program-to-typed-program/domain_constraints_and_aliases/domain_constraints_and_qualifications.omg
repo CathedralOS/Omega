@@ -1,0 +1,269 @@
+// Stage 03 domain constraint normalization fast-paths, candidate selection,
+// arity/ambiguity checks, and carrier qualification filtering.
+// Mirrors: `03_symbol-resolved-trees-to-typed-trees/src/types/type_reference/{domain_constraints,carrier_qualifications}.rs`
+// SelectionStatus codes:
+// 0 = Selected, 1 = ArityMismatch, 2 = Ambiguous, 3 = CarrierIncompatible, 4 = NoVisibleDomain
+public data ConstraintEntry [copy] {
+    is_domain: bool;
+    is_declared: bool;
+    has_arguments: bool;
+    policy_id: u8;
+}
+
+public data DomainCandidate [copy] {
+    symbol: u32;
+    expected_arity: u32;
+    accepts_carrier: bool;
+    requires_policy: u8;
+    requires_domain: u32;
+}
+
+public data CandidateSelection [copy] {
+    status: u8;
+    selected_symbol: u32;
+    match_count: u64;
+}
+
+public machine span_has_domain_constraint(
+    entries: @[ConstraintEntry]
+) -> bool {
+    walk(entries, entries.length)
+
+    machine walk(
+        entries: @[ConstraintEntry],
+        remaining: u64
+    ) -> bool
+        requires remaining <= entries.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let idx: u64 = entries.length - remaining;
+                match entries[idx].is_domain {
+                    true -> true,
+                    false -> walk(entries, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine span_has_parameterized_domain(
+    entries: @[ConstraintEntry]
+) -> bool {
+    walk(entries, entries.length)
+
+    machine walk(
+        entries: @[ConstraintEntry],
+        remaining: u64
+    ) -> bool
+        requires remaining <= entries.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let idx: u64 = entries.length - remaining;
+                let e: ConstraintEntry = entries[idx];
+                match e.is_domain && e.is_declared && e.has_arguments {
+                    true -> true,
+                    false -> walk(entries, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine contains_policy(
+    policies: @[u8],
+    target: u8
+) -> bool {
+    walk(policies, target, policies.length)
+
+    machine walk(
+        policies: @[u8],
+        target: u8,
+        remaining: u64
+    ) -> bool
+        requires remaining <= policies.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let idx: u64 = policies.length - remaining;
+                match policies[idx] == target {
+                    true -> true,
+                    false -> walk(policies, target, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine contains_domain_sym(
+    domains: @[u32],
+    target: u32
+) -> bool {
+    walk(domains, target, domains.length)
+
+    machine walk(
+        domains: @[u32],
+        target: u32,
+        remaining: u64
+    ) -> bool
+        requires remaining <= domains.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let idx: u64 = domains.length - remaining;
+                match domains[idx] == target {
+                    true -> true,
+                    false -> walk(domains, target, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine select_written_domain_candidate(
+    visible: @[DomainCandidate],
+    actual_arity: u32,
+    available_policies: @[u8],
+    available_domains: @[u32]
+) -> CandidateSelection {
+    match visible.length == 0u64 {
+        true -> CandidateSelection { status: 4u8, selected_symbol: 0u32, match_count: 0u64 },
+        false ->
+            match visible.length == 1u64 {
+                true -> {
+                    let only: DomainCandidate = visible[0u64];
+                    match only.expected_arity != actual_arity {
+                        true -> CandidateSelection { status: 1u8, selected_symbol: only.symbol, match_count: 1u64 },
+                        false ->
+                            match only.accepts_carrier {
+                                true -> CandidateSelection { status: 0u8, selected_symbol: only.symbol, match_count: 1u64 },
+                                false -> CandidateSelection { status: 3u8, selected_symbol: 0u32, match_count: 0u64 }
+                            }
+                    }
+                },
+                false -> {
+                    let compat_count: u64 = count_compatible(visible, visible.length, 0u64);
+                    match compat_count == 0u64 {
+                        true -> CandidateSelection { status: 3u8, selected_symbol: 0u32, match_count: 0u64 },
+                        false ->
+                            match compat_count == 1u64 {
+                                true -> finish_unique(visible, actual_arity, visible.length),
+                                false ->
+                                    filter_by_qualifications(visible, actual_arity, available_policies, available_domains, visible.length, 0u64, 0u32, 0u32)
+                            }
+                    }
+                }
+            }
+    }
+
+    machine count_compatible(
+        visible: @[DomainCandidate],
+        remaining: u64,
+        acc: u64
+    ) -> u64
+        requires remaining <= visible.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> acc,
+            true -> {
+                let idx: u64 = visible.length - remaining;
+                let next_acc: u64 = match visible[idx].accepts_carrier && acc < visible.length {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                count_compatible(visible, remaining - 1u64, next_acc)
+            }
+        }
+    }
+
+    machine finish_unique(
+        visible: @[DomainCandidate],
+        actual_arity: u32,
+        remaining: u64
+    ) -> CandidateSelection
+        requires remaining <= visible.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> CandidateSelection { status: 3u8, selected_symbol: 0u32, match_count: 0u64 },
+            true -> {
+                let idx: u64 = visible.length - remaining;
+                let c: DomainCandidate = visible[idx];
+                match c.accepts_carrier {
+                    false -> finish_unique(visible, actual_arity, remaining - 1u64),
+                    true ->
+                        match c.expected_arity != actual_arity {
+                            true -> CandidateSelection { status: 1u8, selected_symbol: c.symbol, match_count: 1u64 },
+                            false -> CandidateSelection { status: 0u8, selected_symbol: c.symbol, match_count: 1u64 }
+                        }
+                }
+            }
+        }
+    }
+
+    machine filter_by_qualifications(
+        visible: @[DomainCandidate],
+        actual_arity: u32,
+        available_policies: @[u8],
+        available_domains: @[u32],
+        remaining: u64,
+        kept: u64,
+        last_sym: u32,
+        last_arity: u32
+    ) -> CandidateSelection
+        requires remaining <= visible.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false ->
+                match kept == 0u64 {
+                    true -> CandidateSelection { status: 3u8, selected_symbol: 0u32, match_count: 0u64 },
+                    false ->
+                        match kept == 1u64 {
+                            true ->
+                                match last_arity != actual_arity {
+                                    true -> CandidateSelection { status: 1u8, selected_symbol: last_sym, match_count: 1u64 },
+                                    false -> CandidateSelection { status: 0u8, selected_symbol: last_sym, match_count: 1u64 }
+                                },
+                            false -> CandidateSelection { status: 2u8, selected_symbol: last_sym, match_count: kept }
+                        }
+                },
+            true -> {
+                let idx: u64 = visible.length - remaining;
+                let c: DomainCandidate = visible[idx];
+                let pol_ok: bool = c.requires_policy == 0u8 || contains_policy(available_policies, c.requires_policy);
+                let dom_ok: bool = c.requires_domain == 0u32 || contains_domain_sym(available_domains, c.requires_domain);
+                match c.accepts_carrier && pol_ok && dom_ok {
+                    true -> {
+                        let next_kept: u64 = match kept < visible.length {
+                            true -> kept + 1u64,
+                            false -> kept
+                        };
+                        filter_by_qualifications(
+                            visible,
+                            actual_arity,
+                            available_policies,
+                            available_domains,
+                            remaining - 1u64,
+                            next_kept,
+                            c.symbol,
+                            c.expected_arity
+                        )
+                    },
+                    false ->
+                        filter_by_qualifications(visible, actual_arity, available_policies, available_domains, remaining - 1u64, kept, last_sym, last_arity)
+                }
+            }
+        }
+    }
+}

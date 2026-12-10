@@ -62,6 +62,22 @@ pub(crate) fn refresh_indexed_domain_applications(
         })
         .collect::<Vec<_>>();
     for (_site, carrier, constraints_span) in sites {
+        let has_parameterized_domain = program
+            .type_reference_table
+            .constraints(constraints_span)
+            .iter()
+            .any(|constraint| {
+                matches!(
+                    constraint,
+                    TypeConstraintNode::Domain(domain)
+                        if domain.subject == DomainConstraintSubject::Declared
+                            && domain.symbol.is_valid()
+                            && !domain.arguments.is_empty()
+                )
+            });
+        if !has_parameterized_domain {
+            continue;
+        }
         let mut constraints = program
             .type_reference_table
             .constraints(constraints_span)
@@ -115,18 +131,16 @@ pub(super) fn normalize_written_domains(
     type_reference: crate::source_state::types::TypeReferenceHandle,
     aliases: AliasForm,
 ) -> Result<(), Diagnostic> {
-    match program
-        .type_reference_table
-        .type_reference(type_reference)
-        .clone()
-    {
+    match program.type_reference_table.type_reference(type_reference) {
         crate::source_state::types::TypeReferenceNode::Reference { referee, .. } => {
+            let referee = *referee;
             normalize_written_domains(source, program, referee, aliases)?;
         }
         crate::source_state::types::TypeReferenceNode::Constrained {
             base_type,
             constraints,
         } => {
+            let (base_type, constraints) = (*base_type, *constraints);
             // A transparent alias can supply an inner qualification needed
             // to select the written outer domain.
             normalize_written_domains(source, program, base_type, aliases)?;
@@ -152,11 +166,19 @@ fn normalize_constraint_span(
     constraints: arena::HandleSpan<TypeConstraintNode>,
     aliases: AliasForm,
 ) -> Result<(), Diagnostic> {
+    if !program
+        .type_reference_table
+        .constraints(constraints)
+        .iter()
+        .any(|constraint| matches!(constraint, TypeConstraintNode::Domain(_)))
+    {
+        return Ok(());
+    }
     let authored = program
         .type_reference_table
         .constraints(constraints)
         .to_vec();
-    let mut normalized = Vec::new();
+    let mut normalized = Vec::with_capacity(authored.len());
     let mut expanded_alias = false;
 
     let mut available = None;
@@ -352,7 +374,7 @@ fn written_domain_candidates(
             false,
         ));
     }
-    let visible =
+    let mut visible =
         select_domain_candidates_where(source, program, name, reference, constraint.symbol, |_| {
             true
         });
@@ -380,35 +402,35 @@ fn written_domain_candidates(
     {
         return Ok((visible, false));
     }
-    let mut compatible: Vec<_> = visible
-        .iter()
-        .filter(|family| accepts(family))
-        .cloned()
-        .collect();
-    if compatible.len() > 1 {
-        let available = available
-            .get_or_insert_with(|| CarrierQualifications::for_type(source, program, site, plain));
-        available.retain_possible(
-            source,
-            program,
-            plain,
-            &mut compatible,
-            &constraint.arguments,
-        );
-        if compatible.is_empty()
-            && let Some(at) = reference
-        {
-            return Err(Diagnostic::error(format!(
-                "no visible domain `{name}` accepts the qualifications of type `{}`",
-                program.display_type_reference_with_constraints(carrier),
-            ))
-            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
-            .with_source_span(at));
+    if visible.iter().any(accepts) {
+        visible.retain(accepts);
+        let mut compatible = visible;
+        if compatible.len() > 1 {
+            let available = available.get_or_insert_with(|| {
+                CarrierQualifications::for_type(source, program, site, plain)
+            });
+            available.retain_possible(
+                source,
+                program,
+                plain,
+                &mut compatible,
+                &constraint.arguments,
+            );
+            if compatible.is_empty()
+                && let Some(at) = reference
+            {
+                return Err(Diagnostic::error(format!(
+                    "no visible domain `{name}` accepts the qualifications of type `{}`",
+                    program.display_type_reference_with_constraints(carrier),
+                ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
+                .with_source_span(at));
+            }
         }
+        return Ok((compatible, false));
     }
-    match (compatible.as_slice(), reference) {
-        ([_, ..], _) => Ok((compatible, false)),
-        ([], Some(at))
+    match reference {
+        Some(at)
             if visible.iter().all(|family| {
                 closed_domain_carriers(program, family, carrier, &constraint.arguments)
             }) =>
@@ -431,7 +453,7 @@ fn written_domain_candidates(
             .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
             .with_source_span(at))
         }
-        _ => Ok((compatible, false)),
+        _ => Ok((Vec::new(), false)),
     }
 }
 
