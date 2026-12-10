@@ -1,0 +1,8 @@
+use strength_reduce_and_cleanup_test.omg as srtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "strength_reduce_and_cleanup" };
+    _ = builder.tests.group::<|srtest|::StrengthReduceAndCleanupTests::run>();
+}

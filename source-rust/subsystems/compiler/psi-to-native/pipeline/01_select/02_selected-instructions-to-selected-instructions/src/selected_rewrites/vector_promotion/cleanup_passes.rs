@@ -76,28 +76,19 @@ pub(super) fn fuse_packed_reg_ops(
     }
 
     let use_counts = collect_vreg_use_counts(function);
-    let max_vreg = function
-        .virtual_registers
-        .iter()
-        .map(|v| v.id.0 as usize)
-        .max()
-        .map_or(0, |m| m + 1);
-    let neon_vregs = if is_aarch64 { max_vreg } else { 0 };
     let mut fused_transfers: Vec<(usize, usize, usize)> = Vec::new();
     let mut mul_defs: StampMap<(usize, VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
-    let mut mul16_defs: Vec<Option<(usize, VirtualRegisterId, VirtualRegisterId)>> =
-        vec![None; neon_vregs];
-    let mut umull_defs: Vec<Option<(usize, VirtualRegisterId, VirtualRegisterId)>> =
-        vec![None; neon_vregs];
-    let mut widen_u8x8_defs: Vec<Option<(usize, VirtualRegisterId)>> = vec![None; neon_vregs];
+    let mut mul16_defs: StampMap<(usize, VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
+    let mut umull_defs: StampMap<(usize, VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
+    let mut widen_u8x8_defs: StampMap<(usize, VirtualRegisterId)> = StampMap::new();
     let mut srshr_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
     let mut sshr16_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
 
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
         mul_defs.clear();
-        mul16_defs.fill(None);
-        umull_defs.fill(None);
-        widen_u8x8_defs.fill(None);
+        mul16_defs.clear();
+        umull_defs.clear();
+        widen_u8x8_defs.clear();
         srshr_defs.clear();
         sshr16_defs.clear();
 
@@ -120,16 +111,16 @@ pub(super) fn fuse_packed_reg_ops(
                         mul_defs.insert(dst.0, (i_idx, a, b));
                     }
                 }
-                SelectedInstructionKind::PackedMulI16x8Reg if inst.operands.len() == 3 => {
+                SelectedInstructionKind::PackedMulI16x8Reg
+                    if is_aarch64 && inst.operands.len() == 3 =>
+                {
                     let a = inst.operands[0].virtual_register;
                     let b = inst.operands[1].virtual_register;
                     let dst = inst.operands[2].virtual_register;
                     if a != b
                         && let (Some(key), Some(row)) = (uaddl_key, uaddl_row)
-                        && let (Some((l_idx, l_src)), Some((r_idx, r_src))) = (
-                            widen_u8x8_defs.get(a.0 as usize).copied().flatten(),
-                            widen_u8x8_defs.get(b.0 as usize).copied().flatten(),
-                        )
+                        && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) =
+                            (widen_u8x8_defs.get(a.0), widen_u8x8_defs.get(b.0))
                     {
                         inst.kind = SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg;
                         inst.constraint = key;
@@ -144,22 +135,20 @@ pub(super) fn fuse_packed_reg_ops(
                             && !is_multi_def(l_src)
                             && !is_multi_def(r_src)
                             && use_counts.get(dst.0).copied() == Some(1)
-                            && let Some(slot) = umull_defs.get_mut(dst.0 as usize)
                         {
-                            *slot = Some((i_idx, l_src, r_src));
+                            umull_defs.insert(dst.0, (i_idx, l_src, r_src));
                         }
                     } else if inst.provenance.edges.is_empty()
                         && !is_multi_def(dst)
                         && !is_multi_def(a)
                         && !is_multi_def(b)
                         && use_counts.get(dst.0).copied() == Some(1)
-                        && let Some(slot) = mul16_defs.get_mut(dst.0 as usize)
                     {
-                        *slot = Some((i_idx, a, b));
+                        mul16_defs.insert(dst.0, (i_idx, a, b));
                     }
                 }
                 SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
-                    if inst.operands.len() == 3 =>
+                    if is_aarch64 && inst.operands.len() == 3 =>
                 {
                     let a = inst.operands[0].virtual_register;
                     let b = inst.operands[1].virtual_register;
@@ -169,22 +158,21 @@ pub(super) fn fuse_packed_reg_ops(
                         && !is_multi_def(a)
                         && !is_multi_def(b)
                         && use_counts.get(dst.0).copied() == Some(1)
-                        && let Some(slot) = umull_defs.get_mut(dst.0 as usize)
                     {
-                        *slot = Some((i_idx, a, b));
+                        umull_defs.insert(dst.0, (i_idx, a, b));
                     }
                 }
-                SelectedInstructionKind::PackedMulAddI16x8Reg if inst.operands.len() == 4 => {
+                SelectedInstructionKind::PackedMulAddI16x8Reg
+                    if is_aarch64 && inst.operands.len() == 4 =>
+                {
                     let a = inst.operands[0].virtual_register;
                     let b = inst.operands[1].virtual_register;
                     let c = inst.operands[2].virtual_register;
                     let dst = inst.operands[3].virtual_register;
                     if a != b
                         && let (Some(key), Some(row)) = (mla16_key, mla16_row)
-                        && let (Some((l_idx, l_src)), Some((r_idx, r_src))) = (
-                            widen_u8x8_defs.get(a.0 as usize).copied().flatten(),
-                            widen_u8x8_defs.get(b.0 as usize).copied().flatten(),
-                        )
+                        && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) =
+                            (widen_u8x8_defs.get(a.0), widen_u8x8_defs.get(b.0))
                     {
                         inst.kind = SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg;
                         inst.constraint = key;
@@ -196,16 +184,17 @@ pub(super) fn fuse_packed_reg_ops(
                         fused_transfers.push((b_idx, r_idx, i_idx));
                     }
                 }
-                SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg if inst.operands.len() == 2 => {
+                SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
+                    if is_aarch64 && inst.operands.len() == 2 =>
+                {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
                     if inst.provenance.edges.is_empty()
                         && !is_multi_def(dst)
                         && !is_multi_def(src)
                         && use_counts.get(dst.0).copied() == Some(1)
-                        && let Some(slot) = widen_u8x8_defs.get_mut(dst.0 as usize)
                     {
-                        *slot = Some((i_idx, src));
+                        widen_u8x8_defs.insert(dst.0, (i_idx, src));
                     }
                 }
                 SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { count }
@@ -257,16 +246,16 @@ pub(super) fn fuse_packed_reg_ops(
                         }
                     }
                 }
-                SelectedInstructionKind::PackedAddI16x8Reg if inst.operands.len() == 3 => {
+                SelectedInstructionKind::PackedAddI16x8Reg
+                    if is_aarch64 && inst.operands.len() == 3 =>
+                {
                     let lhs = inst.operands[0].virtual_register;
                     let rhs = inst.operands[1].virtual_register;
                     let dst = inst.operands[2].virtual_register;
                     if lhs != rhs
                         && let (Some(key), Some(row)) = (uaddl_key, uaddl_row)
-                        && let (Some((l_idx, l_src)), Some((r_idx, r_src))) = (
-                            widen_u8x8_defs.get(lhs.0 as usize).copied().flatten(),
-                            widen_u8x8_defs.get(rhs.0 as usize).copied().flatten(),
-                        )
+                        && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) =
+                            (widen_u8x8_defs.get(lhs.0), widen_u8x8_defs.get(rhs.0))
                     {
                         inst.kind = SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg;
                         inst.constraint = key;
@@ -277,13 +266,9 @@ pub(super) fn fuse_packed_reg_ops(
                         fused_transfers.push((b_idx, l_idx, i_idx));
                         fused_transfers.push((b_idx, r_idx, i_idx));
                     } else if let (Some(key), Some(row)) = (mla16_key, mla16_row) {
-                        let matched_umull = if let Some((mul_idx, a, b)) =
-                            umull_defs.get(rhs.0 as usize).copied().flatten()
-                        {
+                        let matched_umull = if let Some(&(mul_idx, a, b)) = umull_defs.get(rhs.0) {
                             Some((mul_idx, a, b, lhs))
-                        } else if let Some((mul_idx, a, b)) =
-                            umull_defs.get(lhs.0 as usize).copied().flatten()
-                        {
+                        } else if let Some(&(mul_idx, a, b)) = umull_defs.get(lhs.0) {
                             Some((mul_idx, a, b, rhs))
                         } else {
                             None
@@ -297,13 +282,9 @@ pub(super) fn fuse_packed_reg_ops(
                             inst.clobbers = row.clobbers.clone();
                             fused_transfers.push((b_idx, mul_idx, i_idx));
                         } else {
-                            let matched = if let Some((mul_idx, a, b)) =
-                                mul16_defs.get(rhs.0 as usize).copied().flatten()
-                            {
+                            let matched = if let Some(&(mul_idx, a, b)) = mul16_defs.get(rhs.0) {
                                 Some((mul_idx, a, b, lhs))
-                            } else if let Some((mul_idx, a, b)) =
-                                mul16_defs.get(lhs.0 as usize).copied().flatten()
-                            {
+                            } else if let Some(&(mul_idx, a, b)) = mul16_defs.get(lhs.0) {
                                 Some((mul_idx, a, b, rhs))
                             } else {
                                 None
@@ -320,14 +301,14 @@ pub(super) fn fuse_packed_reg_ops(
                         }
                     }
                 }
-                SelectedInstructionKind::PackedSubI16x8Reg if inst.operands.len() == 3 => {
+                SelectedInstructionKind::PackedSubI16x8Reg
+                    if is_aarch64 && inst.operands.len() == 3 =>
+                {
                     if let (Some(key), Some(row)) = (mla16_key, mla16_row) {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
-                        if let Some((mul_idx, a, b)) =
-                            mul16_defs.get(rhs.0 as usize).copied().flatten()
-                        {
+                        if let Some(&(mul_idx, a, b)) = mul16_defs.get(rhs.0) {
                             inst.kind = SelectedInstructionKind::PackedMulSubI16x8Reg;
                             inst.constraint = key;
                             inst.operands = make_operands(row, &[a, b, lhs, dst]);
@@ -441,24 +422,34 @@ pub(super) fn fuse_compare_zero_branches(
     let Some(expected_class) = constraint_row.operands.first().map(|op| op.class) else {
         return false;
     };
-    let mut mem_inst_ids: Vec<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .map(|access| access.instruction)
-        .collect();
-    mem_inst_ids.sort_unstable();
+    let has_candidate = function.blocks.iter().any(|block| {
+        block.instructions.last().is_some_and(|last| {
+            matches!(
+                last.kind,
+                SelectedInstructionKind::CompareI64Zero
+                    | SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
+                    }
+            )
+        })
+    });
+    if !has_candidate {
+        return false;
+    }
+    let mut mem_inst_ids = StampSet::new();
+    for access in &function.memory_accesses {
+        mem_inst_ids.insert(access.instruction.0);
+    }
+    let has_mem_accesses = !function.memory_accesses.is_empty();
     let is_expected_class: Vec<bool> = function
         .virtual_registers
         .iter()
         .map(|reg| reg.class == expected_class)
         .collect();
-    let settlements: Vec<(SelectedBlockId, usize)> = function
-        .boundary_settlements
-        .iter()
-        .map(|s| (s.block, s.instruction_index as usize))
-        .collect();
     let mut any_fused = false;
-    for block in &mut function.blocks {
+    let block_count = function.blocks.len();
+    for block_idx in 0..block_count {
+        let block = &function.blocks[block_idx];
         let has_op_continuation = terminator_successors(&block.terminator)
             .iter()
             .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
@@ -476,14 +467,16 @@ pub(super) fn fuse_compare_zero_branches(
             || !last.provenance.obligations.is_empty()
             || !last.provenance.edges.is_empty()
             || (has_op_continuation && !last.provenance.work.is_empty())
-            || mem_inst_ids.binary_search(&last.id).is_ok()
+            || (has_mem_accesses && mem_inst_ids.contains(last.id.0))
         {
             continue;
         }
         let last_index = block.instructions.len() - 1;
-        if settlements
+        let block_id = block.id;
+        if function
+            .boundary_settlements
             .iter()
-            .any(|&(blk, idx)| blk == block.id && idx >= last_index)
+            .any(|s| s.block == block_id && (s.instruction_index as usize) >= last_index)
         {
             continue;
         }
@@ -527,6 +520,7 @@ pub(super) fn fuse_compare_zero_branches(
             | SelectedTerminator::Return { .. }
             | SelectedTerminator::TailCall { .. } => continue,
         };
+        let block = &mut function.blocks[block_idx];
         let cmp = block.instructions.pop().expect("checked last above");
         let term = selected_instructions::terminator_instruction_mut(&mut block.terminator);
         term.kind = new_kind;

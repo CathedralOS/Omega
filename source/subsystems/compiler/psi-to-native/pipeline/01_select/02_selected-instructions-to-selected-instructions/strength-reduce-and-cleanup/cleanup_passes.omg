@@ -1,0 +1,499 @@
+// Stage 02 post-promotion packed register fusions (`mla`/`mls`/`uaddl`/`umull`/`umlal`/
+// rounding-shift-narrow) and `CompareI64Zero` + `ConditionalBranch` -> `cbz`/`cbnz` fusion
+// over flat O(1) stamp-indexed producer tables.
+// Mirrors: `selected_rewrites/vector_promotion/cleanup_passes.rs`
+
+public data PackedInstRow [copy] {
+    kind: u8;
+    op0: u32;
+    op1: u32;
+    op2: u32;
+    dst: u32;
+    shift_count: u8;
+    has_edges: bool;
+    single_use_dst: bool;
+    multi_def_any: bool;
+}
+
+// Stamp-indexed producer record for O(1) single-block lookup (1:1 with Rust `StampMap`).
+// tag: 0 = Empty, 1 = Mul32, 2 = Mul16, 3 = Umull, 4 = WidenU8x8, 5 = Srshr32, 6 = Sshr16
+public data ProducerEntry [copy] {
+    stamp: u32;
+    tag: u8;
+    prod_idx: u32;
+    src0: u32;
+    src1: u32;
+    shift_count: u8;
+}
+
+public data PackedFusionStats [copy] {
+    fused_count: u32;
+    provenance_transfers: u32;
+}
+
+machine empty_producer(
+) -> ProducerEntry {
+    ProducerEntry {
+        stamp: 0u32,
+        tag: 0u8,
+        prod_idx: 0u32,
+        src0: 0u32,
+        src1: 0u32,
+        shift_count: 0u8
+    }
+}
+
+public machine fuse_packed_reg_ops_in_block(
+    is_aarch64: bool,
+    insts: @mutable [PackedInstRow],
+    producers: @mutable [ProducerEntry],
+    gen: u32
+) -> PackedFusionStats
+    requires gen > 0u32
+    terminates?
+{
+    walk(is_aarch64, insts, producers, gen, 0u64, 0u32, 0u32)
+
+    machine walk(
+        is_aarch64: bool,
+        insts: @mutable [PackedInstRow],
+        producers: @mutable [ProducerEntry],
+        gen: u32,
+        pos: u64,
+        fused: u32,
+        transfers: u32
+    ) -> PackedFusionStats
+        requires gen > 0u32
+        requires pos <= insts.length
+        terminates?
+    {
+        transition pos < insts.length {
+            true -> {
+                let row: PackedInstRow = insts[pos];
+                let dst_idx: u64 = row.dst as u64;
+                let op0_idx: u64 = row.op0 as u64;
+                let op1_idx: u64 = row.op1 as u64;
+                let can_record: bool = !row.has_edges && !row.multi_def_any && row.single_use_dst && dst_idx < producers.length && pos <= 4294967295u64;
+                let p0: ProducerEntry = match op0_idx < producers.length {
+                    true -> producers[op0_idx],
+                    false -> empty_producer()
+                };
+                let p1: ProducerEntry = match op1_idx < producers.length {
+                    true -> producers[op1_idx],
+                    false -> empty_producer()
+                };
+                let p0_valid: bool = p0.stamp == gen;
+                let p1_valid: bool = p1.stamp == gen;
+
+                match row.kind {
+                    1u8 -> {
+                        match is_aarch64 && can_record {
+                            true -> {
+                                producers[dst_idx] = ProducerEntry {
+                                    stamp: gen,
+                                    tag: 1u8,
+                                    prod_idx: pos as u32,
+                                    src0: row.op0,
+                                    src1: row.op1,
+                                    shift_count: 0u8
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                        walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                    },
+                    2u8 ->
+                        match is_aarch64 && row.op0 != row.op1 && p0_valid && p1_valid && p0.tag == 4u8 && p1.tag == 4u8 {
+                            true -> {
+                                let l_src: u32 = p0.src0;
+                                let r_src: u32 = p1.src0;
+                                insts[pos] = PackedInstRow {
+                                    kind: 3u8,
+                                    op0: l_src,
+                                    op1: r_src,
+                                    op2: 0u32,
+                                    dst: row.dst,
+                                    shift_count: 0u8,
+                                    has_edges: row.has_edges,
+                                    single_use_dst: row.single_use_dst,
+                                    multi_def_any: row.multi_def_any
+                                };
+                                match can_record {
+                                    true -> {
+                                        producers[dst_idx] = ProducerEntry {
+                                            stamp: gen,
+                                            tag: 3u8,
+                                            prod_idx: pos as u32,
+                                            src0: l_src,
+                                            src1: r_src,
+                                            shift_count: 0u8
+                                        };
+                                    },
+                                    false -> {
+                                    }
+                                };
+                                let nf: u32 = match fused < 4294967295u32 {
+                                    true -> fused + 1u32,
+                                    false -> fused
+                                };
+                                let nt: u32 = match transfers <= 4294967293u32 {
+                                    true -> transfers + 2u32,
+                                    false -> 4294967295u32
+                                };
+                                walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
+                            },
+                            false -> {
+                                match is_aarch64 && can_record {
+                                    true -> {
+                                        producers[dst_idx] = ProducerEntry {
+                                            stamp: gen,
+                                            tag: 2u8,
+                                            prod_idx: pos as u32,
+                                            src0: row.op0,
+                                            src1: row.op1,
+                                            shift_count: 0u8
+                                        };
+                                    },
+                                    false -> {
+                                    }
+                                };
+                                walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                            }
+                        },
+                    3u8 -> {
+                        match is_aarch64 && can_record {
+                            true -> {
+                                producers[dst_idx] = ProducerEntry {
+                                    stamp: gen,
+                                    tag: 3u8,
+                                    prod_idx: pos as u32,
+                                    src0: row.op0,
+                                    src1: row.op1,
+                                    shift_count: 0u8
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                        walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                    },
+                    5u8 -> {
+                        match is_aarch64 && can_record {
+                            true -> {
+                                producers[dst_idx] = ProducerEntry {
+                                    stamp: gen,
+                                    tag: 4u8,
+                                    prod_idx: pos as u32,
+                                    src0: row.op0,
+                                    src1: 0u32,
+                                    shift_count: 0u8
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                        walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                    },
+                    6u8 -> {
+                        let count_ok: bool = match is_aarch64 {
+                            true -> row.shift_count >= 1u8 && row.shift_count <= 16u8,
+                            false -> row.shift_count >= 18u8 && row.shift_count <= 31u8
+                        };
+                        match count_ok && can_record {
+                            true -> {
+                                producers[dst_idx] = ProducerEntry {
+                                    stamp: gen,
+                                    tag: 5u8,
+                                    prod_idx: pos as u32,
+                                    src0: row.op0,
+                                    src1: 0u32,
+                                    shift_count: row.shift_count
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                        walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                    },
+                    7u8 -> {
+                        match is_aarch64 && row.shift_count >= 1u8 && row.shift_count <= 8u8 && can_record {
+                            true -> {
+                                producers[dst_idx] = ProducerEntry {
+                                    stamp: gen,
+                                    tag: 6u8,
+                                    prod_idx: pos as u32,
+                                    src0: row.op0,
+                                    src1: 0u32,
+                                    shift_count: row.shift_count
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                        walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                    },
+                    8u8 -> {
+                        let rhs_hit: bool = is_aarch64 && p1_valid && p1.tag == 1u8;
+                        let lhs_hit: bool = is_aarch64 && !rhs_hit && p0_valid && p0.tag == 1u8;
+                        match rhs_hit || lhs_hit {
+                            true -> {
+                                let a: u32 = match rhs_hit {
+                                    true -> p1.src0,
+                                    false -> p0.src0
+                                };
+                                let b: u32 = match rhs_hit {
+                                    true -> p1.src1,
+                                    false -> p0.src1
+                                };
+                                let c: u32 = match rhs_hit {
+                                    true -> row.op0,
+                                    false -> row.op1
+                                };
+                                insts[pos] = PackedInstRow {
+                                    kind: 20u8,
+                                    op0: a,
+                                    op1: b,
+                                    op2: c,
+                                    dst: row.dst,
+                                    shift_count: 0u8,
+                                    has_edges: row.has_edges,
+                                    single_use_dst: row.single_use_dst,
+                                    multi_def_any: row.multi_def_any
+                                };
+                                let nf: u32 = match fused < 4294967295u32 {
+                                    true -> fused + 1u32,
+                                    false -> fused
+                                };
+                                let nt: u32 = match transfers < 4294967295u32 {
+                                    true -> transfers + 1u32,
+                                    false -> transfers
+                                };
+                                walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
+                            },
+                            false -> walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                        }
+                    },
+                    9u8 ->
+                        match is_aarch64 && row.op0 != row.op1 && p0_valid && p1_valid && p0.tag == 4u8 && p1.tag == 4u8 {
+                            true -> {
+                                insts[pos] = PackedInstRow {
+                                    kind: 21u8,
+                                    op0: p0.src0,
+                                    op1: p1.src0,
+                                    op2: 0u32,
+                                    dst: row.dst,
+                                    shift_count: 0u8,
+                                    has_edges: row.has_edges,
+                                    single_use_dst: row.single_use_dst,
+                                    multi_def_any: row.multi_def_any
+                                };
+                                let nf: u32 = match fused < 4294967295u32 {
+                                    true -> fused + 1u32,
+                                    false -> fused
+                                };
+                                let nt: u32 = match transfers <= 4294967293u32 {
+                                    true -> transfers + 2u32,
+                                    false -> 4294967295u32
+                                };
+                                walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
+                            },
+                            false -> {
+                                let rhs_umull: bool = is_aarch64 && p1_valid && p1.tag == 3u8;
+                                let lhs_umull: bool = is_aarch64 && !rhs_umull && p0_valid && p0.tag == 3u8;
+                                match rhs_umull || lhs_umull {
+                                    true -> {
+                                        let a: u32 = match rhs_umull {
+                                            true -> p1.src0,
+                                            false -> p0.src0
+                                        };
+                                        let b: u32 = match rhs_umull {
+                                            true -> p1.src1,
+                                            false -> p0.src1
+                                        };
+                                        let c: u32 = match rhs_umull {
+                                            true -> row.op0,
+                                            false -> row.op1
+                                        };
+                                        insts[pos] = PackedInstRow {
+                                            kind: 22u8,
+                                            op0: a,
+                                            op1: b,
+                                            op2: c,
+                                            dst: row.dst,
+                                            shift_count: 0u8,
+                                            has_edges: row.has_edges,
+                                            single_use_dst: row.single_use_dst,
+                                            multi_def_any: row.multi_def_any
+                                        };
+                                        let nf: u32 = match fused < 4294967295u32 {
+                                            true -> fused + 1u32,
+                                            false -> fused
+                                        };
+                                        let nt: u32 = match transfers < 4294967295u32 {
+                                            true -> transfers + 1u32,
+                                            false -> transfers
+                                        };
+                                        walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
+                                    },
+                                    false -> {
+                                        let rhs_m16: bool = is_aarch64 && p1_valid && p1.tag == 2u8;
+                                        let lhs_m16: bool = is_aarch64 && !rhs_m16 && p0_valid && p0.tag == 2u8;
+                                        match rhs_m16 || lhs_m16 {
+                                            true -> {
+                                                let a: u32 = match rhs_m16 {
+                                                    true -> p1.src0,
+                                                    false -> p0.src0
+                                                };
+                                                let b: u32 = match rhs_m16 {
+                                                    true -> p1.src1,
+                                                    false -> p0.src1
+                                                };
+                                                let c: u32 = match rhs_m16 {
+                                                    true -> row.op0,
+                                                    false -> row.op1
+                                                };
+                                                insts[pos] = PackedInstRow {
+                                                    kind: 4u8,
+                                                    op0: a,
+                                                    op1: b,
+                                                    op2: c,
+                                                    dst: row.dst,
+                                                    shift_count: 0u8,
+                                                    has_edges: row.has_edges,
+                                                    single_use_dst: row.single_use_dst,
+                                                    multi_def_any: row.multi_def_any
+                                                };
+                                                let nf: u32 = match fused < 4294967295u32 {
+                                                    true -> fused + 1u32,
+                                                    false -> fused
+                                                };
+                                                let nt: u32 = match transfers < 4294967295u32 {
+                                                    true -> transfers + 1u32,
+                                                    false -> transfers
+                                                };
+                                                walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
+                                            },
+                                            false -> walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    10u8 ->
+                        match is_aarch64 && p1_valid && p1.tag == 2u8 {
+                            true -> {
+                                insts[pos] = PackedInstRow {
+                                    kind: 24u8,
+                                    op0: p1.src0,
+                                    op1: p1.src1,
+                                    op2: row.op0,
+                                    dst: row.dst,
+                                    shift_count: 0u8,
+                                    has_edges: row.has_edges,
+                                    single_use_dst: row.single_use_dst,
+                                    multi_def_any: row.multi_def_any
+                                };
+                                let nf: u32 = match fused < 4294967295u32 {
+                                    true -> fused + 1u32,
+                                    false -> fused
+                                };
+                                let nt: u32 = match transfers < 4294967295u32 {
+                                    true -> transfers + 1u32,
+                                    false -> transfers
+                                };
+                                walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
+                            },
+                            false -> walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                        },
+                    11u8 ->
+                        match row.op0 != row.op1 && p0_valid && p1_valid && p0.tag == 5u8 && p1.tag == 5u8 && p0.shift_count == p1.shift_count {
+                            true -> {
+                                insts[pos] = PackedInstRow {
+                                    kind: 25u8,
+                                    op0: p0.src0,
+                                    op1: p1.src0,
+                                    op2: 0u32,
+                                    dst: row.dst,
+                                    shift_count: p0.shift_count,
+                                    has_edges: row.has_edges,
+                                    single_use_dst: row.single_use_dst,
+                                    multi_def_any: row.multi_def_any
+                                };
+                                let nf: u32 = match fused < 4294967295u32 {
+                                    true -> fused + 1u32,
+                                    false -> fused
+                                };
+                                let nt: u32 = match transfers <= 4294967293u32 {
+                                    true -> transfers + 2u32,
+                                    false -> 4294967295u32
+                                };
+                                walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
+                            },
+                            false -> walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                        },
+                    12u8 ->
+                        match is_aarch64 && row.op0 != row.op1 && p0_valid && p1_valid && p0.tag == 6u8 && p1.tag == 6u8 && p0.shift_count == p1.shift_count {
+                            true -> {
+                                insts[pos] = PackedInstRow {
+                                    kind: 26u8,
+                                    op0: p0.src0,
+                                    op1: p1.src0,
+                                    op2: 0u32,
+                                    dst: row.dst,
+                                    shift_count: p0.shift_count,
+                                    has_edges: row.has_edges,
+                                    single_use_dst: row.single_use_dst,
+                                    multi_def_any: row.multi_def_any
+                                };
+                                let nf: u32 = match fused < 4294967295u32 {
+                                    true -> fused + 1u32,
+                                    false -> fused
+                                };
+                                let nt: u32 = match transfers <= 4294967293u32 {
+                                    true -> transfers + 2u32,
+                                    false -> 4294967295u32
+                                };
+                                walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
+                            },
+                            false -> walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                        },
+                    _ -> walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                }
+            },
+            _ -> PackedFusionStats { fused_count: fused, provenance_transfers: transfers }
+        }
+    }
+}
+
+// Compare-zero + ConditionalBranch -> BranchIfZeroI64 / BranchIfNonZeroI64 eligibility check.
+// term_kind: 0 = Other, 1 = ConditionalBranchNonZero, 2 = ConditionalBranchZero
+// Returns: 0 = NoFuse, 1 = BranchIfNonZeroI64 (`cbnz`), 2 = BranchIfZeroI64 (`cbz`)
+public data CompareZeroBranchInput [copy] {
+    is_compare_zero: bool;
+    has_obligations: bool;
+    has_edges: bool;
+    has_op_continuation: bool;
+    has_work: bool;
+    is_mem_access: bool;
+    blocked_by_settlement: bool;
+    reg_matches_class: bool;
+    term_kind: u8;
+    term_has_operands: bool;
+}
+
+public machine plan_compare_zero_branch_fusion(
+    inp: CompareZeroBranchInput
+) -> u8 {
+    let eligible: bool = inp.is_compare_zero && !inp.has_obligations && !inp.has_edges && !(inp.has_op_continuation && inp.has_work) && !inp.is_mem_access
+        && !inp.blocked_by_settlement && inp.reg_matches_class && !inp.term_has_operands;
+    match eligible {
+        false -> 0u8,
+        true ->
+            match inp.term_kind {
+                1u8 -> 1u8,
+                2u8 -> 2u8,
+                _ -> 0u8
+            }
+    }
+}

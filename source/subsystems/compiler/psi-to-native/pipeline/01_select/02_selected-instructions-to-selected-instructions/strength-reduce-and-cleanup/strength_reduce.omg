@@ -1,0 +1,278 @@
+// Stage 02 constant multiply/divide strength reduction and range-check folding.
+// Mirrors: `selected_rewrites/vector_promotion/strength_reduce.rs`
+// MulDecomp kind codes:
+// 0 = None, 1 = Zero, 2 = One, 3 = Shift(b), 4 = AddShifted { a, b }
+public data MulDecomp [copy] {
+    kind: u8;
+    a: u8;
+    b: u8;
+}
+
+machine count_trailing_zeros_u64(
+    x: u64
+) -> u8
+    requires x > 0u64
+    ensures result <= 63u8
+    terminates?
+{
+    walk(x, 0u8)
+
+    machine walk(
+        v: u64,
+        tz: u8
+    ) -> u8
+        requires tz <= 63u8
+        ensures result <= 63u8
+        terminates?
+    {
+        transition v > 0u64 && (v & 1u64) == 0u64 && tz < 63u8 {
+            true -> walk(v >> 1u64, tz + 1u8),
+            _ -> tz
+        }
+    }
+}
+
+machine is_power_of_two_u64(
+    x: u64
+) -> bool {
+    x > 0u64 && (x & (x - 1u64)) == 0u64
+}
+
+machine shift_right_u64_by_u8(
+    v: u64,
+    shift: u8
+) -> u64
+    requires shift <= 63u8
+    terminates?
+{
+    walk(v, shift)
+
+    machine walk(
+        cur: u64,
+        rem: u8
+    ) -> u64
+        requires rem <= 63u8
+        terminates?
+    {
+        transition rem > 0u8 {
+            true -> walk(cur >> 1u64, rem - 1u8),
+            _ -> cur
+        }
+    }
+}
+
+public machine decompose_mul_constant(
+    c: u64,
+    max_add_shift: u8,
+    max_final_shift: u8
+) -> MulDecomp
+    terminates?
+{
+    match c == 0u64 {
+        true -> MulDecomp { kind: 1u8, a: 0u8, b: 0u8 },
+        false ->
+            match c == 1u64 {
+                true -> MulDecomp { kind: 2u8, a: 0u8, b: 0u8 },
+                false -> {
+                    let b: u8 = count_trailing_zeros_u64(c);
+                    match is_power_of_two_u64(c) {
+                        true ->
+                            match b <= max_final_shift {
+                                true -> MulDecomp { kind: 3u8, a: 0u8, b: b },
+                                false -> MulDecomp { kind: 0u8, a: 0u8, b: 0u8 }
+                            },
+                        false ->
+                            match b > max_final_shift {
+                                true -> MulDecomp { kind: 0u8, a: 0u8, b: 0u8 },
+                                false -> {
+                                    let odd: u64 = shift_right_u64_by_u8(c, b);
+                                    match odd > 1u64 {
+                                        false -> MulDecomp { kind: 0u8, a: 0u8, b: 0u8 },
+                                        true -> {
+                                            let delta: u64 = odd - 1u64;
+                                            match is_power_of_two_u64(delta) {
+                                                false -> MulDecomp { kind: 0u8, a: 0u8, b: 0u8 },
+                                                true -> {
+                                                    let a: u8 = count_trailing_zeros_u64(delta);
+                                                    match a >= 1u8 && a <= max_add_shift {
+                                                        true -> MulDecomp { kind: 4u8, a: a, b: b },
+                                                        false -> MulDecomp { kind: 0u8, a: 0u8, b: 0u8 }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public data UnsignedDivMagic [copy] {
+    multiplier: u64;
+    shift: u8;
+    add_indicator: bool;
+}
+
+machine wrap_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let rem: u64 = 18446744073709551615u64 - a;
+    match b <= rem {
+        true -> a + b,
+        false -> {
+            let excess: u64 = b - rem;
+            match excess >= 1u64 {
+                true -> excess - 1u64,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine wrap_sub_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a - b,
+        false -> {
+            let diff: u64 = b - a;
+            match diff >= 1u64 {
+                true -> (18446744073709551615u64 - diff) + 1u64,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine wrap_mul2_u64(
+    a: u64
+) -> u64 {
+    let lo: u64 = a & 9223372036854775807u64;
+    lo + lo
+}
+
+// Granlund-Montgomery unsigned 64-bit reciprocal-multiply magic numbers for
+// any non-power-of-two divisor `d >= 3` (exact 1:1 port of `magic_unsigned_u64`).
+public machine magic_unsigned_u64(
+    d: u64
+) -> UnsignedDivMagic
+    requires d >= 3u64
+    requires (d & (d - 1u64)) != 0u64
+    terminates?
+{
+    let two63: u64 = 9223372036854775808u64;
+    let rem_max: u64 = wrap_sub_u64(0u64, d) % d;
+    let nc: u64 = 18446744073709551615u64 - rem_max;
+    let q1_0: u64 = two63 / nc;
+    let r1_0: u64 = two63 % nc;
+    let q2_0: u64 = (two63 - 1u64) / d;
+    let r2_0: u64 = (two63 - 1u64) % d;
+    step(d, nc, two63, 63u8, q1_0, r1_0, q2_0, r2_0, false)
+
+    machine step(
+        d: u64,
+        nc: u64,
+        two63: u64,
+        p: u8,
+        q1: u64,
+        r1: u64,
+        q2: u64,
+        r2: u64,
+        add_ind: bool
+    ) -> UnsignedDivMagic
+        requires d >= 3u64
+        requires p >= 63u8
+        requires p <= 128u8
+        terminates?
+    {
+        transition p < 128u8 {
+            true -> {
+                let next_p: u8 = p + 1u8;
+                let r1_ge: bool = r1 >= wrap_sub_u64(nc, r1);
+                let next_q1: u64 = match r1_ge {
+                    true -> wrap_add_u64(wrap_mul2_u64(q1), 1u64),
+                    false -> wrap_mul2_u64(q1)
+                };
+                let next_r1: u64 = match r1_ge {
+                    true -> wrap_sub_u64(wrap_mul2_u64(r1), nc),
+                    false -> wrap_mul2_u64(r1)
+                };
+                let r2_ge: bool = wrap_add_u64(r2, 1u64) >= wrap_sub_u64(d, r2);
+                let next_add: bool = match r2_ge {
+                    true -> add_ind || q2 >= wrap_sub_u64(two63, 1u64),
+                    false -> add_ind || q2 >= two63
+                };
+                let next_q2: u64 = match r2_ge {
+                    true -> wrap_add_u64(wrap_mul2_u64(q2), 1u64),
+                    false -> wrap_mul2_u64(q2)
+                };
+                let next_r2: u64 = match r2_ge {
+                    true -> wrap_sub_u64(wrap_add_u64(wrap_mul2_u64(r2), 1u64), d),
+                    false -> wrap_add_u64(wrap_mul2_u64(r2), 1u64)
+                };
+                let delta: u64 = wrap_sub_u64(d - 1u64, next_r2);
+                let keep_going: bool = next_p < 128u8 && (next_q1 < delta || (next_q1 == delta && next_r1 == 0u64));
+                match keep_going {
+                    true -> step(d, nc, two63, next_p, next_q1, next_r1, next_q2, next_r2, next_add),
+                    false -> UnsignedDivMagic {
+                            multiplier: wrap_add_u64(next_q2, 1u64),
+                            shift: next_p - 64u8,
+                            add_indicator: next_add
+                        }
+                }
+            },
+            _ -> UnsignedDivMagic {
+                    multiplier: wrap_add_u64(q2, 1u64),
+                    shift: p - 64u8,
+                    add_indicator: add_ind
+                }
+        }
+    }
+}
+
+// BoundKind codes: 0 = None, 1 = UnsignedLo(lo), 2 = UnsignedHiExcl(hi_excl)
+public data RangeFoldResult [copy] {
+    valid: bool;
+    lo: u64;
+    width: u64;
+}
+
+// Combines an unsigned lower bound `x >= lo` and exclusive upper bound `x < hi_excl`
+// (in either order) into `(x - lo) <= (width - 1)` when both `lo` and `width` fit
+// in AArch64's 12-bit immediate window `1..=4095`.
+public machine combine_half_open_unsigned_range(
+    b1_kind: u8,
+    b1_val: u64,
+    b2_kind: u8,
+    b2_val: u64
+) -> RangeFoldResult {
+    let has_pair: bool = (b1_kind == 1u8 && b2_kind == 2u8) || (b1_kind == 2u8 && b2_kind == 1u8);
+    match has_pair {
+        false -> RangeFoldResult { valid: false, lo: 0u64, width: 0u64 },
+        true -> {
+            let lo: u64 = match b1_kind == 1u8 {
+                true -> b1_val,
+                false -> b2_val
+            };
+            let hi_excl: u64 = match b1_kind == 1u8 {
+                true -> b2_val,
+                false -> b1_val
+            };
+            match lo >= 1u64 && lo <= 4095u64 && hi_excl > lo {
+                false -> RangeFoldResult { valid: false, lo: 0u64, width: 0u64 },
+                true -> {
+                    let width: u64 = hi_excl - lo;
+                    match width >= 1u64 && width <= 4095u64 {
+                        true -> RangeFoldResult { valid: true, lo: lo, width: width },
+                        false -> RangeFoldResult { valid: false, lo: 0u64, width: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
