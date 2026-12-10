@@ -84,8 +84,7 @@ impl DeclarationSelection {
             }
             calls.sort_unstable_by_key(|(requirement, _)| key(*requirement));
         }
-        let rows = dependencies.rows();
-        let mut visited = vec![false; rows.len()];
+        let mut visited = vec![false; dependencies.len()];
         let mut pending = roots.into_iter().collect::<Vec<_>>();
         let mut declarations = Vec::new();
         while let Some(symbol) = pending.pop() {
@@ -96,13 +95,13 @@ impl DeclarationSelection {
             if !program.symbols.symbols().nodes().is_valid(symbol) {
                 return Err("computation demand lost its owning declaration");
             }
-            if let Ok(index) = rows.binary_search_by_key(&key(symbol), |(symbol, _)| key(*symbol)) {
+            if let Some(index) = dependencies.slot_index(symbol) {
                 if std::mem::replace(&mut visited[index], true) {
                     continue;
                 }
                 declarations.push(symbol);
-                let only_described = dependencies.described_dependencies(symbol);
-                for &edge in &rows[index].1 {
+                let (edges, only_described) = dependencies.row_at(program, index);
+                for &edge in edges {
                     if !edge.is_valid() {
                         continue;
                     }
@@ -227,8 +226,6 @@ pub(super) struct ComputationDependencies {
     owner: SymbolHandle,
     pub(super) current: ReferenceCollector,
     described_types: Vec<TypeReferenceHandle>,
-    unit_range: Option<std::ops::Range<usize>>,
-    next_unit: usize,
 }
 
 impl ComputationDependencies {
@@ -329,14 +326,6 @@ impl TypedReferences for ComputationDependencies {
     }
     fn declaration(&mut self, symbol: SymbolHandle) -> bool {
         self.finish();
-        let unit = self.next_unit;
-        self.next_unit += 1;
-        if let Some(range) = &self.unit_range
-            && !range.contains(&unit)
-        {
-            self.owner = SymbolHandle::invalid();
-            return false;
-        }
         self.owner = symbol;
         true
     }
@@ -367,79 +356,126 @@ impl TypedReferences for ComputationDependencies {
 /// that asks several closure questions of one unchanged program builds them
 /// once and passes them to each question.
 ///
+struct ComputedDependencyRow {
+    dependencies: Vec<SymbolHandle>,
+    descriptions_only: Vec<SymbolHandle>,
+}
+
+struct LazyDependencySlot {
+    symbol: SymbolHandle,
+    units_start: u32,
+    units_len: u32,
+    computed: std::sync::OnceLock<ComputedDependencyRow>,
+}
+
 /// Actual source computation dependencies omit derived receipt/provenance
 /// ownership edges. Those edges keep source custody alive but do not request
 /// evaluating the owner again.
+///
+/// Rows are indexed upfront by declaration symbol and computed on demand as
+/// reachability traversals visit declarations, avoiding full-program walks of
+/// unreached toolchain libraries.
 pub struct ComputationDependencyRows {
-    rows: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
-    descriptions_only: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
+    sidecars: MachineSidecarIndex,
+    units: Vec<declarations::DeclarationUnit>,
+    slots: Vec<LazyDependencySlot>,
 }
 
 impl ComputationDependencyRows {
     pub fn of(program: &TypedTrees) -> Self {
-        let workers = worker_budget::current_workers();
-        let (mut rows, mut descriptions_only) = if workers > 1 {
-            use worker_budget::prelude::*;
-            let sidecars = MachineSidecarIndex::default();
-            let mut counter = ComputationDependencies {
-                unit_range: Some(0..0),
-                ..Default::default()
-            };
-            visit_program_with_sidecars(program, &mut counter, &sidecars);
-            let units = counter.next_unit;
-            let runs = (workers * 2).min(32).min(units).max(1);
-            let walked: Vec<_> = (0..runs)
-                .into_par_iter()
-                .with_max_len(1)
-                .map(|run| {
-                    let start = units * run / runs;
-                    let end = units * (run + 1) / runs;
-                    let mut declarations = ComputationDependencies {
-                        unit_range: Some(start..end),
-                        ..Default::default()
-                    };
-                    visit_program_with_sidecars(program, &mut declarations, &sidecars);
-                    declarations.finish();
-                    (declarations.rows, declarations.descriptions_only)
-                })
-                .collect();
-            let total_rows: usize = walked.iter().map(|(r, _)| r.len()).sum();
-            let total_desc: usize = walked.iter().map(|(_, d)| d.len()).sum();
-            let mut rows = Vec::with_capacity(total_rows);
-            let mut descriptions_only = Vec::with_capacity(total_desc);
-            for (r, d) in walked {
-                rows.extend(r);
-                descriptions_only.extend(d);
+        let mut entries = declarations::collect_computation_declaration_units(program);
+        entries.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+        let mut units = Vec::with_capacity(entries.len());
+        let mut slots = Vec::with_capacity(entries.len());
+        let mut i = 0;
+        while i < entries.len() {
+            let symbol = entries[i].0;
+            let start = units.len() as u32;
+            while i < entries.len() && entries[i].0 == symbol {
+                units.push(entries[i].1);
+                i += 1;
             }
-            (rows, descriptions_only)
-        } else {
-            let mut declarations = ComputationDependencies::default();
-            visit_program(program, &mut declarations);
-            declarations.finish();
-            (declarations.rows, declarations.descriptions_only)
-        };
-        rows.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-        descriptions_only
-            .sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+            let len = units.len() as u32 - start;
+            slots.push(LazyDependencySlot {
+                symbol,
+                units_start: start,
+                units_len: len,
+                computed: std::sync::OnceLock::new(),
+            });
+        }
         Self {
-            rows,
-            descriptions_only,
+            sidecars: MachineSidecarIndex::default(),
+            units,
+            slots,
         }
     }
 
-    /// Runtime and compile-time computations do not execute a declaration just by describing it.
-    pub fn described_dependencies(&self, owner: SymbolHandle) -> &[SymbolHandle] {
-        self.descriptions_only
-            .binary_search_by_key(&(owner.arena_index(), owner.generation()), |(symbol, _)| {
-                (symbol.arena_index(), symbol.generation())
-            })
-            .map(|i| self.descriptions_only[i].1.as_slice())
-            .unwrap_or(&[])
+    pub fn len(&self) -> usize {
+        self.slots.len()
     }
 
-    /// One row per visited declaration, sorted by declaration.
-    pub fn rows(&self) -> &[(SymbolHandle, Vec<SymbolHandle>)] {
-        &self.rows
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    pub fn slot_index(&self, symbol: SymbolHandle) -> Option<usize> {
+        self.slots
+            .binary_search_by_key(&(symbol.arena_index(), symbol.generation()), |slot| {
+                (slot.symbol.arena_index(), slot.symbol.generation())
+            })
+            .ok()
+    }
+
+    pub fn row_at(&self, program: &TypedTrees, index: usize) -> (&[SymbolHandle], &[SymbolHandle]) {
+        let slot = &self.slots[index];
+        let row = slot.computed.get_or_init(|| {
+            let start = slot.units_start as usize;
+            let end = start + slot.units_len as usize;
+            let mut collector = ComputationDependencies {
+                owner: slot.symbol,
+                ..Default::default()
+            };
+            for &unit in &self.units[start..end] {
+                declarations::visit_declaration_unit(program, &mut collector, &self.sidecars, unit);
+            }
+            collector.finish();
+            let dependencies = collector
+                .rows
+                .pop()
+                .map(|(_, deps)| deps)
+                .unwrap_or_default();
+            let descriptions_only = collector
+                .descriptions_only
+                .pop()
+                .map(|(_, desc)| desc)
+                .unwrap_or_default();
+            ComputedDependencyRow {
+                dependencies,
+                descriptions_only,
+            }
+        });
+        (&row.dependencies, &row.descriptions_only)
+    }
+
+    /// Returns `(dependencies, descriptions_only)` for `owner` if indexed.
+    pub fn dependencies_of(
+        &self,
+        program: &TypedTrees,
+        owner: SymbolHandle,
+    ) -> Option<(&[SymbolHandle], &[SymbolHandle])> {
+        let index = self.slot_index(owner)?;
+        Some(self.row_at(program, index))
+    }
+
+    /// Runtime and compile-time computations do not execute a declaration just by describing it.
+    pub fn described_dependencies(
+        &self,
+        program: &TypedTrees,
+        owner: SymbolHandle,
+    ) -> &[SymbolHandle] {
+        self.dependencies_of(program, owner)
+            .map(|(_, descriptions_only)| descriptions_only)
+            .unwrap_or(&[])
     }
 
     /// Computes the computation closure from `roots` using these precomputed
@@ -490,7 +526,7 @@ impl ComputationDependencyRows {
         }
 
         let mut visited_extra = vec![false; extra.rows.len()];
-        let mut visited_base = vec![false; self.rows.len()];
+        let mut visited_base = vec![false; self.len()];
         let mut pending = roots.into_iter().collect::<Vec<_>>();
         let mut declarations = Vec::new();
         while let Some(symbol) = pending.pop() {
@@ -527,16 +563,13 @@ impl ComputationDependencyRows {
                         pending.push(edge);
                     }
                 }
-            } else if let Ok(index) = self
-                .rows
-                .binary_search_by_key(&key(symbol), |(row_symbol, _)| key(*row_symbol))
-            {
+            } else if let Some(index) = self.slot_index(symbol) {
                 if std::mem::replace(&mut visited_base[index], true) {
                     continue;
                 }
                 declarations.push(symbol);
-                let only_described = self.described_dependencies(symbol);
-                for &edge in &self.rows[index].1 {
+                let (edges, only_described) = self.row_at(probe, index);
+                for &edge in edges {
                     if !edge.is_valid() {
                         continue;
                     }

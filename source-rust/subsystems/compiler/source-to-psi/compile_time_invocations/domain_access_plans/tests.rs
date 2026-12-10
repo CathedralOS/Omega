@@ -1458,17 +1458,9 @@ fn three_domains_share_policy_code_and_keep_their_own_issuance_receipts() {
         })
         .unwrap();
     let dependencies = crate::source_state::references::ComputationDependencyRows::of(&typed);
-    let full = dependencies
-        .rows()
-        .iter()
-        .find(|row| row.0 == policy)
-        .unwrap();
-    assert!(full.1.contains(&issuer));
-    assert!(
-        dependencies
-            .described_dependencies(policy)
-            .contains(&issuer)
-    );
+    let (edges, described) = dependencies.dependencies_of(&typed, policy).unwrap();
+    assert!(edges.contains(&issuer));
+    assert!(described.contains(&issuer));
     let mut program = PreparedBuildMachineProgram::prepare(&typed, None).unwrap();
     let calls: Vec<_> = typed
         .domain_definitions

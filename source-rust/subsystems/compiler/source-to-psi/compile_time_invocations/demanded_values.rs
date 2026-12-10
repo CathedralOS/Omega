@@ -254,7 +254,6 @@ fn computation_reach(
     dependencies: &ComputationDependencyRows,
     start: &[SymbolHandle],
 ) -> (Vec<SymbolHandle>, Vec<SymbolHandle>) {
-    let rows = dependencies.rows();
     let mut pending = start.to_vec();
     let mut described = Vec::new();
     let mut source = Vec::new();
@@ -277,9 +276,8 @@ fn computation_reach(
         if executes {
             executed.push(symbol);
         }
-        if let Ok(index) = rows.binary_search_by_key(&key(symbol), |(symbol, _)| key(*symbol)) {
-            let only_described = dependencies.described_dependencies(symbol);
-            for &edge in &rows[index].1 {
+        if let Some((edges, only_described)) = dependencies.dependencies_of(program, symbol) {
+            for &edge in edges {
                 if executes
                     && only_described
                         .binary_search_by_key(&key(edge), |symbol| key(*symbol))
