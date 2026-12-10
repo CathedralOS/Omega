@@ -1,0 +1,214 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi-to-native/representations/optimization-records/src/budget.rs`.
+// Work budgets and usage counters across the five optimization axes.
+
+const U64_MAX: u64 = 18446744073709551615u64;
+public const OPTIMIZATION_REFERENCE_EXTENT: u64 = 65536u64; // 1 << 16
+
+public data OptimizationWorkBudget [copy] {
+    rule_evaluations: u64;
+    candidates: u64;
+    validation_steps: u64;
+    commits: u64;
+    iterations: u64;
+}
+
+public data BudgetResult [copy] {
+    valid: bool;
+    budget: OptimizationWorkBudget;
+}
+
+public data OptimizationWorkUsage [copy] {
+    rule_evaluations: u64;
+    candidates: u64;
+    validation_steps: u64;
+    commits: u64;
+    iterations: u64;
+}
+
+public machine budget_new(
+    rule_evaluations: u64,
+    candidates: u64,
+    validation_steps: u64,
+    commits: u64,
+    iterations: u64
+) -> BudgetResult
+    reaches none
+{
+    let zero_axis: bool = rule_evaluations == 0u64 || candidates == 0u64 || validation_steps == 0u64 || commits == 0u64 || iterations == 0u64;
+    transition zero_axis {
+        true ->
+            BudgetResult {
+                valid: false,
+                budget: OptimizationWorkBudget {
+                    rule_evaluations: 0u64,
+                    candidates: 0u64,
+                    validation_steps: 0u64,
+                    commits: 0u64,
+                    iterations: 0u64
+                }
+            },
+        _ ->
+            BudgetResult {
+                valid: true,
+                budget: OptimizationWorkBudget {
+                    rule_evaluations: rule_evaluations,
+                    candidates: candidates,
+                    validation_steps: validation_steps,
+                    commits: commits,
+                    iterations: iterations
+                }
+            }
+    }
+}
+
+public machine budget_equals(
+    a: OptimizationWorkBudget,
+    b: OptimizationWorkBudget
+) -> bool
+    reaches none
+{
+    a.rule_evaluations == b.rule_evaluations && a.candidates == b.candidates && a.validation_steps == b.validation_steps && a.commits == b.commits
+        && a.iterations == b.iterations
+}
+
+// Exact saturating 64-bit multiplication via 32-bit half-products (provably overflow-free).
+machine saturating_mul_u64(
+    a: u64,
+    b: u64
+) -> u64
+    reaches none
+{
+    let mask32: u64 = 4294967295u64;
+    let a_lo: u64 = a & mask32;
+    let a_hi: u64 = a >> 32u64;
+    let b_lo: u64 = b & mask32;
+    let b_hi: u64 = b >> 32u64;
+    transition a_hi > 0u64 && b_hi > 0u64 {
+        true -> U64_MAX,
+        _ -> {
+            let mid: u64 = match a_hi == 0u64 {
+                true -> a_lo * b_hi,
+                false -> a_hi * b_lo
+            };
+            transition mid > mask32 {
+                true -> U64_MAX,
+                _ -> {
+                    let lo_prod: u64 = a_lo * b_lo;
+                    let mid_shifted: u64 = mid << 32u64;
+                    transition lo_prod <= U64_MAX - mid_shifted {
+                        false -> U64_MAX,
+                        true -> (mid_shifted + lo_prod)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine budget_for_extent(
+    budget: OptimizationWorkBudget,
+    extent: u64
+) -> OptimizationWorkBudget
+    reaches none
+{
+    let multiple: u64 = match extent == 0u64 {
+        true -> 1u64,
+        false -> ((extent - 1u64) / OPTIMIZATION_REFERENCE_EXTENT) + 1u64
+    };
+    OptimizationWorkBudget {
+        rule_evaluations: saturating_mul_u64(budget.rule_evaluations, multiple),
+        candidates: saturating_mul_u64(budget.candidates, multiple),
+        validation_steps: saturating_mul_u64(budget.validation_steps, multiple),
+        commits: saturating_mul_u64(budget.commits, multiple),
+        iterations: saturating_mul_u64(budget.iterations, multiple)
+    }
+}
+
+public machine usage_default(
+) -> OptimizationWorkUsage
+    reaches none
+{
+    OptimizationWorkUsage {
+        rule_evaluations: 0u64,
+        candidates: 0u64,
+        validation_steps: 0u64,
+        commits: 0u64,
+        iterations: 0u64
+    }
+}
+
+public machine usage_within(
+    usage: OptimizationWorkUsage,
+    budget: OptimizationWorkBudget
+) -> bool
+    reaches none
+{
+    usage.rule_evaluations <= budget.rule_evaluations && usage.candidates <= budget.candidates && usage.validation_steps <= budget.validation_steps
+        && usage.commits <= budget.commits && usage.iterations <= budget.iterations
+}
+
+machine encode_work_counters(
+    c0: u64,
+    c1: u64,
+    c2: u64,
+    c3: u64,
+    c4: u64
+) -> [u8; 40]
+    reaches none
+{
+    mutable out: [u8; 40];
+    write_le_u64(@mutable out[..], 0u64, c0);
+    write_le_u64(@mutable out[..], 8u64, c1);
+    write_le_u64(@mutable out[..], 16u64, c2);
+    write_le_u64(@mutable out[..], 24u64, c3);
+    write_le_u64(@mutable out[..], 32u64, c4);
+    out
+
+    machine write_le_u64(
+        buf: @mutable [u8],
+        offset: u64,
+        value: u64
+    )
+        requires offset <= 32u64, buf.length == 40u64
+        reaches none
+    {
+        step(buf, offset, value, 0u64);
+
+        machine step(
+            buf: @mutable [u8],
+            offset: u64,
+            value: u64,
+            idx: u64
+        )
+            requires idx <= 8u64, offset <= 32u64, buf.length == 40u64
+            reaches none
+            terminates by 8u64 - idx
+        {
+            transition idx < 8u64 {
+                true -> {
+                    let shift: u64 = idx * 8u64;
+                    buf[offset + idx] = ((value >> shift) & 255u64) as u8;
+                    step(buf, offset, value, idx + 1u64)
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+}
+
+public machine budget_encode(
+    budget: OptimizationWorkBudget
+) -> [u8; 40]
+    reaches none
+{
+    encode_work_counters(budget.rule_evaluations, budget.candidates, budget.validation_steps, budget.commits, budget.iterations)
+}
+
+public machine usage_encode(
+    usage: OptimizationWorkUsage
+) -> [u8; 40]
+    reaches none
+{
+    encode_work_counters(usage.rule_evaluations, usage.candidates, usage.validation_steps, usage.commits, usage.iterations)
+}
