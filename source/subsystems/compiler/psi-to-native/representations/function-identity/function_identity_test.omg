@@ -1,0 +1,122 @@
+// Requirement-based tests for `source/subsystems/compiler/psi-to-native/representations/function-identity/`.
+// 1:1 port of `source-rust/subsystems/compiler/psi-to-native/representations/function-identity/src/tests.rs`.
+
+use function_identity.omg as fi;
+
+public trait FunctionIdentityTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_caller(
+    fill_byte: u8
+) -> |fi|::TerminalPsiIdentity
+    reaches none
+{
+    mutable fp: [u8; 32];
+    fill(@mutable fp[..], fill_byte, 0u64);
+    |fi|::TerminalPsiIdentity {
+        vocabulary_marker: |fi|::VOCABULARY_MARKER_CURRENT,
+        program_fingerprint: fp
+    }
+
+    machine fill(
+        buf: @mutable [u8],
+        b: u8,
+        idx: u64
+    )
+        requires idx <= 32u64, buf.length == 32u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true -> {
+                buf[idx] = b;
+                fill(buf, b, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// 1:1 port of `callback_identity_is_scoped_to_the_terminal_program_and_placement`.
+machine test_callback_identity_scoped_to_program_and_placement()
+    satisfies FunctionIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    let first_res: |fi|::MachineFunctionIdentityResult = |fi|::callback_thunk(make_caller(1u8), 7u64);
+    let other_prog_res: |fi|::MachineFunctionIdentityResult = |fi|::callback_thunk(make_caller(2u8), 7u64);
+    let other_place_res: |fi|::MachineFunctionIdentityResult = |fi|::callback_thunk(make_caller(1u8), 8u64);
+
+    let b_first: [u8; 42] = |fi|::identity_to_bytes(first_res.identity);
+    let b_prog: [u8; 42] = |fi|::identity_to_bytes(other_prog_res.identity);
+    let b_place: [u8; 42] = |fi|::identity_to_bytes(other_place_res.identity);
+
+    let roundtrip: |fi|::MachineFunctionIdentityResult = |fi|::identity_from_bytes(@b_first[..]);
+
+    require_true(first_res.valid && other_prog_res.valid && other_place_res.valid && !|fi|::identity_equals(first_res.identity, other_prog_res.identity)
+        && !|fi|::identity_equals(first_res.identity, other_place_res.identity) && !|fi|::bytes_equal(@b_first[..], @b_prog[..]) && !|fi|::bytes_equal(
+        @b_first[..],
+        @b_place[..]
+    ) && b_first[0] == 1u8 && b_first[1] == 0u8 && b_first[2] == 1u8 && b_first[33] == 1u8 && b_first[34] == 7u8 && b_first[35] == 0u8 && b_first[41] == 0u8
+        && roundtrip.valid && |fi|::identity_equals(roundtrip.identity, first_res.identity));
+}
+
+// 1:1 port of `absent_and_unknown_vocabulary_identities_reject`.
+machine test_absent_and_unknown_vocabulary_identities_reject()
+    satisfies FunctionIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    let zero_res: |fi|::MachineFunctionIdentityResult = |fi|::callback_thunk(make_caller(0u8), 0u64);
+    let absent: |fi|::MachineFunctionIdentity = |fi|::identity_absent();
+    let absent_bytes: [u8; 42] = |fi|::identity_to_bytes(absent);
+    let absent_dec: |fi|::MachineFunctionIdentityResult = |fi|::identity_from_bytes(@absent_bytes[..]);
+
+    let valid_res: |fi|::MachineFunctionIdentityResult = |fi|::callback_thunk(make_caller(1u8), 0u64);
+    mutable bad_vocab: [u8; 42];
+    let good_bytes: [u8; 42] = |fi|::identity_to_bytes(valid_res.identity);
+    copy_42(@good_bytes[..], @mutable bad_vocab[..], 0u64);
+    bad_vocab[0] = 0u8;
+    bad_vocab[1] = 0u8;
+    let bad_vocab_dec: |fi|::MachineFunctionIdentityResult = |fi|::identity_from_bytes(@bad_vocab[..]);
+
+    require_true(!zero_res.valid && !|fi|::identity_is_valid(absent) && !absent_dec.valid && valid_res.valid && !bad_vocab_dec.valid);
+
+    machine copy_42(
+        src: @[u8],
+        dst: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= 42u64, src.length == 42u64, dst.length == 42u64
+        reaches none
+        terminates by 42u64 - idx
+    {
+        transition idx < 42u64 {
+            true -> {
+                dst[idx] = src[idx];
+                copy_42(src, dst, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

@@ -48,41 +48,67 @@ pub enum Step {
     Branch(usize),
 }
 
+pub const LOAD_STEPS: usize = 16;
+pub const STORE_STEPS: usize = 8;
+
+pub const fn load_plan(registers: [u8; 6], finish: Step) -> [Step; LOAD_STEPS] {
+    let [address, codec, cursor, count, byte, result] = registers;
+    [
+        Step::ByteCount(count, codec),
+        Step::Copy(cursor, count),
+        Step::Zero(byte),
+        Step::Zero(result),
+        Step::SubOne(cursor),
+        Step::LoadByte(result, address, cursor),
+        Step::TestSigned(codec, 8),
+        Step::SignByte(result),
+        Step::ZeroBranch(cursor, 15),
+        Step::SubOne(cursor),
+        Step::ShiftLeft8(result),
+        Step::LoadByte(byte, address, cursor),
+        Step::Or(result, byte),
+        Step::ZeroBranch(cursor, 15),
+        Step::Branch(9),
+        finish,
+    ]
+}
+
+pub const fn store_plan(registers: [u8; 6]) -> [Step; STORE_STEPS] {
+    let [address, codec, value, cursor, count, payload] = registers;
+    [
+        Step::Zero(cursor),
+        Step::ByteCount(count, codec),
+        Step::Copy(payload, value),
+        Step::StoreByte(payload, address, cursor),
+        Step::ShiftRight8(payload),
+        Step::AddOne(cursor),
+        Step::Compare(cursor, count),
+        Step::LessBranch(3),
+    ]
+}
+
 pub fn plan(load: bool, registers: [u8; 6], finish: Step) -> Vec<Step> {
     if load {
-        let [address, codec, cursor, count, byte, result] = registers;
-        vec![
-            Step::ByteCount(count, codec),
-            Step::Copy(cursor, count),
-            Step::Zero(byte),
-            Step::Zero(result),
-            Step::SubOne(cursor),
-            Step::LoadByte(result, address, cursor),
-            Step::TestSigned(codec, 8),
-            Step::SignByte(result),
-            Step::ZeroBranch(cursor, 15),
-            Step::SubOne(cursor),
-            Step::ShiftLeft8(result),
-            Step::LoadByte(byte, address, cursor),
-            Step::Or(result, byte),
-            Step::ZeroBranch(cursor, 15),
-            Step::Branch(9),
-            finish,
-        ]
+        load_plan(registers, finish).to_vec()
     } else {
-        let [address, codec, value, cursor, count, payload] = registers;
-        vec![
-            Step::Zero(cursor),
-            Step::ByteCount(count, codec),
-            Step::Copy(payload, value),
-            Step::StoreByte(payload, address, cursor),
-            Step::ShiftRight8(payload),
-            Step::AddOne(cursor),
-            Step::Compare(cursor, count),
-            Step::LessBranch(3),
-        ]
+        store_plan(registers).to_vec()
     }
 }
 
 #[cfg(feature = "test-support")]
 pub mod harness;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_array_const_plans_match_vec_plan() {
+        const REGS: [u8; 6] = [0, 1, 2, 3, 4, 5];
+        const FINISH: Step = Step::Copy(0, 5);
+        const LOAD: [Step; LOAD_STEPS] = load_plan(REGS, FINISH);
+        const STORE: [Step; STORE_STEPS] = store_plan(REGS);
+        assert_eq!(plan(true, REGS, FINISH), LOAD.to_vec());
+        assert_eq!(plan(false, REGS, FINISH), STORE.to_vec());
+    }
+}

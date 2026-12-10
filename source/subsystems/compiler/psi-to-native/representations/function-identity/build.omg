@@ -1,0 +1,8 @@
+use function_identity_test.omg as fitest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "function_identity" };
+    _ = builder.tests.group::<|fitest|::FunctionIdentityTests::run>();
+}

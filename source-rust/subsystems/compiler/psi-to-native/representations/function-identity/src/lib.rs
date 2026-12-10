@@ -4,9 +4,9 @@
 
 #![forbid(unsafe_code)]
 
-pub(crate) use ::wire::codec_bytes;
-
 use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
+
+pub const ENCODED_LEN: usize = 42;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MachineFunctionIdentity {
@@ -15,43 +15,66 @@ pub struct MachineFunctionIdentity {
 }
 
 impl MachineFunctionIdentity {
-    pub fn callback_thunk(caller: TerminalPsiIdentity, placement_index: usize) -> Option<Self> {
+    pub const fn callback_thunk(
+        caller: TerminalPsiIdentity,
+        placement_index: usize,
+    ) -> Option<Self> {
         let identity = Self {
             caller,
             placement_index,
         };
-        identity.is_valid().then_some(identity)
+        if identity.is_valid() {
+            Some(identity)
+        } else {
+            None
+        }
     }
 
     pub const fn caller(self) -> TerminalPsiIdentity {
         self.caller
     }
 
-    pub fn callback_thunk_placement_index(self) -> Option<usize> {
-        self.is_valid().then_some(self.placement_index)
+    pub const fn callback_thunk_placement_index(self) -> Option<usize> {
+        if self.is_valid() {
+            Some(self.placement_index)
+        } else {
+            None
+        }
     }
 
-    pub fn is_valid(self) -> bool {
-        self.caller.program_fingerprint.as_bytes() != &[0; 32]
+    pub const fn is_valid(self) -> bool {
+        let bytes = self.caller.program_fingerprint.as_bytes();
+        let mut idx = 0;
+        while idx < 32 {
+            if bytes[idx] != 0 {
+                return true;
+            }
+            idx += 1;
+        }
+        false
     }
 
-    pub fn to_bytes(self) -> [u8; 42] {
-        let mut bytes = [0; 42];
-        crate::codec_bytes::patch_encoded(
-            &mut bytes,
-            0,
-            self.caller.vocabulary_marker.get().to_le_bytes(),
-        );
-        bytes[2..34].copy_from_slice(self.caller.program_fingerprint.as_bytes());
-        crate::codec_bytes::patch_encoded(
-            &mut bytes,
-            34,
-            (self.placement_index as u64).to_le_bytes(),
-        );
+    pub const fn to_bytes(self) -> [u8; ENCODED_LEN] {
+        let mut bytes = [0u8; ENCODED_LEN];
+        let vocab = self.caller.vocabulary_marker.get().to_le_bytes();
+        bytes[0] = vocab[0];
+        bytes[1] = vocab[1];
+        let fp = self.caller.program_fingerprint.as_bytes();
+        let mut i = 0;
+        while i < 32 {
+            bytes[2 + i] = fp[i];
+            i += 1;
+        }
+        let placement = (self.placement_index as u64).to_le_bytes();
+        let mut j = 0;
+        while j < 8 {
+            bytes[34 + j] = placement[j];
+            j += 1;
+        }
         bytes
     }
 
-    pub fn from_bytes(bytes: [u8; 42]) -> Option<Self> {
+    pub fn from_bytes(bytes: [u8; ENCODED_LEN]) -> Option<Self> {
         let vocabulary_marker = VocabularyMarker::new(u16::from_le_bytes([bytes[0], bytes[1]]))?;
         let mut fingerprint = [0; 32];
         fingerprint.copy_from_slice(&bytes[2..34]);

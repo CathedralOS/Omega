@@ -1,0 +1,260 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi-to-native/representations/function-identity/src/lib.rs`.
+// 42-byte callback identity encoding: u16 LE vocabulary marker + 32-byte program fingerprint + u64 LE placement index.
+
+public const FUNCTION_IDENTITY_BYTES: u64 = 42u64;
+public const VOCABULARY_MARKER_CURRENT: u16 = 1u16;
+
+public data TerminalPsiIdentity [copy] {
+    vocabulary_marker: u16;
+    program_fingerprint: [u8; 32];
+}
+
+public data MachineFunctionIdentity [copy] {
+    caller: TerminalPsiIdentity;
+    placement_index: u64;
+}
+
+public data MachineFunctionIdentityResult [copy] {
+    valid: bool;
+    identity: MachineFunctionIdentity;
+}
+
+public machine identity_absent(
+) -> MachineFunctionIdentity
+    reaches none
+{
+    mutable zero: [u8; 32];
+    fill_zero(@mutable zero[..], 0u64);
+    MachineFunctionIdentity {
+        caller: TerminalPsiIdentity {
+            vocabulary_marker: VOCABULARY_MARKER_CURRENT,
+            program_fingerprint: zero
+        },
+        placement_index: 0u64
+    }
+
+    machine fill_zero(
+        buf: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= 32u64, buf.length == 32u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true -> {
+                buf[idx] = 0u8;
+                fill_zero(buf, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine fingerprint_is_nonzero(
+    fp: @[u8]
+) -> bool
+    reaches none
+{
+    transition fp.length == 32u64 {
+        false -> false,
+        true -> scan(fp, 0u64)
+    }
+
+    machine scan(
+        fp: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= 32u64, fp.length == 32u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            false -> false,
+            true -> {
+                transition fp[idx] != 0u8 {
+                    true -> true,
+                    _ -> scan(fp, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine identity_is_valid(
+    id: MachineFunctionIdentity
+) -> bool
+    reaches none
+{
+    id.caller.vocabulary_marker != 0u16 && fingerprint_is_nonzero(@id.caller.program_fingerprint[..])
+}
+
+public machine callback_thunk(
+    caller: TerminalPsiIdentity,
+    placement_index: u64
+) -> MachineFunctionIdentityResult
+    reaches none
+{
+    let candidate: MachineFunctionIdentity = MachineFunctionIdentity { caller: caller, placement_index: placement_index };
+    transition identity_is_valid(candidate) {
+        false -> MachineFunctionIdentityResult { valid: false, identity: identity_absent() },
+        true -> MachineFunctionIdentityResult { valid: true, identity: candidate }
+    }
+}
+
+public machine identity_to_bytes(
+    id: MachineFunctionIdentity
+) -> [u8; 42]
+    reaches none
+{
+    mutable bytes: [u8; 42];
+    bytes[0] = (id.caller.vocabulary_marker & 255u16) as u8;
+    bytes[1] = ((id.caller.vocabulary_marker >> 8u16) & 255u16) as u8;
+    copy_fp(@id.caller.program_fingerprint[..], @mutable bytes[..], 0u64);
+    write_le_u64(@mutable bytes[..], id.placement_index, 0u64);
+    bytes
+
+    machine copy_fp(
+        fp: @[u8],
+        out: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= 32u64, fp.length == 32u64, out.length == 42u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true -> {
+                out[2u64 + idx] = fp[idx];
+                copy_fp(fp, out, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine write_le_u64(
+        out: @mutable [u8],
+        val: u64,
+        idx: u64
+    )
+        requires idx <= 8u64, out.length == 42u64
+        reaches none
+        terminates by 8u64 - idx
+    {
+        transition idx < 8u64 {
+            true -> {
+                let shift: u64 = idx * 8u64;
+                out[34u64 + idx] = ((val >> shift) & 255u64) as u8;
+                write_le_u64(out, val, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine identity_from_bytes(
+    bytes: @[u8]
+) -> MachineFunctionIdentityResult
+    reaches none
+{
+    transition bytes.length == FUNCTION_IDENTITY_BYTES {
+        false -> MachineFunctionIdentityResult { valid: false, identity: identity_absent() },
+        true -> {
+            let vocab: u16 = (bytes[0] as u16) | ((bytes[1] as u16) << 8u16);
+            transition vocab == 0u16 {
+                true -> MachineFunctionIdentityResult { valid: false, identity: identity_absent() },
+                _ -> {
+                    mutable fp: [u8; 32];
+                    read_fp(bytes, @mutable fp[..], 0u64);
+                    let placement: u64 = read_le_u64(bytes, 0u64, 0u64);
+                    callback_thunk(TerminalPsiIdentity { vocabulary_marker: vocab, program_fingerprint: fp }, placement)
+                }
+            }
+        }
+    }
+
+    machine read_fp(
+        src: @[u8],
+        dst: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= 32u64, src.length == 42u64, dst.length == 32u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true -> {
+                dst[idx] = src[2u64 + idx];
+                read_fp(src, dst, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine read_le_u64(
+        src: @[u8],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= 8u64, src.length == 42u64
+        reaches none
+        terminates by 8u64 - idx
+    {
+        transition idx < 8u64 {
+            false -> acc,
+            true -> {
+                let shift: u64 = idx * 8u64;
+                let next: u64 = acc | ((src[34u64 + idx] as u64) << shift);
+                read_le_u64(src, idx + 1u64, next)
+            }
+        }
+    }
+}
+
+public machine identity_equals(
+    a: MachineFunctionIdentity,
+    b: MachineFunctionIdentity
+) -> bool
+    reaches none
+{
+    a.caller.vocabulary_marker == b.caller.vocabulary_marker && a.placement_index == b.placement_index && bytes_equal(
+        @a.caller.program_fingerprint[..],
+        @b.caller.program_fingerprint[..]
+    )
+}
+
+public machine bytes_equal(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length == b.length {
+        false -> false,
+        true -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= a.length, a.length == b.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition idx < a.length {
+            false -> true,
+            true -> {
+                transition a[idx] == b[idx] {
+                    false -> false,
+                    true -> cmp(a, b, idx + 1u64)
+                }
+            }
+        }
+    }
+}
