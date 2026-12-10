@@ -1,0 +1,242 @@
+// Port of `source-rust/subsystems/compiler/psi/types/structural/fields.rs`.
+
+public const ACCESS_NONE: u8 = 0u8;
+public const ACCESS_OWNED: u8 = 1u8;
+public const ACCESS_SHARED_BORROW: u8 = 2u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 3u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const CARRIER_NONE: u8 = 0u8;
+public const CARRIER_BORROWED_VIEW: u8 = 1u8;
+public const CARRIER_BOUNDED_VIEW: u8 = 2u8;
+public const CARRIER_BOUNDED_OWNED: u8 = 3u8;
+
+public data ByteSequenceCarrier [copy] {
+    kind: u8;
+    access: u8;
+    capacity: u64;
+}
+
+public machine carrier_none(
+) -> ByteSequenceCarrier {
+    ByteSequenceCarrier { kind: CARRIER_NONE, access: ACCESS_NONE, capacity: 0u64 }
+}
+
+public machine carrier_borrowed_view(
+    access: u8
+) -> ByteSequenceCarrier {
+    ByteSequenceCarrier { kind: CARRIER_BORROWED_VIEW, access: access, capacity: 0u64 }
+}
+
+public machine carrier_bounded_view(
+    access: u8,
+    capacity: u64
+) -> ByteSequenceCarrier {
+    ByteSequenceCarrier {
+        kind: CARRIER_BOUNDED_VIEW,
+        access: access,
+        capacity: capacity
+    }
+}
+
+public machine carrier_bounded_owned(
+    capacity: u64
+) -> ByteSequenceCarrier {
+    ByteSequenceCarrier {
+        kind: CARRIER_BOUNDED_OWNED,
+        access: ACCESS_NONE,
+        capacity: capacity
+    }
+}
+
+public machine carrier_eq(
+    a: ByteSequenceCarrier,
+    b: ByteSequenceCarrier
+) -> bool {
+    a.kind == b.kind && a.access == b.access && a.capacity == b.capacity
+}
+
+public machine carrier_is_borrowed(
+    c: ByteSequenceCarrier
+) -> bool {
+    c.kind == CARRIER_BORROWED_VIEW || c.kind == CARRIER_BOUNDED_VIEW
+}
+
+public machine carrier_is_shared_readable_view(
+    c: ByteSequenceCarrier
+) -> bool {
+    c.kind == CARRIER_BORROWED_VIEW && (c.access == ACCESS_NONE || c.access == ACCESS_SHARED_BORROW)
+}
+
+public machine carrier_is_owned_or_shared(
+    c: ByteSequenceCarrier
+) -> bool {
+    c.kind == CARRIER_BOUNDED_OWNED || carrier_is_shared_readable_view(c)
+}
+
+public const FIELD_SCALAR: u8 = 0u8;
+public const FIELD_ATOMIC: u8 = 1u8;
+public const FIELD_ATOMIC_BOUNDED_INT: u8 = 2u8;
+public const FIELD_BOUNDED_INT: u8 = 3u8;
+public const FIELD_REFINED_SCALAR: u8 = 4u8;
+public const FIELD_IEEE_FLOAT: u8 = 5u8;
+public const FIELD_BYTE_SEQUENCE: u8 = 6u8;
+public const FIELD_PREDICATE_BYTE_SEQUENCE: u8 = 7u8;
+public const FIELD_STRUCTURAL: u8 = 8u8;
+public const FIELD_ERASED: u8 = 9u8;
+
+public data StructuralFieldType [copy] {
+    kind: u8;
+    scalar_tag: u32;
+    structural_id: u64;
+    carrier: ByteSequenceCarrier;
+    byte_predicates: u64;
+}
+
+public machine field_type_scalar(
+    scalar_tag: u32
+) -> StructuralFieldType {
+    StructuralFieldType {
+        kind: FIELD_SCALAR,
+        scalar_tag: scalar_tag,
+        structural_id: 0u64,
+        carrier: carrier_none(),
+        byte_predicates: 0u64
+    }
+}
+
+public machine field_type_structural(
+    id: u64
+) -> StructuralFieldType {
+    StructuralFieldType {
+        kind: FIELD_STRUCTURAL,
+        scalar_tag: 0u32,
+        structural_id: id,
+        carrier: carrier_none(),
+        byte_predicates: 0u64
+    }
+}
+
+public machine field_type_byte_sequence(
+    carrier: ByteSequenceCarrier
+) -> StructuralFieldType {
+    StructuralFieldType {
+        kind: FIELD_BYTE_SEQUENCE,
+        scalar_tag: 0u32,
+        structural_id: 0u64,
+        carrier: carrier,
+        byte_predicates: 0u64
+    }
+}
+
+public machine field_type_eq(
+    a: StructuralFieldType,
+    b: StructuralFieldType
+) -> bool {
+    a.kind == b.kind && a.scalar_tag == b.scalar_tag && a.structural_id == b.structural_id && carrier_eq(a.carrier, b.carrier) && a.byte_predicates == b.byte_predicates
+}
+
+public machine field_byte_sequence_carrier(
+    ft: StructuralFieldType
+) -> ByteSequenceCarrier {
+    match ft.kind == FIELD_BYTE_SEQUENCE || ft.kind == FIELD_PREDICATE_BYTE_SEQUENCE {
+        true -> ft.carrier,
+        false -> carrier_none()
+    }
+}
+
+public machine field_has_borrowed_byte_view(
+    ft: StructuralFieldType
+) -> bool {
+    carrier_is_borrowed(field_byte_sequence_carrier(ft))
+}
+
+public machine field_has_scalar_type(
+    ft: StructuralFieldType
+) -> bool {
+    ft.kind == FIELD_SCALAR || ft.kind == FIELD_ATOMIC || ft.kind == FIELD_ATOMIC_BOUNDED_INT || ft.kind == FIELD_BOUNDED_INT || ft.kind == FIELD_REFINED_SCALAR
+        || ft.kind == FIELD_IEEE_FLOAT
+}
+
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
+public const SHAPE_TYPE_PARAMETER: u8 = 1u8;
+public const SHAPE_REFERENCE: u8 = 2u8;
+public const SHAPE_RECORD: u8 = 3u8;
+public const SHAPE_SUM: u8 = 4u8;
+public const SHAPE_MIXED: u8 = 5u8;
+public const SHAPE_TARGET_SUM: u8 = 6u8;
+public const SHAPE_FIXED_ARRAY: u8 = 7u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 8u8;
+public const SHAPE_BORROWING_OPAQUE: u8 = 9u8;
+public const SHAPE_OPAQUE: u8 = 10u8;
+public const SHAPE_ATOMIC_CELL: u8 = 11u8;
+public const SHAPE_BYTE_SEQUENCE: u8 = 12u8;
+
+public data StructuralFieldDecl [copy] {
+    id: u64;
+    identity: u32;
+    erased: bool;
+    field_type: StructuralFieldType;
+    has_storage_override: bool;
+}
+
+public data StructuralCaseDecl [copy] {
+    id: u64;
+    identity: u32;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data StructuralTypeDecl [copy] {
+    id: u64;
+    identity: u32;
+    shape_kind: u8;
+    multiplicity: u8;
+    owns_linear_claim: bool;
+    has_erased_lifetimes: bool;
+    has_nominal_cleanup: bool;
+    has_quotient_carrier: bool;
+    has_scalar_restriction: bool;
+    requires_len: u64;
+    scalar_tag: u32;
+    carrier: ByteSequenceCarrier;
+    referent_or_element: u64;
+    fixed_array_is_zero: bool;
+    fields_start: u64;
+    fields_len: u64;
+    cases_start: u64;
+    cases_len: u64;
+}
+
+public machine shape_is_borrowed_descriptor(
+    decl: StructuralTypeDecl
+) -> bool {
+    decl.shape_kind == SHAPE_REFERENCE || decl.shape_kind == SHAPE_ELEMENT_VIEW || decl.shape_kind == SHAPE_BORROWING_OPAQUE || (decl.shape_kind == SHAPE_BYTE_SEQUENCE
+        && carrier_is_borrowed(decl.carrier))
+}
+
+public machine field_declares_leaf(
+    ft: StructuralFieldType,
+    decl: StructuralTypeDecl
+) -> bool {
+    match ft.kind == FIELD_STRUCTURAL {
+        true -> ft.structural_id == decl.id,
+        false ->
+            match ft.kind == FIELD_BOUNDED_INT || ft.kind == FIELD_REFINED_SCALAR {
+                true -> decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && decl.scalar_tag == ft.scalar_tag && decl.has_scalar_restriction,
+                false ->
+                    match ft.kind == FIELD_BYTE_SEQUENCE {
+                        true -> decl.shape_kind == SHAPE_BYTE_SEQUENCE && carrier_eq(decl.carrier, ft.carrier) && !decl.has_scalar_restriction,
+                        false ->
+                            match ft.kind == FIELD_SCALAR || ft.kind == FIELD_IEEE_FLOAT {
+                                true -> decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && decl.scalar_tag == ft.scalar_tag && !decl.has_scalar_restriction,
+                                false -> false
+                            }
+                    }
+            }
+    }
+}

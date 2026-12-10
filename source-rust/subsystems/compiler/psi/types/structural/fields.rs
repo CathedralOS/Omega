@@ -46,14 +46,14 @@ impl StructuralFieldType {
         cell.is_supported().then_some(cell)
     }
 
-    pub fn as_structural(&self) -> Option<StructuralTypeId> {
+    pub const fn as_structural(&self) -> Option<StructuralTypeId> {
         let StructuralFieldType::Structural(structural) = self else {
             return None;
         };
         Some(*structural)
     }
 
-    pub fn as_scalar(&self) -> Option<ScalarType> {
+    pub const fn as_scalar(&self) -> Option<ScalarType> {
         let StructuralFieldType::Scalar(scalar) = self else {
             return None;
         };
@@ -97,7 +97,7 @@ impl StructuralFieldType {
         }
     }
 
-    pub fn canonical_leaf_shape(&self) -> Option<StructuralTypeShape> {
+    pub const fn canonical_leaf_shape(&self) -> Option<StructuralTypeShape> {
         match self {
             Self::Scalar(scalar_type) => Some(StructuralTypeShape::PrimitiveScalar(*scalar_type)),
             Self::IeeeFloat(format) => Some(StructuralTypeShape::PrimitiveScalar(
@@ -242,7 +242,7 @@ impl StructuralFieldType {
         }
     }
 
-    pub fn leaf_copy_shape(&self) -> Option<StructuralTypeShape> {
+    pub const fn leaf_copy_shape(&self) -> Option<StructuralTypeShape> {
         match self.byte_sequence_carrier() {
             Some(carrier @ ByteSequenceCarrier::BoundedOwned { .. }) => {
                 Some(StructuralTypeShape::ByteSequence(carrier))

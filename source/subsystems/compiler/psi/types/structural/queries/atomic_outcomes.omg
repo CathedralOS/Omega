@@ -1,0 +1,116 @@
+// Port of `source-rust/subsystems/compiler/psi/types/structural/atomic_outcomes.rs`.
+
+use fields.omg as f;
+
+public const OBS_OBSERVING: u8 = 0u8;
+public const OBS_NON_OBSERVING: u8 = 1u8;
+
+public data AtomicOnceCustody [copy] {
+    observation: u8;
+    canonical: bool;
+}
+
+public data AtomicOnceResultSummary [copy] {
+    additional_input_quals_len: u64;
+    qual_establishments_len: u64;
+    is_unrestricted_plain: bool;
+    is_affine_plain: bool;
+}
+
+machine case_matches_atomic_payload(
+    cd: |f|::StructuralCaseDecl,
+    fields: @[|f|::StructuralFieldDecl],
+    expects_payload: bool,
+    resident_scalar_tag: u32
+) -> bool {
+    match !expects_payload {
+        true -> cd.fields_len == 0u64,
+        false -> {
+            let f_start: u64 = cd.fields_start;
+            let f_len: u64 = cd.fields_len;
+            match f_len == 1u64 {
+                false -> false,
+                true -> {
+                    match f_start < fields.length {
+                        false -> false,
+                        true -> {
+                            let fd: |f|::StructuralFieldDecl = fields[f_start];
+                            !fd.erased && fd.field_type.kind == |f|::FIELD_SCALAR && fd.field_type.scalar_tag == resident_scalar_tag && !fd.has_storage_override
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_three_atomic_cases(
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    c0_idx: u64,
+    c1_idx: u64,
+    c2_idx: u64,
+    obs: bool,
+    resident_scalar_tag: u32
+) -> bool
+    requires c0_idx < cases.length
+    requires c1_idx < cases.length
+    requires c2_idx < cases.length
+{
+    let c0: |f|::StructuralCaseDecl = cases[c0_idx];
+    let c1: |f|::StructuralCaseDecl = cases[c1_idx];
+    let c2: |f|::StructuralCaseDecl = cases[c2_idx];
+    case_matches_atomic_payload(c0, fields, obs, resident_scalar_tag) && case_matches_atomic_payload(c1, fields, false, resident_scalar_tag) && case_matches_atomic_payload(
+        c2,
+        fields,
+        obs,
+        resident_scalar_tag
+    )
+}
+
+public machine atomic_once_outcome_cases_valid(
+    decl: |f|::StructuralTypeDecl,
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    resident_scalar_tag: u32,
+    custody: AtomicOnceCustody
+) -> bool {
+    let expected_mult: u8 = match custody.observation == OBS_OBSERVING {
+        true -> |f|::MULT_UNRESTRICTED,
+        false -> |f|::MULT_AFFINE
+    };
+    let header_ok: bool = custody.canonical && decl.multiplicity == expected_mult && decl.requires_len == 0u64 && !decl.has_nominal_cleanup && !decl.has_quotient_carrier
+        && !decl.owns_linear_claim && !decl.has_scalar_restriction && decl.shape_kind == |f|::SHAPE_SUM && decl.cases_len == 3u64;
+    transition !header_ok {
+        true -> false,
+        false -> {
+            let c_start: u64 = decl.cases_start;
+            transition c_start < cases.length {
+                false -> false,
+                true -> {
+                    let c1: u64 = c_start + 1u64;
+                    transition c1 < cases.length {
+                        false -> false,
+                        true -> {
+                            let c2: u64 = c1 + 1u64;
+                            transition c2 < cases.length {
+                                false -> false,
+                                true -> check_three_atomic_cases(cases, fields, c_start, c1, c2, custody.observation == OBS_OBSERVING, resident_scalar_tag)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine atomic_once_result_is_plain(
+    result: AtomicOnceResultSummary,
+    custody: AtomicOnceCustody
+) -> bool {
+    custody.canonical && result.additional_input_quals_len == 0u64 && result.qual_establishments_len == 0u64 && match custody.observation == OBS_OBSERVING {
+        true -> result.is_unrestricted_plain,
+        false -> result.is_affine_plain
+    }
+}
