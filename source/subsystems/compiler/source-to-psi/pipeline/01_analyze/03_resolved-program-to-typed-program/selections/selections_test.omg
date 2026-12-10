@@ -1,0 +1,179 @@
+use call_results_and_build_selections.omg as crb;
+use casts_and_domain_selections.omg as cds;
+
+public trait Stage03SelectionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_call_results_peel_receiver_probe_and_build_selections()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Parent-span fast-path lookup for declared call return type.
+    let syms: [|crb|::SymRow; 4] = [
+        |crb|::SymRow { kind: |crb|::SYM_KIND_MACHINE, parent: 0u32 },
+        |crb|::SymRow { kind: |crb|::SYM_KIND_STATE, parent: 0u32 },
+        |crb|::SymRow { kind: |crb|::SYM_KIND_TRAIT, parent: 0u32 },
+        |crb|::SymRow { kind: |crb|::SYM_KIND_STATE, parent: 2u32 }
+    ];
+    let owner_spans: [|crb|::OwnerSpan; 4] = [
+        |crb|::OwnerSpan { start: 0u32, len: 1u32 },
+        |crb|::OwnerSpan { start: 0u32, len: 0u32 },
+        |crb|::OwnerSpan { start: 1u32, len: 1u32 },
+        |crb|::OwnerSpan { start: 0u32, len: 0u32 }
+    ];
+    let state_rows: [|crb|::StateReturnRow; 2] = [
+        |crb|::StateReturnRow { symbol: 1u32, has_return_type: true, return_type: 42u32 },
+        |crb|::StateReturnRow { symbol: 3u32, has_return_type: true, return_type: 99u32 }
+    ];
+    let r_m: |crb|::CallReturnLookup = |crb|::lookup_declared_call_return(@syms[..], @owner_spans[..], @state_rows[..], 1u32, true);
+    require_true(r_m.found && r_m.return_type == 42u32 && r_m.used_parent_fast_path);
+    let r_t: |crb|::CallReturnLookup = |crb|::lookup_declared_call_return(@syms[..], @owner_spans[..], @state_rows[..], 3u32, true);
+    require_true(r_t.found && r_t.return_type == 99u32 && r_t.used_parent_fast_path);
+    let r_bad: |crb|::CallReturnLookup = |crb|::lookup_declared_call_return(@syms[..], @owner_spans[..], @state_rows[..], 0u32, true);
+    require_true(!r_bad.found);
+
+    // 2. Peel Reference -> Constrained -> AliasUse -> Named.
+    let ptypes: [|crb|::PeelTypeNode; 4] = [
+        |crb|::PeelTypeNode { tag: |crb|::TY_NAMED, inner_ref: 0u32 },
+        |crb|::PeelTypeNode { tag: |crb|::TY_ALIAS_USE, inner_ref: 0u32 },
+        |crb|::PeelTypeNode { tag: |crb|::TY_CONSTRAINED, inner_ref: 1u32 },
+        |crb|::PeelTypeNode { tag: |crb|::TY_REFERENCE, inner_ref: 2u32 }
+    ];
+    require_true(|crb|::peel_type_reference(@ptypes[..], 3u32) == 0u32);
+
+    // 3. Computed receiver chain probe: Call-rooted vs Name-rooted.
+    let exprs: [|crb|::ReceiverExprNode; 5] = [
+        |crb|::ReceiverExprNode { kind: |crb|::EXPR_CALL, child_expr: 0u32, call_target: 1u32 },
+        |crb|::ReceiverExprNode {
+            kind: |crb|::EXPR_MEMBER,
+            child_expr: 0u32,
+            call_target: 0u32
+        },
+        |crb|::ReceiverExprNode {
+            kind: |crb|::EXPR_BORROW,
+            child_expr: 1u32,
+            call_target: 0u32
+        },
+        |crb|::ReceiverExprNode {
+            kind: |crb|::EXPR_INDEXED,
+            child_expr: 2u32,
+            call_target: 0u32
+        },
+        |crb|::ReceiverExprNode { kind: |crb|::EXPR_OTHER, child_expr: 0u32, call_target: 0u32 }
+    ];
+    let p_call: |crb|::ReceiverProbeResult = |crb|::probe_computed_receiver_chain(@exprs[..], 3u32);
+    require_true(p_call.rooted_at_call && p_call.call_target == 1u32 && p_call.projection_depth == 2u64);
+    let p_name: |crb|::ReceiverProbeResult = |crb|::probe_computed_receiver_chain(@exprs[..], 4u32);
+    require_true(!p_name.rooted_at_call);
+
+    // 4. Build selection protocol & inline value-helper planning.
+    let b_nat: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(|crb|::REQ_DECL_BIND_NATIVE, 3u64);
+    require_true(b_nat.protocol_op == |crb|::PROTO_BIND_NATIVE && b_nat.needs_preparation && b_nat.helper_count == 2u8);
+    require_true(b_nat.helper0_pos == 0u8 && b_nat.helper0_kind == |crb|::HELPER_RECEIVER);
+    require_true(b_nat.helper1_pos == 1u8 && b_nat.helper1_kind == |crb|::HELPER_TARGET);
+
+    let b_test: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(|crb|::REQ_DECL_TEST_GROUP, 1u64);
+    require_true(b_test.protocol_op == |crb|::PROTO_REGISTER_TEST_GROUP && b_test.uses_tests_facet && b_test.helper_count == 0u8);
+
+    let b_desc: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(|crb|::REQ_DECL_DESCRIBE_FIELD, 1u64);
+    require_true(b_desc.protocol_op == |crb|::PROTO_DESCRIBE_FIELD && !b_desc.needs_preparation && b_desc.helper_count == 0u8);
+
+    let b_bad: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(|crb|::REQ_EXCLUSION, 1u64);
+    require_true(b_bad.protocol_op == |crb|::PROTO_INVALID);
+}
+
+public machine test_qualification_casts_and_domain_selection_finalization()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable sels: [|cds|::SelectionRow; 4] = [
+        |cds|::SelectionRow {
+            kind: |cds|::SEL_KIND_OTHER,
+            state: |cds|::SEL_STATE_OTHER,
+            resolved_symbol: 0u32,
+            has_nonempty_span: true
+        },
+        |cds|::SelectionRow {
+            kind: |cds|::SEL_KIND_DOMAIN_MEMBERSHIP,
+            state: |cds|::SEL_STATE_LATE_BOUND_DOMAIN,
+            resolved_symbol: 0u32,
+            has_nonempty_span: true
+        },
+        |cds|::SelectionRow {
+            kind: |cds|::SEL_KIND_DOMAIN_MEMBERSHIP,
+            state: |cds|::SEL_STATE_RESOLVED,
+            resolved_symbol: 55u32,
+            has_nonempty_span: true
+        },
+        |cds|::SelectionRow {
+            kind: |cds|::SEL_KIND_DOMAIN_MEMBERSHIP,
+            state: |cds|::SEL_STATE_LATE_BOUND_DOMAIN,
+            resolved_symbol: 0u32,
+            has_nonempty_span: false
+        }
+    ];
+
+    // 1. Unique domain occurrence selection without Vec collection.
+    let occs_ok: [u32; 2] = [0u32, 1u32];
+    let u_ok: |cds|::SingleDomainOccurrenceResult = |cds|::select_unique_domain_occurrence(@occs_ok[..], @sels[..]);
+    require_true(u_ok.status == |cds|::CUSTODY_OK && u_ok.occurrence == 1u32);
+
+    let occs_dup: [u32; 2] = [1u32, 2u32];
+    require_true(|cds|::select_unique_domain_occurrence(@occs_dup[..], @sels[..]).status == |cds|::CUSTODY_ERR_MULTI_MATCHES);
+
+    let occs_empty_span: [u32; 1] = [3u32];
+    require_true(|cds|::select_unique_domain_occurrence(@occs_empty_span[..], @sels[..]).status == |cds|::CUSTODY_ERR_INVALID_SPAN_OR_BINDING);
+
+    // 2. In-place domain selection finalization and consistency check.
+    let updates_ok: [|cds|::DomainSelectionUpdate; 3] = [
+        |cds|::DomainSelectionUpdate { occurrence: 1u32, domain_symbol: 77u32, domain_valid: true },
+        |cds|::DomainSelectionUpdate { occurrence: 2u32, domain_symbol: 55u32, domain_valid: true },
+        |cds|::DomainSelectionUpdate { occurrence: 0u32, domain_symbol: 0u32, domain_valid: false }
+    ];
+    let fin_ok: |cds|::FinalizeDomainsResult = |cds|::finalize_domain_selections_in_place(@updates_ok[..], @mutable sels[..]);
+    require_true(fin_ok.status == |cds|::CUSTODY_OK && fin_ok.finalized_count == 1u64 && fin_ok.verified_existing_count == 1u64);
+    require_true(sels[1].state == |cds|::SEL_STATE_RESOLVED && sels[1].resolved_symbol == 77u32);
+
+    // Changing an already-resolved domain target fails closed with CUSTODY_ERR_CHANGED_TARGET.
+    let updates_conflict: [|cds|::DomainSelectionUpdate; 1] = [|cds|::DomainSelectionUpdate { occurrence: 2u32, domain_symbol: 99u32, domain_valid: true }];
+    require_true(|cds|::finalize_domain_selections_in_place(@updates_conflict[..], @mutable sels[..]).status == |cds|::CUSTODY_ERR_CHANGED_TARGET);
+
+    // 3. Holder carrier identity agreement check (`domain_selections::normalize`).
+    let holders_ok: [|cds|::HolderCarrierRow; 2] = [
+        |cds|::HolderCarrierRow { has_carrier: true, plain_identity: 10u32 },
+        |cds|::HolderCarrierRow { has_carrier: true, plain_identity: 10u32 }
+    ];
+    require_true(|cds|::check_membership_holder_carriers(@holders_ok[..]) == |cds|::CARRIER_CHECK_OK);
+
+    let holders_conflict: [|cds|::HolderCarrierRow; 2] = [
+        |cds|::HolderCarrierRow { has_carrier: true, plain_identity: 10u32 },
+        |cds|::HolderCarrierRow { has_carrier: true, plain_identity: 11u32 }
+    ];
+    require_true(|cds|::check_membership_holder_carriers(@holders_conflict[..]) == |cds|::CARRIER_CHECK_CONFLICT);
+
+    let holders_missing: [|cds|::HolderCarrierRow; 2] = [
+        |cds|::HolderCarrierRow { has_carrier: true, plain_identity: 10u32 },
+        |cds|::HolderCarrierRow { has_carrier: false, plain_identity: 0u32 }
+    ];
+    require_true(|cds|::check_membership_holder_carriers(@holders_missing[..]) == |cds|::CARRIER_CHECK_MISSING);
+}
