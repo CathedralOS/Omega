@@ -1,0 +1,406 @@
+// Scoped import frontier queue (`ImportQueue`), generated-file collision table
+// (`GeneratedFiles`), and admitted Product file lookup (`SelectedFiles`).
+// Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_imports/{import_queue.rs, generated.rs, files/admitted.rs}`.
+
+public const SCOPE_BUILD: u8 = 0u8;
+public const SCOPE_PRODUCT: u8 = 1u8;
+
+public const SOURCE_CAPTURED_FILE: u8 = 0u8;
+public const SOURCE_ALREADY_LOADED: u8 = 1u8;
+
+public const QUEUE_OK: u8 = 0u8;
+public const QUEUE_ALREADY_PRESENT: u8 = 1u8;
+public const QUEUE_CAPACITY: u8 = 2u8;
+
+public const GEN_OK: u8 = 0u8;
+public const GEN_COLLISION: u8 = 1u8;
+public const GEN_CAPACITY: u8 = 2u8;
+
+public data ScopedPathKey [copy] {
+    path_start: u64;
+    path_len: u64;
+    scope: u8;
+}
+
+public data ImportStateEntry [copy] {
+    key: ScopedPathKey;
+    state: u8;
+}
+
+public data SeedQueueResult [copy] {
+    status: u8;
+    new_states_len: u64;
+    new_pending_len: u64;
+}
+
+public data MarkLoadedResult [copy] {
+    status: u8;
+    new_states_len: u64;
+}
+
+public data MountGeneratedResult [copy] {
+    status: u8;
+    new_len: u64;
+}
+
+public data SearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine compare_bytes_at(
+    pool: @[u8],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64,
+    offset: u64
+) -> i8
+    requires a_start <= pool.length
+    requires a_len <= pool.length - a_start
+    requires b_start <= pool.length
+    requires b_len <= pool.length - b_start
+    requires offset <= a_len
+    requires offset <= b_len
+    terminates by a_len - offset
+{
+    match offset < a_len && offset < b_len {
+        true -> {
+            let ba: u8 = pool[a_start + offset];
+            let bb: u8 = pool[b_start + offset];
+            match ba < bb {
+                true -> -1i8,
+                false ->
+                    match ba > bb {
+                        true -> 1i8,
+                        false -> compare_bytes_at(pool, a_start, a_len, b_start, b_len, offset + 1u64)
+                    }
+            }
+        },
+        false ->
+            match a_len < b_len {
+                true -> -1i8,
+                false ->
+                    match a_len > b_len {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+            }
+    }
+}
+
+machine compare_scoped_key(
+    pool: @[u8],
+    a: ScopedPathKey,
+    b: ScopedPathKey
+) -> i8
+    requires a.path_start <= pool.length
+    requires a.path_len <= pool.length - a.path_start
+    requires b.path_start <= pool.length
+    requires b.path_len <= pool.length - b.path_start
+{
+    let ord: i8 = compare_bytes_at(pool, a.path_start, a.path_len, b.path_start, b.path_len, 0u64);
+    match ord != 0i8 {
+        true -> ord,
+        false ->
+            match a.scope < b.scope {
+                true -> -1i8,
+                false ->
+                    match a.scope > b.scope {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+            }
+    }
+}
+
+machine search_import_states(
+    pool: @[u8],
+    states: @[ImportStateEntry],
+    target: ScopedPathKey,
+    lo: u64,
+    len: u64
+) -> SearchResult
+    requires target.path_start <= pool.length
+    requires target.path_len <= pool.length - target.path_start
+    requires lo <= states.length
+    requires len <= states.length - lo
+    terminates by len
+{
+    match len == 0u64 {
+        true -> SearchResult { found: false, index: lo },
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= states.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let entry: ScopedPathKey = states[mid].key;
+                    match entry.path_start <= pool.length && entry.path_len <= pool.length - entry.path_start {
+                        true -> {
+                            let ord: i8 = compare_scoped_key(pool, entry, target);
+                            match ord == 0i8 {
+                                true -> SearchResult { found: true, index: mid },
+                                false ->
+                                    match ord < 0i8 {
+                                        true -> {
+                                            let rem: u64 = len - half;
+                                            match rem >= 1u64 {
+                                                true -> search_import_states(pool, states, target, mid + 1u64, rem - 1u64),
+                                                false -> SearchResult { found: false, index: mid + 1u64 }
+                                            }
+                                        },
+                                        false -> search_import_states(pool, states, target, lo, half)
+                                    }
+                            }
+                        },
+                        false -> SearchResult { found: false, index: lo }
+                    }
+                },
+                false -> SearchResult { found: false, index: lo }
+            }
+        }
+    }
+}
+
+machine shift_states_right(
+    states: @mutable [ImportStateEntry],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < states.length
+    terminates by cursor - insert_at
+{
+    match cursor > insert_at {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            states[cursor] = states[prev];
+            shift_states_right(states, insert_at, prev)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine queue_seed(
+    pool: @[u8],
+    states: @mutable [ImportStateEntry],
+    states_len: u64,
+    pending: @mutable [ScopedPathKey],
+    pending_len: u64,
+    key: ScopedPathKey
+) -> SeedQueueResult
+    requires states_len <= states.length
+    requires pending_len <= pending.length
+    requires key.path_start <= pool.length
+    requires key.path_len <= pool.length - key.path_start
+{
+    let search: SearchResult = search_import_states(pool, @states[0u64..states_len], key, 0u64, states_len);
+    match search.found {
+        true -> SeedQueueResult {
+                status: QUEUE_ALREADY_PRESENT,
+                new_states_len: states_len,
+                new_pending_len: pending_len
+            },
+        false ->
+            match states_len < states.length && pending_len < pending.length && search.index <= states_len {
+                true -> {
+                    shift_states_right(states, search.index, states_len);
+                    states[search.index] = ImportStateEntry { key: key, state: SOURCE_CAPTURED_FILE };
+                    pending[pending_len] = key;
+                    SeedQueueResult {
+                        status: QUEUE_OK,
+                        new_states_len: states_len + 1u64,
+                        new_pending_len: pending_len + 1u64
+                    }
+                },
+                false -> SeedQueueResult {
+                        status: QUEUE_CAPACITY,
+                        new_states_len: states_len,
+                        new_pending_len: pending_len
+                    }
+            }
+    }
+}
+
+public machine queue_mark_loaded(
+    pool: @[u8],
+    states: @mutable [ImportStateEntry],
+    states_len: u64,
+    key: ScopedPathKey
+) -> MarkLoadedResult
+    requires states_len <= states.length
+    requires key.path_start <= pool.length
+    requires key.path_len <= pool.length - key.path_start
+{
+    let search: SearchResult = search_import_states(pool, @states[0u64..states_len], key, 0u64, states_len);
+    match search.found {
+        true ->
+            match search.index < states_len {
+                true -> {
+                    states[search.index] = ImportStateEntry { key: key, state: SOURCE_ALREADY_LOADED };
+                    MarkLoadedResult { status: QUEUE_OK, new_states_len: states_len }
+                },
+                false -> MarkLoadedResult { status: QUEUE_CAPACITY, new_states_len: states_len }
+            },
+        false ->
+            match states_len < states.length && search.index <= states_len {
+                true -> {
+                    shift_states_right(states, search.index, states_len);
+                    states[search.index] = ImportStateEntry { key: key, state: SOURCE_ALREADY_LOADED };
+                    MarkLoadedResult { status: QUEUE_OK, new_states_len: states_len + 1u64 }
+                },
+                false -> MarkLoadedResult { status: QUEUE_CAPACITY, new_states_len: states_len }
+            }
+    }
+}
+
+machine filter_frontier_step(
+    pool: @[u8],
+    states: @[ImportStateEntry],
+    states_len: u64,
+    pending: @[ScopedPathKey],
+    pending_len: u64,
+    out: @mutable [ScopedPathKey],
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires states_len <= states.length
+    requires pending_len <= pending.length
+    requires read_idx <= pending_len
+    requires write_idx <= out.length
+    terminates by pending_len - read_idx
+{
+    match read_idx < pending_len {
+        true -> {
+            let item: ScopedPathKey = pending[read_idx];
+            match item.path_start <= pool.length && item.path_len <= pool.length - item.path_start {
+                true -> {
+                    let found: SearchResult = search_import_states(pool, @states[0u64..states_len], item, 0u64, states_len);
+                    match found.found && found.index < states_len && states[found.index].state == SOURCE_CAPTURED_FILE && write_idx < out.length {
+                        true -> {
+                            out[write_idx] = item;
+                            filter_frontier_step(pool, states, states_len, pending, pending_len, out, read_idx + 1u64, write_idx + 1u64)
+                        },
+                        false -> filter_frontier_step(pool, states, states_len, pending, pending_len, out, read_idx + 1u64, write_idx)
+                    }
+                },
+                false -> filter_frontier_step(pool, states, states_len, pending, pending_len, out, read_idx + 1u64, write_idx)
+            }
+        },
+        false -> write_idx
+    }
+}
+
+public machine queue_take_frontier(
+    pool: @[u8],
+    states: @[ImportStateEntry],
+    states_len: u64,
+    pending: @[ScopedPathKey],
+    pending_len: u64,
+    out: @mutable [ScopedPathKey]
+) -> u64
+    requires states_len <= states.length
+    requires pending_len <= pending.length
+{
+    filter_frontier_step(pool, states, states_len, pending, pending_len, out, 0u64, 0u64)
+}
+
+machine search_generated_keys(
+    pool: @[u8],
+    occupied: @[ScopedPathKey],
+    target: ScopedPathKey,
+    lo: u64,
+    len: u64
+) -> SearchResult
+    requires target.path_start <= pool.length
+    requires target.path_len <= pool.length - target.path_start
+    requires lo <= occupied.length
+    requires len <= occupied.length - lo
+    terminates by len
+{
+    match len == 0u64 {
+        true -> SearchResult { found: false, index: lo },
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= occupied.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let entry: ScopedPathKey = occupied[mid];
+                    match entry.path_start <= pool.length && entry.path_len <= pool.length - entry.path_start {
+                        true -> {
+                            let ord: i8 = compare_scoped_key(pool, entry, target);
+                            match ord == 0i8 {
+                                true -> SearchResult { found: true, index: mid },
+                                false ->
+                                    match ord < 0i8 {
+                                        true -> {
+                                            let rem: u64 = len - half;
+                                            match rem >= 1u64 {
+                                                true -> search_generated_keys(pool, occupied, target, mid + 1u64, rem - 1u64),
+                                                false -> SearchResult { found: false, index: mid + 1u64 }
+                                            }
+                                        },
+                                        false -> search_generated_keys(pool, occupied, target, lo, half)
+                                    }
+                            }
+                        },
+                        false -> SearchResult { found: false, index: lo }
+                    }
+                },
+                false -> SearchResult { found: false, index: lo }
+            }
+        }
+    }
+}
+
+machine shift_keys_right(
+    occupied: @mutable [ScopedPathKey],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < occupied.length
+    terminates by cursor - insert_at
+{
+    match cursor > insert_at {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            occupied[cursor] = occupied[prev];
+            shift_keys_right(occupied, insert_at, prev)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine mount_generated_file(
+    pool: @[u8],
+    occupied: @mutable [ScopedPathKey],
+    len: u64,
+    key: ScopedPathKey,
+    exists_on_disk: bool
+) -> MountGeneratedResult
+    requires len <= occupied.length
+    requires key.path_start <= pool.length
+    requires key.path_len <= pool.length - key.path_start
+{
+    match exists_on_disk {
+        true -> MountGeneratedResult { status: GEN_COLLISION, new_len: len },
+        false -> {
+            let search: SearchResult = search_generated_keys(pool, @occupied[0u64..len], key, 0u64, len);
+            match search.found {
+                true -> MountGeneratedResult { status: GEN_COLLISION, new_len: len },
+                false ->
+                    match len < occupied.length && search.index <= len {
+                        true -> {
+                            shift_keys_right(occupied, search.index, len);
+                            occupied[search.index] = key;
+                            MountGeneratedResult { status: GEN_OK, new_len: len + 1u64 }
+                        },
+                        false -> MountGeneratedResult { status: GEN_CAPACITY, new_len: len }
+                    }
+            }
+        }
+    }
+}

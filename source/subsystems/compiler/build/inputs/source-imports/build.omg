@@ -1,0 +1,8 @@
+use source_imports_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_inputs_source_imports" };
+    _ = builder.tests.group::<|test|::SourceImportsTests::run>();
+}
