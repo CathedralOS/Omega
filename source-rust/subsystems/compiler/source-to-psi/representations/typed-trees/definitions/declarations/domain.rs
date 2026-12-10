@@ -721,10 +721,19 @@ pub fn expanded_alias_members(
     let root = program
         .domain_definition(symbol)
         .ok_or("domain alias without a declaration")?;
+    if root.alias.is_none() {
+        let identity = root.semantic_id;
+        if program
+            .domain_arguments_for_instance(root.symbol, identity)
+            .is_none()
+        {
+            return Err("domain alias constituent without its complete application");
+        }
+        return Ok(vec![(root, identity)]);
+    }
     let mut edges = vec![Edge::Enter(root.symbol, root.semantic_id)];
     let mut visited = vec![Visit::Unseen; program.domain_definitions().len()];
-    let mut applications = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
-    let mut leaves = Vec::new();
+    let mut leaves: Vec<(&DomainDefinition, SemanticDomainId)> = Vec::new();
     while let Some(edge) = edges.pop() {
         let (symbol, identity) = match edge {
             Edge::Enter(symbol, identity) => (symbol, identity),
@@ -773,7 +782,9 @@ pub fn expanded_alias_members(
         {
             return Err("domain alias constituent without its complete application");
         }
-        if applications.insert((symbol, identity)) {
+        if !leaves.iter().any(|&(existing_def, existing_id)| {
+            existing_def.symbol == symbol && existing_id == identity
+        }) {
             leaves.push((definition, identity));
         }
     }

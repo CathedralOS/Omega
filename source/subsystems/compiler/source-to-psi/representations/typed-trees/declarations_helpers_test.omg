@@ -1,0 +1,264 @@
+// Unit & parity tests for `calling_vocabulary.omg` and `domain_aliases.omg`.
+
+use calling_vocabulary.omg as cv;
+use domain_aliases.omg as da;
+
+public data DeclHelpersTestBufs {
+    traits: [|cv|::CallingTraitRow; 8];
+    vocab: |cv|::CallingVocabTable;
+    graph: |da|::DomainAliasGraph;
+    scratch: |da|::DomainAliasScratch;
+}
+
+public trait DeclHelpersTests {
+    machine run(
+        bufs: @mutable DeclHelpersTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data DeclHelpersTestFn = machine(bufs: @mutable DeclHelpersTestBufs) crashes? Trap terminates?;
+
+public machine with_decl_helpers_bufs<const Test: DeclHelpersTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: DeclHelpersTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_yes(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_calling_vocabulary_pairing_ordering_and_refusals(
+    bufs: @mutable DeclHelpersTestBufs
+)
+    satisfies DeclHelpersTests::run
+    crashes? Trap
+    terminates?
+{
+    // File 20 (out of order): valid Calling(10) + CallingPolicy(11) with Impl binder.
+    bufs.traits[0u64] = |cv|::CallingTraitRow {
+        symbol: 10u32,
+        source_id: 20u64,
+        name_kind: |cv|::CV_NAME_CALLING,
+        is_boundary: false,
+        has_refines: false,
+        type_param_count: 1u32,
+        binder_kind: |cv|::CV_BINDER_IMPL,
+        policy_target_symbol: 11u32,
+        conformance_bounds_valid: true,
+        machine_sig_count: 0u32,
+        plan_sig_count: 0u32,
+        plan_valid_signature: false
+    };
+    bufs.traits[1u64] = |cv|::CallingTraitRow {
+        symbol: 11u32,
+        source_id: 20u64,
+        name_kind: |cv|::CV_NAME_CALLING_POLICY,
+        is_boundary: false,
+        has_refines: false,
+        type_param_count: 0u32,
+        binder_kind: |cv|::CV_BINDER_OTHER,
+        policy_target_symbol: 0u32,
+        conformance_bounds_valid: false,
+        machine_sig_count: 1u32,
+        plan_sig_count: 1u32,
+        plan_valid_signature: true
+    };
+    // Unrelated trait and boundary trait must be skipped cleanly.
+    bufs.traits[2u64] = |cv|::CallingTraitRow {
+        symbol: 12u32,
+        source_id: 5u64,
+        name_kind: |cv|::CV_NAME_OTHER,
+        is_boundary: false,
+        has_refines: false,
+        type_param_count: 0u32,
+        binder_kind: |cv|::CV_BINDER_OTHER,
+        policy_target_symbol: 0u32,
+        conformance_bounds_valid: false,
+        machine_sig_count: 0u32,
+        plan_sig_count: 0u32,
+        plan_valid_signature: false
+    };
+    // File 5: valid Calling(20) + CallingPolicy(21) with Const binder (sorts BEFORE file 20).
+    bufs.traits[3u64] = |cv|::CallingTraitRow {
+        symbol: 21u32,
+        source_id: 5u64,
+        name_kind: |cv|::CV_NAME_CALLING_POLICY,
+        is_boundary: false,
+        has_refines: false,
+        type_param_count: 0u32,
+        binder_kind: |cv|::CV_BINDER_OTHER,
+        policy_target_symbol: 0u32,
+        conformance_bounds_valid: false,
+        machine_sig_count: 1u32,
+        plan_sig_count: 1u32,
+        plan_valid_signature: true
+    };
+    bufs.traits[4u64] = |cv|::CallingTraitRow {
+        symbol: 20u32,
+        source_id: 5u64,
+        name_kind: |cv|::CV_NAME_CALLING,
+        is_boundary: false,
+        has_refines: false,
+        type_param_count: 1u32,
+        binder_kind: |cv|::CV_BINDER_CONST,
+        policy_target_symbol: 21u32,
+        conformance_bounds_valid: true,
+        machine_sig_count: 0u32,
+        plan_sig_count: 0u32,
+        plan_valid_signature: false
+    };
+    // File 30 (negative twin): CallingPolicy has 2 `plan` signatures -> rejected.
+    bufs.traits[5u64] = |cv|::CallingTraitRow {
+        symbol: 30u32,
+        source_id: 30u64,
+        name_kind: |cv|::CV_NAME_CALLING,
+        is_boundary: false,
+        has_refines: false,
+        type_param_count: 1u32,
+        binder_kind: |cv|::CV_BINDER_IMPL,
+        policy_target_symbol: 31u32,
+        conformance_bounds_valid: true,
+        machine_sig_count: 0u32,
+        plan_sig_count: 0u32,
+        plan_valid_signature: false
+    };
+    bufs.traits[6u64] = |cv|::CallingTraitRow {
+        symbol: 31u32,
+        source_id: 30u64,
+        name_kind: |cv|::CV_NAME_CALLING_POLICY,
+        is_boundary: false,
+        has_refines: false,
+        type_param_count: 0u32,
+        binder_kind: |cv|::CV_BINDER_OTHER,
+        policy_target_symbol: 0u32,
+        conformance_bounds_valid: false,
+        machine_sig_count: 2u32,
+        plan_sig_count: 2u32,
+        plan_valid_signature: true
+    };
+
+    let count: u64 = |cv|::cv_collect_standard_vocabularies(@bufs.traits[0u64..7u64], @mutable bufs.vocab);
+    assert_yes(count == 2u64);
+    // Sorted by source_id: file 5 first, file 20 second; file 30 rejected.
+    assert_yes(bufs.vocab.out[0u64].calling_symbol == 20u32 && bufs.vocab.out[0u64].policy_symbol == 21u32);
+    assert_yes(bufs.vocab.out[1u64].calling_symbol == 10u32 && bufs.vocab.out[1u64].policy_symbol == 11u32);
+}
+
+public machine test_domain_alias_leaves_dedup_fast_path_and_cycles(
+    bufs: @mutable DeclHelpersTestBufs
+)
+    satisfies DeclHelpersTests::run
+    crashes? Trap
+    terminates?
+{
+    // Def 0: leaf domain A (sym=1, sem=101)
+    bufs.graph.defs[0u64] = |da|::DomainDefRow {
+        symbol: 1u32,
+        semantic_id: 101u32,
+        has_type_params: false,
+        has_complete_application: true,
+        is_alias: false,
+        inherited_start: 0u32,
+        inherited_len: 0u32,
+        constituents_start: 0u32,
+        constituents_len: 0u32
+    };
+    // Def 1: leaf domain B (sym=2, sem=102)
+    bufs.graph.defs[1u64] = |da|::DomainDefRow {
+        symbol: 2u32,
+        semantic_id: 102u32,
+        has_type_params: false,
+        has_complete_application: true,
+        is_alias: false,
+        inherited_start: 0u32,
+        inherited_len: 0u32,
+        constituents_start: 0u32,
+        constituents_len: 0u32
+    };
+    // Def 2: alias AB (sym=3) -> constituents [A, B], inherited [A] (diamond dedup -> [A, B])
+    bufs.graph.members[0u64] = |da|::DomainMemberEdge { domain_symbol: 1u32, semantic_id: 101u32 };
+    bufs.graph.members[1u64] = |da|::DomainMemberEdge { domain_symbol: 2u32, semantic_id: 102u32 };
+    bufs.graph.members[2u64] = |da|::DomainMemberEdge { domain_symbol: 1u32, semantic_id: |da|::DA_INVALID_ID };
+    bufs.graph.defs[2u64] = |da|::DomainDefRow {
+        symbol: 3u32,
+        semantic_id: 103u32,
+        has_type_params: false,
+        has_complete_application: true,
+        is_alias: true,
+        inherited_start: 2u32,
+        inherited_len: 1u32,
+        constituents_start: 0u32,
+        constituents_len: 2u32
+    };
+    // Def 3 <-> Def 4: alias cycle (sym=4 -> sym=5 -> sym=4)
+    bufs.graph.members[3u64] = |da|::DomainMemberEdge { domain_symbol: 5u32, semantic_id: 105u32 };
+    bufs.graph.members[4u64] = |da|::DomainMemberEdge { domain_symbol: 4u32, semantic_id: 104u32 };
+    bufs.graph.defs[3u64] = |da|::DomainDefRow {
+        symbol: 4u32,
+        semantic_id: 104u32,
+        has_type_params: false,
+        has_complete_application: true,
+        is_alias: true,
+        inherited_start: 0u32,
+        inherited_len: 0u32,
+        constituents_start: 3u32,
+        constituents_len: 1u32
+    };
+    bufs.graph.defs[4u64] = |da|::DomainDefRow {
+        symbol: 5u32,
+        semantic_id: 105u32,
+        has_type_params: false,
+        has_complete_application: true,
+        is_alias: true,
+        inherited_start: 0u32,
+        inherited_len: 0u32,
+        constituents_start: 4u32,
+        constituents_len: 1u32
+    };
+    // Def 5: empty alias (sym=6) -> refused with DA_ERR_EMPTY_ALIAS.
+    bufs.graph.defs[5u64] = |da|::DomainDefRow {
+        symbol: 6u32,
+        semantic_id: 106u32,
+        has_type_params: false,
+        has_complete_application: true,
+        is_alias: true,
+        inherited_start: 0u32,
+        inherited_len: 0u32,
+        constituents_start: 0u32,
+        constituents_len: 0u32
+    };
+    bufs.graph.defs_len = 6u64;
+    bufs.graph.members_len = 5u64;
+
+    // Positive twin 1: non-alias O(1) fast path.
+    assert_yes(|da|::da_resolve_leaves(@bufs.graph, @mutable bufs.scratch, 1u32) == |da|::DA_OK);
+    assert_yes(bufs.scratch.leaves_len == 1u64);
+    assert_yes(bufs.scratch.leaves[0u64].symbol == 1u32 && bufs.scratch.leaves[0u64].semantic_id == 101u32);
+
+    // Positive twin 2: alias with duplicate constituent + inherited member preserves order [A, B] without duplicates.
+    assert_yes(|da|::da_resolve_leaves(@bufs.graph, @mutable bufs.scratch, 3u32) == |da|::DA_OK);
+    assert_yes(bufs.scratch.leaves_len == 2u64);
+    assert_yes(bufs.scratch.leaves[0u64].symbol == 1u32 && bufs.scratch.leaves[0u64].semantic_id == 101u32);
+    assert_yes(bufs.scratch.leaves[1u64].symbol == 2u32 && bufs.scratch.leaves[1u64].semantic_id == 102u32);
+
+    // Negative twins: cycle, empty alias, missing declaration.
+    assert_yes(|da|::da_resolve_leaves(@bufs.graph, @mutable bufs.scratch, 4u32) == |da|::DA_ERR_CYCLE);
+    assert_yes(|da|::da_resolve_leaves(@bufs.graph, @mutable bufs.scratch, 6u32) == |da|::DA_ERR_EMPTY_ALIAS);
+    assert_yes(|da|::da_resolve_leaves(@bufs.graph, @mutable bufs.scratch, 99u32) == |da|::DA_ERR_NO_DECLARATION);
+}
