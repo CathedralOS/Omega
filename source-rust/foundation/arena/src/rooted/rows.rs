@@ -26,7 +26,7 @@ impl<T> Clone for RootRows<'_, T> {
 }
 impl<T: PartialEq> PartialEq for RootRows<'_, T> {
     fn eq(&self, other: &Self) -> bool {
-        self.iter().eq(other.iter())
+        self.len() == other.len() && self.iter().eq(other.iter())
     }
 }
 impl<T: Eq> Eq for RootRows<'_, T> {}
@@ -162,8 +162,8 @@ impl<'arena, T> RootRows<'arena, T> {
                 return true;
             }
             if left_start == right_start
-                && left_arena.batches_prefix_covers(right_arena)
-                && left_arena.shares_dummy_or_eq(right_arena)
+                && (left_arena.batches_prefix_covers(right_arena)
+                    || right_arena.batches_prefix_covers(left_arena))
             {
                 let end = left_start + prefix_len;
                 let mut slot = left_start;
@@ -195,7 +195,10 @@ impl<'arena, T> RootRows<'arena, T> {
     where
         T: Clone,
     {
-        self.iter().cloned().collect()
+        match self.source {
+            RowSource::Slice(rows) => rows.to_vec(),
+            RowSource::Retained(_, _) => self.iter().cloned().collect(),
+        }
     }
 }
 impl<'arena, T> Default for RootRows<'arena, T> {

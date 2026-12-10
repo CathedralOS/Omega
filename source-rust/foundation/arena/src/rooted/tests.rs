@@ -658,3 +658,58 @@ fn eq_shared_and_starts_with_shared_skip_shared_pages_and_catch_mutations() {
     );
     assert!(!extended.eq_shared(&base));
 }
+
+#[test]
+fn shared_projection_keeps_association_pages_shared_and_prefix_skip_is_symmetric() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone, Debug)]
+    struct Counted {
+        value: u32,
+        comparisons: Arc<AtomicUsize>,
+    }
+    impl Default for Counted {
+        fn default() -> Self {
+            Self {
+                value: 0,
+                comparisons: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+    }
+    impl PartialEq for Counted {
+        fn eq(&self, other: &Self) -> bool {
+            self.comparisons.fetch_add(1, Ordering::Relaxed);
+            self.value == other.value
+        }
+    }
+    impl Eq for Counted {}
+
+    // Projecting an already-shared extend_shared page must not detach it.
+    let mut rows = RootedArena::new();
+    rows.extend_shared(256, 42u32);
+    let fork = rows.clone();
+    let full = HandleSpan::from_parts(Handle::from_parts(1, 1), 256);
+    let projected = rows.project(full, |_| true);
+    assert_eq!(projected.len(), 256);
+    assert!(Arc::ptr_eq(&rows.associations[0], &fork.associations[0]));
+    assert!(Arc::ptr_eq(&rows.associations[1], &fork.associations[1]));
+
+    // Symmetric starts_with_shared skips shared pages in both parent->child and child->parent directions.
+    let comparisons = Arc::new(AtomicUsize::new(0));
+    let mut parent = RootedArena::new();
+    let base_span = parent.insert_many((0..260u32).map(|value| Counted {
+        value,
+        comparisons: Arc::clone(&comparisons),
+    }));
+    let mut child = parent.clone();
+    child.append(Counted {
+        value: 260,
+        comparisons: Arc::clone(&comparisons),
+    });
+    assert!(
+        parent
+            .span_or_empty(base_span)
+            .starts_with_shared(child.span_or_empty(base_span))
+    );
+    assert_eq!(comparisons.load(Ordering::Relaxed), 0);
+}
