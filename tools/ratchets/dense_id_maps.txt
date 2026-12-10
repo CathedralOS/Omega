@@ -31,4 +31,3 @@
 2 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/validation.rs
 1 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/x86_fallthrough.rs
 1 source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/precolored/fixed_precolored_split_requirements/compute/function.rs
-1 source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/src/analysis/compaction.rs

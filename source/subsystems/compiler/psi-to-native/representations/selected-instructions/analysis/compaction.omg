@@ -1,0 +1,840 @@
+// Dead metadata pruning and dense block/instruction/vreg renumbering for selected functions.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/src/analysis/compaction.rs` 1:1.
+
+public const COMP_MAX_WORDS: u64 = 16u64;
+public const COMP_MAX_IDS: u64 = 512u64;
+public const COMP_MAX_BLOCKS: u64 = 32u64;
+public const COMP_MAX_INSTS: u64 = 128u64;
+public const COMP_MAX_OPERANDS: u64 = 256u64;
+public const COMP_MAX_SUCCS: u64 = 64u64;
+public const COMP_MAX_VREGS: u64 = 128u64;
+public const COMP_MAX_SLOTS: u64 = 64u64;
+public const COMP_MAX_REFS: u64 = 64u64;
+
+public const RENUMBER_ABSENT: u32 = 4294967295u32;
+
+public const SLOT_FIXED: u8 = 0u8;
+public const SLOT_PRUNABLE: u8 = 1u8;
+
+public const ORIGIN_ACTIVATION_OWNER: u8 = 0u8;
+public const ORIGIN_ENTRY_OR_PARAM: u8 = 1u8;
+public const ORIGIN_INST_SCOPED: u8 = 2u8;
+public const ORIGIN_SPILL_ADDRESS: u8 = 3u8;
+public const ORIGIN_BLOCK_PARAMETER: u8 = 4u8;
+
+public data DenseIdSet {
+    words: [u64; 16];
+}
+
+public data DenseRenumbering {
+    len: u64;
+    table: [u32; 512];
+}
+
+public data LocalSlot [copy] {
+    id: u32;
+    kind: u8;
+}
+
+public data VirtualRegister [copy] {
+    id: u32;
+    origin_kind: u8;
+    origin_inst_or_block: u32;
+    spill_target_vreg: u32;
+}
+
+public data SelectedInst [copy] {
+    id: u32;
+    op_start: u32;
+    op_len: u32;
+    has_local_slot: bool;
+    local_slot: u32;
+}
+
+public data SuccBinding [copy] {
+    target_block: u32;
+    has_arg_param: bool;
+    arg_vreg: u32;
+    param_vreg: u32;
+    has_struct_vreg: bool;
+    struct_vreg: u32;
+    has_struct_dst_slot: bool;
+    struct_dst_slot: u32;
+    has_struct_src_slot: bool;
+    struct_src_slot: u32;
+}
+
+public data SelectedBlock [copy] {
+    id: u32;
+    inst_start: u32;
+    inst_len: u32;
+    term_inst_idx: u32;
+    succ_start: u32;
+    succ_len: u32;
+}
+
+public data SelectedFunction {
+    entry_block: u32;
+    block_count: u64;
+    blocks: [SelectedBlock; 32];
+    inst_count: u64;
+    insts: [SelectedInst; 128];
+    operand_count: u64;
+    operand_vregs: [u32; 256];
+    succ_count: u64;
+    succs: [SuccBinding; 64];
+    slot_count: u64;
+    slots: [LocalSlot; 64];
+    vreg_count: u64;
+    vregs: [VirtualRegister; 128];
+    call_inst_count: u64;
+    call_insts: [u32; 64];
+    mem_access_count: u64;
+    mem_access_insts: [u32; 64];
+    mem_access_has_slot: [bool; 64];
+    mem_access_slots: [u32; 64];
+    settlement_count: u64;
+    settlement_blocks: [u32; 64];
+}
+
+public data CompactionScratch {
+    live_insts: DenseIdSet;
+    live_vregs: DenseIdSet;
+    live_slots: DenseIdSet;
+    extra_vreg_count: u64;
+    extra_vregs: [u32; 128];
+    renumber_a: DenseRenumbering;
+    renumber_b: DenseRenumbering;
+}
+
+public machine idset_clear(
+    s: @mutable DenseIdSet
+)
+    terminates?
+{
+    zero(s, 0u64)
+
+    machine zero(
+        s: @mutable DenseIdSet,
+        i: u64
+    )
+        requires i <= COMP_MAX_WORDS
+        terminates?
+    {
+        transition i < COMP_MAX_WORDS {
+            true -> {
+                s.words[i] = 0u64;
+                zero(s, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine idset_insert(
+    s: @mutable DenseIdSet,
+    raw_id: u32
+) {
+    let idx: u64 = raw_id as u64;
+    let w: u64 = idx / 64u64;
+    let b: u64 = idx % 64u64;
+    match w < COMP_MAX_WORDS {
+        true -> {
+            s.words[w] = s.words[w] | (1u64 <<% b);
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine idset_contains(
+    s: @DenseIdSet,
+    raw_id: u32
+) -> bool {
+    let idx: u64 = raw_id as u64;
+    let w: u64 = idx / 64u64;
+    let b: u64 = idx % 64u64;
+    match w < COMP_MAX_WORDS {
+        true -> (s.words[w] & (1u64 <<% b)) != 0u64,
+        _ -> false
+    }
+}
+
+public machine renumber_clear(
+    r: @mutable DenseRenumbering,
+    len: u64
+)
+    requires len <= COMP_MAX_IDS
+    terminates?
+{
+    r.len = len;
+    fill(r, len, 0u64)
+
+    machine fill(
+        r: @mutable DenseRenumbering,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= COMP_MAX_IDS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                r.table[i] = RENUMBER_ABSENT;
+                fill(r, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine renumber_assign(
+    r: @mutable DenseRenumbering,
+    old_id: u32,
+    new_id: u32
+) {
+    let idx: u64 = old_id as u64;
+    match idx < COMP_MAX_IDS {
+        true -> {
+            r.table[idx] = new_id;
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine renumber_get(
+    r: @DenseRenumbering,
+    old_id: u32
+) -> u32 {
+    let idx: u64 = old_id as u64;
+    match idx < COMP_MAX_IDS {
+        true -> r.table[idx],
+        _ -> RENUMBER_ABSENT
+    }
+}
+
+public machine prune_dead_metadata(
+    f: @mutable SelectedFunction,
+    sc: @mutable CompactionScratch
+)
+    terminates?
+{
+    idset_clear(@mutable sc.live_insts);
+    idset_clear(@mutable sc.live_vregs);
+    idset_clear(@mutable sc.live_slots);
+    sc.extra_vreg_count = 0u64;
+
+    let bc: u64 = f.block_count;
+    let ic: u64 = f.inst_count;
+    let oc: u64 = f.operand_count;
+    let su_c: u64 = f.succ_count;
+    let mc: u64 = f.mem_access_count;
+    let sl_c: u64 = f.slot_count;
+    let vc0: u64 = f.vreg_count;
+
+    match bc <= COMP_MAX_BLOCKS && ic <= COMP_MAX_INSTS && oc <= COMP_MAX_OPERANDS && su_c <= COMP_MAX_SUCCS && mc <= COMP_MAX_REFS && sl_c <= COMP_MAX_SLOTS
+            && vc0 <= COMP_MAX_VREGS {
+        true -> {
+            mark_blocks(f, sc, bc, 0u64);
+            mark_mem_slots(f, sc, mc, 0u64);
+            f.slot_count = retain_slots(f, @sc.live_slots, sl_c, 0u64, 0u64);
+            collect_spill_vregs(f, sc, vc0, 0u64);
+            let ec: u64 = sc.extra_vreg_count;
+            match ec <= COMP_MAX_VREGS {
+                true -> apply_extra_vregs(sc, ec, 0u64),
+                _ -> {
+                }
+            };
+            f.vreg_count = retain_vregs(f, @sc.live_vregs, @sc.live_insts, vc0, 0u64, 0u64);
+            renumber_clear(@mutable sc.renumber_a, COMP_MAX_IDS);
+            let vc: u64 = f.vreg_count;
+            match vc <= COMP_MAX_VREGS {
+                true -> {
+                    let all_dense: bool = assign_vregs(f, @mutable sc.renumber_a, vc, 0u64, true);
+                    match !all_dense {
+                        true -> {
+                            rewrite_spill_targets(f, @sc.renumber_a, vc, 0u64);
+                            rewrite_operands(f, @sc.renumber_a, oc, 0u64);
+                            rewrite_succs(f, @sc.renumber_a, su_c, 0u64);
+                        },
+                        _ -> {
+                        }
+                    }
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+
+    machine mark_inst(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        inst_idx: u64
+    )
+        requires inst_idx < COMP_MAX_INSTS
+        terminates?
+    {
+        let inst: SelectedInst = f.insts[inst_idx];
+        idset_insert(@mutable sc.live_insts, inst.id);
+        match inst.has_local_slot {
+            true -> idset_insert(@mutable sc.live_slots, inst.local_slot),
+            _ -> {
+            }
+        };
+        let os: u64 = inst.op_start as u64;
+        let ol: u64 = inst.op_len as u64;
+        match os <= COMP_MAX_OPERANDS && ol <= COMP_MAX_OPERANDS - os {
+            true -> mark_ops(f, sc, os, ol, 0u64),
+            _ -> {
+            }
+        }
+    }
+
+    machine mark_ops(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        base: u64,
+        len: u64,
+        i: u64
+    )
+        requires i <= len && base <= COMP_MAX_OPERANDS && len <= COMP_MAX_OPERANDS - base
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                idset_insert(@mutable sc.live_vregs, f.operand_vregs[base + i]);
+                mark_ops(f, sc, base, len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine mark_block_insts(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        base: u64,
+        len: u64,
+        i: u64
+    )
+        requires i <= len && base <= COMP_MAX_INSTS && len <= COMP_MAX_INSTS - base
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                mark_inst(f, sc, base + i);
+                mark_block_insts(f, sc, base, len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine mark_block_succs(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        base: u64,
+        len: u64,
+        i: u64
+    )
+        requires i <= len && base <= COMP_MAX_SUCCS && len <= COMP_MAX_SUCCS - base
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let s: SuccBinding = f.succs[base + i];
+                match s.has_arg_param {
+                    true -> {
+                        idset_insert(@mutable sc.live_vregs, s.arg_vreg);
+                        idset_insert(@mutable sc.live_vregs, s.param_vreg);
+                    },
+                    _ -> {
+                    }
+                };
+                match s.has_struct_vreg {
+                    true -> idset_insert(@mutable sc.live_vregs, s.struct_vreg),
+                    _ -> {
+                    }
+                };
+                match s.has_struct_dst_slot {
+                    true -> idset_insert(@mutable sc.live_slots, s.struct_dst_slot),
+                    _ -> {
+                    }
+                };
+                match s.has_struct_src_slot {
+                    true -> idset_insert(@mutable sc.live_slots, s.struct_src_slot),
+                    _ -> {
+                    }
+                };
+                mark_block_succs(f, sc, base, len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine mark_blocks(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= COMP_MAX_BLOCKS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let blk: SelectedBlock = f.blocks[i];
+                let is: u64 = blk.inst_start as u64;
+                let il: u64 = blk.inst_len as u64;
+                match is <= COMP_MAX_INSTS && il <= COMP_MAX_INSTS - is {
+                    true -> mark_block_insts(f, sc, is, il, 0u64),
+                    _ -> {
+                    }
+                };
+                let ti: u64 = blk.term_inst_idx as u64;
+                match ti < COMP_MAX_INSTS {
+                    true -> mark_inst(f, sc, ti),
+                    _ -> {
+                    }
+                };
+                let ss: u64 = blk.succ_start as u64;
+                let sl: u64 = blk.succ_len as u64;
+                match ss <= COMP_MAX_SUCCS && sl <= COMP_MAX_SUCCS - ss {
+                    true -> mark_block_succs(f, sc, ss, sl, 0u64),
+                    _ -> {
+                    }
+                };
+                mark_blocks(f, sc, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine mark_mem_slots(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= COMP_MAX_REFS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                match f.mem_access_has_slot[i] {
+                    true -> idset_insert(@mutable sc.live_slots, f.mem_access_slots[i]),
+                    _ -> {
+                    }
+                };
+                mark_mem_slots(f, sc, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine retain_slots(
+        f: @mutable SelectedFunction,
+        live_slots: @DenseIdSet,
+        n: u64,
+        i: u64,
+        w: u64
+    ) -> u64
+        requires i <= n && w <= i && n <= COMP_MAX_SLOTS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let s: LocalSlot = f.slots[i];
+                match s.kind != SLOT_PRUNABLE || idset_contains(live_slots, s.id) {
+                    true -> {
+                        f.slots[w] = s;
+                        retain_slots(f, live_slots, n, i + 1u64, w + 1u64)
+                    },
+                    _ -> retain_slots(f, live_slots, n, i + 1u64, w)
+                }
+            },
+            _ -> w
+        }
+    }
+
+    machine collect_spill_vregs(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= COMP_MAX_VREGS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let r: VirtualRegister = f.vregs[i];
+                match r.origin_kind == ORIGIN_SPILL_ADDRESS && (idset_contains(@sc.live_vregs, r.id) || idset_contains(@sc.live_insts, r.origin_inst_or_block)) {
+                    true -> {
+                        let ec: u64 = sc.extra_vreg_count;
+                        match ec < COMP_MAX_VREGS {
+                            true -> {
+                                sc.extra_vregs[ec] = r.spill_target_vreg;
+                                sc.extra_vreg_count = ec + 1u64;
+                            },
+                            _ -> {
+                            }
+                        }
+                    },
+                    _ -> {
+                    }
+                };
+                collect_spill_vregs(f, sc, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine apply_extra_vregs(
+        sc: @mutable CompactionScratch,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= COMP_MAX_VREGS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                idset_insert(@mutable sc.live_vregs, sc.extra_vregs[i]);
+                apply_extra_vregs(sc, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine retain_vregs(
+        f: @mutable SelectedFunction,
+        live_vregs: @DenseIdSet,
+        live_insts: @DenseIdSet,
+        n: u64,
+        i: u64,
+        w: u64
+    ) -> u64
+        requires i <= n && w <= i && n <= COMP_MAX_VREGS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let r: VirtualRegister = f.vregs[i];
+                let keep: bool = match r.origin_kind {
+                    0u8 -> idset_contains(live_vregs, r.id),
+                    1u8 -> true,
+                    4u8 -> true,
+                    _ -> idset_contains(live_vregs, r.id) && idset_contains(live_insts, r.origin_inst_or_block)
+                };
+                match keep {
+                    true -> {
+                        f.vregs[w] = r;
+                        retain_vregs(f, live_vregs, live_insts, n, i + 1u64, w + 1u64)
+                    },
+                    _ -> retain_vregs(f, live_vregs, live_insts, n, i + 1u64, w)
+                }
+            },
+            _ -> w
+        }
+    }
+
+    machine assign_vregs(
+        f: @mutable SelectedFunction,
+        renum: @mutable DenseRenumbering,
+        n: u64,
+        i: u64,
+        all_dense: bool
+    ) -> bool
+        requires i <= n && n <= COMP_MAX_VREGS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let old_id: u32 = f.vregs[i].id;
+                let new_id: u32 = i as u32;
+                let next_dense: bool = all_dense && (old_id == new_id);
+                renumber_assign(renum, old_id, new_id);
+                f.vregs[i].id = new_id;
+                assign_vregs(f, renum, n, i + 1u64, next_dense)
+            },
+            _ -> all_dense
+        }
+    }
+
+    machine rewrite_spill_targets(
+        f: @mutable SelectedFunction,
+        renum: @DenseRenumbering,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= COMP_MAX_VREGS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                match f.vregs[i].origin_kind == ORIGIN_SPILL_ADDRESS {
+                    true -> {
+                        f.vregs[i].spill_target_vreg = renumber_get(renum, f.vregs[i].spill_target_vreg);
+                    },
+                    _ -> {
+                    }
+                };
+                rewrite_spill_targets(f, renum, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine rewrite_operands(
+        f: @mutable SelectedFunction,
+        renum: @DenseRenumbering,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= COMP_MAX_OPERANDS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                f.operand_vregs[i] = renumber_get(renum, f.operand_vregs[i]);
+                rewrite_operands(f, renum, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine rewrite_succs(
+        f: @mutable SelectedFunction,
+        renum: @DenseRenumbering,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= COMP_MAX_SUCCS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                match f.succs[i].has_arg_param {
+                    true -> {
+                        f.succs[i].arg_vreg = renumber_get(renum, f.succs[i].arg_vreg);
+                        f.succs[i].param_vreg = renumber_get(renum, f.succs[i].param_vreg);
+                    },
+                    _ -> {
+                    }
+                };
+                match f.succs[i].has_struct_vreg {
+                    true -> {
+                        f.succs[i].struct_vreg = renumber_get(renum, f.succs[i].struct_vreg);
+                    },
+                    _ -> {
+                    }
+                };
+                rewrite_succs(f, renum, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine renumber_function(
+    f: @mutable SelectedFunction,
+    sc: @mutable CompactionScratch
+)
+    terminates?
+{
+    let bc: u64 = f.block_count;
+    let ic: u64 = f.inst_count;
+    let su_c: u64 = f.succ_count;
+    let vc: u64 = f.vreg_count;
+    let cc: u64 = f.call_inst_count;
+    let mc: u64 = f.mem_access_count;
+    let set_c: u64 = f.settlement_count;
+    match bc <= COMP_MAX_BLOCKS && ic <= COMP_MAX_INSTS && su_c <= COMP_MAX_SUCCS && vc <= COMP_MAX_VREGS && cc <= COMP_MAX_REFS && mc <= COMP_MAX_REFS
+            && set_c <= COMP_MAX_REFS {
+        true -> {
+            renumber_clear(@mutable sc.renumber_a, COMP_MAX_IDS);
+            renumber_clear(@mutable sc.renumber_b, COMP_MAX_IDS);
+            assign_blocks(f, @mutable sc.renumber_a, bc, 0u64);
+            f.entry_block = renumber_get(@sc.renumber_a, f.entry_block);
+            renumber_blocks_and_insts(f, @sc.renumber_a, @mutable sc.renumber_b, bc, 0u64, 0u32);
+            rewrite_vreg_origins(f, @sc.renumber_a, @sc.renumber_b, vc, 0u64);
+            rewrite_u32_table(@mutable f.call_insts, @sc.renumber_b, cc, 0u64);
+            rewrite_u32_table(@mutable f.mem_access_insts, @sc.renumber_b, mc, 0u64);
+            rewrite_u32_table(@mutable f.settlement_blocks, @sc.renumber_a, set_c, 0u64);
+        },
+        _ -> {
+        }
+    }
+
+    machine assign_blocks(
+        f: @SelectedFunction,
+        block_renum: @mutable DenseRenumbering,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= COMP_MAX_BLOCKS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                renumber_assign(block_renum, f.blocks[i].id, i as u32);
+                assign_blocks(f, block_renum, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine assign_inst_range(
+        f: @mutable SelectedFunction,
+        inst_renum: @mutable DenseRenumbering,
+        base: u64,
+        len: u64,
+        i: u64,
+        next_id: u32
+    ) -> u32
+        requires i <= len && base <= COMP_MAX_INSTS && len <= COMP_MAX_INSTS - base
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let old_id: u32 = f.insts[base + i].id;
+                renumber_assign(inst_renum, old_id, next_id);
+                f.insts[base + i].id = next_id;
+                assign_inst_range(f, inst_renum, base, len, i + 1u64, next_id +% 1u32)
+            },
+            _ -> next_id
+        }
+    }
+
+    machine remap_succ_blocks(
+        f: @mutable SelectedFunction,
+        block_renum: @DenseRenumbering,
+        base: u64,
+        len: u64,
+        i: u64
+    )
+        requires i <= len && base <= COMP_MAX_SUCCS && len <= COMP_MAX_SUCCS - base
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                f.succs[base + i].target_block = renumber_get(block_renum, f.succs[base + i].target_block);
+                remap_succ_blocks(f, block_renum, base, len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine renumber_blocks_and_insts(
+        f: @mutable SelectedFunction,
+        block_renum: @DenseRenumbering,
+        inst_renum: @mutable DenseRenumbering,
+        n: u64,
+        i: u64,
+        next_inst: u32
+    )
+        requires i <= n && n <= COMP_MAX_BLOCKS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                f.blocks[i].id = i as u32;
+                let is: u64 = f.blocks[i].inst_start as u64;
+                let il: u64 = f.blocks[i].inst_len as u64;
+                let after_body: u32 = match is <= COMP_MAX_INSTS && il <= COMP_MAX_INSTS - is {
+                    true -> assign_inst_range(f, inst_renum, is, il, 0u64, next_inst),
+                    _ -> next_inst
+                };
+                let ti: u64 = f.blocks[i].term_inst_idx as u64;
+                let after_term: u32 = match ti < COMP_MAX_INSTS {
+                    true -> {
+                        let old_tid: u32 = f.insts[ti].id;
+                        renumber_assign(inst_renum, old_tid, after_body);
+                        f.insts[ti].id = after_body;
+                        after_body +% 1u32
+                    },
+                    _ -> after_body
+                };
+                let ss: u64 = f.blocks[i].succ_start as u64;
+                let sl: u64 = f.blocks[i].succ_len as u64;
+                match ss <= COMP_MAX_SUCCS && sl <= COMP_MAX_SUCCS - ss {
+                    true -> remap_succ_blocks(f, block_renum, ss, sl, 0u64),
+                    _ -> {
+                    }
+                };
+                renumber_blocks_and_insts(f, block_renum, inst_renum, n, i + 1u64, after_term)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine rewrite_vreg_origins(
+        f: @mutable SelectedFunction,
+        block_renum: @DenseRenumbering,
+        inst_renum: @DenseRenumbering,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= COMP_MAX_VREGS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let kind: u8 = f.vregs[i].origin_kind;
+                match kind == ORIGIN_INST_SCOPED || kind == ORIGIN_SPILL_ADDRESS {
+                    true -> {
+                        f.vregs[i].origin_inst_or_block = renumber_get(inst_renum, f.vregs[i].origin_inst_or_block);
+                    },
+                    _ ->
+                        match kind == ORIGIN_BLOCK_PARAMETER {
+                            true -> {
+                                f.vregs[i].origin_inst_or_block = renumber_get(block_renum, f.vregs[i].origin_inst_or_block);
+                            },
+                            _ -> {
+                            }
+                        }
+                };
+                rewrite_vreg_origins(f, block_renum, inst_renum, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine rewrite_u32_table(
+        tbl: @mutable [u32; 64],
+        renum: @DenseRenumbering,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= COMP_MAX_REFS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                tbl[i] = renumber_get(renum, tbl[i]);
+                rewrite_u32_table(tbl, renum, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

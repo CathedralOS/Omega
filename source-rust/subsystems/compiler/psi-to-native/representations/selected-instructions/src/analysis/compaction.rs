@@ -15,18 +15,31 @@ use crate::{
     SelectedMemoryAccessRole, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
     terminator_instruction_mut, terminator_successors, terminator_successors_mut,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub fn prune_dead_metadata(function: &mut SelectedFunction) {
-    let mut live_insts = HashSet::new();
-    let mut live_vregs = HashSet::new();
+    let mut live_insts = DenseIdSet::with_capacity(
+        function
+            .instructions_and_terminators()
+            .map(|inst| inst.id.0)
+            .max()
+            .map_or(0, |max_id| max_id as usize + 1),
+    );
+    let mut live_vregs = DenseIdSet::with_capacity(
+        function
+            .virtual_registers
+            .iter()
+            .map(|reg| reg.id.0)
+            .max()
+            .map_or(0, |max_id| max_id as usize + 1),
+    );
     let mut live_slots = HashSet::new();
 
     for block in &function.blocks {
         for inst in block_instructions(block) {
-            live_insts.insert(inst.id);
+            live_insts.insert(inst.id.0);
             for op in &inst.operands {
-                live_vregs.insert(op.virtual_register);
+                live_vregs.insert(op.virtual_register.0);
             }
             if let Some(slot) = inst.kind.local_slot() {
                 live_slots.insert(slot);
@@ -34,7 +47,7 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |_, register| {
-                live_vregs.insert(register);
+                live_vregs.insert(register.0);
             });
             for sb in &succ.structural_bindings {
                 match sb.transport {
@@ -92,15 +105,17 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
             instruction,
             register,
         } = reg.origin
-            && (live_vregs.contains(&reg.id) || live_insts.contains(&instruction))
+            && (live_vregs.contains(reg.id.0) || live_insts.contains(instruction.0))
         {
-            extra_vregs.push(register);
+            extra_vregs.push(register.0);
         }
     }
-    live_vregs.extend(extra_vregs);
+    for register in extra_vregs {
+        live_vregs.insert(register);
+    }
 
     function.virtual_registers.retain(|reg| match reg.origin {
-        VirtualRegisterOrigin::ActivationOwner => live_vregs.contains(&reg.id),
+        VirtualRegisterOrigin::ActivationOwner => live_vregs.contains(reg.id.0),
         VirtualRegisterOrigin::EntryParameter { .. }
         | VirtualRegisterOrigin::StructuralParameter { .. }
         | VirtualRegisterOrigin::BlockParameter { .. } => true,
@@ -110,32 +125,40 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
         | VirtualRegisterOrigin::SpillAddress { instruction, .. }
         | VirtualRegisterOrigin::AbiTransport { instruction, .. }
         | VirtualRegisterOrigin::InstructionResult { instruction, .. } => {
-            live_vregs.contains(&reg.id) && live_insts.contains(&instruction)
+            live_vregs.contains(reg.id.0) && live_insts.contains(instruction.0)
         }
     });
 
     // Renumber virtual registers densely to 0..len so `ids_are_positions()` holds.
-    let mut vreg_map: HashMap<VirtualRegisterId, VirtualRegisterId> =
-        HashMap::with_capacity(function.virtual_registers.len());
+    let mut vreg_numbers =
+        DenseRenumbering::sized(function.virtual_registers.iter().map(|reg| reg.id.0));
+    let mut all_dense = true;
     for (idx, reg) in function.virtual_registers.iter_mut().enumerate() {
-        let new_id = VirtualRegisterId(idx as u32);
-        vreg_map.insert(reg.id, new_id);
-        reg.id = new_id;
+        let new_raw = idx as u32;
+        if reg.id.0 != new_raw {
+            all_dense = false;
+        }
+        vreg_numbers.assign(reg.id.0, new_raw);
+        reg.id = VirtualRegisterId(new_raw);
     }
+    if all_dense {
+        return;
+    }
+    let remap_vreg = |old: VirtualRegisterId| VirtualRegisterId(vreg_numbers.get(old.0));
     for reg in &mut function.virtual_registers {
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = &mut reg.origin {
-            *register = vreg_map[register];
+            *register = remap_vreg(*register);
         }
     }
     for block in &mut function.blocks {
         for inst in &mut block.instructions {
             for op in &mut inst.operands {
-                op.virtual_register = vreg_map[&op.virtual_register];
+                op.virtual_register = remap_vreg(op.virtual_register);
             }
         }
         let term = terminator_instruction_mut(&mut block.terminator);
         for op in &mut term.operands {
-            op.virtual_register = vreg_map[&op.virtual_register];
+            op.virtual_register = remap_vreg(op.virtual_register);
         }
         for succ in terminator_successors_mut(&mut block.terminator) {
             for b in &mut succ.bindings {
@@ -144,8 +167,8 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
                     parameter,
                 } = &mut b.transport
                 {
-                    *argument = vreg_map[argument];
-                    *parameter = vreg_map[parameter];
+                    *argument = remap_vreg(*argument);
+                    *parameter = remap_vreg(*parameter);
                 }
             }
             for sb in &mut succ.structural_bindings {
@@ -159,26 +182,26 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
                         ..
                     }
                     | crate::SelectedStructuralTransport::WholeValue { argument: r, .. } => {
-                        *r = vreg_map[r];
+                        *r = remap_vreg(*r);
                     }
                     _ => {}
                 }
             }
             if let Some(case) = &mut succ.structural_case {
                 if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = &mut case.source {
-                    *pointer = vreg_map[pointer];
+                    *pointer = remap_vreg(*pointer);
                 }
                 for payload in &mut case.payloads {
                     match &mut payload.transport {
                         SelectedCasePayloadTransport::Unmaterialized { parameter } => {
-                            *parameter = vreg_map[parameter];
+                            *parameter = remap_vreg(*parameter);
                         }
                         SelectedCasePayloadTransport::Registers {
                             argument,
                             parameter,
                         } => {
-                            *argument = vreg_map[argument];
-                            *parameter = vreg_map[parameter];
+                            *argument = remap_vreg(*argument);
+                            *parameter = remap_vreg(*parameter);
                         }
                         SelectedCasePayloadTransport::Unused => {}
                     }
@@ -334,26 +357,57 @@ pub fn renumber_function(function: &mut SelectedFunction) {
     debug_assert!(function.ids_are_positions());
 }
 
-/// New numbers for old block or instruction ids, indexed by the old id. A
-/// reference to an id the function no longer defines is a broken function, so
-/// `get` panics on it as the map lookup it replaces did.
-struct DenseRenumbering(Vec<Option<u32>>);
+/// Compact bitset for dense `u32` instruction and virtual-register ids.
+struct DenseIdSet(Vec<u64>);
+
+impl DenseIdSet {
+    fn with_capacity(id_limit: usize) -> Self {
+        Self(vec![0; id_limit.div_ceil(64)])
+    }
+
+    fn insert(&mut self, id: u32) {
+        let index = id as usize;
+        let word = index / 64;
+        if word >= self.0.len() {
+            self.0.resize(word + 1, 0);
+        }
+        self.0[word] |= 1u64 << (index % 64);
+    }
+
+    fn contains(&self, id: u32) -> bool {
+        let index = id as usize;
+        let word = index / 64;
+        self.0
+            .get(word)
+            .is_some_and(|bits| (bits & (1u64 << (index % 64))) != 0)
+    }
+}
+
+/// New numbers for old block, instruction, or virtual-register ids, indexed by
+/// the old id. A reference to an id the function no longer defines is a broken
+/// function, so `get` panics on it as the map lookup it replaces did.
+struct DenseRenumbering(Vec<u32>);
 
 impl DenseRenumbering {
+    const ABSENT: u32 = u32::MAX;
+
     fn sized(old_ids: impl Iterator<Item = u32>) -> Self {
         let length = old_ids.max().map_or(0, |largest| largest as usize + 1);
-        Self(vec![None; length])
+        Self(vec![Self::ABSENT; length])
     }
 
     fn assign(&mut self, old: u32, new: u32) {
-        self.0[old as usize] = Some(new);
+        debug_assert_ne!(new, Self::ABSENT);
+        self.0[old as usize] = new;
     }
 
     fn get(&self, old: u32) -> u32 {
-        self.0
-            .get(old as usize)
-            .copied()
-            .flatten()
-            .expect("renumbering reaches an id the function defines")
+        let mapped = self.0.get(old as usize).copied().unwrap_or(Self::ABSENT);
+        assert_ne!(
+            mapped,
+            Self::ABSENT,
+            "renumbering reaches an id the function defines"
+        );
+        mapped
     }
 }
