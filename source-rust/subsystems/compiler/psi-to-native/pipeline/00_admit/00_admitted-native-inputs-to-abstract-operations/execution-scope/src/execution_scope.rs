@@ -124,7 +124,7 @@ struct ScopeBoundaryIndex<'a> {
         usize,
         &'a terminal_psi::ProviderCandidateConformance,
     )>,
-    selected_by_req: std::collections::BTreeMap<&'a str, Vec<&'a SelectedProviderAdapter>>,
+    selected_by_req: Vec<(&'a str, &'a SelectedProviderAdapter)>,
 }
 
 impl TargetReach {
@@ -146,7 +146,9 @@ impl TargetReach {
             .enumerate()
             .map(|(position, machine)| (machine.id, position))
             .collect::<Vec<_>>();
-        function_positions.sort_unstable_by_key(|(machine, _)| *machine);
+        if !function_positions.is_sorted_by_key(|(machine, _)| *machine) {
+            function_positions.sort_unstable_by_key(|(machine, _)| *machine);
+        }
         let mut boundaries = module
             .interfaces
             .boundary_machines
@@ -158,23 +160,31 @@ impl TargetReach {
                 )
             })
             .collect::<Vec<_>>();
-        boundaries.sort_unstable_by_key(|row| row.0);
-        let mut candidates_by_boundary = module
-            .interfaces
-            .provider_candidates
-            .iter()
-            .enumerate()
-            .map(|(pos, candidate)| (candidate.boundary, pos, candidate))
-            .collect::<Vec<_>>();
-        candidates_by_boundary.sort_by_key(|(boundary, _, _)| *boundary);
-        let mut selected_by_req =
-            std::collections::BTreeMap::<&str, Vec<&SelectedProviderAdapter>>::new();
-        for row in selected {
-            selected_by_req
-                .entry(row.requirement_identity.as_str())
-                .or_default()
-                .push(row);
+        if !boundaries.is_sorted_by_key(|row| row.0) {
+            boundaries.sort_unstable_by_key(|row| row.0);
         }
+        let mut selected_by_req: Vec<(&str, &SelectedProviderAdapter)> = selected
+            .iter()
+            .map(|row| (row.requirement_identity.as_str(), row))
+            .collect();
+        if !selected_by_req.is_sorted_by_key(|(req, _)| *req) {
+            selected_by_req.sort_unstable_by_key(|(req, _)| *req);
+        }
+        let candidates_by_boundary = if selected_by_req.is_empty() {
+            Vec::new()
+        } else {
+            let mut rows = module
+                .interfaces
+                .provider_candidates
+                .iter()
+                .enumerate()
+                .map(|(pos, candidate)| (candidate.boundary, pos, candidate))
+                .collect::<Vec<_>>();
+            if !rows.is_sorted_by_key(|(boundary, _, _)| *boundary) {
+                rows.sort_by_key(|(boundary, _, _)| *boundary);
+            }
+            rows
+        };
         let reached = vec![false; boundaries.len()];
         let mut index = ScopeBoundaryIndex {
             artifact,
@@ -239,21 +249,29 @@ impl TargetReach {
                     "reachable machine {declared} contains checked assembly that requires {architecture}; the selected target is `{target}`"
                 )));
             }
-            if let Some(plan) = assembly_returns::bind(profile, module, body).map_err(|reason| {
-                NativeExecutionScopeError::TargetContext(format!(
-                    "assembly return in machine {machine:?}: {reason}"
-                ))
-            })? {
-                assembly_returns.push(plan);
-            }
-            if let Some(plan) = assembly_returns::bind_hardware_entry(profile, module, body)
-                .map_err(|reason| {
-                    NativeExecutionScopeError::TargetContext(format!(
-                        "hardware-entry assembly in machine {machine:?}: {reason}"
-                    ))
-                })?
+            if body
+                .blocks
+                .iter()
+                .any(|block| block.assembly_exit.is_some())
             {
-                assembly_hardware_entries.push(plan);
+                if let Some(plan) =
+                    assembly_returns::bind(profile, module, body).map_err(|reason| {
+                        NativeExecutionScopeError::TargetContext(format!(
+                            "assembly return in machine {machine:?}: {reason}"
+                        ))
+                    })?
+                {
+                    assembly_returns.push(plan);
+                }
+                if let Some(plan) = assembly_returns::bind_hardware_entry(profile, module, body)
+                    .map_err(|reason| {
+                        NativeExecutionScopeError::TargetContext(format!(
+                            "hardware-entry assembly in machine {machine:?}: {reason}"
+                        ))
+                    })?
+                {
+                    assembly_hardware_entries.push(plan);
+                }
             }
             for block in &body.blocks {
                 if profile.is_wasm() && block.assembly_exit.is_some() {
@@ -263,9 +281,10 @@ impl TargetReach {
                 }
                 for operation in &block.operations {
                     if profile.is_wasm() {
-                        if installed_helpers
-                            .binary_search_by_key(&(body.id, operation.id), |(op, _)| *op)
-                            .is_ok()
+                        if !installed_helpers.is_empty()
+                            && installed_helpers
+                                .binary_search_by_key(&(body.id, operation.id), |(op, _)| *op)
+                                .is_ok()
                         {
                             return Err(NativeExecutionScopeError::InstalledInterrupt(format!(
                                 "static interrupt handlers are not supported on WebAssembly target `{target}`"
@@ -288,10 +307,11 @@ impl TargetReach {
                         }
                     }
                     if let OperationKind::BoundaryCall { .. } = operation.kind {
-                        if let Ok(position) = installed_helpers
-                            .binary_search_by_key(&(body.id, operation.id), |(operation, _)| {
-                                *operation
-                            })
+                        if !installed_helpers.is_empty()
+                            && let Ok(position) = installed_helpers
+                                .binary_search_by_key(&(body.id, operation.id), |(operation, _)| {
+                                    *operation
+                                })
                         {
                             pending.extend(
                                 installed_helpers[position]
@@ -306,15 +326,17 @@ impl TargetReach {
                                     .copied(),
                             );
                         }
-                        let key = (body.id, operation.id);
-                        let start =
-                            callback_entries.partition_point(|(entry_key, _)| *entry_key < key);
-                        for &(_, position) in callback_entries[start..]
-                            .iter()
-                            .take_while(|(entry_key, _)| *entry_key == key)
-                        {
-                            reached_callbacks[position] = true;
-                            pending.push(callbacks[position].callback_thunk_artifact().entry());
+                        if !callback_entries.is_empty() {
+                            let key = (body.id, operation.id);
+                            let start =
+                                callback_entries.partition_point(|(entry_key, _)| *entry_key < key);
+                            for &(_, position) in callback_entries[start..]
+                                .iter()
+                                .take_while(|(entry_key, _)| *entry_key == key)
+                            {
+                                reached_callbacks[position] = true;
+                                pending.push(callbacks[position].callback_thunk_artifact().entry());
+                            }
                         }
                     }
                     if let Some(invocation) = operation.kind.module_invocation() {
@@ -453,6 +475,9 @@ impl ScopeBoundaryIndex<'_> {
             pending.push(entry.1);
             return Ok(());
         }
+        if self.selected_by_req.is_empty() || self.candidates_by_boundary.is_empty() {
+            return Ok(());
+        }
         let start = self
             .candidates_by_boundary
             .partition_point(|(candidate_boundary, _, _)| *candidate_boundary < boundary);
@@ -463,47 +488,62 @@ impl ScopeBoundaryIndex<'_> {
         if candidates.is_empty() {
             return Ok(());
         }
-        if !candidates.iter().any(|(_, _, candidate)| {
-            module
+        let mut any_req_selected = false;
+        let mut matched: Option<(usize, MachineId)> = None;
+        for &(_, pos, candidate) in candidates {
+            let Some(req) = module.identities.text(candidate.requirement_identity) else {
+                continue;
+            };
+            let rows = self.selected_rows(req);
+            if rows.is_empty() {
+                continue;
+            }
+            any_req_selected = true;
+            if function_positions
+                .binary_search_by_key(&candidate.candidate, |(machine, _)| *machine)
+                .is_err()
+            {
+                continue;
+            }
+            let provider_text = module.identities.text(candidate.provider_identity);
+            let provider_decl_text = module
                 .identities
-                .text(candidate.requirement_identity)
-                .is_some_and(|req| self.selected_by_req.contains_key(req))
-        }) {
+                .text(candidate.provider_declaration.identity());
+            let candidate_text = module.identities.text(candidate.candidate_identity);
+            let is_match = rows.iter().any(|(_, row)| {
+                provider_text == Some(row.provider_identity.as_str())
+                    && provider_decl_text == Some(row.provider_declaration.as_str())
+                    && candidate_text == Some(row.machine_identity.as_str())
+            });
+            if is_match {
+                if matched.is_some() {
+                    return Err(
+                        NativeExecutionScopeError::CompetingSelectedCheckedProviders(boundary),
+                    );
+                }
+                matched = Some((pos, candidate.candidate));
+            }
+        }
+        if !any_req_selected {
             return Ok(());
         }
-        let mut matches = candidates.iter().filter(|(_, _, candidate)| {
-            function_positions
-                .binary_search_by_key(&candidate.candidate, |(machine, _)| *machine)
-                .is_ok()
-                && module
-                    .identities
-                    .text(candidate.requirement_identity)
-                    .and_then(|req| self.selected_by_req.get(req))
-                    .is_some_and(|rows| {
-                        rows.iter().any(|row| {
-                            module.identities.text(candidate.provider_identity)
-                                == Some(row.provider_identity.as_str())
-                                && module
-                                    .identities
-                                    .text(candidate.provider_declaration.identity())
-                                    == Some(row.provider_declaration.as_str())
-                                && module.identities.text(candidate.candidate_identity)
-                                    == Some(row.machine_identity.as_str())
-                        })
-                    })
-        });
-        let candidate =
-            matches
-                .next()
-                .ok_or(NativeExecutionScopeError::MissingSelectedCheckedProvider(
-                    boundary,
-                ))?;
-        if matches.next().is_some() {
-            return Err(NativeExecutionScopeError::CompetingSelectedCheckedProviders(boundary));
-        }
-        self.selected_candidate_positions.push(candidate.1);
-        pending.push(candidate.2.candidate);
+        let Some((candidate_pos, candidate_machine)) = matched else {
+            return Err(NativeExecutionScopeError::MissingSelectedCheckedProvider(
+                boundary,
+            ));
+        };
+        self.selected_candidate_positions.push(candidate_pos);
+        pending.push(candidate_machine);
         Ok(())
+    }
+
+    fn selected_rows(&self, requirement: &str) -> &[(&str, &SelectedProviderAdapter)] {
+        let start = self
+            .selected_by_req
+            .partition_point(|(req, _)| *req < requirement);
+        let end =
+            start + self.selected_by_req[start..].partition_point(|(req, _)| *req == requirement);
+        &self.selected_by_req[start..end]
     }
 }
 

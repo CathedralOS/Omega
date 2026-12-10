@@ -1,0 +1,399 @@
+// Psi + native tests for `native_execution_scope`.
+
+use {backend_target}/target_profile.omg as tp;
+use {native_execution_reach}/reach.omg as ner;
+use assembly_versions.omg as av;
+use assembly_returns.omg as ar;
+use execution_scope.omg as es;
+
+public data Trap [copy] {}
+
+public data ScopeTestBufs {
+    work: |es|::ScopeWorkBufs;
+    reach: |ner|::ExecutionReach;
+    versions: [|av|::AssemblyRegisterVersion; 16];
+}
+
+public data ScopeTestFn = machine(bufs: @mutable ScopeTestBufs) crashes? Trap terminates?;
+
+public trait ExecutionScopeTests {
+    machine run(
+        bufs: @mutable ScopeTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public machine with_scope_bufs<const Test: ScopeTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ScopeTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    ensures ok
+    crashes? Trap
+    terminates?
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_assembly_versions_and_returns(
+    bufs: @mutable ScopeTestBufs
+)
+    satisfies ExecutionScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    // Linear 2-block assembly CFG:
+    // Block 1 (entry): v10 = IntConst(42), jump Adjacent -> Block 2 passing (reg=1, arg=v10) to param v20
+    // Block 2: ScalarReturn(reg=1) returning v20 (propagated from v10 = 42!)
+    let ops: [|av|::AsmOpDesc; 1] = [|av|::AsmOpDesc { op_id: 100u64, is_int_const: true, has_scalar_result: true, result_value_id: 10u64, literal_value: 42u64 }];
+    let block_params: [u64; 1] = [20u64];
+    let exit_regs: [u32; 1] = [1u32];
+    let term_args: [u64; 1] = [10u64];
+    let blocks: [|av|::AsmBlockDesc; 2] = [
+        |av|::AsmBlockDesc {
+            block_id: 1u64,
+            ops_range: |av|::AsmRange { start: 0u64, end: 1u64 },
+            params_range: |av|::AsmRange { start: 0u64, end: 0u64 },
+            exit_kind: |av|::ASM_EXIT_ADJACENT,
+            exit_tag: 0u32,
+            exit_target_block: 2u64,
+            exit_regs_range: |av|::AsmRange { start: 0u64, end: 1u64 },
+            term_kind: |av|::TERM_JUMP,
+            term_edge_id: 500u64,
+            term_target_block: 2u64,
+            term_return_value: 0u64,
+            term_args_range: |av|::AsmRange { start: 0u64, end: 1u64 }
+        },
+        |av|::AsmBlockDesc {
+            block_id: 2u64,
+            ops_range: |av|::AsmRange { start: 1u64, end: 1u64 },
+            params_range: |av|::AsmRange { start: 0u64, end: 1u64 },
+            exit_kind: |av|::ASM_EXIT_SCALAR_RETURN,
+            exit_tag: 1u32,
+            exit_target_block: 0u64,
+            exit_regs_range: |av|::AsmRange { start: 0u64, end: 0u64 },
+            term_kind: |av|::TERM_RETURN,
+            term_edge_id: 501u64,
+            term_target_block: 0u64,
+            term_return_value: 20u64,
+            term_args_range: |av|::AsmRange { start: 0u64, end: 0u64 }
+        }
+    ];
+    let summary: |ar|::AsmMachineSummary = |ar|::AsmMachineSummary {
+        machine_id: 7u64,
+        entry_block_id: 1u64,
+        is_provider_candidate: false,
+        assembly_target_req: |ar|::REG_TARGET_X86_64,
+        has_entry_claims: false,
+        result_is_unit: false,
+        result_is_scalar: true,
+        result_byte_size: 4u32,
+        scalar_param_count: 0u32,
+        all_scalar_params_u64: true,
+        authored_view_bits: 32u32,
+        write_units_match_result_home: true,
+        result_home_starts_with_authored: true,
+        calling_plan_admits_direct_reg: true
+    };
+    let res: |ar|::ScalarReturnBindResult = |ar|::bind_scalar_assembly_return(
+        summary,
+        0u64,
+        @blocks[0u64..2u64],
+        @ops[0u64..1u64],
+        @block_params[0u64..1u64],
+        @exit_regs[0u64..1u64],
+        @term_args[0u64..1u64],
+        @mutable bufs.versions[0u64..16u64]
+    );
+    require_true(res.status == |ar|::ASM_BIND_OK && res.result_view == 1u32 && res.version_count == 2u64);
+    require_true(bufs.versions[0u64].edge_id == 500u64 && bufs.versions[0u64].immediate_value == 42u64);
+    require_true(bufs.versions[1u64].edge_id == 501u64 && bufs.versions[1u64].value_id == 10u64 && bufs.versions[1u64].operation_id == 100u64
+        && bufs.versions[1u64].immediate_value == 42u64);
+
+    // Reject provider candidate assembly return.
+    let bad_prov: |ar|::AsmMachineSummary = |ar|::AsmMachineSummary {
+        machine_id: 7u64,
+        entry_block_id: 1u64,
+        is_provider_candidate: true,
+        assembly_target_req: |ar|::REG_TARGET_X86_64,
+        has_entry_claims: false,
+        result_is_unit: false,
+        result_is_scalar: true,
+        result_byte_size: 4u32,
+        scalar_param_count: 0u32,
+        all_scalar_params_u64: true,
+        authored_view_bits: 32u32,
+        write_units_match_result_home: true,
+        result_home_starts_with_authored: true,
+        calling_plan_admits_direct_reg: true
+    };
+    let res_prov: |ar|::ScalarReturnBindResult = |ar|::bind_scalar_assembly_return(
+        bad_prov,
+        0u64,
+        @blocks[0u64..2u64],
+        @ops[0u64..1u64],
+        @block_params[0u64..1u64],
+        @exit_regs[0u64..1u64],
+        @term_args[0u64..1u64],
+        @mutable bufs.versions[0u64..16u64]
+    );
+    require_true(res_prov.status == |ar|::ASM_BIND_ERR_PROVIDER_CANDIDATE);
+}
+
+public machine test_hardware_entry_idt_and_syscall(
+    _bufs: @mutable ScopeTestBufs
+)
+    satisfies ExecutionScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    let idt_blocks: [|av|::AsmBlockDesc; 1] = [|av|::AsmBlockDesc { block_id: 1u64, ops_range: |av|::AsmRange { start: 0u64, end: 0u64 }, params_range: |av|::AsmRange { start: 0u64, end: 0u64 }, exit_kind: |av|::ASM_EXIT_HARDWARE_ENTRY, exit_tag: |ar|::HW_ENTRY_IDT_ERROR_CODE, exit_target_block: 0u64, exit_regs_range: |av|::AsmRange { start: 0u64, end: 0u64 }, term_kind: |av|::TERM_PRIVILEGE_EXIT, term_edge_id: 1u64, term_target_block: 0u64, term_return_value: 0u64, term_args_range: |av|::AsmRange { start: 0u64, end: 0u64 } }];
+    let hw_summary: |ar|::AsmMachineSummary = |ar|::AsmMachineSummary {
+        machine_id: 9u64,
+        entry_block_id: 1u64,
+        is_provider_candidate: false,
+        assembly_target_req: |ar|::REG_TARGET_X86_64,
+        has_entry_claims: false,
+        result_is_unit: true,
+        result_is_scalar: false,
+        result_byte_size: 0u32,
+        scalar_param_count: 0u32,
+        all_scalar_params_u64: true,
+        authored_view_bits: 0u32,
+        write_units_match_result_home: false,
+        result_home_starts_with_authored: false,
+        calling_plan_admits_direct_reg: false
+    };
+    let idt6_params: [|ar|::HwStructParamDesc; 2] = [
+        |ar|::HwStructParamDesc {
+            is_borrowed_u64_array: true,
+            array_len: 6u64,
+            is_owned_linear_opaque: false
+        },
+        |ar|::HwStructParamDesc {
+            is_borrowed_u64_array: false,
+            array_len: 0u64,
+            is_owned_linear_opaque: true
+        }
+    ];
+    let ok6: |ar|::HardwareEntryBindResult = |ar|::bind_hardware_entry(|tp|::ARCH_X86_64, hw_summary, @idt6_params[0u64..2u64], @idt_blocks[0u64..1u64]);
+    require_true(ok6.status == |ar|::ASM_BIND_OK && ok6.entry == |ar|::HW_ENTRY_IDT_ERROR_CODE);
+
+    // IDT 6-qword without frame parameter must be refused.
+    let no_frame: |ar|::HardwareEntryBindResult = |ar|::bind_hardware_entry(|tp|::ARCH_X86_64, hw_summary, @idt6_params[1u64..2u64], @idt_blocks[0u64..1u64]);
+    require_true(no_frame.status == |ar|::ASM_BIND_ERR_HW_PARAMS);
+
+    // Non-x86-64 target must be refused.
+    let bad_arch: |ar|::HardwareEntryBindResult = |ar|::bind_hardware_entry(|tp|::ARCH_AARCH64, hw_summary, @idt6_params[0u64..2u64], @idt_blocks[0u64..1u64]);
+    require_true(bad_arch.status == |ar|::ASM_BIND_ERR_TARGET_REQUIRED);
+
+    // SYSCALL with 3 u64 params + 1 linear opaque ack succeeds.
+    let sys_blocks: [|av|::AsmBlockDesc; 1] = [|av|::AsmBlockDesc { block_id: 1u64, ops_range: |av|::AsmRange { start: 0u64, end: 0u64 }, params_range: |av|::AsmRange { start: 0u64, end: 0u64 }, exit_kind: |av|::ASM_EXIT_HARDWARE_ENTRY, exit_tag: |ar|::HW_ENTRY_SYSCALL, exit_target_block: 0u64, exit_regs_range: |av|::AsmRange { start: 0u64, end: 0u64 }, term_kind: |av|::TERM_PRIVILEGE_EXIT, term_edge_id: 2u64, term_target_block: 0u64, term_return_value: 0u64, term_args_range: |av|::AsmRange { start: 0u64, end: 0u64 } }];
+    let sys_summary: |ar|::AsmMachineSummary = |ar|::AsmMachineSummary {
+        machine_id: 10u64,
+        entry_block_id: 1u64,
+        is_provider_candidate: false,
+        assembly_target_req: |ar|::REG_TARGET_X86_64,
+        has_entry_claims: false,
+        result_is_unit: true,
+        result_is_scalar: false,
+        result_byte_size: 0u32,
+        scalar_param_count: 3u32,
+        all_scalar_params_u64: true,
+        authored_view_bits: 0u32,
+        write_units_match_result_home: false,
+        result_home_starts_with_authored: false,
+        calling_plan_admits_direct_reg: false
+    };
+    let ok_sys: |ar|::HardwareEntryBindResult = |ar|::bind_hardware_entry(|tp|::ARCH_X86_64, sys_summary, @idt6_params[1u64..2u64], @sys_blocks[0u64..1u64]);
+    require_true(ok_sys.status == |ar|::ASM_BIND_OK && ok_sys.entry == |ar|::HW_ENTRY_SYSCALL);
+}
+
+public machine test_derive_target_reach_providers_callbacks_and_wasm(
+    bufs: @mutable ScopeTestBufs
+)
+    satisfies ExecutionScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    // Machines:
+    // 1 (entry): BoundaryCall(b=100, op=10 -> selects provider machine 2 + callback thunk machine 3), SelectMachine(machine 4)
+    // 2 (provider): BoundaryCall(b=200 -> prepared worker machine 5)
+    // 3 (callback thunk): leaf
+    // 4 (selected machine): leaf
+    // 5 (prepared worker): leaf
+    // 6 (unreachable machine with privilege op)
+    let ops: [|es|::ScopeOpDesc; 4] = [
+        |es|::ScopeOpDesc {
+            op_id: 10u64,
+            kind: |es|::OP_BOUNDARY_CALL,
+            target_id: 100u64,
+            descriptor_valid: true
+        },
+        |es|::ScopeOpDesc {
+            op_id: 11u64,
+            kind: |es|::OP_SELECT_MACHINE,
+            target_id: 4u64,
+            descriptor_valid: true
+        },
+        |es|::ScopeOpDesc {
+            op_id: 20u64,
+            kind: |es|::OP_BOUNDARY_CALL,
+            target_id: 200u64,
+            descriptor_valid: true
+        },
+        |es|::ScopeOpDesc {
+            op_id: 60u64,
+            kind: |es|::OP_PRIVILEGE_OR_RAW_ASM,
+            target_id: 0u64,
+            descriptor_valid: true
+        }
+    ];
+    let machines: [|es|::ScopeMachineDesc; 6] = [
+        |es|::ScopeMachineDesc {
+            id: 1u64,
+            assembly_target_req: |ar|::REG_TARGET_ANY,
+            has_assembly_exit: false,
+            ops_range: |es|::ScopeRange { start: 0u64, end: 2u64 },
+            cleanup_machines_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            has_term_callee: false,
+            term_callee: 0u64,
+            has_term_ext_boundary: false,
+            term_ext_boundary: 0u64
+        },
+        |es|::ScopeMachineDesc {
+            id: 2u64,
+            assembly_target_req: |ar|::REG_TARGET_ANY,
+            has_assembly_exit: false,
+            ops_range: |es|::ScopeRange { start: 2u64, end: 3u64 },
+            cleanup_machines_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            has_term_callee: false,
+            term_callee: 0u64,
+            has_term_ext_boundary: false,
+            term_ext_boundary: 0u64
+        },
+        |es|::ScopeMachineDesc {
+            id: 3u64,
+            assembly_target_req: |ar|::REG_TARGET_ANY,
+            has_assembly_exit: false,
+            ops_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            cleanup_machines_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            has_term_callee: false,
+            term_callee: 0u64,
+            has_term_ext_boundary: false,
+            term_ext_boundary: 0u64
+        },
+        |es|::ScopeMachineDesc {
+            id: 4u64,
+            assembly_target_req: |ar|::REG_TARGET_ANY,
+            has_assembly_exit: false,
+            ops_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            cleanup_machines_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            has_term_callee: false,
+            term_callee: 0u64,
+            has_term_ext_boundary: false,
+            term_ext_boundary: 0u64
+        },
+        |es|::ScopeMachineDesc {
+            id: 5u64,
+            assembly_target_req: |ar|::REG_TARGET_ANY,
+            has_assembly_exit: false,
+            ops_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            cleanup_machines_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            has_term_callee: false,
+            term_callee: 0u64,
+            has_term_ext_boundary: false,
+            term_ext_boundary: 0u64
+        },
+        |es|::ScopeMachineDesc {
+            id: 6u64,
+            assembly_target_req: |ar|::REG_TARGET_ANY,
+            has_assembly_exit: false,
+            ops_range: |es|::ScopeRange { start: 3u64, end: 4u64 },
+            cleanup_machines_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            has_term_callee: false,
+            term_callee: 0u64,
+            has_term_ext_boundary: false,
+            term_ext_boundary: 0u64
+        }
+    ];
+    let boundaries: [|es|::ScopeBoundaryDesc; 2] = [
+        |es|::ScopeBoundaryDesc {
+            id: 100u64,
+            is_prepared_worker: false,
+            worker_entry_machine: 0u64
+        },
+        |es|::ScopeBoundaryDesc {
+            id: 200u64,
+            is_prepared_worker: true,
+            worker_entry_machine: 5u64
+        }
+    ];
+    let candidates: [|es|::ScopeProviderCandidate; 1] = [|es|::ScopeProviderCandidate { boundary_id: 100u64, candidate_machine: 2u64, requirement_hash: 111u64, provider_hash: 222u64, provider_decl_hash: 333u64, machine_name_hash: 444u64 }];
+    let adapters: [|es|::ScopeSelectedAdapter; 1] = [|es|::ScopeSelectedAdapter { requirement_hash: 111u64, provider_hash: 222u64, provider_decl_hash: 333u64, machine_name_hash: 444u64 }];
+    let callbacks: [|es|::ScopeCallbackDesc; 1] = [|es|::ScopeCallbackDesc { registrar_machine: 1u64, registrar_op: 10u64, application_index: 0u32, thunk_entry_machine: 3u64 }];
+    let helpers: [|es|::ScopeInstalledHelper; 1] = [|es|::ScopeInstalledHelper { machine_id: 99u64, op_id: 99u64, helper_entry_machine: 0u64 }];
+    let empty_u64: [u64; 1] = [0u64];
+
+    let r: |es|::ScopeDeriveResult = |es|::derive_target_reach(
+        |tp|::ARCH_X86_64,
+        1u64,
+        @empty_u64[0u64..0u64],
+        @machines[0u64..6u64],
+        @ops[0u64..4u64],
+        @empty_u64[0u64..0u64],
+        @boundaries[0u64..2u64],
+        @candidates[0u64..1u64],
+        @adapters[0u64..1u64],
+        @callbacks[0u64..1u64],
+        @helpers[0u64..0u64],
+        false,
+        0u64,
+        0u64,
+        @mutable bufs.work,
+        @mutable bufs.reach
+    );
+    require_true(r.status == |es|::SCOPE_OK && r.selected_candidate_count == 1u64 && r.prepared_worker_count == 1u64);
+    require_true(bufs.reach.machine_count == 5u64 && bufs.reach.boundary_count == 2u64 && bufs.reach.callback_count == 1u64);
+    require_true(|ner|::reach_contains_machine(@bufs.reach, 1u64) && |ner|::reach_contains_machine(@bufs.reach, 2u64) && |ner|::reach_contains_machine(
+        @bufs.reach,
+        3u64
+    ) && |ner|::reach_contains_machine(@bufs.reach, 4u64) && |ner|::reach_contains_machine(@bufs.reach, 5u64));
+    require_true(!|ner|::reach_contains_machine(@bufs.reach, 6u64));
+    require_true(|ner|::reach_contains_boundary(@bufs.reach, 100u64) && |ner|::reach_contains_boundary(@bufs.reach, 200u64));
+
+    // Reaching machine 6 (privilege op) on Wasm must fail with SCOPE_ERR_WASM_PRIVILEGE_OP.
+    let extra_6: [u64; 1] = [6u64];
+    let r_wasm: |es|::ScopeDeriveResult = |es|::derive_target_reach(
+        |tp|::ARCH_WASM32,
+        1u64,
+        @extra_6[0u64..1u64],
+        @machines[0u64..6u64],
+        @ops[0u64..4u64],
+        @empty_u64[0u64..0u64],
+        @boundaries[0u64..2u64],
+        @candidates[0u64..1u64],
+        @adapters[0u64..1u64],
+        @callbacks[0u64..1u64],
+        @helpers[0u64..0u64],
+        false,
+        0u64,
+        0u64,
+        @mutable bufs.work,
+        @mutable bufs.reach
+    );
+    require_true(r_wasm.status == |es|::SCOPE_ERR_WASM_PRIVILEGE_OP);
+}

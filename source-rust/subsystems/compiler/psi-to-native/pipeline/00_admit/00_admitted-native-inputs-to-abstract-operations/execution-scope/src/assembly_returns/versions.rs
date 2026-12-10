@@ -14,8 +14,9 @@ pub(super) fn derive(
     if machine.blocks.first().map(|block| block.id) != Some(machine.entry) {
         return Err("the physical assembly range must begin at its callable entry".into());
     }
-    let mut versions = Vec::new();
+    let mut versions = Vec::with_capacity(machine.blocks.len());
     let mut incoming: Vec<(ValueId, AssemblyRegisterVersion)> = Vec::new();
+    let mut arrived: Vec<(ValueId, AssemblyRegisterVersion)> = Vec::new();
     for (index, block) in machine.blocks.iter().enumerate() {
         if block
             .operations
@@ -76,7 +77,8 @@ pub(super) fn derive(
                         "assembly edge bindings do not cover the receiver's register values".into(),
                     );
                 }
-                let mut arrived = Vec::with_capacity(registers.len());
+                arrived.clear();
+                arrived.reserve(registers.len().saturating_sub(arrived.capacity()));
                 for ((&view, &argument), parameter) in
                     registers.iter().zip(arguments).zip(&next.parameters)
                 {
@@ -84,7 +86,7 @@ pub(super) fn derive(
                     versions.push(version);
                     arrived.push((parameter.id, version));
                 }
-                incoming = arrived;
+                std::mem::swap(&mut incoming, &mut arrived);
             }
             (
                 Some(AssemblyExitConstraint::ScalarReturn(view)),

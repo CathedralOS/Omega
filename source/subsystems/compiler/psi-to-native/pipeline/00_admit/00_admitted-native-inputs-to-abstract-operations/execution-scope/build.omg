@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use execution_scope_test.omg as estest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_execution_scope" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/target-bound-program/execution-reach" }));
+    _ = builder.tests.group::<|estest|::ExecutionScopeTests::run, |estest|::with_scope_bufs>();
+}

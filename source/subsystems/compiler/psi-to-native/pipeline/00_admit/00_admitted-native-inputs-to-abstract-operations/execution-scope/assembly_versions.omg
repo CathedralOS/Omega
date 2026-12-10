@@ -1,0 +1,443 @@
+// Bind register observations on a linear assembly CFG to the SSA operations that establish them.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/assembly_returns/versions.rs` 1:1.
+
+public const VER_OK: u8 = 0u8;
+public const VER_ERR_ENTRY_NOT_FIRST: u8 = 1u8;
+public const VER_ERR_UNSUPPORTED_OP: u8 = 2u8;
+public const VER_ERR_WORKING_REGISTER: u8 = 3u8;
+public const VER_ERR_NO_DEFINITION: u8 = 4u8;
+public const VER_ERR_ADJACENT_TARGET: u8 = 5u8;
+public const VER_ERR_EDGE_BINDINGS: u8 = 6u8;
+public const VER_ERR_EXIT_SHAPE: u8 = 7u8;
+public const VER_ERR_CAPACITY: u8 = 8u8;
+
+// Assembly exit constraint tags.
+public const ASM_EXIT_NONE: u8 = 0u8;
+public const ASM_EXIT_ADJACENT: u8 = 1u8;
+public const ASM_EXIT_SCALAR_RETURN: u8 = 2u8;
+public const ASM_EXIT_HARDWARE_ENTRY: u8 = 3u8;
+
+// Block terminator tags.
+public const TERM_OTHER: u8 = 0u8;
+public const TERM_JUMP: u8 = 1u8;
+public const TERM_RETURN: u8 = 2u8;
+public const TERM_RETURN_UNIT: u8 = 3u8;
+public const TERM_RETURN_STRUCTURAL: u8 = 4u8;
+public const TERM_PRIVILEGE_EXIT: u8 = 5u8;
+
+public data AsmRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data AsmOpDesc [copy] {
+    op_id: u64;
+    is_int_const: bool;
+    has_scalar_result: bool;
+    result_value_id: u64;
+    literal_value: u64;
+}
+
+public data AsmBlockDesc [copy] {
+    block_id: u64;
+    ops_range: AsmRange;
+    params_range: AsmRange;
+    exit_kind: u8;
+    // For ASM_EXIT_SCALAR_RETURN: register view id; for ASM_EXIT_HARDWARE_ENTRY: hw entry tag.
+    exit_tag: u32;
+    exit_target_block: u64;
+    exit_regs_range: AsmRange;
+    term_kind: u8;
+    term_edge_id: u64;
+    term_target_block: u64;
+    term_return_value: u64;
+    term_args_range: AsmRange;
+}
+
+public data AssemblyRegisterVersion [copy] {
+    edge_id: u64;
+    view_id: u32;
+    value_id: u64;
+    operation_id: u64;
+    immediate_value: u64;
+}
+
+data IncomingBinding [copy] {
+    param_value_id: u64;
+    version: AssemblyRegisterVersion;
+}
+
+public data DeriveVersionsResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine all_ops_are_int_const(
+    ops: @[AsmOpDesc],
+    i: u64
+) -> bool
+    requires i <= ops.length
+    terminates by ops.length - i
+{
+    match i < ops.length {
+        false -> true,
+        _ ->
+            match ops[i].is_int_const {
+                true -> all_ops_are_int_const(ops, i + 1u64),
+                _ -> false
+            }
+    }
+}
+
+data OptVersion [copy] {
+    found: bool;
+    version: AssemblyRegisterVersion;
+}
+
+machine empty_ver(
+) -> AssemblyRegisterVersion {
+    AssemblyRegisterVersion {
+        edge_id: 0u64,
+        view_id: 0u32,
+        value_id: 0u64,
+        operation_id: 0u64,
+        immediate_value: 0u64
+    }
+}
+
+machine find_incoming(
+    incoming: @[IncomingBinding; 16],
+    len: u64,
+    value_id: u64,
+    i: u64
+) -> OptVersion
+    requires len <= 16u64 && i <= len
+    terminates by len - i
+{
+    match i < len {
+        false -> OptVersion { found: false, version: empty_ver() },
+        _ ->
+            match incoming[i].param_value_id == value_id {
+                true -> OptVersion { found: true, version: incoming[i].version },
+                _ -> find_incoming(incoming, len, value_id, i + 1u64)
+            }
+    }
+}
+
+machine find_const_def(
+    ops: @[AsmOpDesc],
+    value_id: u64,
+    i: u64
+) -> OptVersion
+    requires i <= ops.length
+    terminates by ops.length - i
+{
+    match i < ops.length {
+        false -> OptVersion { found: false, version: empty_ver() },
+        _ -> {
+            let op: AsmOpDesc = ops[i];
+            match op.has_scalar_result && op.result_value_id == value_id && op.is_int_const {
+                true ->
+                    OptVersion {
+                        found: true,
+                        version: AssemblyRegisterVersion {
+                            edge_id: 0u64,
+                            view_id: 0u32,
+                            value_id: value_id,
+                            operation_id: op.op_id,
+                            immediate_value: op.literal_value
+                        }
+                    },
+                _ -> find_const_def(ops, value_id, i + 1u64)
+            }
+        }
+    }
+}
+
+data ObserveOutcome [copy] {
+    status: u8;
+    version: AssemblyRegisterVersion;
+}
+
+machine observe_register_value(
+    result_view: u32,
+    edge_id: u64,
+    view_id: u32,
+    value_id: u64,
+    incoming: @[IncomingBinding; 16],
+    incoming_len: u64,
+    block_ops: @[AsmOpDesc]
+) -> ObserveOutcome
+    requires incoming_len <= 16u64
+{
+    match view_id != result_view {
+        true -> ObserveOutcome { status: VER_ERR_WORKING_REGISTER, version: empty_ver() },
+        _ -> {
+            let prior: OptVersion = find_incoming(incoming, incoming_len, value_id, 0u64);
+            match prior.found {
+                true ->
+                    ObserveOutcome {
+                        status: VER_OK,
+                        version: AssemblyRegisterVersion {
+                            edge_id: edge_id,
+                            view_id: view_id,
+                            value_id: prior.version.value_id,
+                            operation_id: prior.version.operation_id,
+                            immediate_value: prior.version.immediate_value
+                        }
+                    },
+                _ -> {
+                    let def: OptVersion = find_const_def(block_ops, value_id, 0u64);
+                    match def.found {
+                        false -> ObserveOutcome { status: VER_ERR_NO_DEFINITION, version: empty_ver() },
+                        _ ->
+                            ObserveOutcome {
+                                status: VER_OK,
+                                version: AssemblyRegisterVersion {
+                                    edge_id: edge_id,
+                                    view_id: view_id,
+                                    value_id: value_id,
+                                    operation_id: def.version.operation_id,
+                                    immediate_value: def.version.immediate_value
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AdjacentFillResult [copy] {
+    status: u8;
+    out_count: u64;
+    arrived_len: u64;
+}
+
+machine fill_adjacent_bindings(
+    result_view: u32,
+    edge_id: u64,
+    regs: @[u32],
+    args: @[u64],
+    next_params: @[u64],
+    incoming: @[IncomingBinding; 16],
+    incoming_len: u64,
+    block_ops: @[AsmOpDesc],
+    arrived: @mutable [IncomingBinding; 16],
+    out_versions: @mutable [AssemblyRegisterVersion],
+    out_count: u64,
+    i: u64
+) -> AdjacentFillResult
+    requires incoming_len <= 16u64
+        && regs.length == args.length
+        && regs.length == next_params.length
+        && regs.length <= 16u64
+        && i <= regs.length
+        && out_count <= out_versions.length
+    terminates by regs.length - i
+{
+    match i < regs.length {
+        false -> AdjacentFillResult {
+                status: VER_OK,
+                out_count: out_count,
+                arrived_len: regs.length
+            },
+        _ -> {
+            let obs: ObserveOutcome = observe_register_value(result_view, edge_id, regs[i], args[i], incoming, incoming_len, block_ops);
+            match obs.status != VER_OK {
+                true -> AdjacentFillResult { status: obs.status, out_count: out_count, arrived_len: 0u64 },
+                _ ->
+                    match out_count >= out_versions.length {
+                        true -> AdjacentFillResult {
+                                status: VER_ERR_CAPACITY,
+                                out_count: out_count,
+                                arrived_len: 0u64
+                            },
+                        _ -> {
+                            out_versions[out_count] = obs.version;
+                            arrived[i] = IncomingBinding { param_value_id: next_params[i], version: obs.version };
+                            fill_adjacent_bindings(
+                                result_view,
+                                edge_id,
+                                regs,
+                                args,
+                                next_params,
+                                incoming,
+                                incoming_len,
+                                block_ops,
+                                arrived,
+                                out_versions,
+                                out_count + 1u64,
+                                i + 1u64
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine derive_assembly_register_versions(
+    entry_block_id: u64,
+    result_view: u32,
+    blocks: @[AsmBlockDesc],
+    ops: @[AsmOpDesc],
+    block_params: @[u64],
+    exit_regs: @[u32],
+    term_args: @[u64],
+    out_versions: @mutable [AssemblyRegisterVersion]
+) -> DeriveVersionsResult {
+    match blocks.length == 0u64 || blocks[0u64].block_id != entry_block_id {
+        true -> DeriveVersionsResult { status: VER_ERR_ENTRY_NOT_FIRST, count: 0u64 },
+        _ -> {
+            let z: IncomingBinding = IncomingBinding { param_value_id: 0u64, version: empty_ver() };
+            mutable incoming: [IncomingBinding; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
+            derive_blocks_loop(result_view, blocks, ops, block_params, exit_regs, term_args, @mutable incoming, 0u64, out_versions, 0u64, 0u64)
+        }
+    }
+}
+
+machine copy_incoming_loop(
+    dst: @mutable [IncomingBinding; 16],
+    src: @[IncomingBinding; 16],
+    len: u64,
+    i: u64
+)
+    requires len <= 16u64 && i <= len
+    terminates by len - i
+{
+    match i < len {
+        false -> {
+        },
+        _ -> {
+            dst[i] = src[i];
+            copy_incoming_loop(dst, src, len, i + 1u64)
+        }
+    }
+}
+
+machine derive_blocks_loop(
+    result_view: u32,
+    blocks: @[AsmBlockDesc],
+    ops: @[AsmOpDesc],
+    block_params: @[u64],
+    exit_regs: @[u32],
+    term_args: @[u64],
+    incoming: @mutable [IncomingBinding; 16],
+    incoming_len: u64,
+    out_versions: @mutable [AssemblyRegisterVersion],
+    out_count: u64,
+    index: u64
+) -> DeriveVersionsResult
+    requires incoming_len <= 16u64 && out_count <= out_versions.length && index <=
+    blocks.length
+    terminates by
+    blocks.length - index
+{
+    match index < blocks.length {
+        false -> DeriveVersionsResult { status: VER_OK, count: out_count },
+        _ -> {
+            let b: AsmBlockDesc = blocks[index];
+            match b.ops_range.start <= b.ops_range.end && b.ops_range.end <= ops.length {
+                false -> DeriveVersionsResult { status: VER_ERR_UNSUPPORTED_OP, count: 0u64 },
+                _ -> {
+                    let b_ops: @[AsmOpDesc] = @ops[b.ops_range.start..b.ops_range.end];
+                    match !all_ops_are_int_const(b_ops, 0u64) {
+                        true -> DeriveVersionsResult { status: VER_ERR_UNSUPPORTED_OP, count: 0u64 },
+                        _ ->
+                            match b.exit_kind == ASM_EXIT_ADJACENT && b.term_kind == TERM_JUMP {
+                                true ->
+                                    match index + 1u64 < blocks.length && blocks[index + 1u64].block_id == b.exit_target_block && blocks[index + 1u64].block_id == b.term_target_block {
+                                        false -> DeriveVersionsResult { status: VER_ERR_ADJACENT_TARGET, count: 0u64 },
+                                        _ -> {
+                                            let nb: AsmBlockDesc = blocks[index + 1u64];
+                                            let r_ok: bool = b.exit_regs_range.start <= b.exit_regs_range.end && b.exit_regs_range.end <= exit_regs.length;
+                                            let a_ok: bool = b.term_args_range.start <= b.term_args_range.end && b.term_args_range.end <= term_args.length;
+                                            let p_ok: bool = nb.params_range.start <= nb.params_range.end && nb.params_range.end <= block_params.length;
+                                            match !r_ok || !a_ok || !p_ok {
+                                                true -> DeriveVersionsResult { status: VER_ERR_EDGE_BINDINGS, count: 0u64 },
+                                                _ -> {
+                                                    let regs: @[u32] = @exit_regs[b.exit_regs_range.start..b.exit_regs_range.end];
+                                                    let args: @[u64] = @term_args[b.term_args_range.start..b.term_args_range.end];
+                                                    let params: @[u64] = @block_params[nb.params_range.start..nb.params_range.end];
+                                                    match regs.length != args.length || regs.length != params.length || regs.length > 16u64 {
+                                                        true -> DeriveVersionsResult { status: VER_ERR_EDGE_BINDINGS, count: 0u64 },
+                                                        _ -> {
+                                                            let z: IncomingBinding = IncomingBinding { param_value_id: 0u64, version: empty_ver() };
+                                                            mutable arrived: [IncomingBinding; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
+                                                            let fill: AdjacentFillResult = fill_adjacent_bindings(
+                                                                result_view,
+                                                                b.term_edge_id,
+                                                                regs,
+                                                                args,
+                                                                params,
+                                                                incoming,
+                                                                incoming_len,
+                                                                b_ops,
+                                                                @mutable arrived,
+                                                                out_versions,
+                                                                out_count,
+                                                                0u64
+                                                            );
+                                                            match fill.status != VER_OK {
+                                                                true -> DeriveVersionsResult { status: fill.status, count: 0u64 },
+                                                                _ ->
+                                                                    match fill.out_count <= out_versions.length && fill.arrived_len <= 16u64 {
+                                                                        false -> DeriveVersionsResult { status: VER_ERR_CAPACITY, count: 0u64 },
+                                                                        _ -> {
+                                                                            copy_incoming_loop(incoming, @arrived, fill.arrived_len, 0u64);
+                                                                            derive_blocks_loop(
+                                                                                result_view,
+                                                                                blocks,
+                                                                                ops,
+                                                                                block_params,
+                                                                                exit_regs,
+                                                                                term_args,
+                                                                                incoming,
+                                                                                fill.arrived_len,
+                                                                                out_versions,
+                                                                                fill.out_count,
+                                                                                index + 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                _ ->
+                                    match b.exit_kind == ASM_EXIT_SCALAR_RETURN && b.term_kind == TERM_RETURN && index + 1u64 == blocks.length {
+                                        true -> {
+                                            let obs: ObserveOutcome = observe_register_value(
+                                                result_view,
+                                                b.term_edge_id,
+                                                b.exit_tag,
+                                                b.term_return_value,
+                                                incoming,
+                                                incoming_len,
+                                                b_ops
+                                            );
+                                            match obs.status != VER_OK {
+                                                true -> DeriveVersionsResult { status: obs.status, count: 0u64 },
+                                                _ ->
+                                                    match out_count >= out_versions.length {
+                                                        true -> DeriveVersionsResult { status: VER_ERR_CAPACITY, count: 0u64 },
+                                                        _ -> {
+                                                            out_versions[out_count] = obs.version;
+                                                            DeriveVersionsResult { status: VER_OK, count: out_count + 1u64 }
+                                                        }
+                                                    }
+                                            }
+                                        },
+                                        _ -> DeriveVersionsResult { status: VER_ERR_EXIT_SHAPE, count: 0u64 }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
