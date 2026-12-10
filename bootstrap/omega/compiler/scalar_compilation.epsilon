@@ -273,6 +273,7 @@ data OmegaScalarCompiler {
     param_write_end: [i32; 16384];
     result_bound_min: [i32; 16384];
     result_bound_max: [i32; 16384];
+    result_bound_flags: [i32; 16384];
     parameter_types: [i32; 16384];
     transition_targets: [i32; 16384];
     terminal_loans: OmegaTerminalLoanUses;
@@ -4923,6 +4924,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.rank_limits[index] = -1;
         self.result_bound_min[index] = -1;
         self.result_bound_max[index] = -1;
+        self.result_bound_flags[index] = 0;
         self.reset_param_writes(index);
         self.state_effects[index] = 0;
         transition self.state_block_bound(index) {
