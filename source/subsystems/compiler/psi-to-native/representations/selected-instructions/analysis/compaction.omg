@@ -666,18 +666,82 @@ public machine renumber_function(
     let set_c: u64 = f.settlement_count;
     match bc <= COMP_MAX_BLOCKS && ic <= COMP_MAX_INSTS && su_c <= COMP_MAX_SUCCS && vc <= COMP_MAX_VREGS && cc <= COMP_MAX_REFS && mc <= COMP_MAX_REFS
             && set_c <= COMP_MAX_REFS {
-        true -> {
-            renumber_clear(@mutable sc.renumber_a, COMP_MAX_IDS);
-            renumber_clear(@mutable sc.renumber_b, COMP_MAX_IDS);
-            assign_blocks(f, @mutable sc.renumber_a, bc, 0u64);
-            f.entry_block = renumber_get(@sc.renumber_a, f.entry_block);
-            renumber_blocks_and_insts(f, @sc.renumber_a, @mutable sc.renumber_b, bc, 0u64, 0u32);
-            rewrite_vreg_origins(f, @sc.renumber_a, @sc.renumber_b, vc, 0u64);
-            rewrite_u32_table(@mutable f.call_insts, @sc.renumber_b, cc, 0u64);
-            rewrite_u32_table(@mutable f.mem_access_insts, @sc.renumber_b, mc, 0u64);
-            rewrite_u32_table(@mutable f.settlement_blocks, @sc.renumber_a, set_c, 0u64);
-        },
+        true ->
+            match blocks_and_insts_are_dense(f, bc, 0u64, 0u32) {
+                true -> {
+                },
+                _ -> {
+                    renumber_clear(@mutable sc.renumber_a, COMP_MAX_IDS);
+                    renumber_clear(@mutable sc.renumber_b, COMP_MAX_IDS);
+                    assign_blocks(f, @mutable sc.renumber_a, bc, 0u64);
+                    f.entry_block = renumber_get(@sc.renumber_a, f.entry_block);
+                    renumber_blocks_and_insts(f, @sc.renumber_a, @mutable sc.renumber_b, bc, 0u64, 0u32);
+                    rewrite_vreg_origins(f, @sc.renumber_a, @sc.renumber_b, vc, 0u64);
+                    rewrite_u32_table(@mutable f.call_insts, @sc.renumber_b, cc, 0u64);
+                    rewrite_u32_table(@mutable f.mem_access_insts, @sc.renumber_b, mc, 0u64);
+                    rewrite_u32_table(@mutable f.settlement_blocks, @sc.renumber_a, set_c, 0u64);
+                }
+            },
         _ -> {
+        }
+    }
+
+    machine inst_range_is_dense(
+        f: @SelectedFunction,
+        base: u64,
+        len: u64,
+        i: u64,
+        expected: u32
+    ) -> bool
+        requires i <= len && base <= COMP_MAX_INSTS && len <= COMP_MAX_INSTS - base
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                transition f.insts[base + i].id != expected {
+                    true -> false,
+                    _ -> inst_range_is_dense(f, base, len, i + 1u64, expected +% 1u32)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine blocks_and_insts_are_dense(
+        f: @SelectedFunction,
+        n: u64,
+        i: u64,
+        next_inst: u32
+    ) -> bool
+        requires i <= n && n <= COMP_MAX_BLOCKS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                transition f.blocks[i].id != (i as u32) {
+                    true -> false,
+                    _ -> {
+                        let is: u64 = f.blocks[i].inst_start as u64;
+                        let il: u64 = f.blocks[i].inst_len as u64;
+                        let body_ok: bool = match is <= COMP_MAX_INSTS && il <= COMP_MAX_INSTS - is {
+                            true -> inst_range_is_dense(f, is, il, 0u64, next_inst),
+                            _ -> false
+                        };
+                        transition body_ok {
+                            false -> false,
+                            _ -> {
+                                let after_body: u32 = next_inst +% (il as u32);
+                                let ti: u64 = f.blocks[i].term_inst_idx as u64;
+                                transition ti < COMP_MAX_INSTS && f.insts[ti].id == after_body {
+                                    false -> false,
+                                    _ -> blocks_and_insts_are_dense(f, n, i + 1u64, after_body +% 1u32)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> true
         }
     }
 

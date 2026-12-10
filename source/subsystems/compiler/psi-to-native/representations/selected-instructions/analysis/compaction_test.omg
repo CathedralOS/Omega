@@ -191,4 +191,10 @@ public machine test_prune_dead_metadata_and_renumber_function(
     require_true(bufs.func.call_insts[0u64] == 1u32);
     require_true(bufs.func.mem_access_insts[0u64] == 0u32);
     require_true(bufs.func.settlement_blocks[0u64] == 1u32);
+
+    // Calling renumber_function a second time hits the dense fast path without altering ids.
+    |comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch);
+    require_true(bufs.func.entry_block == 0u32 && bufs.func.blocks[0u64].id == 0u32 && bufs.func.blocks[1u64].id == 1u32);
+    require_true(bufs.func.insts[0u64].id == 0u32 && bufs.func.insts[1u64].id == 1u32 && bufs.func.insts[2u64].id == 2u32);
+    require_true(bufs.func.call_insts[0u64] == 1u32 && bufs.func.settlement_blocks[0u64] == 1u32);
 }
