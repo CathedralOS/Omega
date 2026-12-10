@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use authorization_test.omg as atest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_artifact_authorization" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|atest|::AuthorizationTests::run, |atest|::with_authorization_bufs>();
+}

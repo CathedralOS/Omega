@@ -1570,6 +1570,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     ),
     ("source/subsystems/compiler/psi", "compiler_psi"),
     (
+        "source/subsystems/compiler/psi/artifact/authorization",
+        "psi_artifact_authorization",
+    ),
+    (
         "source/subsystems/compiler/psi/artifact/optimization-selections",
         "psi_optimization_selections",
     ),

@@ -56,39 +56,62 @@ impl ProductSchemaCustody {
         questions: &SelectionQuestions,
     ) -> Self {
         let module = artifact.module();
-        let mut requests = std::collections::BTreeMap::new();
-        for request in &module.interfaces.calling_policy_requests {
+        let policy_requests = &module.interfaces.calling_policy_requests;
+        let entry_contracts = &module.interfaces.program_entry_contracts;
+        if policy_requests.is_empty() && entry_contracts.is_empty() {
+            return Self {
+                artifact: artifact.custody_identity(),
+                declarations: Vec::new(),
+            };
+        }
+        let mut requests: Vec<(&str, SchemaDeclaration)> =
+            Vec::with_capacity(policy_requests.len() + entry_contracts.len());
+        for request in policy_requests {
             if let Ok(identity) = request.declaration.as_ref()
                 && let Some(name) = module.identities.text(*identity)
             {
-                requests
-                    .entry(name)
-                    .or_insert_with(|| SchemaDeclaration::new(*identity))
-                    .calling_policy = true;
-            }
-        }
-        for contract in &module.interfaces.program_entry_contracts {
-            let identity = contract.schema_declaration;
-            if let Some(name) = module.identities.text(identity) {
-                requests
-                    .entry(name)
-                    .or_insert_with(|| SchemaDeclaration::new(identity))
-                    .entry = true;
-            }
-        }
-        for (_, row) in questions.declarations.iter() {
-            if row.purpose == SelectionPurpose::Product
-                && let Some(schema) = requests.get_mut(row.identity.as_str())
-            {
-                if let Some(previous) = schema.owner {
-                    schema.conflicting |= previous != row.custody;
-                } else {
-                    schema.owner = Some(row.custody);
+                match requests.binary_search_by_key(&name, |&(key, _)| key) {
+                    Ok(index) => requests[index].1.calling_policy = true,
+                    Err(index) => {
+                        let mut decl = SchemaDeclaration::new(*identity);
+                        decl.calling_policy = true;
+                        requests.insert(index, (name, decl));
+                    }
                 }
             }
         }
-        let mut declarations: Vec<_> = requests.into_values().collect();
-        declarations.sort_unstable_by_key(|row| row.identity);
+        for contract in entry_contracts {
+            let identity = contract.schema_declaration;
+            if let Some(name) = module.identities.text(identity) {
+                match requests.binary_search_by_key(&name, |&(key, _)| key) {
+                    Ok(index) => requests[index].1.entry = true,
+                    Err(index) => {
+                        let mut decl = SchemaDeclaration::new(identity);
+                        decl.entry = true;
+                        requests.insert(index, (name, decl));
+                    }
+                }
+            }
+        }
+        if !requests.is_empty() {
+            for (_, row) in questions.declarations.iter() {
+                if row.purpose == SelectionPurpose::Product
+                    && let Ok(index) =
+                        requests.binary_search_by_key(&row.identity.as_str(), |&(key, _)| key)
+                {
+                    let schema = &mut requests[index].1;
+                    if let Some(previous) = schema.owner {
+                        schema.conflicting |= previous != row.custody;
+                    } else {
+                        schema.owner = Some(row.custody);
+                    }
+                }
+            }
+        }
+        let mut declarations: Vec<_> = requests.into_iter().map(|(_, decl)| decl).collect();
+        if declarations.len() > 1 {
+            declarations.sort_unstable_by_key(|row| row.identity);
+        }
         Self {
             artifact: artifact.custody_identity(),
             declarations,
@@ -238,21 +261,38 @@ type CarrierSource<'module> = (
     &'module terminal_psi::StructuralTypeDeclaration,
 );
 
-fn is_generated_accessor_boundary(
+fn generated_accessor_boundaries(
     module: &TerminalModule,
-    boundary: semantic_vocabulary::BoundaryMachineId,
-) -> bool {
-    module.access.access_view_plans.iter().any(|plan| {
-        plan.fields.iter().any(|field| {
-            field
-                .operations
-                .iter()
-                .any(|operation| operation.boundary == boundary)
-        })
-    })
+) -> Vec<semantic_vocabulary::BoundaryMachineId> {
+    if module.access.access_view_plans.is_empty() {
+        return Vec::new();
+    }
+    let mut boundaries = Vec::new();
+    for plan in &module.access.access_view_plans {
+        for field in &plan.fields {
+            for operation in &field.operations {
+                boundaries.push(operation.boundary);
+            }
+        }
+    }
+    if boundaries.len() > 1 {
+        boundaries.sort_unstable();
+        boundaries.dedup();
+    }
+    boundaries
 }
 
-fn actual_calls(module: &TerminalModule) -> Result<Vec<(CallCoordinate, ActualCall<'_>)>, String> {
+fn is_generated_accessor(
+    generated_accessors: &[semantic_vocabulary::BoundaryMachineId],
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    !generated_accessors.is_empty() && generated_accessors.binary_search(&boundary).is_ok()
+}
+
+fn actual_calls<'module>(
+    module: &'module TerminalModule,
+    generated_accessors: &[semantic_vocabulary::BoundaryMachineId],
+) -> Result<Vec<(CallCoordinate, ActualCall<'module>)>, String> {
     let mut calls = Vec::new();
     for machine in &module.machines {
         for call in machine.module_invocations() {
@@ -287,7 +327,7 @@ fn actual_calls(module: &TerminalModule) -> Result<Vec<(CallCoordinate, ActualCa
             ));
         }
         for call in machine.boundary_invocations() {
-            if is_generated_accessor_boundary(module, call.boundary) {
+            if is_generated_accessor(generated_accessors, call.boundary) {
                 continue;
             }
             calls.push((
@@ -327,9 +367,11 @@ fn actual_calls(module: &TerminalModule) -> Result<Vec<(CallCoordinate, ActualCa
             }
         }
     }
-    calls.sort_unstable_by_key(|(site, _)| *site);
-    if calls.windows(2).any(|rows| rows[0].0 == rows[1].0) {
-        return Err("published selection has repeated invocation coordinates".into());
+    if calls.len() > 1 {
+        calls.sort_unstable_by_key(|(site, _)| *site);
+        if calls.windows(2).any(|rows| rows[0].0 == rows[1].0) {
+            return Err("published selection has repeated invocation coordinates".into());
+        }
     }
     Ok(calls)
 }
@@ -529,9 +571,10 @@ pub fn validate_selection_questions(
         })()
         .map_err(|reason| question_failure(packet, id, row, reason))?;
     }
-    let calls = actual_calls(module)?;
-    let mut origins = Vec::new();
-    let mut boundary_origins = Vec::new();
+    let generated_accessors = generated_accessor_boundaries(module);
+    let calls = actual_calls(module, &generated_accessors)?;
+    let mut origins = Vec::with_capacity(module.machines.len());
+    let mut boundary_origins = Vec::with_capacity(module.interfaces.boundary_machines.len());
     let mut structures = Vec::new();
     let mut constructed = Vec::new();
     for machine in &module.machines {
@@ -541,9 +584,11 @@ pub fn validate_selection_questions(
             }
         }
     }
-    constructed.sort_unstable_by_key(|(site, _)| *site);
-    if constructed.windows(2).any(|rows| rows[0].0 == rows[1].0) {
-        return Err("published selection repeats a descriptor construction coordinate".into());
+    if constructed.len() > 1 {
+        constructed.sort_unstable_by_key(|(site, _)| *site);
+        if constructed.windows(2).any(|rows| rows[0].0 == rows[1].0) {
+            return Err("published selection repeats a descriptor construction coordinate".into());
+        }
     }
     // Establish original declarations before checking calls into a folded body.
     for join in &packet.joins {
@@ -604,9 +649,13 @@ pub fn validate_selection_questions(
             _ => (),
         }
     }
-    structures.sort_unstable_by_key(|(key, _)| *key);
-    structures.dedup_by_key(|(key, _)| *key);
-    origins.sort_unstable();
+    if structures.len() > 1 {
+        structures.sort_unstable_by_key(|(key, _)| *key);
+        structures.dedup_by_key(|(key, _)| *key);
+    }
+    if origins.len() > 1 {
+        origins.sort_unstable();
+    }
     // A declaration starts at one head of an emitted machine, with one
     // exception. When calls that cycle among nested machines are folded into
     // each machine of the cycle, a machine's own declaration starts both at its
@@ -627,12 +676,14 @@ pub fn validate_selection_questions(
             return Err("source selection repeats a machine origin".into());
         }
     }
-    boundary_origins.sort_unstable_by_key(|(key, _)| *key);
-    if boundary_origins
-        .windows(2)
-        .any(|rows| rows[0].0 == rows[1].0)
-    {
-        return Err("source selection repeats a boundary origin".into());
+    if boundary_origins.len() > 1 {
+        boundary_origins.sort_unstable_by_key(|(key, _)| *key);
+        if boundary_origins
+            .windows(2)
+            .any(|rows| rows[0].0 == rows[1].0)
+        {
+            return Err("source selection repeats a boundary origin".into());
+        }
     }
     for machine in &module.machines {
         let checked = machine
@@ -652,14 +703,14 @@ pub fn validate_selection_questions(
         }
     }
     if module.interfaces.boundary_machines.iter().any(|row| {
-        !is_generated_accessor_boundary(module, row.id)
+        !is_generated_accessor(&generated_accessors, row.id)
             && lookup(&boundary_origins, row.id).is_none()
     }) {
         return Err("published boundary has no source selection origin".into());
     }
     let mut covered_calls = vec![false; calls.len()];
     let mut covered_values = vec![false; constructed.len()];
-    let mut joined_questions = Vec::new();
+    let mut joined_questions = Vec::with_capacity(calls.len() + constructed.len());
     let mut folded_edges = Vec::new();
     for join in &packet.joins {
         match join {
@@ -824,9 +875,11 @@ pub fn validate_selection_questions(
             _ => (),
         }
     }
-    folded_edges.sort_unstable();
-    if folded_edges.windows(2).any(|rows| rows[0] == rows[1]) {
-        return Err("folded selection repeats an emitted head edge".into());
+    if folded_edges.len() > 1 {
+        folded_edges.sort_unstable();
+        if folded_edges.windows(2).any(|rows| rows[0] == rows[1]) {
+            return Err("folded selection repeats an emitted head edge".into());
+        }
     }
     if let Some(position) = covered_calls.iter().position(|covered| !covered) {
         return Err(format!(
@@ -839,7 +892,9 @@ pub fn validate_selection_questions(
             "published descriptor construction lacks its exact source selection question".into(),
         );
     }
-    joined_questions.sort_unstable();
+    if joined_questions.len() > 1 {
+        joined_questions.sort_unstable();
+    }
     for (id, row) in packet.questions.iter() {
         if row.form != SelectionForm::Published {
             continue;
