@@ -1414,6 +1414,10 @@ fn rematerializable_kind(
         .instruction_index_in_block(block_index, definition)?;
     let defined = body.blocks[block_index].instructions.get(inst_index)?;
     match defined.kind {
+        // Hosted targets regenerate a zero vector with one MOVI or VPXOR.
+        selected_instructions::SelectedInstructionKind::PackedMaterializeZero => {
+            Some(RematerializableKind::CheapImmediate)
+        }
         selected_instructions::SelectedInstructionKind::MaterializeI64 { value } => {
             let bits = match value {
                 semantic_vocabulary::IntegerValue::Signed(v) => v as i64 as u64,
