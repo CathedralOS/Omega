@@ -1,0 +1,953 @@
+// 1:1 Omega port of Cooper-Harvey-Kennedy iterative dominators and Euler-tour
+// dominance forest intervals from
+// `psi/semantics/src/execution/control_graph/dominance.rs`.
+
+public const NO_SLOT: u64 = 18446744073709551615u64;
+public const MAX_BLOCKS: u64 = 64u64;
+
+public data DominanceInterval [copy] {
+    has_parent: bool;
+    parent: u64;
+    traversal_start: u64;
+    traversal_end: u64;
+    depth: u64;
+}
+
+public machine empty_interval(
+) -> DominanceInterval {
+    DominanceInterval {
+        has_parent: false,
+        parent: 0u64,
+        traversal_start: 0u64,
+        traversal_end: 0u64,
+        depth: 0u64
+    }
+}
+
+public machine dominates(
+    def_iv: DominanceInterval,
+    use_iv: DominanceInterval
+) -> bool {
+    def_iv.traversal_start <= use_iv.traversal_start && use_iv.traversal_start < def_iv.traversal_end
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of `dominance::intersect`.
+public machine intersect(
+    first: u64,
+    second: u64,
+    immediate: @[u64],
+    limit: u64
+) -> u64
+    requires limit <= 65u64 && limit <= immediate.length && first < limit && second < limit
+{
+    walk(first, second, immediate, limit, limit * 2u64)
+
+    machine walk(
+        a: u64,
+        b: u64,
+        immediate: @[u64],
+        limit: u64,
+        fuel: u64
+    ) -> u64
+        requires limit <= immediate.length && a < limit && b < limit
+        terminates by fuel
+    {
+        transition fuel > 0u64 && a != b {
+            true ->
+                match a > b {
+                    true -> {
+                        let next_a: u64 = immediate[a];
+                        match next_a < limit {
+                            true -> walk(next_a, b, immediate, limit, fuel - 1u64),
+                            _ -> 0u64
+                        }
+                    },
+                    _ -> {
+                        let next_b: u64 = immediate[b];
+                        match next_b < limit {
+                            true -> walk(a, next_b, immediate, limit, fuel - 1u64),
+                            _ -> 0u64
+                        }
+                    }
+                },
+            _ -> a
+        }
+    }
+}
+
+/// 1:1 port of `dominance::ranked_immediate_dominators`.
+/// `pred_masks[b]` is a bitmask of predecessor slots for block `b`.
+/// Writes 1-based RPO ranks into `immediate_out[0..=count]` (rank 0 is virtual entry).
+/// Returns `false` if `ordered` is not a valid permutation, any predecessor bit is >= `count`,
+/// a non-RPO back-edge breaks Cooper-Harvey-Kennedy, or any block is unreachable.
+public machine ranked_immediate_dominators(
+    pred_masks: @[u64],
+    ordered: @[u64],
+    roots_mask: u64,
+    count: u64,
+    immediate_out: @mutable [u64]
+) -> bool
+    requires count <= MAX_BLOCKS && count <= pred_masks.length && count <= ordered.length && count + 1u64 <= immediate_out.length
+{
+    mutable positions: [u64; 64] = [
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT
+    ];
+    let valid_perm: bool = fill_positions(ordered, count, @mutable positions[..], 0u64);
+    let valid_preds: bool = valid_perm && check_preds(pred_masks, count, 0u64);
+    match valid_preds {
+        false -> false,
+        _ -> {
+            init_immediate(count, roots_mask, @positions[..], immediate_out, 0u64);
+            let ok: bool = fixpoint(pred_masks, ordered, roots_mask, count, @positions[..], immediate_out, 0u64);
+            ok && all_assigned(immediate_out, count + 1u64, 0u64)
+        }
+    }
+
+    machine fill_positions(
+        ordered: @[u64],
+        count: u64,
+        positions: @mutable [u64],
+        i: u64
+    ) -> bool
+        requires count <= MAX_BLOCKS && count <= ordered.length && positions.length == MAX_BLOCKS && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let block: u64 = ordered[i];
+                match block < count {
+                    false -> false,
+                    _ ->
+                        match positions[block] == NO_SLOT {
+                            false -> false,
+                            _ -> {
+                                positions[block] = i + 1u64;
+                                fill_positions(ordered, count, positions, i + 1u64)
+                            }
+                        }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine check_preds(
+        pred_masks: @[u64],
+        count: u64,
+        b: u64
+    ) -> bool
+        requires count <= MAX_BLOCKS && count <= pred_masks.length && b <= count
+        terminates by count - b
+    {
+        transition b < count {
+            true -> {
+                let valid_mask: u64 = match count == 64u64 {
+                    true -> 18446744073709551615u64,
+                    _ -> (1u64 << count) - 1u64
+                };
+                match (pred_masks[b] & ~valid_mask) != 0u64 {
+                    true -> false,
+                    _ -> check_preds(pred_masks, count, b + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine init_immediate(
+        count: u64,
+        roots_mask: u64,
+        positions: @[u64],
+        immediate_out: @mutable [u64],
+        i: u64
+    )
+        requires count <= MAX_BLOCKS && positions.length == MAX_BLOCKS && count + 1u64 <= immediate_out.length && i <= count + 1u64
+        terminates by count + 1u64 - i
+    {
+        transition i < count + 1u64 {
+            true -> {
+                immediate_out[i] = match i == 0u64 {
+                    true -> 0u64,
+                    _ -> NO_SLOT
+                };
+                init_immediate(count, roots_mask, positions, immediate_out, i + 1u64)
+            },
+            _ -> seed_roots(count, roots_mask, positions, immediate_out, 0u64)
+        }
+    }
+
+    machine seed_roots(
+        count: u64,
+        roots_mask: u64,
+        positions: @[u64],
+        immediate_out: @mutable [u64],
+        b: u64
+    )
+        requires count <= MAX_BLOCKS && positions.length == MAX_BLOCKS && count + 1u64 <= immediate_out.length && b <= count
+        terminates by count - b
+    {
+        transition b < count {
+            true -> {
+                match (roots_mask & bit_u64(b)) != 0u64 {
+                    true -> {
+                        let pos: u64 = positions[b];
+                        match pos <= count && pos < immediate_out.length {
+                            true -> {
+                                immediate_out[pos] = 0u64;
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                seed_roots(count, roots_mask, positions, immediate_out, b + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine fold_preds(
+        preds: u64,
+        count: u64,
+        positions: @[u64],
+        immediate_out: @[u64],
+        p: u64,
+        common: u64
+    ) -> u64
+        requires count <= MAX_BLOCKS && positions.length == MAX_BLOCKS && count + 1u64 <= immediate_out.length && p <= count
+        terminates by count - p
+    {
+        transition p < count {
+            true ->
+                match (preds & bit_u64(p)) == 0u64 {
+                    true -> fold_preds(preds, count, positions, immediate_out, p + 1u64, common),
+                    _ -> {
+                        let pred_rank: u64 = positions[p];
+                        let lim: u64 = count + 1u64;
+                        match pred_rank < lim && pred_rank < immediate_out.length && immediate_out[pred_rank] != NO_SLOT {
+                            false -> fold_preds(preds, count, positions, immediate_out, p + 1u64, common),
+                            _ -> {
+                                let next_common: u64 = match common == NO_SLOT {
+                                    true -> pred_rank,
+                                    _ ->
+                                        match common < lim {
+                                            true -> intersect(common, pred_rank, immediate_out, lim),
+                                            _ -> NO_SLOT
+                                        }
+                                };
+                                fold_preds(preds, count, positions, immediate_out, p + 1u64, next_common)
+                            }
+                        }
+                    }
+                },
+            _ -> common
+        }
+    }
+
+    machine sweep(
+        pred_masks: @[u64],
+        ordered: @[u64],
+        roots_mask: u64,
+        count: u64,
+        positions: @[u64],
+        immediate_out: @mutable [u64],
+        offset: u64,
+        changed: bool
+    ) -> u32
+        requires count <= MAX_BLOCKS
+            && count <= pred_masks.length
+            && count <= ordered.length
+            && positions.length == MAX_BLOCKS
+            && count + 1u64 <= immediate_out.length
+            && offset <= count
+        terminates by count - offset
+    {
+        transition offset < count {
+            true -> {
+                let block: u64 = ordered[offset];
+                match block >= count || block >= pred_masks.length {
+                    true -> 2u32,
+                    _ ->
+                        match (roots_mask & bit_u64(block)) != 0u64 {
+                            true -> sweep(pred_masks, ordered, roots_mask, count, positions, immediate_out, offset + 1u64, changed),
+                            _ -> {
+                                let position: u64 = offset + 1u64;
+                                let common: u64 = fold_preds(pred_masks[block], count, positions, immediate_out, 0u64, NO_SLOT);
+                                match common != NO_SLOT && common >= position {
+                                    true -> 2u32,
+                                    _ -> {
+                                        let did_change: bool = immediate_out[position] != common;
+                                        immediate_out[position] = common;
+                                        sweep(pred_masks, ordered, roots_mask, count, positions, immediate_out, offset + 1u64, changed || did_change)
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ ->
+                match changed {
+                    true -> 1u32,
+                    _ -> 0u32
+                }
+        }
+    }
+
+    machine fixpoint(
+        pred_masks: @[u64],
+        ordered: @[u64],
+        roots_mask: u64,
+        count: u64,
+        positions: @[u64],
+        immediate_out: @mutable [u64],
+        iter: u64
+    ) -> bool
+        requires count <= MAX_BLOCKS
+            && count <= pred_masks.length
+            && count <= ordered.length
+            && positions.length == MAX_BLOCKS
+            && count + 1u64 <= immediate_out.length
+            && iter <= count + 1u64
+        terminates by count + 1u64 - iter
+    {
+        transition iter < count + 1u64 {
+            true -> {
+                let status: u32 = sweep(pred_masks, ordered, roots_mask, count, positions, immediate_out, 0u64, false);
+                match status == 2u32 {
+                    true -> false,
+                    _ ->
+                        match status == 0u32 {
+                            true -> true,
+                            _ -> fixpoint(pred_masks, ordered, roots_mask, count, positions, immediate_out, iter + 1u64)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine all_assigned(
+        immediate_out: @[u64],
+        limit: u64,
+        i: u64
+    ) -> bool
+        requires limit <= immediate_out.length && i <= limit
+        terminates by limit - i
+    {
+        transition i < limit {
+            true ->
+                match immediate_out[i] == NO_SLOT {
+                    true -> false,
+                    _ -> all_assigned(immediate_out, limit, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+}
+
+/// 1:1 port of `dominance::dominance_forest`.
+public machine dominance_forest(
+    pred_masks: @[u64],
+    ordered: @[u64],
+    roots_mask: u64,
+    count: u64,
+    nodes_out: @mutable [DominanceInterval]
+) -> bool
+    requires count <= MAX_BLOCKS && count <= pred_masks.length && count <= ordered.length && count <= nodes_out.length
+{
+    mutable immediate: [u64; 65] = [
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT,
+        NO_SLOT
+    ];
+    let ok: bool = ranked_immediate_dominators(pred_masks, ordered, roots_mask, count, @mutable immediate[..]);
+    match ok {
+        false -> false,
+        _ -> {
+            mutable first_child: [u64; 65] = [
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT
+            ];
+            mutable next_sibling: [u64; 65] = [
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT
+            ];
+            link_children(@immediate[..], count, @mutable first_child[..], @mutable next_sibling[..], 1u64);
+            clear_nodes(nodes_out, count, 0u64);
+            mutable stack_parent: [u64; 65] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable stack_child: [u64; 65] = [
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT,
+                NO_SLOT
+            ];
+            stack_parent[0u64] = 0u64;
+            stack_child[0u64] = first_child[0u64];
+            euler_tour(
+                ordered,
+                count,
+                @first_child[..],
+                @next_sibling[..],
+                @mutable stack_parent[..],
+                @mutable stack_child[..],
+                nodes_out,
+                1u64,
+                0u64,
+                (count + 1u64) * 3u64
+            );
+            true
+        }
+    }
+
+    machine link_children(
+        immediate: @[u64],
+        count: u64,
+        first_child: @mutable [u64],
+        next_sibling: @mutable [u64],
+        pos: u64
+    )
+        requires count <= MAX_BLOCKS
+            && immediate.length == 65u64
+            && first_child.length == 65u64
+            && next_sibling.length == 65u64
+            && pos >= 1u64
+            && pos <= count + 1u64
+        terminates by count + 1u64 - pos
+    {
+        transition pos <= count {
+            true -> {
+                let parent: u64 = immediate[pos];
+                match parent <= count {
+                    true -> {
+                        next_sibling[pos] = first_child[parent];
+                        first_child[parent] = pos;
+                    },
+                    _ -> {
+                    }
+                };
+                link_children(immediate, count, first_child, next_sibling, pos + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine clear_nodes(
+        nodes_out: @mutable [DominanceInterval],
+        count: u64,
+        i: u64
+    )
+        requires count <= nodes_out.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                nodes_out[i] = empty_interval();
+                clear_nodes(nodes_out, count, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine euler_tour(
+        ordered: @[u64],
+        count: u64,
+        first_child: @[u64],
+        next_sibling: @[u64],
+        stack_parent: @mutable [u64],
+        stack_child: @mutable [u64],
+        nodes_out: @mutable [DominanceInterval],
+        sp: u64,
+        clock: u64,
+        fuel: u64
+    )
+        requires count <= MAX_BLOCKS
+            && count <= ordered.length
+            && count <= nodes_out.length
+            && first_child.length == 65u64
+            && next_sibling.length == 65u64
+            && stack_parent.length == 65u64
+            && stack_child.length == 65u64
+            && sp <= 65u64
+            && clock <= 256u64
+        terminates by fuel
+    {
+        transition fuel > 0u64 && sp > 0u64 {
+            true -> {
+                let top: u64 = sp - 1u64;
+                let parent: u64 = stack_parent[top];
+                let child: u64 = stack_child[top];
+                match child == NO_SLOT {
+                    true -> {
+                        match parent > 0u64 && parent <= count {
+                            true -> {
+                                let p_block: u64 = ordered[parent - 1u64];
+                                match p_block < count && p_block < nodes_out.length {
+                                    true -> {
+                                        let cur: DominanceInterval = nodes_out[p_block];
+                                        nodes_out[p_block] = DominanceInterval {
+                                            has_parent: cur.has_parent,
+                                            parent: cur.parent,
+                                            traversal_start: cur.traversal_start,
+                                            traversal_end: clock,
+                                            depth: cur.depth
+                                        };
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                            },
+                            _ -> {
+                            }
+                        };
+                        euler_tour(ordered, count, first_child, next_sibling, stack_parent, stack_child, nodes_out, sp - 1u64, clock, fuel - 1u64)
+                    },
+                    _ ->
+                        match child > 0u64 && child <= count && sp < 65u64 && clock < 256u64 {
+                            true -> {
+                                stack_child[top] = next_sibling[child];
+                                let c_block: u64 = ordered[child - 1u64];
+                                let parent_has: bool = parent > 0u64 && parent <= count;
+                                let p_block: u64 = match parent_has {
+                                    true -> ordered[parent - 1u64],
+                                    _ -> 0u64
+                                };
+                                let depth: u64 = match parent_has && p_block < count {
+                                    true -> {
+                                        let pd: u64 = nodes_out[p_block].depth;
+                                        match pd < 256u64 {
+                                            true -> pd + 1u64,
+                                            _ -> 256u64
+                                        }
+                                    },
+                                    _ -> 1u64
+                                };
+                                match c_block < count && c_block < nodes_out.length {
+                                    true -> {
+                                        nodes_out[c_block] = DominanceInterval {
+                                            has_parent: parent_has,
+                                            parent: p_block,
+                                            traversal_start: clock,
+                                            traversal_end: 0u64,
+                                            depth: depth
+                                        };
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                stack_parent[sp] = child;
+                                stack_child[sp] = first_child[child];
+                                euler_tour(
+                                    ordered,
+                                    count,
+                                    first_child,
+                                    next_sibling,
+                                    stack_parent,
+                                    stack_child,
+                                    nodes_out,
+                                    sp + 1u64,
+                                    clock + 1u64,
+                                    fuel - 1u64
+                                )
+                            },
+                            _ -> {
+                            }
+                        }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}

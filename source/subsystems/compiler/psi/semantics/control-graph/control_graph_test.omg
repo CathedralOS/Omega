@@ -1,0 +1,147 @@
+use dominance.omg as dom;
+use control_graph.omg as cg;
+
+public trait ControlGraphTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_dominance_diamond_multi_root_and_invalid()
+    satisfies ControlGraphTests::run
+    crashes? Trap
+{
+    // 1:1 mirror of `dominance::tests::diamond_and_multiple_entries_keep_exact_dominators`.
+    let preds: [u64; 4] = [
+        0u64,
+        |dom|::bit_u64(0u64),
+        |dom|::bit_u64(0u64),
+        |dom|::bit_u64(1u64) | |dom|::bit_u64(2u64)
+    ];
+    let ordered: [u64; 4] = [0u64, 2u64, 1u64, 3u64];
+    let e: |dom|::DominanceInterval = |dom|::empty_interval();
+    mutable nodes: [|dom|::DominanceInterval; 4] = [e, e, e, e];
+
+    let ok1: bool = |dom|::dominance_forest(@preds[..], @ordered[..], |dom|::bit_u64(0u64), 4u64, @mutable nodes[..]);
+    require_true(ok1);
+    require_true(|dom|::dominates(nodes[0u64], nodes[3u64]));
+    require_true(!|dom|::dominates(nodes[1u64], nodes[3u64]));
+    require_true(nodes[3u64].depth == 2u64);
+    require_true(nodes[3u64].has_parent && nodes[3u64].parent == 0u64);
+
+    let ok2: bool = |dom|::dominance_forest(@preds[..], @ordered[..], |dom|::bit_u64(0u64) | |dom|::bit_u64(2u64), 4u64, @mutable nodes[..]);
+    require_true(ok2);
+    require_true(!|dom|::dominates(nodes[0u64], nodes[3u64]));
+    require_true(nodes[3u64].depth == 1u64);
+    require_true(!nodes[3u64].has_parent);
+
+    // 1:1 mirror of `dominance::tests::incomplete_or_foreign_topology_has_no_tree`.
+    let empty_u64: [u64; 1] = [0u64];
+    let ok_empty: bool = |dom|::dominance_forest(@empty_u64[..], @empty_u64[..], 0u64, 0u64, @mutable nodes[..]);
+    require_true(ok_empty);
+
+    // Foreign slot in ordered ([1] with count=1).
+    let bad_ord1: [u64; 1] = [1u64];
+    require_true(!|dom|::dominance_forest(@empty_u64[..], @bad_ord1[..], |dom|::bit_u64(0u64), 1u64, @mutable nodes[..]));
+
+    // Foreign predecessor bit (bit 1 with count=1).
+    let bad_pred1: [u64; 1] = [|dom|::bit_u64(1u64)];
+    require_true(!|dom|::dominance_forest(@bad_pred1[..], @empty_u64[..], |dom|::bit_u64(0u64), 1u64, @mutable nodes[..]));
+
+    // Missing root (roots=0 with count=1).
+    require_true(!|dom|::dominance_forest(@empty_u64[..], @empty_u64[..], 0u64, 1u64, @mutable nodes[..]));
+
+    // Duplicate slot in ordered ([0, 0]).
+    let dup_ord: [u64; 2] = [0u64, 0u64];
+    let preds2: [u64; 2] = [0u64, |dom|::bit_u64(0u64)];
+    require_true(!|dom|::dominance_forest(@preds2[..], @dup_ord[..], |dom|::bit_u64(0u64), 2u64, @mutable nodes[..]));
+
+    // Non-RPO order ([1, 0] where 0 -> 1).
+    let non_rpo: [u64; 2] = [1u64, 0u64];
+    require_true(!|dom|::dominance_forest(@preds2[..], @non_rpo[..], |dom|::bit_u64(0u64), 2u64, @mutable nodes[..]));
+}
+
+public machine test_validation_cycles_and_required_invocation()
+    satisfies ControlGraphTests::run
+    crashes? Trap
+{
+    // Validation checks.
+    let ids_ok: [u64; 3] = [10u64, 20u64, 30u64];
+    let ids_dup: [u64; 3] = [10u64, 20u64, 20u64];
+    let succs_ok: [u64; 3] = [
+        |dom|::bit_u64(1u64),
+        |dom|::bit_u64(2u64),
+        |dom|::bit_u64(1u64)
+    ];
+    let succs_unreach: [u64; 3] = [|dom|::bit_u64(1u64), 0u64, 0u64];
+    let succs_bad_tgt: [u64; 3] = [|dom|::bit_u64(5u64), 0u64, 0u64];
+
+    require_true(|cg|::validate_control_graph(@ids_ok[..], 10u64, @succs_ok[..], 3u64) == |cg|::ERR_OK);
+    require_true(|cg|::validate_control_graph(@ids_dup[..], 10u64, @succs_ok[..], 3u64) == |cg|::ERR_DUPLICATE_BLOCK);
+    require_true(|cg|::validate_control_graph(@ids_ok[..], 99u64, @succs_ok[..], 3u64) == |cg|::ERR_MISSING_ENTRY);
+    require_true(|cg|::validate_control_graph(@ids_ok[..], 10u64, @succs_bad_tgt[..], 3u64) == |cg|::ERR_UNKNOWN_TARGET);
+    require_true(|cg|::validate_control_graph(@ids_ok[..], 10u64, @succs_unreach[..], 3u64) == |cg|::ERR_UNREACHABLE_BLOCK);
+
+    // Cyclic SCC detection: 0 -> 1 <-> 2 => {1, 2} cyclic, 0 not cyclic.
+    let cyc: u64 = |cg|::cyclic_component_members_mask(@succs_ok[..], 3u64);
+    require_true(cyc == (|dom|::bit_u64(1u64) | |dom|::bit_u64(2u64)));
+
+    // Required invocation body evaluation:
+    // Machine 0: required target (enters=true, returns=false).
+    // Machine 1: pure helper (enters=false, returns=true).
+    let summaries: [|cg|::BeforeInvocation; 2] = [
+        |cg|::BeforeInvocation { enters: true, returns: false },
+        |cg|::BeforeInvocation { enters: false, returns: true }
+    ];
+
+    // Body A: block 0 calls machine 0 then returns -> Required (never reaches return because callee 0 doesn't return without entering).
+    let body_req: [|cg|::DirectBlockSummary; 1] = [|cg|::DirectBlockSummary { call_mask: |dom|::bit_u64(0u64), returns: true, succ_mask: 0u64 }];
+    let res_req: |cg|::BeforeInvocation = |cg|::eval_body_before_invocation(@body_req[..], 1u64, 0u64, @summaries[..], 2u64);
+    require_true(|cg|::classify_invocation_on_return(res_req) == |cg|::INVOC_REQUIRED);
+
+    // Body B: block 0 branches to block 1 (calls machine 0) or block 2 (calls machine 1 and returns) -> Bypassed.
+    let body_byp: [|cg|::DirectBlockSummary; 3] = [
+        |cg|::DirectBlockSummary {
+            call_mask: 0u64,
+            returns: false,
+            succ_mask: |dom|::bit_u64(1u64) | |dom|::bit_u64(2u64)
+        },
+        |cg|::DirectBlockSummary {
+            call_mask: |dom|::bit_u64(0u64),
+            returns: true,
+            succ_mask: 0u64
+        },
+        |cg|::DirectBlockSummary {
+            call_mask: |dom|::bit_u64(1u64),
+            returns: true,
+            succ_mask: 0u64
+        }
+    ];
+    let res_byp: |cg|::BeforeInvocation = |cg|::eval_body_before_invocation(@body_byp[..], 3u64, 0u64, @summaries[..], 2u64);
+    require_true(|cg|::classify_invocation_on_return(res_byp) == |cg|::INVOC_BYPASSED);
+
+    // Body C: block 0 only calls machine 1 and returns -> Unreached.
+    let body_unr: [|cg|::DirectBlockSummary; 1] = [|cg|::DirectBlockSummary { call_mask: |dom|::bit_u64(1u64), returns: true, succ_mask: 0u64 }];
+    let res_unr: |cg|::BeforeInvocation = |cg|::eval_body_before_invocation(@body_unr[..], 1u64, 0u64, @summaries[..], 2u64);
+    require_true(|cg|::classify_invocation_on_return(res_unr) == |cg|::INVOC_UNREACHED);
+}

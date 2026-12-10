@@ -121,12 +121,15 @@ pub fn invocation_on_return(
     // them through recursive calls until no caller learns another outcome.
     let mut queued: Vec<_> = bodies.iter().map(Option::is_some).collect();
     let mut pending: Vec<_> = (0..machines.len()).filter(|&index| queued[index]).collect();
+    let mut visited_scratch = Vec::new();
+    let mut block_pending_scratch = Vec::new();
     while let Some(index) = pending.pop() {
         queued[index] = false;
         let body = bodies[index]
             .as_ref()
             .expect("only a checked body has direct calls");
-        let answer = body.before_invocation(&summaries);
+        let answer =
+            body.before_invocation(&summaries, &mut visited_scratch, &mut block_pending_scratch);
         if summaries[index] != answer {
             summaries[index] = answer;
             for &caller in &callers[index] {
@@ -159,10 +162,17 @@ struct DirectBlock {
 }
 
 impl DirectBody {
-    fn before_invocation(&self, summaries: &[BeforeInvocation]) -> BeforeInvocation {
+    fn before_invocation(
+        &self,
+        summaries: &[BeforeInvocation],
+        visited: &mut Vec<bool>,
+        pending: &mut Vec<usize>,
+    ) -> BeforeInvocation {
         let mut answer = BeforeInvocation::default();
-        let mut visited = vec![false; self.blocks.len()];
-        let mut pending = vec![self.entry];
+        visited.clear();
+        visited.resize(self.blocks.len(), false);
+        pending.clear();
+        pending.push(self.entry);
         'blocks: while let Some(index) = pending.pop() {
             if std::mem::replace(&mut visited[index], true) {
                 continue;
