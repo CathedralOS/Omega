@@ -1,0 +1,376 @@
+// Full optimization selection set, phase projections, post-Terminal vocabulary, and identity.
+// Mirrors `source-rust/subsystems/compiler/foundation/optimization-selections/{optimization_selections,post_terminal}.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use optimization-selections/catalog.omg as cat;
+use optimization-selections/psi_selections.omg as psi;
+
+public const OPT_SEL_OK: u8 = 0u8;
+public const OPT_SEL_ERR_UNKNOWN_TAG: u8 = 1u8;
+public const OPT_SEL_ERR_DUPLICATE: u8 = 2u8;
+
+public const POST_TERM_OK: u8 = 0u8;
+public const POST_TERM_ERR_PRE_TERMINAL: u8 = 1u8;
+
+const SELECTION_IDENTITY_DOMAIN: [u8; 30] = "omega.optimization-selections\0";
+
+public data OptimizationSelections [copy] {
+    mask: u64;
+}
+
+public data OptimizationSelectionsBuildResult [copy] {
+    status: u8;
+    bad_tag: u8;
+    selections: OptimizationSelections;
+}
+
+public data OptimizationPhaseSelections [copy] {
+    phase: u8;
+    complete_selection: [u8; 32];
+    selected: OptimizationSelections;
+}
+
+public data OptimizationPhaseRequireResult [copy] {
+    ok: bool;
+    expected: u8;
+    actual: u8;
+    selected: OptimizationSelections;
+}
+
+public data PsiOptimizationSelectionProjection [copy] {
+    complete_selection: [u8; 32];
+    selected: |psi|::PsiOptimizationSelections;
+}
+
+public data PostTerminalOptimizationSelections [copy] {
+    selected: OptimizationSelections;
+}
+
+public data PostTerminalBuildResult [copy] {
+    status: u8;
+    bad_tag: u8;
+    selections: PostTerminalOptimizationSelections;
+}
+
+public data PostTerminalOptimizationSelectionProjection [copy] {
+    complete_selection: [u8; 32];
+    complete_selections: OptimizationSelections;
+    selected: PostTerminalOptimizationSelections;
+}
+
+public machine opt_selections_empty(
+) -> OptimizationSelections {
+    OptimizationSelections { mask: 0u64 }
+}
+
+public machine opt_selections_is_empty(
+    sel: OptimizationSelections
+) -> bool {
+    sel.mask == 0u64
+}
+
+public machine opt_selections_eq(
+    a: OptimizationSelections,
+    b: OptimizationSelections
+) -> bool {
+    a.mask == b.mask
+}
+
+public machine opt_selections_contains(
+    sel: OptimizationSelections,
+    tag: u8
+) -> bool {
+    match tag >= 1u8 && tag <= 60u8 {
+        true -> (sel.mask & |cat|::opt_bit(tag)) != 0u64,
+        _ -> false
+    }
+}
+
+public machine opt_selections_count(
+    sel: OptimizationSelections
+) -> u64
+    ensures result <= 60u64
+    terminates?
+{
+    count_loop(sel.mask, 1u8, 0u64)
+
+    machine count_loop(
+        mask: u64,
+        tag: u8,
+        acc: u64
+    ) -> u64
+        requires tag >= 1u8 && tag <= 61u8
+        requires acc <= (tag - 1u8) as u64
+        ensures result <= 60u64
+        terminates?
+    {
+        transition tag <= 60u8 {
+            true -> {
+                let next_acc: u64 = match (mask & |cat|::opt_bit(tag)) != 0u64 {
+                    true -> acc + 1u64,
+                    _ -> acc
+                };
+                count_loop(mask, tag + 1u8, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+machine first_set_opt_tag(
+    mask: u64,
+    tag: u8
+) -> u8
+    requires tag >= 1u8 && tag <= 61u8
+    terminates?
+{
+    transition tag <= 60u8 {
+        true ->
+            match (mask & |cat|::opt_bit(tag)) != 0u64 {
+                true -> tag,
+                _ -> first_set_opt_tag(mask, tag + 1u8)
+            },
+        _ -> 0u8
+    }
+}
+
+public machine opt_selections_from_tags(
+    tags: @[u8]
+) -> OptimizationSelectionsBuildResult
+    terminates?
+{
+    scan(tags, 0u64, 0u64, 0u64)
+
+    machine scan(
+        tags: @[u8],
+        i: u64,
+        mask: u64,
+        dups: u64
+    ) -> OptimizationSelectionsBuildResult
+        requires i <= tags.length
+        terminates?
+    {
+        transition i < tags.length {
+            true -> {
+                let tag: u8 = tags[i];
+                match tag >= 1u8 && tag <= 60u8 {
+                    true -> {
+                        let bit: u64 = |cat|::opt_bit(tag);
+                        let next_dups: u64 = match (mask & bit) != 0u64 {
+                            true -> dups | bit,
+                            _ -> dups
+                        };
+                        scan(tags, i + 1u64, mask | bit, next_dups)
+                    },
+                    _ -> OptimizationSelectionsBuildResult {
+                            status: OPT_SEL_ERR_UNKNOWN_TAG,
+                            bad_tag: tag,
+                            selections: opt_selections_empty()
+                        }
+                }
+            },
+            _ ->
+                match dups != 0u64 {
+                    true ->
+                        OptimizationSelectionsBuildResult {
+                            status: OPT_SEL_ERR_DUPLICATE,
+                            bad_tag: first_set_opt_tag(dups, 1u8),
+                            selections: opt_selections_empty()
+                        },
+                    _ -> OptimizationSelectionsBuildResult {
+                            status: OPT_SEL_OK,
+                            bad_tag: 0u8,
+                            selections: OptimizationSelections { mask: mask }
+                        }
+                }
+        }
+    }
+}
+
+public machine opt_selections_to_tags(
+    sel: OptimizationSelections,
+    out: @mutable [u8]
+) -> u64
+    requires out.length >= 60u64
+    ensures result <= 60u64
+    terminates?
+{
+    emit(sel.mask, 1u8, out, 0u64)
+
+    machine emit(
+        mask: u64,
+        tag: u8,
+        out: @mutable [u8],
+        pos: u64
+    ) -> u64
+        requires tag >= 1u8 && tag <= 61u8
+        requires pos <= (tag - 1u8) as u64
+        requires out.length >= 60u64
+        ensures result <= 60u64
+        terminates?
+    {
+        transition tag <= 60u8 {
+            true ->
+                match (mask & |cat|::opt_bit(tag)) != 0u64 {
+                    true -> {
+                        out[pos] = tag;
+                        emit(mask, tag + 1u8, out, pos + 1u64)
+                    },
+                    _ -> emit(mask, tag + 1u8, out, pos)
+                },
+            _ -> pos
+        }
+    }
+}
+
+public machine opt_selections_for_phase(
+    sel: OptimizationSelections,
+    phase: u8
+) -> OptimizationSelections {
+    OptimizationSelections { mask: sel.mask & |cat|::phase_mask(phase) }
+}
+
+public machine opt_selections_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    sel: OptimizationSelections
+) -> [u8; 32]
+    terminates?
+{
+    |dde|::dde_init(enc, @SELECTION_IDENTITY_DOMAIN[..]);
+    feed_loop(enc, sel.mask, 1u8);
+    |dde|::dde_finish(enc)
+
+    machine feed_loop(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        mask: u64,
+        tag: u8
+    )
+        requires tag >= 1u8 && tag <= 61u8
+        terminates?
+    {
+        transition tag <= 60u8 {
+            true -> {
+                match (mask & |cat|::opt_bit(tag)) != 0u64 {
+                    true -> |cat|::opt_feed_name_to_digest(enc, tag),
+                    _ -> {
+                    }
+                };
+                feed_loop(enc, mask, tag + 1u8)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine opt_selections_project_phase(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    sel: OptimizationSelections,
+    phase: u8
+) -> OptimizationPhaseSelections
+    terminates?
+{
+    let complete: [u8; 32] = opt_selections_identity(enc, sel);
+    OptimizationPhaseSelections {
+        phase: phase,
+        complete_selection: complete,
+        selected: opt_selections_for_phase(sel, phase)
+    }
+}
+
+public machine opt_phase_require_phase(
+    proj: OptimizationPhaseSelections,
+    expected: u8
+) -> OptimizationPhaseRequireResult {
+    match proj.phase == expected {
+        true -> OptimizationPhaseRequireResult {
+                ok: true,
+                expected: expected,
+                actual: proj.phase,
+                selected: proj.selected
+            },
+        _ -> OptimizationPhaseRequireResult {
+                ok: false,
+                expected: expected,
+                actual: proj.phase,
+                selected: opt_selections_empty()
+            }
+    }
+}
+
+public machine opt_selections_project_psi(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    sel: OptimizationSelections
+) -> PsiOptimizationSelectionProjection
+    terminates?
+{
+    let complete: [u8; 32] = opt_selections_identity(enc, sel);
+    let psi_mask: u16 = collect_psi_mask(sel.mask & |cat|::OPT_PHASE_MASK_PSI, 1u8, 0u16);
+    PsiOptimizationSelectionProjection {
+        complete_selection: complete,
+        selected: |psi|::PsiOptimizationSelections { mask: psi_mask }
+    }
+
+    machine collect_psi_mask(
+        mask: u64,
+        tag: u8,
+        acc: u16
+    ) -> u16
+        requires tag >= 1u8 && tag <= 61u8
+        terminates?
+    {
+        transition tag <= 60u8 {
+            true -> {
+                let next_acc: u16 = match (mask & |cat|::opt_bit(tag)) != 0u64 {
+                    true -> {
+                        let ptag: u8 = |cat|::opt_psi_tag(tag);
+                        match ptag >= 1u8 && ptag <= 9u8 {
+                            true -> acc | |psi|::psi_opt_bit(ptag),
+                            _ -> acc
+                        }
+                    },
+                    _ -> acc
+                };
+                collect_psi_mask(mask, tag + 1u8, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+public machine post_terminal_selections_new(
+    sel: OptimizationSelections
+) -> PostTerminalBuildResult
+    terminates?
+{
+    let pre: u64 = sel.mask & |cat|::OPT_PHASE_MASK_PSI;
+    match pre != 0u64 {
+        true ->
+            PostTerminalBuildResult {
+                status: POST_TERM_ERR_PRE_TERMINAL,
+                bad_tag: first_set_opt_tag(pre, 1u8),
+                selections: PostTerminalOptimizationSelections { selected: opt_selections_empty() }
+            },
+        _ -> PostTerminalBuildResult {
+                status: POST_TERM_OK,
+                bad_tag: 0u8,
+                selections: PostTerminalOptimizationSelections { selected: sel }
+            }
+    }
+}
+
+public machine opt_selections_project_post_terminal(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    sel: OptimizationSelections
+) -> PostTerminalOptimizationSelectionProjection
+    terminates?
+{
+    let complete: [u8; 32] = opt_selections_identity(enc, sel);
+    PostTerminalOptimizationSelectionProjection {
+        complete_selection: complete,
+        complete_selections: sel,
+        selected: PostTerminalOptimizationSelections {
+            selected: OptimizationSelections { mask: sel.mask & |cat|::OPT_POST_TERMINAL_MASK }
+        }
+    }
+}

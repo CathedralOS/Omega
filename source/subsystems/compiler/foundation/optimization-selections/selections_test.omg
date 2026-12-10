@@ -1,0 +1,419 @@
+// Unit tests for `source/subsystems/compiler/foundation/optimization-selections/`.
+// Ports all 12 unit tests from `psi/artifact/optimization-selections/src/lib.rs`
+// and `compiler/foundation/optimization-selections/tests.rs`.
+
+use {wire}/digest_encoder.omg as dde;
+use optimization-selections/psi_selections.omg as psi;
+use optimization-selections/catalog.omg as cat;
+use optimization-selections/selections.omg as sel;
+
+public data OptSelTestBufs {
+    dde: |dde|::DomainDigestEncoder;
+    tags60: [u8; 60];
+    tags9: [u8; 9];
+    enc_buf: [u8; 32];
+    name_buf: [u8; 128];
+}
+
+public trait OptSelTests {
+    machine run(
+        bufs: @mutable OptSelTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data OptSelTestFn = machine(bufs: @mutable OptSelTestBufs) crashes? Trap terminates?;
+
+public machine with_opt_sel_bufs<const Test: OptSelTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: OptSelTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine digest_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    loop_eq(a, b, 0u64)
+
+    machine loop_eq(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine tags_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> loop_eq(a, b, 0u64),
+        _ -> false
+    }
+
+    machine loop_eq(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// 1. Psi optimization vocabulary, round-trip encode/decode, identity, and invalid encodings.
+public machine test_psi_selections_codec_and_errors(
+    bufs: @mutable OptSelTestBufs
+)
+    satisfies OptSelTests::run
+    crashes? Trap
+    terminates?
+{
+    // Empty round-trip.
+    let empty: |psi|::PsiOptimizationSelections = |psi|::psi_selections_empty();
+    require_true(|psi|::psi_selections_is_empty(empty));
+    let enc_e: |psi|::PsiEncodeResult = |psi|::psi_selections_encode(empty, @mutable bufs.enc_buf[..]);
+    require_true(enc_e.ok && enc_e.written == 16u64);
+    let dec_e: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@bufs.enc_buf[..16u64]);
+    require_true(dec_e.status == |psi|::PSI_DEC_OK);
+    require_true(|psi|::psi_selections_eq(dec_e.selections, empty));
+    let id_e1: [u8; 32] = |psi|::psi_selections_identity(@mutable bufs.dde, empty);
+    let id_e2: [u8; 32] = |psi|::psi_selections_identity(@mutable bufs.dde, dec_e.selections);
+    require_true(digest_eq(id_e1, id_e2));
+
+    // Non-empty unsorted input sorts canonically and round-trips.
+    let raw_pair: [u8; 2] = [
+        |psi|::PSI_OPT_PROOF_CHECK_ELISION,
+        |psi|::PSI_OPT_CONTROL_FLOW_CLEANUP
+    ];
+    let built: |psi|::PsiSelectionsBuildResult = |psi|::psi_selections_from_tags(@raw_pair[..]);
+    require_true(built.status == |psi|::PSI_SEL_OK);
+    require_true(|psi|::psi_selections_contains(built.selections, |psi|::PSI_OPT_CONTROL_FLOW_CLEANUP));
+    require_true(|psi|::psi_selections_contains(built.selections, |psi|::PSI_OPT_PROOF_CHECK_ELISION));
+    require_true(!|psi|::psi_selections_contains(built.selections, |psi|::PSI_OPT_COPY_PROPAGATION));
+    let enc_p: |psi|::PsiEncodeResult = |psi|::psi_selections_encode(built.selections, @mutable bufs.enc_buf[..]);
+    require_true(enc_p.ok && enc_p.written == 18u64);
+    let dec_p: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@bufs.enc_buf[..18u64]);
+    require_true(dec_p.status == |psi|::PSI_DEC_OK);
+    require_true(|psi|::psi_selections_eq(dec_p.selections, built.selections));
+    let id_p1: [u8; 32] = |psi|::psi_selections_identity(@mutable bufs.dde, built.selections);
+    let id_p2: [u8; 32] = |psi|::psi_selections_identity(@mutable bufs.dde, dec_p.selections);
+    require_true(digest_eq(id_p1, id_p2));
+    require_true(!digest_eq(id_e1, id_p1));
+
+    // Duplicate rejects.
+    let dup_pair: [u8; 2] = [
+        |psi|::PSI_OPT_COPY_PROPAGATION,
+        |psi|::PSI_OPT_COPY_PROPAGATION
+    ];
+    let dup_res: |psi|::PsiSelectionsBuildResult = |psi|::psi_selections_from_tags(@dup_pair[..]);
+    require_true(dup_res.status == |psi|::PSI_SEL_ERR_DUPLICATE);
+    require_true(dup_res.bad_tag == |psi|::PSI_OPT_COPY_PROPAGATION);
+
+    // Non-canonical order rejects.
+    bufs.enc_buf[16u64] = |psi|::PSI_OPT_COPY_PROPAGATION;
+    bufs.enc_buf[17u64] = |psi|::PSI_OPT_CONTROL_FLOW_CLEANUP;
+    let non_canon: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@bufs.enc_buf[..18u64]);
+    require_true(non_canon.status == |psi|::PSI_DEC_NON_CANONICAL_ORDER);
+
+    // Duplicate tag in wire stream rejects.
+    bufs.enc_buf[16u64] = |psi|::PSI_OPT_COPY_PROPAGATION;
+    bufs.enc_buf[17u64] = |psi|::PSI_OPT_COPY_PROPAGATION;
+    let wire_dup: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@bufs.enc_buf[..18u64]);
+    require_true(wire_dup.status == |psi|::PSI_DEC_DUPLICATE);
+    require_true(wire_dup.bad_tag == |psi|::PSI_OPT_COPY_PROPAGATION);
+
+    // Unknown tag rejects.
+    let enc_u: |psi|::PsiEncodeResult = |psi|::psi_selections_encode(empty, @mutable bufs.enc_buf[..]);
+    require_true(enc_u.ok && enc_u.written == 16u64);
+    bufs.enc_buf[12u64] = 1u8;
+    bufs.enc_buf[16u64] = 255u8;
+    let unk: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@bufs.enc_buf[..17u64]);
+    require_true(unk.status == |psi|::PSI_DEC_UNKNOWN_TAG && unk.bad_tag == 255u8);
+
+    // Trailing bytes reject.
+    let enc_t: |psi|::PsiEncodeResult = |psi|::psi_selections_encode(empty, @mutable bufs.enc_buf[..]);
+    require_true(enc_t.ok && enc_t.written == 16u64);
+    bufs.enc_buf[16u64] = 0u8;
+    let trail: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@bufs.enc_buf[..17u64]);
+    require_true(trail.status == |psi|::PSI_DEC_TRAILING_BYTES);
+
+    // Truncated and wrong magic reject.
+    let trunc: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@bufs.enc_buf[..15u64]);
+    require_true(trunc.status == |psi|::PSI_DEC_TRUNCATED);
+    bufs.enc_buf[0u64] = 0u8;
+    let wrong: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@bufs.enc_buf[..16u64]);
+    require_true(wrong.status == |psi|::PSI_DEC_WRONG_MAGIC);
+}
+
+// 2. Authoritative 60-rule vocabulary has unique nonempty names and round-trips by name.
+public machine test_authoritative_vocabulary(
+    bufs: @mutable OptSelTestBufs
+)
+    satisfies OptSelTests::run
+    crashes? Trap
+    terminates?
+{
+    check_all(bufs, 1u8);
+    let bad_name: [u8; 17] = "CopyPropagationV2";
+    require_true(|cat|::opt_from_build_case_name(@bad_name[..]) == |cat|::OPT_NONE);
+
+    machine check_all(
+        bufs: @mutable OptSelTestBufs,
+        tag: u8
+    )
+        requires tag >= 1u8 && tag <= 61u8
+        crashes? Trap
+        terminates?
+    {
+        transition tag <= 60u8 {
+            true -> {
+                let nlen: u64 = |cat|::opt_name_len(tag);
+                require_true(nlen > 0u64 && nlen <= 128u64);
+                let copied: u64 = |cat|::opt_name_copy(tag, @mutable bufs.name_buf[..]);
+                require_true(copied == nlen);
+                let safe_len: u64 = match copied <= 128u64 {
+                    true -> copied,
+                    _ -> 128u64
+                };
+                require_true(|cat|::opt_from_build_case_name(@bufs.name_buf[..safe_len]) == tag);
+                require_true(|cat|::phase_is_valid(|cat|::opt_execution_phase(tag)));
+                let ptag: u8 = |cat|::opt_psi_tag(tag);
+                let is_psi: bool = |cat|::opt_execution_phase(tag) == |cat|::OPT_PHASE_PSI;
+                require_true(|psi|::psi_opt_valid(ptag) == is_psi);
+                match is_psi {
+                    true -> require_true(|cat|::opt_from_psi_tag(ptag) == tag),
+                    _ -> {
+                    }
+                };
+                check_all(bufs, tag + 1u8)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// 3. Selections sort in catalog order, duplicates reject, and identity ignores request order.
+public machine test_catalog_order_duplicates_and_identity(
+    bufs: @mutable OptSelTestBufs
+)
+    satisfies OptSelTests::run
+    crashes? Trap
+    terminates?
+{
+    let unsorted: [u8; 11] = [
+        |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH,
+        |cat|::OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMATERIALIZATION,
+        |cat|::OPT_AARCH64_FUSE_COMPARE_I64_ZERO_BRANCH_NON_ZERO_TO_CBNZ,
+        |cat|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8,
+        |cat|::OPT_PROOF_CHECK_ELISION,
+        |cat|::OPT_CONTROL_FLOW_CLEANUP,
+        |cat|::OPT_COPY_PROPAGATION,
+        |cat|::OPT_AARCH64_SELECT_SHORTEST_MOVN_SEEDED_I64_MATERIALIZATION,
+        |cat|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
+        |cat|::OPT_X86_SELECT_MOV_R32_IMM32_ZERO_EXTENDED_I64_MATERIALIZATION,
+        |cat|::OPT_X86_SELECT_MOV_R64_IMM32_SIGN_EXTENDED_I64_MATERIALIZATION
+    ];
+    let expected: [u8; 11] = [
+        |cat|::OPT_CONTROL_FLOW_CLEANUP,
+        |cat|::OPT_COPY_PROPAGATION,
+        |cat|::OPT_PROOF_CHECK_ELISION,
+        |cat|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8,
+        |cat|::OPT_AARCH64_FUSE_COMPARE_I64_ZERO_BRANCH_NON_ZERO_TO_CBNZ,
+        |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH,
+        |cat|::OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMATERIALIZATION,
+        |cat|::OPT_AARCH64_SELECT_SHORTEST_MOVN_SEEDED_I64_MATERIALIZATION,
+        |cat|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
+        |cat|::OPT_X86_SELECT_MOV_R32_IMM32_ZERO_EXTENDED_I64_MATERIALIZATION,
+        |cat|::OPT_X86_SELECT_MOV_R64_IMM32_SIGN_EXTENDED_I64_MATERIALIZATION
+    ];
+    let built: |sel|::OptimizationSelectionsBuildResult = |sel|::opt_selections_from_tags(@unsorted[..]);
+    require_true(built.status == |sel|::OPT_SEL_OK);
+    let n: u64 = |sel|::opt_selections_to_tags(built.selections, @mutable bufs.tags60[..]);
+    require_true(n == 11u64);
+    require_true(tags_eq(@bufs.tags60[..11u64], @expected[..]));
+
+    // Duplicate rejects before identity.
+    let dup_in: [u8; 2] = [
+        |cat|::OPT_GLOBAL_VALUE_NUMBERING,
+        |cat|::OPT_GLOBAL_VALUE_NUMBERING
+    ];
+    let dup_res: |sel|::OptimizationSelectionsBuildResult = |sel|::opt_selections_from_tags(@dup_in[..]);
+    require_true(dup_res.status == |sel|::OPT_SEL_ERR_DUPLICATE);
+    require_true(dup_res.bad_tag == |cat|::OPT_GLOBAL_VALUE_NUMBERING);
+
+    // Order independence of identity.
+    let fwd_tags: [u8; 2] = [
+        |cat|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8,
+        |cat|::OPT_COPY_PROPAGATION
+    ];
+    let rev_tags: [u8; 2] = [
+        |cat|::OPT_COPY_PROPAGATION,
+        |cat|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8
+    ];
+    let single_tags: [u8; 1] = [|cat|::OPT_COPY_PROPAGATION];
+    let fwd: |sel|::OptimizationSelectionsBuildResult = |sel|::opt_selections_from_tags(@fwd_tags[..]);
+    let rev: |sel|::OptimizationSelectionsBuildResult = |sel|::opt_selections_from_tags(@rev_tags[..]);
+    let single: |sel|::OptimizationSelectionsBuildResult = |sel|::opt_selections_from_tags(@single_tags[..]);
+    require_true(fwd.status == |sel|::OPT_SEL_OK && rev.status == |sel|::OPT_SEL_OK && single.status == |sel|::OPT_SEL_OK);
+    let id_fwd: [u8; 32] = |sel|::opt_selections_identity(@mutable bufs.dde, fwd.selections);
+    let id_rev: [u8; 32] = |sel|::opt_selections_identity(@mutable bufs.dde, rev.selections);
+    let id_one: [u8; 32] = |sel|::opt_selections_identity(@mutable bufs.dde, single.selections);
+    require_true(digest_eq(id_fwd, id_rev));
+    require_true(!digest_eq(id_fwd, id_one));
+}
+
+// 4. Phase projection, Psi projection, and post-Terminal projection + validation.
+public machine test_phase_psi_and_post_terminal_projections(
+    bufs: @mutable OptSelTestBufs
+)
+    satisfies OptSelTests::run
+    crashes? Trap
+    terminates?
+{
+    let input: [u8; 12] = [
+        |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH,
+        |cat|::OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMATERIALIZATION,
+        |cat|::OPT_AARCH64_FUSE_COMPARE_I64_ZERO_BRANCH_NON_ZERO_TO_CBNZ,
+        |cat|::OPT_AARCH64_SELECT_SHORTEST_MOVN_SEEDED_I64_MATERIALIZATION,
+        |cat|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
+        |cat|::OPT_X86_SELECT_MOV_R32_IMM32_ZERO_EXTENDED_I64_MATERIALIZATION,
+        |cat|::OPT_X86_SELECT_MOV_R64_IMM32_SIGN_EXTENDED_I64_MATERIALIZATION,
+        |cat|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8,
+        |cat|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE,
+        |cat|::OPT_SELECTED_INCOMING_U12_EXACT_SUBTRACT_IMMEDIATE,
+        |cat|::OPT_COPY_PROPAGATION,
+        |cat|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION
+    ];
+    let built: |sel|::OptimizationSelectionsBuildResult = |sel|::opt_selections_from_tags(@input[..]);
+    require_true(built.status == |sel|::OPT_SEL_OK);
+    let full_id: [u8; 32] = |sel|::opt_selections_identity(@mutable bufs.dde, built.selections);
+
+    // Check each phase slice.
+    let alloc_rec: |sel|::OptimizationSelections = |sel|::opt_selections_for_phase(built.selections, |cat|::OPT_PHASE_ALLOCATION_RECOVERY);
+    let n_ar: u64 = |sel|::opt_selections_to_tags(alloc_rec, @mutable bufs.tags60[..]);
+    let exp_ar: [u8; 2] = [
+        |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH,
+        |cat|::OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMATERIALIZATION
+    ];
+    require_true(n_ar == 2u64 && tags_eq(@bufs.tags60[..2u64], @exp_ar[..]));
+
+    let psi_only_sub: |sel|::OptimizationSelections = |sel|::opt_selections_for_phase(built.selections, |cat|::OPT_PHASE_PSI);
+    let n_psi: u64 = |sel|::opt_selections_to_tags(psi_only_sub, @mutable bufs.tags60[..]);
+    let exp_psi: [u8; 2] = [
+        |cat|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION,
+        |cat|::OPT_COPY_PROPAGATION
+    ];
+    require_true(n_psi == 2u64 && tags_eq(@bufs.tags60[..2u64], @exp_psi[..]));
+    let psi_sub_id: [u8; 32] = |sel|::opt_selections_identity(@mutable bufs.dde, psi_only_sub);
+    require_true(!digest_eq(full_id, psi_sub_id));
+
+    // Phase projection retains complete policy identity and checks require_phase.
+    let phase_proj: |sel|::OptimizationPhaseSelections = |sel|::opt_selections_project_phase(@mutable bufs.dde, built.selections, |cat|::OPT_PHASE_PSI);
+    require_true(phase_proj.phase == |cat|::OPT_PHASE_PSI);
+    require_true(digest_eq(phase_proj.complete_selection, full_id));
+    let req_ok: |sel|::OptimizationPhaseRequireResult = |sel|::opt_phase_require_phase(phase_proj, |cat|::OPT_PHASE_PSI);
+    require_true(req_ok.ok);
+    let req_bad: |sel|::OptimizationPhaseRequireResult = |sel|::opt_phase_require_phase(phase_proj, |cat|::OPT_PHASE_PRE_ALLOCATION);
+    require_true(!req_bad.ok && req_bad.expected == |cat|::OPT_PHASE_PRE_ALLOCATION && req_bad.actual == |cat|::OPT_PHASE_PSI);
+
+    // Psi projection is target-neutral and bound to complete policy.
+    let psi_proj: |sel|::PsiOptimizationSelectionProjection = |sel|::opt_selections_project_psi(@mutable bufs.dde, built.selections);
+    require_true(digest_eq(psi_proj.complete_selection, full_id));
+    let pn: u64 = |psi|::psi_selections_to_tags(psi_proj.selected, @mutable bufs.tags9[..]);
+    let exp_psi_tags: [u8; 2] = [
+        |psi|::PSI_OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION,
+        |psi|::PSI_OPT_COPY_PROPAGATION
+    ];
+    require_true(pn == 2u64 && tags_eq(@bufs.tags9[..2u64], @exp_psi_tags[..]));
+    require_true(!|psi|::psi_selections_contains(psi_proj.selected, |psi|::PSI_OPT_PROOF_CHECK_ELISION));
+
+    // Post-terminal projection excludes Psi phase and retains complete identity.
+    let mix_tags: [u8; 2] = [
+        |cat|::OPT_CONTROL_FLOW_CLEANUP,
+        |cat|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE
+    ];
+    let mix: |sel|::OptimizationSelectionsBuildResult = |sel|::opt_selections_from_tags(@mix_tags[..]);
+    require_true(mix.status == |sel|::OPT_SEL_OK);
+    let mix_id: [u8; 32] = |sel|::opt_selections_identity(@mutable bufs.dde, mix.selections);
+    let pt_proj: |sel|::PostTerminalOptimizationSelectionProjection = |sel|::opt_selections_project_post_terminal(@mutable bufs.dde, mix.selections);
+    require_true(digest_eq(pt_proj.complete_selection, mix_id));
+    let ptn: u64 = |sel|::opt_selections_to_tags(pt_proj.selected.selected, @mutable bufs.tags60[..]);
+    require_true(ptn == 1u64 && bufs.tags60[0u64] == |cat|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE);
+
+    // Post-terminal constructor accepts every post-Terminal optimization and rejects every Psi optimization.
+    check_post_terminal_all(1u8);
+
+    machine check_post_terminal_all(
+        tag: u8
+    )
+        requires tag >= 1u8 && tag <= 61u8
+        crashes? Trap
+        terminates?
+    {
+        transition tag <= 60u8 {
+            true -> {
+                let single: |sel|::OptimizationSelections = |sel|::OptimizationSelections { mask: |cat|::opt_bit(tag) };
+                let res: |sel|::PostTerminalBuildResult = |sel|::post_terminal_selections_new(single);
+                let expect_ok: bool = |cat|::opt_execution_phase(tag) != |cat|::OPT_PHASE_PSI;
+                require_true((res.status == |sel|::POST_TERM_OK) == expect_ok);
+                match expect_ok {
+                    false -> require_true(res.bad_tag == tag),
+                    _ -> {
+                    }
+                };
+                check_post_terminal_all(tag + 1u8)
+            },
+            _ -> {
+            }
+        }
+    }
+}

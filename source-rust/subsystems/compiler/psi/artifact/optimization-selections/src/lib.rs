@@ -25,11 +25,17 @@ pub mod optimization_selections {
                     }
                 }
 
+                #[inline]
+                pub const fn bit(self) -> u16 {
+                    1u16 << (self as u8)
+                }
+
+                #[inline]
                 fn from_tag(tag: u8) -> Result<Self, PsiOptimizationSelectionDecodeError> {
-                    Self::ALL
-                        .into_iter()
-                        .find(|optimization| *optimization as u8 == tag)
-                        .ok_or(PsiOptimizationSelectionDecodeError::UnknownTag(tag))
+                    match tag {
+                        $($tag => Ok(Self::$variant),)+
+                        _ => Err(PsiOptimizationSelectionDecodeError::UnknownTag(tag)),
+                    }
                 }
             }
         };
@@ -48,35 +54,68 @@ pub mod optimization_selections {
         LoopInvariantScalarMotion = 9,
     }
 
-    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    #[derive(Debug, Clone, Default, Eq)]
     pub struct PsiOptimizationSelections {
+        mask: u16,                      // Bit `1 << (opt as u8)` for each selected optimization.
         selected: Vec<PsiOptimization>, // Canonical ascending-tag duplicate-free selections.
     }
 
+    impl PartialEq for PsiOptimizationSelections {
+        #[inline]
+        fn eq(&self, other: &Self) -> bool {
+            self.mask == other.mask
+        }
+    }
+
     impl PsiOptimizationSelections {
+        fn from_mask(mask: u16) -> Self {
+            let mut selected = Vec::with_capacity(mask.count_ones() as usize);
+            let mut bits = mask;
+            while bits != 0 {
+                let tag = bits.trailing_zeros() as u8;
+                selected.push(
+                    PsiOptimization::from_tag(tag)
+                        .expect("set bits in PsiOptimizationSelections mask are valid tags"),
+                );
+                bits &= bits - 1;
+            }
+            Self { mask, selected }
+        }
+
         pub fn new(
             selected: impl IntoIterator<Item = PsiOptimization>,
         ) -> Result<Self, DuplicatePsiOptimization> {
-            let mut selected = selected.into_iter().collect::<Vec<_>>();
-            selected.sort_unstable();
-            for pair in selected.windows(2) {
-                if pair[0] == pair[1] {
-                    return Err(DuplicatePsiOptimization(pair[0]));
+            let mut mask = 0u16;
+            let mut duplicates = 0u16;
+            for optimization in selected {
+                let bit = optimization.bit();
+                if (mask & bit) != 0 {
+                    duplicates |= bit;
                 }
+                mask |= bit;
             }
-            Ok(Self { selected })
+            if duplicates != 0 {
+                let tag = duplicates.trailing_zeros() as u8;
+                return Err(DuplicatePsiOptimization(
+                    PsiOptimization::from_tag(tag)
+                        .expect("duplicate bits in PsiOptimizationSelections are valid tags"),
+                ));
+            }
+            Ok(Self::from_mask(mask))
         }
 
         pub fn as_slice(&self) -> &[PsiOptimization] {
             &self.selected
         }
 
+        #[inline]
         pub fn is_empty(&self) -> bool {
-            self.selected.is_empty()
+            self.mask == 0
         }
 
+        #[inline]
         pub fn contains(&self, optimization: PsiOptimization) -> bool {
-            self.selected.binary_search(&optimization).is_ok()
+            (self.mask & optimization.bit()) != 0
         }
 
         pub fn encode(&self) -> Vec<u8> {
@@ -118,6 +157,7 @@ pub mod optimization_selections {
             }
 
             let mut previous = None;
+            let mut mask = 0u16;
             let mut selected = Vec::with_capacity(count);
             for tag in &encoded[16..] {
                 let optimization = PsiOptimization::from_tag(*tag)?;
@@ -130,15 +170,25 @@ pub mod optimization_selections {
                     }
                 }
                 previous = Some(optimization);
+                mask |= optimization.bit();
                 selected.push(optimization);
             }
-            Ok(Self { selected })
+            Ok(Self { mask, selected })
         }
 
         pub fn identity(&self) -> PsiOptimizationSelectionIdentity {
-            let encoded = self.encode();
+            let mut encoded = [0u8; 16 + PsiOptimization::ALL.len()];
+            let len = 16 + self.selected.len();
+            encoded[..8].copy_from_slice(ENCODING_MAGIC);
+            encoded[8..12].copy_from_slice(&ENCODING_VERSION.to_le_bytes());
+            let count = u32::try_from(self.selected.len())
+                .expect("the closed Psi optimization vocabulary fits in u32");
+            encoded[12..16].copy_from_slice(&count.to_le_bytes());
+            for (slot, optimization) in encoded[16..len].iter_mut().zip(self.selected.iter()) {
+                *slot = *optimization as u8;
+            }
             let mut digest = ::wire::digest_encoder::DomainDigestEncoder::new(IDENTITY_DOMAIN);
-            digest.bytes(&encoded);
+            digest.bytes(&encoded[..len]);
             PsiOptimizationSelectionIdentity(digest.finish())
         }
     }

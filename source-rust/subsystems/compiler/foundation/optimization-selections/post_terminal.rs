@@ -37,12 +37,12 @@ impl PostTerminalOptimizationSelectionProjection {
 
 impl PostTerminalOptimizationSelections {
     pub fn new(selected: OptimizationSelections) -> Result<Self, PreTerminalOptimizationSelection> {
-        if let Some(optimization) = selected
-            .as_slice()
-            .iter()
-            .copied()
-            .find(|optimization| !optimization.execution_phase().is_post_terminal())
-        {
+        let pre_terminal =
+            selected.mask & Optimization::phase_mask(super::OptimizationExecutionPhase::Psi);
+        if pre_terminal != 0 {
+            let tag = pre_terminal.trailing_zeros() as u8;
+            let optimization = Optimization::from_tag(tag)
+                .expect("set bits in OptimizationSelections mask are valid tags");
             return Err(PreTerminalOptimizationSelection(optimization));
         }
         Ok(Self { selected })

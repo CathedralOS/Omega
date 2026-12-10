@@ -73,14 +73,58 @@ macro_rules! optimization_vocabulary {
         impl Optimization {
             pub const ALL: [Self; $count] = [$(Self::$variant),+];
 
+            const PHASE_MASKS: [u64; 8] = {
+                assert!($count <= 63, "Optimization bitmask fits in u64");
+                let mut masks = [0u64; 8];
+                let mut index = 0;
+                while index < Self::ALL.len() {
+                    let optimization = Self::ALL[index];
+                    masks[optimization.execution_phase() as usize] |= optimization.bit();
+                    index += 1;
+                }
+                masks
+            };
+
+            const POST_TERMINAL_MASK: u64 = {
+                let mut mask = 0u64;
+                let mut index = 0;
+                while index < Self::ALL.len() {
+                    let optimization = Self::ALL[index];
+                    if optimization.execution_phase().is_post_terminal() {
+                        mask |= optimization.bit();
+                    }
+                    index += 1;
+                }
+                mask
+            };
+
+            #[inline]
+            pub(crate) const fn bit(self) -> u64 {
+                1u64 << (self as u8)
+            }
+
+            #[inline]
+            pub(crate) const fn from_tag(tag: u8) -> Option<Self> {
+                match tag {
+                    $($tag => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+
+            #[inline]
+            pub(crate) const fn phase_mask(phase: OptimizationExecutionPhase) -> u64 {
+                Self::PHASE_MASKS[phase as usize]
+            }
+
             pub const fn build_case_name(self) -> &'static str {
                 match self { $(Self::$variant => stringify!($variant)),+ }
             }
 
             pub fn from_build_case_name(name: &str) -> Option<Self> {
-                Self::ALL
-                    .into_iter()
-                    .find(|optimization| optimization.build_case_name() == name)
+                match name {
+                    $(stringify!($variant) => Some(Self::$variant),)+
+                    _ => None,
+                }
             }
 
             pub const fn execution_phase(self) -> OptimizationExecutionPhase {
@@ -94,8 +138,6 @@ macro_rules! optimization_vocabulary {
                     $( Self::$variant => psi_projection_value!($variant, $phase) ),+
                 }
             }
-
-
         }
     };
 }
@@ -207,9 +249,17 @@ impl<Payload> OptimizationCatalogDescriptor<Payload> {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Eq)]
 pub struct OptimizationSelections {
+    pub(crate) mask: u64, // Bit `1 << (opt as u8)` for each selected optimization.
     selected: Vec<Optimization>, // Sorted in declaration order and duplicate-free.
+}
+
+impl PartialEq for OptimizationSelections {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.mask == other.mask
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -273,40 +323,58 @@ impl OptimizationPhaseSelections {
 }
 
 impl OptimizationSelections {
+    pub(crate) fn from_mask(mask: u64) -> Self {
+        let mut selected = Vec::with_capacity(mask.count_ones() as usize);
+        let mut bits = mask;
+        while bits != 0 {
+            let tag = bits.trailing_zeros() as u8;
+            selected.push(
+                Optimization::from_tag(tag)
+                    .expect("set bits in OptimizationSelections mask are valid tags"),
+            );
+            bits &= bits - 1;
+        }
+        Self { mask, selected }
+    }
+
     pub fn new(
         selected: impl IntoIterator<Item = Optimization>,
     ) -> Result<Self, DuplicateOptimization> {
-        let mut selected = selected.into_iter().collect::<Vec<_>>();
-        selected.sort_unstable();
-        for pair in selected.windows(2) {
-            if pair[0] == pair[1] {
-                return Err(DuplicateOptimization(pair[0]));
+        let mut mask = 0u64;
+        let mut duplicates = 0u64;
+        for optimization in selected {
+            let bit = optimization.bit();
+            if (mask & bit) != 0 {
+                duplicates |= bit;
             }
+            mask |= bit;
         }
-        Ok(Self { selected })
+        if duplicates != 0 {
+            let tag = duplicates.trailing_zeros() as u8;
+            return Err(DuplicateOptimization(
+                Optimization::from_tag(tag)
+                    .expect("duplicate bits in OptimizationSelections are valid tags"),
+            ));
+        }
+        Ok(Self::from_mask(mask))
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.selected.is_empty()
+        self.mask == 0
     }
 
     pub fn as_slice(&self) -> &[Optimization] {
         &self.selected
     }
 
+    #[inline]
     pub fn contains(&self, optimization: Optimization) -> bool {
-        self.selected.binary_search(&optimization).is_ok()
+        (self.mask & optimization.bit()) != 0
     }
 
     pub fn for_phase(&self, phase: OptimizationExecutionPhase) -> Self {
-        Self {
-            selected: self
-                .selected
-                .iter()
-                .copied()
-                .filter(|optimization| optimization.execution_phase() == phase)
-                .collect(),
-        }
+        Self::from_mask(self.mask & Optimization::phase_mask(phase))
     }
 
     pub fn project_phase(&self, phase: OptimizationExecutionPhase) -> OptimizationPhaseSelections {
@@ -335,14 +403,7 @@ impl OptimizationSelections {
             complete_selection: self.identity(),
             complete_selections: self.clone(),
             selected: PostTerminalOptimizationSelections {
-                selected: Self {
-                    selected: self
-                        .selected
-                        .iter()
-                        .copied()
-                        .filter(|optimization| optimization.execution_phase().is_post_terminal())
-                        .collect(),
-                },
+                selected: Self::from_mask(self.mask & Optimization::POST_TERMINAL_MASK),
             },
         }
     }
