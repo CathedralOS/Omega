@@ -4,6 +4,8 @@ use {function_identity}/function_identity.omg as fi;
 use provenance.omg as prov;
 use execution_facts.omg as ef;
 use publication.omg as pubf;
+use arithmetic.omg as arith;
+use operations.omg as ops;
 
 public trait TargetVocabularyTests {
     machine run()
@@ -294,4 +296,129 @@ public machine test_entry_emission_and_publication_facts()
         @catalog[0..0]
     );
     require_true(bad_ord.error == |pubf|::PUB_ERR_SITES_UNORDERED);
+}
+
+public machine test_arithmetic_and_operations()
+    satisfies TargetVocabularyTests::run
+    crashes? Trap
+    terminates?
+{
+    // Fixed word vs wide fixed integer predicates.
+    let w64: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 64u16
+    };
+    let w128: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 128u16
+    };
+    let addr: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_ADDRESS,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 64u16
+    };
+    require_true(|arith|::is_fixed_integer_word(w64));
+    require_true(!|arith|::is_fixed_integer_word(w128));
+    require_true(|arith|::is_wide_fixed_integer(w128));
+    require_true(!|arith|::is_fixed_integer_carrier(addr));
+
+    // SaturatingCarrier mapping and bounds.
+    let sc_i8: |arith|::OptSaturatingCarrier = |arith|::saturating_carrier_from_integer(|arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_SIGNED,
+        bits: 8u16
+    });
+    require_true(sc_i8.some && sc_i8.carrier == |arith|::SAT_I8);
+    require_true(|arith|::saturating_carrier_is_signed(sc_i8.carrier));
+    require_true(|arith|::saturating_carrier_is_narrow(sc_i8.carrier));
+    require_true(|arith|::saturating_carrier_maximum_bits(sc_i8.carrier) == 127u64);
+    require_true(!|arith|::saturating_carrier_from_integer(w128).some);
+    require_true(!|arith|::saturating_carrier_is_narrow(|arith|::SAT_U64));
+
+    // All 72 TrappingForm ordinals round-trip bijectively.
+    check_trapping_forms(0u8);
+    require_true(!|arith|::trapping_form_from_ordinal(|arith|::TRAPPING_FORM_COUNT).some);
+
+    // Atomic storage integer closure.
+    let bool_load: |ops|::AtomicStorageResult = |ops|::atomic_storage_integer_type_closed(|ops|::ATOMIC_LOAD, |ops|::ORDER_ACQUIRE, |ops|::SCALAR_BOOL, w64);
+    require_true(bool_load.valid && bool_load.integer.bits == 8u16 && bool_load.integer.sign == |arith|::SIGN_UNSIGNED);
+    require_true(!|ops|::atomic_storage_integer_type_closed(|ops|::ATOMIC_RMW, |ops|::ORDER_ACQ_REL, |ops|::SCALAR_BOOL, w64).valid);
+    require_true(!|ops|::atomic_storage_integer_type_closed(|ops|::ATOMIC_LOAD, |ops|::ORDER_RELEASE, |ops|::SCALAR_INTEGER, w64).valid);
+    require_true(!|ops|::atomic_storage_integer_type_closed(|ops|::ATOMIC_LOAD, |ops|::ORDER_RELAXED, |ops|::SCALAR_INTEGER, addr).valid);
+    require_true(|ops|::atomic_storage_integer_type_closed(|ops|::ATOMIC_RMW, |ops|::ORDER_ACQ_REL, |ops|::SCALAR_INTEGER, w64).valid);
+
+    // Runtime index matching & home layout checked_shape variant fast-path.
+    let idx_a: |ops|::RuntimeIndexKey = |ops|::RuntimeIndexKey {
+        source_value: 3u64,
+        scalar_tag: |ops|::SCALAR_INTEGER,
+        scalar_bits: 64u16,
+        stride: 8u32,
+        has_extent: true,
+        extent: 16u64,
+        obligation: 1u64
+    };
+    require_true(|ops|::runtime_index_matches_target(idx_a, idx_a));
+    let shape16: |ops|::ValueShape = |ops|::ValueShape { byte_size: 16u32, alignment: 8u16 };
+    let agg_layout: |ops|::TargetStructuralHomeLayout = |ops|::TargetStructuralHomeLayout {
+        kind: |ops|::HOME_AGGREGATE,
+        shape: shape16,
+        sum_layout_digest: 0u64
+    };
+    require_true(|ops|::home_layout_checked_shape(agg_layout, false, shape16, 0u64).valid);
+    require_true(!|ops|::home_layout_checked_shape(agg_layout, true, shape16, 0u64).valid);
+
+    let sum_layout: |ops|::TargetStructuralHomeLayout = |ops|::TargetStructuralHomeLayout {
+        kind: |ops|::HOME_SUM,
+        shape: shape16,
+        sum_layout_digest: 99u64
+    };
+    require_true(|ops|::home_layout_checked_shape(sum_layout, true, shape16, 99u64).valid);
+    require_true(!|ops|::home_layout_checked_shape(sum_layout, true, shape16, 100u64).valid);
+
+    // Home requirement access and claims.
+    let op_home: |ops|::TargetStructuralHomeRequirement = |ops|::TargetStructuralHomeRequirement {
+        origin_kind: |ops|::HOME_ORIGIN_OP_RESULT,
+        operation_or_block_id: 4u64,
+        place_id: 2u64,
+        structural_type_id: 9u64,
+        multiplicity: 1u8,
+        block_param_access: |ops|::ACCESS_SHARED,
+        claim_count: 1u32,
+        layout: agg_layout
+    };
+    require_true(|ops|::home_req_access(op_home) == |ops|::ACCESS_OWNED);
+    require_true(|ops|::home_req_has_claims(op_home));
+
+    machine check_trapping_forms(
+        ord: u8
+    )
+        requires ord <= |arith|::TRAPPING_FORM_COUNT
+        crashes? Trap
+        terminates?
+    {
+        transition ord < |arith|::TRAPPING_FORM_COUNT {
+            true -> {
+                let res: |arith|::OptTrappingForm = |arith|::trapping_form_from_ordinal(ord);
+                require_true(res.some);
+                transition res.form.operation < |arith|::TRAP_OP_COUNT && res.form.carrier < |arith|::SAT_CARRIER_COUNT {
+                    true -> {
+                        require_true(|arith|::trapping_form_ordinal(res.form) == ord);
+                        let expected_srcs: u64 = match res.form.operation >= |arith|::TRAP_OP_CONVERT_SIGNED {
+                            true -> 1u64,
+                            _ -> 2u64
+                        };
+                        require_true(|arith|::trapping_form_source_count(res.form) == expected_srcs);
+                        check_trapping_forms(ord + 1u8)
+                    },
+                    _ -> require_true(false)
+                }
+            },
+            _ -> done()
+        }
+
+        machine done() {
+        }
+    }
 }

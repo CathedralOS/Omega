@@ -48,15 +48,21 @@ impl TargetStructuralHomeLayout {
         geometry: &calling_conventions::terminal_layout::NativeGeometry<'_>,
     ) -> Option<ValueShape> {
         let declaration = geometry.declaration(ty).ok()?;
-        let expected = if matches!(
+        let is_sum = matches!(
             declaration.shape,
             terminal_psi::sum_or_mixed_shape_pattern!()
-        ) {
-            Self::Sum(geometry.sum_layout(ty).ok()?)
-        } else {
-            Self::Aggregate(geometry.shape(ty).ok()?)
-        };
-        (self == &expected).then_some(expected.shape())
+        );
+        match (self, is_sum) {
+            (Self::Sum(layout), true) => {
+                let expected = geometry.sum_layout(ty).ok()?;
+                (layout == &expected).then_some(expected.shape)
+            }
+            (Self::Aggregate(shape), false) => {
+                let expected = geometry.shape(ty).ok()?;
+                (*shape == expected).then_some(expected)
+            }
+            _ => None,
+        }
     }
 
     pub const fn shape(&self) -> ValueShape {
@@ -181,9 +187,11 @@ impl TargetStructuralHomeRequirement {
         }
     }
 
-    pub fn has_claims(&self) -> bool {
-        self.operation_result()
-            .is_some_and(|(_, result)| !result.claims.is_empty())
+    pub const fn has_claims(&self) -> bool {
+        match &self.origin {
+            TargetStructuralHomeOrigin::OperationResult { result, .. } => !result.claims.is_empty(),
+            TargetStructuralHomeOrigin::BlockParameter { .. } => false,
+        }
     }
 }
 
