@@ -1,0 +1,581 @@
+// Tests for `terminal_authority_receipts` (`mechanisms.omg`, `receipt.omg`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/authority/receipt.rs` tests 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/semantic-records/authority.omg as auth;
+use {compiler_foundation}/semantic-records/identity.omg as id;
+use {backend_target}/target_profile.omg as tp;
+use {native_intrinsics}/intrinsics.omg as intr;
+use mechanisms.omg as mech;
+use receipt.omg as rcpt;
+
+public data AuthorityBufs {
+    enc: |dde|::DomainDigestEncoder;
+}
+
+public trait AuthorityTests {
+    machine run(
+        bufs: @mutable AuthorityBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data AuthorityTestFn = machine(bufs: @mutable AuthorityBufs) crashes? Trap terminates?;
+
+public machine with_authority_bufs<const Test: AuthorityTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: AuthorityBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine fill_digest32(
+    b: u8
+) -> [u8; 32] {
+    [
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b
+    ]
+}
+
+machine empty_selected_provider_closure_digest(
+    enc: @mutable |dde|::DomainDigestEncoder
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 42] = "omega.selected-provider-closure.blake3.v6\0";
+    |dde|::dde_init(enc, @domain[..]);
+    |dde|::dde_len(enc, 0u64);
+    |dde|::dde_len(enc, 0u64);
+    |dde|::dde_len(enc, 0u64);
+    |dde|::dde_len(enc, 0u64);
+    |dde|::dde_finish(enc)
+}
+
+machine test_physical_classification_and_receiver_permission_are_independent(
+    bufs: @mutable AuthorityBufs
+)
+    satisfies AuthorityTests::run
+    crashes? Trap
+    terminates?
+{
+    let text_pool: [u8; 18] = "PortSequence::emit";
+    let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 18u64 }];
+    let port_io_tags: [u8; 1] = [|auth|::AUTH_PORT_IO];
+    let port_io: |auth|::TerminalAuthorityDisposition = |auth|::disposition_from_tags(@port_io_tags[..]);
+    let some_port_io: |auth|::OptDisposition = |auth|::OptDisposition { some: true, disposition: port_io };
+    let no_disp: |auth|::OptDisposition = |auth|::OptDisposition { some: false, disposition: |auth|::disposition_empty() };
+    let empty_disp: |auth|::OptDisposition = |auth|::OptDisposition { some: true, disposition: |auth|::disposition_empty() };
+
+    let custody: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_selected_requirement(fill_digest32(1u8), 1u32, 1u32, fill_digest32(2u8));
+    let m: |mech|::TerminalMechanismIdentity = |mech|::mechanism_checked_physical_port_write(|tp|::PROFILE_LINUX_X64, 1016u16);
+    let orig: |rcpt|::TerminalAuthorityClosureLeafOrigin = |rcpt|::origin_checked_physical(1u64, 2u64);
+
+    let classified: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: custody,
+        mechanism: m,
+        origin: orig,
+        exercised: some_port_io,
+        permitted: no_disp
+    };
+    let granted: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: custody,
+        mechanism: m,
+        origin: orig,
+        exercised: some_port_io,
+        permitted: some_port_io
+    };
+    assert_true(|rcpt|::validate_leaf(classified).error == |rcpt|::REVIEW_ERR_OK);
+    assert_true(|rcpt|::validate_leaf(granted).error == |rcpt|::REVIEW_ERR_OK);
+
+    let unclassified: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: custody,
+        mechanism: m,
+        origin: orig,
+        exercised: no_disp,
+        permitted: some_port_io
+    };
+    assert_true(|rcpt|::validate_leaf(unclassified).error == |rcpt|::REVIEW_ERR_UNCLASSIFIED_AUTHORITY);
+
+    let not_permitted: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: custody,
+        mechanism: m,
+        origin: orig,
+        exercised: some_port_io,
+        permitted: empty_disp
+    };
+    let np_res: |rcpt|::LeafValidationResult = |rcpt|::validate_leaf(not_permitted);
+    assert_true(np_res.error == |rcpt|::REVIEW_ERR_EXERCISED_AUTHORITY_NOT_PERMITTED);
+    assert_true(np_res.missing_class == |auth|::AUTH_PORT_IO);
+
+    let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
+    let phys_pol: |rcpt|::TerminalAuthorityPolicyIdentity = |rcpt|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: fill_digest32(5u8) };
+    let no_perm: |rcpt|::OptPermissionPolicy = |rcpt|::OptPermissionPolicy {
+        some: false,
+        policy: |rcpt|::TerminalAuthorityPermissionPolicyIdentity { version: 0u32, commitment: |mech|::zero_digest32() }
+    };
+    let some_perm: |rcpt|::OptPermissionPolicy = |rcpt|::OptPermissionPolicy {
+        some: true,
+        policy: |rcpt|::TerminalAuthorityPermissionPolicyIdentity { version: 1u32, commitment: fill_digest32(6u8) }
+    };
+
+    mutable leaves1: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [classified];
+    let r1: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol,
+        no_perm,
+        @mutable leaves1[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    assert_true(r1.error == |rcpt|::REVIEW_ERR_OK);
+
+    mutable leaves2: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [granted];
+    let r2: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol,
+        some_perm,
+        @mutable leaves2[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    assert_true(r2.error == |rcpt|::REVIEW_ERR_OK);
+    assert_true(!|mech|::digest32_eq(@r1.identity, @r2.identity));
+
+    // Axis mismatch in both directions.
+    mutable leaves3: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [classified];
+    let r3: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol,
+        some_perm,
+        @mutable leaves3[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    assert_true(r3.error == |rcpt|::REVIEW_ERR_ADMISSION_AXIS_INCONSISTENT);
+
+    mutable leaves4: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [granted];
+    let r4: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol,
+        no_perm,
+        @mutable leaves4[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    assert_true(r4.error == |rcpt|::REVIEW_ERR_ADMISSION_AXIS_INCONSISTENT);
+}
+
+machine test_physical_sites_order_and_golden_digests(
+    bufs: @mutable AuthorityBufs
+)
+    satisfies AuthorityTests::run
+    crashes? Trap
+    terminates?
+{
+    let text_pool: [u8; 18] = "PortSequence::emit";
+    let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 18u64 }];
+    let no_disp: |auth|::OptDisposition = |auth|::OptDisposition { some: false, disposition: |auth|::disposition_empty() };
+    let custody: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_selected_requirement(fill_digest32(1u8), 1u32, 1u32, fill_digest32(2u8));
+    let first: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: custody,
+        mechanism: |mech|::mechanism_checked_physical_port_write(|tp|::PROFILE_LINUX_X64, 1016u16),
+        origin: |rcpt|::origin_checked_physical(1u64, 2u64),
+        exercised: no_disp,
+        permitted: no_disp
+    };
+    let second: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: custody,
+        mechanism: |mech|::mechanism_checked_physical_port_write(|tp|::PROFILE_LINUX_X64, 760u16),
+        origin: |rcpt|::origin_checked_physical(1u64, 3u64),
+        exercised: no_disp,
+        permitted: no_disp
+    };
+    let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
+    let phys_pol: |rcpt|::TerminalAuthorityPolicyIdentity = |rcpt|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: fill_digest32(5u8) };
+    let no_perm: |rcpt|::OptPermissionPolicy = |rcpt|::OptPermissionPolicy {
+        some: false,
+        policy: |rcpt|::TerminalAuthorityPermissionPolicyIdentity { version: 0u32, commitment: |mech|::zero_digest32() }
+    };
+
+    // Empty review matches the published Rust golden digest bit-for-bit.
+    mutable empty_leaves: [|rcpt|::TerminalAuthorityClosureLeaf; 0] = [];
+    let r_empty: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol,
+        no_perm,
+        @mutable empty_leaves[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    assert_true(r_empty.error == |rcpt|::REVIEW_ERR_OK);
+    let expected_empty: [u8; 32] = [
+        187u8,
+        85u8,
+        202u8,
+        125u8,
+        158u8,
+        176u8,
+        160u8,
+        104u8,
+        149u8,
+        32u8,
+        191u8,
+        53u8,
+        78u8,
+        182u8,
+        113u8,
+        75u8,
+        55u8,
+        222u8,
+        210u8,
+        112u8,
+        85u8,
+        37u8,
+        50u8,
+        216u8,
+        192u8,
+        86u8,
+        228u8,
+        174u8,
+        177u8,
+        140u8,
+        147u8,
+        221u8
+    ];
+    assert_true(|mech|::digest32_eq(@r_empty.identity, @expected_empty));
+
+    // Order independence: [first, second] == [second, first].
+    mutable pair_a: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [first, second];
+    let r_a: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol,
+        no_perm,
+        @mutable pair_a[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    assert_true(r_a.error == |rcpt|::REVIEW_ERR_OK);
+
+    // Cross-check exact match with Rust's computed BLAKE3 v6 digest.
+    let expected_ordered: [u8; 32] = [
+        209u8,
+        116u8,
+        34u8,
+        235u8,
+        228u8,
+        110u8,
+        228u8,
+        108u8,
+        7u8,
+        250u8,
+        71u8,
+        253u8,
+        182u8,
+        114u8,
+        207u8,
+        49u8,
+        223u8,
+        47u8,
+        29u8,
+        226u8,
+        11u8,
+        235u8,
+        117u8,
+        123u8,
+        175u8,
+        140u8,
+        138u8,
+        172u8,
+        0u8,
+        204u8,
+        223u8,
+        246u8
+    ];
+    assert_true(|mech|::digest32_eq(@r_a.identity, @expected_ordered));
+
+    mutable pair_b: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [second, first];
+    let r_b: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol,
+        no_perm,
+        @mutable pair_b[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    assert_true(r_b.error == |rcpt|::REVIEW_ERR_OK);
+    assert_true(|mech|::digest32_eq(@r_a.identity, @r_b.identity));
+
+    // Single leaf differs from two leaves.
+    mutable one: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [first];
+    let r_one: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol,
+        no_perm,
+        @mutable one[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    assert_true(r_one.error == |rcpt|::REVIEW_ERR_OK);
+    assert_true(!|mech|::digest32_eq(@r_a.identity, @r_one.identity));
+
+    // Duplicate site with substituted mechanism must be rejected.
+    let subst: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: custody,
+        mechanism: |mech|::mechanism_checked_physical_port_write(|tp|::PROFILE_LINUX_X64, 760u16),
+        origin: |rcpt|::origin_checked_physical(1u64, 2u64),
+        exercised: no_disp,
+        permitted: no_disp
+    };
+    mutable dup: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [first, subst];
+    let r_dup: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol,
+        no_perm,
+        @mutable dup[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    assert_true(r_dup.error == |rcpt|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
+
+    // Physical mechanism paired with SelectedBoundary origin is rejected.
+    let bad_orig: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: custody,
+        mechanism: |mech|::mechanism_checked_physical_port_write(|tp|::PROFILE_LINUX_X64, 1016u16),
+        origin: |rcpt|::origin_selected_boundary(),
+        exercised: no_disp,
+        permitted: no_disp
+    };
+    assert_true(|rcpt|::validate_leaf(bad_orig).error == |rcpt|::REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH);
+}
+
+machine test_checked_terminator_program_roots_and_mechanisms(
+    bufs: @mutable AuthorityBufs
+)
+    satisfies AuthorityTests::run
+    crashes? Trap
+    terminates?
+{
+    let text_pool: [u8; 14] = "MachineControl";
+    let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 14u64 }];
+    let no_disp: |auth|::OptDisposition = |auth|::OptDisposition { some: false, disposition: |auth|::disposition_empty() };
+
+    mutable intr_buf1: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let ir1: |intr|::IdentityBytesResult = |intr|::encode_simple_identity(|intr|::TAG_HOSTED_EXIT_PROCESS_I32, 0u8, @mutable intr_buf1[..]);
+    assert_true(ir1.ok && ir1.len == 8u64);
+    mutable intr_buf2: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let ir2: |intr|::IdentityBytesResult = |intr|::encode_simple_identity(|intr|::TAG_HOSTED_READ_BYTE, 0u8, @mutable intr_buf2[..]);
+    assert_true(ir2.ok && ir2.len == 8u64);
+
+    let root_custody: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_program_root(1u32);
+    let leaf1: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: root_custody,
+        mechanism: |mech|::mechanism_compiler_intrinsic(@intr_buf1[..]),
+        origin: |rcpt|::origin_checked_terminator(1u64, 1u64),
+        exercised: no_disp,
+        permitted: no_disp
+    };
+    let leaf2: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: root_custody,
+        mechanism: |mech|::mechanism_compiler_intrinsic(@intr_buf2[..]),
+        origin: |rcpt|::origin_checked_terminator(1u64, 2u64),
+        exercised: no_disp,
+        permitted: no_disp
+    };
+    let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
+    let phys_pol: |rcpt|::TerminalAuthorityPolicyIdentity = |rcpt|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: fill_digest32(5u8) };
+    let no_perm: |rcpt|::OptPermissionPolicy = |rcpt|::OptPermissionPolicy {
+        some: false,
+        policy: |rcpt|::TerminalAuthorityPermissionPolicyIdentity { version: 0u32, commitment: |mech|::zero_digest32() }
+    };
+
+    mutable a: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [leaf1, leaf2];
+    let ra: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_uefi_x64(),
+        closure,
+        phys_pol,
+        no_perm,
+        @mutable a[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    assert_true(ra.error == |rcpt|::REVIEW_ERR_OK);
+
+    mutable b: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [leaf2, leaf1];
+    let rb: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_uefi_x64(),
+        closure,
+        phys_pol,
+        no_perm,
+        @mutable b[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    assert_true(rb.error == |rcpt|::REVIEW_ERR_OK);
+    assert_true(|mech|::digest32_eq(@ra.identity, @rb.identity));
+
+    // Duplicate terminator edge rejected.
+    let dup_edge: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: root_custody,
+        mechanism: |mech|::mechanism_compiler_intrinsic(@intr_buf2[..]),
+        origin: |rcpt|::origin_checked_terminator(1u64, 1u64),
+        exercised: no_disp,
+        permitted: no_disp
+    };
+    mutable d: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [leaf1, dup_edge];
+    let rd: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_uefi_x64(),
+        closure,
+        phys_pol,
+        no_perm,
+        @mutable d[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    assert_true(rd.error == |rcpt|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
+
+    // Exercise CheckedBoundary + NormalizedForeign + Syscall + Table mechanism encodings.
+    let nf: |mech|::TerminalMechanismIdentity = |mech|::mechanism_with_checked_argument_contract(
+        |mech|::mechanism_normalized_foreign(|tp|::PROFILE_LINUX_X64, fill_digest32(7u8), fill_digest32(8u8)),
+        fill_digest32(9u8)
+    );
+    let enc_nf: |mech|::EncodedMechanismBytes = |mech|::encode_terminal_mechanism_identity(nf);
+    assert_true(enc_nf.ok && enc_nf.bytes[0u64] == 1u8);
+
+    let sc: |mech|::TerminalMechanismIdentity = |mech|::mechanism_syscall(|tp|::PROFILE_LINUX_X64, 1u32, fill_digest32(10u8));
+    let enc_sc: |mech|::EncodedMechanismBytes = |mech|::encode_terminal_mechanism_identity(sc);
+    assert_true(enc_sc.ok && enc_sc.bytes[0u64] == 3u8);
+
+    let tb: |mech|::TerminalMechanismIdentity = |mech|::mechanism_table(
+        |tp|::PROFILE_UEFI_X64,
+        |mech|::TABLE_AUTH_BUILD,
+        fill_digest32(11u8),
+        fill_digest32(12u8),
+        24u32,
+        0u32,
+        true
+    );
+    let enc_tb: |mech|::EncodedMechanismBytes = |mech|::encode_terminal_mechanism_identity(tb);
+    assert_true(enc_tb.ok && enc_tb.bytes[0u64] == 4u8);
+
+    // CheckedBoundary validation: valid vs InvokeNoNormal rejected vs zero context rejected.
+    let nb_custody: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_native_binding(fill_digest32(1u8), 1u32, 1u32, fill_digest32(13u8));
+    let ok_cb: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: nb_custody,
+        mechanism: nf,
+        origin: |rcpt|::origin_checked_boundary(
+            1u64,
+            |id|::InvocationSite {
+                kind: |id|::INVOC_SITE_OPERATION,
+                id: 4u64,
+                action_ordinal: 0u32
+            },
+            fill_digest32(14u8)
+        ),
+        exercised: no_disp,
+        permitted: no_disp
+    };
+    assert_true(|rcpt|::validate_leaf(ok_cb).error == |rcpt|::REVIEW_ERR_OK);
+
+    let bad_cb_site: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: nb_custody,
+        mechanism: nf,
+        origin: |rcpt|::origin_checked_boundary(
+            1u64,
+            |id|::InvocationSite {
+                kind: |id|::INVOC_SITE_INVOKE_NO_NORMAL,
+                id: 4u64,
+                action_ordinal: 0u32
+            },
+            fill_digest32(14u8)
+        ),
+        exercised: no_disp,
+        permitted: no_disp
+    };
+    assert_true(|rcpt|::validate_leaf(bad_cb_site).error == |rcpt|::REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH);
+}

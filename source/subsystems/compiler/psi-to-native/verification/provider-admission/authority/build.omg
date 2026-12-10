@@ -1,0 +1,13 @@
+use {omega}/build/dependency.omg;
+use authority_test.omg as atest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "terminal_authority_receipts" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/intrinsics" }));
+    _ = builder.tests.group::<|atest|::AuthorityTests::run, |atest|::with_authority_bufs>();
+}
