@@ -144,28 +144,28 @@ fn dylib_preserves_original_exports_and_rebases_under_its_own_segment_order() {
 
 #[test]
 fn export_reader_rejects_identity_offset_cycle_truncation_and_unreachable_bytes() {
-    let expected = vec![(b"slot".to_vec(), 256)];
-    let bytes = super::exports::encode(&expected).unwrap();
-    super::exports::validate(&bytes, &expected).unwrap();
+    let expected: &[(&[u8], u64)] = &[(b"slot", 256)];
+    let bytes = super::exports::encode(expected).unwrap();
+    super::exports::validate(&bytes, expected).unwrap();
     let mut wrong = bytes.clone();
     let last = wrong.len() - 1;
     wrong[last - 2] ^= 1; // Actual exported address, retaining the exact name.
-    assert!(super::exports::validate(&wrong, &expected).is_err());
+    assert!(super::exports::validate(&wrong, expected).is_err());
     wrong = bytes.clone();
     wrong[4] = 0; // Root's child points back into root.
-    assert!(super::exports::validate(&wrong, &expected).is_err());
+    assert!(super::exports::validate(&wrong, expected).is_err());
     wrong = bytes.clone();
     wrong[last - 3] = 4; // Nonregular export flags.
-    assert!(super::exports::validate(&wrong, &expected).is_err());
+    assert!(super::exports::validate(&wrong, expected).is_err());
     for length in 0..bytes.len() {
-        assert!(super::exports::validate(&bytes[..length], &expected).is_err());
+        assert!(super::exports::validate(&bytes[..length], expected).is_err());
     }
     wrong = bytes.clone();
     wrong.push(0);
-    assert!(super::exports::validate(&wrong, &expected).is_err());
-    assert!(super::exports::validate(&bytes, &[(b"other".to_vec(), 256)]).is_err());
-    let joined = vec![(b"shared".to_vec(), 8), (b"sharing".to_vec(), 12)];
-    super::exports::validate(&super::exports::encode(&joined).unwrap(), &joined).unwrap();
+    assert!(super::exports::validate(&wrong, expected).is_err());
+    assert!(super::exports::validate(&bytes, &[(b"other", 256)]).is_err());
+    let joined: &[(&[u8], u64)] = &[(b"shared", 8), (b"sharing", 12)];
+    super::exports::validate(&super::exports::encode(joined).unwrap(), joined).unwrap();
 }
 
 #[test]

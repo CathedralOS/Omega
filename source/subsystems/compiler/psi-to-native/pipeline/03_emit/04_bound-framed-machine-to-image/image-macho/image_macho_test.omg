@@ -3,6 +3,7 @@
 
 use {omega}/language/core/cryptography/sha256.omg as sha;
 use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
 use {backend_target}/target_profile.omg as tp;
 use isa.omg as misa;
 use code_signature.omg as cs;
@@ -14,9 +15,11 @@ use imports.omg as mimp;
 use loader_fixups.omg as mfix;
 use loader_mapping.omg as mmap;
 use emit_macho.omg as memit;
+use shared_component.omg as msc;
 
 public data MachoTestBufs {
     sha_state: |sha|::Sha256;
+    dde_state: |dde|::DomainDigestEncoder;
     code: [u8; 4097];
     sig_blob: [u8; 512];
     macho_img: [u8; 512];
@@ -46,6 +49,11 @@ public data MachoTestBufs {
     nlist_buf: [u8; 64];
     strtab_buf: [u8; 64];
     emit_out: [u8; 16384];
+    comp_exports: [|msc|::MachoComponentExportInput; 3];
+    order_scratch: [u64; 4];
+    label_buf: [u8; 80];
+    label_buf2: [u8; 80];
+    install_buf: [u8; 96];
 }
 
 public data MachoTestFn = machine(bufs: @mutable MachoTestBufs) crashes? Trap terminates?;
@@ -879,6 +887,249 @@ public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
                     crash Trap;
                 }
             }
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_macho_shared_component_dylib_emission_and_export_validation(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+    terminates?
+{
+    let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
+    copy_slice(libsys, @mutable bufs.export_pool[..], 0u64);
+    copy_slice("_alpha", @mutable bufs.export_pool[..], 32u64);
+    copy_slice("_beta", @mutable bufs.export_pool[..], 48u64);
+    let libsys_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 0u64, len: 26u64 };
+    let alpha_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 32u64, len: 6u64 };
+    let beta_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 48u64, len: 5u64 };
+
+    let c1: [u8; 32] = [
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8
+    ];
+    let c2: [u8; 32] = [
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8
+    ];
+    let zero_c: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+
+    // 1. Validate component exports (positive + negative cases).
+    bufs.comp_exports[0] = |msc|::MachoComponentExportInput {
+        name: beta_span,
+        section: |mreb|::SECTION_TEXT,
+        is_function: true,
+        symbol_offset: 8u64,
+        symbol_size: 8u64,
+        slot_commitment: c2
+    };
+    bufs.comp_exports[1] = |msc|::MachoComponentExportInput {
+        name: alpha_span,
+        section: |mreb|::SECTION_TEXT,
+        is_function: true,
+        symbol_offset: 0u64,
+        symbol_size: 8u64,
+        slot_commitment: c1
+    };
+    assert_true(|msc|::validate_component_exports(@bufs.export_pool[..], @bufs.comp_exports[0..2], 16u64) == |msc|::SC_OK);
+
+    // Duplicate slot commitment must reject.
+    bufs.comp_exports[2] = |msc|::MachoComponentExportInput {
+        name: beta_span,
+        section: |mreb|::SECTION_TEXT,
+        is_function: true,
+        symbol_offset: 0u64,
+        symbol_size: 8u64,
+        slot_commitment: c1
+    };
+    assert_true(|msc|::validate_component_exports(@bufs.export_pool[..], @bufs.comp_exports[0..3], 16u64) == |msc|::SC_ERR_INVALID);
+    // Zero commitment must reject.
+    bufs.comp_exports[2].slot_commitment = zero_c;
+    assert_true(|msc|::validate_component_exports(@bufs.export_pool[..], @bufs.comp_exports[2..3], 16u64) == |msc|::SC_ERR_INVALID);
+
+    // 2. Deterministic BLAKE3 shared-component identity is invariant to export input ordering!
+    let id1: |msc|::ComponentIdentityResult = |msc|::compute_shared_component_identity(
+        @mutable bufs.dde_state,
+        @bufs.export_pool[..],
+        @bufs.comp_exports[0..2],
+        |misa|::MACHO_ISA_X86_64,
+        @mutable bufs.order_scratch[..],
+        @mutable bufs.label_buf[..],
+        @mutable bufs.install_buf[..]
+    );
+    assert_true(id1.status == |msc|::SC_OK && id1.label_len == 80u64 && id1.install_name_len == 96u64);
+    assert_true(bytes_eq(@bufs.label_buf[0..16], "omega-component-"));
+    assert_true(bytes_eq(@bufs.install_buf[0..10], "@rpath/lib"));
+    assert_true(bytes_eq(@bufs.install_buf[90..96], ".dylib"));
+
+    // Swap order of exports and verify identical BLAKE3 label!
+    let tmp_e: |msc|::MachoComponentExportInput = bufs.comp_exports[0];
+    bufs.comp_exports[0] = bufs.comp_exports[1];
+    bufs.comp_exports[1] = tmp_e;
+    let id2: |msc|::ComponentIdentityResult = |msc|::compute_shared_component_identity(
+        @mutable bufs.dde_state,
+        @bufs.export_pool[..],
+        @bufs.comp_exports[0..2],
+        |misa|::MACHO_ISA_X86_64,
+        @mutable bufs.order_scratch[..],
+        @mutable bufs.label_buf2[..],
+        @mutable bufs.install_buf[..]
+    );
+    assert_true(id2.status == |msc|::SC_OK && bytes_eq(@bufs.label_buf[0..80], @bufs.label_buf2[0..80]));
+
+    // 3. Encode export trie and emit a full signed x86-64 MH_DYLIB container.
+    bufs.export_entries[0] = |mexp|::ExportEntry { name_start: 32u64, name_len: 6u64, address: 0x300u64 };
+    bufs.export_entries[1] = |mexp|::ExportEntry { name_start: 48u64, name_len: 5u64, address: 0x308u64 };
+    let enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
+        @bufs.export_pool[..],
+        @bufs.export_entries[0..2],
+        @mutable bufs.trie_scratch,
+        @mutable bufs.trie_buf[..]
+    );
+    assert_true(enc.status == |mexp|::EXPORT_OK && enc.bytes_written > 0u64);
+
+    bufs.dylib_roster[0] = libsys_span;
+    bufs.thunk_text[0] = 0xc3u8;
+    bufs.thunk_text[8] = 0xc3u8;
+    let dylib: |memit|::MachoEmitResult = |msc|::emit_macho_dylib_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..16],
+        @bufs.data_bytes[0..0],
+        0u64,
+        1u64,
+        @bufs.rebase_bytes[0..0],
+        @bufs.bind_bytes[0..0],
+        0u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        @bufs.install_buf[0..96],
+        @bufs.trie_buf[0..enc.bytes_written],
+        @bufs.label_buf[0..80],
+        |misa|::MACHO_ISA_X86_64,
+        @mutable bufs.emit_out[..]
+    );
+    assert_true(dylib.status == |memit|::EMIT_OK && dylib.bytes_written > 0u64 && dylib.bytes_written <= 16384u64);
+    assert_true(read_le_u32_test(@bufs.emit_out[..], 12u64) == |mlc|::MH_DYLIB);
+
+    // 4. Verify the emitted LC_DYLD_EXPORTS_TRIE LINKEDIT interval and replay the trie!
+    let interval: |msc|::ExportIntervalResult = |msc|::validate_macho_export_trie_interval(@bufs.emit_out[0..dylib.bytes_written], @mutable bufs.val_scratch);
+    assert_true(interval.status == |msc|::SC_OK && interval.terminal_count == 2u64);
+
+    // 5. Verify embedded CodeDirectory identifier equals the BLAKE3 label.
+    let parsed_id: |cs|::IdentifierSpanResult = |cs|::parse_code_signature_identifier(@bufs.emit_out[0..dylib.bytes_written]);
+    assert_true(parsed_id.found && parsed_id.len == 80u64 && parsed_id.len <= dylib.bytes_written && parsed_id.start <= dylib.bytes_written - parsed_id.len);
+    let id_end: u64 = parsed_id.start + parsed_id.len;
+    assert_true(bytes_eq(@bufs.emit_out[parsed_id.start..id_end], @bufs.label_buf[0..80]));
+
+    // 6. Corrupting the zero padding byte after the export trie must fail interval validation!
+    let exp_off: u64 = dylib.plan.export_offset;
+    let exp_end: u64 = match exp_off <= 16384u64 - enc.bytes_written {
+        true -> exp_off + enc.bytes_written,
+        false -> 16384u64
+    };
+    match exp_end < dylib.plan.code_signature_offset && exp_end < dylib.bytes_written && exp_end < 16384u64 {
+        true -> {
+            bufs.emit_out[exp_end] = 0x55u8;
+            assert_true(|msc|::validate_macho_export_trie_interval(@bufs.emit_out[0..dylib.bytes_written], @mutable bufs.val_scratch).status == |msc|::SC_ERR_INVALID);
         },
         false -> {
             crash Trap;
