@@ -9388,27 +9388,34 @@ machine OmegaScalarCompiler::prove_bound(
         transition (amount >= 0) && (amount <= 2147483647 - minimum) &&
             ((maximum < 0) || (amount <= 2147483647 - maximum)) {
             true -> difference_prove_shifted(row, amount)
-            _ -> return 0
+            _ -> derived()
         }
     }
     machine difference_prove_shifted(row: OmegaBinaryExpressionSyntax, amount: i32) {
         transition maximum < 0 {
-            true -> return self.prove_bound(source, state_index, before, row.left, minimum + amount, -1, guard, truth)
-            _ -> return self.prove_bound(source, state_index, before, row.left, minimum + amount, maximum + amount, guard, truth)
+            true -> difference_shifted_result(self.prove_bound(source, state_index, before, row.left, minimum + amount, -1, guard, truth))
+            _ -> difference_shifted_result(self.prove_bound(source, state_index, before, row.left, minimum + amount, maximum + amount, guard, truth))
         }
+    }
+    machine difference_shifted_result(ok: i32) {
+        transition ok { 1 -> return 1 _ -> derived() }
     }
     machine difference_upper(row: OmegaBinaryExpressionSyntax, amount: i32) {
         transition (maximum >= 0) && (amount >= 0) && (amount <= 2147483647 - maximum) {
-            true -> return self.prove_bound(source, state_index, before, row.left, 0, maximum + amount, guard, truth)
+            true -> difference_upper_result(row, self.prove_bound(source, state_index, before, row.left, 0, maximum + amount, guard, truth))
             _ -> difference_bounds(row)
         }
     }
+    machine difference_upper_result(row: OmegaBinaryExpressionSyntax, ok: i32) {
+        transition ok { 1 -> return 1 _ -> difference_bounds(row) }
+    }
     machine difference_bounds(row: OmegaBinaryExpressionSyntax) {
-        transition self.prove_bound(source, state_index, before, row.left, 0, maximum, guard, truth) {
-            1 -> return 1
-            _ -> return (maximum >= 0) && (maximum < 2147483647) &&
+        transition (self.prove_bound(source, state_index, before, row.left, 0, maximum, guard, truth) == 1) ||
+            ((maximum >= 0) && (maximum < 2147483647) &&
                 (self.prove_bound(source, state_index, before, row.right, 1, -1, guard, truth) == 1) &&
-                (self.prove_bound(source, state_index, before, row.left, 0, maximum + 1, guard, truth) == 1)
+                (self.prove_bound(source, state_index, before, row.left, 0, maximum + 1, guard, truth) == 1)) {
+            true -> return 1
+            _ -> derived()
         }
     }
     // Checked arithmetic carries the number of bits needed for its result.
@@ -9424,6 +9431,7 @@ machine OmegaScalarCompiler::prove_bound(
     machine width_bound(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> exact_sum(row)
+            OmegaBinaryOperatorKind::Subtract -> difference(row)
             OmegaBinaryOperatorKind::Multiply -> product_bound(row)
             _ -> derived()
         }
@@ -9491,7 +9499,10 @@ machine OmegaScalarCompiler::prove_bound(
     }
     machine derived() {
         transition (minimum <= 0) && (maximum >= 0) &&
-            (self.checked_term_below(state_index, before, expression, maximum) == 1) {
+            ((self.checked_term_below(state_index, before, expression, maximum) == 1) ||
+             ((omega_unsigned_width(self.cell_types[49152 + expression]) > 0) &&
+              (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::IndexedCeiling(expression, maximum), guard, truth) == 1)) ||
+               (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::IndexedCeiling(expression, maximum)) == 1)))) {
             true -> return 1
             _ -> unsigned_upper()
         }
