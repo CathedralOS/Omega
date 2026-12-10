@@ -1,0 +1,414 @@
+use {wire}/digest_encoder.omg as de;
+use {psi_publication_records}/checked_program_entry.omg as cpe;
+use closed_module.omg as cm;
+use envelope.omg as env;
+use entry_receipt.omg as er;
+
+public data CodecTestBufs {
+    buf_a: [u8; 512];
+    buf_b: [u8; 512];
+    pub_buf: [u8; 256];
+    enc: |de|::DomainDigestEncoder;
+    receipt: |cpe|::CheckedProgramEntryTerminalReceipt;
+    attached: |er|::AttachedApplicationRoots;
+}
+
+public data CodecTestFn = machine(bufs: @mutable CodecTestBufs) crashes? Trap terminates?;
+
+public machine with_codec_bufs<const Test: CodecTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: CodecTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait CodecTests {
+    machine run(
+        bufs: @mutable CodecTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sample_digest(
+    fill: u8
+) -> [u8; 32] {
+    [
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill
+    ]
+}
+
+machine sample_psi_id(
+    marker: u16,
+    fill: u8
+) -> |cm|::TerminalPsiIdentity {
+    |cm|::TerminalPsiIdentity {
+        vocabulary_marker: marker,
+        program_fingerprint: sample_digest(fill)
+    }
+}
+
+machine slices_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    match a.length == b.length {
+        true -> cmp(a, b, 0u64),
+        _ -> false
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length && i <= a.length
+        terminates by a.length - i
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> cmp(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_envelope_v3_v4_and_limits(
+    bufs: @mutable CodecTestBufs
+)
+    satisfies CodecTests::run
+    crashes? Trap
+    terminates?
+{
+    let sem_arr: [u8; 19] = "semantic-payload-01";
+    let opt_arr: [u8; 7] = "opt-rec";
+    let dbg_arr: [u8; 13] = "dbg-map-bytes";
+    let meta_arr: [u8; 15] = "declared-owners";
+    let ev_arr: [u8; 13] = "seal-evidence";
+    let empty_arr: [u8; 1] = [0u8];
+    let empty_sl: @[u8] = @empty_arr[0u64..0u64];
+
+    // v3 bare without debug
+    let expected_v3_len: u64 = |env|::envelope_encoded_len(19u64, 7u64, false, 0u64, false, 0u64);
+    let e_v3: |env|::EnvelopeEncodeResult = |env|::envelope_encode(@sem_arr[..], @opt_arr[..], false, empty_sl, false, empty_sl, @mutable bufs.buf_a[..]);
+    require_ok(e_v3.status == |env|::ENV_OK);
+    require_ok(e_v3.written == expected_v3_len && e_v3.written <= 512u64);
+    require_ok(bufs.buf_a[0u64] == 80u8 && bufs.buf_a[5u64] == 84u8 && bufs.buf_a[8u64] == 3u8 && bufs.buf_a[9u64] == 0u8);
+
+    let v3_len: u64 = match e_v3.written <= 512u64 {
+        true -> e_v3.written,
+        _ -> 0u64
+    };
+    let d_v3: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..v3_len], |cm|::default_load_limits());
+    require_ok(d_v3.status == |env|::ENV_OK);
+    require_ok(d_v3.slices.marker == |env|::ARTIFACT_FORMAT_MARKER);
+    require_ok(!d_v3.slices.has_debug && !d_v3.slices.has_publication);
+    require_ok(d_v3.slices.semantic_len == 19u64);
+    require_ok(d_v3.slices.optimization_len == 7u64);
+    require_ok(d_v3.account.used == 14u64);
+    require_ok(d_v3.slices.semantic_start <= v3_len && d_v3.slices.semantic_len <= v3_len - d_v3.slices.semantic_start && slices_eq(
+        @bufs.buf_a[d_v3.slices.semantic_start..d_v3.slices.semantic_start + d_v3.slices.semantic_len],
+        @sem_arr[..]
+    ));
+
+    // v4 published with debug + metadata + evidence
+    let pub_enc: |env|::EnvelopeEncodeResult = |env|::encode_publication_section(@meta_arr[..], true, @ev_arr[..], @mutable bufs.pub_buf[..]);
+    require_ok(pub_enc.status == |env|::ENV_OK && pub_enc.written <= 256u64);
+    let pub_len: u64 = match pub_enc.written <= 256u64 {
+        true -> pub_enc.written,
+        _ -> 0u64
+    };
+    let expected_v4_len: u64 = |env|::envelope_encoded_len(19u64, 7u64, true, 13u64, true, pub_len);
+    let e_v4: |env|::EnvelopeEncodeResult = |env|::envelope_encode(
+        @sem_arr[..],
+        @opt_arr[..],
+        true,
+        @dbg_arr[..],
+        true,
+        @bufs.pub_buf[0u64..pub_len],
+        @mutable bufs.buf_b[..]
+    );
+    require_ok(e_v4.status == |env|::ENV_OK && e_v4.written == expected_v4_len && e_v4.written < 512u64);
+    require_ok(bufs.buf_b[8u64] == 4u8 && bufs.buf_b[9u64] == 0u8);
+
+    let v4_len: u64 = match e_v4.written < 512u64 && e_v4.written > 0u64 {
+        true -> e_v4.written,
+        _ -> 1u64
+    };
+    let d_v4: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_b[0u64..v4_len], |cm|::default_load_limits());
+    require_ok(d_v4.status == |env|::ENV_OK);
+    require_ok(d_v4.slices.marker == |env|::PUBLISHED_ARTIFACT_FORMAT_MARKER);
+    require_ok(d_v4.slices.has_debug && d_v4.slices.debug_len == 13u64);
+    require_ok(d_v4.slices.has_publication && d_v4.slices.pub_metadata_len == 15u64);
+    require_ok(d_v4.slices.has_pub_evidence && d_v4.slices.pub_evidence_len == 13u64);
+    let used_v4: u64 = d_v4.account.used;
+    require_ok(used_v4 == (7u64 + 13u64 + pub_len) * 2u64 && used_v4 > 0u64);
+
+    // Resource refusals: max_input_bytes too small vs exact, work_units too small vs exact.
+    let lim_small_in: |cm|::PsiLoadLimits = |cm|::PsiLoadLimits {
+        has_max_input_bytes: true,
+        max_input_bytes: v4_len - 1u64,
+        work_units: |cm|::DEFAULT_LOAD_WORK_UNITS
+    };
+    let r_small_in: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_b[0u64..v4_len], lim_small_in);
+    require_ok(r_small_in.status == |env|::ENV_INPUT_TOO_LARGE);
+    require_ok(|env|::envelope_is_resource_refusal(r_small_in.status));
+
+    let lim_exact_in: |cm|::PsiLoadLimits = |cm|::PsiLoadLimits {
+        has_max_input_bytes: true,
+        max_input_bytes: v4_len,
+        work_units: used_v4
+    };
+    let r_exact_in: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_b[0u64..v4_len], lim_exact_in);
+    require_ok(r_exact_in.status == |env|::ENV_OK);
+
+    let low_work_cap: u64 = match used_v4 > 0u64 {
+        true -> used_v4 - 1u64,
+        _ -> 0u64
+    };
+    let lim_low_work: |cm|::PsiLoadLimits = |cm|::PsiLoadLimits {
+        has_max_input_bytes: false,
+        max_input_bytes: 0u64,
+        work_units: low_work_cap
+    };
+    let r_low_work: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_b[0u64..v4_len], lim_low_work);
+    require_ok(r_low_work.status == |env|::ENV_LOAD_WORK_EXHAUSTED);
+    require_ok(|env|::envelope_is_resource_refusal(r_low_work.status));
+
+    // Malformed envelope refusals (not resource refusals).
+    let r_trunc: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_b[0u64..v4_len - 1u64], |cm|::default_load_limits());
+    require_ok(r_trunc.status == |env|::ENV_UNEXPECTED_END);
+    require_ok(!|env|::envelope_is_resource_refusal(r_trunc.status));
+
+    // Trailing byte
+    bufs.buf_b[v4_len] = 99u8;
+    let r_trail: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_b[0u64..v4_len + 1u64], |cm|::default_load_limits());
+    require_ok(r_trail.status == |env|::ENV_TRAILING_BYTES && r_trail.trailing_bytes == 1u64);
+
+    // Invalid debug tag (byte offset 8 + 2 + 8 + 8 = 26)
+    bufs.buf_a[26u64] = 2u8;
+    let r_dbg: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..v3_len], |cm|::default_load_limits());
+    require_ok(r_dbg.status == |env|::ENV_INVALID_DEBUG_TAG && r_dbg.invalid_debug_tag == 2u8);
+
+    // Unsupported format marker (byte offset 8)
+    bufs.buf_a[8u64] = 5u8;
+    let r_ver: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..v3_len], |cm|::default_load_limits());
+    require_ok(r_ver.status == |env|::ENV_UNSUPPORTED_FORMAT_MARKER && r_ver.unsupported_marker == 5u16);
+
+    // Invalid magic
+    bufs.buf_a[0u64] = 88u8;
+    let r_magic: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..v3_len], |cm|::default_load_limits());
+    require_ok(r_magic.status == |env|::ENV_INVALID_MAGIC);
+}
+
+public machine test_manifest_and_closed_module_custody(
+    bufs: @mutable CodecTestBufs
+)
+    satisfies CodecTests::run
+    crashes? Trap
+    terminates?
+{
+    let sem_id: |cm|::TerminalPsiIdentity = sample_psi_id(290u16, 17u8);
+    let opt_id: [u8; 32] = sample_digest(42u8);
+    let empty_arr: [u8; 1] = [0u8];
+    let empty_sl: @[u8] = @empty_arr[0u64..0u64];
+    let owners_a: [u8; 15] = "declared owners";
+    let owners_b: [u8; 16] = "different owners";
+    let prog_bytes: [u8; 4] = "abcd";
+
+    let base: |env|::TerminalArtifactManifest = |env|::manifest_build(@mutable bufs.enc, sem_id, opt_id, false, empty_sl, false, empty_sl);
+    let published: |env|::TerminalArtifactManifest = |env|::manifest_with_publication(@mutable bufs.enc, base, @owners_a[..]);
+    let published_again: |env|::TerminalArtifactManifest = |env|::manifest_with_publication(@mutable bufs.enc, published, @owners_a[..]);
+    require_ok(|env|::manifest_eq(@published, @published_again));
+    require_ok(!|cm|::digest32_eq(@published.identity, @base.identity));
+    require_ok(|env|::manifest_validate_with_publication(@mutable bufs.enc, sem_id, opt_id, false, empty_sl, false, empty_sl, true, @owners_a[..], @published));
+    require_ok(!|env|::manifest_validate_with_publication(@mutable bufs.enc, sem_id, opt_id, false, empty_sl, false, empty_sl, true, @owners_b[..], @published));
+    require_ok(!|env|::manifest_validate_with_publication(@mutable bufs.enc, sem_id, opt_id, false, empty_sl, false, empty_sl, false, empty_sl, @published));
+
+    // Closed module trust and containment transitions.
+    let portable_scope: |cm|::InvocationCodeScope = |cm|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
+    let inv_scope_a: |cm|::InvocationCodeScope = |cm|::InvocationCodeScope { has_scope: true, owner_token: 1u64 };
+    let inv_scope_b: |cm|::InvocationCodeScope = |cm|::InvocationCodeScope { has_scope: true, owner_token: 2u64 };
+
+    let local_m: |cm|::ClosedTerminalModuleMeta = |cm|::closed_local(sem_id, portable_scope, 0u64, 4u64);
+    require_ok(!|cm|::closed_requires_host_trust(@local_m));
+    require_ok(!|cm|::closed_admitted_for_contained(@local_m));
+    require_ok(|cm|::require_portable_scope(@local_m) == |cm|::CLOSED_OK);
+    require_ok(|cm|::require_invocation_scope(@local_m) == |cm|::CLOSED_ERR_REQUIRES_INVOCATION);
+
+    let recv_m: |cm|::ClosedTerminalModuleMeta = |cm|::closed_received(
+        sem_id,
+        portable_scope,
+        0u64,
+        4u64,
+        |cm|::LoadAccount { limit: 100u64, used: 20u64 },
+        true
+    );
+    require_ok(|cm|::closed_requires_host_trust(@recv_m));
+    require_ok(|cm|::closed_same_program(@local_m, @recv_m, @prog_bytes[..], @prog_bytes[..]));
+
+    // Exceeding remaining prep budget fails closed.
+    let over_prep: |cm|::ClosedTransitionResult = |cm|::closed_host_admit(recv_m, 81u64);
+    require_ok(over_prep.status == |cm|::CLOSED_ERR_PREP_FAILED);
+
+    // Host admission clears requires_host_trust; contained admission sets contained and keeps requires_host_trust.
+    let admitted: |cm|::ClosedTransitionResult = |cm|::closed_host_admit(recv_m, 80u64);
+    require_ok(admitted.status == |cm|::CLOSED_OK);
+    require_ok(!|cm|::closed_requires_host_trust(@admitted.module));
+    require_ok(!|cm|::closed_admitted_for_contained(@admitted.module));
+
+    let contained: |cm|::ClosedTransitionResult = |cm|::closed_contained_admit(recv_m, 10u64);
+    require_ok(contained.status == |cm|::CLOSED_OK);
+    require_ok(|cm|::closed_requires_host_trust(@contained.module));
+    require_ok(|cm|::closed_admitted_for_contained(@contained.module));
+
+    // Invocation code preserves distinct custody owners and cannot enter portable artifact.
+    let inv_a: |cm|::ClosedTerminalModuleMeta = |cm|::closed_local(sem_id, inv_scope_a, 0u64, 4u64);
+    let inv_b: |cm|::ClosedTerminalModuleMeta = |cm|::closed_local(sem_id, inv_scope_b, 0u64, 4u64);
+    require_ok(|cm|::require_portable_scope(@inv_a) == |cm|::CLOSED_ERR_NOT_PORTABLE);
+    require_ok(|cm|::require_invocation_scope(@inv_a) == |cm|::CLOSED_OK);
+    require_ok(|cm|::closed_same_custody(@inv_a, @inv_a));
+    require_ok(!|cm|::closed_same_custody(@inv_a, @inv_b));
+    require_ok(!|cm|::closed_same_custody(@local_m, @inv_a));
+}
+
+public machine test_entry_receipt_and_application_custody(
+    bufs: @mutable CodecTestBufs
+)
+    satisfies CodecTests::run
+    crashes? Trap
+    terminates?
+{
+    let sem_id: |cm|::TerminalPsiIdentity = sample_psi_id(290u16, 7u8);
+    let sig_id: [u8; 32] = sample_digest(7u8);
+    let root_name: [u8; 4] = "Root";
+    let uefi_name: [u8; 8] = "UefiMain";
+    let uefi_schema: [u8; 39] = "targets::uefi_x86_64::UefiPhysicalImage";
+    let linux_schema: [u8; 30] = "targets::linux_x86_64::Process";
+
+    let unit_entry: |er|::EntryMachineDesc = |er|::EntryMachineDesc {
+        resolved_count: 1u64,
+        machine_id: 11u64,
+        is_unit_result: true,
+        is_structural_result: false,
+        is_uefi_physical_image: false,
+        has_source_decl: true,
+        source_decl_id: 3u32
+    };
+    let st_unit: u8 = |er|::prepare_program_entry_receipt(unit_entry, @root_name[..], sig_id, sem_id, @mutable bufs.receipt);
+    require_ok(st_unit == |er|::ENTRY_OK);
+    require_ok(bufs.receipt.terminal_entry == 11u64 && bufs.receipt.declaration == 3u32);
+
+    // Non-unit entry rejected unless structural UEFI physical image.
+    let bad_entry: |er|::EntryMachineDesc = |er|::EntryMachineDesc {
+        resolved_count: 1u64,
+        machine_id: 12u64,
+        is_unit_result: false,
+        is_structural_result: true,
+        is_uefi_physical_image: false,
+        has_source_decl: true,
+        source_decl_id: 4u32
+    };
+    require_ok(|er|::prepare_program_entry_receipt(bad_entry, @root_name[..], sig_id, sem_id, @mutable bufs.receipt) == |er|::ENTRY_ERR_NON_UNIT);
+    require_ok(|er|::is_uefi_physical_image_schema(@uefi_schema[..]));
+    require_ok(!|er|::is_uefi_physical_image_schema(@linux_schema[..]));
+
+    let uefi_entry: |er|::EntryMachineDesc = |er|::EntryMachineDesc {
+        resolved_count: 1u64,
+        machine_id: 13u64,
+        is_unit_result: false,
+        is_structural_result: true,
+        is_uefi_physical_image: true,
+        has_source_decl: true,
+        source_decl_id: 5u32
+    };
+    require_ok(|er|::prepare_program_entry_receipt(uefi_entry, @uefi_name[..], sig_id, sem_id, @mutable bufs.receipt) == |er|::ENTRY_OK);
+
+    // Application custody attachment mirrors `application_checks_view_identity_and_retains_portability_errors_on_the_receipt`.
+    let portable_m: |cm|::ClosedTerminalModuleMeta = |cm|::closed_local(sem_id, |cm|::InvocationCodeScope { has_scope: false, owner_token: 0u64 }, 0u64, 0u64);
+    let invocation_m: |cm|::ClosedTerminalModuleMeta = |cm|::closed_local(sem_id, |cm|::InvocationCodeScope { has_scope: true, owner_token: 99u64 }, 0u64, 0u64);
+    let selected: |er|::TerminalApplicationCustody = |er|::custody_prepare(true, unit_entry, true, sig_id, true, false, unit_entry);
+    let empty_cbs: [|er|::TerminalAdmissionRoot; 1] = [|er|::TerminalAdmissionRoot { ok: true, error_code: 0u8, machine_id: 0u64 }];
+
+    // Mismatch between invocation view and portable artifact is rejected.
+    let st_mismatch: u8 = |er|::attach_application_roots(
+        @selected,
+        @invocation_m,
+        true,
+        |er|::ENTRY_OK,
+        @portable_m,
+        @empty_cbs[0u64..0u64],
+        @mutable bufs.attached
+    );
+    require_ok(st_mismatch == |er|::ENTRY_ERR_CUSTODY_MISMATCH);
+
+    // Invocation-only attaches root and preserves portability error on receipt check.
+    let st_local: u8 = |er|::attach_application_roots(
+        @selected,
+        @invocation_m,
+        false,
+        |er|::ENTRY_ERR_NOT_PORTABLE,
+        @portable_m,
+        @empty_cbs[0u64..0u64],
+        @mutable bufs.attached
+    );
+    require_ok(st_local == |er|::ENTRY_OK);
+    require_ok(bufs.attached.root_count == 1u64 && bufs.attached.roots[0u64].machine_id == 11u64);
+    require_ok(bufs.attached.entry_receipt.present);
+    require_ok(|er|::check_entry_receipt_request(@bufs.attached.entry_receipt, @root_name[..], @mutable bufs.receipt) == |er|::ENTRY_ERR_NOT_PORTABLE);
+
+    // Empty custody ignores bad entry and produces 0 roots and no receipt.
+    let empty_c: |er|::TerminalApplicationCustody = |er|::custody_prepare(false, bad_entry, false, sig_id, false, false, bad_entry);
+    let st_empty: u8 = |er|::attach_application_roots(@empty_c, @portable_m, true, |er|::ENTRY_OK, @portable_m, @empty_cbs[0u64..0u64], @mutable bufs.attached);
+    require_ok(st_empty == |er|::ENTRY_OK);
+    require_ok(bufs.attached.root_count == 0u64 && !bufs.attached.entry_receipt.present);
+}

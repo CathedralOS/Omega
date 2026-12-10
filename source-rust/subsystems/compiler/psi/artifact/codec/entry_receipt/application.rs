@@ -93,7 +93,7 @@ impl<'a> TerminalApplicationCustody<'a> {
         let entry = entry.as_ref().map_err(Clone::clone)?;
         if let Ok(artifact) = artifact.as_ref() {
             let canonical: TerminalExecutionView<'_> = artifact.view().into();
-            if canonical.custody_identity() != view.custody_identity() {
+            if !canonical.same_custody(view) {
                 return Err(vec![Diagnostic::error(
                     "application roots and receipt belong to different artifacts or invocations",
                 ).with_refusal_kind(diagnostics::PsiRefusalKind::ArtifactCodecInvalid)]);
@@ -101,7 +101,13 @@ impl<'a> TerminalApplicationCustody<'a> {
         }
 
         let module = view.module();
-        let mut roots = Vec::new();
+        let mut roots = match &self.composition {
+            Some(composition) => {
+                let extra = usize::from(composition.physical_adapter.is_some());
+                Vec::with_capacity(1 + extra)
+            }
+            None => Vec::new(),
+        };
         if let Some(composition) = &self.composition {
             roots.push(project_root(module, provenance, entry));
             if let Some(callbacks) = composition.callbacks {

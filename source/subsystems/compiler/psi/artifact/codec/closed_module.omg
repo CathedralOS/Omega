@@ -1,0 +1,365 @@
+// Closed Terminal Psi module custody, host load limits, and execution-code views.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/codec/closed_module.rs`
+// and `codec.rs::execution_code` in the self-host Omega subset with zero heap
+// allocations.
+
+public const DEFAULT_LOAD_WORK_UNITS: u64 = 17592186044416u64;
+
+public const LOAD_OK: u8 = 0u8;
+public const LOAD_ERR_INPUT_TOO_LARGE: u8 = 1u8;
+public const LOAD_ERR_WORK_EXHAUSTED: u8 = 2u8;
+
+public const PUB_PORTABLE: u8 = 0u8;
+public const PUB_INVOCATION: u8 = 1u8;
+public const PUB_LAYOUT_POLICY_INVOCATION: u8 = 2u8;
+
+public const PROD_PORTABLE: u8 = 0u8;
+public const PROD_INVOCATION: u8 = 1u8;
+
+public const CLOSED_OK: u8 = 0u8;
+public const CLOSED_ERR_PREP_FAILED: u8 = 1u8;
+public const CLOSED_ERR_NOT_PORTABLE: u8 = 2u8;
+public const CLOSED_ERR_REQUIRES_INVOCATION: u8 = 3u8;
+
+public data PsiLoadLimits [copy] {
+    has_max_input_bytes: bool;
+    max_input_bytes: u64;
+    work_units: u64;
+}
+
+public data LoadAccount [copy] {
+    limit: u64;
+    used: u64;
+}
+
+public data LoadOpenResult [copy] {
+    status: u8;
+    account: LoadAccount;
+    limit: u64;
+    actual: u64;
+}
+
+public data TerminalPsiIdentity [copy] {
+    vocabulary_marker: u16;
+    program_fingerprint: [u8; 32];
+}
+
+// Local invocation owner token. Portable code has `has_scope = false`;
+// invocation-private code carries a nonzero owner token minted per owner.
+public data InvocationCodeScope [copy] {
+    has_scope: bool;
+    owner_token: u64;
+}
+
+public data TerminalExecutionIdentity [copy] {
+    semantic: TerminalPsiIdentity;
+    invocation: InvocationCodeScope;
+}
+
+// Immutable sealed module metadata: semantic identity, invocation custody,
+// slice bounds into the caller-owned semantic byte buffer, and host trust state.
+public data ClosedTerminalModuleMeta [copy] {
+    identity: TerminalPsiIdentity;
+    invocation: InvocationCodeScope;
+    semantic_start: u64;
+    semantic_len: u64;
+    has_load_account: bool;
+    load_account: LoadAccount;
+    contained: bool;
+    prep_ok: bool;
+}
+
+public data ClosedTransitionResult [copy] {
+    status: u8;
+    module: ClosedTerminalModuleMeta;
+}
+
+public machine default_load_limits(
+) -> PsiLoadLimits {
+    PsiLoadLimits {
+        has_max_input_bytes: false,
+        max_input_bytes: 0u64,
+        work_units: DEFAULT_LOAD_WORK_UNITS
+    }
+}
+
+public machine load_account_open(
+    limits: PsiLoadLimits,
+    input_bytes: u64
+) -> LoadOpenResult {
+    match limits.has_max_input_bytes && input_bytes > limits.max_input_bytes {
+        true ->
+            LoadOpenResult {
+                status: LOAD_ERR_INPUT_TOO_LARGE,
+                account: LoadAccount { limit: limits.work_units, used: 0u64 },
+                limit: limits.max_input_bytes,
+                actual: input_bytes
+            },
+        _ -> LoadOpenResult {
+                status: LOAD_OK,
+                account: LoadAccount { limit: limits.work_units, used: 0u64 },
+                limit: limits.work_units,
+                actual: input_bytes
+            }
+    }
+}
+
+public machine load_account_charge(
+    account: @mutable LoadAccount,
+    units: u64
+) -> u8 {
+    match account.limit >= account.used && units <= account.limit - account.used {
+        true -> {
+            account.used = account.used + units;
+            LOAD_OK
+        },
+        _ -> LOAD_ERR_WORK_EXHAUSTED
+    }
+}
+
+public machine digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    scan(a, b, 0u64)
+
+    machine scan(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> scan(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine psi_identity_eq(
+    a: @TerminalPsiIdentity,
+    b: @TerminalPsiIdentity
+) -> bool {
+    a.vocabulary_marker == b.vocabulary_marker && digest32_eq(@a.program_fingerprint, @b.program_fingerprint)
+}
+
+public machine invocation_scope_eq(
+    a: InvocationCodeScope,
+    b: InvocationCodeScope
+) -> bool {
+    match a.has_scope == b.has_scope {
+        true ->
+            match a.has_scope {
+                true -> a.owner_token == b.owner_token,
+                _ -> true
+            },
+        _ -> false
+    }
+}
+
+public machine execution_identity_eq(
+    a: @TerminalExecutionIdentity,
+    b: @TerminalExecutionIdentity
+) -> bool {
+    psi_identity_eq(@a.semantic, @b.semantic) && invocation_scope_eq(a.invocation, b.invocation)
+}
+
+public machine closed_local(
+    identity: TerminalPsiIdentity,
+    invocation: InvocationCodeScope,
+    semantic_start: u64,
+    semantic_len: u64
+) -> ClosedTerminalModuleMeta {
+    ClosedTerminalModuleMeta {
+        identity: identity,
+        invocation: invocation,
+        semantic_start: semantic_start,
+        semantic_len: semantic_len,
+        has_load_account: false,
+        load_account: LoadAccount { limit: 0u64, used: 0u64 },
+        contained: false,
+        prep_ok: true
+    }
+}
+
+public machine closed_received(
+    identity: TerminalPsiIdentity,
+    invocation: InvocationCodeScope,
+    semantic_start: u64,
+    semantic_len: u64,
+    account: LoadAccount,
+    prep_ok: bool
+) -> ClosedTerminalModuleMeta {
+    ClosedTerminalModuleMeta {
+        identity: identity,
+        invocation: invocation,
+        semantic_start: semantic_start,
+        semantic_len: semantic_len,
+        has_load_account: true,
+        load_account: account,
+        contained: false,
+        prep_ok: prep_ok
+    }
+}
+
+public machine closed_requires_host_trust(
+    m: @ClosedTerminalModuleMeta
+) -> bool {
+    m.has_load_account || m.contained
+}
+
+public machine closed_admitted_for_contained(
+    m: @ClosedTerminalModuleMeta
+) -> bool {
+    m.contained
+}
+
+public machine closed_is_portable(
+    m: @ClosedTerminalModuleMeta
+) -> bool {
+    !m.invocation.has_scope
+}
+
+public machine closed_custody_identity(
+    m: @ClosedTerminalModuleMeta
+) -> TerminalExecutionIdentity {
+    TerminalExecutionIdentity { semantic: m.identity, invocation: m.invocation }
+}
+
+// Allocation-free custody comparison matching `TerminalExecutionView::same_custody`.
+public machine closed_same_custody(
+    a: @ClosedTerminalModuleMeta,
+    b: @ClosedTerminalModuleMeta
+) -> bool {
+    psi_identity_eq(@a.identity, @b.identity) && invocation_scope_eq(a.invocation, b.invocation)
+}
+
+// Program equality ignores provenance (`has_load_account`, `contained`),
+// matching `ClosedTerminalModule::PartialEq`.
+public machine closed_same_program(
+    a: @ClosedTerminalModuleMeta,
+    b: @ClosedTerminalModuleMeta,
+    a_bytes: @[u8],
+    b_bytes: @[u8]
+) -> bool {
+    match psi_identity_eq(@a.identity, @b.identity) && a.semantic_len == b.semantic_len {
+        true ->
+            match a.semantic_start <= a_bytes.length && a.semantic_len <= a_bytes.length - a.semantic_start && b.semantic_start <= b_bytes.length
+                    && b.semantic_len <= b_bytes.length - b.semantic_start {
+                true ->
+                    bytes_eq_range(
+                        @a_bytes[a.semantic_start..a.semantic_start + a.semantic_len],
+                        @b_bytes[b.semantic_start..b.semantic_start + b.semantic_len],
+                        0u64
+                    ),
+                _ -> false
+            },
+        _ -> false
+    }
+
+    machine bytes_eq_range(
+        x: @[u8],
+        y: @[u8],
+        i: u64
+    ) -> bool
+        requires x.length == y.length && i <= x.length
+        terminates by x.length - i
+    {
+        transition i < x.length {
+            true ->
+                match x[i] == y[i] {
+                    true -> bytes_eq_range(x, y, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine closed_host_admit(
+    m: ClosedTerminalModuleMeta,
+    prep_units: u64
+) -> ClosedTransitionResult {
+    match !closed_requires_host_trust(@m) {
+        true -> ClosedTransitionResult { status: CLOSED_OK, module: m },
+        _ -> admit_prepared(m, prep_units, false)
+    }
+}
+
+public machine closed_contained_admit(
+    m: ClosedTerminalModuleMeta,
+    prep_units: u64
+) -> ClosedTransitionResult {
+    match m.contained {
+        true -> ClosedTransitionResult { status: CLOSED_OK, module: m },
+        _ -> admit_prepared(m, prep_units, true)
+    }
+}
+
+machine admit_prepared(
+    m: ClosedTerminalModuleMeta,
+    prep_units: u64,
+    contained: bool
+) -> ClosedTransitionResult {
+    match m.has_load_account {
+        true -> {
+            mutable acct: LoadAccount = m.load_account;
+            let st: u8 = load_account_charge(@mutable acct, prep_units);
+            match st == LOAD_OK && m.prep_ok {
+                true ->
+                    ClosedTransitionResult {
+                        status: CLOSED_OK,
+                        module: ClosedTerminalModuleMeta {
+                            identity: m.identity,
+                            invocation: m.invocation,
+                            semantic_start: m.semantic_start,
+                            semantic_len: m.semantic_len,
+                            has_load_account: false,
+                            load_account: acct,
+                            contained: contained,
+                            prep_ok: true
+                        }
+                    },
+                _ -> ClosedTransitionResult { status: CLOSED_ERR_PREP_FAILED, module: m }
+            }
+        },
+        _ ->
+            ClosedTransitionResult {
+                status: CLOSED_OK,
+                module: ClosedTerminalModuleMeta {
+                    identity: m.identity,
+                    invocation: m.invocation,
+                    semantic_start: m.semantic_start,
+                    semantic_len: m.semantic_len,
+                    has_load_account: false,
+                    load_account: m.load_account,
+                    contained: contained,
+                    prep_ok: m.prep_ok
+                }
+            }
+    }
+}
+
+public machine require_portable_scope(
+    m: @ClosedTerminalModuleMeta
+) -> u8 {
+    match closed_is_portable(m) {
+        true -> CLOSED_OK,
+        _ -> CLOSED_ERR_NOT_PORTABLE
+    }
+}
+
+public machine require_invocation_scope(
+    m: @ClosedTerminalModuleMeta
+) -> u8 {
+    match m.invocation.has_scope {
+        true -> CLOSED_OK,
+        _ -> CLOSED_ERR_REQUIRES_INVOCATION
+    }
+}

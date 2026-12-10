@@ -48,20 +48,29 @@ impl<'artifact> TerminalArtifactView<'artifact> {
 #[derive(Clone)]
 #[must_use = "a canonical Terminal artifact owns the Psi-to-Omega handoff bytes"]
 pub struct CanonicalTerminalArtifact {
-    optimization_bytes: Vec<u8>,
+    optimization_bytes: std::sync::Arc<[u8]>,
     optimization: PsiOptimizationExecutionRecord,
-    debug_bytes: Option<Vec<u8>>,
+    debug_bytes: Option<std::sync::Arc<[u8]>>,
     manifest: TerminalArtifactManifest,
     publication: Option<PublicationSection>,
     semantic_module: std::sync::Arc<ClosedTerminalModule>,
 }
 
+fn slice_eq_fast(left: &[u8], right: &[u8]) -> bool {
+    (left.len() == right.len() && left.as_ptr() == right.as_ptr()) || left == right
+}
+
 impl PartialEq for CanonicalTerminalArtifact {
     fn eq(&self, other: &Self) -> bool {
+        let debug_eq = match (&self.debug_bytes, &other.debug_bytes) {
+            (None, None) => true,
+            (Some(left), Some(right)) => slice_eq_fast(left, right),
+            _ => false,
+        };
         self.manifest == other.manifest
-            && self.semantic_bytes() == other.semantic_bytes()
-            && self.optimization_bytes == other.optimization_bytes
-            && self.debug_bytes == other.debug_bytes
+            && slice_eq_fast(self.semantic_bytes(), other.semantic_bytes())
+            && slice_eq_fast(&self.optimization_bytes, &other.optimization_bytes)
+            && debug_eq
     }
 }
 
@@ -74,7 +83,10 @@ impl std::fmt::Debug for CanonicalTerminalArtifact {
             .field("manifest", &self.manifest)
             .field("semantic_byte_count", &self.semantic_bytes().len())
             .field("optimization", &self.optimization)
-            .field("debug_byte_count", &self.debug_bytes.as_ref().map(Vec::len))
+            .field(
+                "debug_byte_count",
+                &self.debug_bytes.as_deref().map(<[u8]>::len),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -121,7 +133,8 @@ impl CanonicalTerminalArtifact {
         optimization: PsiOptimizationExecutionRecord,
         debug_bytes: Option<Vec<u8>>,
     ) -> Result<Self, CanonicalTerminalArtifactError> {
-        let optimization_bytes = encode_psi_optimization_execution_record(&optimization);
+        let optimization_bytes: std::sync::Arc<[u8]> =
+            encode_psi_optimization_execution_record(&optimization).into();
         let semantic = closed.identity();
         let manifest = terminal_wire::sealing::manifest_for_semantic(
             semantic,
@@ -133,7 +146,7 @@ impl CanonicalTerminalArtifact {
         Ok(Self {
             optimization_bytes,
             optimization,
-            debug_bytes,
+            debug_bytes: debug_bytes.map(std::sync::Arc::<[u8]>::from),
             manifest,
             publication: None,
             semantic_module: std::sync::Arc::new(closed),
@@ -221,7 +234,7 @@ impl CanonicalTerminalArtifact {
             )
             .saturating_add(self.semantic_bytes().len())
             .saturating_add(self.optimization_bytes.len())
-            .saturating_add(self.debug_bytes.as_ref().map_or(0, Vec::len));
+            .saturating_add(self.debug_bytes.as_deref().map_or(0, <[u8]>::len));
         let mut bytes = Vec::with_capacity(capacity);
         bytes.extend_from_slice(ARTIFACT_MAGIC);
         let marker = if self.publication.is_some() {
@@ -385,8 +398,12 @@ impl CanonicalTerminalArtifact {
             return Ok(std::sync::Arc::clone(self));
         }
         Ok(std::sync::Arc::new(Self {
+            optimization_bytes: std::sync::Arc::clone(&self.optimization_bytes),
+            optimization: self.optimization.clone(),
+            debug_bytes: self.debug_bytes.clone(),
+            manifest: self.manifest,
+            publication: self.publication.clone(),
             semantic_module: std::sync::Arc::new(self.semantic_module.host_admitted()?),
-            ..Self::clone(self)
         }))
     }
 
@@ -412,8 +429,12 @@ impl CanonicalTerminalArtifact {
             return Ok(std::sync::Arc::clone(self));
         }
         Ok(std::sync::Arc::new(Self {
+            optimization_bytes: std::sync::Arc::clone(&self.optimization_bytes),
+            optimization: self.optimization.clone(),
+            debug_bytes: self.debug_bytes.clone(),
+            manifest: self.manifest,
+            publication: self.publication.clone(),
             semantic_module: std::sync::Arc::new(self.semantic_module.contained_admitted()?),
-            ..Self::clone(self)
         }))
     }
 
@@ -547,6 +568,11 @@ pub(crate) mod execution_code {
                 semantic: self.identity(),
                 invocation: self.module().identities.invocation_scope().cloned(),
             }
+        }
+        pub fn same_custody(self, other: Self) -> bool {
+            self.identity() == other.identity()
+                && self.module().identities.invocation_scope()
+                    == other.module().identities.invocation_scope()
         }
         pub fn module(self) -> &'code TerminalModule {
             self.0.module()
@@ -789,7 +815,7 @@ mod tests {
 
         let refusal = |map: &TerminalDebugMap| {
             let mut malformed = authored.clone();
-            malformed.debug_bytes = Some(map.encode_unchecked());
+            malformed.debug_bytes = Some(map.encode_unchecked().into());
             CanonicalTerminalArtifact::from_bytes(&malformed.to_bytes()).unwrap_err()
         };
         let mut wrong = map.clone();
@@ -1110,5 +1136,56 @@ mod tests {
         let record = optimization_record(&closed);
         assert!(CanonicalTerminalArtifact::from_closed_parts(closed, record, None).is_err());
         assert!(InvocationTerminalCode::from_closed_module(closed_module(false)).is_err());
+    }
+
+    #[test]
+    fn cloned_and_admitted_artifacts_share_immutable_sections_and_custody_check() {
+        let bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let received = std::sync::Arc::new(CanonicalTerminalArtifact::from_bytes(bytes).unwrap());
+        let cloned = (*received).clone();
+        assert_eq!(*received, cloned);
+        assert!(std::ptr::eq(
+            received.semantic_bytes(),
+            cloned.semantic_bytes()
+        ));
+        assert!(std::ptr::eq(
+            received.optimization_bytes(),
+            cloned.optimization_bytes()
+        ));
+        if let (Some(a), Some(b)) = (received.debug_bytes(), cloned.debug_bytes()) {
+            assert!(std::ptr::eq(a, b));
+        }
+
+        let admitted = received.record_host_authorization().unwrap();
+        assert_eq!(*received, *admitted);
+        assert_eq!(received.closed_module(), admitted.closed_module());
+        assert!(std::ptr::eq(
+            received.semantic_bytes(),
+            admitted.semantic_bytes()
+        ));
+        assert!(std::ptr::eq(
+            received.optimization_bytes(),
+            admitted.optimization_bytes()
+        ));
+        assert!(!admitted.requires_host_trust());
+
+        let contained = received.record_contained_admission().unwrap();
+        assert_eq!(*received, *contained);
+        assert!(contained.admitted_for_contained_interpretation());
+        assert!(std::ptr::eq(
+            received.optimization_bytes(),
+            contained.optimization_bytes()
+        ));
+
+        let view_a: TerminalExecutionView<'_> = received.view().into();
+        let view_b: TerminalExecutionView<'_> = admitted.view().into();
+        assert!(view_a.same_custody(view_b));
+        let inv_a = InvocationTerminalCode::from_closed_module(closed_module(true)).unwrap();
+        let inv_b = InvocationTerminalCode::from_closed_module(closed_module(true)).unwrap();
+        assert!(inv_a.view().same_custody(inv_a.view()));
+        assert!(!inv_a.view().same_custody(inv_b.view()));
+        assert!(!view_a.same_custody(inv_a.view()));
     }
 }
