@@ -49,22 +49,22 @@ pub(crate) fn format_text_with_rules(source: &str, rules: &FormatRules) -> Resul
 /// in `paths`. When `check` is true, reports files needing formatting without
 /// modifying any file on disk.
 pub fn format_paths(paths: &[PathBuf], check: bool) -> Result<FormatReport, String> {
-    let mut files = Vec::new();
-    for path in paths {
-        collect_omg_files(path, &mut files)?;
+    let mut source_files = Vec::new();
+    for requested_path in paths {
+        collect_omg_files(requested_path, &mut source_files)?;
     }
-    files.sort();
-    files.dedup();
+    source_files.sort();
+    source_files.dedup();
 
     let mut changed_files = Vec::new();
-    for file in &files {
-        match format_file(file, check)? {
+    for source_path in &source_files {
+        match format_file(source_path, check)? {
             FormatOutcome::Unchanged => {}
-            FormatOutcome::Changed => changed_files.push(file.clone()),
+            FormatOutcome::Changed => changed_files.push(source_path.clone()),
         }
     }
     Ok(FormatReport {
-        checked_files: files.len(),
+        checked_files: source_files.len(),
         changed_files,
     })
 }
@@ -120,7 +120,7 @@ fn collect_omg_files(path: &Path, source_files: &mut Vec<PathBuf>) -> Result<(),
         return Ok(());
     }
     if path_metadata.is_dir() {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(path)
+        let mut child_paths: Vec<PathBuf> = std::fs::read_dir(path)
             .map_err(|error| format!("{}: {error}", path.display()))?
             .map(|entry| {
                 entry
@@ -128,21 +128,22 @@ fn collect_omg_files(path: &Path, source_files: &mut Vec<PathBuf>) -> Result<(),
                     .map_err(|error| format!("{}: {error}", path.display()))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        entries.sort();
-        for entry in entries {
-            let entry_metadata = std::fs::metadata(&entry)
-                .map_err(|error| format!("{}: {error}", entry.display()))?;
-            if entry_metadata.is_dir() {
-                if let Some(name) = entry.file_name().and_then(std::ffi::OsStr::to_str)
-                    && matches!(name, ".git" | "target" | "build" | ".agents")
+        child_paths.sort();
+        for child_path in child_paths {
+            let child_metadata = std::fs::metadata(&child_path)
+                .map_err(|error| format!("{}: {error}", child_path.display()))?;
+            if child_metadata.is_dir() {
+                if let Some(directory_name) =
+                    child_path.file_name().and_then(std::ffi::OsStr::to_str)
+                    && matches!(directory_name, ".git" | "target" | "build" | ".agents")
                 {
                     continue;
                 }
-                collect_omg_files(&entry, source_files)?;
-            } else if entry_metadata.is_file()
-                && entry.extension().and_then(std::ffi::OsStr::to_str) == Some("omg")
+                collect_omg_files(&child_path, source_files)?;
+            } else if child_metadata.is_file()
+                && child_path.extension().and_then(std::ffi::OsStr::to_str) == Some("omg")
             {
-                source_files.push(entry);
+                source_files.push(child_path);
             }
         }
         return Ok(());
