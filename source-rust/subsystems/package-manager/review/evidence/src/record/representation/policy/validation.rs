@@ -106,8 +106,9 @@ impl PackagePolicyRepresentation {
             if calling.target != self.target || group.len() != calling.opaque_uses.len() {
                 return Err("representation demand target or complete opaque-use coverage differs");
             }
-            for (demand, use_) in group.iter().zip(&calling.opaque_uses) {
-                if demand.calling != *calling || demand.opaque != use_.opaque {
+            for (group_index, (demand, use_)) in group.iter().zip(&calling.opaque_uses).enumerate()
+            {
+                if (group_index > 0 && demand.calling != *calling) || demand.opaque != use_.opaque {
                     return Err(
                         "representation demands disagree on their shared calling application",
                     );

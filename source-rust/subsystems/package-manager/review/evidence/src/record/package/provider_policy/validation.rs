@@ -4,8 +4,23 @@ use crate::record::PackagePolicyProviderPlan;
 use crate::record::PackagePolicySelectedProviders;
 use crate::record::package::callable_policy::validation::service_set;
 use crate::record::validation::{ordered, ordered_by};
-use application_identity::type_identity::normalize_requirement_lifetime_partition;
 use std::cmp::Ordering;
+
+fn is_normalized_lifetime_partition(partition: &[u32]) -> bool {
+    let mut next_fresh = 0u32;
+    for &ordinal in partition {
+        if ordinal > next_fresh {
+            return false;
+        }
+        if ordinal == next_fresh {
+            let Some(next) = next_fresh.checked_add(1) else {
+                return false;
+            };
+            next_fresh = next;
+        }
+    }
+    true
+}
 
 impl PackagePolicyProviderPlan {
     pub fn compare_canonical(&self, other: &Self) -> Ordering {
@@ -130,12 +145,7 @@ impl PackagePolicySelectedProviders {
                         }
                     }
                 }
-                if !row.requirement_lifetime_partition.is_empty()
-                    && row.requirement_lifetime_partition
-                        != normalize_requirement_lifetime_partition(
-                            &row.requirement_lifetime_partition,
-                        )
-                {
+                if !is_normalized_lifetime_partition(&row.requirement_lifetime_partition) {
                     return Err("provider lifetime partition is not normalized");
                 }
                 if let Some(reach) = &row.installation_reach {

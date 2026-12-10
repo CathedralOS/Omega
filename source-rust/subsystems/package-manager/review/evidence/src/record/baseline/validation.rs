@@ -212,6 +212,9 @@ impl PackagePolicyBaseline {
     pub(crate) fn validated_semantic_dependencies(
         &self,
     ) -> Result<&[crate::record::PackagePolicySemanticDependency], &'static str> {
+        if self.semantic_dependencies.is_empty() {
+            return Ok(&self.semantic_dependencies);
+        }
         let callables_sorted = self
             .callables
             .callables

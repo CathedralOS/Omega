@@ -22,8 +22,9 @@ pub(super) fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static
         return Err("calling shape graph exceeds the supported normalized capacity");
     }
     let mut colors = [0u8; 256];
+    let mut occupied = [(0u32, 0u32); 256];
     for index in 0..graph.shapes.len() {
-        visit(graph, index, &mut colors)?;
+        visit(graph, index, &mut colors, &mut occupied)?;
     }
     if graph
         .parameters
@@ -40,6 +41,7 @@ fn visit(
     graph: &PackageReviewBoundaryShapeGraph,
     index: usize,
     colors: &mut [u8; 256],
+    occupied: &mut [(u32, u32); 256],
 ) -> Result<(), &'static str> {
     let shape = graph
         .shapes
@@ -57,7 +59,7 @@ fn visit(
     colors[index] = 1;
     match shape.class {
         Shape::FixedArray { element, length } => {
-            visit(graph, usize::from(element), colors)?;
+            visit(graph, usize::from(element), colors, occupied)?;
             let child = &graph.shapes[usize::from(element)];
             if u32::from(child.byte_size) * u32::from(length) != u32::from(shape.byte_size)
                 || child.alignment != shape.alignment
@@ -73,10 +75,13 @@ fn visit(
                 .fields
                 .get(usize::from(first_field)..usize::from(first_field) + usize::from(field_count))
                 .ok_or("calling record field span is out of bounds")?;
-            let mut occupied = [(0u32, 0u32); 256];
-            let mut occupied_len = 0usize;
             for field in fields {
-                visit(graph, usize::from(field.shape), colors)?;
+                visit(graph, usize::from(field.shape), colors, occupied)?;
+            }
+            let mut occupied_len = 0usize;
+            let mut prev_end = 0u32;
+            let mut in_order = true;
+            for field in fields {
                 let child = &graph.shapes[usize::from(field.shape)];
                 let start = u32::from(field.byte_offset);
                 let end = start + u32::from(child.byte_size);
@@ -84,15 +89,21 @@ fn visit(
                     return Err("calling record field exceeds its parent extent");
                 }
                 if start < end {
+                    if occupied_len > 0 && start < prev_end {
+                        in_order = false;
+                    }
                     occupied[occupied_len] = (start, end);
                     occupied_len += 1;
+                    prev_end = end;
                 }
             }
-            // Authored records keep declaration order even when storage is reordered.
-            let occupied = &mut occupied[..occupied_len];
-            occupied.sort_unstable();
-            if occupied.windows(2).any(|pair| pair[1].0 < pair[0].1) {
-                return Err("calling record fields overlap");
+            if !in_order && occupied_len > 1 {
+                // Authored records keep declaration order even when storage is reordered.
+                let used = &mut occupied[..occupied_len];
+                used.sort_unstable();
+                if used.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+                    return Err("calling record fields overlap");
+                }
             }
         }
         Shape::Integer | Shape::Float | Shape::Reference => {}
@@ -235,7 +246,9 @@ mod tests {
             parameters: vec![0],
             result: None,
         };
-        let check = |graph: &PackageReviewBoundaryShapeGraph| visit(graph, 0, &mut [0; 256]);
+        let check = |graph: &PackageReviewBoundaryShapeGraph| {
+            visit(graph, 0, &mut [0; 256], &mut [(0, 0); 256])
+        };
         assert_eq!(
             check(&graph),
             Ok(()),
