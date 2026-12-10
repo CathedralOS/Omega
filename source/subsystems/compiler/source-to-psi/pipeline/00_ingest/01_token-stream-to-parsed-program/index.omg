@@ -100,21 +100,21 @@ requires trait_idx < 4093 terminates? {
     requires tdid < |arena|::MAX_DECLS terminates? {
         let k: u16 = |icor|::tok_kind(ts, i);
         transition i < 4094 && (k == |lex|::TOK_COLON || k == |lex|::TOK_EQ) {
-            true -> scan_hdr_parents(src, ts, i + 1, tdid, is_boundary, fp0, pc, fo0, oc, prog),
+            true -> scan_hdr_parents(src, ts, i + 1, tdid, is_boundary, k == |lex|::TOK_EQ, fp0, pc, fo0, oc, prog),
             _ -> enter_body(src, ts, i, tdid, is_boundary, fp0, pc, fo0, oc, prog)
         }
     }
 
-    machine scan_hdr_parents(src: @[u8], ts: @|lex|::TokenStream, cur: u64, tdid: u64, is_boundary: u8, fp0: u64, pc: u64, fo0: u64, oc: u64, prog: @mutable |pops|::ProgramArena) -> u64
+    machine scan_hdr_parents(src: @[u8], ts: @|lex|::TokenStream, cur: u64, tdid: u64, is_boundary: u8, is_refinement: bool, fp0: u64, pc: u64, fo0: u64, oc: u64, prog: @mutable |pops|::ProgramArena) -> u64
     requires tdid < |arena|::MAX_DECLS terminates? {
         let end_i: u64 = find_parent_end(ts, cur, false);
         let ps: u64 = |icor|::tok_start(ts, cur);
         let pe: u64 = match end_i > cur { true -> |icor|::tok_end(ts, end_i - 1), _ -> ps };
-        let tp: |ptab|::TraitParent = |ptab|::TraitParent { child_trait: tdid, parent_trait: 0, type_args_start: ps, type_args_len: match pe >= ps { true -> pe - ps, _ -> 0 } };
+        let tp: |ptab|::TraitParent = |ptab|::TraitParent { is_refinement: is_refinement, child_trait: tdid, parent_trait: 0, type_args_start: ps, type_args_len: match pe >= ps { true -> pe - ps, _ -> 0 } };
         let ok: bool = end_i > cur && end_i < |lex|::TOK_LAST && pc < 16 && |arena|::push_trait_parent(prog, tp, ps);
         let nk: u16 = |icor|::tok_kind(ts, end_i);
         transition {
-            ok && (nk == |lex|::TOK_COMMA || nk == |lex|::TOK_PLUS) -> scan_hdr_parents(src, ts, end_i + 1, tdid, is_boundary, fp0, pc + 1, fo0, oc, prog),
+            ok && (nk == |lex|::TOK_COMMA || nk == |lex|::TOK_PLUS) -> scan_hdr_parents(src, ts, end_i + 1, tdid, is_boundary, is_refinement, fp0, pc + 1, fo0, oc, prog),
             ok && nk == |lex|::TOK_LBRACE -> enter_body(src, ts, end_i, tdid, is_boundary, fp0, pc + 1, fo0, oc, prog),
             _ -> |icor|::fail_zero(prog, ps)
         }
@@ -182,7 +182,7 @@ requires trait_idx < 4093 terminates? {
         let semi_i: u64 = find_parent_end(ts, start_i, true);
         let ps: u64 = |icor|::tok_start(ts, start_i);
         let pe: u64 = match semi_i > start_i { true -> |icor|::tok_end(ts, semi_i - 1), _ -> ps };
-        let tp: |ptab|::TraitParent = |ptab|::TraitParent { child_trait: tdid, parent_trait: 0, type_args_start: ps, type_args_len: match pe >= ps { true -> pe - ps, _ -> 0 } };
+        let tp: |ptab|::TraitParent = |ptab|::TraitParent { is_refinement: false, child_trait: tdid, parent_trait: 0, type_args_start: ps, type_args_len: match pe >= ps { true -> pe - ps, _ -> 0 } };
         transition semi_i > start_i && semi_i < |lex|::TOK_LAST && |arena|::push_trait_parent(prog, tp, ps) {
             true -> (semi_i + 1),
             _ -> |icor|::fail_zero(prog, ps)

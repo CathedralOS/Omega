@@ -1015,6 +1015,7 @@ public data TraitOp [copy] {
 }
 
 public data TraitParent [copy] {
+    is_refinement: bool;
     child_trait: u64; // Child DECL_TRAIT / DECL_BOUNDARY
     parent_trait: u64; // Parent DECL_TRAIT / DECL_BOUNDARY
     type_args_start: u64; // Raw `<...>` span (or full `Parent<...>` span before resolution)

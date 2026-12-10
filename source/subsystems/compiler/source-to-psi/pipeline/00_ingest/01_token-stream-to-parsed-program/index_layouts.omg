@@ -1,3 +1,4 @@
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index_refinements.omg as refine;
 // Stage 01 layout validation, conformance checking, and M16-M18 registration helpers.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -2897,12 +2898,13 @@ public machine resolve_one_parent(
         };
         let pdid: u64 = |ityp|::lookup_or_synth_core_trait(src, prog, afid, sp.name_s, sp.name_l);
         transition {
-            pdid > 0 && pdid < |arena|::MAX_DECLS && child_id > 0 && child_id < |arena|::MAX_DECLS -> check_tp(prog, i, child_id, pdid, sp.args_s, sp.args_l, s),
+            pdid > 0 && pdid < |arena|::MAX_DECLS && child_id > 0 && child_id < |arena|::MAX_DECLS -> check_tp(src, prog, i, child_id, pdid, sp.args_s, sp.args_l, s),
             stream_mode -> true,
             _ -> |arena|::fail_program(prog, s)
         }
     }
     machine check_tp(
+        src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         i: u64,
         child_id: u64,
@@ -2915,8 +2917,9 @@ public machine resolve_one_parent(
         terminates?
     {
         let bad_inh: bool = prog.decls[child_id].kind == |arena|::DECL_TRAIT && prog.decls[pdid].kind == |arena|::DECL_BOUNDARY;
-        transition bad_inh {
-            true -> |arena|::fail_program_kind(prog, |arena|::CHK_BOUNDARY_OPEN_CONTRACT, pos),
+        transition {
+            bad_inh -> |arena|::fail_program_kind(prog, |arena|::CHK_BOUNDARY_OPEN_CONTRACT, pos),
+            prog.trait_parents[i].is_refinement && !|refine|::check_operational_clauses(src, prog, prog.decls[child_id], prog.decls[pdid]) -> false,
             _ -> write_tp(prog, i, pdid, a_s, a_l)
         }
     }
