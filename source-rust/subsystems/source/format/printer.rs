@@ -2761,7 +2761,7 @@ impl<'a> Printer<'a> {
     ) {
         let mut arm_start_token_index = arms_start_token_index;
         while arm_start_token_index < arms_limit_token_index {
-            let Some(arm_arrow_index) = self.find_top_level_punctuation(
+            let Some(arm_arrow_token_index) = self.find_top_level_punctuation(
                 arm_start_token_index,
                 arms_limit_token_index,
                 PunctuationKind::Arrow,
@@ -2774,44 +2774,46 @@ impl<'a> Printer<'a> {
                 break;
             };
             // Check if RHS begins directly with `{ ... }`.
-            if arm_arrow_index + 1 < arms_limit_token_index
-                && self.tokens[arm_arrow_index + 1].kind
+            if arm_arrow_token_index + 1 < arms_limit_token_index
+                && self.tokens[arm_arrow_token_index + 1].kind
                     == TokenKind::Punctuation(PunctuationKind::LeftBrace)
-                && let Some(closing_brace_index) = self
-                    .find_matching_closing_delimiter(arm_arrow_index + 1, arms_limit_token_index)
+                && let Some(closing_brace_token_index) = self.find_matching_closing_delimiter(
+                    arm_arrow_token_index + 1,
+                    arms_limit_token_index,
+                )
             {
-                if closing_brace_index + 1 < arms_limit_token_index
-                    && self.tokens[closing_brace_index + 1].kind
+                if closing_brace_token_index + 1 < arms_limit_token_index
+                    && self.tokens[closing_brace_token_index + 1].kind
                         == TokenKind::Punctuation(PunctuationKind::Comma)
                 {
                     self.scratch_item_token_ranges.push((
                         arm_start_token_index,
-                        closing_brace_index + 1,
-                        Some(closing_brace_index + 1),
+                        closing_brace_token_index + 1,
+                        Some(closing_brace_token_index + 1),
                     ));
-                    arm_start_token_index = closing_brace_index + 2;
+                    arm_start_token_index = closing_brace_token_index + 2;
                 } else {
                     self.scratch_item_token_ranges.push((
                         arm_start_token_index,
-                        closing_brace_index + 1,
+                        closing_brace_token_index + 1,
                         None,
                     ));
-                    arm_start_token_index = closing_brace_index + 1;
+                    arm_start_token_index = closing_brace_token_index + 1;
                 }
                 continue;
             }
             // Otherwise scan for top-level `,`.
-            if let Some(comma_index) = self.find_top_level_punctuation(
-                arm_arrow_index + 1,
+            if let Some(arm_separator_token_index) = self.find_top_level_punctuation(
+                arm_arrow_token_index + 1,
                 arms_limit_token_index,
                 PunctuationKind::Comma,
             ) {
                 self.scratch_item_token_ranges.push((
                     arm_start_token_index,
-                    comma_index,
-                    Some(comma_index),
+                    arm_separator_token_index,
+                    Some(arm_separator_token_index),
                 ));
-                arm_start_token_index = comma_index + 1;
+                arm_start_token_index = arm_separator_token_index + 1;
             } else {
                 self.scratch_item_token_ranges.push((
                     arm_start_token_index,
