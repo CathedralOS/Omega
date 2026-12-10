@@ -3,6 +3,7 @@
 // receiving package graph. Core's float realization table supplies no default
 // handoff: its source capture is admitted independently by source preparation.
 
+use super::provider_selections::VerifiedSourceTable;
 use super::{PackageBuildHandoff, PackageCompilationInputs};
 use diagnostics::Diagnostic;
 use retained_product_selections::{
@@ -11,24 +12,24 @@ use retained_product_selections::{
 use source_admission::RetainedDeclaration;
 use source_admission::SourceFile;
 use source_admission::SourceResolutionStratum;
-use source_symbol_table::source_inputs::SourceMap;
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
-pub(super) struct CompletedProviderDefaults {
-    supplier: PackageBuildHandoff,
+pub(super) struct CompletedProviderDefaults<'a> {
+    supplier: &'a PackageBuildHandoff,
 }
 
-impl CompletedProviderDefaults {
-    pub(super) fn from_package(bundle: &PackageBuildHandoff) -> Result<Option<Self>, &'static str> {
+impl<'a> CompletedProviderDefaults<'a> {
+    pub(super) fn from_package(
+        bundle: &'a PackageBuildHandoff,
+    ) -> Result<Option<Self>, &'static str> {
         if bundle.provider_selections().is_empty() {
             return Ok(None);
         }
         bundle
             .selection_observation()
             .ok_or("package defaults have no completed Build observation")?;
-        Ok(Some(Self {
-            supplier: bundle.clone(),
-        }))
+        Ok(Some(Self { supplier: bundle }))
     }
 
     fn selections(&self) -> &[RetainedProviderSelection] {
@@ -38,27 +39,24 @@ impl CompletedProviderDefaults {
     pub(crate) fn reached_source_seeds(
         &self,
         inputs: &PackageCompilationInputs,
-        loaded_sources: Option<&SourceMap>,
+        package_sliced: bool,
+        selected_paths: Option<&HashSet<&Path>>,
+        verified_sources: &mut VerifiedSourceTable,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
-        inputs.admit_provider_activation(&self.supplier)?;
-        let package_sliced = loaded_sources.is_some_and(|sources| {
-            sources
-                .selected_files()
-                .any(|file| file.package_identity == Some(self.supplier.package()))
-        });
+        inputs.admit_provider_activation(self.supplier)?;
         let mut paths = Vec::new();
         for selection in self.selections() {
             let mut subject_paths = Vec::new();
             let mut selection_paths = Vec::new();
             for declaration in selection.subject.declarations() {
-                let source = self.admit_source(inputs, declaration.source())?;
+                let source = self.admit_source(inputs, declaration.source(), verified_sources)?;
                 if source.resolution_stratum == SourceResolutionStratum::Base {
                     subject_paths.push(source.path.clone());
                     selection_paths.push(source.path);
                 }
             }
             for declaration in selection.record_declarations() {
-                let source = self.admit_source(inputs, declaration.source())?;
+                let source = self.admit_source(inputs, declaration.source(), verified_sources)?;
                 if source.resolution_stratum == SourceResolutionStratum::Base {
                     selection_paths.push(source.path);
                 }
@@ -81,7 +79,7 @@ impl CompletedProviderDefaults {
                             ),
                         ]
                     })?;
-                    let source = self.admit_source(inputs, file)?;
+                    let source = self.admit_source(inputs, file, verified_sources)?;
                     if source.resolution_stratum == SourceResolutionStratum::Base {
                         if is_subject {
                             subject_paths.push(source.path.clone());
@@ -91,10 +89,10 @@ impl CompletedProviderDefaults {
                 }
             }
             let reached = !package_sliced
-                || loaded_sources.is_none_or(|sources| {
-                    sources
-                        .selected_files()
-                        .any(|file| subject_paths.contains(&file.path))
+                || selected_paths.is_none_or(|selected| {
+                    subject_paths
+                        .iter()
+                        .any(|path| selected.contains(path.as_path()))
                 });
             if reached {
                 paths.extend(selection_paths);
@@ -109,7 +107,8 @@ impl CompletedProviderDefaults {
         &self,
         inputs: &PackageCompilationInputs,
     ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
-        inputs.admit_provider_activation(&self.supplier)?;
+        inputs.admit_provider_activation(self.supplier)?;
+        let mut verified_sources = VerifiedSourceTable::default();
         let mut selections = Vec::new();
         for selection in self.selections() {
             let mut selected = selection.clone();
@@ -119,23 +118,31 @@ impl CompletedProviderDefaults {
                     application,
                     ..
                 } => {
-                    *declaration = self.admit_declaration(inputs, declaration)?;
+                    *declaration =
+                        self.admit_declaration(inputs, declaration, &mut verified_sources)?;
                     if let Some(application) = application {
-                        *application = inputs
-                            .admit_retained_product_application(&self.supplier, application)?;
+                        *application = inputs.admit_retained_product_application_indexed(
+                            self.supplier,
+                            application,
+                            &mut verified_sources,
+                        )?;
                     }
                 }
                 RetainedProviderSubject::OperatorFamily(family) => {
                     let mut members = family.coordinates().to_vec();
                     for member in &mut members {
-                        member.declaration = self.admit_declaration(inputs, &member.declaration)?;
+                        member.declaration = self.admit_declaration(
+                            inputs,
+                            &member.declaration,
+                            &mut verified_sources,
+                        )?;
                     }
                     *family = RetainedOperatorFamily::new(family.canonical_path.clone(), members)
                         .map_err(|reason| {
-                        vec![Diagnostic::error(reason).with_refusal_kind(
-                            diagnostics::BuildRefusalKind::PackageConstructionInvalid,
-                        )]
-                    })?;
+                            vec![Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                            )]
+                        })?;
                 }
             }
             for declaration in selected
@@ -143,11 +150,15 @@ impl CompletedProviderDefaults {
                 .iter_mut()
                 .chain(std::iter::once(&mut selected.provider))
             {
-                *declaration = self.admit_declaration(inputs, declaration)?;
+                *declaration =
+                    self.admit_declaration(inputs, declaration, &mut verified_sources)?;
             }
             if let Some(application) = &mut selected.provider_application {
-                *application =
-                    inputs.admit_retained_product_application(&self.supplier, application)?;
+                *application = inputs.admit_retained_product_application_indexed(
+                    self.supplier,
+                    application,
+                    &mut verified_sources,
+                )?;
             }
             selections.push(selected);
         }
@@ -158,15 +169,17 @@ impl CompletedProviderDefaults {
         &self,
         inputs: &PackageCompilationInputs,
         anchor: &RetainedDeclaration,
+        verified_sources: &mut VerifiedSourceTable,
     ) -> Result<RetainedDeclaration, Vec<Diagnostic>> {
-        inputs.admit_retained_product_declaration(&self.supplier, anchor)
+        inputs.admit_retained_product_declaration_indexed(self.supplier, anchor, verified_sources)
     }
 
     fn admit_source(
         &self,
         inputs: &PackageCompilationInputs,
         original: &SourceFile,
+        verified_sources: &mut VerifiedSourceTable,
     ) -> Result<SourceFile, Vec<Diagnostic>> {
-        inputs.admit_retained_product_source(&self.supplier, original)
+        inputs.admit_retained_product_source_indexed(self.supplier, original, verified_sources)
     }
 }

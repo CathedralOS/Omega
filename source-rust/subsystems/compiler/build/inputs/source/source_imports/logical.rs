@@ -19,6 +19,7 @@ use source_provenance::DependencyScope;
 use source_text::SourceId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use worker_budget::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct LogicalSourceInventory {
@@ -137,41 +138,68 @@ impl LogicalSourceInventory {
             })
             .cloned()
             .collect::<Vec<_>>();
-        let loaded = paths
-            .iter()
-            .enumerate()
-            .map(|(index, path)| {
-                filesystem
-                    .read_to_string(path)
-                    .map(|source| LoadedSource {
-                        // Count private IDs down from `usize::MAX` so they
-                        // never collide with default parser spans; adoption
-                        // remaps only this unit's ID.
-                        source_id: SourceId(usize::MAX - index),
-                        path: path.clone(),
-                        source,
-                        origin: None,
-                        scope: DependencyScope::Product,
-                    })
-                    .map_err(|error| {
-                        Diagnostic::error(format!(
-                            "cannot read captured logical source {}: {error}",
-                            path.display()
-                        ))
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| vec![error])?;
+        let load_one = |(index, path): (usize, &PathBuf)| {
+            filesystem
+                .read_to_string(path)
+                .map(|source| LoadedSource {
+                    // Count private IDs down from `usize::MAX` so they
+                    // never collide with default parser spans; adoption
+                    // remaps only this unit's ID.
+                    source_id: SourceId(usize::MAX - index),
+                    path: path.clone(),
+                    source,
+                    origin: None,
+                    scope: DependencyScope::Product,
+                })
+                .map_err(|error| {
+                    Diagnostic::error(format!(
+                        "cannot read captured logical source {}: {error}",
+                        path.display()
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)
+                })
+        };
+        let loaded = if paths.len() >= 16 && worker_budget::current_workers() > 1 {
+            paths
+                .par_iter()
+                .enumerate()
+                .map(load_one)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| vec![error])?
+        } else {
+            paths
+                .iter()
+                .enumerate()
+                .map(load_one)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| vec![error])?
+        };
         // `SourceInput` formats parse diagnostics against these private IDs.
         // Private IDs never enter checked sources; adoption rebinds the cached
-        // parse to admitted coordinates first. Keep newly parsed units owned
-        // solely by this inventory (`strong_count == 1`) so first admission
-        // moves them in place without deep-cloning `SyntaxTrees`.
+        // parse to admitted coordinates first.
         let mut parsed: Vec<Option<Arc<RetainedSourceParse>>> = loaded
             .iter()
             .map(|file| catalogue.lookup_cached_parse(&file.path, &file.source))
             .collect();
+        let table_lookup_indices: Vec<usize> = parsed
+            .iter()
+            .enumerate()
+            .filter_map(|(i, unit)| unit.is_none().then_some(i))
+            .collect();
+        if !table_lookup_indices.is_empty() {
+            let lookup_keys: Vec<(PathBuf, Arc<str>)> = table_lookup_indices
+                .iter()
+                .map(|&i| (loaded[i].path.clone(), Arc::clone(&loaded[i].source)))
+                .collect();
+            for (i, retained) in table_lookup_indices
+                .into_iter()
+                .zip(super::parsed_unit_table::lookup_parsed_units(&lookup_keys))
+            {
+                if let Some(unit) = retained {
+                    parsed[i] = Some(unit);
+                }
+            }
+        }
         let missing: Vec<usize> = parsed
             .iter()
             .enumerate()
@@ -181,9 +209,17 @@ impl LogicalSourceInventory {
             let inputs = missing.iter().map(|&i| loaded[i].clone()).collect();
             let freshly_parsed = source_compiler::SourceInput(inputs)
                 .into_parsed_units(&mut CompileTimings::default())?;
+            let mut to_retain = Vec::with_capacity(missing.len());
             for (i, unit) in missing.into_iter().zip(freshly_parsed) {
-                parsed[i] = Some(Arc::new(unit));
+                let unit = Arc::new(unit);
+                to_retain.push((
+                    loaded[i].path.clone(),
+                    Arc::clone(&loaded[i].source),
+                    Arc::clone(&unit),
+                ));
+                parsed[i] = Some(unit);
             }
+            super::parsed_unit_table::retain_parsed_units(to_retain);
         }
         let mut result = Self {
             filesystem: filesystem.clone(),

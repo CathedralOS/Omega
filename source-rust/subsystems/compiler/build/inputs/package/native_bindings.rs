@@ -122,18 +122,26 @@ impl super::PackageCompilationInputs {
         &self,
         handoff: &PackageBuildHandoff,
     ) -> Result<Vec<CapturedNativeDeclaration>, Vec<diagnostics::Diagnostic>> {
+        let mut verified_sources = super::provider_selections::VerifiedSourceTable::default();
         handoff
             .native_declarations()
             .iter()
             .map(|declaration| {
                 let mut admitted = declaration.clone();
-                admitted.requirement =
-                    self.admit_retained_product_declaration(handoff, &declaration.requirement)?;
+                admitted.requirement = self.admit_retained_product_declaration_indexed(
+                    handoff,
+                    &declaration.requirement,
+                    &mut verified_sources,
+                )?;
                 admitted.application = declaration
                     .application
                     .as_ref()
                     .map(|application| {
-                        self.admit_retained_product_application(handoff, application)
+                        self.admit_retained_product_application_indexed(
+                            handoff,
+                            application,
+                            &mut verified_sources,
+                        )
                     })
                     .transpose()?;
                 Ok(admitted)
