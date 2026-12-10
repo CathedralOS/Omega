@@ -1,0 +1,232 @@
+use activation_storage.omg as act;
+use flow.omg as fl;
+
+public trait PsiSemanticsActivationStorageTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine activation_claim_shape_validation_test()
+    satisfies PsiSemanticsActivationStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let types: [|act|::ActivationTypeDecl; 3] = [
+        // 1: backing BoundedOwned(64), no_code_affine_cleanup = true
+        |act|::ActivationTypeDecl {
+            type_id: 1u64,
+            shape_kind: |act|::SHAPE_BOUNDED_OWNED_BYTES,
+            capacity: 64u64,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            case0_id: 0u64,
+            case0_field_count: 0u64,
+            case0_field_id: 0u64,
+            case0_field_identity: 0u64,
+            case0_field_is_structural: false,
+            case0_field_type: 0u64,
+            case0_field_erased: false,
+            case1_id: 0u64,
+            case1_field_count: 0u64
+        },
+        // 2: attempt Sum { Established(field 55: type 3), Rejected }
+        |act|::ActivationTypeDecl {
+            type_id: 2u64,
+            shape_kind: |act|::SHAPE_SUM_TWO_CASES,
+            capacity: 0u64,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            case0_id: 10u64,
+            case0_field_count: 1u64,
+            case0_field_id: 55u64,
+            case0_field_identity: 505u64,
+            case0_field_is_structural: true,
+            case0_field_type: 3u64,
+            case0_field_erased: false,
+            case1_id: 11u64,
+            case1_field_count: 0u64
+        },
+        // 3: claim BorrowedView(MutableBorrow), owns_linear_claim = true
+        |act|::ActivationTypeDecl {
+            type_id: 3u64,
+            shape_kind: |act|::SHAPE_MUT_BORROWED_BYTES,
+            capacity: 0u64,
+            owns_linear_claim: true,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            case0_id: 0u64,
+            case0_field_count: 0u64,
+            case0_field_id: 0u64,
+            case0_field_identity: 0u64,
+            case0_field_is_structural: false,
+            case0_field_type: 0u64,
+            case0_field_erased: false,
+            case1_id: 0u64,
+            case1_field_count: 0u64
+        }
+    ];
+
+    let valid_op: |act|::EstablishClaimOp = |act|::EstablishClaimOp {
+        is_establish_claim: true,
+        bound: 64u64,
+        backing_type: 1u64,
+        established_case: 10u64,
+        rejected_case: 11u64,
+        has_structural_result: true,
+        result_type: 2u64,
+        result_multiplicity: |act|::MULT_AFFINE,
+        qual_count: 0u64,
+        proj_qual_count: 0u64,
+        estab_qual_count: 0u64,
+        claim_binding_count: 1u64,
+        binding_path_len: 2u64,
+        binding_case_id: 10u64,
+        binding_field_identity: 505u64
+    };
+    let ok_res: |act|::ActivationClaimShapeResult = |act|::activation_claim_shape(@types[..], valid_op);
+    assert_true(ok_res.error == |act|::ACT_OK && ok_res.claim_type == 3u64 && ok_res.claim_field == 55u64);
+
+    // Bound mismatch on backing is rejected
+    let bad_bound: |act|::EstablishClaimOp = |act|::EstablishClaimOp {
+        is_establish_claim: true,
+        bound: 128u64,
+        backing_type: 1u64,
+        established_case: 10u64,
+        rejected_case: 11u64,
+        has_structural_result: true,
+        result_type: 2u64,
+        result_multiplicity: |act|::MULT_AFFINE,
+        qual_count: 0u64,
+        proj_qual_count: 0u64,
+        estab_qual_count: 0u64,
+        claim_binding_count: 1u64,
+        binding_path_len: 2u64,
+        binding_case_id: 10u64,
+        binding_field_identity: 505u64
+    };
+    assert_true(|act|::activation_claim_shape(@types[..], bad_bound).error == |act|::ACT_ERR_BACKING_SHAPE);
+}
+
+machine activation_flow_selection_and_copy_test()
+    satisfies PsiSemanticsActivationStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let attempt_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 10u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
+    let claim_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 10u64, depth: 2u8, seg0: 1u64, seg1: 2u64 };
+    let dest_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 20u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
+    let empty_loan: |fl|::LoanRow = |fl|::LoanRow {
+        site_id: 0u64,
+        place: attempt_place,
+        origin_id: 0u64,
+        parent_count: 0u8,
+        parent0: 0u64,
+        parent1: 0u64
+    };
+
+    mutable live: [|fl|::LiveClaimRow; 2] = [
+        |fl|::LiveClaimRow {
+            site_id: 1u64,
+            bound: 64u64,
+            place: claim_place,
+            claim_id: 99u64,
+            has_pending: true,
+            pending_subject: attempt_place,
+            pending_case: 10u64,
+            counts_demand: false
+        },
+        |fl|::LiveClaimRow {
+            site_id: 0u64,
+            bound: 0u64,
+            place: attempt_place,
+            claim_id: 0u64,
+            has_pending: false,
+            pending_subject: attempt_place,
+            pending_case: 0u64,
+            counts_demand: false
+        }
+    ];
+    mutable loans: [|fl|::LoanRow; 4] = [empty_loan, empty_loan, empty_loan, empty_loan];
+
+    // Positive selection of case 10 activates demand and clears pending
+    let next_live: u64 = |fl|::state_select(@mutable live[..], 1u64, attempt_place, 10u64, true);
+    assert_true(next_live == 1u64 && !live[0u64].has_pending && live[0u64].counts_demand);
+    assert_true(|fl|::state_has_site(@live[..], next_live, @loans[..], 0u64, attempt_place));
+
+    // Copying a live claim is refused
+    let copy_res: |fl|::StateOpResult = |fl|::state_copy_value(@live[..], next_live, @mutable loans[..], 0u64, attempt_place, dest_place);
+    assert_true(copy_res.error == |fl|::FLOW_ERR_COPY_LIVE);
+}
+
+machine activation_flow_loan_closure_test()
+    satisfies PsiSemanticsActivationStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let parent_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 1u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
+    let child_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 2u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
+    let empty_loan: |fl|::LoanRow = |fl|::LoanRow {
+        site_id: 0u64,
+        place: parent_place,
+        origin_id: 0u64,
+        parent_count: 0u8,
+        parent0: 0u64,
+        parent1: 0u64
+    };
+
+    mutable loans: [|fl|::LoanRow; 4] = [
+        |fl|::LoanRow {
+            site_id: 1u64,
+            place: parent_place,
+            origin_id: 100u64,
+            parent_count: 0u8,
+            parent0: 0u64,
+            parent1: 0u64
+        },
+        |fl|::LoanRow {
+            site_id: 1u64,
+            place: child_place,
+            origin_id: 200u64,
+            parent_count: 1u8,
+            parent0: 100u64,
+            parent1: 0u64
+        },
+        empty_loan,
+        empty_loan
+    ];
+
+    // Closing parent loan (origin 100) while derived child loan (200) survives is refused!
+    let bad_close: |fl|::StateOpResult = |fl|::state_close_loans(@mutable loans[..], 2u64, parent_place);
+    assert_true(bad_close.error == |fl|::FLOW_ERR_PARENT_LOAN_ENDS_EARLY && bad_close.count == 2u64);
+
+    // Closing child loan first succeeds, then closing parent loan succeeds!
+    let close_child: |fl|::StateOpResult = |fl|::state_close_loans(@mutable loans[..], 2u64, child_place);
+    assert_true(close_child.error == |fl|::FLOW_OK && close_child.count == 1u64);
+
+    let close_parent: |fl|::StateOpResult = |fl|::state_close_loans(@mutable loans[..], close_child.count, parent_place);
+    assert_true(close_parent.error == |fl|::FLOW_OK && close_parent.count == 0u64);
+}

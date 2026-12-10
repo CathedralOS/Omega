@@ -62,6 +62,9 @@ impl State {
         roots: &[(PlaceId, StructuralTypeId)],
         claim_types: &[StructuralTypeId],
     ) -> Result<(), &'static str> {
+        if self.live.is_empty() && self.loans.is_empty() {
+            return Ok(());
+        }
         let tip = |place: &Place| -> Result<StructuralTypeId, &'static str> {
             if place.path.len() > types.len().saturating_mul(2)
                 || place
@@ -117,6 +120,15 @@ impl State {
             active
         });
     }
+    fn has_site(&self, place: &Place) -> bool {
+        self.live
+            .iter()
+            .any(|live| live.place.under(place) || place.under(&live.place))
+            || self
+                .loans
+                .iter()
+                .any(|loan| loan.place.under(place) || place.under(&loan.place))
+    }
     fn sites(&self, place: &Place) -> Vec<OperationId> {
         let mut sites: Vec<_> = self
             .live
@@ -130,40 +142,54 @@ impl State {
                     .map(|loan| loan.site),
             )
             .collect();
-        sites.sort_unstable();
-        sites.dedup();
+        if sites.len() > 1 {
+            sites.sort_unstable();
+            sites.dedup();
+        }
         sites
     }
     fn assemble(&mut self, source: &Place, destination: &Place) {
-        let originals = self.loans.clone();
+        if self.loans.is_empty() {
+            self.relocate(source, destination);
+            return;
+        }
+        let originals: Vec<_> = self
+            .loans
+            .iter()
+            .filter(|loan| loan.place.under(source))
+            .cloned()
+            .collect();
         self.relocate(source, destination);
-        self.loans.extend(
-            originals
-                .into_iter()
-                .filter(|loan| loan.place.under(source)),
-        );
+        self.loans.extend(originals);
     }
     fn copy_value(&mut self, source: &Place, destination: &Place) -> Result<(), &'static str> {
-        let mut prefix = Place {
-            root: source.root,
-            path: Vec::with_capacity(source.path.len()),
-        };
-        let mut inline = true;
-        for segment in &source.path {
-            if matches!(segment, P::Referent) && !self.sites(&prefix).is_empty() {
-                return Err("activation-bearing copy needs exact reference backing correspondence");
-            }
-            if inline {
-                match segment {
-                    P::Field(_) | P::Case(_) | P::FixedIndex(_) => {
-                        prefix.path.push(segment.clone());
+        if !self.live.is_empty() || !self.loans.is_empty() {
+            let mut prefix = Place {
+                root: source.root,
+                path: Vec::with_capacity(source.path.len()),
+            };
+            let mut inline = true;
+            for segment in &source.path {
+                if matches!(segment, P::Referent) && self.has_site(&prefix) {
+                    return Err(
+                        "activation-bearing copy needs exact reference backing correspondence",
+                    );
+                }
+                if inline {
+                    match segment {
+                        P::Field(_) | P::Case(_) | P::FixedIndex(_) => {
+                            prefix.path.push(segment.clone());
+                        }
+                        _ => inline = false,
                     }
-                    _ => inline = false,
                 }
             }
         }
         if self.live.iter().any(|live| live.place.under(source)) {
             return Err("activation claim cannot be copied");
+        }
+        if self.loans.is_empty() {
+            return Ok(());
         }
         let copies: Vec<_> = self
             .loans
@@ -203,8 +229,10 @@ impl State {
             .filter(|loan| loan.place.under(source) || source.under(&loan.place))
             .flat_map(|loan| std::iter::once(loan.origin).chain(loan.parents.iter().copied()))
             .collect();
-        parents.sort_unstable();
-        parents.dedup();
+        if parents.len() > 1 {
+            parents.sort_unstable();
+            parents.dedup();
+        }
         parents
     }
     fn formation_is_live(&self, origin: OperationId) -> bool {
@@ -216,6 +244,9 @@ impl State {
         self.loans.retain(|loan| !loan.place.under(place));
     }
     fn close_loans(&mut self, place: &Place) -> Result<(), &'static str> {
+        if self.loans.is_empty() {
+            return Ok(());
+        }
         let mut ended: Vec<_> = self
             .loans
             .iter()
@@ -228,8 +259,14 @@ impl State {
                     .any(|loan| loan.origin == *origin && !loan.place.under(place))
             })
             .collect();
-        ended.sort_unstable();
-        ended.dedup();
+        if ended.is_empty() {
+            self.retire_carriers(place);
+            return Ok(());
+        }
+        if ended.len() > 1 {
+            ended.sort_unstable();
+            ended.dedup();
+        }
         if self
             .loans
             .iter()
@@ -415,38 +452,46 @@ impl<'module> ModuleActivation<'module> {
                 super::activation_claim_shape(module, operation).map(|shape| shape.claim_type)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        claim_types.sort_unstable();
-        claim_types.dedup();
+        if claim_types.len() > 1 {
+            claim_types.sort_unstable();
+            claim_types.dedup();
+        }
         let mut known: Vec<_> = module.machines.iter().map(|machine| machine.id).collect();
-        known.sort_unstable();
-        known.dedup();
+        if known.len() > 1 {
+            if !known.is_sorted() {
+                known.sort_unstable();
+            }
+            known.dedup();
+        }
         let mut suspending: Vec<MachineId> = Vec::new();
         loop {
             let additions: Vec<_> = module
                 .machines
                 .iter()
                 .filter(|machine| {
-                    machine
-                        .blocks
-                        .iter()
-                        .flat_map(|block| &block.operations)
-                        .any(|operation| may_suspend(operation, &known, &suspending))
-                        || machine.blocks.iter().any(|block| {
-                            block.terminator.cleanup_rosters().flat_map(|(_, actions)| actions).any(|action| {
-                                matches!(action, terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup)
-                                    if known.binary_search(&cleanup.cleanup_machine).is_err()
-                                        || suspending.binary_search(&cleanup.cleanup_machine).is_ok())
-                            })
-                        })
+                    suspending.binary_search(&machine.id).is_err()
+                        && (machine
+                            .blocks
+                            .iter()
+                            .flat_map(|block| &block.operations)
+                            .any(|operation| may_suspend(operation, &known, &suspending))
+                            || machine.blocks.iter().any(|block| {
+                                block.terminator.cleanup_rosters().flat_map(|(_, actions)| actions).any(|action| {
+                                    matches!(action, terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup)
+                                        if known.binary_search(&cleanup.cleanup_machine).is_err()
+                                            || suspending.binary_search(&cleanup.cleanup_machine).is_ok())
+                                })
+                            }))
                 })
                 .map(|machine| machine.id)
                 .collect();
-            let previous = suspending.len();
-            suspending.extend(additions);
-            suspending.sort_unstable();
-            suspending.dedup();
-            if previous == suspending.len() {
+            if additions.is_empty() {
                 break;
+            }
+            suspending.extend(additions);
+            if suspending.len() > 1 {
+                suspending.sort_unstable();
+                suspending.dedup();
             }
         }
         Ok(Self {
@@ -492,15 +537,17 @@ pub(crate) fn validate_flow(
     may_suspend: &dyn Fn(OperationId) -> bool,
     machine_may_suspend: &dyn Fn(MachineId) -> bool,
 ) -> Result<u64, &'static str> {
-    if structural_parameters.iter().any(|parameter| {
-        parameter.access == StructuralAccess::Owned
-            && contains_claim(
-                types,
-                parameter.structural_type,
-                claim_types,
-                &mut Vec::new(),
-            )
-    }) {
+    if !claim_types.is_empty()
+        && structural_parameters.iter().any(|parameter| {
+            parameter.access == StructuralAccess::Owned
+                && contains_claim(
+                    types,
+                    parameter.structural_type,
+                    claim_types,
+                    &mut Vec::new(),
+                )
+        })
+    {
         return Err("an owned activation claim cannot enter another activation");
     }
     let mut roots: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
@@ -574,12 +621,15 @@ pub(crate) fn validate_flow(
             .find(|row| row.id == block)
             .ok_or("activation control target is absent")?;
         for operation in &block.operations {
-            if (operation.suspension_crossing.is_some() || may_suspend(operation.id))
+            if !state.live.is_empty()
+                && (operation.suspension_crossing.is_some() || may_suspend(operation.id))
                 && state.live.iter().any(|live| live.pending.is_some())
             {
                 return Err("live activation claims at suspension exceed this serial realization");
             }
-            if let Some(arguments) = call_arguments(&operation.kind) {
+            if (!state.live.is_empty() || !state.loans.is_empty())
+                && let Some(arguments) = call_arguments(&operation.kind)
+            {
                 if operation.result.structural().is_some()
                     && arguments.iter().any(|argument| {
                         let from = Place::argument(argument);
