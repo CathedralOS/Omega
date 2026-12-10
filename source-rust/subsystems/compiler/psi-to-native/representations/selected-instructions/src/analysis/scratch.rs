@@ -110,12 +110,15 @@ impl StampSet {
 
 /// Generation-stamped dense `u32 -> V` map with O(1) `clear()` and zero hashing.
 ///
-/// Mirrors `StampSet`: IDs below `MAX_DENSE_LEN` live in a flat `Vec<(u32, V)>`
-/// where entry `.0 == generation` marks occupancy, avoiding per-function
-/// `Vec<Option<V>>` allocations and O(N) `fill(None)` passes.
+/// Mirrors `StampSet` with a Structure-of-Arrays (SoA) layout: IDs below
+/// `MAX_DENSE_LEN` store generation stamps in a tight `Vec<u32>` parallel to
+/// `values: Vec<Option<V>>`. `contains_key` and failed lookups only inspect the
+/// 4-byte stamp array without touching cold value cache lines or paying padding
+/// between `u32` and `Option<V>`.
 #[derive(Debug, Clone)]
 pub struct StampMap<V> {
-    entries: Vec<(u32, Option<V>)>,
+    stamps: Vec<u32>,
+    values: Vec<Option<V>>,
     generation: u32,
     overflow: Vec<(u32, V)>,
 }
@@ -131,7 +134,18 @@ impl<V> StampMap<V> {
 
     pub fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            stamps: Vec::new(),
+            values: Vec::new(),
+            generation: 1,
+            overflow: Vec::new(),
+        }
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
+        let clamped = capacity.min(Self::MAX_DENSE_LEN);
+        Self {
+            stamps: Vec::with_capacity(clamped),
+            values: Vec::with_capacity(clamped),
             generation: 1,
             overflow: Vec::new(),
         }
@@ -144,10 +158,8 @@ impl<V> StampMap<V> {
         self.overflow.clear();
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
-            for (stamp, value) in &mut self.entries {
-                *stamp = 0;
-                *value = None;
-            }
+            self.stamps.fill(0);
+            self.values.fill_with(|| None);
             self.generation = 1;
         }
     }
@@ -155,8 +167,9 @@ impl<V> StampMap<V> {
     #[inline]
     pub fn prepare_len(&mut self, len: usize) {
         let clamped = len.min(Self::MAX_DENSE_LEN);
-        if self.entries.len() < clamped {
-            self.entries.resize_with(clamped, || (0, None));
+        if self.stamps.len() < clamped {
+            self.stamps.resize(clamped, 0);
+            self.values.resize_with(clamped, || None);
         }
     }
 
@@ -164,16 +177,17 @@ impl<V> StampMap<V> {
     pub fn insert(&mut self, id: u32, value: V) -> Option<V> {
         let idx = id as usize;
         if idx < Self::MAX_DENSE_LEN {
-            if idx >= self.entries.len() {
+            if idx >= self.stamps.len() {
                 let next_len = (idx + 1).next_power_of_two().min(Self::MAX_DENSE_LEN);
-                self.entries.resize_with(next_len, || (0, None));
+                self.stamps.resize(next_len, 0);
+                self.values.resize_with(next_len, || None);
             }
-            let (stamp, slot) = &mut self.entries[idx];
+            let stamp = &mut self.stamps[idx];
             if *stamp == self.generation {
-                slot.replace(value)
+                self.values[idx].replace(value)
             } else {
                 *stamp = self.generation;
-                *slot = Some(value);
+                self.values[idx] = Some(value);
                 None
             }
         } else {
@@ -190,10 +204,9 @@ impl<V> StampMap<V> {
     #[inline]
     pub fn get(&self, id: u32) -> Option<&V> {
         let idx = id as usize;
-        if idx < self.entries.len() {
-            let (stamp, slot) = &self.entries[idx];
-            if *stamp == self.generation {
-                slot.as_ref()
+        if idx < self.stamps.len() {
+            if self.stamps[idx] == self.generation {
+                self.values[idx].as_ref()
             } else {
                 None
             }
@@ -210,10 +223,9 @@ impl<V> StampMap<V> {
     #[inline]
     pub fn get_mut(&mut self, id: u32) -> Option<&mut V> {
         let idx = id as usize;
-        if idx < self.entries.len() {
-            let (stamp, slot) = &mut self.entries[idx];
-            if *stamp == self.generation {
-                slot.as_mut()
+        if idx < self.stamps.len() {
+            if self.stamps[idx] == self.generation {
+                self.values[idx].as_mut()
             } else {
                 None
             }
@@ -231,16 +243,17 @@ impl<V> StampMap<V> {
     pub fn get_or_insert_with(&mut self, id: u32, default: impl FnOnce() -> V) -> &mut V {
         let idx = id as usize;
         if idx < Self::MAX_DENSE_LEN {
-            if idx >= self.entries.len() {
+            if idx >= self.stamps.len() {
                 let next_len = (idx + 1).next_power_of_two().min(Self::MAX_DENSE_LEN);
-                self.entries.resize_with(next_len, || (0, None));
+                self.stamps.resize(next_len, 0);
+                self.values.resize_with(next_len, || None);
             }
-            let (stamp, slot) = &mut self.entries[idx];
+            let stamp = &mut self.stamps[idx];
             if *stamp != self.generation {
                 *stamp = self.generation;
-                *slot = Some(default());
+                self.values[idx] = Some(default());
             }
-            slot.as_mut().expect("stamped slot initialized")
+            self.values[idx].as_mut().expect("stamped slot initialized")
         } else {
             match self.overflow.binary_search_by_key(&id, |(k, _)| *k) {
                 Ok(pos) => &mut self.overflow[pos].1,
@@ -255,11 +268,10 @@ impl<V> StampMap<V> {
     #[inline]
     pub fn remove(&mut self, id: u32) -> Option<V> {
         let idx = id as usize;
-        if idx < self.entries.len() {
-            let (stamp, slot) = &mut self.entries[idx];
-            if *stamp == self.generation {
-                *stamp = 0;
-                slot.take()
+        if idx < self.stamps.len() {
+            if self.stamps[idx] == self.generation {
+                self.stamps[idx] = 0;
+                self.values[idx].take()
             } else {
                 None
             }
@@ -275,7 +287,14 @@ impl<V> StampMap<V> {
 
     #[inline]
     pub fn contains_key(&self, id: u32) -> bool {
-        self.get(id).is_some()
+        let idx = id as usize;
+        if idx < self.stamps.len() {
+            self.stamps[idx] == self.generation
+        } else if idx >= Self::MAX_DENSE_LEN && !self.overflow.is_empty() {
+            self.overflow.binary_search_by_key(&id, |(k, _)| *k).is_ok()
+        } else {
+            false
+        }
     }
 }
 
@@ -296,6 +315,12 @@ impl<T> Default for SortedScratchSet<T> {
 impl<T> SortedScratchSet<T> {
     pub fn new() -> Self {
         Self { items: Vec::new() }
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            items: Vec::with_capacity(capacity),
+        }
     }
 
     #[inline]
@@ -375,19 +400,48 @@ mod tests {
     fn stamp_map_clears_replaces_and_handles_overflow() {
         let mut map = StampMap::new();
         assert_eq!(map.insert(3, "a"), None);
+        assert!(map.contains_key(3));
+        assert!(!map.contains_key(4));
         assert_eq!(map.get(3), Some(&"a"));
         assert_eq!(map.insert(3, "b"), Some("a"));
         assert_eq!(map.get(3), Some(&"b"));
 
         assert_eq!(map.insert(90_000, "big"), None);
+        assert!(map.contains_key(90_000));
+        assert!(!map.contains_key(90_001));
         assert_eq!(map.get(90_000), Some(&"big"));
         assert_eq!(map.insert(90_000, "bigger"), Some("big"));
 
         map.clear();
+        assert!(!map.contains_key(3));
+        assert!(!map.contains_key(90_000));
         assert_eq!(map.get(3), None);
         assert_eq!(map.get(90_000), None);
         assert_eq!(map.insert(3, "c"), None);
         assert_eq!(map.get(3), Some(&"c"));
+    }
+
+    #[test]
+    fn stamp_map_handles_wraparound_remove_and_get_or_insert() {
+        let mut map = StampMap::with_capacity(16);
+        assert_eq!(*map.get_or_insert_with(4, || 10u64), 10);
+        *map.get_mut(4).expect("present") = 20;
+        assert_eq!(*map.get_or_insert_with(4, || 999), 20);
+        assert_eq!(map.remove(4), Some(20));
+        assert!(!map.contains_key(4));
+        assert_eq!(map.remove(4), None);
+
+        assert_eq!(*map.get_or_insert_with(90_000, || 55u64), 55);
+        assert_eq!(map.remove(90_000), Some(55));
+        assert!(!map.contains_key(90_000));
+
+        map.generation = u32::MAX;
+        assert_eq!(map.insert(7, 77), None);
+        assert!(map.contains_key(7));
+        map.clear();
+        assert_eq!(map.generation, 1);
+        assert!(!map.contains_key(7));
+        assert_eq!(map.get(7), None);
     }
 
     #[test]

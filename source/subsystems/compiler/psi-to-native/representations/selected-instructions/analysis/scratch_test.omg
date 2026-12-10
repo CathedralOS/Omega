@@ -1,0 +1,177 @@
+// Unit & parity tests for `scratch.omg`.
+
+use scratch.omg as sc;
+
+public data ScratchTestBufs {
+    set: |sc|::StampSet;
+    map: |sc|::StampMap;
+    sorted: |sc|::SortedScratchSet;
+}
+
+public trait ScratchTests {
+    machine run(
+        bufs: @mutable ScratchTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ScratchTestFn = machine(bufs: @mutable ScratchTestBufs) crashes? Trap terminates?;
+
+public machine with_scratch_bufs<const Test: ScratchTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ScratchTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine push_rev_range(
+    s: @mutable |sc|::SortedScratchSet,
+    rem: u64
+)
+    terminates?
+{
+    transition rem > 0u64 {
+        true -> {
+            _ = |sc|::sorted_scratch_push_raw(s, rem - 1u64);
+            push_rev_range(s, rem - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine check_range_contains(
+    s: @|sc|::SortedScratchSet,
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n
+    terminates?
+{
+    transition i < n {
+        true ->
+            match |sc|::sorted_scratch_contains(s, i) {
+                true -> check_range_contains(s, i + 1u64, n),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+public machine test_stamp_set_map_and_sorted_scratch(
+    bufs: @mutable ScratchTestBufs
+)
+    satisfies ScratchTests::run
+    crashes? Trap
+    terminates?
+{
+    // StampSet: dense + overflow + clear + generation wraparound
+    |sc|::stamp_set_init(@mutable bufs.set);
+    |sc|::stamp_set_prepare_len(@mutable bufs.set, 16u64);
+    require_true(!|sc|::stamp_set_contains(@bufs.set, 0u32));
+    require_true(|sc|::stamp_set_insert(@mutable bufs.set, 0u32));
+    require_true(!|sc|::stamp_set_insert(@mutable bufs.set, 0u32));
+    require_true(|sc|::stamp_set_insert(@mutable bufs.set, 42u32));
+    require_true(|sc|::stamp_set_insert(@mutable bufs.set, 100000u32));
+    require_true(!|sc|::stamp_set_insert(@mutable bufs.set, 100000u32));
+    require_true(|sc|::stamp_set_insert(@mutable bufs.set, 50000u32));
+    require_true(|sc|::stamp_set_contains(@bufs.set, 0u32));
+    require_true(|sc|::stamp_set_contains(@bufs.set, 42u32));
+    require_true(|sc|::stamp_set_contains(@bufs.set, 100000u32));
+    require_true(|sc|::stamp_set_contains(@bufs.set, 50000u32));
+    require_true(!|sc|::stamp_set_contains(@bufs.set, 100001u32));
+
+    |sc|::stamp_set_clear(@mutable bufs.set);
+    require_true(!|sc|::stamp_set_contains(@bufs.set, 0u32));
+    require_true(!|sc|::stamp_set_contains(@bufs.set, 42u32));
+    require_true(!|sc|::stamp_set_contains(@bufs.set, 100000u32));
+
+    bufs.set.generation = |sc|::SCRATCH_U32_MAX;
+    require_true(|sc|::stamp_set_insert(@mutable bufs.set, 7u32));
+    require_true(|sc|::stamp_set_contains(@bufs.set, 7u32));
+    |sc|::stamp_set_clear(@mutable bufs.set);
+    require_true(bufs.set.generation == 1u32);
+    require_true(!|sc|::stamp_set_contains(@bufs.set, 7u32));
+    require_true(|sc|::stamp_set_insert(@mutable bufs.set, 7u32));
+    require_true(|sc|::stamp_set_contains(@bufs.set, 7u32));
+
+    // StampMap (SoA): dense + overflow + contains_key + get_or_insert + remove + wraparound
+    |sc|::stamp_map_init(@mutable bufs.map);
+    |sc|::stamp_map_prepare_len(@mutable bufs.map, 8u64);
+    let r1: |sc|::ScratchOptionalU64 = |sc|::stamp_map_insert(@mutable bufs.map, 3u32, 10u64);
+    require_true(!r1.present);
+    let g1: |sc|::ScratchOptionalU64 = |sc|::stamp_map_get(@bufs.map, 3u32);
+    require_true(g1.present && g1.value == 10u64);
+    require_true(|sc|::stamp_map_contains_key(@bufs.map, 3u32));
+    require_true(!|sc|::stamp_map_contains_key(@bufs.map, 4u32));
+    let r2: |sc|::ScratchOptionalU64 = |sc|::stamp_map_insert(@mutable bufs.map, 3u32, 20u64);
+    require_true(r2.present && r2.value == 10u64);
+    let g2: |sc|::ScratchOptionalU64 = |sc|::stamp_map_get(@bufs.map, 3u32);
+    require_true(g2.present && g2.value == 20u64);
+
+    let ro1: |sc|::ScratchOptionalU64 = |sc|::stamp_map_insert(@mutable bufs.map, 90000u32, 100u64);
+    require_true(!ro1.present);
+    let go1: |sc|::ScratchOptionalU64 = |sc|::stamp_map_get(@bufs.map, 90000u32);
+    require_true(go1.present && go1.value == 100u64);
+    let ro2: |sc|::ScratchOptionalU64 = |sc|::stamp_map_insert(@mutable bufs.map, 90000u32, 200u64);
+    require_true(ro2.present && ro2.value == 100u64);
+    require_true(|sc|::stamp_map_contains_key(@bufs.map, 90000u32));
+    require_true(!|sc|::stamp_map_contains_key(@bufs.map, 90001u32));
+
+    require_true(|sc|::stamp_map_get_or_insert(@mutable bufs.map, 3u32, 999u64) == 20u64);
+    require_true(|sc|::stamp_map_get_or_insert(@mutable bufs.map, 12u32, 777u64) == 777u64);
+    let rem1: |sc|::ScratchOptionalU64 = |sc|::stamp_map_remove(@mutable bufs.map, 12u32);
+    require_true(rem1.present && rem1.value == 777u64);
+    require_true(!|sc|::stamp_map_contains_key(@bufs.map, 12u32));
+    let rem2: |sc|::ScratchOptionalU64 = |sc|::stamp_map_remove(@mutable bufs.map, 90000u32);
+    require_true(rem2.present && rem2.value == 200u64);
+    require_true(!|sc|::stamp_map_contains_key(@bufs.map, 90000u32));
+    let rem_miss: |sc|::ScratchOptionalU64 = |sc|::stamp_map_remove(@mutable bufs.map, 90000u32);
+    require_true(!rem_miss.present);
+
+    bufs.map.generation = |sc|::SCRATCH_U32_MAX;
+    _ = |sc|::stamp_map_insert(@mutable bufs.map, 5u32, 55u64);
+    |sc|::stamp_map_clear(@mutable bufs.map);
+    require_true(bufs.map.generation == 1u32);
+    require_true(!|sc|::stamp_map_contains_key(@bufs.map, 5u32));
+    require_true(!|sc|::stamp_map_get(@bufs.map, 5u32).present);
+
+    // SortedScratchSet: small linear scan + large binary search after sort
+    |sc|::sorted_scratch_init(@mutable bufs.sorted);
+    require_true(|sc|::sorted_scratch_is_empty(@bufs.sorted));
+    require_true(|sc|::sorted_scratch_push_raw(@mutable bufs.sorted, 5u64));
+    require_true(|sc|::sorted_scratch_push_raw(@mutable bufs.sorted, 1u64));
+    require_true(|sc|::sorted_scratch_push_raw(@mutable bufs.sorted, 3u64));
+    |sc|::sorted_scratch_finalize(@mutable bufs.sorted);
+    require_true(!|sc|::sorted_scratch_is_empty(@bufs.sorted));
+    require_true(|sc|::sorted_scratch_contains(@bufs.sorted, 1u64));
+    require_true(|sc|::sorted_scratch_contains(@bufs.sorted, 3u64));
+    require_true(|sc|::sorted_scratch_contains(@bufs.sorted, 5u64));
+    require_true(!|sc|::sorted_scratch_contains(@bufs.sorted, 2u64));
+
+    |sc|::sorted_scratch_clear(@mutable bufs.sorted);
+    push_rev_range(@mutable bufs.sorted, 32u64);
+    |sc|::sorted_scratch_finalize(@mutable bufs.sorted);
+    require_true(check_range_contains(@bufs.sorted, 0u64, 32u64));
+    require_true(!|sc|::sorted_scratch_contains(@bufs.sorted, 32u64));
+}

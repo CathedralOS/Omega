@@ -1,0 +1,714 @@
+// Reusable generation-stamped and sorted scratch collections for `psi-to-native` passes.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/src/analysis/scratch.rs` 1:1
+// using a Structure-of-Arrays (SoA) `stamps` + `values` split in `StampMap` so misses and
+// `contains_key` checks never touch cold value storage.
+
+public const SCRATCH_MAX_DENSE: u64 = 256u64;
+public const SCRATCH_MAX_OVERFLOW: u64 = 64u64;
+public const SCRATCH_MAX_SORTED: u64 = 128u64;
+public const SCRATCH_LINEAR_THRESHOLD: u64 = 8u64;
+public const SCRATCH_U32_MAX: u32 = 4294967295u32;
+
+public data ScratchOptionalU64 [copy] {
+    present: bool;
+    value: u64;
+}
+
+public data ScratchSearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+// --- StampSet ---
+
+public data StampSet {
+    dense_len: u64;
+    stamps: [u32; 256];
+    generation: u32;
+    overflow_len: u64;
+    overflow: [u32; 64];
+}
+
+public machine stamp_set_init(
+    s: @mutable StampSet
+) {
+    s.dense_len = 0u64;
+    s.generation = 1u32;
+    s.overflow_len = 0u64;
+}
+
+machine zero_u32_range(
+    buf: @mutable [u32; 256],
+    lo: u64,
+    hi: u64
+)
+    requires lo <= hi && hi <= 256u64
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            buf[lo] = 0u32;
+            zero_u32_range(buf, lo + 1u64, hi)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine stamp_set_clear(
+    s: @mutable StampSet
+)
+    terminates?
+{
+    s.overflow_len = 0u64;
+    match s.generation == SCRATCH_U32_MAX {
+        true -> {
+            let dlen: u64 = s.dense_len;
+            match dlen <= SCRATCH_MAX_DENSE {
+                true -> zero_u32_range(@mutable s.stamps, 0u64, dlen),
+                _ -> zero_u32_range(@mutable s.stamps, 0u64, SCRATCH_MAX_DENSE)
+            };
+            s.generation = 1u32;
+        },
+        _ -> {
+            s.generation = s.generation + 1u32;
+        }
+    }
+}
+
+public machine stamp_set_prepare_len(
+    s: @mutable StampSet,
+    len: u64
+)
+    terminates?
+{
+    let clamped: u64 = match len < SCRATCH_MAX_DENSE {
+        true -> len,
+        _ -> SCRATCH_MAX_DENSE
+    };
+    let dlen: u64 = s.dense_len;
+    match dlen < clamped {
+        true -> {
+            zero_u32_range(@mutable s.stamps, dlen, clamped);
+            s.dense_len = clamped;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine next_pow2_clamped(
+    val: u64,
+    cur: u64,
+    limit: u64
+) -> u64
+    requires cur >= 1u64 && cur <= limit && limit <= SCRATCH_MAX_DENSE
+    ensures result <= limit
+    terminates?
+{
+    transition cur >= val {
+        true -> cur,
+        _ ->
+            match cur * 2u64 <= limit {
+                true -> next_pow2_clamped(val, cur * 2u64, limit),
+                _ -> limit
+            }
+    }
+}
+
+machine bsearch_u32_rec(
+    buf: @[u32; 64],
+    lo: u64,
+    hi: u64,
+    n: u64,
+    target: u32
+) -> ScratchSearchResult
+    requires lo <= hi && hi <= n && n <= 64u64
+    ensures result.index <= n
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let v: u32 = buf[mid];
+            match v == target {
+                true -> ScratchSearchResult { found: true, index: mid },
+                _ ->
+                    match v < target {
+                        true -> bsearch_u32_rec(buf, mid + 1u64, hi, n, target),
+                        _ -> bsearch_u32_rec(buf, lo, mid, n, target)
+                    }
+            }
+        },
+        _ -> ScratchSearchResult { found: false, index: lo }
+    }
+}
+
+machine shift_right_u32(
+    buf: @mutable [u32; 64],
+    pos: u64,
+    end: u64
+)
+    requires pos <= end && end < 64u64
+    terminates?
+{
+    transition end > pos {
+        true -> {
+            buf[end] = buf[end - 1u64];
+            shift_right_u32(buf, pos, end - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine shift_right_u64(
+    buf: @mutable [u64; 64],
+    pos: u64,
+    end: u64
+)
+    requires pos <= end && end < 64u64
+    terminates?
+{
+    transition end > pos {
+        true -> {
+            buf[end] = buf[end - 1u64];
+            shift_right_u64(buf, pos, end - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine shift_left_u32(
+    buf: @mutable [u32; 64],
+    pos: u64,
+    end: u64
+)
+    requires pos <= end && end <= 64u64
+    terminates?
+{
+    transition pos + 1u64 < end {
+        true -> {
+            buf[pos] = buf[pos + 1u64];
+            shift_left_u32(buf, pos + 1u64, end)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine shift_left_u64(
+    buf: @mutable [u64; 64],
+    pos: u64,
+    end: u64
+)
+    requires pos <= end && end <= 64u64
+    terminates?
+{
+    transition pos + 1u64 < end {
+        true -> {
+            buf[pos] = buf[pos + 1u64];
+            shift_left_u64(buf, pos + 1u64, end)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine stamp_set_insert(
+    s: @mutable StampSet,
+    id: u32
+) -> bool
+    terminates?
+{
+    let idx: u64 = id as u64;
+    match idx < SCRATCH_MAX_DENSE {
+        true -> {
+            let dlen: u64 = s.dense_len;
+            match idx >= dlen && dlen <= SCRATCH_MAX_DENSE {
+                true -> {
+                    let next_len: u64 = next_pow2_clamped(idx + 1u64, 1u64, SCRATCH_MAX_DENSE);
+                    match dlen < next_len {
+                        true -> {
+                            zero_u32_range(@mutable s.stamps, dlen, next_len);
+                            s.dense_len = next_len;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            match s.stamps[idx] == s.generation {
+                true -> false,
+                _ -> {
+                    s.stamps[idx] = s.generation;
+                    true
+                }
+            }
+        },
+        _ -> {
+            let olen: u64 = s.overflow_len;
+            match olen <= SCRATCH_MAX_OVERFLOW {
+                true -> {
+                    let res: ScratchSearchResult = bsearch_u32_rec(@s.overflow, 0u64, olen, olen, id);
+                    match res.found {
+                        true -> false,
+                        _ ->
+                            match olen < SCRATCH_MAX_OVERFLOW && res.index <= olen {
+                                true -> {
+                                    shift_right_u32(@mutable s.overflow, res.index, olen);
+                                    s.overflow[res.index] = id;
+                                    s.overflow_len = olen + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine stamp_set_contains(
+    s: @StampSet,
+    id: u32
+) -> bool
+    terminates?
+{
+    let idx: u64 = id as u64;
+    let dlen: u64 = s.dense_len;
+    match idx < dlen && idx < SCRATCH_MAX_DENSE {
+        true -> s.stamps[idx] == s.generation,
+        _ -> {
+            let olen: u64 = s.overflow_len;
+            match idx >= SCRATCH_MAX_DENSE && olen > 0u64 && olen <= SCRATCH_MAX_OVERFLOW {
+                true -> bsearch_u32_rec(@s.overflow, 0u64, olen, olen, id).found,
+                _ -> false
+            }
+        }
+    }
+}
+
+// --- StampMap (SoA layout: stamps + values) ---
+
+public data StampMap {
+    dense_len: u64;
+    stamps: [u32; 256];
+    values: [u64; 256];
+    generation: u32;
+    overflow_len: u64;
+    overflow_keys: [u32; 64];
+    overflow_vals: [u64; 64];
+}
+
+public machine stamp_map_init(
+    m: @mutable StampMap
+) {
+    m.dense_len = 0u64;
+    m.generation = 1u32;
+    m.overflow_len = 0u64;
+}
+
+public machine stamp_map_clear(
+    m: @mutable StampMap
+)
+    terminates?
+{
+    m.overflow_len = 0u64;
+    match m.generation == SCRATCH_U32_MAX {
+        true -> {
+            let dlen: u64 = m.dense_len;
+            match dlen <= SCRATCH_MAX_DENSE {
+                true -> zero_u32_range(@mutable m.stamps, 0u64, dlen),
+                _ -> zero_u32_range(@mutable m.stamps, 0u64, SCRATCH_MAX_DENSE)
+            };
+            m.generation = 1u32;
+        },
+        _ -> {
+            m.generation = m.generation + 1u32;
+        }
+    }
+}
+
+public machine stamp_map_prepare_len(
+    m: @mutable StampMap,
+    len: u64
+)
+    terminates?
+{
+    let clamped: u64 = match len < SCRATCH_MAX_DENSE {
+        true -> len,
+        _ -> SCRATCH_MAX_DENSE
+    };
+    let dlen: u64 = m.dense_len;
+    match dlen < clamped {
+        true -> {
+            zero_u32_range(@mutable m.stamps, dlen, clamped);
+            m.dense_len = clamped;
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine stamp_map_insert(
+    m: @mutable StampMap,
+    id: u32,
+    value: u64
+) -> ScratchOptionalU64
+    terminates?
+{
+    let idx: u64 = id as u64;
+    match idx < SCRATCH_MAX_DENSE {
+        true -> {
+            let dlen: u64 = m.dense_len;
+            match idx >= dlen && dlen <= SCRATCH_MAX_DENSE {
+                true -> {
+                    let next_len: u64 = next_pow2_clamped(idx + 1u64, 1u64, SCRATCH_MAX_DENSE);
+                    match dlen < next_len {
+                        true -> {
+                            zero_u32_range(@mutable m.stamps, dlen, next_len);
+                            m.dense_len = next_len;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            match m.stamps[idx] == m.generation {
+                true -> {
+                    let prev: u64 = m.values[idx];
+                    m.values[idx] = value;
+                    ScratchOptionalU64 { present: true, value: prev }
+                },
+                _ -> {
+                    m.stamps[idx] = m.generation;
+                    m.values[idx] = value;
+                    ScratchOptionalU64 { present: false, value: 0u64 }
+                }
+            }
+        },
+        _ -> {
+            let olen: u64 = m.overflow_len;
+            match olen <= SCRATCH_MAX_OVERFLOW {
+                true -> {
+                    let res: ScratchSearchResult = bsearch_u32_rec(@m.overflow_keys, 0u64, olen, olen, id);
+                    match res.found {
+                        true ->
+                            match res.index < olen {
+                                true -> {
+                                    let prev: u64 = m.overflow_vals[res.index];
+                                    m.overflow_vals[res.index] = value;
+                                    ScratchOptionalU64 { present: true, value: prev }
+                                },
+                                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                            },
+                        _ ->
+                            match olen < SCRATCH_MAX_OVERFLOW && res.index <= olen {
+                                true -> {
+                                    shift_right_u32(@mutable m.overflow_keys, res.index, olen);
+                                    shift_right_u64(@mutable m.overflow_vals, res.index, olen);
+                                    m.overflow_keys[res.index] = id;
+                                    m.overflow_vals[res.index] = value;
+                                    m.overflow_len = olen + 1u64;
+                                    ScratchOptionalU64 { present: false, value: 0u64 }
+                                },
+                                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                            }
+                    }
+                },
+                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+public machine stamp_map_contains_key(
+    m: @StampMap,
+    id: u32
+) -> bool
+    terminates?
+{
+    let idx: u64 = id as u64;
+    let dlen: u64 = m.dense_len;
+    match idx < dlen && idx < SCRATCH_MAX_DENSE {
+        true -> m.stamps[idx] == m.generation,
+        _ -> {
+            let olen: u64 = m.overflow_len;
+            match idx >= SCRATCH_MAX_DENSE && olen > 0u64 && olen <= SCRATCH_MAX_OVERFLOW {
+                true -> bsearch_u32_rec(@m.overflow_keys, 0u64, olen, olen, id).found,
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine stamp_map_get(
+    m: @StampMap,
+    id: u32
+) -> ScratchOptionalU64
+    terminates?
+{
+    let idx: u64 = id as u64;
+    let dlen: u64 = m.dense_len;
+    match idx < dlen && idx < SCRATCH_MAX_DENSE {
+        true ->
+            match m.stamps[idx] == m.generation {
+                true -> ScratchOptionalU64 { present: true, value: m.values[idx] },
+                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+            },
+        _ -> {
+            let olen: u64 = m.overflow_len;
+            match idx >= SCRATCH_MAX_DENSE && olen > 0u64 && olen <= SCRATCH_MAX_OVERFLOW {
+                true -> {
+                    let res: ScratchSearchResult = bsearch_u32_rec(@m.overflow_keys, 0u64, olen, olen, id);
+                    match res.found && res.index < olen {
+                        true -> ScratchOptionalU64 { present: true, value: m.overflow_vals[res.index] },
+                        _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                    }
+                },
+                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+public machine stamp_map_get_or_insert(
+    m: @mutable StampMap,
+    id: u32,
+    default_value: u64
+) -> u64
+    terminates?
+{
+    let existing: ScratchOptionalU64 = stamp_map_get(m, id);
+    match existing.present {
+        true -> existing.value,
+        _ -> {
+            _ = stamp_map_insert(m, id, default_value);
+            default_value
+        }
+    }
+}
+
+public machine stamp_map_remove(
+    m: @mutable StampMap,
+    id: u32
+) -> ScratchOptionalU64
+    terminates?
+{
+    let idx: u64 = id as u64;
+    let dlen: u64 = m.dense_len;
+    match idx < dlen && idx < SCRATCH_MAX_DENSE {
+        true ->
+            match m.stamps[idx] == m.generation {
+                true -> {
+                    m.stamps[idx] = 0u32;
+                    ScratchOptionalU64 { present: true, value: m.values[idx] }
+                },
+                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+            },
+        _ -> {
+            let olen: u64 = m.overflow_len;
+            match idx >= SCRATCH_MAX_DENSE && olen > 0u64 && olen <= SCRATCH_MAX_OVERFLOW {
+                true -> {
+                    let res: ScratchSearchResult = bsearch_u32_rec(@m.overflow_keys, 0u64, olen, olen, id);
+                    match res.found && res.index < olen {
+                        true -> {
+                            let prev: u64 = m.overflow_vals[res.index];
+                            shift_left_u32(@mutable m.overflow_keys, res.index, olen);
+                            shift_left_u64(@mutable m.overflow_vals, res.index, olen);
+                            m.overflow_len = olen - 1u64;
+                            ScratchOptionalU64 { present: true, value: prev }
+                        },
+                        _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                    }
+                },
+                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+// --- SortedScratchSet ---
+
+public data SortedScratchSet {
+    len: u64;
+    items: [u64; 128];
+}
+
+public machine sorted_scratch_init(
+    s: @mutable SortedScratchSet
+) {
+    s.len = 0u64;
+}
+
+public machine sorted_scratch_clear(
+    s: @mutable SortedScratchSet
+) {
+    s.len = 0u64;
+}
+
+public machine sorted_scratch_is_empty(
+    s: @SortedScratchSet
+) -> bool {
+    s.len == 0u64
+}
+
+public machine sorted_scratch_push_raw(
+    s: @mutable SortedScratchSet,
+    item: u64
+) -> bool {
+    let n: u64 = s.len;
+    match n < SCRATCH_MAX_SORTED {
+        true -> {
+            s.items[n] = item;
+            s.len = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine is_sorted_u64_rec(
+    buf: @[u64; 128],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 128u64
+    terminates?
+{
+    transition i + 1u64 < n {
+        true ->
+            match buf[i] <= buf[i + 1u64] {
+                true -> is_sorted_u64_rec(buf, i + 1u64, n),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine insert_u64_step(
+    buf: @mutable [u64; 128],
+    j: u64,
+    key: u64
+)
+    requires j < 128u64
+    terminates?
+{
+    transition j > 0u64 && buf[j - 1u64] > key {
+        true -> {
+            buf[j] = buf[j - 1u64];
+            insert_u64_step(buf, j - 1u64, key)
+        },
+        _ -> {
+            buf[j] = key;
+        }
+    }
+}
+
+machine insertion_sort_u64_rec(
+    buf: @mutable [u64; 128],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 128u64
+    terminates?
+{
+    transition i < n {
+        true -> {
+            let key: u64 = buf[i];
+            insert_u64_step(buf, i, key);
+            insertion_sort_u64_rec(buf, i + 1u64, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine sorted_scratch_finalize(
+    s: @mutable SortedScratchSet
+)
+    terminates?
+{
+    let n: u64 = s.len;
+    match n > SCRATCH_LINEAR_THRESHOLD && n <= SCRATCH_MAX_SORTED {
+        true ->
+            match is_sorted_u64_rec(@s.items, 0u64, n) {
+                true -> {
+                },
+                _ -> insertion_sort_u64_rec(@mutable s.items, 1u64, n)
+            },
+        _ -> {
+        }
+    }
+}
+
+machine linear_contains_u64(
+    buf: @[u64; 128],
+    i: u64,
+    n: u64,
+    needle: u64
+) -> bool
+    requires i <= n && n <= 128u64
+    terminates?
+{
+    transition i < n {
+        true ->
+            match buf[i] == needle {
+                true -> true,
+                _ -> linear_contains_u64(buf, i + 1u64, n, needle)
+            },
+        _ -> false
+    }
+}
+
+machine bsearch_u64_rec(
+    buf: @[u64; 128],
+    lo: u64,
+    hi: u64,
+    n: u64,
+    needle: u64
+) -> bool
+    requires lo <= hi && hi <= n && n <= 128u64
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let v: u64 = buf[mid];
+            match v == needle {
+                true -> true,
+                _ ->
+                    match v < needle {
+                        true -> bsearch_u64_rec(buf, mid + 1u64, hi, n, needle),
+                        _ -> bsearch_u64_rec(buf, lo, mid, n, needle)
+                    }
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine sorted_scratch_contains(
+    s: @SortedScratchSet,
+    needle: u64
+) -> bool
+    terminates?
+{
+    let n: u64 = s.len;
+    match n <= SCRATCH_MAX_SORTED {
+        true ->
+            match n <= SCRATCH_LINEAR_THRESHOLD {
+                true -> linear_contains_u64(@s.items, 0u64, n, needle),
+                _ -> bsearch_u64_rec(@s.items, 0u64, n, n, needle)
+            },
+        _ -> false
+    }
+}
