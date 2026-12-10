@@ -1,0 +1,295 @@
+// Straight-line physical assembly adjacency validation and SSA binding resolution.
+// Mirrors `src/abstract_lowering/operations/assembly_adjacency.rs` 1:1.
+// AssemblyExitConstraint tags.
+public const EXIT_NONE: u8 = 0u8;
+public const EXIT_ADJACENT: u8 = 1u8;
+public const EXIT_SCALAR_RETURN: u8 = 2u8;
+
+// Terminator kinds relevant to assembly adjacency.
+public const TERM_OTHER: u8 = 0u8;
+public const TERM_JUMP: u8 = 1u8;
+public const TERM_RETURN: u8 = 2u8;
+
+// Validation status codes.
+public const ADJ_OK_PASSTHROUGH: u8 = 0u8;
+public const ADJ_OK_COLLAPSED: u8 = 1u8;
+public const ADJ_ERR_ENTRY_OR_CLAIMS: u8 = 2u8;
+public const ADJ_ERR_MISSING_TERMINATOR: u8 = 3u8;
+public const ADJ_ERR_NON_CONST_BODY_OP: u8 = 4u8;
+public const ADJ_ERR_CLEANUP_ON_RETURN: u8 = 5u8;
+public const ADJ_ERR_INVALID_CHAIN: u8 = 6u8;
+public const ADJ_ERR_CAPACITY: u8 = 7u8;
+
+public data ValueBinding [copy] {
+    parameter: u64;
+    argument: u64;
+}
+
+public data AdjacencyBlockRow [copy] {
+    block_id: u64;
+    exit_kind: u8;
+    exit_target: u64;
+    has_terminator: bool;
+    term_kind: u8;
+    term_target_or_value: u64;
+    all_interior_integer_consts: bool;
+    structural_binding_count: u32;
+    cleanup_action_count: u32;
+    bindings_start: u64;
+    bindings_len: u64;
+}
+
+public data AdjacencyResult [copy] {
+    status: u8;
+    resolved_return_value: u64;
+    failing_block: u64;
+}
+
+// Mirrors `assembly_adjacency::incoming_value`.
+public machine incoming_value(
+    bindings: @[ValueBinding],
+    value: u64
+) -> u64
+    terminates?
+{
+    scan(bindings, value, 0u64)
+
+    machine scan(
+        bindings: @[ValueBinding],
+        value: u64,
+        i: u64
+    ) -> u64
+        requires i <= bindings.length
+        terminates?
+    {
+        transition i < bindings.length {
+            true -> {
+                let row: ValueBinding = bindings[i];
+                transition row.parameter == value {
+                    true -> row.argument,
+                    _ -> scan(bindings, value, i + 1u64)
+                }
+            },
+            _ -> value
+        }
+    }
+}
+
+// Mirrors `assembly_adjacency::physical_blocks`.
+public machine validate_and_collapse_adjacency(
+    entry_block_id: u64,
+    block_entry_claim_count: u32,
+    blocks: @[AdjacencyBlockRow],
+    bindings_pool: @[ValueBinding],
+    incoming_a: @mutable [ValueBinding],
+    incoming_b: @mutable [ValueBinding]
+) -> AdjacencyResult
+    terminates?
+{
+    transition !has_any_adjacent(blocks, 0u64) {
+        true -> AdjacencyResult {
+                status: ADJ_OK_PASSTHROUGH,
+                resolved_return_value: 0u64,
+                failing_block: 0u64
+            },
+        _ -> {
+            transition blocks.length == 0u64 {
+                true -> AdjacencyResult {
+                        status: ADJ_ERR_ENTRY_OR_CLAIMS,
+                        resolved_return_value: 0u64,
+                        failing_block: entry_block_id
+                    },
+                _ -> {
+                    transition blocks[0u64].block_id != entry_block_id || block_entry_claim_count != 0u32 {
+                        true -> AdjacencyResult {
+                                status: ADJ_ERR_ENTRY_OR_CLAIMS,
+                                resolved_return_value: 0u64,
+                                failing_block: entry_block_id
+                            },
+                        _ -> walk(blocks, bindings_pool, incoming_a, incoming_b, 0u64, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_any_adjacent(
+        blocks: @[AdjacencyBlockRow],
+        i: u64
+    ) -> bool
+        requires i <=
+        blocks.length
+        terminates?
+    {
+        transition i < blocks.length {
+            true -> {
+                transition blocks[i].exit_kind == EXIT_ADJACENT {
+                    true -> true,
+                    _ -> has_any_adjacent(blocks, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine resolve_bindings(
+        cur_in: @[ValueBinding],
+        src: @[ValueBinding],
+        dst: @mutable [ValueBinding],
+        i: u64
+    )
+        requires i <= src.length && src.length <= dst.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                let row: ValueBinding = src[i];
+                dst[i] = ValueBinding {
+                    parameter: row.parameter,
+                    argument: incoming_value(cur_in, row.argument)
+                };
+                resolve_bindings(cur_in, src, dst, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine copy_bindings(
+        src: @[ValueBinding],
+        dst: @mutable [ValueBinding],
+        i: u64
+    )
+        requires i <= src.length && src.length <= dst.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_bindings(src, dst, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine walk(
+        blocks: @[AdjacencyBlockRow],
+        bindings_pool: @[ValueBinding],
+        cur_in: @mutable [ValueBinding],
+        next_in: @mutable [ValueBinding],
+        cur_len: u64,
+        idx: u64
+    ) -> AdjacencyResult
+        requires idx <=
+        blocks.length && cur_len <= cur_in.length
+        terminates?
+    {
+        transition idx < blocks.length {
+            true -> {
+                let blk: AdjacencyBlockRow = blocks[idx];
+                transition !blk.has_terminator {
+                    true -> AdjacencyResult {
+                            status: ADJ_ERR_MISSING_TERMINATOR,
+                            resolved_return_value: 0u64,
+                            failing_block: blk.block_id
+                        },
+                    _ -> {
+                        transition !blk.all_interior_integer_consts {
+                            true -> AdjacencyResult {
+                                    status: ADJ_ERR_NON_CONST_BODY_OP,
+                                    resolved_return_value: 0u64,
+                                    failing_block: blk.block_id
+                                },
+                            _ -> {
+                                transition blk.exit_kind == EXIT_ADJACENT && blk.term_kind == TERM_JUMP && blk.exit_target == blk.term_target_or_value
+                                        && blk.structural_binding_count == 0u32 && blk.cleanup_action_count == 0u32 {
+                                    true -> {
+                                        let next_idx: u64 = idx + 1u64;
+                                        transition next_idx < blocks.length {
+                                            true -> {
+                                                transition blocks[next_idx].block_id == blk.exit_target {
+                                                    true -> {
+                                                        let bs: u64 = blk.bindings_start;
+                                                        let bl: u64 = blk.bindings_len;
+                                                        transition bs <= bindings_pool.length {
+                                                            true -> {
+                                                                transition bl <= bindings_pool.length - bs && bl <= next_in.length && bl <= cur_in.length {
+                                                                    true -> {
+                                                                        let be: u64 = bs + bl;
+                                                                        resolve_bindings(@cur_in[0u64..cur_len], @bindings_pool[bs..be], next_in, 0u64);
+                                                                        copy_bindings(@next_in[0u64..bl], cur_in, 0u64);
+                                                                        walk(blocks, bindings_pool, cur_in, next_in, bl, next_idx)
+                                                                    },
+                                                                    _ ->
+                                                                        AdjacencyResult {
+                                                                            status: ADJ_ERR_CAPACITY,
+                                                                            resolved_return_value: 0u64,
+                                                                            failing_block: blk.block_id
+                                                                        }
+                                                                }
+                                                            },
+                                                            _ ->
+                                                                AdjacencyResult {
+                                                                    status: ADJ_ERR_CAPACITY,
+                                                                    resolved_return_value: 0u64,
+                                                                    failing_block: blk.block_id
+                                                                }
+                                                        }
+                                                    },
+                                                    _ ->
+                                                        AdjacencyResult {
+                                                            status: ADJ_ERR_INVALID_CHAIN,
+                                                            resolved_return_value: 0u64,
+                                                            failing_block: blk.block_id
+                                                        }
+                                                }
+                                            },
+                                            _ -> AdjacencyResult {
+                                                    status: ADJ_ERR_INVALID_CHAIN,
+                                                    resolved_return_value: 0u64,
+                                                    failing_block: blk.block_id
+                                                }
+                                        }
+                                    },
+                                    _ -> {
+                                        transition blk.exit_kind == EXIT_SCALAR_RETURN && blk.term_kind == TERM_RETURN && idx + 1u64 == blocks.length {
+                                            true -> {
+                                                transition blk.cleanup_action_count != 0u32 {
+                                                    true ->
+                                                        AdjacencyResult {
+                                                            status: ADJ_ERR_CLEANUP_ON_RETURN,
+                                                            resolved_return_value: 0u64,
+                                                            failing_block: blk.block_id
+                                                        },
+                                                    _ -> {
+                                                        let final_val: u64 = incoming_value(@cur_in[0u64..cur_len], blk.term_target_or_value);
+                                                        AdjacencyResult {
+                                                            status: ADJ_OK_COLLAPSED,
+                                                            resolved_return_value: final_val,
+                                                            failing_block: 0u64
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> AdjacencyResult {
+                                                    status: ADJ_ERR_INVALID_CHAIN,
+                                                    resolved_return_value: 0u64,
+                                                    failing_block: blk.block_id
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> AdjacencyResult {
+                    status: ADJ_ERR_INVALID_CHAIN,
+                    resolved_return_value: 0u64,
+                    failing_block: 0u64
+                }
+        }
+    }
+}

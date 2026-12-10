@@ -1,0 +1,175 @@
+use assembly_adjacency.omg as adj;
+use loop_fusion.omg as lf;
+
+public trait AdmitLoweringTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_assembly_adjacency_chain_and_refusals()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    // Simultaneous binding rename across a 3-block straight-line assembly chain:
+    // Block 1 -> Block 2 with (param 20 = arg 10), (param 21 = arg 11)
+    // Block 2 -> Block 3 with (param 30 = arg 21) -> resolves to 11
+    // Block 3 returns value 30 -> final resolved return value is 11!
+    let bindings: [|adj|::ValueBinding; 3] = [
+        |adj|::ValueBinding { parameter: 20u64, argument: 10u64 },
+        |adj|::ValueBinding { parameter: 21u64, argument: 11u64 },
+        |adj|::ValueBinding { parameter: 30u64, argument: 21u64 }
+    ];
+    let chain_ok: [|adj|::AdjacencyBlockRow; 3] = [
+        |adj|::AdjacencyBlockRow {
+            block_id: 1u64,
+            exit_kind: |adj|::EXIT_ADJACENT,
+            exit_target: 2u64,
+            has_terminator: true,
+            term_kind: |adj|::TERM_JUMP,
+            term_target_or_value: 2u64,
+            all_interior_integer_consts: true,
+            structural_binding_count: 0u32,
+            cleanup_action_count: 0u32,
+            bindings_start: 0u64,
+            bindings_len: 2u64
+        },
+        |adj|::AdjacencyBlockRow {
+            block_id: 2u64,
+            exit_kind: |adj|::EXIT_ADJACENT,
+            exit_target: 3u64,
+            has_terminator: true,
+            term_kind: |adj|::TERM_JUMP,
+            term_target_or_value: 3u64,
+            all_interior_integer_consts: true,
+            structural_binding_count: 0u32,
+            cleanup_action_count: 0u32,
+            bindings_start: 2u64,
+            bindings_len: 1u64
+        },
+        |adj|::AdjacencyBlockRow {
+            block_id: 3u64,
+            exit_kind: |adj|::EXIT_SCALAR_RETURN,
+            exit_target: 0u64,
+            has_terminator: true,
+            term_kind: |adj|::TERM_RETURN,
+            term_target_or_value: 30u64,
+            all_interior_integer_consts: true,
+            structural_binding_count: 0u32,
+            cleanup_action_count: 0u32,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        }
+    ];
+    mutable in_a: [|adj|::ValueBinding; 4];
+    mutable in_b: [|adj|::ValueBinding; 4];
+    let ok_res: |adj|::AdjacencyResult = |adj|::validate_and_collapse_adjacency(1u64, 0u32, @chain_ok[..], @bindings[..], @mutable in_a[..], @mutable in_b[..]);
+    require_ok(ok_res.status == |adj|::ADJ_OK_COLLAPSED && ok_res.resolved_return_value == 11u64);
+
+    // Non-empty block entry claims must refuse.
+    let claim_err: |adj|::AdjacencyResult = |adj|::validate_and_collapse_adjacency(
+        1u64,
+        1u32,
+        @chain_ok[..],
+        @bindings[..],
+        @mutable in_a[..],
+        @mutable in_b[..]
+    );
+    require_ok(claim_err.status == |adj|::ADJ_ERR_ENTRY_OR_CLAIMS);
+
+    // Non-adjacent ordinary blocks pass through untouched.
+    let ordinary: [|adj|::AdjacencyBlockRow; 1] = [|adj|::AdjacencyBlockRow { block_id: 1u64, exit_kind: |adj|::EXIT_NONE, exit_target: 0u64, has_terminator: true, term_kind: |adj|::TERM_RETURN, term_target_or_value: 5u64, all_interior_integer_consts: false, structural_binding_count: 0u32, cleanup_action_count: 0u32, bindings_start: 0u64, bindings_len: 0u64 }];
+    require_ok(|adj|::validate_and_collapse_adjacency(1u64, 0u32, @ordinary[..], @bindings[..], @mutable in_a[..], @mutable in_b[..]).status == |adj|::ADJ_OK_PASSTHROUGH);
+
+    // Runtime cleanup on final assembly return must refuse.
+    let bad_ret: [|adj|::AdjacencyBlockRow; 2] = [
+        chain_ok[0u64],
+        |adj|::AdjacencyBlockRow {
+            block_id: 2u64,
+            exit_kind: |adj|::EXIT_SCALAR_RETURN,
+            exit_target: 0u64,
+            has_terminator: true,
+            term_kind: |adj|::TERM_RETURN,
+            term_target_or_value: 20u64,
+            all_interior_integer_consts: true,
+            structural_binding_count: 0u32,
+            cleanup_action_count: 1u32,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        }
+    ];
+    require_ok(|adj|::validate_and_collapse_adjacency(1u64, 0u32, @bad_ret[..], @bindings[..], @mutable in_a[..], @mutable in_b[..]).status == |adj|::ADJ_ERR_CLEANUP_ON_RETURN);
+}
+
+public machine test_loop_fusion_legality_and_flat_map()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|lf|::FlatMapRow; 3] = [
+        |lf|::FlatMapRow { key: 2u64, value: 20u64 },
+        |lf|::FlatMapRow { key: 5u64, value: 50u64 },
+        |lf|::FlatMapRow { key: 9u64, value: 90u64 }
+    ];
+    require_ok(|lf|::flat_map_is_strictly_sorted(@rows[..]));
+    require_ok(|lf|::flat_map_get(@rows[..], 5u64).some && |lf|::flat_map_get(@rows[..], 5u64).value == 50u64);
+    require_ok(!|lf|::flat_map_get(@rows[..], 6u64).some);
+
+    let loop_ok: |lf|::CountedLoopSummary = |lf|::CountedLoopSummary {
+        iv_type_tag: 1u8,
+        iv_bits: 64u16,
+        bound_value: 42u64,
+        starts_at_zero: true,
+        unit_stride_plus_one: true,
+        strict_less_than: true,
+        empty_cleanups: true,
+        all_ops_allowed: true
+    };
+    let loop_diff_bound: |lf|::CountedLoopSummary = |lf|::CountedLoopSummary {
+        iv_type_tag: 1u8,
+        iv_bits: 64u16,
+        bound_value: 99u64,
+        starts_at_zero: true,
+        unit_stride_plus_one: true,
+        strict_less_than: true,
+        empty_cleanups: true,
+        all_ops_allowed: true
+    };
+
+    // Producer-consumer RAW on place 7 at exact IV index is legal to fuse.
+    let l1_iv: [|lf|::LoopMemoryAccess; 1] = [|lf|::LoopMemoryAccess { root_place: 7u64, index_kind: |lf|::INDEX_IV, access_kind: |lf|::ACCESS_WRITE }];
+    let l2_iv: [|lf|::LoopMemoryAccess; 1] = [|lf|::LoopMemoryAccess { root_place: 7u64, index_kind: |lf|::INDEX_IV, access_kind: |lf|::ACCESS_READ }];
+    require_ok(|lf|::check_loop_fusion_legality(loop_ok, loop_ok, @l1_iv[..], @l2_iv[..]) == |lf|::FUSE_OK);
+
+    // Shifted / non-IV read of place 7 written by L1 must refuse fusion!
+    let l2_shifted: [|lf|::LoopMemoryAccess; 1] = [|lf|::LoopMemoryAccess { root_place: 7u64, index_kind: |lf|::INDEX_OTHER, access_kind: |lf|::ACCESS_READ }];
+    require_ok(|lf|::check_loop_fusion_legality(loop_ok, loop_ok, @l1_iv[..], @l2_shifted[..]) == |lf|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+
+    // Pure read-read sharing with non-IV index is safe (no write dependence).
+    let l1_read_other: [|lf|::LoopMemoryAccess; 1] = [|lf|::LoopMemoryAccess { root_place: 7u64, index_kind: |lf|::INDEX_OTHER, access_kind: |lf|::ACCESS_READ }];
+    require_ok(|lf|::check_loop_fusion_legality(loop_ok, loop_ok, @l1_read_other[..], @l2_shifted[..]) == |lf|::FUSE_OK);
+
+    // Different trip bounds refuse.
+    require_ok(|lf|::check_loop_fusion_legality(loop_ok, loop_diff_bound, @l1_iv[..], @l2_iv[..]) == |lf|::FUSE_ERR_BOUND_OR_TYPE_MISMATCH);
+}
