@@ -3957,6 +3957,220 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
     assert!(instruction.operands.is_empty());
 }
 
+fn common_base_fixture(
+    accesses: &[(u32, SelectedInstructionKind)],
+    return_first_index: bool,
+) -> (SelectedFunction, bool) {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .expect("arm64 env");
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.add_i64).unwrap().operands[0].class;
+    let inst = |id, kind, key, regs: &[u32]| {
+        let row = env.constraint(key).unwrap();
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: regs
+                .iter()
+                .enumerate()
+                .map(|(i, &reg)| op_from(row, i, VirtualRegisterId(reg)))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    };
+    let mut instructions = Vec::new();
+    let mut vregs: Vec<_> = (0..2)
+        .map(|id| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                parameter_index: id as usize,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        })
+        .collect();
+    for (i, &(offset, kind)) in accesses.iter().enumerate() {
+        let id = 2 * i as u32;
+        let index = 2 + id;
+        let (add, add_key) = if offset <= 4095 {
+            (
+                SelectedInstructionKind::ExactAddI64Immediate {
+                    immediate: IntegerValue::Unsigned(u128::from(offset)),
+                    obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                    accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                        [0; 32],
+                    ),
+                },
+                keys.add_i64_immediate,
+            )
+        } else {
+            (
+                SelectedInstructionKind::AddressOffset {
+                    byte_offset: offset,
+                },
+                keys.address_offset.unwrap(),
+            )
+        };
+        instructions.push(inst(id, add, add_key, &[1, index]));
+        vregs.push(make_vreg(
+            VirtualRegisterId(index),
+            gpr_class,
+            SelectedInstructionId(id),
+            1,
+        ));
+        #[allow(clippy::wildcard_enum_match_arm)] // The fixture takes only scalar indexed accesses.
+        let (key, value) = match kind {
+            SelectedInstructionKind::Load8Indexed => (keys.load8_indexed.unwrap(), index + 1),
+            SelectedInstructionKind::Load16Indexed => {
+                (keys.scaled_indexed_load.unwrap(), index + 1)
+            }
+            SelectedInstructionKind::LoadIndexed { .. } => (keys.load_indexed.unwrap(), index + 1),
+            SelectedInstructionKind::StoreIndexed { .. } => (keys.store_indexed.unwrap(), 1),
+            _ => unreachable!("expected an indexed scalar access"),
+        };
+        let access = inst(id + 1, kind, key, &[0, index, value]);
+        if access.operands[2].access == RegisterOperandAccess::Def {
+            vregs.push(make_vreg(VirtualRegisterId(value), gpr_class, access.id, 2));
+        }
+        instructions.push(access);
+    }
+    let term_id = SelectedInstructionId(instructions.len() as u32);
+    let mut function = base_function(vec![], vregs, instructions, term_id, keys.return_unit);
+    if return_first_index {
+        function.blocks[0].terminator = SelectedTerminator::Return {
+            instruction: inst(
+                term_id.0,
+                SelectedInstructionKind::ReturnScalar,
+                keys.return_i64,
+                &[2],
+            ),
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        };
+    }
+    let changed = super::address_mode_fold::fold_load_store_addressing_modes(
+        &mut function,
+        &env,
+        &keys,
+        gpr_class,
+        |_| false,
+    );
+    super::run_baseline_dce(&mut function);
+    (function, changed)
+}
+
+#[test]
+fn aarch64_common_base_folds_five_byte_loads() {
+    let offsets = [1, 12, 13, 2, 24];
+    let accesses = offsets.map(|offset| (offset, SelectedInstructionKind::Load8Indexed));
+    let (function, changed) = common_base_fixture(&accesses, false);
+    assert!(changed);
+    let [add, loads @ ..] = function.blocks[0].instructions.as_slice() else {
+        panic!("expected one shared ADD followed by the loads");
+    };
+    assert_eq!(add.kind, SelectedInstructionKind::WrappingAddI64);
+    assert_eq!(add.operands[0].virtual_register, VirtualRegisterId(0));
+    assert_eq!(add.operands[1].virtual_register, VirtualRegisterId(1));
+    assert_eq!(loads.len(), offsets.len());
+    for (load, byte_offset) in loads.iter().zip(offsets) {
+        assert_eq!(load.kind, SelectedInstructionKind::Load8 { byte_offset });
+        assert_eq!(
+            load.operands[0].virtual_register,
+            add.operands[2].virtual_register
+        );
+    }
+}
+
+#[test]
+fn aarch64_common_base_checks_scaled_offset_range_and_alignment() {
+    use SelectedInstructionKind as Kind;
+    let unscaled_load = Kind::LoadIndexed {
+        byte_size: 2,
+        scale: 1,
+        byte_offset: 0,
+        signed: false,
+    };
+    let scaled_store = Kind::StoreIndexed {
+        byte_size: 2,
+        scale: 2,
+        byte_offset: 0,
+    };
+    let accesses = [
+        (1, Kind::Load16Indexed),
+        (4095, scaled_store),
+        (4096, Kind::Load16Indexed),
+        (2, unscaled_load),
+        (4, unscaled_load),
+        (3, unscaled_load),
+    ];
+    let (function, changed) = common_base_fixture(&accesses, false);
+    assert!(changed);
+    let kinds: Vec<_> = function.blocks[0]
+        .instructions
+        .iter()
+        .map(|inst| inst.kind)
+        .collect();
+    assert!(kinds.contains(&Kind::AddShiftedLeftI64 { shift: 1 }));
+    let memory: Vec<_> = function.blocks[0]
+        .instructions
+        .iter()
+        .filter(|inst| inst.id.0 < 2 * accesses.len() as u32 && inst.id.0 % 2 == 1)
+        .map(|inst| inst.kind)
+        .collect();
+    assert_eq!(
+        memory,
+        [
+            Kind::Load16 { byte_offset: 2 },
+            Kind::Store {
+                byte_size: 2,
+                byte_offset: 8190
+            },
+            Kind::Load16Indexed,
+            Kind::Load16 { byte_offset: 2 },
+            Kind::Load16 { byte_offset: 4 },
+            unscaled_load,
+        ]
+    );
+}
+
+#[test]
+fn aarch64_common_base_preserves_index_add_used_by_return() {
+    let accesses = [1, 12].map(|offset| (offset, SelectedInstructionKind::Load8Indexed));
+    let (function, changed) = common_base_fixture(&accesses, true);
+    assert!(changed);
+    let [original_add, shared_add, first, second] = function.blocks[0].instructions.as_slice()
+    else {
+        panic!("expected the live index add, shared add, and folded loads");
+    };
+    assert!(matches!(
+        original_add.kind,
+        SelectedInstructionKind::ExactAddI64Immediate {
+            immediate: IntegerValue::Unsigned(1),
+            ..
+        }
+    ));
+    assert_eq!(shared_add.kind, SelectedInstructionKind::WrappingAddI64);
+    assert_eq!(
+        first.kind,
+        SelectedInstructionKind::Load8 { byte_offset: 1 }
+    );
+    assert_eq!(
+        second.kind,
+        SelectedInstructionKind::Load8 { byte_offset: 12 }
+    );
+    assert_eq!(
+        terminator_instruction(&function.blocks[0].terminator).operands[0].virtual_register,
+        original_add.operands[1].virtual_register,
+    );
+}
+
 #[test]
 fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
     use selected_instructions::{ShiftDirection, ShiftedAluOp};

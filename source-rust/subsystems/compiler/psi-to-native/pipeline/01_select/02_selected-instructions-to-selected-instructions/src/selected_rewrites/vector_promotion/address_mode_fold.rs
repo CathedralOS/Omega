@@ -78,6 +78,9 @@ impl<K: Ord, V> SortedFlatMap<K, V> {
 ///    -> `Load{8,16,32,64}Indexed` / `PackedLoad32ZeroExtendIndexed` / `PackedStore32Indexed`
 ///    (`ldr [base, idx, lsl #scale]`, `ldr s / str s [base, idx, lsl #2]`).
 ///
+/// 5. AArch64 sibling scalar accesses to `[base, (index + k) << shift]`
+///    share one `base + (index << shift)` and use immediate byte offsets.
+///
 /// Subsequent `dce_and_copy_prop` removes the now-dead `FrameAddress`, `AddressOffset`,
 /// `ShiftLeftI64Immediate`, and address-addition instructions.
 pub(super) fn fold_load_store_addressing_modes(
@@ -206,6 +209,26 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             }
         }
     }
+
+    let is_protected_addr_op = |inst: &SelectedInstruction| {
+        inst.provenance
+            .operations
+            .last()
+            .is_some_and(|op| protected_address_ops.binary_search(op).is_ok())
+    };
+    let can_fold = |inst: &SelectedInstruction| {
+        !inst
+            .provenance
+            .operations
+            .iter()
+            .any(|op| protected_foreign_ops.binary_search(op).is_ok())
+            && !protected_structural_obs_insts.contains(inst.id.0)
+            && !inst.operands.iter().any(|op| {
+                op.fixed_view.is_some()
+                    || op.tied_to.is_some()
+                    || protected_abi_transport_vregs.contains(op.virtual_register.0)
+            })
+    };
 
     let mut next_vreg_id = function
         .virtual_registers
@@ -659,30 +682,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             .iter()
                             .any(|u| !existing.contains(u) && live_after.contains(u))
                     };
-                let is_protected_foreign = inst
-                    .provenance
-                    .operations
-                    .iter()
-                    .any(|op| protected_foreign_ops.binary_search(op).is_ok());
-                let is_protected_addr_op = inst
-                    .provenance
-                    .operations
-                    .last()
-                    .is_some_and(|op| protected_address_ops.binary_search(op).is_ok());
-                let has_fixed_or_tied = inst
-                    .operands
-                    .iter()
-                    .any(|o| o.fixed_view.is_some() || o.tied_to.is_some());
-                let touches_abi_transport = inst
-                    .operands
-                    .iter()
-                    .any(|o| protected_abi_transport_vregs.contains(o.virtual_register.0));
-
-                if !is_protected_foreign
-                    && !has_fixed_or_tied
-                    && !touches_abi_transport
-                    && !protected_structural_obs_insts.contains(inst.id.0)
-                {
+                let is_protected_addr_op = is_protected_addr_op(inst);
+                if can_fold(inst) {
                     // 1. FrameAddress(Local/Outgoing(slot), off1) + AddressOffset(off2)
                     //    -> FrameAddress(slot, off1 + off2)
                     if allow_address_offset_fold
@@ -1913,6 +1914,17 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         changed = true;
     }
 
+    if is_aarch64 {
+        changed |= fold_aarch64_common_base(
+            function,
+            environment,
+            keys,
+            &is_multi_def,
+            |inst| can_fold(inst) && !is_protected_addr_op(inst),
+            alloc_scratch,
+        );
+    }
+
     if !new_vregs.is_empty() {
         function.virtual_registers.extend(new_vregs);
     }
@@ -2091,6 +2103,243 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                 }
             }
             changed = true;
+        }
+    }
+    changed
+}
+
+struct CommonBaseAccess {
+    address: (VirtualRegisterId, VirtualRegisterId, u8),
+    instruction: usize,
+    old_index: VirtualRegisterId,
+    kind: SelectedInstructionKind,
+    constraint: RegisterConstraintKey,
+}
+
+fn aarch64_index_offset(kind: SelectedInstructionKind) -> Option<u32> {
+    #[allow(clippy::wildcard_enum_match_arm)] // Only immediate additions seed index factoring.
+    match kind {
+        SelectedInstructionKind::AddressOffset { byte_offset } => Some(byte_offset),
+        SelectedInstructionKind::WrappingAddI64Immediate { offset } => u32::try_from(offset).ok(),
+        SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => match immediate {
+            IntegerValue::Unsigned(offset) => u32::try_from(offset).ok(),
+            IntegerValue::Signed(offset) => u32::try_from(offset).ok(),
+        },
+        _ => None,
+    }
+}
+
+fn aarch64_immediate_access(
+    kind: SelectedInstructionKind,
+    index_offset: u32,
+    keys: &SelectedConstraintKeys,
+) -> Option<(u8, SelectedInstructionKind, RegisterConstraintKey)> {
+    use SelectedInstructionKind as Kind;
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Only scalar register-offset forms have counterparts here.
+    let (width, scale, store) = match kind {
+        Kind::Load8Indexed => (1, 1, false),
+        Kind::Load16Indexed => (2, 2, false),
+        Kind::Load32Indexed => (4, 4, false),
+        Kind::Load64Indexed => (8, 8, false),
+        Kind::LoadIndexed {
+            byte_size,
+            scale,
+            byte_offset: 0,
+            signed: false,
+        } => (byte_size, scale, false),
+        Kind::StoreIndexed {
+            byte_size,
+            scale,
+            byte_offset: 0,
+        } => (byte_size, scale, true),
+        _ => return None,
+    };
+    if !matches!(width, 1 | 2 | 4 | 8) || (scale != 1 && scale != width) {
+        return None;
+    }
+    let byte_offset = index_offset.checked_mul(u32::from(scale))?;
+    let width_bytes = u32::from(width);
+    if !byte_offset.is_multiple_of(width_bytes) || byte_offset / width_bytes > 4095 {
+        return None;
+    }
+    let (kind, key) = match (store, width) {
+        (true, _) => (
+            Kind::Store {
+                byte_offset,
+                byte_size: width,
+            },
+            keys.store,
+        ),
+        (false, 1) => (Kind::Load8 { byte_offset }, keys.load8),
+        (false, 2) => (Kind::Load16 { byte_offset }, keys.load16),
+        (false, 4) => (Kind::Load32 { byte_offset }, keys.load32),
+        (false, 8) => (Kind::Load64 { byte_offset }, keys.load64),
+        _ => unreachable!(),
+    };
+    Some((scale, kind, key?))
+}
+
+/// Share `base + (index << shift)` across scalar accesses to `index + k`.
+/// Keep each memory instruction at its original position. The caller's DCE
+/// removes index additions whose results have no remaining uses.
+fn fold_aarch64_common_base(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
+    can_fold: impl Fn(&SelectedInstruction) -> bool,
+    mut alloc_scratch: impl FnMut(SelectedInstructionId, u16) -> VirtualRegisterId,
+) -> bool {
+    let Some(add_row) = environment.constraint(keys.add_i64) else {
+        return false;
+    };
+    if add_row.operands.len() != 3
+        || add_row
+            .operands
+            .iter()
+            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some())
+        || !add_row.implicit_uses.is_empty()
+        || !add_row.implicit_defs.is_empty()
+        || !add_row.clobbers.is_empty()
+    {
+        return false;
+    }
+
+    let mut settled_blocks = StampSet::new();
+    for settlement in &function.boundary_settlements {
+        settled_blocks.insert(settlement.block.0);
+    }
+    let use_counts = cleanup::collect_vreg_use_counts(function);
+    let mut next_inst = function
+        .blocks
+        .iter()
+        .flat_map(block_instructions)
+        .map(|inst| inst.id.0)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let mut offsets = StampMap::new();
+    let mut candidates = Vec::new();
+    let mut folded_uses = StampMap::new();
+    let mut insertions = Vec::new();
+    let mut changed = false;
+
+    for block in &mut function.blocks {
+        // Settlement positions are indexed within the original block.
+        if settled_blocks.contains(block.id.0) {
+            continue;
+        }
+        offsets.clear();
+        candidates.clear();
+        for (instruction, inst) in block.instructions.iter().enumerate() {
+            if !can_fold(inst) {
+                continue;
+            }
+            if let [src, dst] = inst.operands.as_slice()
+                && let Some(offset) = aarch64_index_offset(inst.kind)
+                && !is_multi_def(src.virtual_register)
+                && !is_multi_def(dst.virtual_register)
+                && src.virtual_register != dst.virtual_register
+            {
+                offsets.insert(dst.virtual_register.0, (src.virtual_register, offset));
+            }
+            let [base, idx, _] = inst.operands.as_slice() else {
+                continue;
+            };
+            let base = base.virtual_register;
+            let old_index = idx.virtual_register;
+            if is_multi_def(base) || is_multi_def(old_index) {
+                continue;
+            }
+            let (index, offset) = offsets.get(old_index.0).copied().unwrap_or((old_index, 0));
+            if let Some((scale, kind, constraint)) =
+                aarch64_immediate_access(inst.kind, offset, keys)
+                && let Some(row) = environment.constraint(constraint)
+                && row.operands.len() == 2
+                && row.implicit_uses == inst.implicit_uses
+                && row.implicit_defs == inst.implicit_defs
+                && row.clobbers == inst.clobbers
+            {
+                candidates.push(CommonBaseAccess {
+                    address: (base, index, scale),
+                    instruction,
+                    old_index,
+                    kind,
+                    constraint,
+                });
+            }
+        }
+
+        candidates.sort_unstable_by_key(|access| (access.address, access.instruction));
+        for group in candidates.chunk_by(|a, b| a.address == b.address) {
+            if group.len() < 2 {
+                continue;
+            }
+            let (base, index, scale) = group[0].address;
+            // Pay for the shared ADD with at least one dead index ADD. A result
+            // used outside this group remains live, including on outgoing edges.
+            folded_uses.clear();
+            for access in group.iter().filter(|access| access.old_index != index) {
+                *folded_uses.get_or_insert_with(access.old_index.0, || 0) += 1;
+            }
+            if !group.iter().any(|access| {
+                let id = access.old_index.0;
+                folded_uses.contains_key(id) && folded_uses.get(id) == use_counts.get(id)
+            }) {
+                continue;
+            }
+
+            // At the first access both inputs are available, and because they
+            // are single-def values the sum still holds at every later access.
+            let id = SelectedInstructionId(next_inst);
+            next_inst += 1;
+            let shared = alloc_scratch(id, 2);
+            let kind = if scale == 1 {
+                SelectedInstructionKind::WrappingAddI64
+            } else {
+                SelectedInstructionKind::AddShiftedLeftI64 {
+                    shift: scale.trailing_zeros() as u8,
+                }
+            };
+            insertions.push((
+                group[0].instruction,
+                SelectedInstruction {
+                    id,
+                    kind,
+                    constraint: keys.add_i64,
+                    operands: make_operands(add_row, &[base, index, shared]),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ));
+            for access in group {
+                let inst = &mut block.instructions[access.instruction];
+                let val_or_dst = inst.operands[2].virtual_register;
+                let row = environment
+                    .constraint(access.constraint)
+                    .expect("admitted immediate access");
+                inst.kind = access.kind;
+                inst.constraint = access.constraint;
+                inst.operands = make_operands(row, &[shared, val_or_dst]);
+            }
+        }
+
+        if !insertions.is_empty() {
+            changed = true;
+            insertions.sort_unstable_by_key(|(position, _)| *position);
+            let mut original = std::mem::take(&mut block.instructions).into_iter();
+            let mut copied = 0;
+            for (position, add) in insertions.drain(..) {
+                block
+                    .instructions
+                    .extend(original.by_ref().take(position - copied));
+                block.instructions.push(add);
+                copied = position;
+            }
+            block.instructions.extend(original);
         }
     }
     changed
