@@ -1,0 +1,168 @@
+// Accounted runtime row lease management and invocation-identity append checks.
+// Mirrors `source-rust/subsystems/interpreter/memory/primitives/runtime_rows.rs`.
+
+public const APPEND_OK: u8 = 0u8;
+public const APPEND_ACCOUNT_MISMATCH: u8 = 1u8;
+
+public data LeaseState [copy] {
+    has_account: bool;
+    invocation_id: u64;
+    live_rows: u64;
+    leased_cells: u64;
+    peak_cells: u64;
+}
+
+public data ReserveOutcome [copy] {
+    ok: bool;
+    state: LeaseState;
+}
+
+public machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a >= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine sub_sat_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (b <= a) {
+        true -> {
+            a - b
+        },
+        false -> 0u64
+    }
+}
+
+machine inc_if_account(
+    has_account: bool,
+    leased: u64
+) -> u64
+    requires leased < 18446744073709551615u64
+{
+    transition (has_account) {
+        true -> {
+            leased + 1u64
+        },
+        false -> leased
+    }
+}
+
+// Mirrors `RuntimeRows::validate_append`: empty `other` always succeeds;
+// non-empty `other` must share the same invocation account (or both None).
+public machine validate_append_accounts(
+    left: LeaseState,
+    right: LeaseState
+) -> u8 {
+    transition (right.live_rows == 0u64) {
+        true -> APPEND_OK,
+        false -> {
+            transition (left.has_account == right.has_account && (!left.has_account || left.invocation_id == right.invocation_id)) {
+                true -> APPEND_OK,
+                false -> APPEND_ACCOUNT_MISMATCH
+            }
+        }
+    }
+}
+
+// Mirrors `RuntimeRows::insert` lease reservation for a vacant vs occupied key.
+public machine lease_on_insert(
+    state: LeaseState,
+    already_occupied: bool,
+    cell_limit: u64
+) -> ReserveOutcome {
+    transition (already_occupied) {
+        true -> ReserveOutcome { ok: true, state: state },
+        false -> {
+            transition (state.has_account && state.leased_cells >= cell_limit) {
+                true -> ReserveOutcome { ok: false, state: state },
+                false -> {
+                    transition (state.live_rows == 18446744073709551615u64 || state.leased_cells == 18446744073709551615u64) {
+                        true -> ReserveOutcome { ok: false, state: state },
+                        false -> {
+                            let next_leased: u64 = inc_if_account(state.has_account, state.leased_cells);
+                            let next_peak: u64 = max_u64(state.peak_cells, next_leased);
+                            ReserveOutcome {
+                                ok: true,
+                                state: LeaseState {
+                                    has_account: state.has_account,
+                                    invocation_id: state.invocation_id,
+                                    live_rows: state.live_rows + 1u64,
+                                    leased_cells: next_leased,
+                                    peak_cells: next_peak
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `RuntimeRows::remove` + `retire_removed_rows` (only when a row was actually removed).
+public machine lease_on_remove(
+    state: LeaseState,
+    was_present: bool
+) -> LeaseState {
+    transition (!was_present || state.live_rows == 0u64) {
+        true -> state,
+        false -> {
+            let next_live: u64 = state.live_rows - 1u64;
+            let next_leased: u64 = min_u64(state.leased_cells, next_live);
+            LeaseState {
+                has_account: state.has_account,
+                invocation_id: state.invocation_id,
+                live_rows: next_live,
+                leased_cells: next_leased,
+                peak_cells: state.peak_cells
+            }
+        }
+    }
+}
+
+// Mirrors `RuntimeRows::append`: absorbs `other`'s lease, merges rows, and
+// retires overwritten duplicate cells without recharging.
+public machine lease_after_append(
+    left: LeaseState,
+    right: LeaseState,
+    overlap_count: u64
+) -> LeaseState {
+    transition (right.live_rows == 0u64) {
+        true -> left,
+        false -> {
+            transition (left.live_rows > 18446744073709551615u64 - right.live_rows || left.leased_cells > 18446744073709551615u64 - right.leased_cells) {
+                true -> left,
+                false -> {
+                    let sum_live: u64 = left.live_rows + right.live_rows;
+                    let final_live: u64 = sub_sat_u64(sum_live, overlap_count);
+                    let absorbed_leased: u64 = left.leased_cells + right.leased_cells;
+                    let peak_during_absorb: u64 = max_u64(max_u64(left.peak_cells, right.peak_cells), absorbed_leased);
+                    let final_leased: u64 = min_u64(absorbed_leased, final_live);
+                    LeaseState {
+                        has_account: left.has_account,
+                        invocation_id: left.invocation_id,
+                        live_rows: final_live,
+                        leased_cells: final_leased,
+                        peak_cells: peak_during_absorb
+                    }
+                }
+            }
+        }
+    }
+}

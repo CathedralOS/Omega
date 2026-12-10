@@ -1,13 +1,12 @@
-use std::collections::BTreeSet;
-
 use std::sync::atomic::Ordering;
 use terminal_psi::StructuralPlaceDeclaration;
 
+use super::sorted_id_tables::SortedIdSet;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalStructuralValue;
 
 pub(crate) struct LocalStructuralIdentities {
-    reserved: BTreeSet<u64>,
+    reserved: SortedIdSet<u64>,
     next: Option<u64>,
     pub(crate) exposure_namespace: Option<u64>,
 }

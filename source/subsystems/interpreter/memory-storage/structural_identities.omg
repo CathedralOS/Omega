@@ -1,0 +1,119 @@
+// Local structural identity allocator using a flat sorted reserved-ID table.
+// Mirrors `source-rust/subsystems/interpreter/memory/primitives/structural_identities.rs`.
+
+public const RESERVE_OK: u8 = 0u8;
+public const RESERVE_MALFORMED: u8 = 1u8;
+public const RESERVE_ALIASING: u8 = 2u8;
+
+public data AllocIdentityResult [copy] {
+    ok: bool;
+    identity: u64;
+    has_next: bool;
+    next: u64;
+}
+
+public machine sorted_contains_loop(
+    reserved: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> bool
+    requires lo <= hi && hi <= reserved.length
+    terminates?
+{
+    transition (lo >= hi) {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let v: u64 = reserved[mid];
+            transition (v == target) {
+                true -> true,
+                false -> {
+                    transition (v < target) {
+                        true -> sorted_contains_loop(reserved, mid + 1u64, hi, target),
+                        false -> sorted_contains_loop(reserved, lo, mid, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `LocalStructuralIdentities::owns_allocated`.
+public machine owns_allocated(
+    reserved: @[u64],
+    reserved_len: u64,
+    has_next: bool,
+    next: u64,
+    identity: u64
+) -> bool
+    requires reserved_len <= reserved.length
+    terminates?
+{
+    (!has_next || identity < next) && !sorted_contains_loop(reserved, 0u64, reserved_len, identity)
+}
+
+machine checked_inc_val(
+    cursor: u64
+) -> u64 {
+    transition (cursor < 18446744073709551615u64) {
+        true -> {
+            cursor + 1u64
+        },
+        false -> 0u64
+    }
+}
+
+// Mirrors `LocalStructuralIdentities::allocate_staged`.
+public machine allocate_staged_loop(
+    reserved: @[u64],
+    reserved_len: u64,
+    has_cursor: bool,
+    cursor: u64,
+    fuel: u64
+) -> AllocIdentityResult
+    requires reserved_len <= reserved.length
+    terminates?
+{
+    transition (!has_cursor || fuel == 0u64) {
+        true -> AllocIdentityResult { ok: false, identity: 0u64, has_next: false, next: 0u64 },
+        false -> {
+            let next_has: bool = cursor < 18446744073709551615u64;
+            let next_val: u64 = checked_inc_val(cursor);
+            transition (!sorted_contains_loop(reserved, 0u64, reserved_len, cursor)) {
+                true -> AllocIdentityResult {
+                        ok: true,
+                        identity: cursor,
+                        has_next: next_has,
+                        next: next_val
+                    },
+                false -> allocate_staged_loop(reserved, reserved_len, next_has, next_val, fuel - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `LocalStructuralIdentities::reserve_host_at_cursor` validation check.
+public machine validate_reserve_host_at_cursor(
+    reserved: @[u64],
+    reserved_len: u64,
+    cur_has_next: bool,
+    cur_next: u64,
+    staged_has_next: bool,
+    staged_next: u64,
+    host_identity: u64
+) -> u8
+    requires reserved_len <= reserved.length
+    terminates?
+{
+    let cursor_regressed: bool = (cur_has_next && staged_has_next && staged_next < cur_next) || (!cur_has_next && staged_has_next);
+    transition (cursor_regressed) {
+        true -> RESERVE_MALFORMED,
+        false -> {
+            transition ((!staged_has_next || host_identity < staged_next) && !sorted_contains_loop(reserved, 0u64, reserved_len, host_identity)) {
+                true -> RESERVE_ALIASING,
+                false -> RESERVE_OK
+            }
+        }
+    }
+}

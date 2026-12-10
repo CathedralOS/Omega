@@ -244,12 +244,11 @@ impl<Key: Ord> ScalarStorageRows<Key> {
         key: Key,
         cell: ScalarCell,
     ) -> Result<Option<ScalarCell>, TerminalInterpretError> {
-        if self
-            .0
-            .get(&key)
-            .is_some_and(|cell| matches!(cell, ScalarCell::Resident { .. }))
-        {
-            return self.insert(key, cell.read()?);
+        if let Some(existing @ ScalarCell::Resident { .. }) = self.0.get_mut(&key) {
+            let value = cell.read()?;
+            let previous = existing.clone();
+            existing.write(value)?;
+            return Ok(Some(previous));
         }
         self.0.insert(key, cell)
     }
@@ -304,9 +303,14 @@ impl<Key: Ord> ScalarStorageRows<Key> {
         Key: crate::storage::structural_storage::StorageKey,
     {
         self.0.validate_append(&other.0)?;
-        other
-            .prepare_resident_replacement(self, None)?
-            .commit(other)?;
+        if other.0.is_empty() {
+            return Ok(());
+        }
+        if !self.0.is_empty() {
+            other
+                .prepare_resident_replacement(self, None)?
+                .commit(other)?;
+        }
         self.0.append(&mut other.0)
     }
 
@@ -318,6 +322,9 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     where
         Key: crate::storage::structural_storage::StorageKey,
     {
+        if root.is_none() && (self.0.is_empty() || original.0.is_empty()) {
+            return Ok(ResidentReplacementWrites(Vec::new()));
+        }
         if let Some(root) = root {
             for (key, cell) in crate::storage::structural_storage::cells(original, root) {
                 if matches!(cell, ScalarCell::Resident { .. }) && !self.0.contains_key(key) {

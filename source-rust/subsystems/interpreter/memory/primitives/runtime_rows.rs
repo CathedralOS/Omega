@@ -81,7 +81,9 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
 
     pub(crate) fn remove(&mut self, key: &Key) -> Option<Value> {
         let removed = self.rows.remove(key);
-        self.retire_removed_rows();
+        if removed.is_some() {
+            self.retire_removed_rows();
+        }
         removed
     }
 
@@ -129,14 +131,20 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
             (None, _) => self.lease = other.lease.take(),
             _ => {}
         }
-        self.rows.append(&mut other.rows);
+        if self.rows.is_empty() {
+            std::mem::swap(&mut self.rows, &mut other.rows);
+        } else {
+            self.rows.append(&mut other.rows);
+        }
         self.retire_removed_rows();
         Ok(())
     }
 
     pub(crate) fn pop_first(&mut self) -> Option<(Key, Value)> {
         let entry = self.rows.pop_first();
-        self.retire_removed_rows();
+        if entry.is_some() {
+            self.retire_removed_rows();
+        }
         entry
     }
 
