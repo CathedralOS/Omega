@@ -1,0 +1,61 @@
+use selection.omg as sel;
+
+public data SelectionBodyTestBufs {
+    scratch: [u64; 4];
+}
+
+public trait SelectionBodyTests {
+    machine run(
+        bufs: @mutable SelectionBodyTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data SelectionBodyTestFn = machine(bufs: @mutable SelectionBodyTestBufs) crashes? Trap terminates?;
+
+public machine with_selection_body_bufs<const Test: SelectionBodyTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SelectionBodyTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_selected_instruction_body_handoff(
+    bufs: @mutable SelectionBodyTestBufs
+)
+    satisfies SelectionBodyTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.scratch[0u64] = 0u64;
+    let parts: |sel|::SelectedInstructionParts = |sel|::SelectedInstructionParts {
+        body_facts_digest: 501u64,
+        program_digest: 502u64,
+        instruction_count: 64u64,
+        custody_digest: 503u64,
+        register_environment_digest: 504u64,
+        selections_mask: 15u64,
+        budget_per_pass: 4096u64
+    };
+    let issued: |sel|::SelectedInstructionBody = |sel|::selected_instruction_body_new(|sel|::INSTRUCTION_SELECTION_ISSUER, parts);
+    require_true(|sel|::selected_instruction_body_facts(issued) == 501u64);
+    require_true(|sel|::selected_instruction_body_instruction_count(issued) == 64u64);
+    let back: |sel|::SelectedInstructionParts = |sel|::selected_instruction_body_into_parts(issued);
+    require_true(back.program_digest == 502u64 && back.budget_per_pass == 4096u64)
+}

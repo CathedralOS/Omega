@@ -1,0 +1,86 @@
+// Selected-instruction optimization rewrite history carried into allocation evidence.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published/facts/src/history.rs` 1:1.
+
+public const HISTORY_OK: u32 = 0u32;
+public const HISTORY_ERR_CAPACITY: u32 = 1u32;
+
+public data SelectedOptimizationRecord [copy] {
+    has_selected_lowering_output: bool;
+    selected_lowering_output: u64;
+    has_pre_allocation_output: bool;
+    pre_allocation_output: u64;
+    transformations_start: u64;
+    transformations_len: u64;
+}
+
+public data FollowedByOutcome [copy] {
+    status: u32;
+    written: u64;
+}
+
+public machine empty_optimization_record(
+) -> SelectedOptimizationRecord {
+    SelectedOptimizationRecord {
+        has_selected_lowering_output: false,
+        selected_lowering_output: 0u64,
+        has_pre_allocation_output: false,
+        pre_allocation_output: 0u64,
+        transformations_start: 0u64,
+        transformations_len: 0u64
+    }
+}
+
+/// Whether an Omega 04 rewrite phase produced the program.
+public machine is_rewritten(
+    record: SelectedOptimizationRecord
+) -> bool {
+    record.has_selected_lowering_output || record.has_pre_allocation_output
+}
+
+machine copy_u32_iter(
+    src: @[u32],
+    src_start: u64,
+    dst: @mutable [u32],
+    dst_start: u64,
+    len: u64,
+    idx: u64
+)
+    requires src_start <= src.length && len <= src.length - src_start && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> {
+        },
+        false -> {
+            dst[dst_start + idx] = src[src_start + idx];
+            copy_u32_iter(src, src_start, dst, dst_start, len, idx + 1u64)
+        }
+    }
+}
+
+/// This record followed by transformations a later stage applied.
+public machine followed_by(
+    record: SelectedOptimizationRecord,
+    recorded_transforms: @[u32],
+    later_transforms: @[u32],
+    out_transforms: @mutable [u32]
+) -> FollowedByOutcome
+    terminates?
+{
+    let r_start: u64 = record.transformations_start;
+    let r_len: u64 = record.transformations_len;
+    let l_len: u64 = later_transforms.length;
+    transition (r_start > recorded_transforms.length || r_len > out_transforms.length) {
+        true -> FollowedByOutcome { status: HISTORY_ERR_CAPACITY, written: 0u64 },
+        false -> {
+            transition (r_len > recorded_transforms.length - r_start || l_len > out_transforms.length - r_len) {
+                true -> FollowedByOutcome { status: HISTORY_ERR_CAPACITY, written: 0u64 },
+                false -> {
+                    copy_u32_iter(recorded_transforms, r_start, out_transforms, 0u64, r_len, 0u64);
+                    copy_u32_iter(later_transforms, 0u64, out_transforms, r_len, l_len, 0u64);
+                    FollowedByOutcome { status: HISTORY_OK, written: r_len + l_len }
+                }
+            }
+        }
+    }
+}

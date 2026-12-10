@@ -1,0 +1,61 @@
+use published.omg as pb;
+
+public data SelectedBodyTestBufs {
+    scratch: [u64; 4];
+}
+
+public trait SelectedBodyTests {
+    machine run(
+        bufs: @mutable SelectedBodyTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data SelectedBodyTestFn = machine(bufs: @mutable SelectedBodyTestBufs) crashes? Trap terminates?;
+
+public machine with_selected_body_bufs<const Test: SelectedBodyTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SelectedBodyTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_selected_body_handoff(
+    bufs: @mutable SelectedBodyTestBufs
+)
+    satisfies SelectedBodyTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.scratch[0u64] = 0u64;
+    let facts: |pb|::SelectedFactsSummary = |pb|::SelectedFactsSummary {
+        selected_plan_digest: 100u64,
+        instruction_count: 128u64,
+        custody_digest: 200u64,
+        environment_digest: 300u64,
+        selections_mask: 3u64,
+        work_budget: 500u64,
+        is_rewritten: true,
+        has_legality: true
+    };
+    let body: |pb|::SelectedBody = |pb|::selected_body_new(|pb|::SELECTED_OPTIMIZATION_ISSUER, 777u64, facts);
+    require_true(|pb|::selected_body_instruction_count(body) == 128u64);
+    let parts: |pb|::SelectedBodyParts = |pb|::selected_body_into_parts(body);
+    require_true(parts.body_facts_digest == 777u64 && parts.facts.selected_plan_digest == 100u64)
+}

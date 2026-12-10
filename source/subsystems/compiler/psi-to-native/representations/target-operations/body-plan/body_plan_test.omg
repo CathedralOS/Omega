@@ -1,0 +1,62 @@
+use body_plan.omg as bp;
+
+public data NativeBodyPlanTestBufs {
+    plan: |bp|::NativeBodyPlan;
+}
+
+public trait NativeBodyPlanTests {
+    machine run(
+        bufs: @mutable NativeBodyPlanTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data NativeBodyPlanTestFn = machine(bufs: @mutable NativeBodyPlanTestBufs) crashes? Trap terminates?;
+
+public machine with_native_body_plan_bufs<const Test: NativeBodyPlanTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: NativeBodyPlanTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_native_body_plan_lifecycle(
+    bufs: @mutable NativeBodyPlanTestBufs
+)
+    satisfies NativeBodyPlanTests::run
+    crashes? Trap
+    terminates?
+{
+    let sel: |bp|::PreparedInstructionSelection = |bp|::PreparedInstructionSelection { execution_plan_digest: 888u64, selections_mask: 31u64 };
+    let facts: |bp|::SemanticEmissionFacts = |bp|::SemanticEmissionFacts {
+        program_psi: 1234u64,
+        program_entry: 9u32,
+        retains_target_audit: true
+    };
+    bufs.plan = |bp|::native_body_plan_from_lowering(|bp|::TARGET_LOWERING_ISSUER, sel, facts, 0u64, 3u64);
+    require_true(|bp|::native_body_plan_semantic_facts(bufs.plan).retains_target_audit);
+    require_true(|bp|::native_body_plan_selections(bufs.plan) == 31u64);
+    require_true(|bp|::native_body_plan_execution_plan(bufs.plan) == 888u64);
+
+    |bp|::native_body_plan_release_audit_token(@mutable bufs.plan);
+    require_true(!|bp|::native_body_plan_semantic_facts(bufs.plan).retains_target_audit);
+
+    let parts: |bp|::NativeBodyPlanParts = |bp|::native_body_plan_into_selection(bufs.plan);
+    require_true(parts.private_references_len == 3u64 && parts.facts.program_psi == 1234u64)
+}

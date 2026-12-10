@@ -1,0 +1,137 @@
+use analysis_records.omg as ar;
+use history.omg as hi;
+use facts.omg as sf;
+
+public data SelectedAnalysisFactsBufs {
+    recorded: [u32; 8];
+    later: [u32; 8];
+    combined: [u32; 16];
+}
+
+public trait SelectedAnalysisFactsTests {
+    machine run(
+        bufs: @mutable SelectedAnalysisFactsBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data SelectedAnalysisFactsTestFn = machine(bufs: @mutable SelectedAnalysisFactsBufs) crashes? Trap terminates?;
+
+public machine with_selected_analysis_facts_bufs<const Test: SelectedAnalysisFactsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SelectedAnalysisFactsBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_receipts_and_history_followed_by(
+    bufs: @mutable SelectedAnalysisFactsBufs
+)
+    satisfies SelectedAnalysisFactsTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_rec: |hi|::SelectedOptimizationRecord = |hi|::empty_optimization_record();
+    require_true(!|hi|::is_rewritten(empty_rec));
+
+    bufs.recorded[0u64] = 10u32;
+    bufs.recorded[1u64] = 20u32;
+    bufs.later[0u64] = 30u32;
+    bufs.later[1u64] = 40u32;
+    bufs.later[2u64] = 50u32;
+
+    let rewritten: |hi|::SelectedOptimizationRecord = |hi|::SelectedOptimizationRecord {
+        has_selected_lowering_output: true,
+        selected_lowering_output: 777u64,
+        has_pre_allocation_output: false,
+        pre_allocation_output: 0u64,
+        transformations_start: 0u64,
+        transformations_len: 2u64
+    };
+    require_true(|hi|::is_rewritten(rewritten));
+
+    let out: |hi|::FollowedByOutcome = |hi|::followed_by(rewritten, @bufs.recorded[0u64..2u64], @bufs.later[0u64..3u64], @mutable bufs.combined[..]);
+    require_true(out.status == |hi|::HISTORY_OK);
+    require_true(out.written == 5u64);
+    require_true(bufs.combined[0u64] == 10u32);
+    require_true(bufs.combined[1u64] == 20u32);
+    require_true(bufs.combined[2u64] == 30u32);
+    require_true(bufs.combined[3u64] == 40u32);
+    require_true(bufs.combined[4u64] == 50u32);
+
+    // Capacity overflow rejected cleanly.
+    let small: |hi|::FollowedByOutcome = |hi|::followed_by(rewritten, @bufs.recorded[0u64..2u64], @bufs.later[0u64..3u64], @mutable bufs.combined[0u64..4u64]);
+    require_true(small.status == |hi|::HISTORY_ERR_CAPACITY);
+
+    // SelectedFacts round-trip and receipt accessors.
+    let liv_r: |ar|::LivenessValidationReceipt = |ar|::LivenessValidationReceipt { optimization_unit: 11u64, work_schedule: 22u64 };
+    let lr_r: |ar|::LiveRangeValidationReceipt = |ar|::LiveRangeValidationReceipt {
+        optimization_unit: 11u64,
+        work_schedule: 22u64,
+        virtual_register_count: 8u64,
+        virtual_fragment_count: 14u64
+    };
+    let leg_r: |ar|::AllocationLegalityValidationReceipt = |ar|::AllocationLegalityValidationReceipt {
+        register_environment: 33u64,
+        allocator_availability: 44u64,
+        virtual_register_count: 8u64,
+        point_count: 19u64,
+        candidate_count: 25u64,
+        entry_transition_count: 3u64
+    };
+    let avail_r: |ar|::AllocatorAvailabilityValidationReceipt = |ar|::AllocatorAvailabilityValidationReceipt {
+        identity: 44u64,
+        register_environment: 33u64,
+        physical: 55u64,
+        reservations: 66u64
+    };
+    require_true(|ar|::liveness_receipt_optimization_unit(liv_r) == 11u64);
+    require_true(|ar|::live_range_receipt_virtual_fragment_count(lr_r) == 14u64);
+    require_true(|ar|::legality_receipt_candidate_count(leg_r) == 25u64);
+    require_true(|ar|::availability_receipt_physical(avail_r) == 55u64);
+
+    let parts: |sf|::SelectedFactsParts = |sf|::SelectedFactsParts {
+        selected_plan_digest: 900u64,
+        instruction_count: 42u64,
+        custody_digest: 901u64,
+        environment_digest: 33u64,
+        selections_mask: 7u64,
+        work_budget: 1000u64,
+        history: rewritten,
+        liveness: |sf|::LivenessFacts { plan_digest: 1u64, receipt: liv_r },
+        ranges: |sf|::LiveRangeFacts {
+            plan_digest: 2u64,
+            receipt: lr_r,
+            function_counts_start: 0u64,
+            function_counts_len: 1u64
+        },
+        has_legality: true,
+        legality: |sf|::AllocationLegalityFacts {
+            plan_digest: 3u64,
+            receipt: leg_r,
+            function_counts_start: 0u64,
+            function_counts_len: 1u64,
+            availability_digest: 44u64,
+            availability_receipt: avail_r
+        }
+    };
+    let issued: |sf|::SelectedFacts = |sf|::selected_facts_new(|sf|::SELECTED_OPTIMIZATION_ISSUER, parts);
+    let back: |sf|::SelectedFactsParts = |sf|::selected_facts_parts(issued);
+    require_true(back.instruction_count == 42u64 && back.has_legality)
+}

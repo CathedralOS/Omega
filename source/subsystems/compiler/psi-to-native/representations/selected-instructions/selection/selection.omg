@@ -1,0 +1,50 @@
+// The admitted instruction-selection handoff to selected optimization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection/src/lib.rs` 1:1.
+
+public data SelectionIssuer [copy] {
+    token: u32;
+}
+
+public const INSTRUCTION_SELECTION_ISSUER: SelectionIssuer = SelectionIssuer { token: 1u32 };
+
+/// Records assembled by instruction selection before issuing a selected body.
+public data SelectedInstructionParts [copy] {
+    body_facts_digest: u64;
+    program_digest: u64;
+    instruction_count: u64;
+    custody_digest: u64;
+    register_environment_digest: u64;
+    selections_mask: u64;
+    budget_per_pass: u64;
+}
+
+/// Only instruction selection may issue this product.
+public data SelectedInstructionBody [copy] {
+    parts: SelectedInstructionParts;
+}
+
+public machine selected_instruction_body_new(
+    issuer: SelectionIssuer,
+    parts: SelectedInstructionParts
+) -> SelectedInstructionBody {
+    let _t: u32 = issuer.token;
+    SelectedInstructionBody { parts: parts }
+}
+
+public machine selected_instruction_body_facts(
+    body: SelectedInstructionBody
+) -> u64 {
+    body.parts.body_facts_digest
+}
+
+public machine selected_instruction_body_instruction_count(
+    body: SelectedInstructionBody
+) -> u64 {
+    body.parts.instruction_count
+}
+
+public machine selected_instruction_body_into_parts(
+    body: SelectedInstructionBody
+) -> SelectedInstructionParts {
+    body.parts
+}

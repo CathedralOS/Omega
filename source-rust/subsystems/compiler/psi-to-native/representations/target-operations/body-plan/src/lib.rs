@@ -34,7 +34,7 @@ impl NativeBodyPlan {
         }
     }
 
-    pub fn semantic_facts(&self) -> &SemanticEmissionFacts {
+    pub const fn semantic_facts(&self) -> &SemanticEmissionFacts {
         &self.facts
     }
 
@@ -46,7 +46,7 @@ impl NativeBodyPlan {
         &self.private_references
     }
 
-    pub fn selections(&self) -> &optimization_core::OptimizationSelections {
+    pub const fn selections(&self) -> &optimization_core::OptimizationSelections {
         &self.selection.selections
     }
 
