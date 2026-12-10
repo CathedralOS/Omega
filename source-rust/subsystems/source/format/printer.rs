@@ -4,7 +4,7 @@
 //! so every code token and comment is emitted verbatim from the original
 //! source slice while enforcing `FormatRules`.
 
-use super::rules::{BraceStyle, FormatRules, ParamLayout, TrailingComma};
+use super::rules::{BraceStyle, FormatRules, ParamLayout, RedundantImportAlias, TrailingComma};
 use super::stream::{CodeToken, Comment, TokenModel};
 use source_syntax::tokens::{CommentKind, KeywordKind, PunctuationKind, TokenKind};
 
@@ -220,38 +220,88 @@ impl<'a> Printer<'a> {
         pos < end && self.tokens[pos].kind == TokenKind::Keyword(KeywordKind::Use)
     }
 
+    fn redundant_import_alias_start(&self, start: usize, item_end: usize) -> Option<usize> {
+        if !matches!(
+            self.rules.redundant_import_alias,
+            RedundantImportAlias::Strip
+        ) || item_end < start + 7
+        {
+            return None;
+        }
+        let semi = item_end - 1;
+        if self.tokens[semi].kind != TokenKind::Punctuation(PunctuationKind::Semicolon) {
+            return None;
+        }
+        let alias_idx = semi - 1;
+        let as_idx = semi - 2;
+        let omg_idx = semi - 3;
+        let dot_idx = semi - 4;
+        let stem_idx = semi - 5;
+        if self.tokens[alias_idx].kind != TokenKind::Identifier
+            || self.tokens[as_idx].kind != TokenKind::Keyword(KeywordKind::As)
+            || self.tokens[omg_idx].kind != TokenKind::Identifier
+            || self.tokens[omg_idx].text != "omg"
+            || self.tokens[dot_idx].kind != TokenKind::Punctuation(PunctuationKind::Dot)
+            || self.tokens[stem_idx].kind != TokenKind::Identifier
+        {
+            return None;
+        }
+        // Only strip when `<stem>` is the entire final filename component (a
+        // single identifier immediately after `use` or `/`), matching the
+        // parser's implicit default alias rule in `parse_use_item`.
+        if !matches!(
+            self.tokens[stem_idx - 1].kind,
+            TokenKind::Keyword(KeywordKind::Use) | TokenKind::Punctuation(PunctuationKind::Slash)
+        ) {
+            return None;
+        }
+        (self.tokens[stem_idx].text == self.tokens[alias_idx].text).then_some(as_idx)
+    }
+
     fn format_use_item(&mut self, start: usize, end: usize, indent: usize) -> usize {
         self.start_line(indent);
         let semi = self.find_top_level(start, end, PunctuationKind::Semicolon);
         let item_end = semi.map_or(end, |s| s + 1);
+        let skip_as = self.redundant_import_alias_start(start, item_end);
+        let mut prev_emitted: Option<usize> = None;
+        let mut broke = false;
         for i in start..item_end {
             let tok = &self.tokens[i];
+            let skipped = skip_as.is_some_and(|as_idx| i == as_idx || i == as_idx + 1);
+            if i > start && self.tokens[i - 1].trailing_comment.is_some() {
+                self.emit_trailing_comment(i - 1);
+                broke = true;
+            }
+            if i > start && !tok.leading_comments.is_empty() {
+                self.emit_leading_comments_and_blank(i, indent + self.rules.indent_width, false);
+                broke = true;
+            }
+            if skipped {
+                if !tok.inline_comments_before.is_empty() {
+                    if broke {
+                        self.start_line(indent + self.rules.indent_width);
+                        broke = false;
+                    }
+                    self.emit_inline_comments_before(i);
+                }
+                continue;
+            }
             if i == start {
                 self.emit_token_text(i);
             } else {
-                let mut broke = false;
-                if self.tokens[i - 1].trailing_comment.is_some() {
-                    self.emit_trailing_comment(i - 1);
-                    broke = true;
-                }
-                if !tok.leading_comments.is_empty() {
-                    self.emit_leading_comments_and_blank(
-                        i,
-                        indent + self.rules.indent_width,
-                        false,
-                    );
-                    broke = true;
-                }
                 if broke {
                     self.start_line(indent + self.rules.indent_width);
-                } else if tok.kind == TokenKind::Keyword(KeywordKind::As)
-                    || self.tokens[i - 1].kind == TokenKind::Keyword(KeywordKind::Use)
-                    || self.tokens[i - 1].kind == TokenKind::Keyword(KeywordKind::As)
+                    broke = false;
+                } else if let Some(prev) = prev_emitted
+                    && (tok.kind == TokenKind::Keyword(KeywordKind::As)
+                        || self.tokens[prev].kind == TokenKind::Keyword(KeywordKind::Use)
+                        || self.tokens[prev].kind == TokenKind::Keyword(KeywordKind::As))
                 {
                     self.out.push(' ');
                 }
                 self.emit_token_text(i);
             }
+            prev_emitted = Some(i);
             if i + 1 == item_end {
                 self.emit_trailing_comment(i);
             }

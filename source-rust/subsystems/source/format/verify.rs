@@ -5,9 +5,12 @@
 //! 1. The formatted output parses cleanly under the compiler's real parser.
 //! 2. Every comment token (`//` and `/* */`) is preserved verbatim in exact order.
 //! 3. Every non-trivia code token is preserved verbatim in exact order, allowing
-//!    only trailing commas removed immediately before a closing `)`, `]`, or `}`.
+//!    only:
+//!    - trailing commas removed immediately before a closing `)`, `]`, or `}`, and
+//!    - redundant default `as <stem>` import aliases removed from
+//!      `use .../<stem>.omg as <stem>;` (or `use <stem>.omg as <stem>;`).
 
-use source_syntax::tokens::{TokenKind, TokenStream};
+use source_syntax::tokens::{KeywordKind, PunctuationKind, TokenKind, TokenStream};
 
 pub(crate) fn verify_preserved(
     original_source: &str,
@@ -65,6 +68,10 @@ pub(crate) fn verify_preserved(
         {
             // Permitted removal of a trailing comma under TrailingComma::Never.
             i += 1;
+        } else if is_redundant_import_alias(&orig_code, i) {
+            // Permitted removal of a redundant default `as <stem>` import alias
+            // under RedundantImportAlias::Strip.
+            i += 2;
         } else {
             return Err(format!(
                 "internal formatter error: token stream diverged at original token {i} (`{}`) vs formatted token {j} (`{}`)",
@@ -88,4 +95,55 @@ pub(crate) fn verify_preserved(
         ));
     }
     Ok(())
+}
+
+fn is_redundant_import_alias(code: &[(TokenKind, &str)], as_idx: usize) -> bool {
+    if as_idx < 4 || code[as_idx].0 != TokenKind::Keyword(KeywordKind::As) {
+        return false;
+    }
+    let Some(&(TokenKind::Identifier, alias)) = code.get(as_idx + 1) else {
+        return false;
+    };
+    if !matches!(
+        code.get(as_idx + 2),
+        Some(&(TokenKind::Punctuation(PunctuationKind::Semicolon), ";"))
+    ) {
+        return false;
+    }
+    if code[as_idx - 1] != (TokenKind::Identifier, "omg")
+        || code[as_idx - 2] != (TokenKind::Punctuation(PunctuationKind::Dot), ".")
+    {
+        return false;
+    }
+    let (TokenKind::Identifier, stem) = code[as_idx - 3] else {
+        return false;
+    };
+    if stem != alias
+        || !matches!(
+            code[as_idx - 4].0,
+            TokenKind::Keyword(KeywordKind::Use) | TokenKind::Punctuation(PunctuationKind::Slash)
+        )
+    {
+        return false;
+    }
+    // Verify we are inside a `use ...;` import statement rather than an
+    // expression cast whose tokens happen to look like `/foo.omg as foo;`.
+    let mut k = as_idx - 4;
+    loop {
+        if code[k].0 == TokenKind::Keyword(KeywordKind::Use) {
+            return k == 0
+                || matches!(
+                    code[k - 1].0,
+                    TokenKind::Punctuation(
+                        PunctuationKind::Semicolon
+                            | PunctuationKind::LeftBrace
+                            | PunctuationKind::RightBrace
+                    )
+                );
+        }
+        if k == 0 || code[k].0 == TokenKind::Punctuation(PunctuationKind::Semicolon) {
+            return false;
+        }
+        k -= 1;
+    }
 }
