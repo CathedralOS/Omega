@@ -57,6 +57,9 @@ impl LockSubject {
     }
 
     pub fn extended(&self, suffix: &[StructuralPathSegment]) -> Option<Self> {
+        if suffix.is_empty() {
+            return Some(self.clone());
+        }
         if !suffix.iter().all(|seg| {
             matches!(
                 seg,
@@ -67,7 +70,8 @@ impl LockSubject {
         }) {
             return None;
         }
-        let mut path = self.path.clone();
+        let mut path = Vec::with_capacity(self.path.len() + suffix.len());
+        path.extend_from_slice(&self.path);
         path.extend_from_slice(suffix);
         Some(Self {
             parameter: self.parameter,
@@ -196,28 +200,37 @@ impl LockResource {
     }
 
     pub(super) fn extended(&self, suffix: &[StructuralPathSegment]) -> Option<Self> {
-        let mut normalized = Vec::with_capacity(suffix.len());
+        if suffix.is_empty() {
+            return Some(self.clone());
+        }
+        if suffix.iter().any(|seg| {
+            matches!(
+                seg,
+                StructuralPathSegment::Case(_) | StructuralPathSegment::RepresentationView { .. }
+            )
+        }) {
+            return None;
+        }
+        let mut extended = self.clone();
+        let target_path = match &mut extended {
+            Self::Formal(subject) => &mut subject.path,
+            Self::Local { path, .. } | Self::ProviderResult { path, .. } => path,
+        };
+        target_path.reserve(suffix.len());
         for seg in suffix {
             match seg {
                 StructuralPathSegment::Field(_)
                 | StructuralPathSegment::FixedIndex(_)
-                | StructuralPathSegment::Referent => normalized.push(seg.clone()),
+                | StructuralPathSegment::Referent => target_path.push(seg.clone()),
                 StructuralPathSegment::RuntimeIndex { .. }
                 | StructuralPathSegment::FixedRange { .. }
                 | StructuralPathSegment::AllElements => {
-                    normalized.push(StructuralPathSegment::AllElements);
+                    target_path.push(StructuralPathSegment::AllElements);
                 }
                 StructuralPathSegment::Case(_)
                 | StructuralPathSegment::RepresentationView { .. } => {
-                    return None;
+                    unreachable!("validated above");
                 }
-            }
-        }
-        let mut extended = self.clone();
-        match &mut extended {
-            Self::Formal(subject) => subject.path.extend(normalized),
-            Self::Local { path, .. } | Self::ProviderResult { path, .. } => {
-                path.extend(normalized);
             }
         }
         Some(extended)
@@ -317,7 +330,7 @@ impl LockTargets {
         let mut branches = BranchTargets {
             join,
             targets: Vec::new(),
-            arms: Vec::new(),
+            arms: Vec::with_capacity(previous.len() + 1),
         };
         for &prior in previous {
             branches.add(prior, self.resources());
@@ -462,7 +475,10 @@ impl<R> ProtocolEvent<R> {
             held.sort_unstable();
             held.dedup();
         }
-        for target in targets.resources() {
+        let resources = targets.resources();
+        let exact_target = targets.exact().is_some();
+        let last = resources.len().saturating_sub(1);
+        for (idx, target) in resources.iter().enumerate() {
             let subject = target.clone();
             events.push(match self {
                 Self::AcquireLock {
@@ -486,14 +502,18 @@ impl<R> ProtocolEvent<R> {
                     while_value: *while_value,
                     machine: *machine,
                     operation: *operation,
-                    held_locks: held.clone(),
+                    held_locks: if idx == last {
+                        std::mem::take(&mut held)
+                    } else {
+                        held.clone()
+                    },
                 },
                 Self::WriteSignal {
                     value, guaranteed, ..
                 } => ProtocolEvent::WriteSignal {
                     subject,
                     value: *value,
-                    guaranteed: *guaranteed && targets.exact().is_some(),
+                    guaranteed: *guaranteed && exact_target,
                 },
                 Self::MayResetSignal { .. } => ProtocolEvent::MayResetSignal { subject },
             });
@@ -767,39 +787,40 @@ impl LockOrderSummary {
         self.cycle_wait_formals.sort_unstable();
         self.cycle_wait_formals.dedup();
         let mut mapped_spawns: Vec<AsyncBackedField<LockSubject>> = Vec::new();
-        for entry in &self.spawns_async_workers_on {
-            let mut mutated = entry.mutated.clone();
-            if map_one(&mut mutated).is_none() {
+        for mut entry in std::mem::take(&mut self.spawns_async_workers_on) {
+            if map_one(&mut entry.mutated).is_none() {
                 continue;
             }
-            let blocked_on = match &entry.blocked_on {
+            let blocked_on = match entry.blocked_on {
                 None => None,
                 Some(waits) => {
-                    let mut mapped_waits = Vec::new();
-                    for w in waits {
-                        let mut mw = w.clone();
-                        if map_one(&mut mw).is_some() && !mapped_waits.contains(&mw) {
-                            mapped_waits.push(mw);
+                    let mut mapped_waits = Vec::with_capacity(waits.len());
+                    for mut w in waits {
+                        if map_one(&mut w).is_some() && !mapped_waits.contains(&w) {
+                            mapped_waits.push(w);
                         }
                     }
                     Some(mapped_waits)
                 }
             };
-            if let Some(existing) = mapped_spawns.iter_mut().find(|e| e.mutated == mutated) {
-                match (&mut existing.blocked_on, &blocked_on) {
+            if let Some(existing) = mapped_spawns
+                .iter_mut()
+                .find(|e| e.mutated == entry.mutated)
+            {
+                match (&mut existing.blocked_on, blocked_on) {
                     (_, None) => existing.blocked_on = None,
                     (None, _) => {}
                     (Some(ew), Some(nw)) => {
                         for w in nw {
-                            if !ew.contains(w) {
-                                ew.push(w.clone());
+                            if !ew.contains(&w) {
+                                ew.push(w);
                             }
                         }
                     }
                 }
             } else {
                 mapped_spawns.push(AsyncBackedField {
-                    mutated,
+                    mutated: entry.mutated,
                     blocked_on,
                 });
             }

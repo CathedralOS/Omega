@@ -1,0 +1,182 @@
+use lock_order_types.omg as lot;
+
+public trait LockOrderTypesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_path_extension_wildcards_and_conflicts()
+    satisfies LockOrderTypesTests::run
+    crashes? Trap
+{
+    let base: [|lot|::PathSeg; 1] = [|lot|::PathSeg { kind: |lot|::SEG_FIELD, value: 3u64 }];
+    let suf_ok: [|lot|::PathSeg; 2] = [
+        |lot|::PathSeg { kind: |lot|::SEG_RUNTIME_INDEX, value: 9u64 },
+        |lot|::PathSeg { kind: |lot|::SEG_REFERENT, value: 0u64 }
+    ];
+    let suf_bad: [|lot|::PathSeg; 1] = [|lot|::PathSeg { kind: |lot|::SEG_CASE, value: 1u64 }];
+    let z: |lot|::PathSeg = |lot|::PathSeg { kind: 0u8, value: 0u64 };
+    mutable out: [|lot|::PathSeg; 4] = [z, z, z, z];
+
+    let e_ok: |lot|::ExtendOut = |lot|::extend_lock_path(@base[..], @suf_ok[..], @mutable out[..]);
+    require_true(e_ok.ok && e_ok.new_len == 3u64);
+    require_true(out[0u64].kind == |lot|::SEG_FIELD && out[1u64].kind == |lot|::SEG_ALL_ELEMENTS && out[2u64].kind == |lot|::SEG_REFERENT);
+    require_true(!|lot|::extend_lock_path(@base[..], @suf_bad[..], @mutable out[..]).ok);
+
+    // Path pool:
+    // [0..2]: Field(1), FixedIndex(0)
+    // [2..4]: Field(1), AllElements
+    // [4..6]: Field(1), FixedIndex(1)
+    // [6..7]: Field(1)
+    let segs: [|lot|::PathSeg; 7] = [
+        |lot|::PathSeg { kind: |lot|::SEG_FIELD, value: 1u64 },
+        |lot|::PathSeg { kind: |lot|::SEG_FIXED_INDEX, value: 0u64 },
+        |lot|::PathSeg { kind: |lot|::SEG_FIELD, value: 1u64 },
+        |lot|::PathSeg { kind: |lot|::SEG_ALL_ELEMENTS, value: 0u64 },
+        |lot|::PathSeg { kind: |lot|::SEG_FIELD, value: 1u64 },
+        |lot|::PathSeg { kind: |lot|::SEG_FIXED_INDEX, value: 1u64 },
+        |lot|::PathSeg { kind: |lot|::SEG_FIELD, value: 1u64 }
+    ];
+    let formal_idx0: |lot|::LockResourceSpec = |lot|::LockResourceSpec {
+        kind: |lot|::RES_FORMAL,
+        owner_id: 0u64,
+        path_start: 0u64,
+        path_len: 2u64,
+        regions_start: 0u64,
+        regions_len: 0u64
+    };
+    let formal_all: |lot|::LockResourceSpec = |lot|::LockResourceSpec {
+        kind: |lot|::RES_FORMAL,
+        owner_id: 0u64,
+        path_start: 2u64,
+        path_len: 2u64,
+        regions_start: 0u64,
+        regions_len: 0u64
+    };
+    let formal_idx1: |lot|::LockResourceSpec = |lot|::LockResourceSpec {
+        kind: |lot|::RES_FORMAL,
+        owner_id: 0u64,
+        path_start: 4u64,
+        path_len: 2u64,
+        regions_start: 0u64,
+        regions_len: 0u64
+    };
+    let region_prefix: [|lot|::LockResourceSpec; 1] = [|lot|::LockResourceSpec { kind: |lot|::RES_FORMAL, owner_id: 0u64, path_start: 6u64, path_len: 1u64, regions_start: 0u64, regions_len: 0u64 }];
+    let prov_res: |lot|::LockResourceSpec = |lot|::LockResourceSpec {
+        kind: |lot|::RES_PROVIDER_RESULT,
+        owner_id: 99u64,
+        path_start: 6u64,
+        path_len: 1u64,
+        regions_start: 0u64,
+        regions_len: 1u64
+    };
+
+    require_true(|lot|::resources_conflict(formal_idx0, formal_all, @region_prefix[..], @segs[..]));
+    require_true(!|lot|::resources_conflict(formal_idx0, formal_idx1, @region_prefix[..], @segs[..]));
+    // ProviderResult sharing input region Field(1) aliases Formal(0, Field(1)[0])
+    require_true(|lot|::resources_conflict(prov_res, formal_idx0, @region_prefix[..], @segs[..]));
+}
+
+public machine test_branch_targets_pairing_and_summary_flags()
+    satisfies LockOrderTypesTests::run
+    crashes? Trap
+{
+    // Join 5:
+    // lhs: edge 10 -> bit 0, edge 11 -> bit 1
+    // rhs: edge 10 -> bit 2, edge 11 -> bit 3
+    let arms: [|lot|::EdgeArm; 4] = [
+        |lot|::EdgeArm { edge_id: 10u64, lock_mask: 1u64 },
+        |lot|::EdgeArm { edge_id: 11u64, lock_mask: 2u64 },
+        |lot|::EdgeArm { edge_id: 10u64, lock_mask: 4u64 },
+        |lot|::EdgeArm { edge_id: 11u64, lock_mask: 8u64 }
+    ];
+    let lhs: |lot|::BranchTargetSpec = |lot|::BranchTargetSpec {
+        is_by_edge: true,
+        join_id: 5u64,
+        arms_start: 0u64,
+        arms_len: 2u64
+    };
+    let rhs: |lot|::BranchTargetSpec = |lot|::BranchTargetSpec {
+        is_by_edge: true,
+        join_id: 5u64,
+        arms_start: 2u64,
+        arms_len: 2u64
+    };
+    let rhs_other_join: |lot|::BranchTargetSpec = |lot|::BranchTargetSpec {
+        is_by_edge: true,
+        join_id: 6u64,
+        arms_start: 2u64,
+        arms_len: 2u64
+    };
+
+    require_true(|lot|::can_pair_by_edge(lhs, 0u64, rhs, 2u64, @arms[..]));
+    require_true(|lot|::can_pair_by_edge(lhs, 1u64, rhs, 3u64, @arms[..]));
+    require_true(!|lot|::can_pair_by_edge(lhs, 0u64, rhs, 3u64, @arms[..]));
+    require_true(|lot|::can_pair_by_edge(lhs, 0u64, rhs_other_join, 3u64, @arms[..]));
+
+    // Summary flags hierarchy: lock_behavior => progress_obligation => nontrivial
+    let crash_only: |lot|::SummaryFlags = |lot|::SummaryFlags {
+        has_unresolved_binding: false,
+        acquires_len: 0u64,
+        holds_len: 0u64,
+        constraints_len: 0u64,
+        unmasked_len: 0u64,
+        has_returned_guard: false,
+        events_len: 0u64,
+        has_unknown_call: false,
+        has_unknown_while_holding: false,
+        may_diverge: false,
+        prepares_workers: false,
+        has_nonformal_wait: false,
+        cycle_wait_formals_len: 0u64,
+        enables_interrupts: false,
+        may_crash: true,
+        has_opaque_boundary_call: false
+    };
+    require_true(!|lot|::summary_has_lock_behavior(crash_only));
+    require_true(!|lot|::summary_has_progress_obligation(crash_only));
+    require_true(|lot|::summary_has_nontrivial_summary(crash_only));
+
+    let diverge_only: |lot|::SummaryFlags = |lot|::SummaryFlags {
+        has_unresolved_binding: false,
+        acquires_len: 0u64,
+        holds_len: 0u64,
+        constraints_len: 0u64,
+        unmasked_len: 0u64,
+        has_returned_guard: false,
+        events_len: 0u64,
+        has_unknown_call: false,
+        has_unknown_while_holding: false,
+        may_diverge: true,
+        prepares_workers: false,
+        has_nonformal_wait: false,
+        cycle_wait_formals_len: 0u64,
+        enables_interrupts: false,
+        may_crash: false,
+        has_opaque_boundary_call: false
+    };
+    require_true(!|lot|::summary_has_lock_behavior(diverge_only));
+    require_true(|lot|::summary_has_progress_obligation(diverge_only));
+    require_true(|lot|::summary_has_nontrivial_summary(diverge_only));
+}
