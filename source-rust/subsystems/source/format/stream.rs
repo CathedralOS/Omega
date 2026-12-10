@@ -3,6 +3,10 @@
 use source_syntax::Span;
 use source_syntax::tokens::{CommentKind, TokenKind, TokenStream};
 
+pub(crate) const FLAG_TOUCHED_PREV: u8 = 1 << 0;
+pub(crate) const FLAG_BLANK_BEFORE: u8 = 1 << 1;
+pub(crate) const FLAG_PIPE_ALIAS: u8 = 1 << 2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Comment<'a> {
     pub kind: CommentKind,
@@ -10,36 +14,110 @@ pub(crate) struct Comment<'a> {
     pub blank_line_before: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct CodeToken<'a> {
     pub kind: TokenKind,
     pub text: &'a str,
     pub span: Span,
-    /// True when this code token immediately followed the previous code token
-    /// in the original source with zero whitespace or comments in between.
-    pub touched_prev: bool,
-    /// True when at least one blank line (`>= 2` newlines) separated the
-    /// previous non-trivia token (or preceding leading comment) from this token.
-    pub blank_line_before: bool,
-    /// Standalone comments appearing on lines before this code token.
-    pub leading_comments: Vec<Comment<'a>>,
-    /// Block comments appearing on the same line immediately before this token.
-    pub inline_comments_before: Vec<Comment<'a>>,
-    /// A trailing comment appearing on the same line after this token.
-    pub trailing_comment: Option<Comment<'a>>,
+    /// Bitflags: `FLAG_TOUCHED_PREV`, `FLAG_BLANK_BEFORE`, `FLAG_PIPE_ALIAS`.
+    pub flags: u8,
+    /// Slice range in `TokenModel::comments` for standalone comments on lines before this token.
+    pub leading_start: u32,
+    pub leading_len: u32,
+    /// Slice range in `TokenModel::comments` for inline block comments on the same line before this token.
+    pub inline_start: u32,
+    pub inline_len: u32,
+    /// 1-based index into `TokenModel::comments` for a trailing same-line comment (`0` = none).
+    pub trailing_idx: u32,
+}
+
+impl<'a> CodeToken<'a> {
+    #[inline]
+    pub(crate) fn touched_prev(&self) -> bool {
+        (self.flags & FLAG_TOUCHED_PREV) != 0
+    }
+
+    #[inline]
+    pub(crate) fn blank_line_before(&self) -> bool {
+        (self.flags & FLAG_BLANK_BEFORE) != 0
+    }
+
+    #[inline]
+    pub(crate) fn is_pipe_alias(&self) -> bool {
+        (self.flags & FLAG_PIPE_ALIAS) != 0
+    }
+
+    #[inline]
+    pub(crate) fn has_leading_comments(&self) -> bool {
+        self.leading_len != 0
+    }
+
+    #[inline]
+    pub(crate) fn has_inline_comments(&self) -> bool {
+        self.inline_len != 0
+    }
+
+    #[inline]
+    pub(crate) fn has_trailing_comment(&self) -> bool {
+        self.trailing_idx != 0
+    }
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct TokenModel<'a> {
     pub tokens: Vec<CodeToken<'a>>,
-    pub eof_comments: Vec<Comment<'a>>,
+    pub comments: Vec<Comment<'a>>,
+    pub eof_leading_start: u32,
+    pub eof_leading_len: u32,
+    pub eof_inline_start: u32,
+    pub eof_inline_len: u32,
+    pub source_len: usize,
 }
 
 impl<'a> TokenModel<'a> {
+    #[inline]
+    pub(crate) fn leading_comments(&self, idx: usize) -> &[Comment<'a>] {
+        let tok = &self.tokens[idx];
+        let start = tok.leading_start as usize;
+        &self.comments[start..start + tok.leading_len as usize]
+    }
+
+    #[inline]
+    pub(crate) fn inline_comments_before(&self, idx: usize) -> &[Comment<'a>] {
+        let tok = &self.tokens[idx];
+        let start = tok.inline_start as usize;
+        &self.comments[start..start + tok.inline_len as usize]
+    }
+
+    #[inline]
+    pub(crate) fn trailing_comment(&self, idx: usize) -> Option<Comment<'a>> {
+        let raw = self.tokens[idx].trailing_idx;
+        if raw == 0 {
+            None
+        } else {
+            Some(self.comments[(raw - 1) as usize])
+        }
+    }
+
+    #[inline]
+    pub(crate) fn eof_leading_comments(&self) -> &[Comment<'a>] {
+        let start = self.eof_leading_start as usize;
+        &self.comments[start..start + self.eof_leading_len as usize]
+    }
+
+    #[inline]
+    pub(crate) fn eof_inline_comments(&self) -> &[Comment<'a>] {
+        let start = self.eof_inline_start as usize;
+        &self.comments[start..start + self.eof_inline_len as usize]
+    }
+
     pub(crate) fn from_stream(source: &'a str, stream: &TokenStream<'a>) -> Self {
-        let mut tokens: Vec<CodeToken<'a>> = Vec::new();
-        let mut pending_leading: Vec<Comment<'a>> = Vec::new();
-        let mut pending_inline: Vec<Comment<'a>> = Vec::new();
+        let mut tokens: Vec<CodeToken<'a>> = Vec::with_capacity(stream.len() / 2 + 1);
+        let mut comments: Vec<Comment<'a>> = Vec::new();
+        let mut pending_leading_start: u32 = 0;
+        let mut pending_leading_len: u32 = 0;
+        let mut pending_inline_start: u32 = 0;
+        let mut pending_inline_len: u32 = 0;
         let mut newlines_since_prev_code: usize = 0;
         let mut newlines_since_last_trivia: usize = 0;
         let mut saw_any_trivia_since_prev_code = false;
@@ -57,54 +135,75 @@ impl<'a> TokenModel<'a> {
                     saw_any_trivia_since_prev_code = true;
                     // Attach as trailing comment to the previous code token if it
                     // sits on the same line and the previous token does not yet
-                    // have a trailing comment (for line comments or trailing block
-                    // comments before a line break).
+                    // have a trailing comment (for line comments).
                     if newlines_since_prev_code == 0
                         && let Some(prev) = tokens.last_mut()
-                        && prev.trailing_comment.is_none()
+                        && prev.trailing_idx == 0
                         && kind == CommentKind::Line
                     {
-                        prev.trailing_comment = Some(Comment {
+                        let c_idx = comments.len() as u32;
+                        comments.push(Comment {
                             kind,
                             text,
                             blank_line_before: false,
                         });
+                        prev.trailing_idx = c_idx + 1;
                         newlines_since_last_trivia = 0;
                         continue;
                     }
                     if newlines_since_prev_code == 0 && !tokens.is_empty() {
-                        pending_inline.push(Comment {
+                        if pending_inline_len == 0 {
+                            pending_inline_start = comments.len() as u32;
+                        }
+                        comments.push(Comment {
                             kind,
                             text,
                             blank_line_before: false,
                         });
+                        pending_inline_len += 1;
                     } else {
+                        if pending_leading_len == 0 {
+                            pending_leading_start = comments.len() as u32;
+                        }
                         let blank_before = !tokens.is_empty() && newlines_since_last_trivia >= 2;
-                        pending_leading.push(Comment {
+                        comments.push(Comment {
                             kind,
                             text,
                             blank_line_before: blank_before,
                         });
+                        pending_leading_len += 1;
                     }
                     newlines_since_last_trivia = 0;
                 }
                 other => {
                     let touched_prev = !tokens.is_empty() && !saw_any_trivia_since_prev_code;
-                    let blank_line_before = if pending_leading.is_empty() {
+                    let blank_line_before = if pending_leading_len == 0 {
                         !tokens.is_empty() && newlines_since_prev_code >= 2
                     } else {
                         newlines_since_last_trivia >= 2
                     };
+                    let mut flags = 0u8;
+                    if touched_prev {
+                        flags |= FLAG_TOUCHED_PREV;
+                    }
+                    if blank_line_before {
+                        flags |= FLAG_BLANK_BEFORE;
+                    }
                     tokens.push(CodeToken {
                         kind: other,
                         text,
                         span: raw.span,
-                        touched_prev,
-                        blank_line_before,
-                        leading_comments: std::mem::take(&mut pending_leading),
-                        inline_comments_before: std::mem::take(&mut pending_inline),
-                        trailing_comment: None,
+                        flags,
+                        leading_start: pending_leading_start,
+                        leading_len: pending_leading_len,
+                        inline_start: pending_inline_start,
+                        inline_len: pending_inline_len,
+                        trailing_idx: 0,
                     });
+                    pending_leading_start = 0;
+                    pending_leading_len = 0;
+                    pending_inline_start = 0;
+                    pending_inline_len = 0;
                     newlines_since_prev_code = 0;
                     newlines_since_last_trivia = 0;
                     saw_any_trivia_since_prev_code = false;
@@ -112,12 +211,36 @@ impl<'a> TokenModel<'a> {
             }
         }
 
-        // Flush any remaining inline/leading comments at EOF.
-        let mut eof_comments = pending_leading;
-        eof_comments.extend(pending_inline);
+        // Precompute `|alias|::` module qualifier flag directly in `CodeToken::flags`.
+        mark_pipe_aliases(&mut tokens);
+
         Self {
             tokens,
-            eof_comments,
+            comments,
+            eof_leading_start: pending_leading_start,
+            eof_leading_len: pending_leading_len,
+            eof_inline_start: pending_inline_start,
+            eof_inline_len: pending_inline_len,
+            source_len: source.len(),
         }
+    }
+}
+
+fn mark_pipe_aliases(tokens: &mut [CodeToken<'_>]) {
+    use source_syntax::tokens::PunctuationKind;
+    let mut i = 0usize;
+    while i + 3 < tokens.len() {
+        if tokens[i].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
+            && tokens[i + 1].kind == TokenKind::Identifier
+            && tokens[i + 2].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
+            && tokens[i + 3].kind == TokenKind::Punctuation(PunctuationKind::ColonColon)
+        {
+            tokens[i].flags |= FLAG_PIPE_ALIAS;
+            tokens[i + 1].flags |= FLAG_PIPE_ALIAS;
+            tokens[i + 2].flags |= FLAG_PIPE_ALIAS;
+            i += 3;
+            continue;
+        }
+        i += 1;
     }
 }

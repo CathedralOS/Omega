@@ -1,0 +1,246 @@
+// Unit & parity tests for `source/subsystems/source/format/`.
+// Ports every unit test from `source-rust/subsystems/source/format/tests.rs`
+// plus negative lex/UTF-8 and verification-gate controls.
+
+use format/format.omg as fmt;
+use format/stream.omg as st;
+
+public data FormatTestBufs {
+    ws: |fmt|::FormatWorkspace;
+    out1: [u8; 4096];
+    out2: [u8; 4096];
+}
+
+public trait FormatTests {
+    machine run(
+        bufs: @mutable FormatTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data FormatTestFn = machine(bufs: @mutable FormatTestBufs) crashes? Trap terminates?;
+
+public machine with_format_workspace<const Test: FormatTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: FormatTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine check_format_exact(
+    bufs: @mutable FormatTestBufs,
+    input: @[u8],
+    expected: @[u8]
+) -> bool
+    terminates?
+{
+    let r1: |fmt|::FormatResult = |fmt|::format_text(input, @mutable bufs.ws, @mutable bufs.out1[..]);
+    transition r1.ok && r1.out_len <= 4096 && |st|::spans_eq(@bufs.out1[..], 0, r1.out_len, expected, 0, expected.length) {
+        true -> check_idem(bufs, r1.out_len, expected),
+        _ -> false
+    }
+    machine check_idem(
+        bufs: @mutable FormatTestBufs,
+        len1: u64,
+        expected: @[u8]
+    ) -> bool
+        requires len1 <= 4096
+        terminates?
+    {
+        let r2: |fmt|::FormatResult = |fmt|::format_text(@bufs.out1[0..len1], @mutable bufs.ws, @mutable bufs.out2[..]);
+        r2.ok && !r2.changed && r2.out_len == len1 && |st|::spans_eq(@bufs.out2[..], 0, r2.out_len, expected, 0, expected.length)
+    }
+}
+
+machine contains_bytes(
+    hay: @[u8],
+    hay_len: u64,
+    needle: @[u8]
+) -> bool
+    terminates?
+{
+    transition needle.length == 0 {
+        true -> true,
+        _ ->
+            match hay_len <= hay.length && needle.length <= hay_len {
+                true -> scan(hay, hay_len - needle.length, needle, 0),
+                _ -> false
+            }
+    }
+    machine scan(
+        hay: @[u8],
+        max_i: u64,
+        needle: @[u8],
+        i: u64
+    ) -> bool
+        requires max_i < hay.length
+        terminates?
+    {
+        transition i <= max_i {
+            true ->
+                match |st|::spans_eq(hay, i, needle.length, needle, 0, needle.length) {
+                    true -> true,
+                    _ ->
+                        match i < max_i {
+                            true -> scan(hay, max_i, needle, i + 1),
+                            _ -> false
+                        }
+                },
+            _ -> false
+        }
+    }
+}
+
+// 1:1 port of `formats_machine_with_vertical_params_clauses_and_hybrid_braces`
+machine fmt_machine_vertical_params_clauses_hybrid_braces(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+    terminates?
+{
+    let input: [u8; 261] = "machine has_duplicate(entries: @[|types|::Import; 4], i: u64, contract: u64, prior: u64) -> bool requires i < 4u64 terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {\n    transition prior < i { true -> compare(entries, i, contract, prior), _ -> (false) }\n}\n";
+    let expected: [u8; 307] = "machine has_duplicate(\n    entries: @[|types|::Import; 4],\n    i: u64,\n    contract: u64,\n    prior: u64\n) -> bool\n    requires i < 4u64\n    terminates by prior -> |nat|::Nat::IncreasingTo(4u64)\n{\n    transition prior < i {\n        true -> compare(entries, i, contract, prior),\n        _ -> (false)\n    }\n}\n";
+    require_true(check_format_exact(bufs, @input[..], @expected[..]));
+}
+
+// 1:1 port of `formats_zero_arg_and_single_arg_machines_according_to_rules`
+machine fmt_zero_arg_and_single_arg_machines(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+    terminates?
+{
+    let input: [u8; 209] = "machine asdf() {}\nmachine with_ret() -> bool { true }\nmachine with_ret_clause() -> bool reaches none { true }\nmachine mark_tile(context: @mutable |context|::UiContext) -> bool { context.changed = true; true }\n";
+    let expected: [u8; 238] = "machine asdf() {\n}\nmachine with_ret(\n) -> bool {\n    true\n}\nmachine with_ret_clause(\n) -> bool\n    reaches none\n{\n    true\n}\nmachine mark_tile(\n    context: @mutable |context|::UiContext\n) -> bool {\n    context.changed = true;\n    true\n}\n";
+    require_true(check_format_exact(bufs, @input[..], @expected[..]));
+}
+
+// 1:1 port of `preserves_comments_literals_and_touching_right_shift_operators`
+machine fmt_preserves_comments_literals_and_right_shifts(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+    terminates?
+{
+    let input: [u8; 277] = "// Leading module comment\nuse {omega}/language/core/math/nat.omg;\n\n// Machine doc comment\npublic machine shift_and_mask(x: u64) -> u64 reaches none {\n    // Inline step comment\n    let a: u64 = (x >> 8u64) & 0x00ff_u64; // trailing comment\n    let b: u64 = a >>% 1u64;\n    b\n}\n";
+    let r1: |fmt|::FormatResult = |fmt|::format_text(@input[..], @mutable bufs.ws, @mutable bufs.out1[..]);
+    let n0: [u8; 25] = "// Leading module comment";
+    let n1: [u8; 22] = "// Machine doc comment";
+    let n2: [u8; 22] = "// Inline step comment";
+    let n3: [u8; 19] = "// trailing comment";
+    let n4: [u8; 39] = "use {omega}/language/core/math/nat.omg;";
+    let n5: [u8; 9] = "x >> 8u64";
+    let n6: [u8; 10] = "0x00ff_u64";
+    let n7: [u8; 10] = "a >>% 1u64";
+    let ok1: bool = r1.ok && r1.out_len <= 4096 && contains_bytes(@bufs.out1[..], r1.out_len, @n0[..]) && contains_bytes(@bufs.out1[..], r1.out_len, @n1[..])
+        && contains_bytes(@bufs.out1[..], r1.out_len, @n2[..]) && contains_bytes(@bufs.out1[..], r1.out_len, @n3[..]) && contains_bytes(
+        @bufs.out1[..],
+        r1.out_len,
+        @n4[..]
+    ) && contains_bytes(@bufs.out1[..], r1.out_len, @n5[..]) && contains_bytes(@bufs.out1[..], r1.out_len, @n6[..]) && contains_bytes(
+        @bufs.out1[..],
+        r1.out_len,
+        @n7[..]
+    );
+    let ok2: bool = match ok1 && r1.out_len <= 4096 {
+        true -> check_idem(bufs, r1.out_len),
+        _ -> false
+    };
+    require_true(ok2);
+
+    machine check_idem(
+        bufs: @mutable FormatTestBufs,
+        len1: u64
+    ) -> bool
+        requires len1 <= 4096
+        terminates?
+    {
+        let r2: |fmt|::FormatResult = |fmt|::format_text(@bufs.out1[0..len1], @mutable bufs.ws, @mutable bufs.out2[..]);
+        r2.ok && !r2.changed && r2.out_len == len1 && |st|::spans_eq(@bufs.out2[..], 0, r2.out_len, @bufs.out1[..], 0, len1)
+    }
+}
+
+// 1:1 port of `strips_trailing_commas_in_record_literals_under_never_policy`
+machine fmt_strips_trailing_commas_in_records(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+    terminates?
+{
+    let input: [u8; 91] = "data Pair [copy] { a: u64; b: u64; }\nmachine make() -> Pair { Pair { a: 1u64, b: 2u64, } }\n";
+    let expected: [u8; 103] = "data Pair [copy] {\n    a: u64;\n    b: u64;\n}\nmachine make(\n) -> Pair {\n    Pair { a: 1u64, b: 2u64 }\n}\n";
+    require_true(check_format_exact(bufs, @input[..], @expected[..]));
+}
+
+// 1:1 port of `strips_redundant_default_import_aliases_and_keeps_explicit_ones`
+machine fmt_strips_redundant_default_import_aliases(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+    terminates?
+{
+    let input: [u8; 361] = "use {system}/simd/i16x16.omg as i16x16;\nuse bar.omg as bar;\nuse a/b/c.omg as c; // trailing comment\nuse {system}/simd/i16x16.omg as simd16;\nuse foo-baz.omg as baz;\nuse 01_mod.omg as mod_01;\nuse keep_inline.omg /* note */ as /* alias */ keep_inline;\nuse keep_line.omg // after omg\n    as keep_line;\n\nmachine main() -> u64 {\n    let x: u64 = 1u64 as u64;\n    x\n}\n";
+    let expected: [u8; 314] = "use {system}/simd/i16x16.omg;\nuse bar.omg;\nuse a/b/c.omg; // trailing comment\nuse {system}/simd/i16x16.omg as simd16;\nuse foo-baz.omg as baz;\nuse 01_mod.omg as mod_01;\nuse keep_inline.omg /* note */ /* alias */ ;\nuse keep_line.omg // after omg\n    ;\n\nmachine main(\n) -> u64 {\n    let x: u64 = 1u64 as u64;\n    x\n}\n";
+    require_true(check_format_exact(bufs, @input[..], @expected[..]));
+}
+
+// Negative controls: invalid UTF-8, unterminated comment, illegal token, output overflow fail closed.
+machine fmt_neg_invalid_inputs_fail_closed(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+    terminates?
+{
+    let bad_utf8: [u8; 4] = [47, 47, 255, 10]; // "//\xff\n"
+    let bad_cmt: [u8; 8] = "/* open ";
+    let bad_tok: [u8; 10] = "let x = `;";
+    let tiny_in: [u8; 24] = "machine f() -> u64 { 1 }";
+    mutable tiny_out: [u8; 4];
+
+    let r_u8: |fmt|::FormatResult = |fmt|::format_text(@bad_utf8[..], @mutable bufs.ws, @mutable bufs.out1[..]);
+    let r_cm: |fmt|::FormatResult = |fmt|::format_text(@bad_cmt[..], @mutable bufs.ws, @mutable bufs.out1[..]);
+    let r_tk: |fmt|::FormatResult = |fmt|::format_text(@bad_tok[..], @mutable bufs.ws, @mutable bufs.out1[..]);
+    let r_ov: |fmt|::FormatResult = |fmt|::format_text(@tiny_in[..], @mutable bufs.ws, @mutable tiny_out[..]);
+
+    require_true(!r_u8.ok && r_u8.err_code == |fmt|::FMT_ERR_UTF8 && !r_cm.ok && r_cm.err_code == |fmt|::FMT_ERR_LEX && !r_tk.ok && r_tk.err_code == |fmt|::FMT_ERR_LEX
+        && !r_ov.ok && r_ov.err_code == |fmt|::FMT_ERR_OUT_CAP);
+}
+
+// Generics, lifetimes, punctuation gluing (`-` + `|`), deref `$p`, and empty data `{}` stay exact.
+machine fmt_generics_lifetimes_and_no_punct_glue(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+    terminates?
+{
+    let input: [u8; 142] = "public data BootMemory {}\nmachine f<'a, T>(x: @'a T) -> bool {\n    let a: i64 = 1 - |m|::v();\n    let b: u64 = 10 / $p;\n    a == 0 && b > 0\n}\n";
+    let expected: [u8; 148] = "public data BootMemory {}\nmachine f<'a, T>(\n    x: @'a T\n) -> bool {\n    let a: i64 = 1 - |m|::v();\n    let b: u64 = 10 / $p;\n    a == 0 && b > 0\n}\n";
+    require_true(check_format_exact(bufs, @input[..], @expected[..]));
+}

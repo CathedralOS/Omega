@@ -1,0 +1,1711 @@
+// Lossless code-token stream with anchored comments and blank-line metadata.
+// Mirrors `source-rust/subsystems/source/format/stream.rs` and `source-lexer`,
+// storing all comments in one flat contiguous pool (zero per-token heap vectors,
+// ZII `u32` handles where `0 = NONE` for `trailing_idx`).
+// --- Token kinds (1:1 with Rust `TokenKind` / `KeywordKind` / `PunctuationKind`) ---
+
+public const FK_NONE: u8 = 0;
+public const FK_IDENT: u8 = 1;
+public const FK_INT: u8 = 2;
+public const FK_FLOAT: u8 = 3;
+public const FK_STRING: u8 = 4;
+
+// Keywords (10..=37): exact Rust `KeywordKind` set.
+public const FK_KW_AS: u8 = 10;
+public const FK_KW_CALLING_CONVENTION: u8 = 11;
+public const FK_KW_CAPABILITY: u8 = 12;
+public const FK_KW_CONTAINS: u8 = 13;
+public const FK_KW_DATA: u8 = 14;
+public const FK_KW_ELSE: u8 = 15;
+public const FK_KW_FALSE: u8 = 16;
+public const FK_KW_FOREIGN: u8 = 17;
+public const FK_KW_HOST: u8 = 18;
+public const FK_KW_IF: u8 = 19;
+public const FK_KW_LET: u8 = 20;
+public const FK_KW_LIBRARY: u8 = 21;
+public const FK_KW_LOOP: u8 = 22;
+public const FK_KW_MACHINE: u8 = 23;
+public const FK_KW_MATCH: u8 = 24;
+public const FK_KW_OWNS: u8 = 25;
+public const FK_KW_PLATFORM: u8 = 26;
+public const FK_KW_PUBLIC: u8 = 27;
+public const FK_KW_RETURN: u8 = 28;
+public const FK_KW_SELF: u8 = 29;
+public const FK_KW_STATE: u8 = 30;
+public const FK_KW_STRUCT: u8 = 31;
+public const FK_KW_TARGET: u8 = 32;
+public const FK_KW_TRANSITION: u8 = 33;
+public const FK_KW_TRUE: u8 = 34;
+public const FK_KW_USE: u8 = 35;
+public const FK_KW_WHEN: u8 = 36;
+public const FK_KW_WHILE: u8 = 37;
+
+// Punctuation (50..=112): exact Rust `PunctuationKind` set.
+public const FK_PLUS: u8 = 50;
+public const FK_PLUS_PCT: u8 = 51;
+public const FK_PLUS_PIPE: u8 = 52;
+public const FK_PLUS_BANG: u8 = 53;
+public const FK_PLUS_EQ: u8 = 54;
+
+public const FK_MINUS: u8 = 55;
+public const FK_MINUS_PCT: u8 = 56;
+public const FK_MINUS_PIPE: u8 = 57;
+public const FK_MINUS_BANG: u8 = 58;
+public const FK_ARROW: u8 = 59;
+public const FK_MINUS_EQ: u8 = 60;
+
+public const FK_STAR: u8 = 61;
+public const FK_STAR_PCT: u8 = 62;
+public const FK_STAR_PIPE: u8 = 63;
+public const FK_STAR_BANG: u8 = 64;
+public const FK_STAR_EQ: u8 = 65;
+
+public const FK_SLASH: u8 = 66;
+public const FK_SLASH_PCT: u8 = 67;
+public const FK_SLASH_PIPE: u8 = 68;
+public const FK_SLASH_BANG: u8 = 69;
+public const FK_SLASH_EQ: u8 = 70;
+
+public const FK_PERCENT: u8 = 71;
+public const FK_PERCENT_PCT: u8 = 72;
+public const FK_PERCENT_PIPE: u8 = 73;
+public const FK_PERCENT_BANG: u8 = 74;
+public const FK_PERCENT_EQ: u8 = 75;
+
+public const FK_LT: u8 = 76;
+public const FK_LE: u8 = 77;
+public const FK_SHL: u8 = 78;
+public const FK_SHL_PCT: u8 = 79;
+public const FK_SHL_PIPE: u8 = 80;
+public const FK_SHL_BANG: u8 = 81;
+
+public const FK_COLON: u8 = 82;
+public const FK_COLON2: u8 = 83;
+
+public const FK_DOT: u8 = 84;
+public const FK_DOT2: u8 = 85;
+public const FK_DOT2_EQ: u8 = 86;
+
+public const FK_EQ: u8 = 87;
+public const FK_EQ2: u8 = 88;
+
+public const FK_BANG: u8 = 89;
+public const FK_NEQ: u8 = 90;
+
+public const FK_GT: u8 = 91;
+public const FK_GE: u8 = 92;
+
+public const FK_BACKSLASH: u8 = 93;
+public const FK_DOLLAR: u8 = 94;
+public const FK_AT: u8 = 95;
+public const FK_AMP: u8 = 96;
+public const FK_AMP2: u8 = 97;
+public const FK_PIPE: u8 = 98;
+public const FK_PIPE2: u8 = 99;
+public const FK_APOSTROPHE: u8 = 100;
+public const FK_CARET: u8 = 101;
+public const FK_COMMA: u8 = 102;
+public const FK_HASH: u8 = 103;
+public const FK_LBRACE: u8 = 104;
+public const FK_RBRACE: u8 = 105;
+public const FK_LBRACKET: u8 = 106;
+public const FK_RBRACKET: u8 = 107;
+public const FK_LPAREN: u8 = 108;
+public const FK_RPAREN: u8 = 109;
+public const FK_SEMI: u8 = 110;
+public const FK_QUESTION: u8 = 111;
+public const FK_TILDE: u8 = 112;
+
+public const COMMENT_NONE: u8 = 0;
+public const COMMENT_LINE: u8 = 1;
+public const COMMENT_BLOCK: u8 = 2;
+
+public const FLAG_TOUCHED_PREV: u8 = 1;
+public const FLAG_BLANK_BEFORE: u8 = 2;
+public const FLAG_PIPE_ALIAS: u8 = 4;
+
+public const STREAM_OK: u8 = 0;
+public const STREAM_ERR_UTF8: u8 = 1;
+public const STREAM_ERR_LEX: u8 = 2;
+public const STREAM_ERR_TOKEN_CAP: u8 = 3;
+public const STREAM_ERR_COMMENT_CAP: u8 = 4;
+
+public data Comment [copy] {
+    start: u32;
+    len: u32;
+    kind: u8;
+    blank_line_before: u8;
+}
+
+public data CodeToken [copy] {
+    kind: u8;
+    flags: u8;
+    leading_len: u16;
+    inline_len: u16;
+    start: u32;
+    len: u32;
+    leading_start: u32;
+    inline_start: u32;
+    trailing_idx: u32; // 1-based into `comments[]`; 0 = NONE (ZII sentinel)
+}
+
+public data TokenModelMeta [copy] {
+    token_count: u64;
+    comment_count: u64;
+    eof_lead_start: u32;
+    eof_lead_len: u32;
+    eof_inline_start: u32;
+    eof_inline_len: u32;
+    err_pos: u64;
+    err_code: u8;
+    ok: bool;
+}
+
+public machine is_keyword(
+    k: u8
+) -> bool
+    terminates?
+{
+    k >= FK_KW_AS && k <= FK_KW_WHILE
+}
+
+public machine is_punct(
+    k: u8
+) -> bool
+    terminates?
+{
+    k >= FK_PLUS && k <= FK_TILDE
+}
+
+public machine is_numeric(
+    k: u8
+) -> bool
+    terminates?
+{
+    k == FK_INT || k == FK_FLOAT
+}
+
+public machine span_eq_bytes(
+    src: @[u8],
+    start: u64,
+    len: u64,
+    lit: @[u8]
+) -> bool
+    terminates?
+{
+    transition len == lit.length && start <= src.length && len <= src.length - start {
+        true -> cmp(src, start, lit, 0),
+        _ -> false
+    }
+    machine cmp(
+        src: @[u8],
+        base: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires base <= src.length, lit.length <= src.length - base
+        terminates?
+    {
+        transition i < lit.length {
+            true -> step(src, base, lit, i),
+            _ -> true
+        }
+    }
+    machine step(
+        src: @[u8],
+        base: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires i < lit.length, base <= src.length, lit.length <= src.length - base
+        terminates?
+    {
+        transition src[base + i] == lit[i] {
+            true -> cmp(src, base, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine spans_eq(
+    a: @[u8],
+    as0: u64,
+    al: u64,
+    b: @[u8],
+    bs0: u64,
+    bl: u64
+) -> bool
+    terminates?
+{
+    transition al == bl && as0 <= a.length && al <= a.length - as0 && bs0 <= b.length && bl <= b.length - bs0 {
+        true -> cmp(a, as0, b, bs0, al, 0),
+        _ -> false
+    }
+    machine cmp(
+        a: @[u8],
+        as0: u64,
+        b: @[u8],
+        bs0: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires as0 <= a.length, len <= a.length - as0, bs0 <= b.length, len <= b.length - bs0
+        terminates?
+    {
+        transition i < len {
+            true -> step(a, as0, b, bs0, len, i),
+            _ -> true
+        }
+    }
+    machine step(
+        a: @[u8],
+        as0: u64,
+        b: @[u8],
+        bs0: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires i < len, as0 <= a.length, len <= a.length - as0, bs0 <= b.length, len <= b.length - bs0
+        terminates?
+    {
+        transition a[as0 + i] == b[bs0 + i] {
+            true -> cmp(a, as0, b, bs0, len, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// Strict UTF-8 validation matching Rust `std::str::from_utf8`.
+// Returns `src.length` if valid, otherwise the byte index of the first invalid sequence.
+public machine validate_utf8(
+    src: @[u8]
+) -> u64
+    terminates?
+{
+    scan(src, 0)
+    machine scan(
+        src: @[u8],
+        i: u64
+    ) -> u64
+        terminates?
+    {
+        transition i < src.length {
+            true -> step(src, i),
+            _ -> src.length
+        }
+    }
+    machine step(
+        src: @[u8],
+        i: u64
+    ) -> u64
+        requires i < src.length
+        terminates?
+    {
+        let b0: u8 = src[i];
+        transition {
+            b0 < 128 -> scan(src, i + 1),
+            b0 >= 194 && b0 <= 223 -> chk2(src, i),
+            b0 >= 224 && b0 <= 239 -> chk3(src, i, b0),
+            b0 >= 240 && b0 <= 244 -> chk4(src, i, b0),
+            _ -> i
+        }
+    }
+    machine is_cont(
+        b: u8
+    ) -> bool
+        terminates?
+    {
+        (b & 192u8) == 128u8
+    }
+    machine chk2(
+        src: @[u8],
+        i: u64
+    ) -> u64
+        requires i < src.length
+        terminates?
+    {
+        transition i + 1 < src.length {
+            true ->
+                match is_cont(src[i + 1]) {
+                    true -> scan(src, i + 2),
+                    _ -> i
+                },
+            _ -> i
+        }
+    }
+    machine chk3(
+        src: @[u8],
+        i: u64,
+        b0: u8
+    ) -> u64
+        requires i < src.length
+        terminates?
+    {
+        transition src.length >= 3 && i <= src.length - 3 {
+            true -> {
+                let b1: u8 = src[i + 1];
+                let b2: u8 = src[i + 2];
+                let b1_ok: bool = match {
+                    b0 == 224 -> b1 >= 160 && b1 <= 191,
+                    b0 == 237 -> b1 >= 128 && b1 <= 159,
+                    _ -> is_cont(b1)
+                };
+                transition b1_ok && is_cont(b2) {
+                    true -> scan(src, i + 3),
+                    _ -> i
+                }
+            },
+            _ -> i
+        }
+    }
+    machine chk4(
+        src: @[u8],
+        i: u64,
+        b0: u8
+    ) -> u64
+        requires i < src.length
+        terminates?
+    {
+        transition src.length >= 4 && i <= src.length - 4 {
+            true -> {
+                let b1: u8 = src[i + 1];
+                let b2: u8 = src[i + 2];
+                let b3: u8 = src[i + 3];
+                let b1_ok: bool = match {
+                    b0 == 240 -> b1 >= 144 && b1 <= 191,
+                    b0 == 244 -> b1 >= 128 && b1 <= 143,
+                    _ -> is_cont(b1)
+                };
+                transition b1_ok && is_cont(b2) && is_cont(b3) {
+                    true -> scan(src, i + 4),
+                    _ -> i
+                }
+            },
+            _ -> i
+        }
+    }
+}
+
+machine is_ident_start(
+    b: u8
+) -> bool
+    terminates?
+{
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95
+}
+
+machine is_digit(
+    b: u8
+) -> bool
+    terminates?
+{
+    b >= 48 && b <= 57
+}
+
+machine is_ident_cont(
+    b: u8
+) -> bool
+    terminates?
+{
+    is_ident_start(b) || is_digit(b)
+}
+
+machine is_hex_digit(
+    b: u8
+) -> bool
+    terminates?
+{
+    is_digit(b) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+}
+
+machine is_ws(
+    b: u8
+) -> bool
+    terminates?
+{
+    b == 32 || b == 9 || b == 13 || b == 10
+}
+
+machine classify_keyword(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> u8
+    terminates?
+{
+    transition len {
+        2 -> {
+            let s_as: [u8; 2] = "as";
+            let s_if: [u8; 2] = "if";
+            match {
+                span_eq_bytes(src, start, len, @s_as[..]) -> FK_KW_AS,
+                span_eq_bytes(src, start, len, @s_if[..]) -> FK_KW_IF,
+                _ -> FK_IDENT
+            }
+        },
+        3 -> {
+            let s_let: [u8; 3] = "let";
+            let s_use: [u8; 3] = "use";
+            match {
+                span_eq_bytes(src, start, len, @s_let[..]) -> FK_KW_LET,
+                span_eq_bytes(src, start, len, @s_use[..]) -> FK_KW_USE,
+                _ -> FK_IDENT
+            }
+        },
+        4 -> {
+            let s_data: [u8; 4] = "data";
+            let s_else: [u8; 4] = "else";
+            let s_host: [u8; 4] = "host";
+            let s_loop: [u8; 4] = "loop";
+            let s_owns: [u8; 4] = "owns";
+            let s_self: [u8; 4] = "self";
+            let s_true: [u8; 4] = "true";
+            let s_when: [u8; 4] = "when";
+            match {
+                span_eq_bytes(src, start, len, @s_data[..]) -> FK_KW_DATA,
+                span_eq_bytes(src, start, len, @s_else[..]) -> FK_KW_ELSE,
+                span_eq_bytes(src, start, len, @s_host[..]) -> FK_KW_HOST,
+                span_eq_bytes(src, start, len, @s_loop[..]) -> FK_KW_LOOP,
+                span_eq_bytes(src, start, len, @s_owns[..]) -> FK_KW_OWNS,
+                span_eq_bytes(src, start, len, @s_self[..]) -> FK_KW_SELF,
+                span_eq_bytes(src, start, len, @s_true[..]) -> FK_KW_TRUE,
+                span_eq_bytes(src, start, len, @s_when[..]) -> FK_KW_WHEN,
+                _ -> FK_IDENT
+            }
+        },
+        5 -> {
+            let s_false: [u8; 5] = "false";
+            let s_match: [u8; 5] = "match";
+            let s_state: [u8; 5] = "state";
+            let s_while: [u8; 5] = "while";
+            match {
+                span_eq_bytes(src, start, len, @s_false[..]) -> FK_KW_FALSE,
+                span_eq_bytes(src, start, len, @s_match[..]) -> FK_KW_MATCH,
+                span_eq_bytes(src, start, len, @s_state[..]) -> FK_KW_STATE,
+                span_eq_bytes(src, start, len, @s_while[..]) -> FK_KW_WHILE,
+                _ -> FK_IDENT
+            }
+        },
+        6 -> {
+            let s_public: [u8; 6] = "public";
+            let s_return: [u8; 6] = "return";
+            let s_struct: [u8; 6] = "struct";
+            let s_target: [u8; 6] = "target";
+            match {
+                span_eq_bytes(src, start, len, @s_public[..]) -> FK_KW_PUBLIC,
+                span_eq_bytes(src, start, len, @s_return[..]) -> FK_KW_RETURN,
+                span_eq_bytes(src, start, len, @s_struct[..]) -> FK_KW_STRUCT,
+                span_eq_bytes(src, start, len, @s_target[..]) -> FK_KW_TARGET,
+                _ -> FK_IDENT
+            }
+        },
+        7 -> {
+            let s_foreign: [u8; 7] = "foreign";
+            let s_library: [u8; 7] = "library";
+            let s_machine: [u8; 7] = "machine";
+            match {
+                span_eq_bytes(src, start, len, @s_foreign[..]) -> FK_KW_FOREIGN,
+                span_eq_bytes(src, start, len, @s_library[..]) -> FK_KW_LIBRARY,
+                span_eq_bytes(src, start, len, @s_machine[..]) -> FK_KW_MACHINE,
+                _ -> FK_IDENT
+            }
+        },
+        8 -> {
+            let s_contains: [u8; 8] = "contains";
+            let s_platform: [u8; 8] = "platform";
+            match {
+                span_eq_bytes(src, start, len, @s_contains[..]) -> FK_KW_CONTAINS,
+                span_eq_bytes(src, start, len, @s_platform[..]) -> FK_KW_PLATFORM,
+                _ -> FK_IDENT
+            }
+        },
+        10 -> {
+            let s_cap: [u8; 10] = "capability";
+            let s_tr: [u8; 10] = "transition";
+            match {
+                span_eq_bytes(src, start, len, @s_cap[..]) -> FK_KW_CAPABILITY,
+                span_eq_bytes(src, start, len, @s_tr[..]) -> FK_KW_TRANSITION,
+                _ -> FK_IDENT
+            }
+        },
+        18 -> {
+            let s_cc: [u8; 18] = "calling_convention";
+            match span_eq_bytes(src, start, len, @s_cc[..]) {
+                true -> FK_KW_CALLING_CONVENTION,
+                _ -> FK_IDENT
+            }
+        },
+        _ -> FK_IDENT
+    }
+}
+
+data ScanStep [copy] {
+    next_pos: u64;
+    kind: u8;
+    err_pos: u64;
+    ok: bool;
+}
+
+machine fail_step(
+    pos: u64
+) -> ScanStep
+    terminates?
+{
+    ScanStep { next_pos: pos, kind: FK_NONE, err_pos: pos, ok: false }
+}
+
+machine ok_step(
+    next_pos: u64,
+    kind: u8
+) -> ScanStep
+    terminates?
+{
+    ScanStep { next_pos: next_pos, kind: kind, err_pos: 0, ok: true }
+}
+
+machine scan_line_comment(
+    src: @[u8],
+    pos: u64
+) -> u64
+    terminates?
+{
+    transition pos < src.length {
+        true -> step(src, pos),
+        _ -> pos
+    }
+    machine step(
+        src: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos < src.length
+        terminates?
+    {
+        transition src[pos] == 10 {
+            true -> pos,
+            _ -> scan_line_comment(src, pos + 1)
+        }
+    }
+}
+
+machine scan_block_comment(
+    src: @[u8],
+    start: u64,
+    pos: u64,
+    depth: u64
+) -> ScanStep
+    terminates?
+{
+    transition pos < src.length {
+        true -> step(src, start, pos, depth),
+        _ -> fail_step(start)
+    }
+    machine step(
+        src: @[u8],
+        start: u64,
+        pos: u64,
+        depth: u64
+    ) -> ScanStep
+        requires pos < src.length
+        terminates?
+    {
+        let b: u8 = src[pos];
+        let has_next: bool = src.length >= 2 && pos <= src.length - 2;
+        transition {
+            b == 47 && has_next -> chk_open(src, start, pos, depth),
+            b == 42 && has_next -> chk_close(src, start, pos, depth),
+            _ -> scan_block_comment(src, start, pos + 1, depth)
+        }
+    }
+    machine chk_open(
+        src: @[u8],
+        start: u64,
+        pos: u64,
+        depth: u64
+    ) -> ScanStep
+        requires src.length >= 2, pos <= src.length - 2
+        terminates?
+    {
+        transition src[pos + 1] == 42 {
+            true ->
+                match depth < 1024 {
+                    true -> scan_block_comment(src, start, pos + 2, depth + 1),
+                    _ -> fail_step(start)
+                },
+            _ -> scan_block_comment(src, start, pos + 1, depth)
+        }
+    }
+    machine chk_close(
+        src: @[u8],
+        start: u64,
+        pos: u64,
+        depth: u64
+    ) -> ScanStep
+        requires src.length >= 2, pos <= src.length - 2
+        terminates?
+    {
+        transition src[pos + 1] == 47 {
+            true ->
+                match depth <= 1 {
+                    true -> ok_step(pos + 2, COMMENT_BLOCK),
+                    _ -> scan_block_comment(src, start, pos + 2, depth - 1)
+                },
+            _ -> scan_block_comment(src, start, pos + 1, depth)
+        }
+    }
+}
+
+machine scan_string(
+    src: @[u8],
+    start: u64,
+    pos: u64
+) -> ScanStep
+    terminates?
+{
+    transition pos < src.length {
+        true -> step(src, start, pos),
+        _ -> fail_step(start)
+    }
+    machine step(
+        src: @[u8],
+        start: u64,
+        pos: u64
+    ) -> ScanStep
+        requires pos < src.length
+        terminates?
+    {
+        let b: u8 = src[pos];
+        transition {
+            b == 34 -> ok_step(pos + 1, FK_STRING),
+            b == 10 || b == 13 -> fail_step(pos),
+            b == 92 -> esc(src, start, pos),
+            _ -> scan_string(src, start, pos + 1)
+        }
+    }
+    machine esc(
+        src: @[u8],
+        start: u64,
+        slash: u64
+    ) -> ScanStep
+        requires slash < src.length
+        terminates?
+    {
+        transition src.length >= 2 && slash <= src.length - 2 {
+            true -> chk_esc(src, start, slash),
+            _ -> fail_step(start)
+        }
+    }
+    machine chk_esc(
+        src: @[u8],
+        start: u64,
+        slash: u64
+    ) -> ScanStep
+        requires src.length >= 2, slash <= src.length - 2
+        terminates?
+    {
+        let e: u8 = src[slash + 1];
+        transition {
+            e == 34 || e == 92 || e == 110 || e == 114 || e == 116 || e == 48 -> scan_string(src, start, slash + 2),
+            e == 120 -> chk_hex(src, start, slash),
+            _ -> fail_step(slash)
+        }
+    }
+    machine chk_hex(
+        src: @[u8],
+        start: u64,
+        slash: u64
+    ) -> ScanStep
+        requires src.length >= 2, slash <= src.length - 2
+        terminates?
+    {
+        transition src.length >= 4 && slash <= src.length - 4 {
+            true -> chk_hex2(src, start, slash),
+            _ -> fail_step(start)
+        }
+    }
+    machine chk_hex2(
+        src: @[u8],
+        start: u64,
+        slash: u64
+    ) -> ScanStep
+        requires src.length >= 4, slash <= src.length - 4
+        terminates?
+    {
+        match is_hex_digit(src[slash + 2]) && is_hex_digit(src[slash + 3]) {
+            true -> scan_string(src, start, slash + 4),
+            _ -> fail_step(slash + 2)
+        }
+    }
+}
+
+machine scan_ident_end(
+    src: @[u8],
+    pos: u64
+) -> u64
+    terminates?
+{
+    transition pos < src.length {
+        true -> step(src, pos),
+        _ -> pos
+    }
+    machine step(
+        src: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos < src.length
+        terminates?
+    {
+        transition is_ident_cont(src[pos]) {
+            true -> scan_ident_end(src, pos + 1),
+            _ -> pos
+        }
+    }
+}
+
+machine is_raw_quote_start(
+    src: @[u8],
+    pos: u64
+) -> bool
+    terminates?
+{
+    transition pos < src.length {
+        true -> step(src, pos),
+        _ -> false
+    }
+    machine step(
+        src: @[u8],
+        pos: u64
+    ) -> bool
+        requires pos < src.length
+        terminates?
+    {
+        let b: u8 = src[pos];
+        transition {
+            b == 35 -> is_raw_quote_start(src, pos + 1),
+            b == 34 -> true,
+            _ -> false
+        }
+    }
+}
+
+// Match `literals/numbers.rs` exactly (bases 2/8/10/16, fractional `.`, exponent `e`/`E`, suffix).
+machine scan_number(
+    src: @[u8],
+    first: u8,
+    pos: u64
+) -> ScanStep
+    terminates?
+{
+    let base: u8 = detect_base(src, first, pos);
+    let p1: u64 = match base != 10 && pos < src.length {
+        true -> pos + 1,
+        _ -> pos
+    };
+    let p2: u64 = scan_digits(src, p1, base);
+    let is_flt0: bool = first == 46;
+    let do_frac: bool = base == 10 && !is_flt0 && has_frac_dot(src, p2) && p2 < src.length;
+    let p3: u64 = match do_frac {
+        true -> scan_digits(src, p2 + 1, 10),
+        _ -> p2
+    };
+    let is_flt: bool = is_flt0 || do_frac;
+    let has_exp: bool = base == 10 && has_exp_e(src, p3) && p3 < src.length;
+    let p4: u64 = match has_exp {
+        true -> scan_exp(src, p3 + 1),
+        _ -> p3
+    };
+    let p5: u64 = scan_suffix(src, p4);
+    let kind: u8 = match is_flt || has_exp {
+        true -> FK_FLOAT,
+        _ -> FK_INT
+    };
+    ok_step(p5, kind)
+
+    machine detect_base(
+        src: @[u8],
+        first: u8,
+        pos: u64
+    ) -> u8
+        terminates?
+    {
+        transition first == 48 && pos < src.length {
+            true -> chk(src, pos),
+            _ -> 10
+        }
+        machine chk(
+            src: @[u8],
+            pos: u64
+        ) -> u8
+            requires pos < src.length
+            terminates?
+        {
+            let b: u8 = src[pos];
+            match {
+                b == 98 || b == 66 -> 2,
+                b == 111 || b == 79 -> 8,
+                b == 120 || b == 88 -> 16,
+                _ -> 10
+            }
+        }
+    }
+    machine digit_in_base(
+        b: u8,
+        base: u8
+    ) -> bool
+        terminates?
+    {
+        match base {
+            2 -> b == 48 || b == 49,
+            8 -> b >= 48 && b <= 55,
+            16 -> is_hex_digit(b),
+            _ -> is_digit(b)
+        }
+    }
+    machine scan_digits(
+        src: @[u8],
+        pos: u64,
+        base: u8
+    ) -> u64
+        terminates?
+    {
+        transition pos < src.length {
+            true -> step(src, pos, base),
+            _ -> pos
+        }
+        machine step(
+            src: @[u8],
+            pos: u64,
+            base: u8
+        ) -> u64
+            requires pos < src.length
+            terminates?
+        {
+            let b: u8 = src[pos];
+            transition b == 95 || digit_in_base(b, base) {
+                true -> scan_digits(src, pos + 1, base),
+                _ -> pos
+            }
+        }
+    }
+    machine has_frac_dot(
+        src: @[u8],
+        pos: u64
+    ) -> bool
+        terminates?
+    {
+        transition pos < src.length {
+            true -> chk_dot(src, pos),
+            _ -> false
+        }
+        machine chk_dot(
+            src: @[u8],
+            pos: u64
+        ) -> bool
+            requires pos < src.length
+            terminates?
+        {
+            transition src[pos] == 46 {
+                true ->
+                    match pos + 1 < src.length {
+                        true -> chk_after(src, pos + 1),
+                        _ -> true
+                    },
+                _ -> false
+            }
+        }
+        machine chk_after(
+            src: @[u8],
+            next_pos: u64
+        ) -> bool
+            requires next_pos < src.length
+            terminates?
+        {
+            let nb: u8 = src[next_pos];
+            !(nb == 46 || is_ident_start(nb))
+        }
+    }
+    machine has_exp_e(
+        src: @[u8],
+        pos: u64
+    ) -> bool
+        terminates?
+    {
+        transition pos < src.length {
+            true -> chk_e(src, pos),
+            _ -> false
+        }
+        machine chk_e(
+            src: @[u8],
+            pos: u64
+        ) -> bool
+            requires pos < src.length
+            terminates?
+        {
+            let b: u8 = src[pos];
+            b == 101 || b == 69
+        }
+    }
+    machine scan_exp(
+        src: @[u8],
+        pos: u64
+    ) -> u64
+        terminates?
+    {
+        let p1: u64 = match pos < src.length {
+            true -> skip_sign(src, pos),
+            _ -> pos
+        };
+        scan_digits(src, p1, 10)
+        machine skip_sign(
+            src: @[u8],
+            pos: u64
+        ) -> u64
+            requires pos < src.length
+            terminates?
+        {
+            let b: u8 = src[pos];
+            match b == 43 || b == 45 {
+                true -> pos + 1,
+                _ -> pos
+            }
+        }
+    }
+    machine scan_suffix(
+        src: @[u8],
+        pos: u64
+    ) -> u64
+        terminates?
+    {
+        transition pos < src.length {
+            true -> chk_s(src, pos),
+            _ -> pos
+        }
+        machine chk_s(
+            src: @[u8],
+            pos: u64
+        ) -> u64
+            requires pos < src.length
+            terminates?
+        {
+            transition is_ident_start(src[pos]) {
+                true -> scan_ident_end(src, pos + 1),
+                _ -> pos
+            }
+        }
+    }
+}
+
+machine scan_punct(
+    src: @[u8],
+    start: u64,
+    b0: u8
+) -> ScanStep
+    requires start < src.length
+    terminates?
+{
+    let has1: bool = start + 1 < src.length;
+    let b1: u8 = match has1 {
+        true -> peek1(src, start + 1),
+        _ -> 0
+    };
+    let has2: bool = src.length >= 3 && start <= src.length - 3;
+    let b2: u8 = match has2 {
+        true -> peek1(src, start + 2),
+        _ -> 0
+    };
+    transition b0 {
+        43 ->
+            match { // '+'
+                b1 == 37 -> ok_step(start + 2, FK_PLUS_PCT),
+                b1 == 124 -> ok_step(start + 2, FK_PLUS_PIPE),
+                b1 == 33 -> ok_step(start + 2, FK_PLUS_BANG),
+                b1 == 61 -> ok_step(start + 2, FK_PLUS_EQ),
+                _ -> ok_step(start + 1, FK_PLUS)
+            },
+        45 ->
+            match { // '-'
+                b1 == 37 -> ok_step(start + 2, FK_MINUS_PCT),
+                b1 == 124 -> ok_step(start + 2, FK_MINUS_PIPE),
+                b1 == 33 -> ok_step(start + 2, FK_MINUS_BANG),
+                b1 == 62 -> ok_step(start + 2, FK_ARROW),
+                b1 == 61 -> ok_step(start + 2, FK_MINUS_EQ),
+                _ -> ok_step(start + 1, FK_MINUS)
+            },
+        42 ->
+            match { // '*'
+                b1 == 37 -> ok_step(start + 2, FK_STAR_PCT),
+                b1 == 124 -> ok_step(start + 2, FK_STAR_PIPE),
+                b1 == 33 -> ok_step(start + 2, FK_STAR_BANG),
+                b1 == 61 -> ok_step(start + 2, FK_STAR_EQ),
+                _ -> ok_step(start + 1, FK_STAR)
+            },
+        47 ->
+            match { // '/'
+                b1 == 37 -> ok_step(start + 2, FK_SLASH_PCT),
+                b1 == 124 -> ok_step(start + 2, FK_SLASH_PIPE),
+                b1 == 33 -> ok_step(start + 2, FK_SLASH_BANG),
+                b1 == 61 -> ok_step(start + 2, FK_SLASH_EQ),
+                _ -> ok_step(start + 1, FK_SLASH)
+            },
+        37 ->
+            match { // '%'
+                b1 == 37 -> ok_step(start + 2, FK_PERCENT_PCT),
+                b1 == 124 -> ok_step(start + 2, FK_PERCENT_PIPE),
+                b1 == 33 -> ok_step(start + 2, FK_PERCENT_BANG),
+                b1 == 61 -> ok_step(start + 2, FK_PERCENT_EQ),
+                _ -> ok_step(start + 1, FK_PERCENT)
+            },
+        60 ->
+            match { // '<'
+                b1 == 60 ->
+                    match {
+                        b2 == 37 -> ok_step(start + 3, FK_SHL_PCT),
+                        b2 == 124 -> ok_step(start + 3, FK_SHL_PIPE),
+                        b2 == 33 -> ok_step(start + 3, FK_SHL_BANG),
+                        _ -> ok_step(start + 2, FK_SHL)
+                    },
+                b1 == 61 -> ok_step(start + 2, FK_LE),
+                _ -> ok_step(start + 1, FK_LT)
+            },
+        58 ->
+            match b1 == 58 {
+                true -> ok_step(start + 2, FK_COLON2),
+                _ -> ok_step(start + 1, FK_COLON)
+            },
+        46 ->
+            match { // '.'
+                b1 == 46 ->
+                    match b2 == 61 {
+                        true -> ok_step(start + 3, FK_DOT2_EQ),
+                        _ -> ok_step(start + 2, FK_DOT2)
+                    },
+                _ -> ok_step(start + 1, FK_DOT)
+            },
+        61 ->
+            match b1 == 61 {
+                true -> ok_step(start + 2, FK_EQ2),
+                _ -> ok_step(start + 1, FK_EQ)
+            },
+        33 ->
+            match b1 == 61 {
+                true -> ok_step(start + 2, FK_NEQ),
+                _ -> ok_step(start + 1, FK_BANG)
+            },
+        62 ->
+            match b1 == 61 {
+                true -> ok_step(start + 2, FK_GE),
+                _ -> ok_step(start + 1, FK_GT)
+            },
+        92 -> ok_step(start + 1, FK_BACKSLASH),
+        36 -> ok_step(start + 1, FK_DOLLAR),
+        64 -> ok_step(start + 1, FK_AT),
+        38 ->
+            match b1 == 38 {
+                true -> ok_step(start + 2, FK_AMP2),
+                _ -> ok_step(start + 1, FK_AMP)
+            },
+        124 ->
+            match b1 == 124 {
+                true -> ok_step(start + 2, FK_PIPE2),
+                _ -> ok_step(start + 1, FK_PIPE)
+            },
+        39 -> ok_step(start + 1, FK_APOSTROPHE),
+        94 -> ok_step(start + 1, FK_CARET),
+        44 -> ok_step(start + 1, FK_COMMA),
+        35 -> ok_step(start + 1, FK_HASH),
+        123 -> ok_step(start + 1, FK_LBRACE),
+        125 -> ok_step(start + 1, FK_RBRACE),
+        91 -> ok_step(start + 1, FK_LBRACKET),
+        93 -> ok_step(start + 1, FK_RBRACKET),
+        40 -> ok_step(start + 1, FK_LPAREN),
+        41 -> ok_step(start + 1, FK_RPAREN),
+        59 -> ok_step(start + 1, FK_SEMI),
+        63 -> ok_step(start + 1, FK_QUESTION),
+        126 -> ok_step(start + 1, FK_TILDE),
+        _ -> fail_step(start)
+    }
+    machine peek1(
+        src: @[u8],
+        i: u64
+    ) -> u8
+        requires i < src.length
+        terminates?
+    {
+        src[i]
+    }
+}
+
+machine meta_err(
+    code: u8,
+    pos: u64
+) -> TokenModelMeta
+    terminates?
+{
+    TokenModelMeta {
+        token_count: 0,
+        comment_count: 0,
+        eof_lead_start: 0,
+        eof_lead_len: 0,
+        eof_inline_start: 0,
+        eof_inline_len: 0,
+        err_pos: pos,
+        err_code: code,
+        ok: false
+    }
+}
+
+data WsScan [copy] {
+    next_pos: u64;
+    nl_count: u64;
+}
+
+machine add_nl_cap(
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
+    match a >= 2 || b >= 2 {
+        true -> 2,
+        _ -> a + b
+    }
+}
+
+machine scan_ws(
+    src: @[u8],
+    pos: u64,
+    nl: u64
+) -> WsScan
+    terminates?
+{
+    transition pos < src.length {
+        true -> step(src, pos, nl),
+        _ -> WsScan { next_pos: pos, nl_count: nl }
+    }
+    machine step(
+        src: @[u8],
+        pos: u64,
+        nl: u64
+    ) -> WsScan
+        requires pos < src.length
+        terminates?
+    {
+        let b: u8 = src[pos];
+        transition is_ws(b) {
+            true ->
+                scan_ws(
+                    src,
+                    pos + 1,
+                    match b == 10 {
+                        true -> add_nl_cap(nl, 1),
+                        _ -> nl
+                    }
+                ),
+            _ -> WsScan { next_pos: pos, nl_count: nl }
+        }
+    }
+}
+
+// Single-pass scanner that builds the flat `CodeToken[]` + `Comment[]` model
+// directly from `src` bytes with zero intermediate token buffer or heap Vecs.
+public machine build_token_model(
+    src: @[u8],
+    tokens: @mutable [CodeToken],
+    comments: @mutable [Comment]
+) -> TokenModelMeta
+    terminates?
+{
+    let utf8_pos: u64 = validate_utf8(src);
+    transition utf8_pos < src.length {
+        true -> meta_err(STREAM_ERR_UTF8, utf8_pos),
+        _ -> loop_scan(src, tokens, comments, 0, 0, 0, 0, 0, 0, 0, 0, 0, false)
+    }
+
+    machine loop_scan(
+        src: @[u8],
+        tokens: @mutable [CodeToken],
+        comments: @mutable [Comment],
+        pos: u64,
+        tok_cnt: u64,
+        cmt_cnt: u64,
+        pend_lead_start: u32,
+        pend_lead_len: u32,
+        pend_inl_start: u32,
+        pend_inl_len: u32,
+        nl_prev_code: u64,
+        nl_last_trivia: u64,
+        saw_trivia: bool
+    ) -> TokenModelMeta
+        terminates?
+    {
+        transition pos < src.length {
+            true ->
+                dispatch(
+                    src,
+                    tokens,
+                    comments,
+                    pos,
+                    tok_cnt,
+                    cmt_cnt,
+                    pend_lead_start,
+                    pend_lead_len,
+                    pend_inl_start,
+                    pend_inl_len,
+                    nl_prev_code,
+                    nl_last_trivia,
+                    saw_trivia
+                ),
+            _ ->
+                TokenModelMeta {
+                    token_count: tok_cnt,
+                    comment_count: cmt_cnt,
+                    eof_lead_start: pend_lead_start,
+                    eof_lead_len: pend_lead_len,
+                    eof_inline_start: pend_inl_start,
+                    eof_inline_len: pend_inl_len,
+                    err_pos: 0,
+                    err_code: STREAM_OK,
+                    ok: true
+                }
+        }
+    }
+
+    machine dispatch(
+        src: @[u8],
+        tokens: @mutable [CodeToken],
+        comments: @mutable [Comment],
+        pos: u64,
+        tok_cnt: u64,
+        cmt_cnt: u64,
+        pend_lead_start: u32,
+        pend_lead_len: u32,
+        pend_inl_start: u32,
+        pend_inl_len: u32,
+        nl_prev_code: u64,
+        nl_last_trivia: u64,
+        saw_trivia: bool
+    ) -> TokenModelMeta
+        requires pos < src.length
+        terminates?
+    {
+        let b0: u8 = src[pos];
+        let has1: bool = pos + 1 < src.length;
+        let b1: u8 = match has1 {
+            true -> peek_at(src, pos + 1),
+            _ -> 0
+        };
+        transition {
+            is_ws(b0) -> {
+                let ws: WsScan = scan_ws(src, pos, 0);
+                loop_scan(
+                    src,
+                    tokens,
+                    comments,
+                    ws.next_pos,
+                    tok_cnt,
+                    cmt_cnt,
+                    pend_lead_start,
+                    pend_lead_len,
+                    pend_inl_start,
+                    pend_inl_len,
+                    add_nl_cap(nl_prev_code, ws.nl_count),
+                    add_nl_cap(nl_last_trivia, ws.nl_count),
+                    true
+                )
+            },
+            b0 == 47 && b1 == 47 -> {
+                let c_end: u64 = scan_line_comment(src, pos + 2);
+                on_comment(
+                    src,
+                    tokens,
+                    comments,
+                    pos,
+                    c_end,
+                    COMMENT_LINE,
+                    tok_cnt,
+                    cmt_cnt,
+                    pend_lead_start,
+                    pend_lead_len,
+                    pend_inl_start,
+                    pend_inl_len,
+                    nl_prev_code,
+                    nl_last_trivia
+                )
+            },
+            b0 == 47 && b1 == 42 -> {
+                let st: ScanStep = scan_block_comment(src, pos, pos + 2, 1);
+                transition st.ok {
+                    true ->
+                        on_comment(
+                            src,
+                            tokens,
+                            comments,
+                            pos,
+                            st.next_pos,
+                            COMMENT_BLOCK,
+                            tok_cnt,
+                            cmt_cnt,
+                            pend_lead_start,
+                            pend_lead_len,
+                            pend_inl_start,
+                            pend_inl_len,
+                            nl_prev_code,
+                            nl_last_trivia
+                        ),
+                    _ -> meta_err(STREAM_ERR_LEX, st.err_pos)
+                }
+            },
+            b0 == 34 -> {
+                let st: ScanStep = scan_string(src, pos, pos + 1);
+                transition st.ok {
+                    true ->
+                        on_code_token(
+                            src,
+                            tokens,
+                            comments,
+                            pos,
+                            st.next_pos,
+                            FK_STRING,
+                            tok_cnt,
+                            cmt_cnt,
+                            pend_lead_start,
+                            pend_lead_len,
+                            pend_inl_start,
+                            pend_inl_len,
+                            nl_prev_code,
+                            nl_last_trivia,
+                            saw_trivia
+                        ),
+                    _ -> meta_err(STREAM_ERR_LEX, st.err_pos)
+                }
+            },
+            is_ident_start(b0) -> {
+                transition b0 == 114 && is_raw_quote_start(src, pos + 1) {
+                    true -> meta_err(STREAM_ERR_LEX, pos),
+                    _ -> {
+                        let i_end: u64 = scan_ident_end(src, pos + 1);
+                        let i_len: u64 = match i_end >= pos {
+                            true -> i_end - pos,
+                            _ -> 0
+                        };
+                        let kw: u8 = classify_keyword(src, pos, i_len);
+                        on_code_token(
+                            src,
+                            tokens,
+                            comments,
+                            pos,
+                            i_end,
+                            kw,
+                            tok_cnt,
+                            cmt_cnt,
+                            pend_lead_start,
+                            pend_lead_len,
+                            pend_inl_start,
+                            pend_inl_len,
+                            nl_prev_code,
+                            nl_last_trivia,
+                            saw_trivia
+                        )
+                    }
+                }
+            },
+            is_digit(b0) || (b0 == 46 && is_digit(b1)) -> {
+                let st: ScanStep = scan_number(src, b0, pos + 1);
+                on_code_token(
+                    src,
+                    tokens,
+                    comments,
+                    pos,
+                    st.next_pos,
+                    st.kind,
+                    tok_cnt,
+                    cmt_cnt,
+                    pend_lead_start,
+                    pend_lead_len,
+                    pend_inl_start,
+                    pend_inl_len,
+                    nl_prev_code,
+                    nl_last_trivia,
+                    saw_trivia
+                )
+            },
+            _ -> {
+                let st: ScanStep = scan_punct(src, pos, b0);
+                transition st.ok {
+                    true ->
+                        on_code_token(
+                            src,
+                            tokens,
+                            comments,
+                            pos,
+                            st.next_pos,
+                            st.kind,
+                            tok_cnt,
+                            cmt_cnt,
+                            pend_lead_start,
+                            pend_lead_len,
+                            pend_inl_start,
+                            pend_inl_len,
+                            nl_prev_code,
+                            nl_last_trivia,
+                            saw_trivia
+                        ),
+                    _ -> meta_err(STREAM_ERR_LEX, st.err_pos)
+                }
+            }
+        }
+    }
+
+    machine peek_at(
+        src: @[u8],
+        i: u64
+    ) -> u8
+        requires i < src.length
+        terminates?
+    {
+        src[i]
+    }
+
+    machine on_comment(
+        src: @[u8],
+        tokens: @mutable [CodeToken],
+        comments: @mutable [Comment],
+        c_start: u64,
+        c_end: u64,
+        c_kind: u8,
+        tok_cnt: u64,
+        cmt_cnt: u64,
+        pend_lead_start: u32,
+        pend_lead_len: u32,
+        pend_inl_start: u32,
+        pend_inl_len: u32,
+        nl_prev_code: u64,
+        nl_last_trivia: u64
+    ) -> TokenModelMeta
+        terminates?
+    {
+        transition cmt_cnt < comments.length && cmt_cnt < 4294967294u64 && pend_lead_len < 65535u32 && pend_inl_len < 65535u32 && c_start <= 4294967295u64
+                && c_end >= c_start && (c_end - c_start) <= 4294967295u64 {
+            true ->
+                push_cmt(
+                    src,
+                    tokens,
+                    comments,
+                    c_start,
+                    c_end,
+                    c_kind,
+                    tok_cnt,
+                    cmt_cnt,
+                    pend_lead_start,
+                    pend_lead_len,
+                    pend_inl_start,
+                    pend_inl_len,
+                    nl_prev_code,
+                    nl_last_trivia
+                ),
+            _ -> meta_err(STREAM_ERR_COMMENT_CAP, c_start)
+        }
+    }
+
+    machine push_cmt(
+        src: @[u8],
+        tokens: @mutable [CodeToken],
+        comments: @mutable [Comment],
+        c_start: u64,
+        c_end: u64,
+        c_kind: u8,
+        tok_cnt: u64,
+        cmt_cnt: u64,
+        pend_lead_start: u32,
+        pend_lead_len: u32,
+        pend_inl_start: u32,
+        pend_inl_len: u32,
+        nl_prev_code: u64,
+        nl_last_trivia: u64
+    ) -> TokenModelMeta
+        requires cmt_cnt < comments.length, cmt_cnt < 4294967294u64, pend_lead_len < 65535u32, pend_inl_len < 65535u32, c_start <= 4294967295u64, c_end >= c_start, c_end - c_start <= 4294967295u64
+        terminates?
+    {
+        let can_attach_trailing: bool = nl_prev_code == 0 && tok_cnt > 0 && tok_cnt <= tokens.length && c_kind == COMMENT_LINE && has_no_trailing(
+            tokens,
+            tok_cnt - 1
+        );
+        transition {
+            can_attach_trailing -> {
+                comments[cmt_cnt] = Comment {
+                    start: c_start as u32,
+                    len: (c_end - c_start) as u32,
+                    kind: c_kind,
+                    blank_line_before: 0
+                };
+                set_trailing(tokens, tok_cnt - 1, (cmt_cnt + 1) as u32);
+                loop_scan(
+                    src,
+                    tokens,
+                    comments,
+                    c_end,
+                    tok_cnt,
+                    cmt_cnt + 1,
+                    pend_lead_start,
+                    pend_lead_len,
+                    pend_inl_start,
+                    pend_inl_len,
+                    nl_prev_code,
+                    0,
+                    true
+                )
+            },
+            nl_prev_code == 0 && tok_cnt > 0 -> {
+                comments[cmt_cnt] = Comment {
+                    start: c_start as u32,
+                    len: (c_end - c_start) as u32,
+                    kind: c_kind,
+                    blank_line_before: 0
+                };
+                let n_inl_s: u32 = match pend_inl_len == 0 {
+                    true -> cmt_cnt as u32,
+                    _ -> pend_inl_start
+                };
+                loop_scan(src, tokens, comments, c_end, tok_cnt, cmt_cnt + 1, pend_lead_start, pend_lead_len, n_inl_s, pend_inl_len + 1, nl_prev_code, 0, true)
+            },
+            _ -> {
+                let bb: u8 = match tok_cnt > 0 && nl_last_trivia >= 2 {
+                    true -> 1,
+                    _ -> 0
+                };
+                comments[cmt_cnt] = Comment {
+                    start: c_start as u32,
+                    len: (c_end - c_start) as u32,
+                    kind: c_kind,
+                    blank_line_before: bb
+                };
+                let n_lead_s: u32 = match pend_lead_len == 0 {
+                    true -> cmt_cnt as u32,
+                    _ -> pend_lead_start
+                };
+                loop_scan(src, tokens, comments, c_end, tok_cnt, cmt_cnt + 1, n_lead_s, pend_lead_len + 1, pend_inl_start, pend_inl_len, nl_prev_code, 0, true)
+            }
+        }
+    }
+
+    machine has_no_trailing(
+        tokens: @[CodeToken],
+        idx: u64
+    ) -> bool
+        requires idx < tokens.length
+        terminates?
+    {
+        tokens[idx].trailing_idx == 0
+    }
+
+    machine set_trailing(
+        tokens: @mutable [CodeToken],
+        idx: u64,
+        cmt_id1: u32
+    )
+        requires idx < tokens.length
+        terminates?
+    {
+        let old: CodeToken = tokens[idx];
+        tokens[idx] = CodeToken {
+            kind: old.kind,
+            flags: old.flags,
+            leading_len: old.leading_len,
+            inline_len: old.inline_len,
+            start: old.start,
+            len: old.len,
+            leading_start: old.leading_start,
+            inline_start: old.inline_start,
+            trailing_idx: cmt_id1
+        };
+    }
+
+    machine on_code_token(
+        src: @[u8],
+        tokens: @mutable [CodeToken],
+        comments: @mutable [Comment],
+        t_start: u64,
+        t_end: u64,
+        t_kind: u8,
+        tok_cnt: u64,
+        cmt_cnt: u64,
+        pend_lead_start: u32,
+        pend_lead_len: u32,
+        pend_inl_start: u32,
+        pend_inl_len: u32,
+        nl_prev_code: u64,
+        nl_last_trivia: u64,
+        saw_trivia: bool
+    ) -> TokenModelMeta
+        terminates?
+    {
+        transition tok_cnt < tokens.length && pend_lead_len <= 65535u32 && pend_inl_len <= 65535u32 && t_start <= 4294967295u64 && t_end >= t_start
+                && (t_end - t_start) <= 4294967295u64 {
+            true ->
+                push_tok(
+                    src,
+                    tokens,
+                    comments,
+                    t_start,
+                    t_end,
+                    t_kind,
+                    tok_cnt,
+                    cmt_cnt,
+                    pend_lead_start,
+                    pend_lead_len,
+                    pend_inl_start,
+                    pend_inl_len,
+                    nl_prev_code,
+                    nl_last_trivia,
+                    saw_trivia
+                ),
+            _ -> meta_err(STREAM_ERR_TOKEN_CAP, t_start)
+        }
+    }
+
+    machine push_tok(
+        src: @[u8],
+        tokens: @mutable [CodeToken],
+        comments: @mutable [Comment],
+        t_start: u64,
+        t_end: u64,
+        t_kind: u8,
+        tok_cnt: u64,
+        cmt_cnt: u64,
+        pend_lead_start: u32,
+        pend_lead_len: u32,
+        pend_inl_start: u32,
+        pend_inl_len: u32,
+        nl_prev_code: u64,
+        nl_last_trivia: u64,
+        saw_trivia: bool
+    ) -> TokenModelMeta
+        requires tok_cnt < tokens.length, pend_lead_len <= 65535u32, pend_inl_len <= 65535u32, t_start <= 4294967295u64, t_end >= t_start, t_end - t_start <= 4294967295u64
+        terminates?
+    {
+        let touched: bool = tok_cnt > 0 && !saw_trivia;
+        let blank_before: bool = match pend_lead_len == 0 {
+            true -> tok_cnt > 0 && nl_prev_code >= 2,
+            _ -> nl_last_trivia >= 2
+        };
+        let f0: u8 = match touched {
+            true -> FLAG_TOUCHED_PREV,
+            _ -> 0
+        };
+        let f1: u8 = match blank_before {
+            true -> f0 | FLAG_BLANK_BEFORE,
+            _ -> f0
+        };
+        tokens[tok_cnt] = CodeToken {
+            kind: t_kind,
+            flags: f1,
+            leading_len: pend_lead_len as u16,
+            inline_len: pend_inl_len as u16,
+            start: t_start as u32,
+            len: (t_end - t_start) as u32,
+            leading_start: pend_lead_start,
+            inline_start: pend_inl_start,
+            trailing_idx: 0
+        };
+        loop_scan(src, tokens, comments, t_end, tok_cnt + 1, cmt_cnt, 0, 0, 0, 0, 0, 0, false)
+    }
+}

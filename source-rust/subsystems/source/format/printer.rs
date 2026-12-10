@@ -9,16 +9,22 @@ use super::stream::{CodeToken, Comment, TokenModel};
 use source_syntax::tokens::{CommentKind, KeywordKind, PunctuationKind, TokenKind};
 
 pub(crate) fn print(model: &TokenModel<'_>, rules: &FormatRules) -> String {
+    let delim_match = compute_delim_match(&model.tokens);
+    let generic_close = compute_generic_brackets(&model.tokens, &delim_match);
     let mut printer = Printer {
+        model,
         tokens: &model.tokens,
         rules: *rules,
-        out: String::new(),
+        out: String::with_capacity(model.source_len + model.source_len / 8),
         line_start: 0,
-        generic_close: compute_generic_brackets(&model.tokens),
-        pipe_alias: compute_pipe_aliases(&model.tokens),
+        delim_match,
+        generic_close,
+        scratch_items: Vec::with_capacity(64),
+        scratch_clauses: Vec::with_capacity(16),
     };
     printer.format_block_items(0, model.tokens.len(), 0, BlockKind::File);
-    printer.emit_eof_comments(&model.eof_comments);
+    printer.emit_eof_comments(model.eof_leading_comments());
+    printer.emit_eof_comments(model.eof_inline_comments());
     if !printer.out.is_empty() && !printer.out.ends_with('\n') {
         printer.out.push('\n');
     }
@@ -34,16 +40,23 @@ enum BlockKind {
 }
 
 struct Printer<'a> {
+    model: &'a TokenModel<'a>,
     tokens: &'a [CodeToken<'a>],
     rules: FormatRules,
     out: String,
     line_start: usize,
+    /// For each `(`, `[`, `{` (and its matching `)`, `]`, `}`), 1-based index of the
+    /// matching delimiter (`0` = unmatched / not a delimiter).
+    delim_match: Vec<u32>,
     /// For each token index `i`: if `tokens[i]` is `<` that opens a generic
-    /// parameter/argument list, `generic_close[i] == Some(close_idx)`; if
-    /// `tokens[i]` is that closing `>`, `generic_close[i] == Some(open_idx)`.
-    generic_close: Vec<Option<usize>>,
-    /// True for tokens that belong to a module qualifier `|alias|` preceding `::`.
-    pipe_alias: Vec<bool>,
+    /// parameter/argument list, `generic_close[i] == close_idx + 1`; if
+    /// `tokens[i]` is that closing `>`, `generic_close[i] == open_idx + 1`;
+    /// otherwise `0`.
+    generic_close: Vec<u32>,
+    /// Reusable stack for `split_comma_list` and `split_transition_arms`.
+    scratch_items: Vec<(usize, usize, Option<usize>)>,
+    /// Reusable stack for `split_header_clauses` and `split_decl_clauses`.
+    scratch_clauses: Vec<(usize, usize)>,
 }
 
 impl<'a> Printer<'a> {
@@ -92,8 +105,9 @@ impl<'a> Printer<'a> {
         allow_leading_blank: bool,
     ) {
         let tok = &self.tokens[idx];
-        if !tok.leading_comments.is_empty() {
-            for (ci, c) in tok.leading_comments.iter().enumerate() {
+        let leading = self.model.leading_comments(idx);
+        if !leading.is_empty() {
+            for (ci, c) in leading.iter().enumerate() {
                 if (ci > 0 || allow_leading_blank) && c.blank_line_before {
                     self.ensure_blank_line();
                 }
@@ -101,16 +115,16 @@ impl<'a> Printer<'a> {
                 self.out.push_str(c.text);
                 self.push_newline();
             }
-            if tok.blank_line_before {
+            if tok.blank_line_before() {
                 self.ensure_blank_line();
             }
-        } else if allow_leading_blank && tok.blank_line_before {
+        } else if allow_leading_blank && tok.blank_line_before() {
             self.ensure_blank_line();
         }
     }
 
     fn emit_inline_comments_before(&mut self, idx: usize) {
-        let comments = &self.tokens[idx].inline_comments_before;
+        let comments = self.model.inline_comments_before(idx);
         for c in comments {
             if !self.out.is_empty() && !self.out.ends_with([' ', '\n', '(', '[']) {
                 self.out.push(' ');
@@ -121,7 +135,7 @@ impl<'a> Printer<'a> {
     }
 
     fn emit_trailing_comment(&mut self, idx: usize) {
-        if let Some(c) = self.tokens[idx].trailing_comment {
+        if let Some(c) = self.model.trailing_comment(idx) {
             self.out.push(' ');
             self.out.push_str(c.text);
         }
@@ -150,12 +164,12 @@ impl<'a> Printer<'a> {
     fn emit_gap(&mut self, prev_idx: Option<usize>, cur_idx: usize, indent: usize, is_first: bool) {
         let mut broke = false;
         if let Some(prev) = prev_idx
-            && self.tokens[prev].trailing_comment.is_some()
+            && self.tokens[prev].has_trailing_comment()
         {
             self.emit_trailing_comment(prev);
             broke = true;
         }
-        if !is_first && !self.tokens[cur_idx].leading_comments.is_empty() {
+        if !is_first && self.tokens[cur_idx].has_leading_comments() {
             self.emit_leading_comments_and_blank(cur_idx, indent, false);
             broke = true;
         }
@@ -268,16 +282,16 @@ impl<'a> Printer<'a> {
         for i in start..item_end {
             let tok = &self.tokens[i];
             let skipped = skip_as.is_some_and(|as_idx| i == as_idx || i == as_idx + 1);
-            if i > start && self.tokens[i - 1].trailing_comment.is_some() {
+            if i > start && self.tokens[i - 1].has_trailing_comment() {
                 self.emit_trailing_comment(i - 1);
                 broke = true;
             }
-            if i > start && !tok.leading_comments.is_empty() {
+            if i > start && tok.has_leading_comments() {
                 self.emit_leading_comments_and_blank(i, indent + self.rules.indent_width, false);
                 broke = true;
             }
             if skipped {
-                if !tok.inline_comments_before.is_empty() {
+                if tok.has_inline_comments() {
                     if broke {
                         self.start_line(indent + self.rules.indent_width);
                         broke = false;
@@ -377,8 +391,8 @@ impl<'a> Printer<'a> {
         let mut last_header_tok = prev;
         if let Some((lparen, rparen)) = params_range {
             if let Some(p) = prev
-                && (self.tokens[p].trailing_comment.is_some()
-                    || !self.tokens[lparen].leading_comments.is_empty())
+                && (self.tokens[p].has_trailing_comment()
+                    || self.tokens[lparen].has_leading_comments())
             {
                 self.emit_gap(Some(p), lparen, indent, false);
             }
@@ -410,14 +424,17 @@ impl<'a> Printer<'a> {
         }
 
         // Split remaining header tokens into individual clauses.
-        let clauses = self.split_header_clauses(clauses_start, header_end);
-        let has_clauses = !clauses.is_empty();
+        let clauses_base = self.scratch_clauses.len();
+        self.split_header_clauses_into(clauses_start, header_end);
+        let clauses_end = self.scratch_clauses.len();
+        let has_clauses = clauses_end > clauses_base;
         if has_clauses {
             if let Some(t) = last_header_tok {
                 self.emit_trailing_comment(t);
             }
             last_header_tok = None;
-            for &(c_start, c_end) in &clauses {
+            for ci in clauses_base..clauses_end {
+                let (c_start, c_end) = self.scratch_clauses[ci];
                 self.emit_leading_comments_and_blank(
                     c_start,
                     indent + self.rules.clause_indent,
@@ -430,6 +447,7 @@ impl<'a> Printer<'a> {
                 }
             }
         }
+        self.scratch_clauses.truncate(clauses_base);
 
         let is_asm_machine = (start..machine_kw).any(|i| self.is_ident(i, "asm"));
 
@@ -440,12 +458,12 @@ impl<'a> Printer<'a> {
             {
                 let mut broke = false;
                 if let Some(t) = last_header_tok
-                    && self.tokens[t].trailing_comment.is_some()
+                    && self.tokens[t].has_trailing_comment()
                 {
                     self.emit_trailing_comment(t);
                     broke = true;
                 }
-                if !self.tokens[tok_idx].leading_comments.is_empty() {
+                if self.tokens[tok_idx].has_leading_comments() {
                     self.emit_leading_comments_and_blank(tok_idx, indent, false);
                     broke = true;
                 }
@@ -464,12 +482,12 @@ impl<'a> Printer<'a> {
                 let rbrace = self.find_matching_delim(lbrace, end).unwrap_or(end - 1);
                 let mut broke = false;
                 if let Some(t) = last_header_tok
-                    && self.tokens[t].trailing_comment.is_some()
+                    && self.tokens[t].has_trailing_comment()
                 {
                     self.emit_trailing_comment(t);
                     broke = true;
                 }
-                if !self.tokens[lbrace].leading_comments.is_empty() {
+                if self.tokens[lbrace].has_leading_comments() {
                     self.emit_leading_comments_and_blank(lbrace, indent, false);
                     broke = true;
                 }
@@ -536,8 +554,8 @@ impl<'a> Printer<'a> {
         if let Some(c_idx) = comma {
             let keep_comma = !is_last || !matches!(self.rules.trailing_comma, TrailingComma::Never);
             let item_has_trailing =
-                item_end > item_start && self.tokens[item_end - 1].trailing_comment.is_some();
-            let comma_has_leading = !self.tokens[c_idx].leading_comments.is_empty();
+                item_end > item_start && self.tokens[item_end - 1].has_trailing_comment();
+            let comma_has_leading = self.tokens[c_idx].has_leading_comments();
             if item_has_trailing {
                 self.emit_trailing_comment(item_end - 1);
             }
@@ -551,8 +569,8 @@ impl<'a> Printer<'a> {
                 self.emit_token_text(c_idx);
                 self.emit_trailing_comment(c_idx);
             } else {
-                let has_inline = !self.tokens[c_idx].inline_comments_before.is_empty();
-                let has_trailing = self.tokens[c_idx].trailing_comment.is_some();
+                let has_inline = self.tokens[c_idx].has_inline_comments();
+                let has_trailing = self.tokens[c_idx].has_trailing_comment();
                 if (item_has_trailing || comma_has_leading) && (has_inline || has_trailing) {
                     self.start_line(indent);
                 }
@@ -571,12 +589,15 @@ impl<'a> Printer<'a> {
         indent: usize,
         has_return: bool,
     ) {
-        let items = self.split_comma_list(lparen + 1, rparen);
-        let has_internal_comments = self.tokens[lparen].trailing_comment.is_some()
-            || !self.tokens[rparen].leading_comments.is_empty()
-            || !self.tokens[rparen].inline_comments_before.is_empty();
+        let base = self.scratch_items.len();
+        self.split_comma_list_into(lparen + 1, rparen);
+        let end_idx = self.scratch_items.len();
+        let has_internal_comments = self.tokens[lparen].has_trailing_comment()
+            || self.tokens[rparen].has_leading_comments()
+            || self.tokens[rparen].has_inline_comments();
 
-        if items.is_empty() && !has_internal_comments {
+        if end_idx == base && !has_internal_comments {
+            self.scratch_items.truncate(base);
             if has_return && self.rules.break_empty_params_before_return {
                 self.emit_token_text(lparen);
                 self.push_newline();
@@ -595,9 +616,10 @@ impl<'a> Printer<'a> {
                 self.emit_trailing_comment(lparen);
                 self.push_newline();
                 let item_indent = indent + self.rules.indent_width;
-                for (idx, &(p_start, p_end, comma)) in items.iter().enumerate() {
-                    let is_last = idx + 1 == items.len();
-                    self.emit_leading_comments_and_blank(p_start, item_indent, idx > 0);
+                for si in base..end_idx {
+                    let (p_start, p_end, comma) = self.scratch_items[si];
+                    let is_last = si + 1 == end_idx;
+                    self.emit_leading_comments_and_blank(p_start, item_indent, si > base);
                     self.start_line(item_indent);
                     self.format_inline_tokens(p_start, p_end, item_indent);
                     self.emit_list_item_comma_and_trailing(
@@ -614,6 +636,7 @@ impl<'a> Printer<'a> {
                 self.emit_token_text(rparen);
             }
         }
+        self.scratch_items.truncate(base);
     }
 
     fn format_clause(&mut self, start: usize, end: usize, indent: usize) {
@@ -688,11 +711,11 @@ impl<'a> Printer<'a> {
             && self.tokens[next].kind == TokenKind::Punctuation(PunctuationKind::Semicolon)
         {
             let mut broke = false;
-            if next > start && self.tokens[next - 1].trailing_comment.is_some() {
+            if next > start && self.tokens[next - 1].has_trailing_comment() {
                 self.emit_trailing_comment(next - 1);
                 broke = true;
             }
-            if !self.tokens[next].leading_comments.is_empty() {
+            if self.tokens[next].has_leading_comments() {
                 self.emit_leading_comments_and_blank(next, indent, false);
                 broke = true;
             }
@@ -734,11 +757,11 @@ impl<'a> Printer<'a> {
         // Control brace style (`SameLine`: `transition clicked {`).
         let mut broke_before_lbrace = false;
         let before_lbrace = lbrace - 1;
-        if self.tokens[before_lbrace].trailing_comment.is_some() {
+        if self.tokens[before_lbrace].has_trailing_comment() {
             self.emit_trailing_comment(before_lbrace);
             broke_before_lbrace = true;
         }
-        if !self.tokens[lbrace].leading_comments.is_empty() {
+        if self.tokens[lbrace].has_leading_comments() {
             self.emit_leading_comments_and_blank(lbrace, indent, false);
             broke_before_lbrace = true;
         }
@@ -767,10 +790,13 @@ impl<'a> Printer<'a> {
     }
 
     fn format_transition_arms(&mut self, start: usize, end: usize, indent: usize) {
-        let arms = self.split_transition_arms(start, end);
-        for (idx, &(a_start, a_end, comma)) in arms.iter().enumerate() {
-            let is_last = idx + 1 == arms.len();
-            self.emit_leading_comments_and_blank(a_start, indent, idx > 0);
+        let base = self.scratch_items.len();
+        self.split_transition_arms_into(start, end);
+        let end_idx = self.scratch_items.len();
+        for si in base..end_idx {
+            let (a_start, a_end, comma) = self.scratch_items[si];
+            let is_last = si + 1 == end_idx;
+            self.emit_leading_comments_and_blank(a_start, indent, si > base);
             self.start_line(indent);
 
             if let Some(arrow) = self.find_top_level(a_start, a_end, PunctuationKind::Arrow) {
@@ -788,8 +814,8 @@ impl<'a> Printer<'a> {
                     let rhs_is_block = self.tokens[rhs_start].kind
                         == TokenKind::Punctuation(PunctuationKind::LeftBrace);
                     let rhs_is_multiline = self.expr_wants_multiline(rhs_start, a_end);
-                    let arrow_has_trailing = self.tokens[arrow].trailing_comment.is_some();
-                    let rhs_has_leading = !self.tokens[rhs_start].leading_comments.is_empty();
+                    let arrow_has_trailing = self.tokens[arrow].has_trailing_comment();
+                    let rhs_has_leading = self.tokens[rhs_start].has_leading_comments();
                     if rhs_is_block && !arrow_has_trailing && !rhs_has_leading {
                         self.out.push(' ');
                         self.format_inline_brace_block(rhs_start, a_end, indent);
@@ -833,6 +859,7 @@ impl<'a> Printer<'a> {
             self.emit_list_item_comma_and_trailing(a_start, a_end, comma, is_last, indent);
             self.push_newline();
         }
+        self.scratch_items.truncate(base);
     }
 
     fn format_inline_brace_block(&mut self, lbrace: usize, end: usize, indent: usize) {
@@ -877,7 +904,7 @@ impl<'a> Printer<'a> {
         let originally_multiline = self.tokens[lbrace].span.end < self.tokens[rbrace].span.start
             && self.tokens[lbrace + 1..=rbrace]
                 .iter()
-                .any(|t| t.blank_line_before);
+                .any(CodeToken::blank_line_before);
 
         if !has_comments
             && !originally_multiline
@@ -905,11 +932,11 @@ impl<'a> Printer<'a> {
             && self.tokens[next].kind == TokenKind::Punctuation(PunctuationKind::Semicolon)
         {
             let mut broke = false;
-            if self.tokens[rbrace].trailing_comment.is_some() {
+            if self.tokens[rbrace].has_trailing_comment() {
                 self.emit_trailing_comment(rbrace);
                 broke = true;
             }
-            if !self.tokens[next].leading_comments.is_empty() {
+            if self.tokens[next].has_leading_comments() {
                 self.emit_leading_comments_and_blank(next, indent, false);
                 broke = true;
             }
@@ -980,8 +1007,7 @@ impl<'a> Printer<'a> {
         // Also recognize `public Impl satisfies Trait { ... }` conformances!
         if opens_brace {
             let lbrace = next_delim.unwrap();
-            let has_satisfies = (pos..lbrace)
-                .any(|k| self.is_ident(k, "satisfies") && self.is_at_top_level(pos, k));
+            let has_satisfies = self.has_top_level_ident(pos, lbrace, "satisfies");
             let has_equal = self
                 .find_top_level(pos, lbrace, PunctuationKind::Equal)
                 .is_some();
@@ -1002,14 +1028,17 @@ impl<'a> Printer<'a> {
         // Split header before `{` into head + optional clauses (`requires`, `ensures`, `access`).
         let clause_start = self.find_decl_clause_start(start, lbrace);
         self.format_inline_tokens(start, clause_start, indent);
-        let clauses = self.split_decl_clauses(clause_start, lbrace);
-        let has_clauses = !clauses.is_empty();
+        let clauses_base = self.scratch_clauses.len();
+        self.split_decl_clauses_into(clause_start, lbrace);
+        let clauses_end = self.scratch_clauses.len();
+        let has_clauses = clauses_end > clauses_base;
         let mut head_had_trailing = false;
-        if clause_start > start && self.tokens[clause_start - 1].trailing_comment.is_some() {
+        if clause_start > start && self.tokens[clause_start - 1].has_trailing_comment() {
             self.emit_trailing_comment(clause_start - 1);
             head_had_trailing = true;
         }
-        for &(c_start, c_end) in &clauses {
+        for ci in clauses_base..clauses_end {
+            let (c_start, c_end) = self.scratch_clauses[ci];
             self.emit_leading_comments_and_blank(c_start, indent + self.rules.clause_indent, false);
             self.start_line(indent + self.rules.clause_indent);
             self.format_clause(c_start, c_end, indent + self.rules.clause_indent);
@@ -1017,15 +1046,16 @@ impl<'a> Printer<'a> {
                 self.emit_trailing_comment(c_end - 1);
             }
         }
+        self.scratch_clauses.truncate(clauses_base);
 
         // Empty marker declarations like `public data BootMemory {}` stay compact `{}`.
         let is_empty = lbrace + 1 == rbrace
             && !head_had_trailing
-            && self.tokens[lbrace].trailing_comment.is_none()
-            && self.tokens[rbrace].leading_comments.is_empty()
-            && self.tokens[lbrace].leading_comments.is_empty()
-            && self.tokens[lbrace].inline_comments_before.is_empty()
-            && self.tokens[rbrace].inline_comments_before.is_empty();
+            && !self.tokens[lbrace].has_trailing_comment()
+            && !self.tokens[rbrace].has_leading_comments()
+            && !self.tokens[lbrace].has_leading_comments()
+            && !self.tokens[lbrace].has_inline_comments()
+            && !self.tokens[rbrace].has_inline_comments();
         if is_empty && !has_clauses {
             self.out.push(' ');
             self.emit_token_text(lbrace);
@@ -1036,7 +1066,7 @@ impl<'a> Printer<'a> {
         }
 
         let mut broke_before_lbrace = head_had_trailing && !has_clauses;
-        if !self.tokens[lbrace].leading_comments.is_empty() {
+        if self.tokens[lbrace].has_leading_comments() {
             self.emit_leading_comments_and_blank(lbrace, indent, false);
             broke_before_lbrace = true;
         }
@@ -1082,11 +1112,11 @@ impl<'a> Printer<'a> {
         self.format_expr_range(start, stmt_end, indent);
         if let Some(s) = semi {
             let mut broke = false;
-            if stmt_end > start && self.tokens[stmt_end - 1].trailing_comment.is_some() {
+            if stmt_end > start && self.tokens[stmt_end - 1].has_trailing_comment() {
                 self.emit_trailing_comment(stmt_end - 1);
                 broke = true;
             }
-            if !self.tokens[s].leading_comments.is_empty() {
+            if self.tokens[s].has_leading_comments() {
                 self.emit_leading_comments_and_blank(s, indent, false);
                 broke = true;
             }
@@ -1107,13 +1137,15 @@ impl<'a> Printer<'a> {
     }
 
     fn find_statement_end(&self, start: usize, end: usize) -> (usize, Option<usize>) {
+        let mut i = start;
         let mut paren = 0usize;
         let mut bracket = 0usize;
         let mut brace = 0usize;
-        for i in start..end {
+        while i < end {
+            let kind = self.tokens[i].kind;
             let at_top = paren == 0 && bracket == 0 && brace == 0;
             if at_top {
-                if self.tokens[i].kind == TokenKind::Punctuation(PunctuationKind::Semicolon) {
+                if kind == TokenKind::Punctuation(PunctuationKind::Semicolon) {
                     return (i, Some(i));
                 }
                 if i > start
@@ -1122,8 +1154,25 @@ impl<'a> Printer<'a> {
                 {
                     return (i, None);
                 }
+                if matches!(
+                    kind,
+                    TokenKind::Punctuation(
+                        PunctuationKind::LeftParen
+                            | PunctuationKind::LeftBracket
+                            | PunctuationKind::LeftBrace
+                    )
+                ) {
+                    let m = self.delim_match[i];
+                    if m != 0 {
+                        let close = (m - 1) as usize;
+                        if close < end {
+                            i = close + 1;
+                            continue;
+                        }
+                    }
+                }
             }
-            match self.tokens[i].kind {
+            match kind {
                 TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
                     paren = paren.saturating_sub(1)
@@ -1138,6 +1187,7 @@ impl<'a> Printer<'a> {
                 }
                 _ => {}
             }
+            i += 1;
         }
         (end, None)
     }
@@ -1256,9 +1306,13 @@ impl<'a> Printer<'a> {
     }
 
     fn format_bracket_list(&mut self, lbracket: usize, rbracket: usize, indent: usize) {
-        let items = self.split_comma_list(lbracket + 1, rbracket);
-        let is_array_literal = items.len() >= 2 || (items.len() == 1 && items[0].2.is_some());
+        let base = self.scratch_items.len();
+        self.split_comma_list_into(lbracket + 1, rbracket);
+        let end_idx = self.scratch_items.len();
+        let len = end_idx - base;
+        let is_array_literal = len >= 2 || (len == 1 && self.scratch_items[base].2.is_some());
         if !is_array_literal {
+            self.scratch_items.truncate(base);
             self.format_inline_tokens(lbracket, rbracket + 1, indent);
             return;
         }
@@ -1271,19 +1325,21 @@ impl<'a> Printer<'a> {
             && self.col() + flat <= self.rules.max_width
         {
             self.emit_token_text(lbracket);
-            for (idx, &(s, e, comma)) in items.iter().enumerate() {
-                if idx > 0 {
+            for si in base..end_idx {
+                let (s, e, comma) = self.scratch_items[si];
+                if si > base {
                     self.out.push(' ');
                 }
                 self.format_inline_tokens(s, e, indent);
                 if let Some(c) = comma
-                    && (idx + 1 < items.len()
+                    && (si + 1 < end_idx
                         || !matches!(self.rules.trailing_comma, TrailingComma::Never))
                 {
                     self.emit_token_text(c);
                 }
             }
             self.emit_token_text(rbracket);
+            self.scratch_items.truncate(base);
             return;
         }
 
@@ -1292,9 +1348,10 @@ impl<'a> Printer<'a> {
         self.emit_trailing_comment(lbracket);
         self.push_newline();
         let item_indent = indent + self.rules.indent_width;
-        for (idx, &(s, e, comma)) in items.iter().enumerate() {
-            let is_last = idx + 1 == items.len();
-            self.emit_leading_comments_and_blank(s, item_indent, idx > 0);
+        for si in base..end_idx {
+            let (s, e, comma) = self.scratch_items[si];
+            let is_last = si + 1 == end_idx;
+            self.emit_leading_comments_and_blank(s, item_indent, si > base);
             self.start_line(item_indent);
             self.format_expr_range(s, e, item_indent);
             self.emit_list_item_comma_and_trailing(s, e, comma, is_last, item_indent);
@@ -1303,6 +1360,7 @@ impl<'a> Printer<'a> {
         self.emit_leading_comments_and_blank(rbracket, item_indent, false);
         self.start_line(indent);
         self.emit_token_text(rbracket);
+        self.scratch_items.truncate(base);
     }
 
     fn format_record_or_block_brace(&mut self, lbrace: usize, rbrace: usize, indent: usize) {
@@ -1315,8 +1373,11 @@ impl<'a> Printer<'a> {
             return;
         }
 
-        let items = self.split_comma_list(lbrace + 1, rbrace);
-        if items.is_empty() && !self.range_has_internal_comments(lbrace, rbrace + 1) {
+        let base = self.scratch_items.len();
+        self.split_comma_list_into(lbrace + 1, rbrace);
+        let end_idx = self.scratch_items.len();
+        if end_idx == base && !self.range_has_internal_comments(lbrace, rbrace + 1) {
+            self.scratch_items.truncate(base);
             self.emit_token_text(lbrace);
             self.emit_token_text(rbrace);
             return;
@@ -1332,13 +1393,14 @@ impl<'a> Printer<'a> {
         {
             self.emit_token_text(lbrace);
             self.out.push(' ');
-            for (idx, &(s, e, comma)) in items.iter().enumerate() {
-                if idx > 0 {
+            for si in base..end_idx {
+                let (s, e, comma) = self.scratch_items[si];
+                if si > base {
                     self.out.push(' ');
                 }
                 self.format_inline_tokens(s, e, indent);
                 if let Some(c) = comma
-                    && (idx + 1 < items.len()
+                    && (si + 1 < end_idx
                         || !matches!(self.rules.trailing_comma, TrailingComma::Never))
                 {
                     self.emit_token_text(c);
@@ -1346,6 +1408,7 @@ impl<'a> Printer<'a> {
             }
             self.out.push(' ');
             self.emit_token_text(rbrace);
+            self.scratch_items.truncate(base);
             return;
         }
 
@@ -1354,9 +1417,10 @@ impl<'a> Printer<'a> {
         self.emit_trailing_comment(lbrace);
         self.push_newline();
         let item_indent = indent + self.rules.indent_width;
-        for (idx, &(s, e, comma)) in items.iter().enumerate() {
-            let is_last = idx + 1 == items.len();
-            self.emit_leading_comments_and_blank(s, item_indent, idx > 0);
+        for si in base..end_idx {
+            let (s, e, comma) = self.scratch_items[si];
+            let is_last = si + 1 == end_idx;
+            self.emit_leading_comments_and_blank(s, item_indent, si > base);
             self.start_line(item_indent);
             self.format_expr_range(s, e, item_indent);
             self.emit_list_item_comma_and_trailing(s, e, comma, is_last, item_indent);
@@ -1365,32 +1429,38 @@ impl<'a> Printer<'a> {
         self.emit_leading_comments_and_blank(rbrace, item_indent, false);
         self.start_line(indent);
         self.emit_token_text(rbrace);
+        self.scratch_items.truncate(base);
     }
 
     fn format_paren_expr(&mut self, lparen: usize, rparen: usize, indent: usize) {
-        let items = self.split_comma_list(lparen + 1, rparen);
+        let base = self.scratch_items.len();
+        self.split_comma_list_into(lparen + 1, rparen);
+        let end_idx = self.scratch_items.len();
         let flat = self.measure_inline_width(lparen, rparen + 1);
         let has_comments = self.range_has_internal_comments(lparen, rparen + 1);
         let has_multiline = self.expr_wants_multiline(lparen + 1, rparen);
         if !has_comments && !has_multiline && self.col() + flat <= self.rules.max_width {
             self.emit_token_text(lparen);
-            for (idx, &(s, e, comma)) in items.iter().enumerate() {
-                if idx > 0 {
+            for si in base..end_idx {
+                let (s, e, comma) = self.scratch_items[si];
+                if si > base {
                     self.out.push(' ');
                 }
                 self.format_inline_tokens(s, e, indent);
                 if let Some(c) = comma
-                    && (idx + 1 < items.len()
+                    && (si + 1 < end_idx
                         || !matches!(self.rules.trailing_comma, TrailingComma::Never))
                 {
                     self.emit_token_text(c);
                 }
             }
             self.emit_token_text(rparen);
+            self.scratch_items.truncate(base);
             return;
         }
 
-        if items.len() <= 1 && !has_comments && !has_multiline {
+        if end_idx - base <= 1 && !has_comments && !has_multiline {
+            self.scratch_items.truncate(base);
             // Single parenthesized expression (like `((a + b))`) — keep compact.
             self.emit_token_text(lparen);
             self.format_expr_range(lparen + 1, rparen, indent);
@@ -1403,9 +1473,10 @@ impl<'a> Printer<'a> {
         self.emit_trailing_comment(lparen);
         self.push_newline();
         let item_indent = indent + self.rules.indent_width;
-        for (idx, &(s, e, comma)) in items.iter().enumerate() {
-            let is_last = idx + 1 == items.len();
-            self.emit_leading_comments_and_blank(s, item_indent, idx > 0);
+        for si in base..end_idx {
+            let (s, e, comma) = self.scratch_items[si];
+            let is_last = si + 1 == end_idx;
+            self.emit_leading_comments_and_blank(s, item_indent, si > base);
             self.start_line(item_indent);
             self.format_expr_range(s, e, item_indent);
             self.emit_list_item_comma_and_trailing(s, e, comma, is_last, item_indent);
@@ -1414,6 +1485,7 @@ impl<'a> Printer<'a> {
         self.emit_leading_comments_and_blank(rparen, item_indent, false);
         self.start_line(indent);
         self.emit_token_text(rparen);
+        self.scratch_items.truncate(base);
     }
 
     fn format_inline_tokens(&mut self, start: usize, end: usize, indent: usize) {
@@ -1432,7 +1504,7 @@ impl<'a> Printer<'a> {
 
         // Preserve touching `>>` (and touching `>>%`, `>>|`, `>>!`, `>>=`) so
         // Omega's right-shift join rule is never broken.
-        if cur.touched_prev
+        if cur.touched_prev()
             && prev.kind == TokenKind::Punctuation(PunctuationKind::Greater)
             && matches!(
                 cur.kind,
@@ -1444,7 +1516,7 @@ impl<'a> Printer<'a> {
                         | PunctuationKind::Exclamation
                 )
             )
-            && self.generic_close[prev_idx].is_none()
+            && self.generic_close[prev_idx] == 0
         {
             return false;
         }
@@ -1452,27 +1524,25 @@ impl<'a> Printer<'a> {
         // Never glue two punctuation tokens that did not originally touch if
         // their concatenation forms a longer lexeme or comment opener (e.g.
         // `-` + `|` -> `-|`, `+` + `|` -> `+|`, `/` + `*` -> `/*`).
-        if !cur.touched_prev && would_glue_punctuation(prev.kind, cur.kind) {
+        if !cur.touched_prev() && would_glue_punctuation(prev.kind, cur.kind) {
             return true;
         }
 
         // Preserve module-qualified paths `|alias|::Item`.
-        if self.pipe_alias[prev_idx] && self.pipe_alias[cur_idx] {
+        if prev.is_pipe_alias() && cur.is_pipe_alias() {
             return false;
         }
-        if self.pipe_alias[prev_idx]
-            && cur.kind == TokenKind::Punctuation(PunctuationKind::ColonColon)
-        {
+        if prev.is_pipe_alias() && cur.kind == TokenKind::Punctuation(PunctuationKind::ColonColon) {
             return false;
         }
 
         // Generic `<` and `>` glue tightly to their owner and contents.
-        if self.generic_close[prev_idx].is_some()
+        if self.generic_close[prev_idx] != 0
             && prev.kind == TokenKind::Punctuation(PunctuationKind::Less)
         {
             return false;
         }
-        if self.generic_close[cur_idx].is_some() {
+        if self.generic_close[cur_idx] != 0 {
             if cur.kind == TokenKind::Punctuation(PunctuationKind::Less) {
                 return false;
             }
@@ -1480,7 +1550,7 @@ impl<'a> Printer<'a> {
                 return false;
             }
         }
-        if self.generic_close[prev_idx].is_some()
+        if self.generic_close[prev_idx] != 0
             && prev.kind == TokenKind::Punctuation(PunctuationKind::Greater)
             && matches!(
                 cur.kind,
@@ -1639,46 +1709,58 @@ impl<'a> Printer<'a> {
         self.tokens[idx].kind == TokenKind::Identifier && self.tokens[idx].text == name
     }
 
+    #[inline]
     fn find_matching_delim(&self, open: usize, limit: usize) -> Option<usize> {
-        let (open_p, close_p) = match self.tokens[open].kind {
-            TokenKind::Punctuation(PunctuationKind::LeftParen) => {
-                (PunctuationKind::LeftParen, PunctuationKind::RightParen)
-            }
-            TokenKind::Punctuation(PunctuationKind::LeftBracket) => {
-                (PunctuationKind::LeftBracket, PunctuationKind::RightBracket)
-            }
-            TokenKind::Punctuation(PunctuationKind::LeftBrace) => {
-                (PunctuationKind::LeftBrace, PunctuationKind::RightBrace)
-            }
-            _ => return None,
-        };
-        let mut depth = 0usize;
-        for (i, tok) in self.tokens.iter().enumerate().take(limit).skip(open) {
-            if tok.kind == TokenKind::Punctuation(open_p) {
-                depth += 1;
-            } else if tok.kind == TokenKind::Punctuation(close_p) {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
+        if !matches!(
+            self.tokens[open].kind,
+            TokenKind::Punctuation(
+                PunctuationKind::LeftParen
+                    | PunctuationKind::LeftBracket
+                    | PunctuationKind::LeftBrace
+            )
+        ) {
+            return None;
+        }
+        let m = self.delim_match[open];
+        if m != 0 {
+            let close = (m - 1) as usize;
+            if close < limit {
+                return Some(close);
             }
         }
         None
     }
 
     fn find_top_level(&self, start: usize, end: usize, target: PunctuationKind) -> Option<usize> {
+        let mut i = start;
         let mut paren = 0usize;
         let mut bracket = 0usize;
         let mut brace = 0usize;
-        for (i, tok) in self.tokens.iter().enumerate().take(end).skip(start) {
-            if paren == 0
-                && bracket == 0
-                && brace == 0
-                && tok.kind == TokenKind::Punctuation(target)
-            {
-                return Some(i);
+        while i < end {
+            let kind = self.tokens[i].kind;
+            if paren == 0 && bracket == 0 && brace == 0 {
+                if kind == TokenKind::Punctuation(target) {
+                    return Some(i);
+                }
+                if matches!(
+                    kind,
+                    TokenKind::Punctuation(
+                        PunctuationKind::LeftParen
+                            | PunctuationKind::LeftBracket
+                            | PunctuationKind::LeftBrace
+                    )
+                ) {
+                    let m = self.delim_match[i];
+                    if m != 0 {
+                        let close = (m - 1) as usize;
+                        if close < end {
+                            i = close + 1;
+                            continue;
+                        }
+                    }
+                }
             }
-            match tok.kind {
+            match kind {
                 TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
                     paren = paren.saturating_sub(1)
@@ -1693,15 +1775,40 @@ impl<'a> Printer<'a> {
                 }
                 _ => {}
             }
+            i += 1;
         }
         None
     }
 
-    fn is_at_top_level(&self, start: usize, idx: usize) -> bool {
+    fn has_top_level_ident(&self, start: usize, end: usize, name: &str) -> bool {
+        let mut i = start;
         let mut paren = 0usize;
         let mut bracket = 0usize;
         let mut brace = 0usize;
-        for tok in self.tokens.iter().take(idx).skip(start) {
+        while i < end {
+            let tok = &self.tokens[i];
+            if paren == 0 && bracket == 0 && brace == 0 {
+                if tok.kind == TokenKind::Identifier && tok.text == name {
+                    return true;
+                }
+                if matches!(
+                    tok.kind,
+                    TokenKind::Punctuation(
+                        PunctuationKind::LeftParen
+                            | PunctuationKind::LeftBracket
+                            | PunctuationKind::LeftBrace
+                    )
+                ) {
+                    let m = self.delim_match[i];
+                    if m != 0 {
+                        let close = (m - 1) as usize;
+                        if close < end {
+                            i = close + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
             match tok.kind {
                 TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
@@ -1717,26 +1824,42 @@ impl<'a> Printer<'a> {
                 }
                 _ => {}
             }
+            i += 1;
         }
-        paren == 0 && bracket == 0 && brace == 0
+        false
     }
 
     fn find_decl_body_or_semi(&self, start: usize, end: usize) -> Option<usize> {
+        let mut i = start;
         let mut paren = 0usize;
         let mut bracket = 0usize;
         let mut brace = 0usize;
-        for (i, tok) in self.tokens.iter().enumerate().take(end).skip(start) {
-            if paren == 0
-                && bracket == 0
-                && brace == 0
-                && matches!(
-                    tok.kind,
+        while i < end {
+            let kind = self.tokens[i].kind;
+            if paren == 0 && bracket == 0 && brace == 0 {
+                if matches!(
+                    kind,
                     TokenKind::Punctuation(PunctuationKind::LeftBrace | PunctuationKind::Semicolon)
-                )
-            {
-                return Some(i);
+                ) {
+                    return Some(i);
+                }
+                if matches!(
+                    kind,
+                    TokenKind::Punctuation(
+                        PunctuationKind::LeftParen | PunctuationKind::LeftBracket
+                    )
+                ) {
+                    let m = self.delim_match[i];
+                    if m != 0 {
+                        let close = (m - 1) as usize;
+                        if close < end {
+                            i = close + 1;
+                            continue;
+                        }
+                    }
+                }
             }
-            match tok.kind {
+            match kind {
                 TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
                     paren = paren.saturating_sub(1)
@@ -1751,6 +1874,7 @@ impl<'a> Printer<'a> {
                 }
                 _ => {}
             }
+            i += 1;
         }
         None
     }
@@ -1766,8 +1890,9 @@ impl<'a> Printer<'a> {
                     | PunctuationKind::Arrow,
                 ) => break,
                 TokenKind::Punctuation(PunctuationKind::Less) => {
-                    if let Some(close) = self.generic_close[i] {
-                        i = close + 1;
+                    let gc = self.generic_close[i];
+                    if gc != 0 {
+                        i = gc as usize;
                         continue;
                     }
                     i += 1;
@@ -1806,14 +1931,10 @@ impl<'a> Printer<'a> {
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
                     bracket = bracket.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.generic_close[i].is_some() =>
-                {
+                TokenKind::Punctuation(PunctuationKind::Less) if self.generic_close[i] != 0 => {
                     angle += 1
                 }
-                TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.generic_close[i].is_some() =>
-                {
+                TokenKind::Punctuation(PunctuationKind::Greater) if self.generic_close[i] != 0 => {
                     angle = angle.saturating_sub(1)
                 }
                 _ => {}
@@ -1822,10 +1943,9 @@ impl<'a> Printer<'a> {
         end
     }
 
-    fn split_header_clauses(&self, start: usize, end: usize) -> Vec<(usize, usize)> {
-        let mut clauses = Vec::new();
+    fn split_header_clauses_into(&mut self, start: usize, end: usize) {
         if start >= end {
-            return clauses;
+            return;
         }
         let mut cur = start;
         let mut paren = 0usize;
@@ -1847,7 +1967,7 @@ impl<'a> Printer<'a> {
                         && kind == TokenKind::Punctuation(PunctuationKind::Arrow);
                     // Don't split on `reaches` inside a machine-type parameter.
                     if !in_terminates {
-                        clauses.push((cur, i));
+                        self.scratch_clauses.push((cur, i));
                         cur = i;
                     }
                 }
@@ -1865,23 +1985,18 @@ impl<'a> Printer<'a> {
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
                     brace = brace.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.generic_close[i].is_some() =>
-                {
+                TokenKind::Punctuation(PunctuationKind::Less) if self.generic_close[i] != 0 => {
                     angle += 1
                 }
-                TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.generic_close[i].is_some() =>
-                {
+                TokenKind::Punctuation(PunctuationKind::Greater) if self.generic_close[i] != 0 => {
                     angle = angle.saturating_sub(1)
                 }
                 _ => {}
             }
         }
         if cur < end {
-            clauses.push((cur, end));
+            self.scratch_clauses.push((cur, end));
         }
-        clauses
     }
 
     fn find_decl_clause_start(&self, start: usize, end: usize) -> usize {
@@ -1907,14 +2022,10 @@ impl<'a> Printer<'a> {
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
                     bracket = bracket.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.generic_close[i].is_some() =>
-                {
+                TokenKind::Punctuation(PunctuationKind::Less) if self.generic_close[i] != 0 => {
                     angle += 1
                 }
-                TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.generic_close[i].is_some() =>
-                {
+                TokenKind::Punctuation(PunctuationKind::Greater) if self.generic_close[i] != 0 => {
                     angle = angle.saturating_sub(1)
                 }
                 _ => {}
@@ -1923,10 +2034,9 @@ impl<'a> Printer<'a> {
         end
     }
 
-    fn split_decl_clauses(&self, start: usize, end: usize) -> Vec<(usize, usize)> {
-        let mut clauses = Vec::new();
+    fn split_decl_clauses_into(&mut self, start: usize, end: usize) {
         if start >= end {
-            return clauses;
+            return;
         }
         let mut cur = start;
         let mut paren = 0usize;
@@ -1940,7 +2050,7 @@ impl<'a> Printer<'a> {
                 && kind == TokenKind::Identifier
                 && matches!(self.tokens[i].text, "requires" | "ensures" | "access")
             {
-                clauses.push((cur, i));
+                self.scratch_clauses.push((cur, i));
                 cur = i;
             }
             match kind {
@@ -1952,49 +2062,59 @@ impl<'a> Printer<'a> {
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
                     bracket = bracket.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.generic_close[i].is_some() =>
-                {
+                TokenKind::Punctuation(PunctuationKind::Less) if self.generic_close[i] != 0 => {
                     angle += 1
                 }
-                TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.generic_close[i].is_some() =>
-                {
+                TokenKind::Punctuation(PunctuationKind::Greater) if self.generic_close[i] != 0 => {
                     angle = angle.saturating_sub(1)
                 }
                 _ => {}
             }
         }
         if cur < end {
-            clauses.push((cur, end));
+            self.scratch_clauses.push((cur, end));
         }
-        clauses
     }
 
-    /// Split a comma-separated range into `(item_start, item_end, optional_comma_idx)`.
-    fn split_comma_list(&self, start: usize, end: usize) -> Vec<(usize, usize, Option<usize>)> {
-        let mut items = Vec::new();
+    /// Split a comma-separated range into `(item_start, item_end, optional_comma_idx)` on `scratch_items`.
+    fn split_comma_list_into(&mut self, start: usize, end: usize) {
         if start >= end {
-            return items;
+            return;
         }
         let mut cur = start;
+        let mut i = start;
         let mut paren = 0usize;
         let mut bracket = 0usize;
         let mut brace = 0usize;
         let mut angle = 0usize;
-        for i in start..end {
+        while i < end {
             let kind = self.tokens[i].kind;
-            if paren == 0
-                && bracket == 0
-                && brace == 0
-                && angle == 0
-                && kind == TokenKind::Punctuation(PunctuationKind::Comma)
-            {
-                if cur < i {
-                    items.push((cur, i, Some(i)));
+            if paren == 0 && bracket == 0 && brace == 0 && angle == 0 {
+                if kind == TokenKind::Punctuation(PunctuationKind::Comma) {
+                    if cur < i {
+                        self.scratch_items.push((cur, i, Some(i)));
+                    }
+                    cur = i + 1;
+                    i += 1;
+                    continue;
                 }
-                cur = i + 1;
-                continue;
+                if matches!(
+                    kind,
+                    TokenKind::Punctuation(
+                        PunctuationKind::LeftParen
+                            | PunctuationKind::LeftBracket
+                            | PunctuationKind::LeftBrace
+                    )
+                ) {
+                    let m = self.delim_match[i];
+                    if m != 0 {
+                        let close = (m - 1) as usize;
+                        if close < end {
+                            i = close + 1;
+                            continue;
+                        }
+                    }
+                }
             }
             match kind {
                 TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
@@ -2009,35 +2129,26 @@ impl<'a> Printer<'a> {
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
                     brace = brace.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.generic_close[i].is_some() =>
-                {
+                TokenKind::Punctuation(PunctuationKind::Less) if self.generic_close[i] != 0 => {
                     angle += 1
                 }
-                TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.generic_close[i].is_some() =>
-                {
+                TokenKind::Punctuation(PunctuationKind::Greater) if self.generic_close[i] != 0 => {
                     angle = angle.saturating_sub(1)
                 }
                 _ => {}
             }
+            i += 1;
         }
         if cur < end {
-            items.push((cur, end, None));
+            self.scratch_items.push((cur, end, None));
         }
-        items
     }
 
-    fn split_transition_arms(
-        &self,
-        start: usize,
-        end: usize,
-    ) -> Vec<(usize, usize, Option<usize>)> {
-        let mut arms = Vec::new();
+    fn split_transition_arms_into(&mut self, start: usize, end: usize) {
         let mut pos = start;
         while pos < end {
             let Some(arrow) = self.find_top_level(pos, end, PunctuationKind::Arrow) else {
-                arms.push((pos, end, None));
+                self.scratch_items.push((pos, end, None));
                 break;
             };
             // Check if RHS begins directly with `{ ... }`.
@@ -2049,24 +2160,23 @@ impl<'a> Printer<'a> {
                     && self.tokens[rbrace + 1].kind
                         == TokenKind::Punctuation(PunctuationKind::Comma)
                 {
-                    arms.push((pos, rbrace + 1, Some(rbrace + 1)));
+                    self.scratch_items.push((pos, rbrace + 1, Some(rbrace + 1)));
                     pos = rbrace + 2;
                 } else {
-                    arms.push((pos, rbrace + 1, None));
+                    self.scratch_items.push((pos, rbrace + 1, None));
                     pos = rbrace + 1;
                 }
                 continue;
             }
             // Otherwise scan for top-level `,`.
             if let Some(comma) = self.find_top_level(arrow + 1, end, PunctuationKind::Comma) {
-                arms.push((pos, comma, Some(comma)));
+                self.scratch_items.push((pos, comma, Some(comma)));
                 pos = comma + 1;
             } else {
-                arms.push((pos, end, None));
+                self.scratch_items.push((pos, end, None));
                 break;
             }
         }
-        arms
     }
 
     fn measure_inline_width(&self, start: usize, end: usize) -> usize {
@@ -2078,7 +2188,7 @@ impl<'a> Printer<'a> {
             if i > start && self.needs_space(i - 1, i) {
                 width += 1;
             }
-            for c in &self.tokens[i].inline_comments_before {
+            for c in self.model.inline_comments_before(i) {
                 width += c.text.len() + 2;
             }
             width += self.tokens[i].text.len();
@@ -2088,13 +2198,13 @@ impl<'a> Printer<'a> {
 
     fn range_has_internal_comments(&self, start: usize, end: usize) -> bool {
         for (i, tok) in self.tokens.iter().enumerate().take(end).skip(start) {
-            if i > start && !tok.leading_comments.is_empty() {
+            if i > start && tok.has_leading_comments() {
                 return true;
             }
-            if i > start && !tok.inline_comments_before.is_empty() {
+            if i > start && tok.has_inline_comments() {
                 return true;
             }
-            if i + 1 < end && tok.trailing_comment.is_some() {
+            if i + 1 < end && tok.has_trailing_comment() {
                 return true;
             }
         }
@@ -2109,10 +2219,10 @@ impl<'a> Printer<'a> {
             ) {
                 return true;
             }
-            if i > start && !tok.leading_comments.is_empty() {
+            if i > start && tok.has_leading_comments() {
                 return true;
             }
-            if let Some(c) = tok.trailing_comment
+            if let Some(c) = self.model.trailing_comment(i)
                 && c.kind == CommentKind::Line
                 && i + 1 < end
             {
@@ -2123,26 +2233,30 @@ impl<'a> Printer<'a> {
     }
 }
 
+#[inline]
 fn would_glue_punctuation(prev: TokenKind, cur: TokenKind) -> bool {
     let (TokenKind::Punctuation(a), TokenKind::Punctuation(b)) = (prev, cur) else {
         return false;
     };
-    let mut buf = [0u8; 8];
-    let a_bytes = a.lexeme().as_bytes();
-    let b_bytes = b.lexeme().as_bytes();
-    if a_bytes.len() + b_bytes.len() > buf.len() {
-        return false;
+    let b0 = b.lexeme().as_bytes()[0];
+    match a {
+        PunctuationKind::Plus | PunctuationKind::Asterisk | PunctuationKind::Percent => {
+            matches!(b0, b'%' | b'|' | b'!' | b'=')
+        }
+        PunctuationKind::Minus => matches!(b0, b'%' | b'|' | b'!' | b'>' | b'='),
+        PunctuationKind::Slash => matches!(b0, b'%' | b'|' | b'!' | b'=' | b'/' | b'*'),
+        PunctuationKind::Less => matches!(b0, b'<' | b'='),
+        PunctuationKind::LessLess => matches!(b0, b'%' | b'|' | b'!'),
+        PunctuationKind::Colon => b0 == b':',
+        PunctuationKind::Dot => b0 == b'.',
+        PunctuationKind::DotDot
+        | PunctuationKind::Equal
+        | PunctuationKind::Exclamation
+        | PunctuationKind::Greater => b0 == b'=',
+        PunctuationKind::Ampersand => b0 == b'&',
+        PunctuationKind::Pipe => b0 == b'|',
+        _ => false,
     }
-    buf[..a_bytes.len()].copy_from_slice(a_bytes);
-    buf[a_bytes.len()..a_bytes.len() + b_bytes.len()].copy_from_slice(b_bytes);
-    let combined = &buf[..a_bytes.len() + b_bytes.len()];
-    if combined.starts_with(b"//") || combined.starts_with(b"/*") {
-        return true;
-    }
-    if let Some((matched, _)) = PunctuationKind::matching_prefix(combined) {
-        return matched.len() > a_bytes.len();
-    }
-    false
 }
 
 fn is_machine_clause_keyword(text: &str) -> bool {
@@ -2200,31 +2314,45 @@ fn is_keyword_like_space_before_bracket(text: &str) -> bool {
     )
 }
 
-/// Precompute which `|` tokens form module qualifiers `|alias|::`.
-fn compute_pipe_aliases(tokens: &[CodeToken<'_>]) -> Vec<bool> {
-    let mut flags = vec![false; tokens.len()];
-    let mut i = 0usize;
-    while i + 3 < tokens.len() {
-        if tokens[i].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
-            && tokens[i + 1].kind == TokenKind::Identifier
-            && tokens[i + 2].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
-            && tokens[i + 3].kind == TokenKind::Punctuation(PunctuationKind::ColonColon)
-        {
-            flags[i] = true;
-            flags[i + 1] = true;
-            flags[i + 2] = true;
-            i += 3;
-            continue;
+/// Precompute 1-based matching delimiter indices for `( )`, `[ ]`, `{ }` in O(N).
+fn compute_delim_match(tokens: &[CodeToken<'_>]) -> Vec<u32> {
+    let mut matched = vec![0u32; tokens.len()];
+    let mut stack: Vec<(usize, PunctuationKind)> = Vec::with_capacity(64);
+    for (i, tok) in tokens.iter().enumerate() {
+        match tok.kind {
+            TokenKind::Punctuation(PunctuationKind::LeftParen) => {
+                stack.push((i, PunctuationKind::RightParen));
+            }
+            TokenKind::Punctuation(PunctuationKind::LeftBracket) => {
+                stack.push((i, PunctuationKind::RightBracket));
+            }
+            TokenKind::Punctuation(PunctuationKind::LeftBrace) => {
+                stack.push((i, PunctuationKind::RightBrace));
+            }
+            TokenKind::Punctuation(
+                close @ (PunctuationKind::RightParen
+                | PunctuationKind::RightBracket
+                | PunctuationKind::RightBrace),
+            ) => {
+                if let Some(&(open_idx, expected)) = stack.last()
+                    && expected == close
+                {
+                    stack.pop();
+                    matched[open_idx] = (i + 1) as u32;
+                    matched[i] = (open_idx + 1) as u32;
+                }
+            }
+            _ => {}
         }
-        i += 1;
     }
-    flags
+    matched
 }
 
 /// Precompute matching `<` / `>` pairs that represent generic parameter or
 /// argument lists (as opposed to comparison operators `<` / `>` or shifts `>>`).
-fn compute_generic_brackets(tokens: &[CodeToken<'_>]) -> Vec<Option<usize>> {
-    let mut pairs = vec![None; tokens.len()];
+/// Stored as dense 1-based `u32` indices (`0` = none).
+fn compute_generic_brackets(tokens: &[CodeToken<'_>], delim_match: &[u32]) -> Vec<u32> {
+    let mut pairs = vec![0u32; tokens.len()];
     for i in 0..tokens.len() {
         if tokens[i].kind != TokenKind::Punctuation(PunctuationKind::Less) {
             continue;
@@ -2232,9 +2360,9 @@ fn compute_generic_brackets(tokens: &[CodeToken<'_>]) -> Vec<Option<usize>> {
         if !can_open_generics(tokens, i) {
             continue;
         }
-        if let Some(close) = match_generic_close(tokens, i) {
-            pairs[i] = Some(close);
-            pairs[close] = Some(i);
+        if let Some(close) = match_generic_close(tokens, delim_match, i) {
+            pairs[i] = (close + 1) as u32;
+            pairs[close] = (i + 1) as u32;
         }
     }
     pairs
@@ -2276,12 +2404,28 @@ fn can_open_generics(tokens: &[CodeToken<'_>], lt_idx: usize) -> bool {
     ) || (prev.kind == TokenKind::Identifier && prev.text == "domain")
 }
 
-fn match_generic_close(tokens: &[CodeToken<'_>], lt_idx: usize) -> Option<usize> {
+fn match_generic_close(
+    tokens: &[CodeToken<'_>],
+    delim_match: &[u32],
+    lt_idx: usize,
+) -> Option<usize> {
     let mut angle = 0usize;
     let mut paren = 0usize;
     let mut bracket = 0usize;
-    for i in lt_idx..tokens.len() {
+    let mut i = lt_idx;
+    while i < tokens.len() {
         let kind = tokens[i].kind;
+        if paren == 0
+            && bracket == 0
+            && matches!(
+                kind,
+                TokenKind::Punctuation(PunctuationKind::LeftParen | PunctuationKind::LeftBracket)
+            )
+            && delim_match[i] != 0
+        {
+            i = delim_match[i] as usize;
+            continue;
+        }
         match kind {
             TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
             TokenKind::Punctuation(PunctuationKind::RightParen) => {
@@ -2330,6 +2474,7 @@ fn match_generic_close(tokens: &[CodeToken<'_>], lt_idx: usize) -> Option<usize>
             }
             _ => {}
         }
+        i += 1;
     }
     None
 }

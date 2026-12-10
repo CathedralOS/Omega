@@ -1,0 +1,1556 @@
+// Output buffer, comment/gap emitters, and leaf formatters for `printer.omg`.
+
+use format/rules.omg as rl;
+use format/stream.omg as st;
+use format/scan.omg as sc;
+
+public data OutBuf [copy] {
+    len: u64;
+    line_start: u64;
+    overflow: bool;
+}
+
+// --- Low-level output buffer helpers ----------------------------------------
+
+public machine col(
+    ob: @OutBuf
+) -> u64
+    terminates?
+{
+    match ob.len >= ob.line_start {
+        true -> ob.len - ob.line_start,
+        _ -> 0
+    }
+}
+
+public machine last_byte(
+    out: @[u8],
+    ob: @OutBuf
+) -> u8
+    terminates?
+{
+    transition ob.len > 0 && ob.len - 1 < out.length {
+        true -> get_b(out, ob.len - 1),
+        _ -> 0
+    }
+    machine get_b(
+        out: @[u8],
+        idx: u64
+    ) -> u8
+        requires idx < out.length
+        terminates?
+    {
+        out[idx]
+    }
+}
+
+public machine ends_with_double_nl(
+    out: @[u8],
+    ob: @OutBuf
+) -> bool
+    terminates?
+{
+    transition ob.len >= 2 && ob.len <= out.length {
+        true -> chk(out, ob.len),
+        _ -> false
+    }
+    machine chk(
+        out: @[u8],
+        n: u64
+    ) -> bool
+        requires n >= 2, n <= out.length
+        terminates?
+    {
+        out[n - 2] == 10 && out[n - 1] == 10
+    }
+}
+
+public machine push_byte(
+    out: @mutable [u8],
+    ob: @mutable OutBuf,
+    b: u8
+)
+    terminates?
+{
+    let cur_len: u64 = ob.len;
+    transition !ob.overflow && cur_len < out.length {
+        true -> write_b(out, ob, cur_len, b),
+        _ -> {
+            ob.overflow = true;
+        }
+    }
+    machine write_b(
+        out: @mutable [u8],
+        ob: @mutable OutBuf,
+        i: u64,
+        b: u8
+    )
+        requires i < out.length
+        terminates?
+    {
+        out[i] = b;
+        ob.len = i + 1;
+    }
+}
+
+public machine push_span(
+    src: @[u8],
+    start: u64,
+    len: u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    let cur_len: u64 = ob.len;
+    transition !ob.overflow && start <= src.length && len <= src.length - start && cur_len <= out.length && len <= out.length - cur_len {
+        true -> copy_loop(src, start, len, out, ob, cur_len, 0),
+        _ -> {
+            ob.overflow = true;
+        }
+    }
+    machine copy_loop(
+        src: @[u8],
+        base_s: u64,
+        len: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf,
+        base_d: u64,
+        i: u64
+    )
+        requires base_s <= src.length, len <= src.length - base_s, base_d <= out.length, len <= out.length - base_d
+        terminates?
+    {
+        transition i < len {
+            true -> copy_step(src, base_s, len, out, ob, base_d, i),
+            _ -> {
+                ob.len = base_d + len;
+            }
+        }
+    }
+    machine copy_step(
+        src: @[u8],
+        base_s: u64,
+        len: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf,
+        base_d: u64,
+        i: u64
+    )
+        requires i < len, base_s <= src.length, len <= src.length - base_s, base_d <= out.length, len <= out.length - base_d
+        terminates?
+    {
+        out[base_d + i] = src[base_s + i];
+        copy_loop(src, base_s, len, out, ob, base_d, i + 1)
+    }
+}
+
+public machine push_newline(
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    trim_spaces(out, ob);
+    push_byte(out, ob, 10);
+    ob.line_start = ob.len;
+
+    machine trim_spaces(
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        terminates?
+    {
+        transition ob.len > 0 && last_byte(out, ob) == 32 {
+            true -> {
+                ob.len = ob.len - 1;
+                trim_spaces(out, ob)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine push_indent(
+    out: @mutable [u8],
+    ob: @mutable OutBuf,
+    indent: u64
+)
+    terminates?
+{
+    walk(out, ob, indent)
+    machine walk(
+        out: @mutable [u8],
+        ob: @mutable OutBuf,
+        rem: u64
+    )
+        terminates?
+    {
+        transition rem > 0 && !ob.overflow {
+            true -> {
+                push_byte(out, ob, 32);
+                walk(out, ob, rem - 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine start_line(
+    out: @mutable [u8],
+    ob: @mutable OutBuf,
+    indent: u64
+)
+    terminates?
+{
+    match ob.len > 0 && last_byte(out, ob) != 10 {
+        true -> push_newline(out, ob),
+        _ -> {
+        }
+    };
+    push_indent(out, ob, indent);
+}
+
+public machine ensure_blank_line(
+    rules: |rl|::FormatRules,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    transition ob.len == 0 || rules.max_blank_lines == 0 {
+        true -> {
+        },
+        _ -> {
+            match last_byte(out, ob) != 10 {
+                true -> push_newline(out, ob),
+                _ -> {
+                }
+            };
+            match !ends_with_double_nl(out, ob) {
+                true -> {
+                    push_byte(out, ob, 10);
+                    ob.line_start = ob.len;
+                },
+                _ -> {
+                }
+            };
+        }
+    }
+}
+
+public machine add_indent(
+    indent: u64,
+    delta: u64
+) -> u64
+    terminates?
+{
+    match indent <= 1024 && delta <= 1024 {
+        true -> indent + delta,
+        _ -> 1024
+    }
+}
+
+public machine inc_idx(
+    x: u64
+) -> u64
+    terminates?
+{
+    match x < 4294967295u64 {
+        true -> x + 1,
+        _ -> x
+    }
+}
+
+public machine emit_leading_comments_and_blank(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    comments: @[|st|::Comment],
+    rules: |rl|::FormatRules,
+    idx: u64,
+    indent: u64,
+    allow_leading_blank: bool,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    transition idx < tokens.length {
+        true -> run(src, tokens, comments, rules, idx, indent, allow_leading_blank, out, ob),
+        _ -> {
+        }
+    }
+    machine run(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        comments: @[|st|::Comment],
+        rules: |rl|::FormatRules,
+        idx: u64,
+        indent: u64,
+        allow_leading_blank: bool,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires idx < tokens.length
+        terminates?
+    {
+        let tok: |st|::CodeToken = tokens[idx];
+        let tok_blank: bool = (tok.flags & |st|::FLAG_BLANK_BEFORE) != 0;
+        transition tok.leading_len > 0 {
+            true -> {
+                emit_loop(src, comments, rules, tok.leading_start as u64, tok.leading_len as u64, 0, indent, allow_leading_blank, out, ob);
+                match tok_blank {
+                    true -> ensure_blank_line(rules, out, ob),
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+                match allow_leading_blank && tok_blank {
+                    true -> ensure_blank_line(rules, out, ob),
+                    _ -> {
+                    }
+                };
+            }
+        }
+    }
+    machine emit_loop(
+        src: @[u8],
+        comments: @[|st|::Comment],
+        rules: |rl|::FormatRules,
+        base: u64,
+        cnt: u64,
+        ci: u64,
+        indent: u64,
+        allow_leading_blank: bool,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        terminates?
+    {
+        transition ci < cnt && base <= comments.length && ci < comments.length - base {
+            true -> emit_one(src, comments, rules, base, cnt, ci, indent, allow_leading_blank, out, ob),
+            _ -> {
+            }
+        }
+    }
+    machine emit_one(
+        src: @[u8],
+        comments: @[|st|::Comment],
+        rules: |rl|::FormatRules,
+        base: u64,
+        cnt: u64,
+        ci: u64,
+        indent: u64,
+        allow_leading_blank: bool,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires base <= comments.length, ci < comments.length - base
+        terminates?
+    {
+        let c: |st|::Comment = comments[base + ci];
+        match (ci > 0 || allow_leading_blank) && c.blank_line_before != 0 {
+            true -> ensure_blank_line(rules, out, ob),
+            _ -> {
+            }
+        };
+        start_line(out, ob, indent);
+        push_span(src, c.start as u64, c.len as u64, out, ob);
+        push_newline(out, ob);
+        emit_loop(src, comments, rules, base, cnt, ci + 1, indent, allow_leading_blank, out, ob)
+    }
+}
+
+public machine emit_inline_comments_before(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    comments: @[|st|::Comment],
+    idx: u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    transition idx < tokens.length {
+        true -> run(src, tokens, comments, idx, out, ob),
+        _ -> {
+        }
+    }
+    machine run(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        comments: @[|st|::Comment],
+        idx: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires idx < tokens.length
+        terminates?
+    {
+        let tok: |st|::CodeToken = tokens[idx];
+        walk(src, comments, tok.inline_start as u64, tok.inline_len as u64, 0, out, ob)
+    }
+    machine walk(
+        src: @[u8],
+        comments: @[|st|::Comment],
+        base: u64,
+        cnt: u64,
+        ci: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        terminates?
+    {
+        transition ci < cnt && base <= comments.length && ci < comments.length - base {
+            true -> step(src, comments, base, cnt, ci, out, ob),
+            _ -> {
+            }
+        }
+    }
+    machine step(
+        src: @[u8],
+        comments: @[|st|::Comment],
+        base: u64,
+        cnt: u64,
+        ci: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires base <= comments.length, ci < comments.length - base
+        terminates?
+    {
+        let lb: u8 = last_byte(out, ob);
+        let need_sp: bool = ob.len > 0 && lb != 32 && lb != 10 && lb != 40 && lb != 91;
+        match need_sp {
+            true -> push_byte(out, ob, 32),
+            _ -> {
+            }
+        };
+        let c: |st|::Comment = comments[base + ci];
+        push_span(src, c.start as u64, c.len as u64, out, ob);
+        push_byte(out, ob, 32);
+        walk(src, comments, base, cnt, ci + 1, out, ob)
+    }
+}
+
+public machine emit_trailing_comment(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    comments: @[|st|::Comment],
+    idx: u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    transition idx < tokens.length {
+        true -> run(src, tokens, comments, idx, out, ob),
+        _ -> {
+        }
+    }
+    machine run(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        comments: @[|st|::Comment],
+        idx: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires idx < tokens.length
+        terminates?
+    {
+        let tid1: u32 = tokens[idx].trailing_idx;
+        transition tid1 > 0 && ((tid1 - 1) as u64) < comments.length {
+            true -> do_emit(src, comments, (tid1 - 1) as u64, out, ob),
+            _ -> {
+            }
+        }
+    }
+    machine do_emit(
+        src: @[u8],
+        comments: @[|st|::Comment],
+        cidx: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires cidx < comments.length
+        terminates?
+    {
+        let c: |st|::Comment = comments[cidx];
+        push_byte(out, ob, 32);
+        push_span(src, c.start as u64, c.len as u64, out, ob);
+    }
+}
+
+public machine emit_eof_comments(
+    src: @[u8],
+    comments: @[|st|::Comment],
+    meta: |st|::TokenModelMeta,
+    rules: |rl|::FormatRules,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    emit_slice(src, comments, rules, meta.eof_lead_start as u64, meta.eof_lead_len as u64, 0, out, ob);
+    emit_slice(src, comments, rules, meta.eof_inline_start as u64, meta.eof_inline_len as u64, 0, out, ob);
+
+    machine emit_slice(
+        src: @[u8],
+        comments: @[|st|::Comment],
+        rules: |rl|::FormatRules,
+        base: u64,
+        cnt: u64,
+        ci: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        terminates?
+    {
+        transition ci < cnt && base <= comments.length && ci < comments.length - base {
+            true -> step(src, comments, rules, base, cnt, ci, out, ob),
+            _ -> {
+            }
+        }
+    }
+    machine step(
+        src: @[u8],
+        comments: @[|st|::Comment],
+        rules: |rl|::FormatRules,
+        base: u64,
+        cnt: u64,
+        ci: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires base <= comments.length, ci < comments.length - base
+        terminates?
+    {
+        let c: |st|::Comment = comments[base + ci];
+        match {
+            c.blank_line_before != 0 -> ensure_blank_line(rules, out, ob),
+            ob.len > 0 && last_byte(out, ob) != 10 -> push_newline(out, ob),
+            _ -> {
+            }
+        };
+        push_span(src, c.start as u64, c.len as u64, out, ob);
+        push_newline(out, ob);
+        emit_slice(src, comments, rules, base, cnt, ci + 1, out, ob)
+    }
+}
+
+public machine emit_token_text(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    comments: @[|st|::Comment],
+    idx: u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    transition idx < tokens.length {
+        true -> run(src, tokens, comments, idx, out, ob),
+        _ -> {
+        }
+    }
+    machine run(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        comments: @[|st|::Comment],
+        idx: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires idx < tokens.length
+        terminates?
+    {
+        emit_inline_comments_before(src, tokens, comments, idx, out, ob);
+        let tok: |st|::CodeToken = tokens[idx];
+        push_span(src, tok.start as u64, tok.len as u64, out, ob);
+    }
+}
+
+public machine has_trailing(
+    tokens: @[|st|::CodeToken],
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition idx < tokens.length {
+        true -> chk(tokens, idx),
+        _ -> false
+    }
+    machine chk(
+        tokens: @[|st|::CodeToken],
+        idx: u64
+    ) -> bool
+        requires idx < tokens.length
+        terminates?
+    {
+        tokens[idx].trailing_idx != 0
+    }
+}
+
+public machine has_leading(
+    tokens: @[|st|::CodeToken],
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition idx < tokens.length {
+        true -> chk(tokens, idx),
+        _ -> false
+    }
+    machine chk(
+        tokens: @[|st|::CodeToken],
+        idx: u64
+    ) -> bool
+        requires idx < tokens.length
+        terminates?
+    {
+        tokens[idx].leading_len > 0
+    }
+}
+
+public machine has_inline(
+    tokens: @[|st|::CodeToken],
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition idx < tokens.length {
+        true -> chk(tokens, idx),
+        _ -> false
+    }
+    machine chk(
+        tokens: @[|st|::CodeToken],
+        idx: u64
+    ) -> bool
+        requires idx < tokens.length
+        terminates?
+    {
+        tokens[idx].inline_len > 0
+    }
+}
+
+public machine emit_gap(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    tok_cnt: u64,
+    comments: @[|st|::Comment],
+    generic_close: @[u32],
+    rules: |rl|::FormatRules,
+    prev1: u64,
+    cur_idx: u64,
+    indent: u64,
+    is_first: bool,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    let broke0: bool = match prev1 > 0 && has_trailing(tokens, prev1 - 1) {
+        true -> {
+            emit_trailing_comment(src, tokens, comments, prev1 - 1, out, ob);
+            true
+        },
+        _ -> false
+    };
+    let broke: bool = match !is_first && has_leading(tokens, cur_idx) {
+        true -> {
+            emit_leading_comments_and_blank(src, tokens, comments, rules, cur_idx, indent, false, out, ob);
+            true
+        },
+        _ -> broke0
+    };
+    match {
+        broke -> start_line(out, ob, indent),
+        prev1 > 0 && |sc|::needs_space(src, tokens, tok_cnt, generic_close, prev1 - 1, cur_idx) -> push_byte(out, ob, 32),
+        _ -> {
+        }
+    };
+}
+
+public machine emit_token_in_expr(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    tok_cnt: u64,
+    comments: @[|st|::Comment],
+    generic_close: @[u32],
+    rules: |rl|::FormatRules,
+    idx: u64,
+    prev1: u64,
+    indent: u64,
+    is_first: bool,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    emit_gap(src, tokens, tok_cnt, comments, generic_close, rules, prev1, idx, indent, is_first, out, ob);
+    emit_token_text(src, tokens, comments, idx, out, ob);
+}
+
+public machine format_inline_tokens(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    tok_cnt: u64,
+    comments: @[|st|::Comment],
+    generic_close: @[u32],
+    rules: |rl|::FormatRules,
+    start: u64,
+    end: u64,
+    indent: u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    walk(src, tokens, tok_cnt, comments, generic_close, rules, start, start, end, 0, indent, out, ob)
+    machine walk(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        tok_cnt: u64,
+        comments: @[|st|::Comment],
+        generic_close: @[u32],
+        rules: |rl|::FormatRules,
+        start: u64,
+        i: u64,
+        end: u64,
+        prev1: u64,
+        indent: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        terminates?
+    {
+        transition i < end && !ob.overflow {
+            true -> {
+                emit_token_in_expr(src, tokens, tok_cnt, comments, generic_close, rules, i, prev1, indent, i == start, out, ob);
+                walk(src, tokens, tok_cnt, comments, generic_close, rules, start, i + 1, end, i + 1, indent, out, ob)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine emit_range_tokens(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    tok_cnt: u64,
+    comments: @[|st|::Comment],
+    generic_close: @[u32],
+    rules: |rl|::FormatRules,
+    from: u64,
+    to: u64,
+    prev1_in: u64,
+    first_idx: u64,
+    indent: u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+) -> u64
+    terminates?
+{
+    walk(src, tokens, tok_cnt, comments, generic_close, rules, from, to, prev1_in, first_idx, indent, out, ob)
+    machine walk(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        tok_cnt: u64,
+        comments: @[|st|::Comment],
+        generic_close: @[u32],
+        rules: |rl|::FormatRules,
+        i: u64,
+        to: u64,
+        prev1: u64,
+        first_idx: u64,
+        indent: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    ) -> u64
+        terminates?
+    {
+        transition i < to && !ob.overflow {
+            true -> {
+                emit_token_in_expr(src, tokens, tok_cnt, comments, generic_close, rules, i, prev1, indent, i == first_idx, out, ob);
+                walk(src, tokens, tok_cnt, comments, generic_close, rules, i + 1, to, i + 1, first_idx, indent, out, ob)
+            },
+            _ -> prev1
+        }
+    }
+}
+
+public machine emit_list_item_comma_and_trailing(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    comments: @[|st|::Comment],
+    rules: |rl|::FormatRules,
+    item_start: u64,
+    item_end: u64,
+    comma1: u64,
+    is_last: bool,
+    indent: u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    transition comma1 > 0 {
+        true -> {
+            let c_idx: u64 = comma1 - 1;
+            let keep_comma: bool = !is_last || rules.trailing_comma != |rl|::TRAILING_COMMA_NEVER;
+            let item_has_tr: bool = item_end > item_start && has_trailing(tokens, item_end - 1);
+            let comma_has_ld: bool = has_leading(tokens, c_idx);
+            match item_has_tr {
+                true -> emit_trailing_comment(src, tokens, comments, item_end - 1, out, ob),
+                _ -> {
+                }
+            };
+            match comma_has_ld {
+                true -> emit_leading_comments_and_blank(src, tokens, comments, rules, c_idx, indent, false, out, ob),
+                _ -> {
+                }
+            };
+            match keep_comma {
+                true -> {
+                    match item_has_tr || comma_has_ld {
+                        true -> start_line(out, ob, indent),
+                        _ -> {
+                        }
+                    };
+                    emit_token_text(src, tokens, comments, c_idx, out, ob);
+                    emit_trailing_comment(src, tokens, comments, c_idx, out, ob);
+                },
+                _ -> {
+                    let has_inl: bool = has_inline(tokens, c_idx);
+                    let has_tr: bool = has_trailing(tokens, c_idx);
+                    match (item_has_tr || comma_has_ld) && (has_inl || has_tr) {
+                        true -> start_line(out, ob, indent),
+                        _ -> {
+                        }
+                    };
+                    emit_inline_comments_before(src, tokens, comments, c_idx, out, ob);
+                    emit_trailing_comment(src, tokens, comments, c_idx, out, ob);
+                }
+            };
+        },
+        _ -> {
+            match item_end > item_start {
+                true -> emit_trailing_comment(src, tokens, comments, item_end - 1, out, ob),
+                _ -> {
+                }
+            };
+        }
+    }
+}
+
+public machine emit_inline_list_items(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    tok_cnt: u64,
+    comments: @[|st|::Comment],
+    generic_close: @[u32],
+    rules: |rl|::FormatRules,
+    scratch: @[|sc|::ListItem],
+    base: u64,
+    cnt: u64,
+    indent: u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    walk(src, tokens, tok_cnt, comments, generic_close, rules, scratch, base, cnt, 0, indent, out, ob)
+    machine walk(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        tok_cnt: u64,
+        comments: @[|st|::Comment],
+        generic_close: @[u32],
+        rules: |rl|::FormatRules,
+        scratch: @[|sc|::ListItem],
+        base: u64,
+        cnt: u64,
+        idx: u64,
+        indent: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        terminates?
+    {
+        transition idx < cnt && base <= scratch.length && idx < scratch.length - base && !ob.overflow {
+            true -> step(src, tokens, tok_cnt, comments, generic_close, rules, scratch, base, cnt, idx, indent, out, ob),
+            _ -> {
+            }
+        }
+    }
+    machine step(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        tok_cnt: u64,
+        comments: @[|st|::Comment],
+        generic_close: @[u32],
+        rules: |rl|::FormatRules,
+        scratch: @[|sc|::ListItem],
+        base: u64,
+        cnt: u64,
+        idx: u64,
+        indent: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires base <= scratch.length, idx < scratch.length - base
+        terminates?
+    {
+        let it: |sc|::ListItem = scratch[base + idx];
+        match idx > 0 {
+            true -> push_byte(out, ob, 32),
+            _ -> {
+            }
+        };
+        format_inline_tokens(src, tokens, tok_cnt, comments, generic_close, rules, it.start as u64, it.end as u64, indent, out, ob);
+        match it.comma > 0 && (idx + 1 < cnt || rules.trailing_comma != |rl|::TRAILING_COMMA_NEVER) {
+            true -> emit_token_text(src, tokens, comments, (it.comma - 1) as u64, out, ob),
+            _ -> {
+            }
+        };
+        walk(src, tokens, tok_cnt, comments, generic_close, rules, scratch, base, cnt, idx + 1, indent, out, ob)
+    }
+}
+
+// --- Non-recursive item formatters (`use`, `clause`, `params`, `asm_body`) --
+
+public machine redundant_import_alias_start(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    rules: |rl|::FormatRules,
+    start: u64,
+    item_end: u64
+) -> u64
+    terminates?
+{
+    transition rules.redundant_import_alias == |rl|::REDUNDANT_ALIAS_STRIP && item_end >= 7 && start <= item_end - 7 && item_end <= tokens.length {
+        true -> chk(src, tokens, item_end - 1),
+        _ -> 0
+    }
+    machine chk(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        semi: u64
+    ) -> u64
+        requires semi >= 6, semi < tokens.length
+        terminates?
+    {
+        let alias_idx: u64 = semi - 1;
+        let as_idx: u64 = semi - 2;
+        let omg_idx: u64 = semi - 3;
+        let dot_idx: u64 = semi - 4;
+        let stem_idx: u64 = semi - 5;
+        let prev_stem: u64 = semi - 6;
+        let s_omg: [u8; 3] = "omg";
+        let ok_shape: bool = tokens[semi].kind == |st|::FK_SEMI && tokens[alias_idx].kind == |st|::FK_IDENT && tokens[as_idx].kind == |st|::FK_KW_AS
+            && tokens[omg_idx].kind == |st|::FK_IDENT && |st|::span_eq_bytes(src, tokens[omg_idx].start as u64, tokens[omg_idx].len as u64, @s_omg[..])
+            && tokens[dot_idx].kind == |st|::FK_DOT && tokens[stem_idx].kind == |st|::FK_IDENT && (tokens[prev_stem].kind == |st|::FK_KW_USE || tokens[prev_stem].kind == |st|::FK_SLASH);
+        let same_name: bool = ok_shape && |st|::spans_eq(
+            src,
+            tokens[stem_idx].start as u64,
+            tokens[stem_idx].len as u64,
+            src,
+            tokens[alias_idx].start as u64,
+            tokens[alias_idx].len as u64
+        );
+        match same_name && as_idx < 4294967294u64 {
+            true -> as_idx + 1,
+            _ -> 0
+        }
+    }
+}
+
+public machine format_use_item(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    comments: @[|st|::Comment],
+    delim_match: @[u32],
+    rules: |rl|::FormatRules,
+    start: u64,
+    end: u64,
+    indent: u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+) -> u64
+    terminates?
+{
+    start_line(out, ob, indent);
+    let semi1: u64 = |sc|::find_top_level(tokens, delim_match, start, end, |st|::FK_SEMI);
+    let item_end: u64 = match semi1 > 0 {
+        true -> semi1,
+        _ -> end
+    };
+    let skip_as1: u64 = redundant_import_alias_start(src, tokens, rules, start, item_end);
+    let cont_ind: u64 = add_indent(indent, rules.indent_width);
+    walk(src, tokens, comments, rules, start, item_end, skip_as1, cont_ind, start, 0, false, out, ob);
+    push_newline(out, ob);
+    item_end
+
+    machine walk(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        comments: @[|st|::Comment],
+        rules: |rl|::FormatRules,
+        start: u64,
+        item_end: u64,
+        skip_as1: u64,
+        cont_ind: u64,
+        i: u64,
+        prev_emitted1: u64,
+        broke_in: bool,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        terminates?
+    {
+        transition i < item_end && !ob.overflow {
+            true -> step(src, tokens, comments, rules, start, item_end, skip_as1, cont_ind, i, prev_emitted1, broke_in, out, ob),
+            _ -> {
+            }
+        }
+    }
+    machine step(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        comments: @[|st|::Comment],
+        rules: |rl|::FormatRules,
+        start: u64,
+        item_end: u64,
+        skip_as1: u64,
+        cont_ind: u64,
+        i: u64,
+        prev_emitted1: u64,
+        broke_in: bool,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires i < item_end
+        terminates?
+    {
+        let skipped: bool = skip_as1 > 0 && (i == skip_as1 - 1 || i == skip_as1);
+        let b1: bool = match i > start && has_trailing(tokens, i - 1) {
+            true -> {
+                emit_trailing_comment(src, tokens, comments, i - 1, out, ob);
+                true
+            },
+            _ -> broke_in
+        };
+        let b2: bool = match i > start && has_leading(tokens, i) {
+            true -> {
+                emit_leading_comments_and_blank(src, tokens, comments, rules, i, cont_ind, false, out, ob);
+                true
+            },
+            _ -> b1
+        };
+        transition skipped {
+            true -> {
+                let b3: bool = match has_inline(tokens, i) {
+                    true -> {
+                        match b2 {
+                            true -> start_line(out, ob, cont_ind),
+                            _ -> {
+                            }
+                        };
+                        emit_inline_comments_before(src, tokens, comments, i, out, ob);
+                        false
+                    },
+                    _ -> b2
+                };
+                walk(src, tokens, comments, rules, start, item_end, skip_as1, cont_ind, i + 1, prev_emitted1, b3, out, ob)
+            },
+            _ -> {
+                let b3: bool = match i == start {
+                    true -> {
+                        emit_token_text(src, tokens, comments, i, out, ob);
+                        b2
+                    },
+                    _ -> {
+                        let nb: bool = match b2 {
+                            true -> {
+                                start_line(out, ob, cont_ind);
+                                false
+                            },
+                            _ -> {
+                                let k: u8 = |sc|::tok_kind(tokens, i);
+                                let pk: u8 = match prev_emitted1 > 0 {
+                                    true -> |sc|::tok_kind(tokens, prev_emitted1 - 1),
+                                    _ -> |st|::FK_NONE
+                                };
+                                match prev_emitted1 > 0 && (k == |st|::FK_KW_AS || pk == |st|::FK_KW_USE || pk == |st|::FK_KW_AS) {
+                                    true -> push_byte(out, ob, 32),
+                                    _ -> {
+                                    }
+                                };
+                                false
+                            }
+                        };
+                        emit_token_text(src, tokens, comments, i, out, ob);
+                        nb
+                    }
+                };
+                match i + 1 == item_end {
+                    true -> emit_trailing_comment(src, tokens, comments, i, out, ob),
+                    _ -> {
+                    }
+                };
+                walk(src, tokens, comments, rules, start, item_end, skip_as1, cont_ind, i + 1, i + 1, b3, out, ob)
+            }
+        }
+    }
+}
+
+public machine format_clause(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    tok_cnt: u64,
+    comments: @[|st|::Comment],
+    generic_close: @[u32],
+    rules: |rl|::FormatRules,
+    start: u64,
+    end: u64,
+    indent: u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    let flat_w: u64 = |sc|::measure_inline_width(src, tokens, tok_cnt, comments, generic_close, start, end);
+    let has_c: bool = |sc|::range_has_internal_comments(tokens, start, end);
+    transition !has_c && indent <= rules.max_width && flat_w <= rules.max_width - indent {
+        true -> format_inline_tokens(src, tokens, tok_cnt, comments, generic_close, rules, start, end, indent, out, ob),
+        _ -> wrap_loop(src, tokens, tok_cnt, comments, generic_close, rules, start, start, end, 0, 0, 0, 0, add_indent(indent, rules.indent_width), out, ob)
+    }
+
+    machine wrap_loop(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        tok_cnt: u64,
+        comments: @[|st|::Comment],
+        generic_close: @[u32],
+        rules: |rl|::FormatRules,
+        start: u64,
+        i: u64,
+        end: u64,
+        prev1: u64,
+        paren: u64,
+        bracket: u64,
+        brace: u64,
+        cont_ind: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        terminates?
+    {
+        transition i < end && !ob.overflow {
+            true -> step_w(src, tokens, tok_cnt, comments, generic_close, rules, start, i, end, prev1, paren, bracket, brace, cont_ind, out, ob),
+            _ -> {
+            }
+        }
+    }
+    machine step_w(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        tok_cnt: u64,
+        comments: @[|st|::Comment],
+        generic_close: @[u32],
+        rules: |rl|::FormatRules,
+        start: u64,
+        i: u64,
+        end: u64,
+        prev1: u64,
+        paren: u64,
+        bracket: u64,
+        brace: u64,
+        cont_ind: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires i < end
+        terminates?
+    {
+        let k: u8 = |sc|::tok_kind(tokens, i);
+        let at_top: bool = paren == 0 && bracket == 0 && brace == 0;
+        transition at_top && i > start && (k == |st|::FK_AMP2 || k == |st|::FK_PIPE2) {
+            true -> {
+                match prev1 > 0 {
+                    true -> emit_trailing_comment(src, tokens, comments, prev1 - 1, out, ob),
+                    _ -> {
+                    }
+                };
+                emit_leading_comments_and_blank(src, tokens, comments, rules, i, cont_ind, false, out, ob);
+                start_line(out, ob, cont_ind);
+                emit_token_text(src, tokens, comments, i, out, ob);
+                wrap_loop(src, tokens, tok_cnt, comments, generic_close, rules, start, i + 1, end, i + 1, paren, bracket, brace, cont_ind, out, ob)
+            },
+            _ -> {
+                let np: u64 = match {
+                    k == |st|::FK_LPAREN && paren < 1024 -> paren + 1,
+                    k == |st|::FK_RPAREN && paren > 0 -> paren - 1,
+                    _ -> paren
+                };
+                let nbk: u64 = match {
+                    k == |st|::FK_LBRACKET && bracket < 1024 -> bracket + 1,
+                    k == |st|::FK_RBRACKET && bracket > 0 -> bracket - 1,
+                    _ -> bracket
+                };
+                let nbr: u64 = match {
+                    k == |st|::FK_LBRACE && brace < 1024 -> brace + 1,
+                    k == |st|::FK_RBRACE && brace > 0 -> brace - 1,
+                    _ -> brace
+                };
+                emit_token_in_expr(src, tokens, tok_cnt, comments, generic_close, rules, i, prev1, cont_ind, i == start, out, ob);
+                wrap_loop(src, tokens, tok_cnt, comments, generic_close, rules, start, i + 1, end, i + 1, np, nbk, nbr, cont_ind, out, ob)
+            }
+        }
+    }
+}
+
+public machine emit_clauses_loop(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    tok_cnt: u64,
+    comments: @[|st|::Comment],
+    generic_close: @[u32],
+    rules: |rl|::FormatRules,
+    scratch: @[|sc|::ListItem],
+    base: u64,
+    cnt: u64,
+    ci: u64,
+    cl_ind: u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    transition ci < cnt && base <= scratch.length && ci < scratch.length - base && !ob.overflow {
+        true -> step_cl(src, tokens, tok_cnt, comments, generic_close, rules, scratch, base, cnt, ci, cl_ind, out, ob),
+        _ -> {
+        }
+    }
+    machine step_cl(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        tok_cnt: u64,
+        comments: @[|st|::Comment],
+        generic_close: @[u32],
+        rules: |rl|::FormatRules,
+        scratch: @[|sc|::ListItem],
+        base: u64,
+        cnt: u64,
+        ci: u64,
+        cl_ind: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires base <= scratch.length, ci < scratch.length - base
+        terminates?
+    {
+        let it: |sc|::ListItem = scratch[base + ci];
+        let cs: u64 = it.start as u64;
+        let ce: u64 = it.end as u64;
+        emit_leading_comments_and_blank(src, tokens, comments, rules, cs, cl_ind, false, out, ob);
+        start_line(out, ob, cl_ind);
+        format_clause(src, tokens, tok_cnt, comments, generic_close, rules, cs, ce, cl_ind, out, ob);
+        match ce > cs {
+            true -> emit_trailing_comment(src, tokens, comments, ce - 1, out, ob),
+            _ -> {
+            }
+        };
+        emit_clauses_loop(src, tokens, tok_cnt, comments, generic_close, rules, scratch, base, cnt, ci + 1, cl_ind, out, ob)
+    }
+}
+
+public machine format_machine_params(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    tok_cnt: u64,
+    comments: @[|st|::Comment],
+    delim_match: @[u32],
+    generic_close: @[u32],
+    rules: |rl|::FormatRules,
+    lparen: u64,
+    rparen: u64,
+    indent: u64,
+    has_return: bool,
+    scratch: @mutable [|sc|::ListItem],
+    top: @mutable u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    let saved_top: u64 = $top;
+    let items: |sc|::SplitSpan = |sc|::split_comma_list(tokens, delim_match, generic_close, inc_idx(lparen), rparen, scratch, top);
+    match !items.ok {
+        true -> {
+            ob.overflow = true;
+        },
+        _ -> {
+        }
+    };
+    let has_int: bool = has_trailing(tokens, lparen) || has_leading(tokens, rparen) || has_inline(tokens, rparen);
+    transition items.len == 0 && !has_int {
+        true -> {
+            $top = saved_top;
+            match has_return && rules.break_empty_params_before_return {
+                true -> {
+                    emit_token_text(src, tokens, comments, lparen, out, ob);
+                    push_newline(out, ob);
+                    start_line(out, ob, indent);
+                    emit_token_text(src, tokens, comments, rparen, out, ob);
+                },
+                _ -> {
+                    emit_token_text(src, tokens, comments, lparen, out, ob);
+                    emit_token_text(src, tokens, comments, rparen, out, ob);
+                }
+            };
+        },
+        _ -> {
+            emit_token_text(src, tokens, comments, lparen, out, ob);
+            emit_trailing_comment(src, tokens, comments, lparen, out, ob);
+            push_newline(out, ob);
+            let item_ind: u64 = add_indent(indent, rules.indent_width);
+            emit_params_loop(src, tokens, tok_cnt, comments, generic_close, rules, scratch, items.base, items.len, 0, item_ind, out, ob);
+            emit_leading_comments_and_blank(src, tokens, comments, rules, rparen, item_ind, false, out, ob);
+            start_line(out, ob, indent);
+            emit_token_text(src, tokens, comments, rparen, out, ob);
+            $top = saved_top;
+        }
+    }
+
+    machine emit_params_loop(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        tok_cnt: u64,
+        comments: @[|st|::Comment],
+        generic_close: @[u32],
+        rules: |rl|::FormatRules,
+        scratch: @[|sc|::ListItem],
+        base: u64,
+        cnt: u64,
+        idx: u64,
+        item_ind: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        terminates?
+    {
+        transition idx < cnt && base <= scratch.length && idx < scratch.length - base && !ob.overflow {
+            true -> step_p(src, tokens, tok_cnt, comments, generic_close, rules, scratch, base, cnt, idx, item_ind, out, ob),
+            _ -> {
+            }
+        }
+    }
+    machine step_p(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        tok_cnt: u64,
+        comments: @[|st|::Comment],
+        generic_close: @[u32],
+        rules: |rl|::FormatRules,
+        scratch: @[|sc|::ListItem],
+        base: u64,
+        cnt: u64,
+        idx: u64,
+        item_ind: u64,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        requires base <= scratch.length, idx < scratch.length - base
+        terminates?
+    {
+        let it: |sc|::ListItem = scratch[base + idx];
+        let ps: u64 = it.start as u64;
+        let pe: u64 = it.end as u64;
+        let is_last: bool = idx + 1 == cnt;
+        emit_leading_comments_and_blank(src, tokens, comments, rules, ps, item_ind, idx > 0, out, ob);
+        start_line(out, ob, item_ind);
+        format_inline_tokens(src, tokens, tok_cnt, comments, generic_close, rules, ps, pe, item_ind, out, ob);
+        emit_list_item_comma_and_trailing(src, tokens, comments, rules, ps, pe, it.comma as u64, is_last, item_ind, out, ob);
+        push_newline(out, ob);
+        emit_params_loop(src, tokens, tok_cnt, comments, generic_close, rules, scratch, base, cnt, idx + 1, item_ind, out, ob)
+    }
+}
+
+public machine format_asm_body(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    tok_cnt: u64,
+    comments: @[|st|::Comment],
+    delim_match: @[u32],
+    generic_close: @[u32],
+    rules: |rl|::FormatRules,
+    start: u64,
+    end: u64,
+    indent: u64,
+    out: @mutable [u8],
+    ob: @mutable OutBuf
+)
+    terminates?
+{
+    walk(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, start, end, indent, true, out, ob)
+    machine walk(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        tok_cnt: u64,
+        comments: @[|st|::Comment],
+        delim_match: @[u32],
+        generic_close: @[u32],
+        rules: |rl|::FormatRules,
+        pos: u64,
+        end: u64,
+        indent: u64,
+        first: bool,
+        out: @mutable [u8],
+        ob: @mutable OutBuf
+    )
+        terminates?
+    {
+        transition pos < end && !ob.overflow {
+            true -> {
+                emit_leading_comments_and_blank(src, tokens, comments, rules, pos, indent, !first, out, ob);
+                start_line(out, ob, indent);
+                let s1: u64 = |sc|::find_top_level(tokens, delim_match, pos, end, |st|::FK_SEMI);
+                let seg_end: u64 = match s1 > 0 {
+                    true -> s1,
+                    _ -> end
+                };
+                format_inline_tokens(src, tokens, tok_cnt, comments, generic_close, rules, pos, seg_end, indent, out, ob);
+                match seg_end > pos {
+                    true -> emit_trailing_comment(src, tokens, comments, seg_end - 1, out, ob),
+                    _ -> {
+                    }
+                };
+                push_newline(out, ob);
+                let next_p: u64 = match seg_end > pos {
+                    true -> seg_end,
+                    _ -> pos + 1
+                };
+                walk(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, next_p, end, indent, false, out, ob)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine range_has_ident(
+    src: @[u8],
+    tokens: @[|st|::CodeToken],
+    from: u64,
+    to: u64,
+    name: @[u8]
+) -> bool
+    terminates?
+{
+    walk(src, tokens, from, to, name)
+    machine walk(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        i: u64,
+        to: u64,
+        name: @[u8]
+    ) -> bool
+        terminates?
+    {
+        transition i < to {
+            true ->
+                match |sc|::is_ident(src, tokens, i, name) {
+                    true -> true,
+                    _ -> walk(src, tokens, i + 1, to, name)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine any_blank_in_range(
+    tokens: @[|st|::CodeToken],
+    from: u64,
+    to_incl: u64
+) -> bool
+    terminates?
+{
+    walk(tokens, from, to_incl)
+    machine walk(
+        tokens: @[|st|::CodeToken],
+        i: u64,
+        to_incl: u64
+    ) -> bool
+        terminates?
+    {
+        transition i <= to_incl && i < tokens.length {
+            true -> step(tokens, i, to_incl),
+            _ -> false
+        }
+    }
+    machine step(
+        tokens: @[|st|::CodeToken],
+        i: u64,
+        to_incl: u64
+    ) -> bool
+        requires i < tokens.length
+        terminates?
+    {
+        transition (tokens[i].flags & |st|::FLAG_BLANK_BEFORE) != 0 {
+            true -> true,
+            _ -> walk(tokens, i + 1, to_incl)
+        }
+    }
+}
+
+public machine span_lt(
+    tokens: @[|st|::CodeToken],
+    a: u64,
+    b: u64
+) -> bool
+    terminates?
+{
+    transition a < tokens.length && b < tokens.length {
+        true -> chk(tokens, a, b),
+        _ -> false
+    }
+    machine chk(
+        tokens: @[|st|::CodeToken],
+        a: u64,
+        b: u64
+    ) -> bool
+        requires a < tokens.length, b < tokens.length
+        terminates?
+    {
+        let ta: |st|::CodeToken = tokens[a];
+        let tb: |st|::CodeToken = tokens[b];
+        (ta.start as u64) + (ta.len as u64) < (tb.start as u64)
+    }
+}
+
+public machine first_item_has_comma(
+    scratch: @[|sc|::ListItem],
+    base: u64
+) -> bool
+    terminates?
+{
+    transition base < scratch.length {
+        true -> chk(scratch, base),
+        _ -> false
+    }
+    machine chk(
+        scratch: @[|sc|::ListItem],
+        base: u64
+    ) -> bool
+        requires base < scratch.length
+        terminates?
+    {
+        scratch[base].comma != 0
+    }
+}
