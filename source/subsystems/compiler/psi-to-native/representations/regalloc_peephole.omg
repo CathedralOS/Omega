@@ -1,0 +1,2206 @@
+/*
+Target ABI register pools, clobber masks, opcode reg-awareness, and peephole
+analyses (fused cmp+branch, foldable immediates, self-tail-call detection, and
+leaf return trampolines) factored out of `regalloc_plan.omg` to keep every
+module cohesive and within the 3,000-line cap.
+*/
+
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/flat_ir.omg as fir;
+
+public const REG_NONE: u8 = 255;
+public const ARCH_X64_WIN: u8 = 1;
+public const ARCH_X64_SYSV: u8 = 2;
+public const ARCH_A64: u8 = 3;
+
+public const VF_FUSED_CMP: u8 = 1;
+public const VF_CONST_IMM: u8 = 2;
+public const VF_FOLDED_ALL: u8 = 4;
+public const VF_FLOAT: u8 = 8;
+public const VF_PIN_STACK: u8 = 16;
+public const VF_SIMD_2SLOT: u8 = 32;
+
+public machine bit_u32(
+    r: u8
+) -> u32
+    terminates?
+{
+    transition r < 32 {
+        true -> (1u32 << (r as u32)),
+        _ -> 0
+    }
+}
+
+public machine abi_callee_saved_gpr_mask(
+    arch: u8
+) -> u32
+    terminates?
+{
+    transition arch {
+        1 -> 61640u32,
+        2 -> 61448u32,
+        _ -> 536346624u32
+    }
+}
+
+public machine abi_caller_saved_gpr_mask(
+    arch: u8
+) -> u32
+    terminates?
+{
+    transition arch {
+        1 -> 3847u32,
+        2 -> 4039u32,
+        _ -> 1074003967u32
+    }
+}
+
+// AArch64 `plan_aapcs64_frame_protocol` and linker veneers may clobber x16/x17 (IP0/IP1).
+public machine abi_frame_scratch_gpr_mask(
+    arch: u8
+) -> u32
+    terminates?
+{
+    transition arch == ARCH_A64 {
+        true -> 196608u32,
+        _ -> 0u32
+    }
+}
+
+public machine abi_callee_saved_fp_lo_mask(
+    arch: u8
+) -> u32
+    terminates?
+{
+    transition arch {
+        1 -> 65472u32,
+        2 -> 0u32,
+        _ -> 65280u32
+    }
+}
+
+public machine abi_callee_saved_fp_hi_mask(
+    arch: u8
+) -> u32
+    terminates?
+{
+    transition arch {
+        1 -> 65472u32,
+        _ -> 0u32
+    }
+}
+
+public machine abi_caller_saved_fp_lo_mask(
+    arch: u8
+) -> u32
+    terminates?
+{
+    transition arch {
+        1 -> 63u32,
+        2 -> 65535u32,
+        _ -> 4294902015u32
+    }
+}
+
+public machine abi_caller_saved_fp_hi_mask(
+    arch: u8
+) -> u32
+    terminates?
+{
+    transition arch {
+        1 -> 63u32,
+        2 -> 65535u32,
+        _ -> 4294967295u32
+    }
+}
+
+public machine is_scalar_gpr_type(
+    ty: u16
+) -> bool
+    terminates?
+{
+    transition ty {
+        2 -> true,
+        3 -> true,
+        4 -> true,
+        5 -> true,
+        7 -> true,
+        8 -> true,
+        9 -> true,
+        11 -> true,
+        12 -> true,
+        13 -> true,
+        14 -> true,
+        15 -> true,
+        16 -> true,
+        18 -> true,
+        24 -> true,
+        _ -> (|fir|::is_uint_width(ty) || |fir|::is_sint_width(ty) || |fir|::is_callable_type(ty) || |fir|::is_ptr_type(ty))
+    }
+}
+
+public machine is_scalar_float_type(
+    ty: u16
+) -> bool
+    terminates?
+{
+    ty == |fir|::TY_F32 || ty == |fir|::TY_F64
+}
+
+public machine is_fp_or_vec_type(
+    arch: u8,
+    ty: u16
+) -> bool
+    terminates?
+{
+    let _a: u8 = arch;
+    is_scalar_float_type(ty) || |fir|::is_simd_type(ty)
+}
+
+public machine abi_arg_reg(
+    arch: u8,
+    k: u64
+) -> u8
+    terminates?
+{
+    transition arch {
+        1 ->
+            match k {
+                0 -> 1,
+                1 -> 2,
+                2 -> 8,
+                3 -> 9,
+                _ -> REG_NONE
+            },
+        2 ->
+            match k {
+                0 -> 7,
+                1 -> 6,
+                2 -> 2,
+                3 -> 1,
+                4 -> 8,
+                5 -> 9,
+                _ -> REG_NONE
+            },
+        _ ->
+            match k < 8 {
+                true -> (k as u8),
+                _ -> REG_NONE
+            }
+    }
+}
+
+public machine abi_max_reg_args(
+    arch: u8
+) -> u64
+    terminates?
+{
+    transition arch {
+        1 -> 4,
+        2 -> 6,
+        _ -> 8
+    }
+}
+
+public machine is_callee_saved(
+    arch: u8,
+    r: u8
+) -> bool
+    terminates?
+{
+    transition arch {
+        1 -> (r == 3 || r == 6 || r == 7 || r == 12 || r == 13 || r == 14 || r == 15),
+        2 -> (r == 3 || r == 12 || r == 13 || r == 14 || r == 15),
+        _ -> (r >= 19 && r <= 28)
+    }
+}
+
+public machine caller_pool_len(
+    arch: u8
+) -> u64
+    terminates?
+{
+    transition arch {
+        1 -> 6,
+        2 -> 8,
+        _ -> 7
+    }
+}
+
+public machine caller_pool_reg(
+    arch: u8,
+    idx: u64
+) -> u8
+    terminates?
+{
+    transition arch {
+        1 ->
+            match idx {
+                0 -> 10,
+                1 -> 11,
+                2 -> 8,
+                3 -> 9,
+                4 -> 1,
+                5 -> 2,
+                _ -> REG_NONE
+            },
+        2 ->
+            match idx {
+                0 -> 10,
+                1 -> 11,
+                2 -> 8,
+                3 -> 9,
+                4 -> 6,
+                5 -> 7,
+                6 -> 1,
+                7 -> 2,
+                _ -> REG_NONE
+            },
+        _ ->
+            match idx < 7 {
+                true -> ((9 + idx) as u8),
+                _ -> REG_NONE
+            }
+    }
+}
+
+public machine callee_pool_len(
+    arch: u8
+) -> u64
+    terminates?
+{
+    transition arch {
+        1 -> 7,
+        2 -> 5,
+        _ -> 10
+    }
+}
+
+public machine callee_pool_reg(
+    arch: u8,
+    idx: u64
+) -> u8
+    terminates?
+{
+    transition arch {
+        1 ->
+            match idx {
+                0 -> 3,
+                1 -> 12,
+                2 -> 13,
+                3 -> 14,
+                4 -> 15,
+                5 -> 6,
+                6 -> 7,
+                _ -> REG_NONE
+            },
+        2 ->
+            match idx {
+                0 -> 3,
+                1 -> 12,
+                2 -> 13,
+                3 -> 14,
+                4 -> 15,
+                _ -> REG_NONE
+            },
+        _ ->
+            match idx < 10 {
+                true -> ((19 + idx) as u8),
+                _ -> REG_NONE
+            }
+    }
+}
+
+public machine fp_pool_len(
+    arch: u8
+) -> u64
+    terminates?
+{
+    transition arch {
+        1 -> 4,
+        2 -> 6,
+        _ -> 21
+    }
+}
+
+public machine fp_pool_reg(
+    arch: u8,
+    idx: u64
+) -> u8
+    terminates?
+{
+    transition arch == ARCH_A64 {
+        true ->
+            match idx < 7 {
+                true -> (idx as u8),
+                _ ->
+                    match idx < 21 {
+                        true -> ((idx + 9) as u8),
+                        _ -> REG_NONE
+                    }
+            },
+        _ ->
+            match arch == ARCH_X64_WIN {
+                true ->
+                    match idx < 4 {
+                        true -> (idx as u8),
+                        _ -> REG_NONE
+                    },
+                _ ->
+                    match idx < 5 {
+                        true -> (idx as u8),
+                        _ ->
+                            match idx == 5 {
+                                true -> 6,
+                                _ -> REG_NONE
+                            }
+                    }
+            }
+    }
+}
+
+public machine is_fp_callee_saved(
+    arch: u8,
+    r: u8
+) -> bool
+    terminates?
+{
+    arch == ARCH_A64 && r >= 8 && r <= 15
+}
+
+public machine fp_callee_pool_len(
+    arch: u8
+) -> u64
+    terminates?
+{
+    transition arch == ARCH_A64 {
+        true -> 8,
+        _ -> 0
+    }
+}
+
+public machine fp_callee_pool_reg(
+    arch: u8,
+    idx: u64
+) -> u8
+    terminates?
+{
+    transition arch == ARCH_A64 && idx < 8 {
+        true -> ((8 + idx) as u8),
+        _ -> REG_NONE
+    }
+}
+
+public machine const_signed_bits(
+    ins: |fir|::Inst
+) -> u64
+    terminates?
+{
+    let z: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
+    let m: u64 in |numeric_policy|::Wrapping = ins.imm as + |numeric_policy|::Wrapping;
+    match ins.arg0 != 0 {
+        true -> (z - m) as - |numeric_policy|::Wrapping,
+        _ -> ins.imm
+    }
+}
+
+public machine fits_simm32(
+    bits: u64
+) -> bool
+    terminates?
+{
+    bits <= 2147483647 || bits >= 18446744071562067968
+}
+
+public machine fits_simm8(
+    bits: u64
+) -> bool
+    terminates?
+{
+    bits <= 127 || bits >= 18446744073709551488
+}
+
+public machine fits_a64_uimm12(
+    bits: u64
+) -> bool
+    terminates?
+{
+    bits <= 4095
+}
+
+public machine is_pow2_u64(
+    v: u64
+) -> bool
+    terminates?
+{
+    transition v > 0 {
+        true -> ((v & (v - 1)) == 0),
+        _ -> false
+    }
+}
+
+public machine pow2_log2_u64(
+    v: u64
+) -> u32
+    terminates?
+{
+    transition is_pow2_u64(v) {
+        true -> find_k(v, 0),
+        _ -> 64
+    }
+    machine find_k(
+        cur: u64,
+        k: u32
+    ) -> u32
+        terminates?
+    {
+        transition k < 64 {
+            true ->
+                match cur == 1 {
+                    true -> k,
+                    _ -> find_k(cur >> 1, k + 1)
+                },
+            _ -> 64
+        }
+    }
+}
+
+public machine inst_clobber_gpr_mask(
+    arch: u8,
+    ins: |fir|::Inst
+) -> u32
+    terminates?
+{
+    let op: u8 = ins.op;
+    transition arch == ARCH_A64 {
+        true ->
+            match op {
+                4 ->
+                    match ins.imm != 0 {
+                        true -> 512,
+                        _ -> 0
+                    },
+                5 ->
+                    match ins.imm != 0 {
+                        true -> 512,
+                        _ -> 0
+                    },
+                16 -> 1536,
+                17 -> 1536,
+                19 ->
+                    match ins.imm != 0 {
+                        true -> 512,
+                        _ -> 0
+                    },
+                21 -> 512,
+                35 -> 512,
+                36 -> 1536,
+                37 -> 512,
+                42 -> 1536,
+                43 -> 1536,
+                45 -> 512,
+                46 -> 512,
+                82 -> 512,
+                83 -> 1536,
+                84 -> 1536,
+                106 -> 1536,
+                110 -> 512,
+                111 -> 512,
+                115 -> 512,
+                116 -> 512,
+                117 -> 512,
+                120 -> 512,
+                177 -> 7680,
+                _ -> 0
+            },
+        _ ->
+            match op {
+                20 -> 6,
+                21 -> 6,
+                26 -> 2,
+                27 -> 2,
+                16 -> 6,
+                17 -> 6,
+                25 -> 6,
+                32 -> 3074,
+                35 -> 2,
+                36 -> 6,
+                42 -> 6,
+                43 -> 2,
+                55 -> 3074,
+                4 ->
+                    match ins.imm != 0 {
+                        true -> 774,
+                        _ -> 0
+                    },
+                5 ->
+                    match ins.imm != 0 {
+                        true -> 774,
+                        _ -> 0
+                    },
+                19 ->
+                    match ins.imm != 0 {
+                        true -> 774,
+                        _ -> 0
+                    },
+                39 ->
+                    match ins.imm != 0 {
+                        true -> 4,
+                        _ -> 0
+                    },
+                71 -> 2,
+                72 -> 2,
+                73 -> 2,
+                74 -> 6,
+                75 -> 6,
+                83 -> 6,
+                84 -> 6,
+                85 -> 2,
+                86 -> 6,
+                93 -> 2,
+                95 -> 2,
+                177 -> 6,
+                _ -> 0
+            }
+    }
+}
+
+public machine op_is_reg_aware(
+    arch: u8,
+    ins: |fir|::Inst
+) -> bool
+    terminates?
+{
+    let op: u8 = ins.op;
+    transition arch == ARCH_A64 {
+        true ->
+            match op {
+                0 -> true,
+                1 -> true,
+                2 -> true,
+                3 -> true,
+                4 -> true,
+                5 -> true,
+                6 -> true,
+                7 -> true,
+                8 -> true,
+                9 -> true,
+                10 -> true,
+                11 -> true,
+                12 -> true,
+                13 -> true,
+                19 -> true,
+                20 -> true,
+                21 -> true,
+                22 -> true,
+                23 -> true,
+                24 -> true,
+                25 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)),
+                26 -> true,
+                27 -> true,
+                28 -> true,
+                29 -> true,
+                30 -> true,
+                33 -> true,
+                34 -> true,
+                39 -> true,
+                40 -> true,
+                41 -> true,
+                47 -> true,
+                57 -> true,
+                58 -> true,
+                59 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)),
+                60 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)),
+                88 -> true,
+                89 -> true,
+                90 -> true,
+                91 -> true,
+                92 -> true,
+                93 -> true,
+                94 -> true,
+                95 -> true,
+                96 -> true,
+                97 -> true,
+                98 -> true,
+                99 -> true,
+                100 -> true,
+                101 -> true,
+                102 -> true,
+                103 -> true,
+                104 -> true,
+                105 -> true,
+                179 -> |fir|::is_valid_int_bit_op(ins.type_id, ins.imm),
+                _ -> false
+            },
+        _ ->
+            match op {
+                0 -> true,
+                1 -> true,
+                2 -> true,
+                3 -> true,
+                4 -> (ins.imm == 0),
+                5 -> (ins.imm == 0),
+                6 -> true,
+                7 -> true,
+                8 -> true,
+                9 -> true,
+                10 -> true,
+                11 -> true,
+                12 -> true,
+                13 -> true,
+                19 -> (ins.imm == 0),
+                20 -> (ins.imm == 0),
+                21 -> (ins.imm == 0),
+                22 -> true,
+                23 -> true,
+                24 -> true,
+                25 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)),
+                26 -> (ins.imm == 0),
+                27 -> (ins.imm == 0),
+                28 -> true,
+                29 -> true,
+                30 -> true,
+                33 -> true,
+                34 -> true,
+                39 -> (ins.imm == 0),
+                40 -> true,
+                41 -> true,
+                47 -> true,
+                57 -> true,
+                58 -> true,
+                59 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)),
+                60 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)),
+                88 -> true,
+                89 -> (ins.imm == 0),
+                90 -> (ins.imm == 0),
+                91 -> (ins.imm == 0),
+                92 -> (ins.imm == 0),
+                93 -> true,
+                94 -> true,
+                95 -> true,
+                96 -> true,
+                97 -> true,
+                98 -> true,
+                99 -> true,
+                100 -> true,
+                101 -> true,
+                102 -> true,
+                103 -> true,
+                104 -> true,
+                105 -> ((ins.imm & 255) == 59 || (ins.imm & 255) == 149 || (ins.imm & 255) == 150),
+                179 -> |fir|::is_valid_int_bit_op(ins.type_id, ins.imm),
+                _ -> false
+            }
+    }
+}
+
+public machine is_self_tail_at(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    idx: u64,
+    end_idx: u64,
+    arch: u8,
+    self_sret: bool
+) -> bool
+    terminates?
+{
+    transition idx > 0 && idx < 511 && idx + 1 < end_idx && ir.decl_id > 0 && !self_sret {
+        true -> chk(prog, ir, idx, arch),
+        _ -> false
+    }
+    machine chk(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        idx: u64,
+        arch: u8
+    ) -> bool
+        requires idx < 511
+        terminates?
+    {
+        let ins: |fir|::Inst = ir.insts[idx];
+        let nxt: |fir|::Inst = ir.insts[idx + 1];
+        let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let max_a: u64 = abi_max_reg_args(arch);
+        let bty: u16 = |fir|::strip_domains(prog, ir.ret_type);
+        let ok_ret: bool = !|fir|::is_data_type(bty) && !|fir|::is_layout_storage_type(bty) && bty != |fir|::TY_SLICE && bty != |fir|::TY_ARRAY;
+        let ok_basic: bool = !erased && ins.op == |fir|::OP_CALL && ins.arg0 == ir.decl_id && nxt.op == |fir|::OP_RETURN && (nxt.arg0 == ins.dst
+            || ir.ret_type == |fir|::TY_UNIT) && ok_ret && ins.imm <= max_a && ins.imm <= 8 && ins.arg1 <= 512;
+        transition ok_basic {
+            true -> chk_sum(prog, ir, ins.arg1, ins.imm),
+            _ -> false
+        }
+    }
+    machine chk_sum(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        first_a: u64,
+        argc: u64
+    ) -> bool
+        requires first_a <= 512, argc <= 8
+        terminates?
+    {
+        transition first_a + argc <= 512 {
+            true -> chk_args(prog, ir, first_a, 0, argc),
+            _ -> false
+        }
+    }
+    machine chk_args(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        first_a: u64,
+        k: u64,
+        argc: u64
+    ) -> bool
+        requires first_a <= 512, argc <= 8, first_a + argc <= 512
+        terminates?
+    {
+        transition k < argc && first_a + k < 512 {
+            true -> step_a(prog, ir, first_a, k, first_a + k, argc),
+            _ -> true
+        }
+    }
+    machine step_a(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        first_a: u64,
+        k: u64,
+        slot: u64,
+        argc: u64
+    ) -> bool
+        requires first_a <= 512, argc <= 8, first_a + argc <= 512, k < argc, slot < 512
+        terminates?
+    {
+        let vid: u64 = ir.call_args[slot];
+        transition vid > 0 && vid < 1024 {
+            true -> chk_v(prog, ir, first_a, k, argc, vid),
+            _ -> false
+        }
+    }
+    machine chk_v(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        first_a: u64,
+        k: u64,
+        argc: u64,
+        vid: u64
+    ) -> bool
+        requires first_a <= 512, argc <= 8, first_a + argc <= 512, k < argc, vid < 1024
+        terminates?
+    {
+        let ty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
+        transition is_scalar_gpr_type(ty) || is_scalar_float_type(ty) || |fir|::is_erased_type(prog, ty) {
+            true -> chk_args(prog, ir, first_a, k + 1, argc),
+            _ -> false
+        }
+    }
+}
+
+public machine leaf_return_trampoline_inst(
+    ir: @|fir|::FlatIR,
+    is_leaf_frameless: u8,
+    target_blk: u64
+) -> u64
+    terminates?
+{
+    transition is_leaf_frameless != 0 && target_blk > 0 && target_blk <= ir.block_count && target_blk < |fir|::MAX_BLOCKS {
+        true -> chk_blk(ir, target_blk),
+        _ -> 0
+    }
+    machine chk_blk(
+        ir: @|fir|::FlatIR,
+        target_blk: u64
+    ) -> u64
+        requires target_blk < |fir|::MAX_BLOCKS
+        terminates?
+    {
+        let blk: |fir|::Block = ir.blocks[target_blk];
+        let ok_rng: bool = blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS && blk.first_inst <= |fir|::MAX_INSTS - blk.inst_count;
+        transition ok_rng {
+            true -> chk_term(ir, blk.first_inst, blk.first_inst + blk.inst_count, blk.term_inst),
+            _ -> 0
+        }
+    }
+    machine chk_term(
+        ir: @|fir|::FlatIR,
+        start_i: u64,
+        end_i: u64,
+        term_i: u64
+    ) -> u64
+        requires end_i <= |fir|::MAX_INSTS
+        terminates?
+    {
+        transition term_i >= start_i && term_i < end_i && term_i < |fir|::MAX_INSTS {
+            true -> chk_ret_op(ir, start_i, end_i, term_i),
+            _ -> 0
+        }
+    }
+    machine chk_ret_op(
+        ir: @|fir|::FlatIR,
+        start_i: u64,
+        end_i: u64,
+        term_i: u64
+    ) -> u64
+        requires end_i <= |fir|::MAX_INSTS, term_i < |fir|::MAX_INSTS
+        terminates?
+    {
+        let ins: |fir|::Inst = ir.insts[term_i];
+        let ret_v: u64 = ins.arg0;
+        let ret_ok: bool = ins.op == |fir|::OP_RETURN && (ret_v == 0 || (ret_v < |fir|::MAX_VALS && chk_ret_def(ir, ret_v, start_i, end_i)));
+        transition ret_ok && all_nonterm_empty(ir, start_i, end_i, term_i) {
+            true -> term_i,
+            _ -> 0
+        }
+    }
+    machine chk_ret_def(
+        ir: @|fir|::FlatIR,
+        ret_v: u64,
+        start_i: u64,
+        end_i: u64
+    ) -> bool
+        requires ret_v < |fir|::MAX_VALS
+        terminates?
+    {
+        let di: u64 = ir.vals[ret_v].def_inst;
+        di < start_i || di >= end_i
+    }
+    machine all_nonterm_empty(
+        ir: @|fir|::FlatIR,
+        cur: u64,
+        end_i: u64,
+        term_i: u64
+    ) -> bool
+        requires end_i <= |fir|::MAX_INSTS
+        terminates?
+    {
+        transition cur < end_i && cur < |fir|::MAX_INSTS {
+            true -> step_ne(ir, cur, end_i, term_i),
+            _ -> true
+        }
+    }
+    machine step_ne(
+        ir: @|fir|::FlatIR,
+        cur: u64,
+        end_i: u64,
+        term_i: u64
+    ) -> bool
+        requires end_i <= |fir|::MAX_INSTS, cur < |fir|::MAX_INSTS
+        terminates?
+    {
+        let is_empty: bool = cur == term_i || ir.insts[cur].op == |fir|::OP_NOP || (ir.inst_flags[cur] & |fir|::INST_ERASED) != 0;
+        transition is_empty {
+            true -> all_nonterm_empty(ir, cur + 1, end_i, term_i),
+            _ -> false
+        }
+    }
+}
+
+// Pass 4: Fused `cmp + branch` detection (`VF_FUSED_CMP`).
+public machine detect_fused_cmps(
+    ir: @|fir|::FlatIR,
+    arch: u8,
+    val_use_count: @[u16; 1024],
+    val_flags: @mutable [u8; 1024]
+)
+    terminates?
+{
+    transition ir.block_count > 1 {
+        true -> walk_fc(ir, arch, 1, val_use_count, val_flags),
+        _ -> {
+        }
+    }
+    machine walk_fc(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        bi: u64,
+        val_use_count: @[u16; 1024],
+        val_flags: @mutable [u8; 1024]
+    )
+        terminates?
+    {
+        transition bi <= ir.block_count && bi < 512 {
+            true -> step_fc(ir, arch, bi, val_use_count, val_flags),
+            _ -> {
+            }
+        }
+    }
+    machine step_fc(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        bi: u64,
+        val_use_count: @[u16; 1024],
+        val_flags: @mutable [u8; 1024]
+    )
+        requires bi < 512
+        terminates?
+    {
+        let b: |fir|::Block = ir.blocks[bi];
+        let fi: u64 = b.first_inst;
+        let ic: u64 = b.inst_count;
+        let _ok: bool = match fi <= 1024 && ic >= 2 && ic <= 1024 {
+            true -> chk_fc_end(ir, arch, fi, ic, val_use_count, val_flags),
+            _ -> true
+        };
+        transition {
+            _ -> walk_fc(ir, arch, bi + 1, val_use_count, val_flags)
+        }
+    }
+    machine chk_fc_end(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        fi: u64,
+        ic: u64,
+        val_use_count: @[u16; 1024],
+        val_flags: @mutable [u8; 1024]
+    ) -> bool
+        requires fi <= 1024, ic >= 2, ic <= 1024
+        terminates?
+    {
+        let end_i: u64 = fi + ic;
+        transition end_i >= 2 && end_i <= 1024 {
+            true -> find_prev_and_fuse(ir, arch, fi, end_i - 2, end_i - 1, val_use_count, val_flags),
+            _ -> true
+        }
+    }
+    machine find_prev_and_fuse(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        fi: u64,
+        cur: u64,
+        last: u64,
+        val_use_count: @[u16; 1024],
+        val_flags: @mutable [u8; 1024]
+    ) -> bool
+        terminates?
+    {
+        transition cur >= fi && cur < 1024 && last < 1024 {
+            true -> step_prev_fuse(ir, arch, fi, cur, last, val_use_count, val_flags),
+            _ -> true
+        }
+    }
+    machine step_prev_fuse(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        fi: u64,
+        cur: u64,
+        last: u64,
+        val_use_count: @[u16; 1024],
+        val_flags: @mutable [u8; 1024]
+    ) -> bool
+        requires cur < 1024, last < 1024
+        terminates?
+    {
+        let op: u8 = ir.insts[cur].op;
+        let er: bool = (ir.inst_flags[cur] & |fir|::INST_ERASED) != 0;
+        let zero_byte: bool = er || op == |fir|::OP_NOP || op == |fir|::OP_ASSUME || op == |fir|::OP_ASSERT_REQ || op == |fir|::OP_ASSERT_ENS;
+        transition zero_byte {
+            true ->
+                match cur > fi {
+                    true -> find_prev_and_fuse(ir, arch, fi, cur - 1, last, val_use_count, val_flags),
+                    _ -> true
+                },
+            _ -> try_fuse(ir, arch, cur, last, val_use_count, val_flags)
+        }
+    }
+    machine try_fuse(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        prev: u64,
+        last: u64,
+        val_use_count: @[u16; 1024],
+        val_flags: @mutable [u8; 1024]
+    ) -> bool
+        requires prev < 1024, last < 1024
+        terminates?
+    {
+        let ip: |fir|::Inst = ir.insts[prev];
+        let il: |fir|::Inst = ir.insts[last];
+        let is_int_cmp: bool = ip.op == |fir|::OP_CMP_LT || ip.op == |fir|::OP_CMP_LE || ip.op == |fir|::OP_CMP_EQ || ip.op == |fir|::OP_CMP_NEQ;
+        let is_fp_cmp: bool = arch == ARCH_A64 && ip.op == |fir|::OP_FCMP;
+        let is_log_not: bool = ip.op == |fir|::OP_LOG_NOT && ip.arg0 > 0 && ip.arg0 < 1024;
+        let is_fusible: bool = is_int_cmp || is_fp_cmp || is_log_not;
+        let er_p: bool = (ir.inst_flags[prev] & |fir|::INST_ERASED) != 0;
+        let er_l: bool = (ir.inst_flags[last] & |fir|::INST_ERASED) != 0;
+        transition !er_p && !er_l && is_fusible && il.op == |fir|::OP_BRANCH && il.arg0 == ip.dst && ip.dst > 0 && ip.dst < 1024 {
+            true -> mark_fused(ip.dst, val_use_count, val_flags),
+            _ -> true
+        }
+    }
+    machine mark_fused(
+        vid: u64,
+        val_use_count: @[u16; 1024],
+        val_flags: @mutable [u8; 1024]
+    ) -> bool
+        requires vid < 1024
+        terminates?
+    {
+        transition val_use_count[vid] == 1 {
+            true -> set_fc(vid, val_flags),
+            _ -> true
+        }
+    }
+    machine set_fc(
+        vid: u64,
+        val_flags: @mutable [u8; 1024]
+    ) -> bool
+        requires vid < 1024
+        terminates?
+    {
+        val_flags[vid] = val_flags[vid] | VF_FUSED_CMP;
+        true
+    }
+}
+
+// Pass 5: Foldable immediate detection (`VF_CONST_IMM` / `VF_FOLDED_ALL`).
+public machine detect_foldable_consts(
+    ir: @|fir|::FlatIR,
+    arch: u8,
+    val_def: @[u16; 1024],
+    val_use_count: @[u16; 1024],
+    fold_uses: @mutable [u16; 1024],
+    val_flags: @mutable [u8; 1024]
+)
+    terminates?
+{
+    transition ir.val_count > 0 && mark_const_imms(ir, arch, 1, false, val_def, val_flags) {
+        true -> do_fold_pass(ir, arch, val_def, val_use_count, fold_uses, val_flags),
+        _ -> {
+        }
+    }
+    machine do_fold_pass(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        val_def: @[u16; 1024],
+        val_use_count: @[u16; 1024],
+        fold_uses: @mutable [u16; 1024],
+        val_flags: @mutable [u8; 1024]
+    )
+        terminates?
+    {
+        clr_fu(fold_uses, 1, ir.val_count);
+        count_fold_uses(ir, arch, 1, val_def, val_flags, fold_uses);
+        finalize_folded(ir, 1, val_use_count, fold_uses, val_flags);
+    }
+    machine clr_fu(
+        fold_uses: @mutable [u16; 1024],
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
+        transition i <= lim && i < 1024 {
+            true -> step_cfu_clr(fold_uses, i, lim),
+            _ -> {
+            }
+        }
+    }
+    machine step_cfu_clr(
+        fold_uses: @mutable [u16; 1024],
+        i: u64,
+        lim: u64
+    )
+        requires i < 1024
+        terminates?
+    {
+        fold_uses[i] = 0;
+        transition {
+            _ -> clr_fu(fold_uses, i + 1, lim)
+        }
+    }
+    machine mark_const_imms(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        v: u64,
+        any_c: bool,
+        val_def: @[u16; 1024],
+        val_flags: @mutable [u8; 1024]
+    ) -> bool
+        terminates?
+    {
+        transition v <= ir.val_count && v < 1024 {
+            true -> step_mci(ir, arch, v, any_c, val_def, val_flags),
+            _ -> any_c
+        }
+    }
+    machine step_mci(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        v: u64,
+        any_c: bool,
+        val_def: @[u16; 1024],
+        val_flags: @mutable [u8; 1024]
+    ) -> bool
+        requires v < 1024
+        terminates?
+    {
+        let d: u64 = val_def[v] as u64;
+        let hit: bool = match d > 0 && d < 1024 {
+            true -> chk_mci(ir, arch, v, d, val_flags),
+            _ -> false
+        };
+        transition {
+            _ -> mark_const_imms(ir, arch, v + 1, any_c || hit, val_def, val_flags)
+        }
+    }
+    machine chk_mci(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        v: u64,
+        d: u64,
+        val_flags: @mutable [u8; 1024]
+    ) -> bool
+        requires v < 1024, d < 1024
+        terminates?
+    {
+        let ins: |fir|::Inst = ir.insts[d];
+        let bits: u64 = const_signed_bits(ins);
+        let fits: bool = ins.op == |fir|::OP_CONST_INT && (val_flags[v] & VF_PIN_STACK) == 0 && match arch == ARCH_A64 {
+            true -> fits_a64_uimm12(bits),
+            _ -> fits_simm32(bits)
+        };
+        val_flags[v] = match fits {
+            true -> (val_flags[v] | VF_CONST_IMM),
+            _ -> val_flags[v]
+        };
+        fits
+    }
+    machine is_ci_flag(
+        val_flags: @[u8; 1024],
+        vid: u64
+    ) -> bool
+        terminates?
+    {
+        transition vid > 0 && vid < 1024 {
+            true -> ((val_flags[vid] & VF_CONST_IMM) != 0),
+            _ -> false
+        }
+    }
+    machine val_cb(
+        ir: @|fir|::FlatIR,
+        val_def: @[u16; 1024],
+        vid: u64
+    ) -> u64
+        terminates?
+    {
+        transition vid > 0 && vid < 1024 {
+            true -> rd_cb(ir, val_def, vid),
+            _ -> 0
+        }
+    }
+    machine rd_cb(
+        ir: @|fir|::FlatIR,
+        val_def: @[u16; 1024],
+        vid: u64
+    ) -> u64
+        requires vid < 1024
+        terminates?
+    {
+        let def_i: u64 = val_def[vid] as u64;
+        transition def_i > 0 && def_i < 1024 {
+            true -> const_signed_bits(ir.insts[def_i]),
+            _ -> 0
+        }
+    }
+    machine count_fold_uses(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        idx: u64,
+        val_def: @[u16; 1024],
+        val_flags: @[u8; 1024],
+        fold_uses: @mutable [u16; 1024]
+    )
+        terminates?
+    {
+        transition idx <= ir.inst_count && idx < 1024 {
+            true -> step_cfu(ir, arch, idx, val_def, val_flags, fold_uses),
+            _ -> {
+            }
+        }
+    }
+    machine step_cfu(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        idx: u64,
+        val_def: @[u16; 1024],
+        val_flags: @[u8; 1024],
+        fold_uses: @mutable [u16; 1024]
+    )
+        requires idx < 1024
+        terminates?
+    {
+        let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let ins: |fir|::Inst = ir.insts[idx];
+        let _u: bool = match !erased {
+            true -> chk_fold_op(ir, arch, ins, val_def, val_flags, fold_uses),
+            _ -> true
+        };
+        transition {
+            _ -> count_fold_uses(ir, arch, idx + 1, val_def, val_flags, fold_uses)
+        }
+    }
+    machine chk_fold_op(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        ins: |fir|::Inst,
+        val_def: @[u16; 1024],
+        val_flags: @[u8; 1024],
+        fold_uses: @mutable [u16; 1024]
+    ) -> bool
+        terminates?
+    {
+        let op: u8 = ins.op;
+        let a0: u64 = ins.arg0;
+        let a1: u64 = ins.arg1;
+        let is_rhs_foldable: bool = match arch == ARCH_A64 {
+            true -> (op == 4 || op == 5 || op == 33 || op == 34 || (op >= 7 && op <= 10)),
+            _ ->
+                ((op == 4 && ins.imm == 0) || (op == 5 && ins.imm == 0) || (op == 33 && ins.type_id != |fir|::TY_U32_WRAP) || (op == 34 && ins.type_id != |fir|::TY_U32_WRAP)
+                    || op == 22 || op == 23 || op == 41 || op == 28 || op == 29 || (op >= 7 && op <= 10))
+        };
+        let is_shift_foldable: bool = (op == 26 || op == 27) && ins.imm == 0 && is_ci_flag(val_flags, a1) && val_cb(ir, val_def, a1) < 64;
+        let is_pow2_divmod: bool = (op == 20 || op == 21) && ins.imm == 0 && !|fir|::is_signed_type(ins.type_id) && is_ci_flag(val_flags, a1)
+            && is_pow2_u64(val_cb(ir, val_def, a1));
+        let rhs_hits: bool = (is_rhs_foldable && is_ci_flag(val_flags, a1)) || is_shift_foldable || is_pow2_divmod;
+        let lhs_cmp_hits: bool = !rhs_hits && (op >= 7 && op <= 10) && is_ci_flag(val_flags, a0);
+        transition {
+            rhs_hits -> inc_fu(a1, fold_uses),
+            lhs_cmp_hits -> inc_fu(a0, fold_uses),
+            _ -> true
+        }
+    }
+    machine inc_fu(
+        vid: u64,
+        fold_uses: @mutable [u16; 1024]
+    ) -> bool
+        terminates?
+    {
+        transition vid > 0 && vid < 1024 {
+            true -> do_inc(vid, fold_uses),
+            _ -> true
+        }
+    }
+    machine do_inc(
+        vid: u64,
+        fold_uses: @mutable [u16; 1024]
+    ) -> bool
+        requires vid < 1024
+        terminates?
+    {
+        let c: u16 = fold_uses[vid];
+        fold_uses[vid] = match c < 65000 {
+            true -> (c + 1),
+            _ -> c
+        };
+        true
+    }
+    machine finalize_folded(
+        ir: @|fir|::FlatIR,
+        v: u64,
+        val_use_count: @[u16; 1024],
+        fold_uses: @[u16; 1024],
+        val_flags: @mutable [u8; 1024]
+    )
+        terminates?
+    {
+        transition v <= ir.val_count && v < 1024 {
+            true -> step_ff(ir, v, val_use_count, fold_uses, val_flags),
+            _ -> {
+            }
+        }
+    }
+    machine step_ff(
+        ir: @|fir|::FlatIR,
+        v: u64,
+        val_use_count: @[u16; 1024],
+        fold_uses: @[u16; 1024],
+        val_flags: @mutable [u8; 1024]
+    )
+        requires v < 1024
+        terminates?
+    {
+        let is_ci: bool = (val_flags[v] & VF_CONST_IMM) != 0;
+        let uc: u16 = val_use_count[v];
+        val_flags[v] = match is_ci && uc > 0 && fold_uses[v] == uc {
+            true -> (val_flags[v] | VF_FOLDED_ALL),
+            _ -> val_flags[v]
+        };
+        transition {
+            _ -> finalize_folded(ir, v + 1, val_use_count, fold_uses, val_flags)
+        }
+    }
+}
+
+// Pass 3: Backedge live-interval extension for Vals and Places.
+public machine extend_backedges(
+    ir: @|fir|::FlatIR,
+    backedge_count: u8,
+    backedge_src: @[u16; 8],
+    backedge_dst: @[u16; 8],
+    val_def: @[u16; 1024],
+    val_last_use: @mutable [u16; 1024],
+    place_first_use: @[u16; 128],
+    place_last_use: @mutable [u16; 128]
+)
+    terminates?
+{
+    walk_be(ir, 0, backedge_count, backedge_src, backedge_dst, val_def, val_last_use, place_first_use, place_last_use);
+
+    machine walk_be(
+        ir: @|fir|::FlatIR,
+        k: u64,
+        backedge_count: u8,
+        backedge_src: @[u16; 8],
+        backedge_dst: @[u16; 8],
+        val_def: @[u16; 1024],
+        val_last_use: @mutable [u16; 1024],
+        place_first_use: @[u16; 128],
+        place_last_use: @mutable [u16; 128]
+    )
+        terminates?
+    {
+        transition k < (backedge_count as u64) && k < 8 {
+            true -> step_be(ir, k, backedge_count, backedge_src, backedge_dst, val_def, val_last_use, place_first_use, place_last_use),
+            _ -> {
+            }
+        }
+    }
+    machine step_be(
+        ir: @|fir|::FlatIR,
+        k: u64,
+        backedge_count: u8,
+        backedge_src: @[u16; 8],
+        backedge_dst: @[u16; 8],
+        val_def: @[u16; 1024],
+        val_last_use: @mutable [u16; 1024],
+        place_first_use: @[u16; 128],
+        place_last_use: @mutable [u16; 128]
+    )
+        requires k < 8
+        terminates?
+    {
+        let src_i: u16 = backedge_src[k];
+        let dst_i: u16 = backedge_dst[k];
+        ext_vals(ir, 1, src_i, dst_i, val_def, val_last_use);
+        ext_places(ir, 1, src_i, dst_i, place_first_use, place_last_use);
+        transition {
+            _ -> walk_be(ir, k + 1, backedge_count, backedge_src, backedge_dst, val_def, val_last_use, place_first_use, place_last_use)
+        }
+    }
+    machine ext_vals(
+        ir: @|fir|::FlatIR,
+        v: u64,
+        src_i: u16,
+        dst_i: u16,
+        val_def: @[u16; 1024],
+        val_last_use: @mutable [u16; 1024]
+    )
+        terminates?
+    {
+        transition v <= ir.val_count && v < 1024 {
+            true -> do_ev(ir, v, src_i, dst_i, val_def, val_last_use),
+            _ -> {
+            }
+        }
+    }
+    machine do_ev(
+        ir: @|fir|::FlatIR,
+        v: u64,
+        src_i: u16,
+        dst_i: u16,
+        val_def: @[u16; 1024],
+        val_last_use: @mutable [u16; 1024]
+    )
+        requires v < 1024
+        terminates?
+    {
+        let d: u16 = val_def[v];
+        let u: u16 = val_last_use[v];
+        val_last_use[v] = match d > 0 && d <= dst_i && u >= dst_i && src_i > u {
+            true -> src_i,
+            _ -> u
+        };
+        transition {
+            _ -> ext_vals(ir, v + 1, src_i, dst_i, val_def, val_last_use)
+        }
+    }
+    machine ext_places(
+        ir: @|fir|::FlatIR,
+        p: u64,
+        src_i: u16,
+        dst_i: u16,
+        place_first_use: @[u16; 128],
+        place_last_use: @mutable [u16; 128]
+    )
+        terminates?
+    {
+        transition p <= ir.place_count && p < 128 {
+            true -> do_ep(ir, p, src_i, dst_i, place_first_use, place_last_use),
+            _ -> {
+            }
+        }
+    }
+    machine do_ep(
+        ir: @|fir|::FlatIR,
+        p: u64,
+        src_i: u16,
+        dst_i: u16,
+        place_first_use: @[u16; 128],
+        place_last_use: @mutable [u16; 128]
+    )
+        requires p < 128
+        terminates?
+    {
+        let fu: u16 = place_first_use[p];
+        let lu: u16 = place_last_use[p];
+        place_last_use[p] = match fu > 0 && fu <= src_i && lu >= dst_i && src_i > lu {
+            true -> src_i,
+            _ -> lu
+        };
+        transition {
+            _ -> ext_places(ir, p + 1, src_i, dst_i, place_first_use, place_last_use)
+        }
+    }
+}
+
+// x86-64 two-address GPR preference: reuse expiring arg0 (or commutative arg1) register.
+public machine pref_gpr_reg(
+    ir: @|fir|::FlatIR,
+    arch: u8,
+    start: u16,
+    busy: u32,
+    val_reg: @[u8; 1024],
+    val_flags: @[u8; 1024]
+) -> u8
+    terminates?
+{
+    let si: u64 = start as u64;
+    transition arch != ARCH_A64 && si > 0 && si < 1024 {
+        true -> chk_pg(ir.insts[si], busy, val_reg, val_flags),
+        _ -> REG_NONE
+    }
+    machine chk_pg(
+        ins: |fir|::Inst,
+        busy: u32,
+        val_reg: @[u8; 1024],
+        val_flags: @[u8; 1024]
+    ) -> u8
+        terminates?
+    {
+        let op: u8 = ins.op;
+        let is_2addr: bool = op == 4 || op == 5 || op == 19 || op == 22 || op == 23 || op == 26 || op == 27 || op == 33 || op == 34 || op == 41;
+        let is_comm: bool = op == 4 || op == 19 || op == 22 || op == 23 || op == 33 || op == 41;
+        let r0: u8 = match is_2addr {
+            true -> try_v_gpr(ins.arg0, busy, val_reg, val_flags),
+            _ -> REG_NONE
+        };
+        transition {
+            r0 != REG_NONE -> r0,
+            is_comm -> try_v_gpr(ins.arg1, busy, val_reg, val_flags),
+            _ -> REG_NONE
+        }
+    }
+    machine try_v_gpr(
+        vid: u64,
+        busy: u32,
+        val_reg: @[u8; 1024],
+        val_flags: @[u8; 1024]
+    ) -> u8
+        terminates?
+    {
+        transition vid > 0 && vid < 1024 {
+            true -> chk_vg(vid, busy, val_reg, val_flags),
+            _ -> REG_NONE
+        }
+    }
+    machine chk_vg(
+        vid: u64,
+        busy: u32,
+        val_reg: @[u8; 1024],
+        val_flags: @[u8; 1024]
+    ) -> u8
+        requires vid < 1024
+        terminates?
+    {
+        let r: u8 = val_reg[vid];
+        let ok: bool = r != REG_NONE && (val_flags[vid] & VF_FLOAT) == 0 && (busy & bit_u32(r)) == 0;
+        match ok {
+            true -> r,
+            _ -> REG_NONE
+        }
+    }
+}
+
+// FP/NEON register preference for AArch64 FMA/NEON accumulators and x86-64 two-address ops.
+public machine pref_fp_reg(
+    ir: @|fir|::FlatIR,
+    arch: u8,
+    start: u16,
+    want_cs: bool,
+    busy: u32,
+    val_reg: @[u8; 1024],
+    val_flags: @[u8; 1024]
+) -> u8
+    terminates?
+{
+    let si: u64 = start as u64;
+    transition si > 0 && si < 1024 {
+        true -> chk_pf(ir.insts[si], arch, want_cs, busy, val_reg, val_flags),
+        _ -> REG_NONE
+    }
+    machine chk_pf(
+        ins: |fir|::Inst,
+        arch: u8,
+        want_cs: bool,
+        busy: u32,
+        val_reg: @[u8; 1024],
+        val_flags: @[u8; 1024]
+    ) -> u8
+        terminates?
+    {
+        let op: u8 = ins.op;
+        let pk: u64 = ins.imm & 255;
+        transition arch == ARCH_A64 {
+            true ->
+                match {
+                    op == 94 -> try_v_fp(ins.imm, arch, want_cs, busy, val_reg, val_flags),
+                    op == 105 && (pk == 40 || pk == 54 || pk == 122) -> try_v_fp(ins.imm >> 8, arch, want_cs, busy, val_reg, val_flags),
+                    op == 105 && (pk == 53 || pk == 139) -> try_bsl_fp(ins, arch, want_cs, busy, val_reg, val_flags),
+                    _ -> REG_NONE
+                },
+            _ ->
+                match {
+                    (op >= 89 && op <= 92) || op == 101 || op == 102 || op == 103 -> try_x64_fp(ins, arch, want_cs, busy, val_reg, val_flags),
+                    _ -> REG_NONE
+                }
+        }
+    }
+    machine try_bsl_fp(
+        ins: |fir|::Inst,
+        arch: u8,
+        want_cs: bool,
+        busy: u32,
+        val_reg: @[u8; 1024],
+        val_flags: @[u8; 1024]
+    ) -> u8
+        terminates?
+    {
+        let r0: u8 = try_v_fp(ins.arg0, arch, want_cs, busy, val_reg, val_flags);
+        let r1: u8 = match r0 != REG_NONE {
+            true -> r0,
+            _ -> try_v_fp(ins.arg1, arch, want_cs, busy, val_reg, val_flags)
+        };
+        match r1 != REG_NONE {
+            true -> r1,
+            _ -> try_v_fp(ins.imm >> 8, arch, want_cs, busy, val_reg, val_flags)
+        }
+    }
+    machine try_x64_fp(
+        ins: |fir|::Inst,
+        arch: u8,
+        want_cs: bool,
+        busy: u32,
+        val_reg: @[u8; 1024],
+        val_flags: @[u8; 1024]
+    ) -> u8
+        terminates?
+    {
+        let r0: u8 = try_v_fp(ins.arg0, arch, want_cs, busy, val_reg, val_flags);
+        let is_comm: bool = ins.op == 89 || ins.op == 91 || (ins.op == 101 && (ins.imm == 0 || ins.imm == 2 || ins.imm == 4 || ins.imm == 6 || ins.imm == 8));
+        transition {
+            r0 != REG_NONE -> r0,
+            is_comm -> try_v_fp(ins.arg1, arch, want_cs, busy, val_reg, val_flags),
+            _ -> REG_NONE
+        }
+    }
+    machine try_v_fp(
+        vid: u64,
+        arch: u8,
+        want_cs: bool,
+        busy: u32,
+        val_reg: @[u8; 1024],
+        val_flags: @[u8; 1024]
+    ) -> u8
+        terminates?
+    {
+        transition vid > 0 && vid < 1024 {
+            true -> chk_vf(vid, arch, want_cs, busy, val_reg, val_flags),
+            _ -> REG_NONE
+        }
+    }
+    machine chk_vf(
+        vid: u64,
+        arch: u8,
+        want_cs: bool,
+        busy: u32,
+        val_reg: @[u8; 1024],
+        val_flags: @[u8; 1024]
+    ) -> u8
+        requires vid < 1024
+        terminates?
+    {
+        let r: u8 = val_reg[vid];
+        let cs_match: bool = is_fp_callee_saved(arch, r) == want_cs;
+        let ok: bool = r != REG_NONE && (val_flags[vid] & VF_FLOAT) != 0 && (busy & bit_u32(r)) == 0 && cs_match;
+        match ok {
+            true -> r,
+            _ -> REG_NONE
+        }
+    }
+}
+
+// Pass 7b: Compact Val spill slot assignment.
+public machine assign_val_spill_slots(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    arch: u8,
+    val_def: @[u16; 1024],
+    val_reg: @[u8; 1024],
+    val_flags: @mutable [u8; 1024],
+    val_spill_slot: @mutable [u16; 1024],
+    spill_slot_count: @mutable u16
+)
+    terminates?
+{
+    walk_ss(prog, ir, arch, 1, 0, val_def, val_reg, val_flags, val_spill_slot, spill_slot_count);
+
+    machine walk_ss(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        v: u64,
+        slot: u64,
+        val_def: @[u16; 1024],
+        val_reg: @[u8; 1024],
+        val_flags: @mutable [u8; 1024],
+        val_spill_slot: @mutable [u16; 1024],
+        spill_slot_count: @mutable u16
+    )
+        requires slot <= 2048
+        terminates?
+    {
+        transition v <= ir.val_count && v < 1024 {
+            true -> step_ss(prog, ir, arch, v, slot, val_def, val_reg, val_flags, val_spill_slot, spill_slot_count),
+            _ -> {
+                $spill_slot_count = slot as u16;
+            }
+        }
+    }
+    machine step_ss(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        v: u64,
+        slot: u64,
+        val_def: @[u16; 1024],
+        val_reg: @[u8; 1024],
+        val_flags: @mutable [u8; 1024],
+        val_spill_slot: @mutable [u16; 1024],
+        spill_slot_count: @mutable u16
+    )
+        requires v < 1024, slot <= 2048
+        terminates?
+    {
+        let f: u8 = val_flags[v];
+        let needs: bool = val_def[v] > 0 && val_reg[v] == REG_NONE && (f & (VF_FUSED_CMP | VF_FOLDED_ALL)) == 0;
+        let bty: u16 = |fir|::strip_domains(prog, ir.vals[v].type_id);
+        let di: u64 = ir.vals[v].def_inst;
+        let is_pk_v: bool = di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_SIMD_PACKED && (ir.insts[di].imm & 255) != 59;
+        let is_2slot: bool = |fir|::is_simd_type(bty) || is_pk_v;
+        let step_n: u64 = match is_2slot {
+            true -> 2,
+            _ -> 1
+        };
+        let aligned_base: u64 = match is_2slot && arch == ARCH_A64 && (slot & 1) != 0 {
+            true -> (slot + 1),
+            _ -> slot
+        };
+        transition needs && aligned_base + step_n <= 2048 {
+            true -> rec_ss(prog, ir, arch, v, aligned_base + step_n, is_2slot, val_def, val_reg, val_flags, val_spill_slot, spill_slot_count),
+            _ -> walk_ss(prog, ir, arch, v + 1, slot, val_def, val_reg, val_flags, val_spill_slot, spill_slot_count)
+        }
+    }
+    machine rec_ss(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        v: u64,
+        next_slot: u64,
+        is_2slot: bool,
+        val_def: @[u16; 1024],
+        val_reg: @[u8; 1024],
+        val_flags: @mutable [u8; 1024],
+        val_spill_slot: @mutable [u16; 1024],
+        spill_slot_count: @mutable u16
+    )
+        requires v < 1024, next_slot <= 2048
+        terminates?
+    {
+        val_spill_slot[v] = next_slot as u16;
+        val_flags[v] = match is_2slot {
+            true -> (val_flags[v] | VF_SIMD_2SLOT),
+            _ -> val_flags[v]
+        };
+        transition {
+            _ -> walk_ss(prog, ir, arch, v + 1, next_slot, val_def, val_reg, val_flags, val_spill_slot, spill_slot_count)
+        }
+    }
+}
+
+public machine plan_needs_sret(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    arch: u8
+) -> bool
+    terminates?
+{
+    let ret_sz: u64 = agg_ret_bytes(prog, ir.decl_id, ir.ret_type);
+    transition {
+        arch == ARCH_X64_WIN -> (ret_sz > 8),
+        arch == ARCH_X64_SYSV -> (ret_sz > 16),
+        _ -> false
+    }
+    machine agg_ret_bytes(
+        prog: @|pops|::ProgramArena,
+        decl_id: u64,
+        ty: u16
+    ) -> u64
+        terminates?
+    {
+        let carrier: u16 = |fir|::strip_domains(prog, ty);
+        transition {
+            carrier == |fir|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_arr_sz(prog, decl_id),
+            |fir|::is_data_type(carrier) -> read_data_sz(prog, |fir|::data_decl_id(carrier)),
+            |fir|::is_layout_storage_type(carrier) -> read_ls_sz(prog, |fir|::layout_storage_tid(carrier)),
+            carrier == |fir|::TY_SLICE -> 16,
+            _ -> 0
+        }
+    }
+    machine read_ls_sz(
+        prog: @|pops|::ProgramArena,
+        tid: u64
+    ) -> u64
+        terminates?
+    {
+        transition tid > 0 && tid < |arena|::MAX_TYPES {
+            true -> read_ls(prog, tid),
+            _ -> 0
+        }
+    }
+    machine read_ls(
+        prog: @|pops|::ProgramArena,
+        tid: u64
+    ) -> u64
+        requires tid < |arena|::MAX_TYPES
+        terminates?
+    {
+        prog.types[tid].byte_size
+    }
+    machine read_arr_sz(
+        prog: @|pops|::ProgramArena,
+        did: u64
+    ) -> u64
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
+        prog.decls[did].align
+    }
+    machine read_data_sz(
+        prog: @|pops|::ProgramArena,
+        did: u64
+    ) -> u64
+        terminates?
+    {
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> read_dsz(prog, did),
+            _ -> 0
+        }
+    }
+    machine read_dsz(
+        prog: @|pops|::ProgramArena,
+        did: u64
+    ) -> u64
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
+        prog.decls[did].byte_size
+    }
+}
+
+public machine call_arg_clobber_gpr(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    arch: u8,
+    ins: |fir|::Inst
+) -> u32
+    terminates?
+{
+    let first_a: u64 = ins.arg1;
+    let argc: u64 = ins.imm;
+    let ret_bty: u16 = |fir|::strip_domains(prog, ins.type_id);
+    let ret_m: u32 = match |fir|::is_erased_type(prog, ins.type_id) || ret_bty == |fir|::TY_UNIT || is_fp_or_vec_type(arch, ret_bty) {
+        true -> 0u32,
+        _ ->
+            match ret_bty == |fir|::TY_SLICE {
+                true ->
+                    match arch == ARCH_A64 {
+                        true -> 3u32,
+                        _ -> 5u32
+                    },
+                _ -> 1u32
+            }
+    };
+    walk_cag(prog, ir, arch, first_a, argc, 0, 0, ret_m)
+    machine walk_cag(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        first_a: u64,
+        argc: u64,
+        k: u64,
+        reg_k: u64,
+        acc: u32
+    ) -> u32
+        terminates?
+    {
+        transition first_a < 512 && k < argc && k < 16 && first_a + k < 512 {
+            true -> step_cag(prog, ir, arch, first_a, argc, k, first_a + k, reg_k, acc),
+            _ -> acc
+        }
+    }
+    machine step_cag(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        first_a: u64,
+        argc: u64,
+        k: u64,
+        slot: u64,
+        reg_k: u64,
+        acc: u32
+    ) -> u32
+        requires first_a < 512, k < 16, slot < 512
+        terminates?
+    {
+        let vid: u64 = ir.call_args[slot];
+        let bty: u16 = match vid > 0 && vid < 1024 {
+            true -> |fir|::strip_domains(prog, ir.vals[vid].type_id),
+            _ -> |fir|::TY_U64
+        };
+        let is_er: bool = vid > 0 && vid < 1024 && |fir|::is_erased_type(prog, ir.vals[vid].type_id);
+        let is_fp: bool = is_fp_or_vec_type(arch, bty);
+        let r: u8 = match !is_er && !is_fp {
+            true -> abi_arg_reg(arch, reg_k),
+            _ -> REG_NONE
+        };
+        let next_acc: u32 = match r != REG_NONE {
+            true -> (acc | bit_u32(r)),
+            _ -> acc
+        };
+        let next_rk: u64 = match !is_er && !is_fp && reg_k < 16 {
+            true -> (reg_k + 1),
+            _ -> reg_k
+        };
+        transition {
+            _ -> walk_cag(prog, ir, arch, first_a, argc, k + 1, next_rk, next_acc)
+        }
+    }
+}
+
+public machine call_arg_clobber_fp(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    arch: u8,
+    ins: |fir|::Inst
+) -> u32
+    terminates?
+{
+    let first_a: u64 = ins.arg1;
+    let argc: u64 = ins.imm;
+    let ret_bty: u16 = |fir|::strip_domains(prog, ins.type_id);
+    let ret_m: u32 = match is_fp_or_vec_type(arch, ret_bty) {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    walk_caf(prog, ir, arch, first_a, argc, 0, 0, ret_m)
+    machine walk_caf(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        first_a: u64,
+        argc: u64,
+        k: u64,
+        fp_k: u64,
+        acc: u32
+    ) -> u32
+        terminates?
+    {
+        transition first_a < 512 && k < argc && k < 16 && first_a + k < 512 {
+            true -> step_caf(prog, ir, arch, first_a, argc, k, first_a + k, fp_k, acc),
+            _ -> acc
+        }
+    }
+    machine step_caf(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        first_a: u64,
+        argc: u64,
+        k: u64,
+        slot: u64,
+        fp_k: u64,
+        acc: u32
+    ) -> u32
+        requires first_a < 512, k < 16, slot < 512
+        terminates?
+    {
+        let vid: u64 = ir.call_args[slot];
+        let bty: u16 = match vid > 0 && vid < 1024 {
+            true -> |fir|::strip_domains(prog, ir.vals[vid].type_id),
+            _ -> |fir|::TY_U64
+        };
+        let is_fp: bool = vid > 0 && vid < 1024 && is_fp_or_vec_type(arch, bty);
+        let max_fp: u64 = match arch == ARCH_X64_WIN {
+            true -> 4,
+            _ -> 8
+        };
+        let next_acc: u32 = match is_fp && fp_k < max_fp {
+            true -> (acc | bit_u32(fp_k as u8)),
+            _ -> acc
+        };
+        let next_fk: u64 = match is_fp && fp_k < 16 {
+            true -> (fp_k + 1),
+            _ -> fp_k
+        };
+        transition {
+            _ -> walk_caf(prog, ir, arch, first_a, argc, k + 1, next_fk, next_acc)
+        }
+    }
+}
+
+public machine pick_free_gpr(
+    arch: u8,
+    need_cs: bool,
+    busy_mask: u32
+) -> u8
+    terminates?
+{
+    transition need_cs {
+        true -> scan_cs(arch, 0, busy_mask),
+        _ -> try_caller_then_cs(arch, busy_mask)
+    }
+    machine try_caller_then_cs(
+        arch: u8,
+        busy_mask: u32
+    ) -> u8
+        terminates?
+    {
+        let r: u8 = scan_caller(arch, 0, busy_mask);
+        transition r != REG_NONE {
+            true -> r,
+            _ -> scan_cs(arch, 0, busy_mask)
+        }
+    }
+    machine scan_caller(
+        arch: u8,
+        i: u64,
+        busy_mask: u32
+    ) -> u8
+        terminates?
+    {
+        transition i < 16 && i < caller_pool_len(arch) {
+            true -> step_sc(arch, i, busy_mask),
+            _ -> REG_NONE
+        }
+    }
+    machine step_sc(
+        arch: u8,
+        i: u64,
+        busy_mask: u32
+    ) -> u8
+        requires i < 16
+        terminates?
+    {
+        let r: u8 = caller_pool_reg(arch, i);
+        transition r != REG_NONE && (busy_mask & bit_u32(r)) == 0 {
+            true -> r,
+            _ -> scan_caller(arch, i + 1, busy_mask)
+        }
+    }
+    machine scan_cs(
+        arch: u8,
+        i: u64,
+        busy_mask: u32
+    ) -> u8
+        terminates?
+    {
+        transition i < 16 && i < callee_pool_len(arch) {
+            true -> step_scs(arch, i, busy_mask),
+            _ -> REG_NONE
+        }
+    }
+    machine step_scs(
+        arch: u8,
+        i: u64,
+        busy_mask: u32
+    ) -> u8
+        requires i < 16
+        terminates?
+    {
+        let r: u8 = callee_pool_reg(arch, i);
+        transition r != REG_NONE && (busy_mask & bit_u32(r)) == 0 {
+            true -> r,
+            _ -> scan_cs(arch, i + 1, busy_mask)
+        }
+    }
+}
+
+public machine scan_fp_reg(
+    arch: u8,
+    busy: u32
+) -> u8
+    terminates?
+{
+    walk_sf(arch, 0, busy)
+    machine walk_sf(
+        arch: u8,
+        i: u64,
+        busy: u32
+    ) -> u8
+        terminates?
+    {
+        transition i < fp_pool_len(arch) && i < 24 {
+            true -> chk_sf(arch, i, busy),
+            _ -> REG_NONE
+        }
+    }
+    machine chk_sf(
+        arch: u8,
+        i: u64,
+        busy: u32
+    ) -> u8
+        requires i < 24
+        terminates?
+    {
+        let r: u8 = fp_pool_reg(arch, i);
+        transition r != REG_NONE && (busy & bit_u32(r)) == 0 {
+            true -> r,
+            _ -> walk_sf(arch, i + 1, busy)
+        }
+    }
+}
+
+public machine scan_fp_cs_reg(
+    arch: u8,
+    busy: u32
+) -> u8
+    terminates?
+{
+    walk_sf_cs(arch, 0, busy)
+    machine walk_sf_cs(
+        arch: u8,
+        i: u64,
+        busy: u32
+    ) -> u8
+        terminates?
+    {
+        transition i < fp_callee_pool_len(arch) && i < 8 {
+            true -> chk_sf_cs(arch, i, busy),
+            _ -> REG_NONE
+        }
+    }
+    machine chk_sf_cs(
+        arch: u8,
+        i: u64,
+        busy: u32
+    ) -> u8
+        requires i < 8
+        terminates?
+    {
+        let r: u8 = fp_callee_pool_reg(arch, i);
+        transition r != REG_NONE && (busy & bit_u32(r)) == 0 {
+            true -> r,
+            _ -> walk_sf_cs(arch, i + 1, busy)
+        }
+    }
+}
+
+public machine expire_active(
+    start: u16,
+    act: @mutable [u16; 24],
+    act_c: @mutable u64,
+    val_reg: @[u8; 1024],
+    val_last_use: @[u16; 1024]
+) -> u32
+    terminates?
+{
+    walk_ea(start, 0, 0, 0, act, act_c, val_reg, val_last_use)
+    machine walk_ea(
+        start: u16,
+        i: u64,
+        w: u64,
+        mask: u32,
+        act: @mutable [u16; 24],
+        act_c: @mutable u64,
+        val_reg: @[u8; 1024],
+        val_last_use: @[u16; 1024]
+    ) -> u32
+        requires w <= 24
+        terminates?
+    {
+        transition i < $act_c && i < 24 && w < 24 {
+            true -> step_ea(start, i, w, mask, act, act_c, val_reg, val_last_use),
+            _ -> done_ea(w, mask, act_c)
+        }
+    }
+    machine step_ea(
+        start: u16,
+        i: u64,
+        w: u64,
+        mask: u32,
+        act: @mutable [u16; 24],
+        act_c: @mutable u64,
+        val_reg: @[u8; 1024],
+        val_last_use: @[u16; 1024]
+    ) -> u32
+        requires i < 24, w < 24
+        terminates?
+    {
+        let av: u64 = act[i] as u64;
+        let live: bool = av > 0 && av < 1024 && val_reg[av] != REG_NONE && val_last_use[av] > start;
+        transition live {
+            true -> keep_ea(start, i, w, mask, av, act, act_c, val_reg, val_last_use),
+            _ -> walk_ea(start, i + 1, w, mask, act, act_c, val_reg, val_last_use)
+        }
+    }
+    machine keep_ea(
+        start: u16,
+        i: u64,
+        w: u64,
+        mask: u32,
+        av: u64,
+        act: @mutable [u16; 24],
+        act_c: @mutable u64,
+        val_reg: @[u8; 1024],
+        val_last_use: @[u16; 1024]
+    ) -> u32
+        requires i < 24, w < 24, av < 1024
+        terminates?
+    {
+        act[w] = av as u16;
+        let nm: u32 = mask | bit_u32(val_reg[av]);
+        transition {
+            _ -> walk_ea(start, i + 1, w + 1, nm, act, act_c, val_reg, val_last_use)
+        }
+    }
+    machine done_ea(
+        w: u64,
+        mask: u32,
+        act_c: @mutable u64
+    ) -> u32
+        terminates?
+    {
+        $act_c = w;
+        mask
+    }
+}
