@@ -273,7 +273,8 @@ impl record_storage::Record for AuthoredDeclarationSelections {
             }
             let mut indexed = 0usize;
             for map in by_span.maps() {
-                for (span, positions) in map {
+                for (span, slot) in map {
+                    let positions = slot.as_slice();
                     if positions.is_empty()
                         || positions.windows(2).any(|pair| pair[0] >= pair[1])
                         || positions.iter().any(|position| {
@@ -409,7 +410,63 @@ impl std::fmt::Debug for AuthoredDeclarationSelections {
     }
 }
 
-type SpanPositions = std::collections::HashMap<SourceSpan, Vec<u32>>;
+#[derive(Clone)]
+enum SpanSlot {
+    Single(u32),
+    Many(Vec<u32>),
+}
+
+impl SpanSlot {
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Single(position) => std::slice::from_ref(position),
+            Self::Many(positions) => positions.as_slice(),
+        }
+    }
+
+    fn push(&mut self, position: u32) {
+        match self {
+            Self::Single(first) => {
+                *self = Self::Many(vec![*first, position]);
+            }
+            Self::Many(positions) => positions.push(position),
+        }
+    }
+}
+
+impl record_storage::Record for SpanSlot {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            let positions = self.as_slice();
+            output.sequence(positions.len())?;
+            for position in positions {
+                position.write(output)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let length = input.sequence::<u32>()?;
+            if length == 1 {
+                return Ok(Self::Single(u32::read(input)?));
+            }
+            let mut positions = Vec::with_capacity(length);
+            for _ in 0..length {
+                positions.push(u32::read(input)?);
+            }
+            Ok(Self::Many(positions))
+        })
+    }
+}
+
+type SpanPositions = std::collections::HashMap<SourceSpan, SpanSlot, arena::BuildIndexHasher>;
 
 // A continuation freezes the existing span index and appends to its own map.
 // Queries visit these immutable batches in insertion order, so repeated source
@@ -431,7 +488,7 @@ impl SpanIndex {
     fn positions(&self, source_span: SourceSpan) -> impl Iterator<Item = u32> + '_ {
         self.maps()
             .filter_map(move |map| map.get(&source_span))
-            .flat_map(|positions| positions.iter().copied())
+            .flat_map(|slot| slot.as_slice().iter().copied())
     }
 
     fn add(&mut self, source_span: SourceSpan, position: usize) {
@@ -448,21 +505,42 @@ impl SpanIndex {
         }
         let output = self
             .output
-            .get_or_insert_with(|| std::sync::Arc::new(SpanPositions::new()));
-        std::sync::Arc::get_mut(output)
+            .get_or_insert_with(|| std::sync::Arc::new(SpanPositions::default()));
+        match std::sync::Arc::get_mut(output)
             .expect("selection index output is private")
             .entry(source_span)
-            .or_default()
-            .push(position);
+        {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(SpanSlot::Single(position));
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                slot.get_mut().push(position);
+            }
+        }
     }
 }
 
-fn source_span_wire_sort_key(span: SourceSpan) -> [[u8; 8]; 3] {
-    [
-        (span.source_id.0 as u64).to_le_bytes(),
-        (span.span.start as u64).to_le_bytes(),
-        (span.span.end as u64).to_le_bytes(),
-    ]
+#[inline]
+fn cmp_var_u64(mut a: u64, mut b: u64) -> std::cmp::Ordering {
+    if a == b {
+        return std::cmp::Ordering::Equal;
+    }
+    loop {
+        let ba = if a >= 0x80 { (a as u8) | 0x80 } else { a as u8 };
+        let bb = if b >= 0x80 { (b as u8) | 0x80 } else { b as u8 };
+        if ba != bb {
+            return ba.cmp(&bb);
+        }
+        a >>= 7;
+        b >>= 7;
+    }
+}
+
+#[inline]
+fn cmp_source_span_wire(a: SourceSpan, b: SourceSpan) -> std::cmp::Ordering {
+    cmp_var_u64(a.source_id.0 as u64, b.source_id.0 as u64)
+        .then_with(|| cmp_var_u64(a.span.start as u64, b.span.start as u64))
+        .then_with(|| cmp_var_u64(a.span.end as u64, b.span.end as u64))
 }
 
 impl record_storage::Record for SpanIndex {
@@ -477,9 +555,9 @@ impl record_storage::Record for SpanIndex {
                 };
                 let mut entries: Vec<(SourceSpan, &[u32])> = map
                     .iter()
-                    .map(|(&key, positions)| (key, positions.as_slice()))
+                    .map(|(&key, slot)| (key, slot.as_slice()))
                     .collect();
-                entries.sort_unstable_by_key(|(key, _)| source_span_wire_sort_key(*key));
+                entries.sort_unstable_by(|(a, _), (b, _)| cmp_source_span_wire(*a, *b));
                 output.sequence(entries.len())?;
                 for (key, positions) in entries {
                     key.write(output)?;
@@ -493,20 +571,21 @@ impl record_storage::Record for SpanIndex {
                 }
                 return Ok(());
             }
-            let keys = self
-                .maps()
-                .flat_map(|map| map.keys().copied())
-                .collect::<std::collections::HashSet<_>>();
-            let mut sorted_keys: Vec<SourceSpan> = keys.into_iter().collect();
-            sorted_keys.sort_unstable_by_key(|&key| source_span_wire_sort_key(key));
+            let total_keys: usize = self.maps().map(SpanPositions::len).sum();
+            let mut sorted_keys: Vec<SourceSpan> = Vec::with_capacity(total_keys);
+            for map in self.maps() {
+                sorted_keys.extend(map.keys().copied());
+            }
+            sorted_keys.sort_unstable_by(|a, b| cmp_source_span_wire(*a, *b));
+            sorted_keys.dedup();
             output.sequence(sorted_keys.len())?;
             let mut scratch_positions = Vec::new();
             for key in sorted_keys {
                 key.write(output)?;
                 scratch_positions.clear();
                 for map in self.maps() {
-                    if let Some(positions) = map.get(&key) {
-                        scratch_positions.extend_from_slice(positions);
+                    if let Some(slot) = map.get(&key) {
+                        scratch_positions.extend_from_slice(slot.as_slice());
                     }
                 }
                 output.record(|output| {
@@ -1129,8 +1208,9 @@ mod tests {
 
     #[test]
     fn shared_selection_batches_keep_legacy_record_bytes_and_refuse_bad_indexes() {
+        type LegacySpanPositions = std::collections::HashMap<SourceSpan, Vec<u32>>;
         #[derive(record_storage::Record)]
-        struct LegacyIndex(super::SpanPositions);
+        struct LegacyIndex(LegacySpanPositions);
         #[derive(record_storage::Record)]
         struct LegacySelections {
             rows: Vec<super::AuthoredDeclarationSelection>,
@@ -1155,7 +1235,7 @@ mod tests {
                 SymbolHandle::from_arena_index(6),
             )
             .unwrap();
-        let mut single_map = super::SpanPositions::new();
+        let mut single_map = LegacySpanPositions::new();
         for row in original.iter() {
             single_map
                 .entry(row.source_span())
@@ -1184,7 +1264,7 @@ mod tests {
             AuthoredDeclarationSelectionIntrinsic::CollectionLength,
         )
         .unwrap();
-        let mut map = super::SpanPositions::new();
+        let mut map = LegacySpanPositions::new();
         for row in fork.iter() {
             map.entry(row.source_span())
                 .or_default()
