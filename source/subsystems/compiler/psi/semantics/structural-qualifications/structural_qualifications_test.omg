@@ -1,0 +1,430 @@
+use structural_qualifications.omg as sq;
+use default_requirements.omg as dr;
+use default_operations.omg as dop;
+use machine_validation.omg as mv;
+
+public trait PsiSemanticsStructuralQualificationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_memberships_and_formal_coverage()
+    satisfies PsiSemanticsStructuralQualificationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let whole_pool: [u64; 3] = [10u64, 20u64, 30u64];
+    let decl_paths: [|sq|::PathSegment; 2] = [
+        |sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 1u64 },
+        |sq|::PathSegment { kind: |sq|::SEG_ALL_ELEMENTS, id: 0u64 }
+    ];
+    let projected: [|sq|::ProjectedMembership; 2] = [
+        |sq|::ProjectedMembership { path_start: 0u64, path_len: 1u64, domain: 40u64 },
+        |sq|::ProjectedMembership { path_start: 0u64, path_len: 2u64, domain: 50u64 }
+    ];
+    let m: |sq|::MembershipsSummary = |sq|::MembershipsSummary {
+        whole_start: 0u64,
+        whole_len: 2u64,
+        projected_start: 0u64,
+        projected_len: 2u64
+    };
+
+    // Query `[Field(1), FixedIndex(3)]` matches `[Field(1), AllElements]`.
+    let query_paths: [|sq|::PathSegment; 2] = [
+        |sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 1u64 },
+        |sq|::PathSegment { kind: |sq|::SEG_FIXED_INDEX, id: 3u64 }
+    ];
+    mutable out_doms: [u64; 4];
+    let cnt: u64 = |sq|::memberships_whole_at(m, @whole_pool[..], @projected[..], @decl_paths[..], @query_paths[..], 0u64, 2u64, @mutable out_doms[..]);
+    assert_true(cnt == 1u64);
+    assert_true(out_doms[0u64] == 50u64);
+
+    // Formal requirements coverage.
+    let formals: [|sq|::FormalDeclarationRow; 1] = [|sq|::FormalDeclarationRow { position: 0u64, memberships: m }];
+    let req_paths: [|sq|::PathSegment; 1] = [|sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 1u64 }];
+    let reqs_ok: [|sq|::DomainRequirementRow; 2] = [
+        |sq|::DomainRequirementRow {
+            argument_index: 0u64,
+            path_start: 0u64,
+            path_len: 0u64,
+            domain: 10u64
+        },
+        |sq|::DomainRequirementRow {
+            argument_index: 0u64,
+            path_start: 0u64,
+            path_len: 1u64,
+            domain: 40u64
+        }
+    ];
+    assert_true(|sq|::formal_domains_cover_requirements(
+        @formals[..],
+        1u64,
+        @whole_pool[..],
+        @projected[..],
+        @decl_paths[..],
+        @reqs_ok[..],
+        2u64,
+        @req_paths[..]
+    ));
+    let reqs_bad: [|sq|::DomainRequirementRow; 1] = [|sq|::DomainRequirementRow { argument_index: 0u64, path_start: 0u64, path_len: 0u64, domain: 99u64 }];
+    assert_true(!|sq|::formal_domains_cover_requirements(
+        @formals[..],
+        1u64,
+        @whole_pool[..],
+        @projected[..],
+        @decl_paths[..],
+        @reqs_bad[..],
+        1u64,
+        @req_paths[..]
+    ));
+
+    // Operation default-storage write classification.
+    let effects_read: [u8; 1] = [|sq|::ACCESS_OP_READ];
+    let effects_write: [u8; 1] = [|sq|::ACCESS_OP_ATOMIC_READ_WRITE];
+    let acc_shared: [u8; 1] = [|sq|::STRUCT_ACCESS_SHARED_BORROW];
+    let acc_mut: [u8; 1] = [|sq|::STRUCT_ACCESS_MUTABLE_BORROW];
+    assert_true(!|sq|::operation_writes_default_storage(@effects_read[..], 1u64, @acc_shared[..], 1u64));
+    assert_true(|sq|::operation_writes_default_storage(@effects_write[..], 1u64, @acc_shared[..], 1u64));
+    assert_true(|sq|::operation_writes_default_storage(@effects_read[..], 1u64, @acc_mut[..], 1u64));
+}
+
+machine test_default_requirements_and_operations()
+    satisfies PsiSemanticsStructuralQualificationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let domains: [|dr|::DomainDeclRow; 3] = [
+        |dr|::DomainDeclRow {
+            id: 1u64,
+            carrier: 100u64,
+            semantic_domain: 1u64,
+            complete_predicate_theory: true,
+            has_content_projection: true,
+            content_observes_no_storage: true,
+            has_predicate: true,
+            predicate_is_truth: false,
+            has_byte_predicate: false,
+            has_establishment_routes: true,
+            has_access_rules: true,
+            req_start: 0u64,
+            req_len: 0u64
+        },
+        |dr|::DomainDeclRow {
+            id: 2u64,
+            carrier: 100u64,
+            semantic_domain: 2u64,
+            complete_predicate_theory: true,
+            has_content_projection: false,
+            content_observes_no_storage: false,
+            has_predicate: true,
+            predicate_is_truth: true,
+            has_byte_predicate: false,
+            has_establishment_routes: false,
+            has_access_rules: false,
+            req_start: 0u64,
+            req_len: 0u64
+        },
+        |dr|::DomainDeclRow {
+            id: 3u64,
+            carrier: 100u64,
+            semantic_domain: 3u64,
+            complete_predicate_theory: true,
+            has_content_projection: false,
+            content_observes_no_storage: false,
+            has_predicate: false,
+            predicate_is_truth: false,
+            has_byte_predicate: true,
+            has_establishment_routes: false,
+            has_access_rules: false,
+            req_start: 0u64,
+            req_len: 0u64
+        }
+    ];
+
+    // PartialWrite allows content projection that observes no storage; Restoration rejects it.
+    let closure: [u64; 1] = [1u64];
+    let empty_path: [|sq|::PathSegment; 1] = [|sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 0u64 }];
+    let empty_deliv: [u64; 1] = [0u64];
+    mutable out_clauses: [u64; 4];
+    let res_partial: |dr|::DomainClauseResult = |dr|::domain_clauses(
+        @domains[..],
+        3u64,
+        1u64,
+        100u64,
+        @closure[..],
+        0u64,
+        1u64,
+        @empty_path[..],
+        0u64,
+        0u64,
+        |dr|::DEMAND_PARTIAL_WRITE,
+        @empty_deliv[..],
+        0u64,
+        @mutable out_clauses[..]
+    );
+    assert_true(res_partial.status == |dr|::CLAUSE_STATUS_OK && res_partial.count == 1u64 && out_clauses[0u64] == 1u64);
+
+    let res_restore: |dr|::DomainClauseResult = |dr|::domain_clauses(
+        @domains[..],
+        3u64,
+        1u64,
+        100u64,
+        @closure[..],
+        0u64,
+        1u64,
+        @empty_path[..],
+        0u64,
+        0u64,
+        |dr|::DEMAND_RESTORATION,
+        @empty_deliv[..],
+        0u64,
+        @mutable out_clauses[..]
+    );
+    assert_true(res_restore.status == |dr|::CLAUSE_STATUS_INCOMPLETE_THEORY);
+
+    // Marker domain on a referent path adds no clause, even under Snapshot.
+    let ref_path: [|sq|::PathSegment; 1] = [|sq|::PathSegment { kind: |sq|::SEG_REFERENT, id: 0u64 }];
+    let closure2: [u64; 1] = [2u64];
+    let res_marker: |dr|::DomainClauseResult = |dr|::domain_clauses(
+        @domains[..],
+        3u64,
+        2u64,
+        100u64,
+        @closure2[..],
+        0u64,
+        1u64,
+        @ref_path[..],
+        0u64,
+        1u64,
+        |dr|::DEMAND_SNAPSHOT,
+        @empty_deliv[..],
+        0u64,
+        @mutable out_clauses[..]
+    );
+    assert_true(res_marker.status == |dr|::CLAUSE_STATUS_OK && res_marker.count == 0u64);
+
+    // plain_view_byte fast path & wildcard check.
+    let empty_m: |sq|::MembershipsSummary = |sq|::MembershipsSummary {
+        whole_start: 0u64,
+        whole_len: 0u64,
+        projected_start: 0u64,
+        projected_len: 0u64
+    };
+    let decl_paths: [|sq|::PathSegment; 1] = [|sq|::PathSegment { kind: |sq|::SEG_ALL_ELEMENTS, id: 0u64 }];
+    let projected: [|sq|::ProjectedMembership; 1] = [|sq|::ProjectedMembership { path_start: 0u64, path_len: 1u64, domain: 3u64 }];
+    let elem_m: |sq|::MembershipsSummary = |sq|::MembershipsSummary {
+        whole_start: 0u64,
+        whole_len: 0u64,
+        projected_start: 0u64,
+        projected_len: 1u64
+    };
+    let idx_path: [|sq|::PathSegment; 1] = [|sq|::PathSegment { kind: |sq|::SEG_FIXED_INDEX, id: 2u64 }];
+    mutable scratch_path: [|sq|::PathSegment; 4];
+    assert_true(|dr|::plain_view_byte(true, empty_m, @projected[..], @decl_paths[..], @idx_path[..], 0u64, 1u64, @mutable scratch_path[..]));
+    assert_true(!|dr|::plain_view_byte(true, elem_m, @projected[..], @decl_paths[..], @idx_path[..], 0u64, 1u64, @mutable scratch_path[..]));
+
+    // Call-restored domains and unauthorized routed replacement check.
+    let ensures: [|dr|::CallEnsureRow; 1] = [|dr|::CallEnsureRow { root: 7u64, path_start: 0u64, path_len: 0u64, is_current: true, domain: 1u64 }];
+    mutable restored: [u64; 4];
+    let r_cnt: u64 = |dr|::call_restored_domains_at(
+        |sq|::STRUCT_ACCESS_MUTABLE_BORROW,
+        7u64,
+        @ensures [..],
+        1u64,
+        @empty_path[..],
+        @empty_path[..],
+        0u64,
+        0u64,
+        @mutable restored[..]
+    );
+    assert_true(r_cnt == 1u64 && restored[0u64] == 1u64);
+
+    let req_closure: [u64; 1] = [1u64];
+    let no_auth: [u64; 1] = [0u64];
+    assert_true(|dop|::unauthorized_routed_domain(@domains[..], 3u64, @req_closure[..], 1u64, @restored[..], r_cnt, @no_auth[..], 0u64) == 0u64);
+    assert_true(|dop|::unauthorized_routed_domain(@domains[..], 3u64, @req_closure[..], 1u64, @restored[..], 0u64, @no_auth[..], 0u64) == 1u64);
+
+    // Owner demand & strict container stripping.
+    let view_path: [|sq|::PathSegment; 3] = [
+        |sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 5u64 },
+        |sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 6u64 },
+        |sq|::PathSegment { kind: |sq|::SEG_REPRESENTATION_VIEW, id: 9u64 }
+    ];
+    let cont: |dop|::ContainerLengthResult = |dop|::displayed_container_length(@view_path[..], 0u64, 3u64, true);
+    assert_true(cont.has_container && cont.len == 1u64);
+    assert_true(|dop|::owner_demand(@view_path[..], 0u64, 2u64, 1u64, false) == |dr|::DEMAND_PARTIAL_WRITE);
+    assert_true(|dop|::owner_demand(@view_path[..], 0u64, 3u64, 1u64, true) == |dr|::DEMAND_RESTORATION);
+
+    // Zero active suffix check.
+    let case_path: [|sq|::PathSegment; 2] = [
+        |sq|::PathSegment { kind: |sq|::SEG_CASE, id: 11u64 },
+        |sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 2u64 }
+    ];
+    let zeros_ok: [u64; 2] = [11u64, 0u64];
+    let zeros_bad: [u64; 2] = [12u64, 0u64];
+    assert_true(|dr|::zero_active_suffix(@case_path[..], 0u64, 2u64, @zeros_ok[..]));
+    assert_true(!|dr|::zero_active_suffix(@case_path[..], 0u64, 2u64, @zeros_bad[..]));
+}
+
+machine test_machine_validation_and_provisional_uses()
+    satisfies PsiSemanticsStructuralQualificationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let domains: [|dr|::DomainDeclRow; 3] = [
+        |dr|::DomainDeclRow {
+            id: 1u64,
+            carrier: 100u64,
+            semantic_domain: 1u64,
+            complete_predicate_theory: true,
+            has_content_projection: false,
+            content_observes_no_storage: false,
+            has_predicate: true,
+            predicate_is_truth: false,
+            has_byte_predicate: false,
+            has_establishment_routes: true,
+            has_access_rules: true,
+            req_start: 0u64,
+            req_len: 0u64
+        },
+        |dr|::DomainDeclRow {
+            id: 2u64,
+            carrier: 100u64,
+            semantic_domain: 2u64,
+            complete_predicate_theory: true,
+            has_content_projection: false,
+            content_observes_no_storage: false,
+            has_predicate: false,
+            predicate_is_truth: false,
+            has_byte_predicate: false,
+            has_establishment_routes: false,
+            has_access_rules: false,
+            req_start: 0u64,
+            req_len: 0u64
+        },
+        |dr|::DomainDeclRow {
+            id: 3u64,
+            carrier: 100u64,
+            semantic_domain: 3u64,
+            complete_predicate_theory: true,
+            has_content_projection: false,
+            content_observes_no_storage: false,
+            has_predicate: false,
+            predicate_is_truth: false,
+            has_byte_predicate: true,
+            has_establishment_routes: false,
+            has_access_rules: false,
+            req_start: 0u64,
+            req_len: 0u64
+        }
+    ];
+
+    let held_routed: [|mv|::DisplayedDomain; 1] = [|mv|::DisplayedDomain { domain: 1u64, subject: |mv|::SUBJ_WHOLE }];
+    let empty_disp: [|mv|::DisplayedDomain; 1] = [|mv|::DisplayedDomain { domain: 0u64, subject: |mv|::SUBJ_WHOLE }];
+    let empty_u64: [u64; 1] = [0u64];
+
+    // Erasing a domain with access rules is rejected.
+    let s_erase_rules: u8 = |mv|::validate_change(
+        @domains[..],
+        3u64,
+        true,
+        @held_routed[..],
+        1u64,
+        @empty_disp[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64
+    );
+    assert_true(s_erase_rules == |mv|::CHANGE_ERASES_ACCESS_RULES);
+
+    // Adding routed domain with authorized issuer succeeds; without route fails.
+    let est_1: [u64; 1] = [1u64];
+    let s_add_ok: u8 = |mv|::validate_change(
+        @domains[..],
+        3u64,
+        true,
+        @empty_disp[..],
+        0u64,
+        @held_routed[..],
+        1u64,
+        @empty_u64[..],
+        0u64,
+        @est_1[..],
+        1u64,
+        @est_1[..],
+        1u64
+    );
+    assert_true(s_add_ok == |mv|::CHANGE_OK);
+
+    let s_add_missing: u8 = |mv|::validate_change(
+        @domains[..],
+        3u64,
+        true,
+        @empty_disp[..],
+        0u64,
+        @held_routed[..],
+        1u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64
+    );
+    assert_true(s_add_missing == |mv|::CHANGE_MISSING_ISSUER_ROUTE);
+
+    // Byte change judgment.
+    let req_masks: [u64; 3] = [0u64, 0u64, 5u64];
+    let shown_byte: [|mv|::DisplayedDomain; 1] = [|mv|::DisplayedDomain { domain: 3u64, subject: |mv|::SUBJ_WHOLE }];
+    let bj_ok: |mv|::ByteJudgmentResult = |mv|::byte_change_judgment(@domains[..], 3u64, @req_masks[..], @empty_disp[..], 0u64, @shown_byte[..], 1u64, 7u64);
+    assert_true(bj_ok.has_byte_domain && bj_ok.established);
+    let bj_fail: |mv|::ByteJudgmentResult = |mv|::byte_change_judgment(@domains[..], 3u64, @req_masks[..], @empty_disp[..], 0u64, @shown_byte[..], 1u64, 1u64);
+    assert_true(bj_fail.has_byte_domain && !bj_fail.established);
+
+    // Provisional zero uses: valid single delivery vs double delivery.
+    let prov: [|mv|::ProvisionalZeroRow; 1] = [|mv|::ProvisionalZeroRow { place: 42u64, block_id: 1u64, op_id: 3u64 }];
+    let uses_ok: [|mv|::StorageUseRow; 1] = [|mv|::StorageUseRow { root: 42u64, block_id: 1u64, op_id: 5u64, is_owned_aggregate_init: true, is_terminator: false }];
+    mutable delivered1: [bool; 1];
+    delivered1[0u64] = false;
+    assert_true(|mv|::validate_provisional_uses(@prov[..], 1u64, @uses_ok[..], 1u64, @mutable delivered1[..]));
+
+    let uses_dup: [|mv|::StorageUseRow; 2] = [
+        |mv|::StorageUseRow {
+            root: 42u64,
+            block_id: 1u64,
+            op_id: 5u64,
+            is_owned_aggregate_init: true,
+            is_terminator: false
+        },
+        |mv|::StorageUseRow {
+            root: 42u64,
+            block_id: 1u64,
+            op_id: 6u64,
+            is_owned_aggregate_init: true,
+            is_terminator: false
+        }
+    ];
+    mutable delivered2: [bool; 1];
+    delivered2[0u64] = false;
+    assert_true(!|mv|::validate_provisional_uses(@prov[..], 1u64, @uses_dup[..], 2u64, @mutable delivered2[..]));
+}

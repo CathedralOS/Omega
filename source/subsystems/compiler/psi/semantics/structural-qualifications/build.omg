@@ -1,0 +1,8 @@
+use structural_qualifications_test.omg as sqtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_structural_qualifications" };
+    _ = builder.tests.group::<|sqtest|::PsiSemanticsStructuralQualificationsTests::run>();
+}

@@ -1,0 +1,581 @@
+// Structural qualification core types, membership projection, formal coverage,
+// and default-storage write classification.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_qualifications/structural_qualifications.rs`.
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_ALL_ELEMENTS: u8 = 3u8;
+public const SEG_REFERENT: u8 = 4u8;
+public const SEG_RUNTIME_INDEX: u8 = 5u8;
+public const SEG_FIXED_RANGE: u8 = 6u8;
+public const SEG_REPRESENTATION_VIEW: u8 = 7u8;
+
+public const CLAUSE_TYPE: u8 = 0u8;
+public const CLAUSE_DOMAIN: u8 = 1u8;
+
+public const ACCESS_OP_READ: u8 = 0u8;
+public const ACCESS_OP_WRITE: u8 = 1u8;
+public const ACCESS_OP_ATOMIC_READ: u8 = 2u8;
+public const ACCESS_OP_ATOMIC_WRITE: u8 = 3u8;
+public const ACCESS_OP_ATOMIC_READ_WRITE: u8 = 4u8;
+
+public const STRUCT_ACCESS_OWNED: u8 = 0u8;
+public const STRUCT_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const STRUCT_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const STRUCT_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public data PathSegment [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data ProjectedMembership [copy] {
+    path_start: u64;
+    path_len: u64;
+    domain: u64;
+}
+
+public data MembershipsSummary [copy] {
+    whole_start: u64;
+    whole_len: u64;
+    projected_start: u64;
+    projected_len: u64;
+}
+
+public data DefaultRequirement [copy] {
+    root: u64;
+    path_start: u64;
+    path_len: u64;
+    carrier: u64;
+    clause_kind: u8;
+    clause_id: u64;
+}
+
+public data DeclaredRootRow [copy] {
+    place: u64;
+    carrier: u64;
+    memberships: MembershipsSummary;
+}
+
+public data FormalDeclarationRow [copy] {
+    position: u64;
+    memberships: MembershipsSummary;
+}
+
+public data DomainRequirementRow [copy] {
+    argument_index: u64;
+    path_start: u64;
+    path_len: u64;
+    domain: u64;
+}
+
+public machine path_segment_eq(
+    left: PathSegment,
+    right: PathSegment
+) -> bool {
+    left.kind == right.kind && left.id == right.id
+}
+
+public machine path_slices_eq_loop(
+    pool_a: @[PathSegment],
+    start_a: u64,
+    pool_b: @[PathSegment],
+    start_b: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            transition (start_a >= pool_a.length || len > pool_a.length - start_a || start_b >= pool_b.length || len > pool_b.length - start_b) {
+                true -> false,
+                false -> {
+                    transition (path_segment_eq(pool_a[start_a + idx], pool_b[start_b + idx])) {
+                        false -> false,
+                        true -> path_slices_eq_loop(pool_a, start_a, pool_b, start_b, len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine path_slices_eq(
+    pool_a: @[PathSegment],
+    start_a: u64,
+    len_a: u64,
+    pool_b: @[PathSegment],
+    start_b: u64,
+    len_b: u64
+) -> bool
+    terminates?
+{
+    transition (len_a != len_b) {
+        true -> false,
+        false -> {
+            transition (len_a == 0u64) {
+                true -> true,
+                false -> path_slices_eq_loop(pool_a, start_a, pool_b, start_b, len_a, 0u64)
+            }
+        }
+    }
+}
+
+public machine qualification_step_matches(
+    declared: PathSegment,
+    query: PathSegment
+) -> bool {
+    path_segment_eq(declared, query) || (declared.kind == SEG_ALL_ELEMENTS && (query.kind == SEG_FIXED_INDEX || query.kind == SEG_RUNTIME_INDEX))
+}
+
+public machine qualification_prefix_matches_loop(
+    decl_pool: @[PathSegment],
+    decl_start: u64,
+    query_pool: @[PathSegment],
+    query_start: u64,
+    query_len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= query_len) {
+        true -> true,
+        false -> {
+            transition (decl_start >= decl_pool.length || query_len > decl_pool.length - decl_start || query_start >= query_pool.length || query_len > query_pool.length - query_start) {
+                true -> false,
+                false -> {
+                    transition (qualification_step_matches(decl_pool[decl_start + idx], query_pool[query_start + idx])) {
+                        false -> false,
+                        true -> qualification_prefix_matches_loop(decl_pool, decl_start, query_pool, query_start, query_len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine memberships_is_empty(
+    m: MembershipsSummary
+) -> bool {
+    m.whole_len == 0u64 && m.projected_len == 0u64
+}
+
+public machine default_requirement_same_clause(
+    left: DefaultRequirement,
+    right: DefaultRequirement
+) -> bool {
+    left.carrier == right.carrier && left.clause_kind == right.clause_kind && left.clause_id == right.clause_id
+}
+
+public machine default_requirement_domain(
+    req: DefaultRequirement
+) -> u64 {
+    transition (req.clause_kind == CLAUSE_DOMAIN) {
+        true -> req.clause_id,
+        false -> 0u64
+    }
+}
+
+public machine writes_default_storage(
+    effect: u8
+) -> bool {
+    effect == ACCESS_OP_WRITE || effect == ACCESS_OP_ATOMIC_WRITE || effect == ACCESS_OP_ATOMIC_READ_WRITE
+}
+
+public machine is_exclusive_borrow(
+    access: u8
+) -> bool {
+    access == STRUCT_ACCESS_MUTABLE_BORROW || access == STRUCT_ACCESS_WRITE_ONLY_BORROW
+}
+
+public machine any_writes_default_storage_loop(
+    effects: @[u8],
+    count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= count || idx >= effects.length) {
+        true -> false,
+        false -> {
+            transition (writes_default_storage(effects[idx])) {
+                true -> true,
+                false -> any_writes_default_storage_loop(effects, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine any_exclusive_borrow_loop(
+    accesses: @[u8],
+    count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= count || idx >= accesses.length) {
+        true -> false,
+        false -> {
+            transition (is_exclusive_borrow(accesses[idx])) {
+                true -> true,
+                false -> any_exclusive_borrow_loop(accesses, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine operation_writes_default_storage(
+    effects: @[u8],
+    effect_count: u64,
+    arg_accesses: @[u8],
+    arg_count: u64
+) -> bool
+    terminates?
+{
+    any_writes_default_storage_loop(effects, effect_count, 0u64) || any_exclusive_borrow_loop(arg_accesses, arg_count, 0u64)
+}
+
+public machine u64_slice_contains_loop(
+    items: @[u64],
+    start: u64,
+    len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= len || start >= items.length || len > items.length - start) {
+        true -> false,
+        false -> {
+            transition (items[start + idx] == target) {
+                true -> true,
+                false -> u64_slice_contains_loop(items, start, len, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine u64_slice_contains(
+    items: @[u64],
+    start: u64,
+    len: u64,
+    target: u64
+) -> bool
+    terminates?
+{
+    transition (len == 0u64) {
+        true -> false,
+        false -> u64_slice_contains_loop(items, start, len, target, 0u64)
+    }
+}
+
+public machine declared_find_row_loop(
+    rows: @[DeclaredRootRow],
+    count: u64,
+    place: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= count || idx >= rows.length) {
+        true -> count,
+        false -> {
+            transition (rows[idx].place == place) {
+                true -> idx,
+                false -> declared_find_row_loop(rows, count, place, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine declared_find_row(
+    rows: @[DeclaredRootRow],
+    count: u64,
+    place: u64
+) -> u64
+    terminates?
+{
+    declared_find_row_loop(rows, count, place, 0u64)
+}
+
+public machine memberships_has_any_at_loop(
+    projected: @[ProjectedMembership],
+    proj_start: u64,
+    proj_len: u64,
+    decl_paths: @[PathSegment],
+    query_paths: @[PathSegment],
+    query_start: u64,
+    query_len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start) {
+        true -> false,
+        false -> {
+            let row: ProjectedMembership = projected[proj_start + idx];
+            let r_start: u64 = row.path_start;
+            let r_len: u64 = row.path_len;
+            transition (r_len >= query_len && qualification_prefix_matches_loop(decl_paths, r_start, query_paths, query_start, query_len, 0u64)) {
+                true -> true,
+                false -> memberships_has_any_at_loop(projected, proj_start, proj_len, decl_paths, query_paths, query_start, query_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine memberships_empty_at(
+    m: MembershipsSummary,
+    projected: @[ProjectedMembership],
+    decl_paths: @[PathSegment],
+    query_paths: @[PathSegment],
+    query_start: u64,
+    query_len: u64
+) -> bool
+    terminates?
+{
+    transition (memberships_is_empty(m)) {
+        true -> true,
+        false -> {
+            transition (query_len == 0u64) {
+                true -> false,
+                false -> {
+                    transition (m.projected_len == 0u64) {
+                        true -> true,
+                        false ->
+                            !memberships_has_any_at_loop(projected, m.projected_start, m.projected_len, decl_paths, query_paths, query_start, query_len, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine memberships_whole_at_copy_loop(
+    whole_pool: @[u64],
+    start: u64,
+    len: u64,
+    idx: u64,
+    out_domains: @mutable [u64],
+    out_count: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= len || start >= whole_pool.length || len > whole_pool.length - start || out_count >= out_domains.length) {
+        true -> out_count,
+        false -> {
+            out_domains[out_count] = whole_pool[start + idx];
+            memberships_whole_at_copy_loop(whole_pool, start, len, idx + 1u64, out_domains, out_count + 1u64)
+        }
+    }
+}
+
+public machine memberships_whole_at_projected_loop(
+    projected: @[ProjectedMembership],
+    proj_start: u64,
+    proj_len: u64,
+    decl_paths: @[PathSegment],
+    query_paths: @[PathSegment],
+    query_start: u64,
+    query_len: u64,
+    idx: u64,
+    out_domains: @mutable [u64],
+    out_count: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start || out_count >= out_domains.length) {
+        true -> out_count,
+        false -> {
+            let row: ProjectedMembership = projected[proj_start + idx];
+            let r_start: u64 = row.path_start;
+            let r_len: u64 = row.path_len;
+            transition (r_len == query_len && qualification_prefix_matches_loop(decl_paths, r_start, query_paths, query_start, query_len, 0u64)) {
+                true -> {
+                    out_domains[out_count] = row.domain;
+                    memberships_whole_at_projected_loop(
+                        projected,
+                        proj_start,
+                        proj_len,
+                        decl_paths,
+                        query_paths,
+                        query_start,
+                        query_len,
+                        idx + 1u64,
+                        out_domains,
+                        out_count + 1u64
+                    )
+                },
+                false ->
+                    memberships_whole_at_projected_loop(
+                        projected,
+                        proj_start,
+                        proj_len,
+                        decl_paths,
+                        query_paths,
+                        query_start,
+                        query_len,
+                        idx + 1u64,
+                        out_domains,
+                        out_count
+                    )
+            }
+        }
+    }
+}
+
+public machine memberships_whole_at(
+    m: MembershipsSummary,
+    whole_pool: @[u64],
+    projected: @[ProjectedMembership],
+    decl_paths: @[PathSegment],
+    query_paths: @[PathSegment],
+    query_start: u64,
+    query_len: u64,
+    out_domains: @mutable [u64]
+) -> u64
+    terminates?
+{
+    transition (query_len == 0u64) {
+        true -> memberships_whole_at_copy_loop(whole_pool, m.whole_start, m.whole_len, 0u64, out_domains, 0u64),
+        false -> {
+            transition (m.projected_len == 0u64) {
+                true -> 0u64,
+                false ->
+                    memberships_whole_at_projected_loop(
+                        projected,
+                        m.projected_start,
+                        m.projected_len,
+                        decl_paths,
+                        query_paths,
+                        query_start,
+                        query_len,
+                        0u64,
+                        out_domains,
+                        0u64
+                    )
+            }
+        }
+    }
+}
+
+public machine projected_contains_exact_loop(
+    projected: @[ProjectedMembership],
+    proj_start: u64,
+    proj_len: u64,
+    decl_paths: @[PathSegment],
+    req_paths: @[PathSegment],
+    req_start: u64,
+    req_len: u64,
+    domain: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start) {
+        true -> false,
+        false -> {
+            let row: ProjectedMembership = projected[proj_start + idx];
+            transition (row.domain == domain && path_slices_eq(decl_paths, row.path_start, row.path_len, req_paths, req_start, req_len)) {
+                true -> true,
+                false -> projected_contains_exact_loop(projected, proj_start, proj_len, decl_paths, req_paths, req_start, req_len, domain, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine formal_requirement_covered(
+    m: MembershipsSummary,
+    whole_pool: @[u64],
+    projected_pool: @[ProjectedMembership],
+    decl_paths: @[PathSegment],
+    req_paths: @[PathSegment],
+    req: DomainRequirementRow
+) -> bool
+    terminates?
+{
+    transition (req.path_len == 0u64) {
+        true -> u64_slice_contains(whole_pool, m.whole_start, m.whole_len, req.domain),
+        false ->
+            projected_contains_exact_loop(
+                projected_pool,
+                m.projected_start,
+                m.projected_len,
+                decl_paths,
+                req_paths,
+                req.path_start,
+                req.path_len,
+                req.domain,
+                0u64
+            )
+    }
+}
+
+public machine formal_domains_cover_requirements_loop(
+    formals: @[FormalDeclarationRow],
+    formal_count: u64,
+    whole_pool: @[u64],
+    projected_pool: @[ProjectedMembership],
+    decl_paths: @[PathSegment],
+    reqs: @[DomainRequirementRow],
+    req_count: u64,
+    req_paths: @[PathSegment],
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= req_count || idx >= reqs.length) {
+        true -> true,
+        false -> {
+            let req: DomainRequirementRow = reqs[idx];
+            let pos: u64 = req.argument_index;
+            transition (pos >= formal_count || pos >= formals.length) {
+                true -> false,
+                false -> {
+                    let formal: FormalDeclarationRow = formals[pos];
+                    transition (formal.position != pos) {
+                        true -> false,
+                        false -> {
+                            transition (formal_requirement_covered(formal.memberships, whole_pool, projected_pool, decl_paths, req_paths, req)) {
+                                false -> false,
+                                true ->
+                                    formal_domains_cover_requirements_loop(
+                                        formals,
+                                        formal_count,
+                                        whole_pool,
+                                        projected_pool,
+                                        decl_paths,
+                                        reqs,
+                                        req_count,
+                                        req_paths,
+                                        idx + 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine formal_domains_cover_requirements(
+    formals: @[FormalDeclarationRow],
+    formal_count: u64,
+    whole_pool: @[u64],
+    projected_pool: @[ProjectedMembership],
+    decl_paths: @[PathSegment],
+    reqs: @[DomainRequirementRow],
+    req_count: u64,
+    req_paths: @[PathSegment]
+) -> bool
+    terminates?
+{
+    transition (req_count == 0u64) {
+        true -> true,
+        false -> formal_domains_cover_requirements_loop(formals, formal_count, whole_pool, projected_pool, decl_paths, reqs, req_count, req_paths, 0u64)
+    }
+}

@@ -1,0 +1,435 @@
+// Default operation requirements: delivered domains, unauthorized routed
+// replacement checks, lost-domain emission, window element domain checks,
+// displayed container path stripping, and owner partial-write demand.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_qualifications/default_operations.rs`.
+
+use structural_qualifications.omg as sq;
+use default_requirements.omg as dr;
+
+public data ContainerLengthResult [copy] {
+    has_container: bool;
+    len: u64;
+}
+
+public machine append_unique_u64_loop(
+    src: @[u64],
+    src_count: u64,
+    idx: u64,
+    dst: @mutable [u64],
+    dst_count: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= src_count || idx >= src.length || dst_count >= dst.length) {
+        true -> dst_count,
+        false -> {
+            let item: u64 = src[idx];
+            transition (|sq|::u64_slice_contains(@dst[..], 0u64, dst_count, item)) {
+                true -> append_unique_u64_loop(src, src_count, idx + 1u64, dst, dst_count),
+                false -> {
+                    dst[dst_count] = item;
+                    append_unique_u64_loop(src, src_count, idx + 1u64, dst, dst_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine copy_path_loop(
+    src: @[|sq|::PathSegment],
+    start: u64,
+    len: u64,
+    idx: u64,
+    dst: @mutable [|sq|::PathSegment]
+)
+    terminates?
+{
+    transition (idx >= len || start >= src.length || len > src.length - start || idx >= dst.length) {
+        true -> {
+        },
+        false -> {
+            dst[idx] = src[start + idx];
+            copy_path_loop(src, start, len, idx + 1u64, dst)
+        }
+    }
+}
+
+machine append_referent_domains(
+    displayed_m: |sq|::MembershipsSummary,
+    whole_pool: @[u64],
+    projected: @[|sq|::ProjectedMembership],
+    decl_paths: @[|sq|::PathSegment],
+    disp_paths: @[|sq|::PathSegment],
+    disp_start: u64,
+    disp_len: u64,
+    ref_scratch: @mutable [|sq|::PathSegment],
+    tmp_domains: @mutable [u64],
+    out_domains: @mutable [u64],
+    c0: u64
+) -> u64
+    terminates?
+{
+    transition (displayed_m.projected_len > 0u64 && disp_len < ref_scratch.length) {
+        true -> {
+            copy_path_loop(disp_paths, disp_start, disp_len, 0u64, ref_scratch);
+            ref_scratch[disp_len] = |sq|::PathSegment { kind: |sq|::SEG_REFERENT, id: 0u64 };
+            let r_cnt: u64 = |sq|::memberships_whole_at(displayed_m, whole_pool, projected, decl_paths, @ref_scratch[..], 0u64, disp_len + 1u64, tmp_domains);
+            append_unique_u64_loop(@tmp_domains[..], r_cnt, 0u64, out_domains, c0)
+        },
+        false -> c0
+    }
+}
+
+// Mirrors `DefaultRequirements::delivered_domains` with `projected_len == 0`
+// zero-alloc referent-lookup fast path.
+public machine delivered_domains(
+    displayed_m: |sq|::MembershipsSummary,
+    whole_pool: @[u64],
+    projected: @[|sq|::ProjectedMembership],
+    decl_paths: @[|sq|::PathSegment],
+    disp_paths: @[|sq|::PathSegment],
+    disp_start: u64,
+    disp_len: u64,
+    restored_from_call: @[u64],
+    restored_count: u64,
+    ref_scratch: @mutable [|sq|::PathSegment],
+    tmp_domains: @mutable [u64],
+    out_domains: @mutable [u64]
+) -> u64
+    terminates?
+{
+    let c0: u64 = |sq|::memberships_whole_at(displayed_m, whole_pool, projected, decl_paths, disp_paths, disp_start, disp_len, out_domains);
+    let c1: u64 = append_referent_domains(
+        displayed_m,
+        whole_pool,
+        projected,
+        decl_paths,
+        disp_paths,
+        disp_start,
+        disp_len,
+        ref_scratch,
+        tmp_domains,
+        out_domains,
+        c0
+    );
+    transition (restored_count > 0u64) {
+        true -> append_unique_u64_loop(restored_from_call, restored_count, 0u64, out_domains, c1),
+        false -> c1
+    }
+}
+
+public machine unauthorized_routed_domain_loop(
+    domains: @[|dr|::DomainDeclRow],
+    domain_count: u64,
+    required_closure: @[u64],
+    required_count: u64,
+    delivered_closure: @[u64],
+    delivered_count: u64,
+    authorized_domains: @[u64],
+    authorized_count: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= required_count || idx >= required_closure.length) {
+        true -> 0u64,
+        false -> {
+            let dom_id: u64 = required_closure[idx];
+            let pos: u64 = |dr|::find_domain_row(domains, domain_count, dom_id);
+            transition (pos >= domain_count || pos >= domains.length) {
+                true ->
+                    unauthorized_routed_domain_loop(
+                        domains,
+                        domain_count,
+                        required_closure,
+                        required_count,
+                        delivered_closure,
+                        delivered_count,
+                        authorized_domains,
+                        authorized_count,
+                        idx + 1u64
+                    ),
+                false -> {
+                    let row: |dr|::DomainDeclRow = domains[pos];
+                    transition (!row.has_establishment_routes || |sq|::u64_slice_contains(delivered_closure, 0u64, delivered_count, dom_id) || |sq|::u64_slice_contains(
+                            authorized_domains,
+                            0u64,
+                            authorized_count,
+                            dom_id
+                        )) {
+                        true ->
+                            unauthorized_routed_domain_loop(
+                                domains,
+                                domain_count,
+                                required_closure,
+                                required_count,
+                                delivered_closure,
+                                delivered_count,
+                                authorized_domains,
+                                authorized_count,
+                                idx + 1u64
+                            ),
+                        false -> dom_id
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unauthorized_routed_domain(
+    domains: @[|dr|::DomainDeclRow],
+    domain_count: u64,
+    required_closure: @[u64],
+    required_count: u64,
+    delivered_closure: @[u64],
+    delivered_count: u64,
+    authorized_domains: @[u64],
+    authorized_count: u64
+) -> u64
+    terminates?
+{
+    transition (required_count == 0u64) {
+        true -> 0u64,
+        false ->
+            unauthorized_routed_domain_loop(
+                domains,
+                domain_count,
+                required_closure,
+                required_count,
+                delivered_closure,
+                delivered_count,
+                authorized_domains,
+                authorized_count,
+                0u64
+            )
+    }
+}
+
+public machine default_req_eq(
+    a: |sq|::DefaultRequirement,
+    b: |sq|::DefaultRequirement
+) -> bool {
+    a.root == b.root && a.path_start == b.path_start && a.path_len == b.path_len && |sq|::default_requirement_same_clause(a, b)
+}
+
+public machine req_list_contains_loop(
+    reqs: @[|sq|::DefaultRequirement],
+    count: u64,
+    target: |sq|::DefaultRequirement,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= count || idx >= reqs.length) {
+        true -> false,
+        false -> {
+            transition (default_req_eq(reqs[idx], target)) {
+                true -> true,
+                false -> req_list_contains_loop(reqs, count, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine append_lost_domains_loop(
+    root: u64,
+    path_start: u64,
+    path_len: u64,
+    carrier: u64,
+    lost_domains: @[u64],
+    lost_count: u64,
+    delivered: @[u64],
+    delivered_count: u64,
+    idx: u64,
+    result: @mutable [|sq|::DefaultRequirement],
+    result_count: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= lost_count || idx >= lost_domains.length || result_count >= result.length) {
+        true -> result_count,
+        false -> {
+            let dom: u64 = lost_domains[idx];
+            transition (|sq|::u64_slice_contains(delivered, 0u64, delivered_count, dom)) {
+                true ->
+                    append_lost_domains_loop(
+                        root,
+                        path_start,
+                        path_len,
+                        carrier,
+                        lost_domains,
+                        lost_count,
+                        delivered,
+                        delivered_count,
+                        idx + 1u64,
+                        result,
+                        result_count
+                    ),
+                false -> {
+                    let item: |sq|::DefaultRequirement = |sq|::DefaultRequirement {
+                        root: root,
+                        path_start: path_start,
+                        path_len: path_len,
+                        carrier: carrier,
+                        clause_kind: |sq|::CLAUSE_DOMAIN,
+                        clause_id: dom
+                    };
+                    transition (req_list_contains_loop(@result[..], result_count, item, 0u64)) {
+                        true ->
+                            append_lost_domains_loop(
+                                root,
+                                path_start,
+                                path_len,
+                                carrier,
+                                lost_domains,
+                                lost_count,
+                                delivered,
+                                delivered_count,
+                                idx + 1u64,
+                                result,
+                                result_count
+                            ),
+                        false -> {
+                            result[result_count] = item;
+                            append_lost_domains_loop(
+                                root,
+                                path_start,
+                                path_len,
+                                carrier,
+                                lost_domains,
+                                lost_count,
+                                delivered,
+                                delivered_count,
+                                idx + 1u64,
+                                result,
+                                result_count + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine strip_trailing_representation_views(
+    path: @[|sq|::PathSegment],
+    start: u64,
+    len: u64
+) -> u64
+    terminates?
+{
+    transition (len == 0u64 || start >= path.length || len > path.length - start) {
+        true -> len,
+        false -> {
+            transition (path[start + (len - 1u64)].kind == |sq|::SEG_REPRESENTATION_VIEW) {
+                true -> strip_trailing_representation_views(path, start, len - 1u64),
+                false -> len
+            }
+        }
+    }
+}
+
+public machine displayed_container_length(
+    path: @[|sq|::PathSegment],
+    start: u64,
+    len: u64,
+    strict: bool
+) -> ContainerLengthResult
+    terminates?
+{
+    transition (!strict) {
+        true -> ContainerLengthResult { has_container: true, len: len },
+        false -> {
+            let trimmed: u64 = strip_trailing_representation_views(path, start, len);
+            transition (trimmed == 0u64) {
+                true -> ContainerLengthResult { has_container: false, len: 0u64 },
+                false -> ContainerLengthResult { has_container: true, len: trimmed - 1u64 }
+            }
+        }
+    }
+}
+
+public machine relative_crosses_boundary_loop(
+    path: @[|sq|::PathSegment],
+    start: u64,
+    total_len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= total_len || start >= path.length || total_len > path.length - start) {
+        true -> false,
+        false -> {
+            let k: u8 = path[start + idx].kind;
+            transition (k == |sq|::SEG_REFERENT || k == |sq|::SEG_REPRESENTATION_VIEW) {
+                true -> true,
+                false -> relative_crosses_boundary_loop(path, start, total_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine owner_demand(
+    path: @[|sq|::PathSegment],
+    start: u64,
+    total_len: u64,
+    prefix_len: u64,
+    changes_member: bool
+) -> u8
+    terminates?
+{
+    transition ((changes_member || prefix_len < total_len) && !relative_crosses_boundary_loop(path, start, total_len, prefix_len)) {
+        true -> |dr|::DEMAND_PARTIAL_WRITE,
+        false -> |dr|::DEMAND_RESTORATION
+    }
+}
+
+public machine path_has_fixed_range_with_projected_loop(
+    path: @[|sq|::PathSegment],
+    start: u64,
+    len: u64,
+    projected: @[|sq|::ProjectedMembership],
+    proj_start: u64,
+    proj_len: u64,
+    decl_paths: @[|sq|::PathSegment],
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= len || start >= path.length || len > path.length - start) {
+        true -> false,
+        false -> {
+            transition (path[start + idx].kind == |sq|::SEG_FIXED_RANGE && |sq|::memberships_has_any_at_loop(
+                    projected,
+                    proj_start,
+                    proj_len,
+                    decl_paths,
+                    path,
+                    start,
+                    idx,
+                    0u64
+                )) {
+                true -> true,
+                false -> path_has_fixed_range_with_projected_loop(path, start, len, projected, proj_start, proj_len, decl_paths, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine check_window_element_domains_ok(
+    root_m: |sq|::MembershipsSummary,
+    projected: @[|sq|::ProjectedMembership],
+    decl_paths: @[|sq|::PathSegment],
+    path: @[|sq|::PathSegment],
+    start: u64,
+    len: u64
+) -> bool
+    terminates?
+{
+    transition (root_m.projected_len == 0u64) {
+        true -> true,
+        false -> !path_has_fixed_range_with_projected_loop(path, start, len, projected, root_m.projected_start, root_m.projected_len, decl_paths, 0u64)
+    }
+}

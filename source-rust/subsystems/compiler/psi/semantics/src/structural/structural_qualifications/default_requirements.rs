@@ -53,6 +53,9 @@ pub(super) fn call_restored_domains_at(
     } else {
         return Vec::new();
     };
+    if ensures.is_empty() {
+        return Vec::new();
+    }
     let Some(formal) = parameters.get(argument_index) else {
         return Vec::new();
     };
@@ -165,13 +168,19 @@ impl<'a> DefaultRequirements<'a> {
     /// `requires` and no domain. A byte whose view declares an element
     /// membership is not plain and still reaches `carrier`'s refusal.
     pub(super) fn plain_view_byte(&self, root: PlaceId, path: &[StructuralPathSegment]) -> bool {
-        let Some((_, ty, _)) = self.declared.row(root) else {
+        let Some((_, ty, memberships)) = self.declared.row(root) else {
             return false;
         };
         if !matches!(
             crate::runtime_read_projection_tip(self.types.iter(), *ty, path),
             Some(crate::Position::ByteElement)
         ) {
+            return false;
+        }
+        if memberships.is_empty() {
+            return true;
+        }
+        if !memberships.beneath(path).is_empty() {
             return false;
         }
         let mut every_element = path.to_vec();
@@ -183,7 +192,7 @@ impl<'a> DefaultRequirements<'a> {
                 *step = StructuralPathSegment::AllElements;
             }
         }
-        self.declared.at(root, path).is_empty() && self.declared.at(root, &every_element).is_empty()
+        memberships.beneath(&every_element).is_empty()
     }
 
     pub(super) fn declaration(
@@ -228,11 +237,23 @@ impl<'a> DefaultRequirements<'a> {
             });
         }
         let mut named = Vec::new();
-        for id in self.declared.at(root, path).whole {
-            named.extend(self.domain_clauses(id, carrier, path, demand, delivered)?);
+        if let Some((_, _, memberships)) = self.declared.row(root)
+            && !memberships.is_empty()
+        {
+            if path.is_empty() {
+                for &id in &memberships.whole {
+                    named.extend(self.domain_clauses(id, carrier, path, demand, delivered)?);
+                }
+            } else if !memberships.projected.is_empty() {
+                for id in memberships.beneath(path).whole {
+                    named.extend(self.domain_clauses(id, carrier, path, demand, delivered)?);
+                }
+            }
         }
-        named.sort_unstable();
-        named.dedup();
+        if named.len() > 1 {
+            named.sort_unstable();
+            named.dedup();
+        }
         result.extend(named.into_iter().map(|id| DefaultRequirement {
             root,
             path: path.to_vec(),
@@ -734,8 +755,9 @@ impl<'a> DefaultRequirements<'a> {
         }) {
             return Vec::new();
         }
-        let Some(location) =
-            crate::descriptor_lifetimes::descriptor_location(self.types, root, *ty, prefix, None)
+        let Some(location) = references
+            .type_index()
+            .descriptor_location(root, *ty, prefix, None)
         else {
             return Vec::new();
         };

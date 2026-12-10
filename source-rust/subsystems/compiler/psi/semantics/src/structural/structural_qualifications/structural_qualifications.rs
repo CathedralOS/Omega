@@ -99,10 +99,14 @@ impl Memberships {
             whole: whole.to_vec(),
             projected: projected.to_vec(),
         };
-        result.whole.sort_unstable();
-        result.whole.dedup();
-        result.projected.sort_unstable();
-        result.projected.dedup();
+        if result.whole.len() > 1 {
+            result.whole.sort_unstable();
+            result.whole.dedup();
+        }
+        if result.projected.len() > 1 {
+            result.projected.sort_unstable();
+            result.projected.dedup();
+        }
         result
     }
 
@@ -280,7 +284,17 @@ impl<'a> Declared<'a> {
     }
 
     fn at(&self, place: PlaceId, path: &[StructuralPathSegment]) -> Memberships {
-        self.root(place).beneath(path)
+        self.row(place)
+            .map(|row| {
+                if row.2.is_empty() {
+                    Memberships::default()
+                } else if path.is_empty() {
+                    row.2.clone()
+                } else {
+                    row.2.beneath(path)
+                }
+            })
+            .unwrap_or_default()
     }
 
     fn argument(&self, argument: &StructuralArgument) -> Memberships {
