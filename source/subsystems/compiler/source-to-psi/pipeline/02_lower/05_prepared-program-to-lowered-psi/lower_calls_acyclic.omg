@@ -1598,8 +1598,15 @@ public machine lower_acyclic_pratt_from(
         {
             let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
             let len: u64 = |lcor|::tok_len(ts, i);
-            let cid: u64 = match |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT {
-                true -> |lcor|::lookup_const_decl(src, prog, pos, len),
+            let ident: bool = |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::lookup_place(src, ir, pos, len) == 0;
+            let did: u64 = ir.decl_id;
+            let scoped: u64 = match ident && did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].mono_origin_decl > 0 {
+                true -> |arena|::lookup_decl_scoped(src, prog, did, prog.decls[did].file_id, |arena|::DECL_CONST, false, pos, len),
+                _ -> 0
+            };
+            let cid: u64 = match {
+                scoped > 0 -> scoped,
+                ident -> |lcor|::lookup_const_decl(src, prog, pos, len),
                 _ -> 0
             };
             transition cid > 0 && cid < |arena|::MAX_DECLS && i < |lex|::TOK_LAST {

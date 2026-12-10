@@ -4168,13 +4168,10 @@ machine clone_machine_params_and_reqs(
                 true -> seen + 1,
                 _ -> seen
             };
-            match is_nl && gp.kind == |arena|::GPARAM_CONST && seen < (subst.arg_count as u64) && subst.arg_kinds[seen] == |arena|::GPARAM_CONST
+            let scalar: bool = |fir|::int_bit_width(gp.const_ty_id) > 0 || gp.const_ty_id == |fir|::TY_BOOL;
+            match scalar && is_nl && gp.kind == |arena|::GPARAM_CONST && seen < (subst.arg_count as u64) && subst.arg_kinds[seen] == |arena|::GPARAM_CONST
                     && gp.name_len > 0 {
                 true -> {
-                    let cty: u64 = match gp.const_ty_id != 0 {
-                        true -> gp.const_ty_id as u64,
-                        _ -> |fir|::TY_U64 as u64
-                    };
                     let cd: |ptab|::Decl = |ptab|::Decl {
                         kind: |arena|::DECL_CONST,
                         flags: 0,
@@ -4204,7 +4201,7 @@ machine clone_machine_params_and_reqs(
                         alias_type_len: 0,
                         mono_origin_decl: 0,
                         mono_id: 0,
-                        byte_size: cty,
+                        byte_size: gp.const_ty_id as u64,
                         align: 8,
                         const_val: subst.arg_consts[seen]
                     };
