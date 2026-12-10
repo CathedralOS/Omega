@@ -216,3 +216,60 @@ fn renaming_float_comparison_operands_preserves_canonical_form_and_direction() {
         proposition.validate().unwrap();
     }
 }
+
+#[test]
+fn remap_value_ids_and_scalar_visit_handle_shallow_and_deep_trees_in_order() {
+    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let mut scalar = ScalarTerm::value(identifier(1), ScalarType::Integer(integer));
+    for _ in 0..80 {
+        scalar = ScalarTerm::WrappingIntegerAdd {
+            scalar_type: integer,
+            left: Box::new(scalar),
+            right: Box::new(ScalarTerm::value(
+                identifier(2),
+                ScalarType::Integer(integer),
+            )),
+        };
+    }
+
+    let mut visited = Vec::new();
+    assert!(scalar.visit_value_ids(|id| {
+        visited.push(id);
+        true
+    }));
+    assert_eq!(visited.len(), 81);
+    assert_eq!(visited.last().copied(), Some(identifier(1)));
+
+    let mut math = IntegerMathTerm::embed(scalar).unwrap();
+    for _ in 0..45 {
+        math = IntegerMathTerm::Add(
+            Box::new(math),
+            Box::new(IntegerMathTerm::MathValue {
+                source_type: integer,
+                value: identifier(3),
+            }),
+        );
+    }
+    let mut proposition = Proposition::IntegerMathLessOrEqual(
+        math,
+        IntegerMathTerm::MathValue {
+            source_type: integer,
+            value: identifier(4),
+        },
+    );
+    for _ in 0..40 {
+        proposition = Proposition::IsMere(Box::new(proposition));
+    }
+
+    let mut remapped_order = Vec::new();
+    proposition.remap_value_ids(|id| {
+        remapped_order.push(id);
+        identifier(id.get() + 100)
+    });
+    assert_eq!(remapped_order.first().copied(), Some(identifier(1)));
+    assert_eq!(remapped_order.last().copied(), Some(identifier(4)));
+    assert_eq!(remapped_order.len(), 81 + 45 + 1);
+    assert!(!proposition.any_value_id(|id| id.get() < 100));
+    assert!(proposition.any_value_id(|id| id == identifier(101)));
+    assert!(proposition.any_value_id(|id| id == identifier(104)));
+}

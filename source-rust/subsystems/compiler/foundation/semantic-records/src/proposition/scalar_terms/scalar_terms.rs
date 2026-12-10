@@ -1067,21 +1067,61 @@ impl ScalarTerm {
         operands
     }
 
+    #[inline]
     pub fn visit_value_ids(&self, mut visit: impl FnMut(ValueId) -> bool) -> bool {
-        // A value or literal root never touches the stack.
-        let mut pending = Vec::new();
-        let mut next = Some(self);
-        while let Some(term) = next.take().or_else(|| pending.pop()) {
-            match term {
-                Self::Value { id, .. } => {
-                    if !visit(*id) {
-                        return false;
+        #[cold]
+        fn visit_iterative(root: &ScalarTerm, visit: &mut impl FnMut(ValueId) -> bool) -> bool {
+            let mut pending = vec![root];
+            while let Some(term) = pending.pop() {
+                match term {
+                    ScalarTerm::Value { id, .. } => {
+                        if !visit(*id) {
+                            return false;
+                        }
                     }
+                    _ => term.append_operands(&mut pending),
                 }
-                _ => term.append_operands(&mut pending),
+            }
+            true
+        }
+
+        fn visit_bounded(
+            term: &ScalarTerm,
+            depth: u8,
+            visit: &mut impl FnMut(ValueId) -> bool,
+        ) -> bool {
+            if depth == 0 {
+                return visit_iterative(term, visit);
+            }
+            let next_depth = depth - 1;
+            match term {
+                ScalarTerm::Value { id, .. } => visit(*id),
+                crate::scalar_term_unary_operand!(operand) => {
+                    visit_bounded(operand, next_depth, visit)
+                }
+                crate::scalar_term_binary_operands!(left, right) => {
+                    visit_bounded(right, next_depth, visit)
+                        && visit_bounded(left, next_depth, visit)
+                }
+                ScalarTerm::DeclarationApplication { arguments, .. } => arguments
+                    .iter()
+                    .rev()
+                    .all(|argument| visit_bounded(argument, next_depth, visit)),
+                ScalarTerm::StructuralRead { path, .. } => {
+                    for segment in path.iter().rev() {
+                        if let crate::ScalarReadProjection::Index(index) = segment
+                            && !visit_bounded(index, next_depth, visit)
+                        {
+                            return false;
+                        }
+                    }
+                    true
+                }
+                _ => true,
             }
         }
-        true
+
+        visit_bounded(self, 32, &mut visit)
     }
 
     pub fn any_value_id(&self, mut predicate: impl FnMut(ValueId) -> bool) -> bool {

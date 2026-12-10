@@ -130,8 +130,13 @@ pub fn float_integer_preconditions(
     };
     let exclusive = minimum.sub(&BigInt::from_u64(1));
     let lower_literal = literal(&exclusive);
-    let (kind, lower) = if target.is_signed() && lower_literal == literal(&minimum) {
-        (IeeeFloatComparisonKind::LessOrEqual, literal(&minimum))
+    let (kind, lower) = if target.is_signed() {
+        let min_literal = literal(&minimum);
+        if lower_literal == min_literal {
+            (IeeeFloatComparisonKind::LessOrEqual, min_literal)
+        } else {
+            (IeeeFloatComparisonKind::LessThan, lower_literal)
+        }
     } else {
         (IeeeFloatComparisonKind::LessThan, lower_literal)
     };
@@ -166,33 +171,26 @@ pub fn float_integer_failure_condition(
     target: FixedInteger,
 ) -> Result<crate::Proposition, &'static str> {
     use crate::{IeeeFloatComparisonKind as Kind, Proposition};
-    let mut failures = Vec::new();
-    for mut condition in float_integer_preconditions(source, target)? {
+    let mut failures = float_integer_preconditions(source, target)?;
+    for condition in &mut failures {
         let Proposition::ScalarIeeeFloatComparison {
-            kind,
-            format,
-            left,
-            right,
-        } = &mut condition
+            kind, left, right, ..
+        } = condition
         else {
             return Err("integer conversion has a noncanonical normal condition");
         };
-        let kind = *kind;
-        let format = *format;
-        let left = std::mem::replace(left, ScalarTerm::Boolean(false));
-        let right = std::mem::replace(right, ScalarTerm::Boolean(false));
-        let (kind, left, right) = match kind {
-            Kind::Equal => (Kind::NotEqual, left, right),
-            Kind::LessThan => (Kind::LessOrEqual, right, left),
-            Kind::LessOrEqual => (Kind::LessThan, right, left),
+        match *kind {
+            Kind::Equal => *kind = Kind::NotEqual,
+            Kind::LessThan => {
+                *kind = Kind::LessOrEqual;
+                std::mem::swap(left, right);
+            }
+            Kind::LessOrEqual => {
+                *kind = Kind::LessThan;
+                std::mem::swap(left, right);
+            }
             _ => return Err("integer conversion has a noncanonical bound"),
-        };
-        failures.push(Proposition::ScalarIeeeFloatComparison {
-            kind,
-            format,
-            left,
-            right,
-        });
+        }
     }
     // Consumers canonicalize compound clauses with their wire owner after
     // binding actual sources. Rust enum order is not canonical wire order.
