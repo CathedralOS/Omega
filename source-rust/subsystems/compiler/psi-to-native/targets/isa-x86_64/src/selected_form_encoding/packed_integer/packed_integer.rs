@@ -40,7 +40,7 @@ fn resolve_gpr(
     physical: &ValidatedPhysicalRegisterModel,
     view: RegisterViewId,
 ) -> Result<u8, Error> {
-    Ok(super::request_validation::resolve_registers(physical, &[view])?[0])
+    super::request_validation::resolve_gpr64_code(physical, view)
 }
 
 fn resolve_xmm(
@@ -2254,19 +2254,84 @@ fn encode_spec(spec: &PackedSpec) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
-fn build_validated(
+fn resolve_clobber_units(
     physical: &ValidatedPhysicalRegisterModel,
-    spec: PackedSpec,
-    bytes: Vec<u8>,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let mut clobbers = Vec::new();
-    for name in spec.clobbers {
+    names: &[&str],
+) -> Result<Vec<register_model::RegisterUnitId>, Error> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    struct CachedUnits {
+        xmm: [Vec<register_model::RegisterUnitId>; 16],
+        rax: Vec<register_model::RegisterUnitId>,
+        r10: Vec<register_model::RegisterUnitId>,
+    }
+    if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
+        static CACHE: std::sync::OnceLock<CachedUnits> = std::sync::OnceLock::new();
+        let cache = CACHE.get_or_init(|| {
+            const XMM_NAMES: [&str; 16] = [
+                "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9",
+                "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+            ];
+            let model = physical.model();
+            let xmm = std::array::from_fn(|i| {
+                model
+                    .view_named(XMM_NAMES[i])
+                    .expect("canonical x86-64 xmm view")
+                    .units
+                    .clone()
+            });
+            let rax = model
+                .view_named("rax")
+                .expect("canonical x86-64 rax view")
+                .units
+                .clone();
+            let r10 = model
+                .view_named("r10")
+                .expect("canonical x86-64 r10 view")
+                .units
+                .clone();
+            CachedUnits { xmm, rax, r10 }
+        });
+        let mut clobbers = Vec::with_capacity(names.len());
+        for &name in names {
+            if let Some(idx) = name
+                .strip_prefix("xmm")
+                .and_then(|s| s.parse::<usize>().ok())
+                .filter(|&i| i < 16)
+            {
+                clobbers.extend_from_slice(&cache.xmm[idx]);
+            } else if name == "rax" {
+                clobbers.extend_from_slice(&cache.rax);
+            } else if name == "r10" {
+                clobbers.extend_from_slice(&cache.r10);
+            } else {
+                let view = physical
+                    .model()
+                    .view_named(name)
+                    .ok_or(Error::NonCanonicalPhysicalModel)?;
+                clobbers.extend_from_slice(&view.units);
+            }
+        }
+        return Ok(register_model::sorted_units(clobbers));
+    }
+    let mut clobbers = Vec::with_capacity(names.len());
+    for &name in names {
         let view = physical
             .model()
             .view_named(name)
             .ok_or(Error::NonCanonicalPhysicalModel)?;
         clobbers.extend_from_slice(&view.units);
     }
+    Ok(register_model::sorted_units(clobbers))
+}
+
+fn build_validated(
+    physical: &ValidatedPhysicalRegisterModel,
+    spec: PackedSpec,
+    bytes: Vec<u8>,
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let implicit_unit_clobbers = resolve_clobber_units(physical, spec.clobbers)?;
     Ok(ValidatedX86_64SelectedFormEncoding {
         bytes,
         footprint: X86_64SelectedFormFootprint {
@@ -2278,7 +2343,7 @@ fn build_validated(
                 external_operand_writes: spec.ext_writes,
                 implicit_unit_uses: Vec::new(),
                 implicit_unit_defs: Vec::new(),
-                implicit_unit_clobbers: register_model::sorted_units(clobbers),
+                implicit_unit_clobbers,
                 memory: spec.memory,
                 stack: MachineEncodedStackEffect::UnchangedV1,
                 trap: spec.trap,
@@ -2502,7 +2567,7 @@ pub(super) fn validate(
     if bytes != expected {
         return Err(Error::EncodedFormMismatch);
     }
-    build_validated(physical, spec, bytes.to_vec())
+    build_validated(physical, spec, expected)
 }
 
 mod float_minmax;

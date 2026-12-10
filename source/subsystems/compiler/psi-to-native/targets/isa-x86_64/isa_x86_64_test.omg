@@ -16,6 +16,7 @@ use memory_and_byte_loops.omg as mbl;
 use scalar_and_float_forms.omg as sff;
 use ieee_float_arithmetic_and_calls.omg as ifac;
 use system_registers.omg as sr;
+use packed_simd.omg as ps;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
@@ -860,4 +861,66 @@ machine test_system_registers_and_installed_tables(
     let idt_pub: |sfe|::AppendResult = |sr|::encode_installed_table_publication(4096u32, @mutable bufs.sel_buf[..]);
     assert_true(idt_pub.ok && idt_pub.next_len == 16u64 && bufs.sel_buf[13u64] == 15u8 && bufs.sel_buf[14u64] == 1u8 && bufs.sel_buf[15u64] == 25u8);
     assert_true(!|sr|::encode_installed_table_publication(24u32, @mutable bufs.sel_buf[..]).ok);
+}
+
+machine test_packed_simd_and_avx2(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    // 2-byte C5 VEX (vpaddw xmm0, xmm1, xmm2) & 3-byte C4 VEX (vpaddw ymm9, ymm10, ymm11) + immediate rejection.
+    let v2: |ps|::VexEncoded = |ps|::encode_vex_fixed(|ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 253u8, 0u8, 1u8, 2u8));
+    assert_true(v2.ok && v2.len == 4u8 && v2.bytes[0u64] == 197u8 && v2.bytes[2u64] == 253u8 && v2.bytes[3u64] == 194u8);
+    let v3: |ps|::VexEncoded = |ps|::encode_vex_fixed(|ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 253u8, 9u8, 10u8, 11u8));
+    assert_true(v3.ok && v3.len == 5u8 && v3.bytes[0u64] == 196u8 && v3.bytes[1u64] == 65u8 && v3.bytes[2u64] == 45u8 && v3.bytes[3u64] == 253u8);
+    let bad_imm: |ps|::VexEncoded = |ps|::encode_vex_fixed(|ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 4u8, 0u8, 1u8, 16u8));
+    assert_true(!bad_imm.ok);
+
+    // VEX memory with RSP SIB (base=4, disp=16) and RBP disp8=0 (base=5, disp=0) and disp32 (disp=256).
+    let vm_rsp: |ps|::VexEncoded = |ps|::encode_vex_fixed(|ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 111u8, 2u8, 4u8, 16i32));
+    assert_true(vm_rsp.ok && vm_rsp.len == 6u8 && vm_rsp.bytes[4u64] == 36u8 && vm_rsp.bytes[5u64] == 16u8);
+    let vm_rbp: |ps|::VexEncoded = |ps|::encode_vex_fixed(|ps|::vex_mem(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, 16u8, 0u8, 5u8, 0i32));
+    assert_true(vm_rbp.ok && vm_rbp.len == 5u8 && vm_rbp.bytes[3u64] == 69u8 && vm_rbp.bytes[4u64] == 0u8);
+    let vm_d32: |ps|::VexEncoded = |ps|::encode_vex_fixed(|ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 111u8, 0u8, 7u8, 256i32));
+    assert_true(vm_d32.ok && vm_d32.len == 8u8 && vm_d32.bytes[4u64] == 0u8 && vm_d32.bytes[5u64] == 1u8);
+
+    // Standalone: vzeroupper, movabs, store_dword_from_gpr.
+    let vzu: [u8; 3] = |ps|::encode_vzeroupper();
+    assert_true(vzu[0u64] == 197u8 && vzu[1u64] == 248u8 && vzu[2u64] == 119u8);
+    let ma: [u8; 10] = |ps|::encode_movabs_gpr_imm64(10u8, 305419896u64);
+    assert_true(ma[0u64] == 73u8 && ma[1u64] == 186u8 && ma[2u64] == 120u8);
+    let sd_rbp: |ps|::VexEncoded = |ps|::encode_store_dword_from_gpr(5u8, 9u8);
+    assert_true(sd_rbp.ok && sd_rbp.len == 4u8 && sd_rbp.bytes[0u64] == 68u8 && sd_rbp.bytes[3u64] == 0u8);
+
+    // Indexed 32-bit & 128-bit VEX memory forms + RSP index rejection.
+    let i32_lo: |sfe|::AppendResult = |ps|::encode_packed_indexed32(true, 7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(i32_lo.ok && i32_lo.next_len == 5u64 && bufs.sel_buf[0u64] == 197u8 && bufs.sel_buf[2u64] == 110u8);
+    let i32_hi: |sfe|::AppendResult = |ps|::encode_packed_indexed32(false, 13u8, 8u8, 9u8, @mutable bufs.sel_buf[..]);
+    assert_true(i32_hi.ok && i32_hi.next_len == 7u64 && bufs.sel_buf[0u64] == 196u8 && bufs.sel_buf[3u64] == 126u8 && bufs.sel_buf[6u64] == 0u8);
+    assert_true(!|ps|::encode_packed_indexed32(true, 7u8, 4u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+
+    let i128: |sfe|::AppendResult = |ps|::encode_packed_indexed128(true, 7u8, 6u8, 0u8, 4u8, 32i32, @mutable bufs.sel_buf[..]);
+    assert_true(i128.ok && i128.next_len == 6u64 && bufs.sel_buf[0u64] == 197u8 && bufs.sel_buf[2u64] == 111u8 && bufs.sel_buf[5u64] == 32u8);
+    assert_true(!|ps|::encode_packed_indexed128(true, 7u8, 6u8, 0u8, 3u8, 0i32, @mutable bufs.sel_buf[..]).ok);
+
+    // Composite sequences: carryless fold (3 insns), signed word distance (4 insns), unsigned dot (9 insns),
+    // branchless IEEE float minNum/maxNum (10 insns), AVX2 FMA f32x8 (all 4 alias cases), and hsum f32x8 (4 insns).
+    let cf: |sfe|::AppendResult = |ps|::encode_carryless_fold(1u8, 2u8, 3u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(cf.ok && cf.next_len == 16u64 && bufs.sel_buf[5u64] == 0u8 && bufs.sel_buf[11u64] == 17u8);
+    let swd: |sfe|::AppendResult = |ps|::encode_signed_word_distance(1u8, 2u8, 3u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(swd.ok && swd.next_len == 16u64 && bufs.sel_buf[2u64] == 234u8 && bufs.sel_buf[14u64] == 249u8);
+    let udot: |sfe|::AppendResult = |ps|::encode_unsigned_dot(1u8, 2u8, 3u8, 4u8, 5u8, 6u8, @mutable bufs.sel_buf[..]);
+    assert_true(udot.ok && udot.next_len == 41u64 && bufs.sel_buf[3u64] == 48u8 && bufs.sel_buf[39u64] == 2u8);
+    let fmin: |sfe|::AppendResult = |ps|::encode_float_minmax_num(false, false, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(fmin.ok && fmin.next_len == 42u64 && bufs.sel_buf[2u64] == 93u8);
+    let fmax: |sfe|::AppendResult = |ps|::encode_float_minmax_num(true, true, 9u8, @mutable bufs.sel_buf[..]);
+    assert_true(fmax.ok && fmax.next_len == 42u64 && bufs.sel_buf[2u64] == 95u8);
+    let fma_acc: |sfe|::AppendResult = |ps|::encode_fma_f32x8_reg(0u8, 1u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(fma_acc.ok && fma_acc.next_len == 5u64 && bufs.sel_buf[3u64] == 184u8);
+    let fma_new: |sfe|::AppendResult = |ps|::encode_fma_f32x8_reg(0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(fma_new.ok && fma_new.next_len == 9u64 && bufs.sel_buf[2u64] == 40u8 && bufs.sel_buf[7u64] == 184u8);
+    let hsum: |sfe|::AppendResult = |ps|::encode_hsum_f32x8_to_f32(2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(hsum.ok && hsum.next_len == 18u64 && bufs.sel_buf[3u64] == 25u8 && bufs.sel_buf[5u64] == 1u8 && bufs.sel_buf[16u64] == 124u8);
 }
