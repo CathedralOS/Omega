@@ -49,7 +49,12 @@ machine check_single_machine_narrowing(
     clause: RefinementClauseInput,
     base_m: BaseTraitMachine
 ) -> u8 {
-    let axes: |semantics|::WidenedOperationalAxis = |semantics|::widened_operational_axis(base_m.suspends, base_m.blocks, clause.clause_suspends, clause.clause_blocks);
+    let axes: |semantics|::WidenedOperationalAxis = |semantics|::widened_operational_axis(
+        base_m.suspends,
+        base_m.blocks,
+        clause.clause_suspends,
+        clause.clause_blocks
+    );
     transition {
         axes == |semantics|::WidenedOperationalAxis::Suspends -> REFINE_ERR_ADDS_SUSPENDS,
         axes == |semantics|::WidenedOperationalAxis::Blocks -> REFINE_ERR_ADDS_BLOCKS,

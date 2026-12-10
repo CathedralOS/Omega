@@ -2898,7 +2898,8 @@ public machine resolve_one_parent(
         };
         let pdid: u64 = |ityp|::lookup_or_synth_core_trait(src, prog, afid, sp.name_s, sp.name_l);
         transition {
-            pdid > 0 && pdid < |arena|::MAX_DECLS && child_id > 0 && child_id < |arena|::MAX_DECLS -> check_tp(src, prog, i, child_id, pdid, sp.args_s, sp.args_l, s),
+            pdid > 0 && pdid < |arena|::MAX_DECLS && child_id > 0 && child_id < |arena|::MAX_DECLS ->
+                check_tp(src, prog, i, child_id, pdid, sp.args_s, sp.args_l, s),
             stream_mode -> true,
             _ -> |arena|::fail_program(prog, s)
         }

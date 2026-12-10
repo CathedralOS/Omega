@@ -569,7 +569,10 @@ public data WidenedOperationalAxis [copy] {
 
 // A transparent trait refinement may remove a possible operation from the base.
 public machine widened_operational_axis(
-    base_suspends: bool, base_blocks: bool, clause_suspends: bool, clause_blocks: bool
+    base_suspends: bool,
+    base_blocks: bool,
+    clause_suspends: bool,
+    clause_blocks: bool
 ) -> WidenedOperationalAxis {
     transition {
         clause_suspends && !base_suspends -> WidenedOperationalAxis::Suspends,
