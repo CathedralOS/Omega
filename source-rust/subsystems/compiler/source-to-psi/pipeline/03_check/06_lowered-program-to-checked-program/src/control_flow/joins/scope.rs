@@ -4,8 +4,8 @@ use semantic_vocabulary::{
     BlockId, EdgeId, PlaceId, Proposition, ScalarTerm, ScalarType, StructuralPlaceKind, ValueId,
 };
 use terminal_check_tables::values::{Justification, ValueOrigin};
-use terminal_check_tables::{KnowledgeId, MachineTables, ProgramPoint};
-use terminal_psi::{SuccessorEdge, TerminalMachine, Terminator};
+use terminal_check_tables::{FactId, KnowledgeId, MachineTables, NumericId, ProgramPoint};
+use terminal_psi::{ScalarBlockInvariant, SuccessorEdge, TerminalMachine, Terminator};
 
 use crate::arrivals::block;
 use crate::graph::Graph;
@@ -31,7 +31,108 @@ pub(super) fn arrival(terminator: &Terminator, edge: EdgeId) -> Option<(BlockId,
     }
 }
 
-/// The knowledge row holding `block`'s predicate, if it has one.
+#[derive(Clone, Default)]
+struct BlockPredicate<'a> {
+    row: Option<KnowledgeId>,
+    required: Option<FactId>,
+    original: Option<&'a ScalarBlockInvariant>,
+}
+
+/// One entry per dense machine block. The effective predicate is read from its
+/// knowledge row, so strengthening and weakening it in place need no index update.
+pub(crate) struct BlockPredicates<'a> {
+    blocks: Vec<BlockPredicate<'a>>,
+}
+
+impl<'a> BlockPredicates<'a> {
+    pub(super) fn new(block_count: usize, tables: &MachineTables) -> Self {
+        let mut index = Self {
+            blocks: vec![BlockPredicate::default(); block_count],
+        };
+        for (position, row) in tables.knowledge.values().enumerate() {
+            if matches!(row.justification, Justification::BlockInvariant { .. }) {
+                let id = KnowledgeId::new(position as u64 + 1).expect("dense knowledge");
+                index.record_row(id, row.justification);
+            }
+        }
+        index
+    }
+
+    fn position(block: BlockId) -> usize {
+        usize::try_from(block.get() - 1).unwrap_or(usize::MAX)
+    }
+
+    pub(super) fn record_row(&mut self, id: KnowledgeId, justification: Justification) {
+        if let Justification::BlockInvariant { block } = justification
+            && let Some(entry) = self.blocks.get_mut(Self::position(block))
+        {
+            entry.row.get_or_insert(id);
+        }
+    }
+
+    pub(super) fn record_required(&mut self, block: BlockId, predicate: FactId) {
+        if let Some(entry) = self.blocks.get_mut(Self::position(block)) {
+            entry.required.get_or_insert(predicate);
+        }
+    }
+
+    pub(super) fn row(&self, tables: &MachineTables, block: BlockId) -> Option<KnowledgeId> {
+        match self.blocks.get(Self::position(block)) {
+            Some(entry) => entry.row,
+            // Keep the existing refusal path if a malformed arrival and row
+            // both name a block outside the dense roster.
+            None => predicate_row(tables, block),
+        }
+    }
+
+    pub(super) fn required(&self, block: BlockId) -> Option<FactId> {
+        self.blocks.get(Self::position(block))?.required
+    }
+
+    pub(super) fn record_original(&mut self, original: &'a ScalarBlockInvariant) {
+        if let Some(block) = self.blocks.get_mut(Self::position(original.header)) {
+            block.original.get_or_insert(original);
+        }
+    }
+
+    pub(super) fn original(&self, block: BlockId) -> Option<&'a ScalarBlockInvariant> {
+        self.blocks.get(Self::position(block))?.original
+    }
+
+    pub(super) fn can_weaken(&self, tables: &MachineTables, block: BlockId) -> bool {
+        self.row(tables, block)
+            .and_then(|id| tables.knowledge.get(id))
+            .is_some_and(|row| {
+                tables
+                    .propositions
+                    .is_truth(row.proposition)
+                    .is_some_and(|truth| {
+                        self.required(block)
+                            .map_or(!truth, |required| row.proposition != required)
+                    })
+            })
+    }
+
+    // Cached join facts may be restored into a different proposition table.
+    pub(super) fn saved_requirements(&self, tables: &MachineTables) -> Vec<(BlockId, Proposition)> {
+        self.blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(position, entry)| {
+                let predicate = tables
+                    .propositions
+                    .get(entry.required?)
+                    .expect("interned required predicate");
+                Some((
+                    BlockId::new(position as u64 + 1).expect("dense block"),
+                    predicate,
+                ))
+            })
+            .collect()
+    }
+}
+
+/// Look up the predicate for a standalone goal outside the join checking pass.
 pub(super) fn predicate_row(tables: &MachineTables, block: BlockId) -> Option<KnowledgeId> {
     tables
         .knowledge

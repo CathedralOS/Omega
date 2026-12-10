@@ -418,6 +418,12 @@ impl MachinePropositions {
         ))
     }
 
+    /// Checks the node tag without reconstructing the proposition.
+    /// Returns `None` for an ID outside this table.
+    pub fn is_truth(&self, id: FactId) -> Option<bool> {
+        ((id.0 as usize) < self.rows.len()).then(|| matches!(self.rows.get(id.0), Node::Truth))
+    }
+
     pub fn is_declaration_identity(&self, id: FactId) -> bool {
         (id.0 as usize) < self.rows.len() && matches!(self.rows.get(id.0), Node::Identity(_))
     }

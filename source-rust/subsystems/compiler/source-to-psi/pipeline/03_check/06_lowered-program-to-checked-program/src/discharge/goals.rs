@@ -69,7 +69,16 @@ pub(crate) fn goal(
     obligation: ObligationId,
     kind: &ObligationKind,
 ) -> Checked<Proposition> {
-    let goal = stated_goal(ctx, obligation, kind)?;
+    goal_with_block_predicates(ctx, obligation, kind, None)
+}
+
+pub(crate) fn goal_with_block_predicates(
+    ctx: &mut GoalBuildContext<'_, '_>,
+    obligation: ObligationId,
+    kind: &ObligationKind,
+    predicates: Option<&joins::BlockPredicates<'_>>,
+) -> Checked<Proposition> {
+    let goal = stated_goal(ctx, obligation, kind, predicates)?;
     concrete(ctx.tables, ctx.id, Construct::Obligation(obligation), &goal)?;
     Ok(goal)
 }
@@ -131,10 +140,11 @@ pub(crate) fn contract_covers_goal(clause: &Proposition, target: &Proposition) -
     false
 }
 
-pub(crate) fn stated_goal(
+fn stated_goal(
     ctx: &mut GoalBuildContext<'_, '_>,
     obligation: ObligationId,
     kind: &ObligationKind,
+    predicates: Option<&joins::BlockPredicates<'_>>,
 ) -> Checked<Proposition> {
     let GoalBuildContext {
         module,
@@ -319,7 +329,7 @@ pub(crate) fn stated_goal(
             edge,
             tables,
             storage,
-            &module.proofs.scalar_block_invariants,
+            (&module.proofs.scalar_block_invariants, predicates),
             references,
         ),
         ObligationKind::CrashCoverage { site, cause } => crashes::coverage_goal(

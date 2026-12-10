@@ -5,14 +5,12 @@ use semantic_vocabulary::{
     ScalarType, ValueId,
 };
 use terminal_check_tables::values::Justification;
-use terminal_check_tables::{
-    Checked, Construct, KnowledgeId, MachineTables, NumericId, ProgramPoint, RefusalReason,
-};
+use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
 use terminal_psi::{ScalarBlockInvariant, TerminalMachine};
 
-use super::JoinPlan;
 use super::description::{DominanceRowIndex, describe};
 use super::scope::{arrival, connective, joined_predicate, predicate_row, rename};
+use super::{BlockPredicates, JoinPlan};
 use crate::arrivals::{self, block};
 use crate::graph::Graph;
 use crate::{push_knowledge, refusal};
@@ -27,13 +25,13 @@ pub(super) fn prepare<'a>(
     tables: &mut MachineTables,
     graph: &Graph,
     context: &PropositionContext,
-    invariants: &[ScalarBlockInvariant],
+    invariants: &'a [ScalarBlockInvariant],
+    predicates: &mut BlockPredicates<'a>,
     storage: &crate::places::Storage<'a>,
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
     allow_nested_parallel: bool,
     activity: &mut crate::ProofSearchActivity,
-) -> Checked<Vec<(BlockId, Proposition)>> {
-    let mut declared = Vec::new();
+) -> Checked<()> {
     for invariant in invariants.iter().filter(|row| row.machine == id) {
         arrivals::admit(id, lowered, tables, invariant, graph)?;
         let header = block(lowered, invariant.header).ok_or_else(|| {
@@ -64,29 +62,39 @@ pub(super) fn prepare<'a>(
         )
         .map_err(|error| error.refusal(id, Construct::Block(header.id)))?;
         let predicate = connective(premises, true);
-        push_knowledge(
+        let justification = Justification::BlockInvariant {
+            block: invariant.header,
+        };
+        let row = push_knowledge(
             tables,
-            predicate.clone(),
+            predicate,
             ProgramPoint::BlockEntry(invariant.header),
-            Justification::BlockInvariant {
-                block: invariant.header,
-            },
+            justification,
         );
-        declared.push((invariant.header, predicate));
+        predicates.record_row(row, justification);
+        predicates.record_original(invariant);
+        predicates.record_required(
+            invariant.header,
+            tables
+                .knowledge
+                .get(row)
+                .expect("appended invariant row")
+                .proposition,
+        );
     }
     infer(
         plan,
         lowered,
         id,
         tables,
+        predicates,
         graph,
         context,
         storage,
         references,
         allow_nested_parallel,
         activity,
-    )?;
-    Ok(declared)
+    )
 }
 
 /// Records inferred scalar join predicates as `BlockInvariant` knowledge at block
@@ -97,6 +105,7 @@ fn infer<'a>(
     lowered: &TerminalMachine,
     id: MachineId,
     tables: &mut MachineTables,
+    predicates: &mut BlockPredicates<'_>,
     graph: &Graph,
     context: &PropositionContext,
     storage: &crate::places::Storage<'a>,
@@ -132,15 +141,11 @@ fn infer<'a>(
         {
             continue;
         }
-        let declared = predicate_row(tables, join.id);
-        let declared_is_truth = declared.is_some_and(|row| {
-            tables
-                .knowledge
-                .get(row)
-                .and_then(|k| tables.propositions.get(k.proposition))
-                .as_ref()
-                == Some(&Proposition::Truth)
-        });
+        let declared = predicates.row(tables, join.id);
+        let declared_is_truth = declared
+            .and_then(|row| tables.knowledge.get(row))
+            .and_then(|row| tables.propositions.is_truth(row.proposition))
+            == Some(true);
         let dominating_facts = (declared.is_none() || !candidate.cyclic).then_some(graph);
         // Single-arrival qualification edges (declaring Truth) still bind supplied values
         // inside outer loops without copying dominating facts across declared loop states.
@@ -443,17 +448,17 @@ fn infer<'a>(
             } else {
                 let predicate = fit_inferred_predicate(None, predicate);
                 if predicate != Proposition::Truth {
-                    push_knowledge(
+                    let justification = Justification::BlockInvariant { block: join.id };
+                    let row = push_knowledge(
                         tables,
                         predicate,
                         ProgramPoint::BlockEntry(join.id),
-                        Justification::BlockInvariant { block: join.id },
+                        justification,
                     );
+                    predicates.record_row(row, justification);
                     dirty_blocks.push(join.id);
-                    if let Some(index) = &mut dom_index
-                        && let Some(row_id) = KnowledgeId::new(tables.knowledge.len() as u64)
-                    {
-                        index.push_block_entry(join.id, row_id);
+                    if let Some(index) = &mut dom_index {
+                        index.push_block_entry(join.id, row);
                     }
                 }
             }
@@ -1452,12 +1457,16 @@ pub(crate) fn arrival_goal<'a>(
     edge: EdgeId,
     tables: &MachineTables,
     storage: &crate::places::Storage<'a>,
-    invariants: &[ScalarBlockInvariant],
+    (invariants, predicates): (&[ScalarBlockInvariant], Option<&BlockPredicates<'_>>),
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
 ) -> Checked<Proposition> {
     let concerns = Construct::Obligation(obligation);
     let (target, arguments, structural) = storage.arrival(edge, concerns)?;
-    let Some(row) = predicate_row(tables, target) else {
+    let row = match predicates {
+        Some(predicates) => predicates.row(tables, target),
+        None => predicate_row(tables, target),
+    };
+    let Some(row) = row else {
         return Ok(Proposition::Truth);
     };
     let predicate = tables
@@ -1559,9 +1568,12 @@ pub(crate) fn arrival_goal<'a>(
         crate::substitute_goal(&predicate, &mut with_erased).map_err(explain)?
     };
     // Keep the original declared invariant as an arrival goal alongside substituted facts.
-    let original = invariants
-        .iter()
-        .find(|row| row.machine == id && row.header == target);
+    let original = match predicates {
+        Some(predicates) => predicates.original(target),
+        None => invariants
+            .iter()
+            .find(|row| row.machine == id && row.header == target),
+    };
     if let Some(original) = original {
         // Entry-to-head edges can forward an unchanged `requires` directly; changed inputs
         // must re-prove it through normal bindings.

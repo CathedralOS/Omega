@@ -247,3 +247,29 @@ fn a_cycle_checks_the_entered_guarantee_at_each_members_return() {
     assert!(guarantee(&refusal.kind));
     assert_eq!(refusal.cause, UnprovedCause::NoDerivation);
 }
+
+#[test]
+fn only_the_first_declared_predicate_is_required_at_a_join() {
+    let lowered = |first_is_false| {
+        let mut elaboration = lower(vec![countdown(vec![at_most(1, 9)], less_one())]).unwrap();
+        let invariants = &mut elaboration.module.proofs.scalar_block_invariants;
+        let mut unprovable = invariants[0].clone();
+        unprovable.predicate = Proposition::Falsehood;
+        invariants.insert(if first_is_false { 0 } else { 1 }, unprovable);
+        elaboration
+    };
+
+    let accepted = judge(Ok(lowered(false))).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+    let rejected = judge(Ok(lowered(true))).unwrap();
+    assert!(
+        matches!(
+            &rejected,
+            RouteVerdict::Rejected { unproved, .. } if unproved.iter().any(|row| arrival(&row.kind))
+        ),
+        "{rejected:?}"
+    );
+}

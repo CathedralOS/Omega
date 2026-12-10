@@ -158,7 +158,7 @@ pub(crate) use discharge::{
     Hypotheses, InferenceAnalyses, KnowledgeIndex, KnowledgeIndexPool, MachineStructure,
     MachineStructures, ModuleReplays, Unbound, VerifiedAffine, VerifiedArrivalEvidence,
     at_call_actuals, decide_identity, decide_indexed_with_arrivals, derive_theorem_obligation,
-    entry_goal, entry_snapshot_conjuncts, erased_actuals, finish_discharge, goal, hypotheses,
+    entry_goal, entry_snapshot_conjuncts, erased_actuals, finish_discharge, hypotheses,
     operation_result, position, prepare_discharge_collecting, publish_rankings, push_knowledge,
     refusal, result_equation, scalar_actual, scalar_actuals, search_proof_evidence,
     semantics_refusal, storage_conjuncts, substitute, substitute_goal, substitute_observed_premise,
@@ -167,7 +167,7 @@ pub(crate) use discharge::{
 #[cfg(test)]
 pub(crate) use discharge::{NarrowedKnowledge, formed_observation_axioms, published};
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use discharge::{connected, prepare};
+pub(crate) use discharge::{connected, goal, prepare};
 
 /// Default summand limit per attempted automatic compatibility-proof product
 /// expansion (`wiki/spec/build/configuration.md#proof-work-policy`).

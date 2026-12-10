@@ -983,3 +983,92 @@ fn sequential_match_chain_stays_bounded() {
         "step_ti_shape must accept: {verdicts:?}"
     );
 }
+
+#[test]
+fn block_predicates_read_live_rows_and_keep_the_first_declaration() {
+    use terminal_check_tables::values::{Justification, KnowledgeRow};
+
+    let declared = BlockId::new(1).unwrap();
+    let inferred = BlockId::new(2).unwrap();
+    let mut tables = MachineTables::default();
+    let truth = tables.propositions.intern(Proposition::Truth);
+    let falsehood = tables.propositions.intern(Proposition::Falsehood);
+    let row = |block, proposition| KnowledgeRow {
+        proposition,
+        available_from: ProgramPoint::BlockEntry(block),
+        justification: Justification::BlockInvariant { block },
+        premises: Vec::new(),
+    };
+    let first = tables.knowledge.push(row(declared, truth));
+    tables.knowledge.push(row(declared, falsehood));
+
+    let mut index = BlockPredicates::new(2, &tables);
+    index.record_required(declared, truth);
+    index.record_required(declared, falsehood);
+    assert_eq!(index.row(&tables, declared), Some(first));
+    assert_eq!(index.required(declared), Some(truth));
+    assert_eq!(index.row(&tables, inferred), None);
+    assert!(!index.can_weaken(&tables, declared));
+    assert!(!index.can_weaken(&tables, inferred));
+
+    let inferred_row = tables.knowledge.push(row(inferred, falsehood));
+    index.record_row(inferred_row, row(inferred, falsehood).justification);
+    assert_eq!(index.row(&tables, inferred), Some(inferred_row));
+    assert_eq!(index.required(inferred), None);
+    assert!(index.can_weaken(&tables, inferred));
+
+    tables.knowledge.get_mut(first).unwrap().proposition = falsehood;
+    assert!(index.can_weaken(&tables, declared));
+    tables.knowledge.get_mut(inferred_row).unwrap().proposition = truth;
+    assert!(!index.can_weaken(&tables, inferred));
+    assert_eq!(index.row(&tables, inferred), Some(inferred_row));
+    tables.knowledge.get_mut(first).unwrap().proposition = truth;
+    assert!(!index.can_weaken(&tables, declared));
+}
+
+#[test]
+fn restored_join_rows_and_requirements_use_the_destination_proposition_table() {
+    use terminal_check_tables::values::{Justification, KnowledgeRow};
+
+    let block = BlockId::new(1).unwrap();
+    let mut source = MachineTables::default();
+    let source_falsehood = source.propositions.intern(Proposition::Falsehood);
+    let facts = CheckedJoinFacts {
+        unreached: vec![ValueId::new(1).unwrap()],
+        premises: Vec::new(),
+        additions: vec![(
+            KnowledgeRow {
+                proposition: source_falsehood,
+                available_from: ProgramPoint::BlockEntry(block),
+                justification: Justification::BlockInvariant { block },
+                premises: Vec::new(),
+            },
+            Proposition::Falsehood,
+        )],
+        declared: vec![(block, Proposition::Truth)],
+        weakened: Vec::new(),
+        verdicts: None,
+    };
+    let mut target = MachineTables::default();
+    target.knowledge.share_body();
+    let target_truth = target.propositions.intern(Proposition::Truth);
+    let mut index = BlockPredicates::new(1, &target);
+
+    assert!(!facts.restore(&mut target, &mut index, &[]));
+    assert!(target.knowledge.is_empty());
+    assert_eq!(index.row(&target, block), None);
+    assert_eq!(index.required(block), None);
+
+    assert!(facts.restore(&mut target, &mut index, &facts.unreached));
+    let row = target
+        .knowledge
+        .get(index.row(&target, block).unwrap())
+        .unwrap();
+    assert_ne!(row.proposition, source_falsehood);
+    assert_eq!(
+        target.propositions.get(row.proposition),
+        Some(Proposition::Falsehood)
+    );
+    assert_eq!(index.required(block), Some(target_truth));
+    assert!(index.can_weaken(&target, block));
+}

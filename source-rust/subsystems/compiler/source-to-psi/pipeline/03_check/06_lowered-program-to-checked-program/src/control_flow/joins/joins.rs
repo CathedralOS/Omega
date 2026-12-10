@@ -89,6 +89,7 @@ use terminal_psi::TerminalMachine;
 
 pub(crate) use checking::check;
 pub(crate) use inference::arrival_goal;
+pub(crate) use scope::BlockPredicates;
 use scope::arrival;
 #[cfg(test)]
 use scope::connective;
@@ -135,7 +136,12 @@ pub(super) struct CheckedJoinFacts {
 }
 
 impl CheckedJoinFacts {
-    pub(super) fn restore(&self, tables: &mut MachineTables, unreached: &[ValueId]) -> bool {
+    pub(super) fn restore(
+        &self,
+        tables: &mut MachineTables,
+        predicates: &mut BlockPredicates<'_>,
+        unreached: &[ValueId],
+    ) -> bool {
         let Some(phase) = tables.knowledge.contract_and_join_rows() else {
             return false;
         };
@@ -154,7 +160,12 @@ impl CheckedJoinFacts {
         for (row, proposition) in &self.additions {
             let mut row = row.clone();
             row.proposition = tables.propositions.intern(proposition.clone());
-            tables.knowledge.push(row);
+            let justification = row.justification;
+            let id = tables.knowledge.push(row);
+            predicates.record_row(id, justification);
+        }
+        for (block, predicate) in &self.declared {
+            predicates.record_required(*block, tables.propositions.intern_ref(predicate));
         }
         true
     }

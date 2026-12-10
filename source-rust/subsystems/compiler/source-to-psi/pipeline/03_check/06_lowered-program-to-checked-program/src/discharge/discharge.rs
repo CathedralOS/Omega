@@ -16,10 +16,12 @@ mod preparation;
 mod substitution;
 mod verification;
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use goals::goal;
 pub(crate) use goals::{
     ArrivalDisposition, ArrivalOutcome, ArrivalSlot, DecisionContext, GoalBuildContext,
     ObligationTarget, VerifiedArrivalEvidence, contains_non_integer_declaration_identity,
-    decide_identity, decide_indexed, decide_indexed_with_arrivals, goal,
+    decide_identity, decide_indexed, decide_indexed_with_arrivals, goal_with_block_predicates,
     split_mixed_identity_conjunction, unproved_conservation,
 };
 #[cfg(test)]

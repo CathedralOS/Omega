@@ -71,14 +71,14 @@ pub(crate) fn push_knowledge(
     proposition: Proposition,
     available_from: ProgramPoint,
     justification: Justification,
-) {
+) -> KnowledgeId {
     let proposition = tables.propositions.intern(proposition);
     tables.knowledge.push(KnowledgeRow {
         proposition,
         available_from,
         justification,
         premises: Vec::new(),
-    });
+    })
 }
 
 /// The proposition a knowledge row states.
