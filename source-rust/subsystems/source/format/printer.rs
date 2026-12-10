@@ -1993,7 +1993,7 @@ impl<'a> Printer<'a> {
         // their concatenation forms a longer lexeme or comment opener (e.g.
         // `-` + `|` -> `-|`, `+` + `|` -> `+|`, `/` + `*` -> `/*`).
         if !current_token.touches_previous_token()
-            && would_glue_punctuation(previous_token.kind, current_token.kind)
+            && punctuation_tokens_would_join(previous_token.kind, current_token.kind)
         {
             return true;
         }
@@ -2130,25 +2130,25 @@ impl<'a> Printer<'a> {
         true
     }
 
-    fn is_unary_minus(&self, token_index: usize) -> bool {
-        if token_index == 0 {
+    fn is_unary_minus(&self, minus_token_index: usize) -> bool {
+        if minus_token_index == 0 {
             return true;
         }
-        let preceding_token = &self.tokens[token_index - 1];
+        let preceding_token = &self.tokens[minus_token_index - 1];
         // `expr as - Domain` keeps a space around `-`.
         if preceding_token.kind == TokenKind::Keyword(KeywordKind::As) {
             return false;
         }
         match preceding_token.kind {
-            TokenKind::Punctuation(p) => !matches!(
-                p,
+            TokenKind::Punctuation(preceding_punctuation) => !matches!(
+                preceding_punctuation,
                 PunctuationKind::RightParen
                     | PunctuationKind::RightBracket
                     | PunctuationKind::RightBrace
                     | PunctuationKind::Greater
             ),
-            TokenKind::Keyword(k) => !matches!(
-                k,
+            TokenKind::Keyword(preceding_keyword) => !matches!(
+                preceding_keyword,
                 KeywordKind::True | KeywordKind::False | KeywordKind::SelfValue
             ),
             TokenKind::Identifier => matches!(
@@ -2840,31 +2840,40 @@ impl<'a> Printer<'a> {
 }
 
 #[inline]
-fn would_glue_punctuation(previous_token_kind: TokenKind, current_token_kind: TokenKind) -> bool {
+fn punctuation_tokens_would_join(
+    previous_token_kind: TokenKind,
+    current_token_kind: TokenKind,
+) -> bool {
     let (TokenKind::Punctuation(previous_punctuation), TokenKind::Punctuation(current_punctuation)) =
         (previous_token_kind, current_token_kind)
     else {
         return false;
     };
-    let current_first_byte = current_punctuation.lexeme().as_bytes()[0];
+    let current_punctuation_first_byte = current_punctuation.lexeme().as_bytes()[0];
     match previous_punctuation {
         PunctuationKind::Plus | PunctuationKind::Asterisk | PunctuationKind::Percent => {
-            matches!(current_first_byte, b'%' | b'|' | b'!' | b'=')
+            matches!(current_punctuation_first_byte, b'%' | b'|' | b'!' | b'=')
         }
-        PunctuationKind::Minus => matches!(current_first_byte, b'%' | b'|' | b'!' | b'>' | b'='),
+        PunctuationKind::Minus => matches!(
+            current_punctuation_first_byte,
+            b'%' | b'|' | b'!' | b'>' | b'='
+        ),
         PunctuationKind::Slash => {
-            matches!(current_first_byte, b'%' | b'|' | b'!' | b'=' | b'/' | b'*')
+            matches!(
+                current_punctuation_first_byte,
+                b'%' | b'|' | b'!' | b'=' | b'/' | b'*'
+            )
         }
-        PunctuationKind::Less => matches!(current_first_byte, b'<' | b'='),
-        PunctuationKind::LessLess => matches!(current_first_byte, b'%' | b'|' | b'!'),
-        PunctuationKind::Colon => current_first_byte == b':',
-        PunctuationKind::Dot => current_first_byte == b'.',
+        PunctuationKind::Less => matches!(current_punctuation_first_byte, b'<' | b'='),
+        PunctuationKind::LessLess => matches!(current_punctuation_first_byte, b'%' | b'|' | b'!'),
+        PunctuationKind::Colon => current_punctuation_first_byte == b':',
+        PunctuationKind::Dot => current_punctuation_first_byte == b'.',
         PunctuationKind::DotDot
         | PunctuationKind::Equal
         | PunctuationKind::Exclamation
-        | PunctuationKind::Greater => current_first_byte == b'=',
-        PunctuationKind::Ampersand => current_first_byte == b'&',
-        PunctuationKind::Pipe => current_first_byte == b'|',
+        | PunctuationKind::Greater => current_punctuation_first_byte == b'=',
+        PunctuationKind::Ampersand => current_punctuation_first_byte == b'&',
+        PunctuationKind::Pipe => current_punctuation_first_byte == b'|',
         _ => false,
     }
 }
