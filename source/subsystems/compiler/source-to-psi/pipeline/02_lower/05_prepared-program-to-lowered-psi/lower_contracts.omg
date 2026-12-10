@@ -218,7 +218,7 @@ machine lower_contract_atom(
                 true -> |lidx|::lower_contract_leaf_sub(src, prog, ts, cur, base, rhs.type_id, subst_did, subst_ca, res_vid, rval_sub, ir),
                 _ -> |lcor|::ExprResult { val_id: 0, type_id: 0, next_tok: 0 }
             };
-            emit_cbin(lhs, rhs, op_k, pos, ir)
+            combine_b(src, prog, ts, lhs, rhs, op_k, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir)
         }
         machine do_std_bin(
             src: @[u8],
@@ -239,6 +239,52 @@ machine lower_contract_atom(
             let lhs: |lcor|::ExprResult = |lidx|::lower_contract_leaf_sub(src, prog, ts, cur, base, exp_ty, subst_did, subst_ca, res_vid, rval_sub, ir);
             loop_b(src, prog, ts, lhs, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir)
         }
+        machine loop_mul(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            ts: @|lex|::SmallTokenStream,
+            lhs: |lcor|::ExprResult,
+            pos: u64,
+            base: u64,
+            subst_did: u64,
+            subst_ca: u64,
+            res_vid: u64,
+            rval_sub: @|mcor|::TypeSubst,
+            ir: @mutable |fir|::FlatIR
+        ) -> |lcor|::ExprResult
+            terminates?
+        {
+            let k: u16 = |lcor|::ctok_kind(ts, lhs.next_tok);
+            let precedence: u64 = arithmetic_precedence(k);
+            transition lhs.val_id > 0 && precedence == 2 && lhs.next_tok < 4094 {
+                true -> step_mul(src, prog, ts, lhs, k, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
+                _ -> lhs
+            }
+        }
+        machine step_mul(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            ts: @|lex|::SmallTokenStream,
+            lhs: |lcor|::ExprResult,
+            k: u16,
+            pos: u64,
+            base: u64,
+            subst_did: u64,
+            subst_ca: u64,
+            res_vid: u64,
+            rval_sub: @|mcor|::TypeSubst,
+            ir: @mutable |fir|::FlatIR
+        ) -> |lcor|::ExprResult
+            requires lhs.next_tok < 4094
+            terminates?
+        {
+            let rhs: |lcor|::ExprResult = lower_contract_operand(src, prog, ts, lhs.next_tok + 1, base, lhs.type_id, subst_did, subst_ca, res_vid, rval_sub, ir);
+            let comb: |lcor|::ExprResult = emit_cbin(lhs, rhs, k, pos, ir);
+            transition comb.val_id > 0 && comb.next_tok > lhs.next_tok {
+                true -> loop_mul(src, prog, ts, comb, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
+                _ -> comb
+            }
+        }
         machine loop_b(
             src: @[u8],
             prog: @|pops|::ProgramArena,
@@ -255,8 +301,8 @@ machine lower_contract_atom(
             terminates?
         {
             let k: u16 = |lcor|::ctok_kind(ts, lhs.next_tok);
-            let is_b: bool = |lcor|::contract_arithmetic_operator(k);
-            transition lhs.val_id > 0 && is_b && lhs.next_tok < 4094 {
+            let precedence: u64 = arithmetic_precedence(k);
+            transition lhs.val_id > 0 && precedence > 0 && lhs.next_tok < 4094 {
                 true -> step_b(src, prog, ts, lhs, k, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
                 _ -> lhs
             }
@@ -279,7 +325,31 @@ machine lower_contract_atom(
             terminates?
         {
             let rhs: |lcor|::ExprResult = lower_contract_operand(src, prog, ts, lhs.next_tok + 1, base, lhs.type_id, subst_did, subst_ca, res_vid, rval_sub, ir);
-            let comb: |lcor|::ExprResult = emit_cbin(lhs, rhs, k, pos, ir);
+            combine_b(src, prog, ts, lhs, rhs, k, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir)
+        }
+        machine combine_b(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            ts: @|lex|::SmallTokenStream,
+            lhs: |lcor|::ExprResult,
+            rhs: |lcor|::ExprResult,
+            k: u16,
+            pos: u64,
+            base: u64,
+            subst_did: u64,
+            subst_ca: u64,
+            res_vid: u64,
+            rval_sub: @|mcor|::TypeSubst,
+            ir: @mutable |fir|::FlatIR
+        ) -> |lcor|::ExprResult
+            terminates?
+        {
+            let precedence: u64 = arithmetic_precedence(k);
+            let grouped: |lcor|::ExprResult = match rhs.val_id > 0 && precedence == 1 {
+                true -> loop_mul(src, prog, ts, rhs, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
+                _ -> rhs
+            };
+            let comb: |lcor|::ExprResult = emit_cbin(lhs, grouped, k, pos, ir);
             transition comb.val_id > 0 && comb.next_tok > lhs.next_tok {
                 true -> loop_b(src, prog, ts, comb, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
                 _ -> comb
@@ -583,6 +653,18 @@ public machine lower_contract_arith(
     lower_contract_arith_sub(src, prog, ts, i, base, expected_ty, subst_did, subst_ca, res_vid, @es, ir)
 }
 
+machine arithmetic_precedence(
+    k: u16
+) -> u64
+    ensures result <= 2
+{
+    transition {
+        k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS -> 1,
+        k == |lex|::TOK_STAR || k == |lex|::TOK_SLASH || k == |lex|::TOK_PERCENT -> 2,
+        _ -> 0
+    }
+}
+
 machine lower_contract_arith_sub(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -603,41 +685,13 @@ machine lower_contract_arith_sub(
         true -> walk(src, prog, ts, lhs, base, subst_did, subst_ca, res_vid, rval_sub, ir),
         _ -> lhs
     }
-    machine walk(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ts: @|lex|::SmallTokenStream,
+    machine emit_arith_op(
         acc: |lcor|::ExprResult,
-        base: u64,
-        subst_did: u64,
-        subst_ca: u64,
-        res_vid: u64,
-        rval_sub: @|mcor|::TypeSubst,
-        ir: @mutable |fir|::FlatIR
-    ) -> |lcor|::ExprResult
-        terminates?
-    {
-        let k: u16 = |lcor|::ctok_kind(ts, acc.next_tok);
-        let is_op: bool = |lcor|::contract_arithmetic_operator(k);
-        transition is_op && acc.next_tok < 4094 && |lcor|::is_int_type(acc.type_id) {
-            true -> step(src, prog, ts, acc, k, base, subst_did, subst_ca, res_vid, rval_sub, ir),
-            _ -> acc
-        }
-    }
-    machine step(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ts: @|lex|::SmallTokenStream,
-        acc: |lcor|::ExprResult,
+        rhs: |lcor|::ExprResult,
         k: u16,
-        base: u64,
-        subst_did: u64,
-        subst_ca: u64,
-        res_vid: u64,
-        rval_sub: @|mcor|::TypeSubst,
+        pos: u64,
         ir: @mutable |fir|::FlatIR
     ) -> |lcor|::ExprResult
-        requires acc.next_tok < 4094
         terminates?
     {
         let is_m: bool = |fir|::is_math_num_type(acc.type_id);
@@ -685,27 +739,108 @@ machine lower_contract_arith_sub(
             true -> |fir|::TY_RAT,
             _ -> acc.type_id
         };
-        let pos: u64 = |lcor|::ctok_abs_start(ts, acc.next_tok, base);
-        let rhs: |lcor|::ExprResult = lower_contract_atom(src, prog, ts, acc.next_tok + 1, base, acc.type_id, subst_did, subst_ca, res_vid, rval_sub, ir);
         let vid: u64 = match (!is_m || imm > 0) && rhs.val_id > 0 && rhs.type_id == acc.type_id {
             true -> |lcor|::emit_val_inst_local(op, out_ty, acc.val_id, rhs.val_id, imm, pos, ir),
             _ -> 0
         };
         transition vid > 0 {
-            true ->
-                walk(
-                    src,
-                    prog,
-                    ts,
-                    |lcor|::ExprResult { val_id: vid, type_id: out_ty, next_tok: rhs.next_tok },
-                    base,
-                    subst_did,
-                    subst_ca,
-                    res_vid,
-                    rval_sub,
-                    ir
-                ),
+            true -> |lcor|::ExprResult { val_id: vid, type_id: out_ty, next_tok: rhs.next_tok },
             _ -> |lcor|::err_expr_d(ir, 114, pos)
+        }
+    }
+    machine walk_mul(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        acc: |lcor|::ExprResult,
+        base: u64,
+        subst_did: u64,
+        subst_ca: u64,
+        res_vid: u64,
+        rval_sub: @|mcor|::TypeSubst,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let k: u16 = |lcor|::ctok_kind(ts, acc.next_tok);
+        let precedence: u64 = arithmetic_precedence(k);
+        transition precedence == 2 && acc.next_tok < 4094 && |lcor|::is_int_type(acc.type_id) {
+            true -> step_mul(src, prog, ts, acc, k, base, subst_did, subst_ca, res_vid, rval_sub, ir),
+            _ -> acc
+        }
+    }
+    machine step_mul(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        acc: |lcor|::ExprResult,
+        k: u16,
+        base: u64,
+        subst_did: u64,
+        subst_ca: u64,
+        res_vid: u64,
+        rval_sub: @|mcor|::TypeSubst,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires acc.next_tok < 4094
+        terminates?
+    {
+        let pos: u64 = |lcor|::ctok_abs_start(ts, acc.next_tok, base);
+        let rhs: |lcor|::ExprResult = lower_contract_atom(src, prog, ts, acc.next_tok + 1, base, acc.type_id, subst_did, subst_ca, res_vid, rval_sub, ir);
+        let next_acc: |lcor|::ExprResult = emit_arith_op(acc, rhs, k, pos, ir);
+        transition next_acc.val_id > 0 {
+            true -> walk_mul(src, prog, ts, next_acc, base, subst_did, subst_ca, res_vid, rval_sub, ir),
+            _ -> next_acc
+        }
+    }
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        acc: |lcor|::ExprResult,
+        base: u64,
+        subst_did: u64,
+        subst_ca: u64,
+        res_vid: u64,
+        rval_sub: @|mcor|::TypeSubst,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let k: u16 = |lcor|::ctok_kind(ts, acc.next_tok);
+        let precedence: u64 = arithmetic_precedence(k);
+        transition precedence > 0 && acc.next_tok < 4094 && |lcor|::is_int_type(acc.type_id) {
+            true -> step(src, prog, ts, acc, k, precedence, base, subst_did, subst_ca, res_vid, rval_sub, ir),
+            _ -> acc
+        }
+    }
+    machine step(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        acc: |lcor|::ExprResult,
+        k: u16,
+        precedence: u64,
+        base: u64,
+        subst_did: u64,
+        subst_ca: u64,
+        res_vid: u64,
+        rval_sub: @|mcor|::TypeSubst,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires acc.next_tok < 4094, precedence <= 2
+        terminates?
+    {
+        let pos: u64 = |lcor|::ctok_abs_start(ts, acc.next_tok, base);
+        let atom: |lcor|::ExprResult = lower_contract_atom(src, prog, ts, acc.next_tok + 1, base, acc.type_id, subst_did, subst_ca, res_vid, rval_sub, ir);
+        let rhs: |lcor|::ExprResult = match atom.val_id > 0 && precedence == 1 {
+            true -> walk_mul(src, prog, ts, atom, base, subst_did, subst_ca, res_vid, rval_sub, ir),
+            _ -> atom
+        };
+        let next_acc: |lcor|::ExprResult = emit_arith_op(acc, rhs, k, pos, ir);
+        transition next_acc.val_id > 0 {
+            true -> walk(src, prog, ts, next_acc, base, subst_did, subst_ca, res_vid, rval_sub, ir),
+            _ -> next_acc
         }
     }
 }

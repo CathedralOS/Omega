@@ -1431,6 +1431,81 @@ machine lower_wave8b_contracts_and_indexing(
     require_true(test_wave8b_contracts_and_indexing(ts, prog, mono, ir));
 }
 
+machine lower_contract_arithmetic_precedence(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 70] = "machine probe() -> u64 ensures result == 1 + 2 * (3 + 4 * 5) { 47u64 }";
+    let invalid: [u8; 70] = "machine probe() -> u64 ensures result == 1 + 2 * (3 + 4 * 5) { 71u64 }";
+    require_true(|index|::scan_file(@valid[..], ts, prog) && lower_plain(@valid[..], prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(|index|::scan_file(@invalid[..], ts, prog) && lower_plain(@invalid[..], prog, mono, 1, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+}
+
+machine lower_index_arithmetic_precedence(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 56] = "machine read(items: @[u8; 4]) -> u8 { items[2 + 2 / 2] }";
+    let invalid: [u8; 56] = "machine read(items: @[u8; 3]) -> u8 { items[2 + 2 / 2] }";
+    require_true(|index|::scan_file(@valid[..], ts, prog) && lower_plain(@valid[..], prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(|index|::scan_file(@invalid[..], ts, prog) && lower_plain(@invalid[..], prog, mono, 1, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+}
+
+machine lower_signed_field_index(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 150] = "data Cursor { index: i32; } machine read(items: @[u8; 4], cursor: Cursor) -> u8 requires 0 <= cursor.index && cursor.index < 4 { items[cursor.index] }";
+    let invalid: [u8; 129] = "data Cursor { index: i32; } machine read(items: @[u8; 4], cursor: Cursor) -> u8 requires cursor.index < 4 { items[cursor.index] }";
+    require_true(|index|::scan_file(@valid[..], ts, prog) && lower_plain(@valid[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(|index|::scan_file(@invalid[..], ts, prog) && lower_plain(@invalid[..], prog, mono, 2, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+}
+
 machine lower_signed_slice_length_contract(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
