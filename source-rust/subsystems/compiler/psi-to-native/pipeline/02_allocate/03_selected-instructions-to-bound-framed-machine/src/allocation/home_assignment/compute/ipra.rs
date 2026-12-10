@@ -134,8 +134,12 @@ pub(crate) struct CallGraphOrderEntry {
     /// no mutual recursion) and is not a hardware entry.
     pub(crate) ipra_eligible: bool,
     /// True iff the function is a small IPRA-eligible leaf with at least one direct
-    /// internal caller (`SelectedCallTarget::Machine`), so avoiding argument
+    /// non-tail internal caller (`SelectedCallTarget::Machine`), so avoiding argument
     /// register clobbers lets callers keep arguments resident across calls.
+    /// Tail-only leaves are excluded because a tail caller has no live values across
+    /// the tail call and already allocates in argument registers as a non-leaf;
+    /// steering a tail-only leaf into `x8..x15` would instead widen the transitive
+    /// clobber set seen by callers of the tail-calling wrapper.
     pub(crate) preserve_arg_regs: bool,
 }
 
@@ -157,7 +161,7 @@ impl CallGraphOrder {
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); count];
         let mut has_any_call = vec![false; count];
         let mut has_self_loop = vec![false; count];
-        let mut has_direct_internal_caller = vec![false; count];
+        let mut has_direct_internal_nontail_caller = vec![false; count];
         for (u, func) in plan.functions.iter().enumerate() {
             for block in &func.blocks {
                 let term = terminator_instruction(&block.terminator);
@@ -181,7 +185,9 @@ impl CallGraphOrder {
                             has_self_loop[u] = true;
                         } else {
                             adj[u].push(v);
-                            has_direct_internal_caller[v] = true;
+                            if !matches!(inst.kind, SelectedInstructionKind::TailCall { .. }) {
+                                has_direct_internal_nontail_caller[v] = true;
+                            }
                         }
                     }
                 }
@@ -251,7 +257,7 @@ impl CallGraphOrder {
                                 index: node,
                                 ipra_eligible: eligible,
                                 preserve_arg_regs: eligible
-                                    && has_direct_internal_caller[node]
+                                    && has_direct_internal_nontail_caller[node]
                                     && !has_any_call[node]
                                     && plan.functions[node].virtual_registers.len() <= 16,
                             });
@@ -1172,6 +1178,33 @@ mod tests {
             let callee = order.entries.iter().find(|entry| entry.index == 1).unwrap();
             assert!(callee.ipra_eligible && !callee.preserve_arg_regs);
         }
+        // A tail-only leaf has no non-tail internal caller: avoiding arg regs in the
+        // tail-callee would widen the transitive clobber set of its non-leaf wrapper.
+        let tail_inst = make_inst(
+            0,
+            &env,
+            env.selected_keys().call_unit[0],
+            SelectedInstructionKind::TailCall { target: direct(2) },
+            &[],
+        );
+        let tail_wrapper = make_function(
+            id(1),
+            Vec::new(),
+            Vec::new(),
+            SelectedTerminator::TailCall {
+                instruction: tail_inst,
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        );
+        let tail_leaf = make_leaf_fn(id(2), &env);
+        let tail_program = make_program(target, vec![tail_wrapper, tail_leaf]);
+        let tail_order = CallGraphOrder::compute(&tail_program.plan);
+        let tail_leaf_entry = tail_order
+            .entries
+            .iter()
+            .find(|entry| entry.index == 1)
+            .unwrap();
+        assert!(tail_leaf_entry.ipra_eligible && !tail_leaf_entry.preserve_arg_regs);
     }
 
     #[test]
