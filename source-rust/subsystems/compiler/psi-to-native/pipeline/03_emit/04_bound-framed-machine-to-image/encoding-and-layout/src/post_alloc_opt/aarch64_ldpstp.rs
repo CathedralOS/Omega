@@ -2,8 +2,8 @@
 //! addressing (`ldr/str/ldp/stp ..., [base], #imm`) peephole passes.
 
 use super::aarch64_decode::{
-    MemAccess, MemLoc, RegMask, decode_aarch64, encode_ldp_stp, encode_post_index_pair,
-    encode_post_index_single, gpr_or_sp, gpr_or_zr, match_add_sub_imm64,
+    MemAccess, MemLoc, PairRegClass, RegMask, decode_aarch64, encode_ldp_stp,
+    encode_post_index_pair, encode_post_index_single, gpr_or_sp, gpr_or_zr, match_add_sub_imm64,
     match_signed_offset_pair_op, match_single_mem_op, simd_reg,
 };
 
@@ -44,7 +44,46 @@ pub(crate) fn may_alias_loc(a: MemLoc, b: MemLoc) -> bool {
 pub(crate) fn optimize_aarch64_region(words: &mut [Option<u32>]) -> bool {
     let paired = pair_loads_and_stores(words);
     let folded = fold_post_index(words);
-    paired || folded
+    let streamed = pair_post_index_vectors(words);
+    paired || folded || streamed
+}
+
+/// After pointer increments have folded, pair successive Q accesses in a stream.
+/// Only elided words may separate them, so no memory or register use moves.
+fn pair_post_index_vectors(words: &mut [Option<u32>]) -> bool {
+    let mut changed = false;
+    let mut previous = None;
+    for i in 0..words.len() {
+        let Some(word) = words[i] else { continue };
+        let prior = previous.take();
+        let is_load = match word & 0xffe0_0c00 {
+            0x3cc0_0400 => true,
+            0x3c80_0400 => false,
+            _ => continue,
+        };
+        let base = (word >> 5) & 31;
+        let rt = word & 31;
+        // Keep SP writeback out of the fold, as in fold_post_index.
+        if base == 31 {
+            continue;
+        }
+        let delta = i64::from((word << 11) as i32 >> 23);
+        if let Some((j, first_load, first_base, first_rt)) = prior
+            && first_load == is_load
+            && first_base == base
+            && (!is_load || first_rt != rt)
+            && let Some(pair) =
+                encode_post_index_pair(is_load, PairRegClass::Q, first_rt, rt, base, 16 + delta)
+        {
+            words[j] = Some(pair);
+            words[i] = None;
+            changed = true;
+        } else if delta == 16 {
+            // The second access must start immediately after the first vector.
+            previous = Some((i, is_load, base, rt));
+        }
+    }
+    changed
 }
 
 fn pair_loads_and_stores(words: &mut [Option<u32>]) -> bool {
@@ -306,4 +345,59 @@ fn fold_post_index(words: &mut [Option<u32>]) -> bool {
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    #[test]
+    fn folds_two_vector_loads_and_their_pointer_updates() {
+        // ldr q0,[x0]; add x0,x0,#16; ldr q1,[x0]; add x0,x0,#16
+        let mut words = [0x3dc0_0000, 0x9100_4000, 0x3dc0_0001, 0x9100_4000].map(Some);
+        let mut before = words;
+        assert!(!pair_loads_and_stores(&mut before));
+        assert!(fold_post_index(&mut before));
+        assert_eq!(before, [Some(0x3cc1_0400), None, Some(0x3cc1_0401), None]);
+        assert!(optimize_aarch64_region(&mut words));
+        assert_eq!(words, [Some(0xacc1_0400), None, None, None]); // ldp q0,q1,[x0],#32
+    }
+
+    #[test]
+    fn pairs_duplicate_store_sources_and_signed_writeback() {
+        // str q2,[x3],#16 followed by str q2,[x3],#delta
+        for (second, pair) in [
+            (0x3c90_0462, 0xacb8_8862), // -256 + 16 = -240
+            (0x3c8f_0462, 0xac88_0862), // 240 + 16 = 256
+            (0x3c9f_0462, 0xac80_0862), // -16 + 16 = 0
+        ] {
+            let mut words = [Some(0x3c81_0462), Some(second)];
+            assert!(optimize_aarch64_region(&mut words));
+            assert_eq!(words, [Some(pair), None]);
+        }
+    }
+
+    #[test]
+    fn rejects_incompatible_vector_accesses_and_intervening_operations() {
+        for (first, second) in [
+            (0x3cc1_0400, 0x3cc1_0400), // overlapping load destinations
+            (0x3cc1_0400, 0x3c81_0401), // mixed load and store
+            (0x3cc1_0400, 0x3cc1_0421), // different base
+            (0x3cc1_07e0, 0x3cc1_07e1), // stack pointer
+            (0x3cc0_8400, 0x3cc1_0401), // overlapping addresses
+            (0x3cc1_0400, 0x3ccf_f401), // combined delta 271 is not scaled
+            (0x3cc1_0400, 0x3cc1_0c01), // pre-index second load
+        ] {
+            let before = [first, second].map(Some);
+            let mut words = before;
+            assert!(!optimize_aarch64_region(&mut words));
+            assert_eq!(words, before);
+        }
+        for between in [0x3d80_0002, 0x9100_0400, 0xd503_3bbf] {
+            let before = [0x3cc1_0400, between, 0x3cc1_0401].map(Some);
+            let mut words = before;
+            assert!(!optimize_aarch64_region(&mut words));
+            assert_eq!(words, before);
+        }
+    }
 }
