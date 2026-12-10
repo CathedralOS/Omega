@@ -1,0 +1,465 @@
+// 1:1 Omega port of `storage/synchronization/lock_order/types.rs`:
+// - `extend_lock_path`: validates & normalizes path suffixes (RuntimeIndex/FixedRange -> AllElements; rejects Case/RepView)
+// - `paths_may_overlap` & `resources_conflict`: prefix & wildcard overlap plus ProviderResult shared input-region aliasing
+// - `can_pair_by_edge`: edge-correlated branch-target pairing across join blocks
+// - `summary_has_lock_behavior`, `summary_has_progress_obligation`, `summary_has_nontrivial_summary`
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_FIXED_INDEX: u8 = 1u8;
+public const SEG_REFERENT: u8 = 2u8;
+public const SEG_ALL_ELEMENTS: u8 = 3u8;
+public const SEG_RUNTIME_INDEX: u8 = 4u8;
+public const SEG_FIXED_RANGE: u8 = 5u8;
+public const SEG_CASE: u8 = 6u8;
+public const SEG_REP_VIEW: u8 = 7u8;
+
+public const RES_FORMAL: u8 = 0u8;
+public const RES_LOCAL: u8 = 1u8;
+public const RES_PROVIDER_RESULT: u8 = 2u8;
+
+public data PathSeg [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data ExtendOut [copy] {
+    ok: bool;
+    new_len: u64;
+}
+
+public data LockResourceSpec [copy] {
+    kind: u8;
+    owner_id: u64;
+    path_start: u64;
+    path_len: u64;
+    regions_start: u64;
+    regions_len: u64;
+}
+
+public data EdgeArm [copy] {
+    edge_id: u64;
+    lock_mask: u64;
+}
+
+public data BranchTargetSpec [copy] {
+    is_by_edge: bool;
+    join_id: u64;
+    arms_start: u64;
+    arms_len: u64;
+}
+
+public data SummaryFlags [copy] {
+    has_unresolved_binding: bool;
+    acquires_len: u64;
+    holds_len: u64;
+    constraints_len: u64;
+    unmasked_len: u64;
+    has_returned_guard: bool;
+    events_len: u64;
+    has_unknown_call: bool;
+    has_unknown_while_holding: bool;
+    may_diverge: bool;
+    prepares_workers: bool;
+    has_nonformal_wait: bool;
+    cycle_wait_formals_len: u64;
+    enables_interrupts: bool;
+    may_crash: bool;
+    has_opaque_boundary_call: bool;
+}
+
+/// 1:1 port of `LockResource::extended`: validates suffix (rejecting Case and
+/// RepresentationView), normalizes RuntimeIndex/FixedRange/AllElements to
+/// `SEG_ALL_ELEMENTS`, and writes `base ++ normalized(suffix)` directly into `out`.
+public machine extend_lock_path(
+    base: @[PathSeg],
+    suffix: @[PathSeg],
+    out: @mutable [PathSeg]
+) -> ExtendOut {
+    let fail: ExtendOut = ExtendOut { ok: false, new_len: 0u64 };
+    match has_forbidden_seg(suffix, 0u64) {
+        true -> fail,
+        _ ->
+            match base.length <= out.length && suffix.length <= out.length - base.length {
+                false -> fail,
+                _ -> {
+                    _ = copy_base_segs(base, out, 0u64);
+                    _ = copy_norm_suffix(suffix, out, base.length, 0u64);
+                    ExtendOut { ok: true, new_len: base.length + suffix.length }
+                }
+            }
+    }
+}
+
+/// 1:1 port of structural path overlap (`structural_paths_may_overlap`):
+/// two paths overlap iff at every shared index they either match exactly or
+/// one is `SEG_ALL_ELEMENTS` (compatible with FixedIndex / AllElements).
+public machine paths_may_overlap(
+    pool: @[PathSeg],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> bool {
+    let min_len: u64 = match a_len < b_len {
+        true -> a_len,
+        _ -> b_len
+    };
+    match a_start <= pool.length && min_len <= pool.length - a_start {
+        false -> false,
+        _ ->
+            match b_start <= pool.length && min_len <= pool.length - b_start {
+                false -> false,
+                _ -> overlap_loop(pool, a_start, b_start, min_len, 0u64)
+            }
+    }
+}
+
+/// 1:1 port of `LockResource::shares_region`: same Formal parameter or same
+/// Local allocation with one path a prefix of the other.
+public machine shares_region(
+    a: LockResourceSpec,
+    b: LockResourceSpec,
+    pool: @[PathSeg]
+) -> bool {
+    match a.kind == b.kind && a.owner_id == b.owner_id && (a.kind == RES_FORMAL || a.kind == RES_LOCAL) {
+        false -> false,
+        _ -> {
+            let min_len: u64 = match a.path_len < b.path_len {
+                true -> a.path_len,
+                _ -> b.path_len
+            };
+            match a.path_start <= pool.length && min_len <= pool.length - a.path_start {
+                false -> false,
+                _ ->
+                    match b.path_start <= pool.length && min_len <= pool.length - b.path_start {
+                        false -> false,
+                        _ -> exact_prefix_loop(pool, a.path_start, b.path_start, min_len, 0u64)
+                    }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `LockResource::conflicts_with` (including `alias_needs_provider`):
+/// checks exact equality, provider input-region sharing, and Formal/Local path overlap.
+public machine resources_conflict(
+    a: LockResourceSpec,
+    b: LockResourceSpec,
+    regions_pool: @[LockResourceSpec],
+    seg_pool: @[PathSeg]
+) -> bool {
+    let needs_prov: bool = (a.kind == RES_PROVIDER_RESULT || b.kind == RES_PROVIDER_RESULT) && any_region_pair_shares(a, b, regions_pool, seg_pool);
+    match needs_prov {
+        true -> true,
+        _ ->
+            match a.kind == b.kind && a.owner_id == b.owner_id {
+                false -> false,
+                _ ->
+                    match a.kind == RES_PROVIDER_RESULT {
+                        true -> a.path_len == b.path_len && exact_path_eq(seg_pool, a.path_start, b.path_start, a.path_len),
+                        _ -> paths_may_overlap(seg_pool, a.path_start, a.path_len, b.path_start, b.path_len)
+                    }
+            }
+    }
+}
+
+/// 1:1 port of `LockTargets::can_pair`: two lock subjects from the same join
+/// block can pair iff there is at least one incoming edge arm carrying both
+/// `left_bit` in `lhs` and `right_bit` in `rhs`.
+public machine can_pair_by_edge(
+    lhs: BranchTargetSpec,
+    left_bit: u64,
+    rhs: BranchTargetSpec,
+    right_bit: u64,
+    arms_pool: @[EdgeArm]
+) -> bool {
+    match lhs.is_by_edge && rhs.is_by_edge && lhs.join_id == rhs.join_id && left_bit < 64u64 && right_bit < 64u64 {
+        false -> true,
+        _ -> {
+            let lmask: u64 = 1u64 << left_bit;
+            let rmask: u64 = 1u64 << right_bit;
+            let llen: u64 = lhs.arms_len;
+            any_shared_edge_arm(arms_pool, lhs.arms_start, llen, rhs.arms_start, rhs.arms_len, lmask, rmask, 0u64)
+        }
+    }
+}
+
+/// 1:1 port of `LockOrderSummary::has_lock_behavior`.
+public machine summary_has_lock_behavior(
+    s: SummaryFlags
+) -> bool {
+    s.has_unresolved_binding || s.acquires_len > 0u64 || s.holds_len > 0u64 || s.constraints_len > 0u64 || s.unmasked_len > 0u64 || s.has_returned_guard
+        || s.events_len > 0u64
+}
+
+/// 1:1 port of `LockOrderSummary::has_progress_obligation`.
+public machine summary_has_progress_obligation(
+    s: SummaryFlags
+) -> bool {
+    summary_has_lock_behavior(s) || s.has_unknown_call || s.has_unknown_while_holding || s.may_diverge || s.prepares_workers || s.has_nonformal_wait
+        || s.cycle_wait_formals_len > 0u64
+}
+
+/// 1:1 port of `LockOrderSummary::has_nontrivial_summary`.
+public machine summary_has_nontrivial_summary(
+    s: SummaryFlags
+) -> bool {
+    summary_has_progress_obligation(s) || s.enables_interrupts || s.may_crash || s.has_opaque_boundary_call
+}
+
+machine has_forbidden_seg(
+    suffix: @[PathSeg],
+    idx: u64
+) -> bool
+    requires idx <= suffix.length
+    terminates by suffix.length - idx
+{
+    match idx >= suffix.length {
+        true -> false,
+        _ -> {
+            let k: u8 = suffix[idx].kind;
+            match k == SEG_CASE || k == SEG_REP_VIEW {
+                true -> true,
+                _ -> has_forbidden_seg(suffix, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_base_segs(
+    base: @[PathSeg],
+    out: @mutable [PathSeg],
+    idx: u64
+) -> u64
+    requires base.length <= out.length && idx <= base.length
+    terminates by base.length - idx
+{
+    match idx >= base.length {
+        true -> 0u64,
+        _ -> {
+            out[idx] = base[idx];
+            copy_base_segs(base, out, idx + 1u64)
+        }
+    }
+}
+
+machine copy_norm_suffix(
+    suffix: @[PathSeg],
+    out: @mutable [PathSeg],
+    offset: u64,
+    idx: u64
+) -> u64
+    requires offset <= out.length && suffix.length <= out.length - offset && idx <= suffix.length
+    terminates by suffix.length - idx
+{
+    match idx >= suffix.length {
+        true -> 0u64,
+        _ -> {
+            let s: PathSeg = suffix[idx];
+            let norm: PathSeg = match s.kind == SEG_RUNTIME_INDEX || s.kind == SEG_FIXED_RANGE || s.kind == SEG_ALL_ELEMENTS {
+                true -> PathSeg { kind: SEG_ALL_ELEMENTS, value: 0u64 },
+                _ -> s
+            };
+            out[offset + idx] = norm;
+            copy_norm_suffix(suffix, out, offset, idx + 1u64)
+        }
+    }
+}
+
+machine overlap_loop(
+    pool: @[PathSeg],
+    a_start: u64,
+    b_start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires a_start <= pool.length && len <= pool.length - a_start && b_start <= pool.length && len <= pool.length - b_start && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> true,
+        _ -> {
+            let sa: PathSeg = pool[a_start + idx];
+            let sb: PathSeg = pool[b_start + idx];
+            let seg_ok: bool = (sa.kind == sb.kind && sa.value == sb.value) || (sa.kind == SEG_ALL_ELEMENTS && (sb.kind == SEG_FIXED_INDEX || sb.kind == SEG_ALL_ELEMENTS))
+                || (sb.kind == SEG_ALL_ELEMENTS && (sa.kind == SEG_FIXED_INDEX || sa.kind == SEG_ALL_ELEMENTS));
+            match seg_ok {
+                false -> false,
+                _ -> overlap_loop(pool, a_start, b_start, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine exact_prefix_loop(
+    pool: @[PathSeg],
+    a_start: u64,
+    b_start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires a_start <= pool.length && len <= pool.length - a_start && b_start <= pool.length && len <= pool.length - b_start && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> true,
+        _ -> {
+            let sa: PathSeg = pool[a_start + idx];
+            let sb: PathSeg = pool[b_start + idx];
+            match sa.kind == sb.kind && sa.value == sb.value {
+                false -> false,
+                _ -> exact_prefix_loop(pool, a_start, b_start, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine exact_path_eq(
+    pool: @[PathSeg],
+    a_start: u64,
+    b_start: u64,
+    len: u64
+) -> bool {
+    match a_start <= pool.length && len <= pool.length - a_start {
+        false -> false,
+        _ ->
+            match b_start <= pool.length && len <= pool.length - b_start {
+                false -> false,
+                _ -> exact_prefix_loop(pool, a_start, b_start, len, 0u64)
+            }
+    }
+}
+
+machine any_region_pair_shares(
+    a: LockResourceSpec,
+    b: LockResourceSpec,
+    regions_pool: @[LockResourceSpec],
+    seg_pool: @[PathSeg]
+) -> bool {
+    match a.kind == RES_PROVIDER_RESULT {
+        true -> {
+            let alen: u64 = a.regions_len;
+            scan_a_regions(a.regions_start, alen, b, regions_pool, seg_pool, 0u64)
+        },
+        _ -> {
+            let blen: u64 = b.regions_len;
+            scan_b_regions(a, b.regions_start, blen, regions_pool, seg_pool, 0u64)
+        }
+    }
+}
+
+machine scan_a_regions(
+    a_start: u64,
+    a_len: u64,
+    b: LockResourceSpec,
+    regions_pool: @[LockResourceSpec],
+    seg_pool: @[PathSeg],
+    off: u64
+) -> bool
+    requires off <= a_len
+    terminates by a_len - off
+{
+    match off >= a_len {
+        true -> false,
+        _ ->
+            match a_start <= regions_pool.length && off < regions_pool.length - a_start {
+                false -> false,
+                _ -> {
+                    let left: LockResourceSpec = regions_pool[a_start + off];
+                    let hit: bool = match b.kind == RES_PROVIDER_RESULT {
+                        true -> {
+                            let blen: u64 = b.regions_len;
+                            scan_b_regions(left, b.regions_start, blen, regions_pool, seg_pool, 0u64)
+                        },
+                        _ -> shares_region(left, b, seg_pool)
+                    };
+                    match hit {
+                        true -> true,
+                        _ -> scan_a_regions(a_start, a_len, b, regions_pool, seg_pool, off + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine scan_b_regions(
+    left: LockResourceSpec,
+    b_start: u64,
+    b_len: u64,
+    regions_pool: @[LockResourceSpec],
+    seg_pool: @[PathSeg],
+    off: u64
+) -> bool
+    requires off <= b_len
+    terminates by b_len - off
+{
+    match off >= b_len {
+        true -> false,
+        _ ->
+            match b_start <= regions_pool.length && off < regions_pool.length - b_start {
+                false -> false,
+                _ ->
+                    match shares_region(left, regions_pool[b_start + off], seg_pool) {
+                        true -> true,
+                        _ -> scan_b_regions(left, b_start, b_len, regions_pool, seg_pool, off + 1u64)
+                    }
+            }
+    }
+}
+
+machine any_shared_edge_arm(
+    arms_pool: @[EdgeArm],
+    l_start: u64,
+    l_len: u64,
+    r_start: u64,
+    r_len: u64,
+    lmask: u64,
+    rmask: u64,
+    off: u64
+) -> bool
+    requires off <= l_len
+    terminates by l_len - off
+{
+    match off >= l_len {
+        true -> false,
+        _ ->
+            match l_start <= arms_pool.length && off < arms_pool.length - l_start {
+                false -> false,
+                _ -> {
+                    let la: EdgeArm = arms_pool[l_start + off];
+                    let hit: bool = (la.lock_mask & lmask) != 0u64 && rhs_has_edge_mask(arms_pool, r_start, r_len, la.edge_id, rmask, 0u64);
+                    match hit {
+                        true -> true,
+                        _ -> any_shared_edge_arm(arms_pool, l_start, l_len, r_start, r_len, lmask, rmask, off + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine rhs_has_edge_mask(
+    arms_pool: @[EdgeArm],
+    r_start: u64,
+    r_len: u64,
+    edge_id: u64,
+    rmask: u64,
+    off: u64
+) -> bool
+    requires off <= r_len
+    terminates by r_len - off
+{
+    match off >= r_len {
+        true -> false,
+        _ ->
+            match r_start <= arms_pool.length && off < arms_pool.length - r_start {
+                false -> false,
+                _ -> {
+                    let ra: EdgeArm = arms_pool[r_start + off];
+                    match ra.edge_id == edge_id {
+                        true -> (ra.lock_mask & rmask) != 0u64,
+                        _ -> rhs_has_edge_mask(arms_pool, r_start, r_len, edge_id, rmask, off + 1u64)
+                    }
+                }
+            }
+    }
+}
