@@ -221,6 +221,8 @@ public machine report_load_fail(
         },
         stage == |loader|::LOAD_ERR_BUILD_PARSE -> |lr_hlp|::report_err_simple("build", path, "cannot parse selected Build source"),
         stage == |loader|::LOAD_ERR_AMBIGUOUS_BUILD -> |lr_hlp|::report_err_simple("build", path, "multiple free build machines"),
+        stage == |loader|::LOAD_ERR_BUILD_PLAN_OWNER ->
+            |lr_hlp|::report_err_simple("build", path, "Build entry receiver must name the exact toolchain BuildPlan type"),
         stage == |loader|::LOAD_ERR_BUILD_RECEIVER ->
             |lr_hlp|::report_err_simple("build", path, "Build activation requires its one original BuildPlan parameter and a machine body"),
         stage == |loader|::LOAD_ERR_MISSING_SUCCESSOR_ENTRY ->

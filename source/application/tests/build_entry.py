@@ -25,12 +25,57 @@ def check(compiler, directory, diagnostic=None, source="build.omg"):
         raise AssertionError(f"{directory.name}: exit {result.returncode}\n{result.stdout}{result.stderr}")
 
 
+
+def check_receiver_owners(compiler, root):
+    wrong_owner = "Build entry receiver must name the exact toolchain BuildPlan type"
+    local_types = """data BuildPlan<'storage> { product: BuildProduct<'storage>; }
+data BuildProduct<'storage> { case Package(name: @'storage [u8]); }
+"""
+    entry = """machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "example" };
+}
+"""
+    successor = """machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::InterpretedBuild { entry: "next.omg" };
+}
+"""
+    # Keep the later declaration outside the hosted loader's 256 KiB source arena.
+    next_batch = "\n" + " " * 300_000 + "\n"
+    for name, files, expected in (
+        ("product_declares_plan", {
+            "build.omg": ENTRY,
+            "main.omg": "data BuildPlan { marker: u64; }\nmachine main() { let plan: BuildPlan = BuildPlan { marker: 7 }; }",
+        }, None),
+        ("borrow_alias", {
+            "build.omg": "use types.omg as types;\ndata Receiver = @mutable |types|::Plan;\n"
+                         + entry.replace("plan: @mutable BuildPlan", "plan: Receiver"),
+            "types.omg": "public data Plan = BuildPlan;",
+        }, None),
+        ("nested_field_plan", {
+            "build.omg": "data Item { plan: data BuildPlan { marker: u64; }; }\n" + entry,
+        }, None),
+        ("authored_plan", {"build.omg": local_types + entry}, wrong_owner),
+        ("later_authored_plan", {"build.omg": entry + next_batch + local_types}, wrong_owner),
+        ("successor_authored_plan", {"build.omg": successor, "next.omg": local_types + entry}, wrong_owner),
+    ):
+        case = root / name
+        case.mkdir()
+        for path, text in files.items():
+            (case / path).write_text(text, encoding="utf-8")
+        check(compiler, case, expected)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
-    compiler = parser.parse_args().compiler.resolve(strict=True)
+    parser.add_argument("--receiver-only", action="store_true", help="check the selected Build receiver only")
+    args = parser.parse_args()
+    compiler = args.compiler.resolve(strict=True)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
+        check_receiver_owners(compiler, root)
+        if args.receiver_only:
+            return
         for name, build, diagnostic in (
             ("valid", ENTRY + "machine helper() { machine build(x: u8) {} }\n", None),
             ("ambiguous", ENTRY + "machine build(other: @mutable BuildPlan) {}\n", "multiple free build machines"),

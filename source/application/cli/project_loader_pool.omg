@@ -4,7 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use {compiler_source_to_psi}/driver/declaration_proofs.omg as proofs;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
@@ -25,12 +25,12 @@ public const MAX_BUILD_CHAIN_DEPTH: u64 = 128;
 public const PATH_BUF_CAP: u64 = 512;
 public const PATH_BUF_ERR: u64 = PATH_BUF_CAP + 1;
 
-public const LOAD_ERR_NONE: u8        = 0;
-public const LOAD_ERR_IO_READ: u8     = 1;
+public const LOAD_ERR_NONE: u8 = 0;
+public const LOAD_ERR_IO_READ: u8 = 1;
 public const LOAD_ERR_BUILD_PARSE: u8 = 2;
 public const LOAD_ERR_MISSING_DEP: u8 = 3;
-public const LOAD_ERR_POOL_CAP: u8    = 4;
-public const LOAD_ERR_INDEX: u8       = 5;
+public const LOAD_ERR_POOL_CAP: u8 = 4;
+public const LOAD_ERR_INDEX: u8 = 5;
 public const LOAD_ERR_INVALID_PATH: u8 = 6;
 
 public const LOAD_ERR_NO_BUILD_ENTRY: u8 = 7;
@@ -40,10 +40,16 @@ public const LOAD_ERR_MISSING_SUCCESSOR_ENTRY: u8 = 10;
 public const LOAD_ERR_MATHEMATICAL_DECLARATION: u8 = 11;
 public const LOAD_ERR_UNDECLARED_DEP: u8 = 12;
 public const LOAD_ERR_GIT_SOURCE: u8 = 13;
+public const LOAD_ERR_BUILD_PLAN_OWNER: u8 = 14;
+
+public data BuildSourceScope [copy] {
+    entry_status: u8;
+    declares_build_plan: bool;
+}
 
 public data ScanOutput [copy] {
     case Product(bundled_index: bool);
-    case BuildEntry(status: u8);
+    case BuildEntry(scope: BuildSourceScope);
 }
 
 public data SourceScan {
@@ -209,7 +215,11 @@ public data BuildParseInfo [copy] {
 
 // --- Pool Lifecycle & Extent Conservation ---
 
-public machine project_pool_init(pool: @mutable ProjectPool) terminates? {
+public machine project_pool_init(
+    pool: @mutable ProjectPool
+)
+    terminates?
+{
     pool.meta_len = 0;
     pool.saved_import_count = 0;
     pool.build_chain_count = 0;
@@ -245,7 +255,12 @@ public machine project_pool_init(pool: @mutable ProjectPool) terminates? {
     pool.err_dep_rel_l = 0;
     pool.ok = true;
 
-    machine clear_target_entries(pool: @mutable ProjectPool, i: u64) terminates? {
+    machine clear_target_entries(
+        pool: @mutable ProjectPool,
+        i: u64
+    )
+        terminates?
+    {
         transition i < 8 {
             true -> {
                 pool.target_entry_fid[i] = 0;
@@ -254,37 +269,76 @@ public machine project_pool_init(pool: @mutable ProjectPool) terminates? {
                 pool.target_entry_name_len[i] = 0;
                 clear_target_entries(pool, i + 1)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 }
 
-public machine project_pool_release(pool: @mutable ProjectPool) -> bool terminates? {
+public machine project_pool_release(
+    pool: @mutable ProjectPool
+) -> bool
+    terminates?
+{
     let rel_ok: bool = |slab|::extent_release(@mutable pool.ledger, @mutable pool.slab_ext);
     let cons_err: u8 = |slab|::extent_verify_conservation(@pool.ledger);
     rel_ok && cons_err == 0
 }
 
-public machine pool_fail(pool: @mutable ProjectPool, stage: u8) -> bool terminates? {
+public machine pool_fail(
+    pool: @mutable ProjectPool,
+    stage: u8
+) -> bool
+    terminates?
+{
     pool.err_stage = stage;
     pool.ok = false;
     false
 }
 
-public machine begin_file_batch(pool: @ProjectPool, pkg: u16, path: u64, path_len: u64, win_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> u64
-requires win_len <= STREAM_WIN_CAP terminates? {
-    let src: @[u8] = @pool.buf[0 .. META_CAP + win_len];
+public machine begin_file_batch(
+    pool: @ProjectPool,
+    pkg: u16,
+    path: u64,
+    path_len: u64,
+    win_len: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> u64
+    requires win_len <= STREAM_WIN_CAP
+    terminates?
+{
+    let src: @[u8] = @pool.buf[0..META_CAP + win_len];
     let fid: u64 = |index|::begin_stream_file_batch(src, pkg, 0, path, path_len, META_CAP, win_len, prog);
-    transition fid > 0 && replay(pool, src, ts, prog, 0) { true -> fid, _ -> 0 }
-    machine replay(pool: @ProjectPool, src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, i: u64) -> bool terminates? {
+    transition fid > 0 && replay(pool, src, ts, prog, 0) {
+        true -> fid,
+        _ -> 0
+    }
+    machine replay(
+        pool: @ProjectPool,
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition {
             i >= pool.saved_import_count -> true,
             i < |arena|::MAX_IMPORTS -> one(pool, src, ts, prog, i),
             _ -> false
         }
     }
-    machine one(pool: @ProjectPool, src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, i: u64) -> bool
-    requires i < |arena|::MAX_IMPORTS terminates? {
+    machine one(
+        pool: @ProjectPool,
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        i: u64
+    ) -> bool
+        requires i < |arena|::MAX_IMPORTS
+        terminates?
+    {
         let imp: SavedImport = pool.saved_imports[i];
         transition imp.start < imp.end && imp.end <= src.length && |index|::scan_stream_item(src, imp.start, imp.end, ts, prog) {
             true -> replay(pool, src, ts, prog, i + 1),
@@ -301,12 +355,11 @@ public machine pool_read_build_scratch(
     out_start: @mutable u64,
     out_len: @mutable u64
 ) -> bool
-requires depth < 8
-blocks?
-reaches |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    requires depth < 8
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     $out_start = 0;
     $out_len = 0;
     let slot_s: u64 = META_CAP + depth * 8192;
@@ -323,17 +376,19 @@ reaches |fsauth|::FilesystemContentRead
         out_start: @mutable u64,
         out_len: @mutable u64
     ) -> bool
-    requires |bytes|::no_nul(path), slot_s < slot_e, slot_e <= POOL_CAP
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        requires |bytes|::no_nul(path), slot_s < slot_e, slot_e <= POOL_CAP
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable pool.buf[slot_s..slot_e], 8192);
         transition io_res {
             |fs|::IoResult::Ok { count } -> {
                 $out_start = slot_s;
-                $out_len = match count <= 8192 { true -> count, _ -> 8192 };
+                $out_len = match count <= 8192 {
+                    true -> count,
+                    _ -> 8192
+                };
                 true
             },
             _ -> false
@@ -354,11 +409,10 @@ public machine pool_read_file_streaming(
     out_avail_len: @mutable u64,
     out_total_len: @mutable u64
 ) -> bool
-blocks?
-reaches |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     $out_start = META_CAP;
     $out_avail_len = 0;
     $out_total_len = 0;
@@ -373,12 +427,11 @@ reaches |fsauth|::FilesystemContentRead
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-    requires |bytes|::no_nul(path)
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let ores: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |fshost|::Path);
         transition ores {
             |fs|::OpenResult::Ok { file } -> blocks? read_opened(pool, file, out_start, out_avail_len, out_total_len),
@@ -392,19 +445,21 @@ reaches |fsauth|::FilesystemContentRead
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let start: u64 = match !pool.streaming_mode && pool.len >= META_CAP && pool.len < POOL_CAP {
             true -> pool.len,
             _ -> META_CAP
         };
         let use_stream: bool = pool.streaming_mode || start >= POOL_CAP - 16384;
         match use_stream {
-            true -> { pool.streaming_mode = true; },
-            _ -> {}
+            true -> {
+                pool.streaming_mode = true;
+            },
+            _ -> {
+            }
         };
         let ok: bool = match use_stream {
             true -> blocks? read_stream_chunks(pool, file, 0, 0, out_start, out_avail_len, out_total_len),
@@ -422,11 +477,19 @@ reaches |fsauth|::FilesystemContentRead
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-    requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP
-    blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
-        let pos: u64 = match acc <= POOL_CAP - start { true -> start + acc, _ -> POOL_CAP };
-        let rem: u64 = match pos < POOL_CAP { true -> POOL_CAP - pos, _ -> 0 };
+        requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
+        let pos: u64 = match acc <= POOL_CAP - start {
+            true -> start + acc,
+            _ -> POOL_CAP
+        };
+        let rem: u64 = match pos < POOL_CAP {
+            true -> POOL_CAP - pos,
+            _ -> 0
+        };
         transition rem > 0 && pos < POOL_CAP {
             true -> blocks? step_contig(pool, file, start, acc, pos, rem, out_start, out_avail_len, out_total_len),
             _ -> blocks? spill_to_stream(pool, file, start, acc, out_start, out_avail_len, out_total_len)
@@ -443,9 +506,11 @@ reaches |fsauth|::FilesystemContentRead
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-    requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP, pos < POOL_CAP, rem > 0, rem <= POOL_CAP - pos
-    blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
+        requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP, pos < POOL_CAP, rem > 0, rem <= POOL_CAP - pos
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
         transition rem > STREAM_READ_CHUNK && pos <= POOL_CAP - STREAM_READ_CHUNK {
             true -> blocks? do_step_c(pool, file, start, acc, pos, pos + STREAM_READ_CHUNK, rem, STREAM_READ_CHUNK, out_start, out_avail_len, out_total_len),
             _ -> blocks? do_step_c(pool, file, start, acc, pos, pos + rem, rem, rem, out_start, out_avail_len, out_total_len)
@@ -464,18 +529,22 @@ reaches |fsauth|::FilesystemContentRead
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-    requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP, pos < POOL_CAP, pos <= end_w, end_w <= POOL_CAP, rem <= POOL_CAP - pos
-    blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
-        let rres: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable pool.buf[pos .. end_w], want);
+        requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP, pos < POOL_CAP, pos <= end_w, end_w <= POOL_CAP, rem <= POOL_CAP - pos
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
+        let rres: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable pool.buf[pos..end_w], want);
         transition rres {
-            |fs|::IoResult::Ok { count } -> match count == 0 {
-                true -> finish_contig(pool, start, acc, out_start, out_avail_len, out_total_len),
-                _ -> match count <= rem && count <= POOL_CAP - acc {
-                    true -> blocks? read_contig(pool, file, start, acc + count, out_start, out_avail_len, out_total_len),
-                    _ -> blocks? spill_to_stream(pool, file, start, acc, out_start, out_avail_len, out_total_len)
-                }
-            },
+            |fs|::IoResult::Ok { count } ->
+                match count == 0 {
+                    true -> finish_contig(pool, start, acc, out_start, out_avail_len, out_total_len),
+                    _ ->
+                        match count <= rem && count <= POOL_CAP - acc {
+                            true -> blocks? read_contig(pool, file, start, acc + count, out_start, out_avail_len, out_total_len),
+                            _ -> blocks? spill_to_stream(pool, file, start, acc, out_start, out_avail_len, out_total_len)
+                        }
+                },
             _ -> false
         }
     }
@@ -487,12 +556,20 @@ reaches |fsauth|::FilesystemContentRead
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-    requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP terminates? {
-        let end_p: u64 = match acc <= POOL_CAP - start { true -> start + acc, _ -> POOL_CAP };
+        requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP
+        terminates?
+    {
+        let end_p: u64 = match acc <= POOL_CAP - start {
+            true -> start + acc,
+            _ -> POOL_CAP
+        };
         pool.len = end_p;
         match pool.total_source_bytes <= 1073741824 {
-            true -> { pool.total_source_bytes = pool.total_source_bytes + acc; },
-            _ -> {}
+            true -> {
+                pool.total_source_bytes = pool.total_source_bytes + acc;
+            },
+            _ -> {
+            }
         };
         $out_start = start;
         $out_avail_len = acc;
@@ -508,19 +585,18 @@ reaches |fsauth|::FilesystemContentRead
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-    requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP
-    blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
+        requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
         pool.streaming_mode = true;
         // Preserve up to 65536 bytes of the file's prefix at `META_CAP` for `use` discovery.
         let max_keep: u64 = POOL_CAP - start;
         transition {
-            acc <= STREAM_READ_CHUNK && acc <= max_keep ->
-                blocks? spill_go(pool, file, start, acc, acc, out_start, out_avail_len, out_total_len),
-            STREAM_READ_CHUNK <= max_keep ->
-                blocks? spill_go(pool, file, start, acc, STREAM_READ_CHUNK, out_start, out_avail_len, out_total_len),
-            _ ->
-                blocks? spill_go(pool, file, start, acc, max_keep, out_start, out_avail_len, out_total_len)
+            acc <= STREAM_READ_CHUNK && acc <= max_keep -> blocks? spill_go(pool, file, start, acc, acc, out_start, out_avail_len, out_total_len),
+            STREAM_READ_CHUNK <= max_keep -> blocks? spill_go(pool, file, start, acc, STREAM_READ_CHUNK, out_start, out_avail_len, out_total_len),
+            _ -> blocks? spill_go(pool, file, start, acc, max_keep, out_start, out_avail_len, out_total_len)
         }
     }
     machine spill_go(
@@ -533,23 +609,42 @@ reaches |fsauth|::FilesystemContentRead
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-    requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP, keep <= STREAM_READ_CHUNK, keep <= POOL_CAP - start
-    blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
+        requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP, keep <= STREAM_READ_CHUNK, keep <= POOL_CAP - start
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
         copy_down_prefix(pool, start, keep, 0);
         blocks? drain_rest(pool, file, keep, acc, out_start, out_avail_len, out_total_len)
     }
-    machine copy_down_prefix(pool: @mutable ProjectPool, src_s: u64, n: u64, i: u64)
-    requires src_s >= META_CAP, src_s <= POOL_CAP, n <= STREAM_READ_CHUNK, n <= POOL_CAP - src_s terminates? {
+    machine copy_down_prefix(
+        pool: @mutable ProjectPool,
+        src_s: u64,
+        n: u64,
+        i: u64
+    )
+        requires src_s >= META_CAP, src_s <= POOL_CAP, n <= STREAM_READ_CHUNK, n <= POOL_CAP - src_s
+        terminates?
+    {
         transition i < n && src_s != META_CAP {
             true -> step_cd(pool, src_s, n, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_cd(pool: @mutable ProjectPool, src_s: u64, n: u64, i: u64)
-    requires src_s >= META_CAP, src_s <= POOL_CAP, n <= STREAM_READ_CHUNK, n <= POOL_CAP - src_s, i < n terminates? {
+    machine step_cd(
+        pool: @mutable ProjectPool,
+        src_s: u64,
+        n: u64,
+        i: u64
+    )
+        requires src_s >= META_CAP, src_s <= POOL_CAP, n <= STREAM_READ_CHUNK, n <= POOL_CAP - src_s, i < n
+        terminates?
+    {
         pool.buf[META_CAP + i] = pool.buf[src_s + i];
-        transition { _ -> copy_down_prefix(pool, src_s, n, i + 1) }
+        transition {
+            _ -> copy_down_prefix(pool, src_s, n, i + 1)
+        }
     }
     machine read_stream_chunks(
         pool: @mutable ProjectPool,
@@ -560,9 +655,11 @@ reaches |fsauth|::FilesystemContentRead
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-    requires kept <= STREAM_READ_CHUNK, total <= 1073741824
-    blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
+        requires kept <= STREAM_READ_CHUNK, total <= 1073741824
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
         transition kept < STREAM_READ_CHUNK {
             true -> blocks? step_head(pool, file, kept, total, out_start, out_avail_len, out_total_len),
             _ -> blocks? drain_rest(pool, file, kept, total, out_start, out_avail_len, out_total_len)
@@ -577,19 +674,23 @@ reaches |fsauth|::FilesystemContentRead
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-    requires kept < STREAM_READ_CHUNK, total <= 1073741824
-    blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
+        requires kept < STREAM_READ_CHUNK, total <= 1073741824
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
         let want: u64 = STREAM_READ_CHUNK - kept;
-        let rres: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable pool.buf[META_CAP + kept .. META_CAP + STREAM_READ_CHUNK], want);
+        let rres: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable pool.buf[META_CAP + kept..META_CAP + STREAM_READ_CHUNK], want);
         transition rres {
-            |fs|::IoResult::Ok { count } -> match count == 0 {
-                true -> finish_stream(pool, kept, total, out_start, out_avail_len, out_total_len),
-                _ -> match count <= want && count <= 1073741824 - total {
-                    true -> blocks? read_stream_chunks(pool, file, kept + count, total + count, out_start, out_avail_len, out_total_len),
-                    _ -> false
-                }
-            },
+            |fs|::IoResult::Ok { count } ->
+                match count == 0 {
+                    true -> finish_stream(pool, kept, total, out_start, out_avail_len, out_total_len),
+                    _ ->
+                        match count <= want && count <= 1073741824 - total {
+                            true -> blocks? read_stream_chunks(pool, file, kept + count, total + count, out_start, out_avail_len, out_total_len),
+                            _ -> false
+                        }
+                },
             _ -> false
         }
     }
@@ -602,18 +703,26 @@ reaches |fsauth|::FilesystemContentRead
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-    requires kept <= STREAM_READ_CHUNK, total <= 1073741824
-    blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
-        let rres: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable pool.buf[META_CAP + STREAM_READ_CHUNK .. META_CAP + STREAM_READ_CHUNK + STREAM_READ_CHUNK], STREAM_READ_CHUNK);
+        requires kept <= STREAM_READ_CHUNK, total <= 1073741824
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
+        let rres: |fs|::IoResult = blocks? |fs|::Filesystem::read(
+            file,
+            @mutable pool.buf[META_CAP + STREAM_READ_CHUNK..META_CAP + STREAM_READ_CHUNK + STREAM_READ_CHUNK],
+            STREAM_READ_CHUNK
+        );
         transition rres {
-            |fs|::IoResult::Ok { count } -> match count == 0 {
-                true -> finish_stream(pool, kept, total, out_start, out_avail_len, out_total_len),
-                _ -> match count <= STREAM_READ_CHUNK && count <= 1073741824 - total {
-                    true -> blocks? drain_rest(pool, file, kept, total + count, out_start, out_avail_len, out_total_len),
-                    _ -> false
-                }
-            },
+            |fs|::IoResult::Ok { count } ->
+                match count == 0 {
+                    true -> finish_stream(pool, kept, total, out_start, out_avail_len, out_total_len),
+                    _ ->
+                        match count <= STREAM_READ_CHUNK && count <= 1073741824 - total {
+                            true -> blocks? drain_rest(pool, file, kept, total + count, out_start, out_avail_len, out_total_len),
+                            _ -> false
+                        }
+                },
             _ -> false
         }
     }
@@ -625,11 +734,16 @@ reaches |fsauth|::FilesystemContentRead
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-    requires kept <= STREAM_READ_CHUNK, total <= 1073741824 terminates? {
+        requires kept <= STREAM_READ_CHUNK, total <= 1073741824
+        terminates?
+    {
         pool.len = META_CAP + kept;
         match pool.total_source_bytes <= 1073741824 {
-            true -> { pool.total_source_bytes = pool.total_source_bytes + total; },
-            _ -> {}
+            true -> {
+                pool.total_source_bytes = pool.total_source_bytes + total;
+            },
+            _ -> {
+            }
         };
         $out_start = META_CAP;
         $out_avail_len = kept;
@@ -640,20 +754,41 @@ reaches |fsauth|::FilesystemContentRead
 
 // --- Span & Path Helpers ---
 
-public machine buf_span_eq_lit(buf: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
+public machine buf_span_eq_lit(
+    buf: @[u8],
+    s: u64,
+    l: u64,
+    lit: @[u8]
+) -> bool
+    terminates?
+{
     transition l == lit.length && s <= buf.length && l <= buf.length - s {
         true -> walk(buf, s, lit, 0),
         _ -> false
     }
-    machine walk(buf: @[u8], s: u64, lit: @[u8], i: u64) -> bool
-    requires s <= buf.length, lit.length <= buf.length - s terminates? {
+    machine walk(
+        buf: @[u8],
+        s: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires s <= buf.length, lit.length <= buf.length - s
+        terminates?
+    {
         transition i < lit.length {
             true -> step(buf, s, lit, i),
             _ -> true
         }
     }
-    machine step(buf: @[u8], s: u64, lit: @[u8], i: u64) -> bool
-    requires s <= buf.length, lit.length <= buf.length - s, i < lit.length terminates? {
+    machine step(
+        buf: @[u8],
+        s: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires s <= buf.length, lit.length <= buf.length - s, i < lit.length
+        terminates?
+    {
         transition buf[s + i] == lit[i] {
             true -> walk(buf, s, lit, i + 1),
             _ -> false
@@ -661,20 +796,44 @@ public machine buf_span_eq_lit(buf: @[u8], s: u64, l: u64, lit: @[u8]) -> bool t
     }
 }
 
-machine buf_spans_eq(buf: @[u8], s1: u64, l1: u64, s2: u64, l2: u64) -> bool terminates? {
+machine buf_spans_eq(
+    buf: @[u8],
+    s1: u64,
+    l1: u64,
+    s2: u64,
+    l2: u64
+) -> bool
+    terminates?
+{
     transition l1 == l2 && s1 <= buf.length && l1 <= buf.length - s1 && s2 <= buf.length && l2 <= buf.length - s2 {
         true -> walk(buf, s1, s2, l1, 0),
         _ -> false
     }
-    machine walk(buf: @[u8], s1: u64, s2: u64, l: u64, i: u64) -> bool
-    requires s1 <= buf.length, l <= buf.length - s1, s2 <= buf.length, l <= buf.length - s2 terminates? {
+    machine walk(
+        buf: @[u8],
+        s1: u64,
+        s2: u64,
+        l: u64,
+        i: u64
+    ) -> bool
+        requires s1 <= buf.length, l <= buf.length - s1, s2 <= buf.length, l <= buf.length - s2
+        terminates?
+    {
         transition i < l {
             true -> step(buf, s1, s2, l, i),
             _ -> true
         }
     }
-    machine step(buf: @[u8], s1: u64, s2: u64, l: u64, i: u64) -> bool
-    requires s1 <= buf.length, l <= buf.length - s1, s2 <= buf.length, l <= buf.length - s2, i < l terminates? {
+    machine step(
+        buf: @[u8],
+        s1: u64,
+        s2: u64,
+        l: u64,
+        i: u64
+    ) -> bool
+        requires s1 <= buf.length, l <= buf.length - s1, s2 <= buf.length, l <= buf.length - s2, i < l
+        terminates?
+    {
         transition buf[s1 + i] == buf[s2 + i] {
             true -> walk(buf, s1, s2, l, i + 1),
             _ -> false
@@ -682,84 +841,167 @@ machine buf_spans_eq(buf: @[u8], s1: u64, l1: u64, s2: u64, l2: u64) -> bool ter
     }
 }
 
-public machine buf_starts_with(buf: @[u8], s: u64, l: u64, pfx: @[u8]) -> bool terminates? {
+public machine buf_starts_with(
+    buf: @[u8],
+    s: u64,
+    l: u64,
+    pfx: @[u8]
+) -> bool
+    terminates?
+{
     transition l >= pfx.length && s <= buf.length && pfx.length <= buf.length - s {
         true -> buf_span_eq_lit(buf, s, pfx.length, pfx),
         _ -> false
     }
 }
 
-public machine slice_eq_lit(a: @[u8], b: @[u8]) -> bool terminates? {
+public machine slice_eq_lit(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
     transition a.length == b.length {
         true -> walk(a, b, 0),
         _ -> false
     }
-    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
-    requires a.length == b.length terminates? {
-        transition i < a.length { true -> step(a, b, i), _ -> true }
+    machine walk(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true -> step(a, b, i),
+            _ -> true
+        }
     }
-    machine step(a: @[u8], b: @[u8], i: u64) -> bool
-    requires a.length == b.length, i < a.length terminates? {
-        transition a[i] == b[i] { true -> walk(a, b, i + 1), _ -> false }
+    machine step(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length, i < a.length
+        terminates?
+    {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
     }
 }
 
-public machine path_dir_len(path: @[u8]) -> u64 terminates? {
+public machine path_dir_len(
+    path: @[u8]
+) -> u64
+    terminates?
+{
     walk(path, 0, 0)
-    machine walk(path: @[u8], i: u64, last_end: u64) -> u64 terminates? {
+    machine walk(
+        path: @[u8],
+        i: u64,
+        last_end: u64
+    ) -> u64
+        terminates?
+    {
         transition i < path.length {
             true -> step(path, i, last_end),
             _ -> last_end
         }
     }
-    machine step(path: @[u8], i: u64, last_end: u64) -> u64
-    requires i < path.length terminates? {
+    machine step(
+        path: @[u8],
+        i: u64,
+        last_end: u64
+    ) -> u64
+        requires i < path.length
+        terminates?
+    {
         let b: u8 = path[i];
-        let next_end: u64 = match b == 47 || b == 92 { true -> i + 1, _ -> last_end };
-        transition { _ -> walk(path, i + 1, next_end) }
+        let next_end: u64 = match b == 47 || b == 92 {
+            true -> i + 1,
+            _ -> last_end
+        };
+        transition {
+            _ -> walk(path, i + 1, next_end)
+        }
     }
 }
 
 // Append bytes into a path scratch buffer, converting `\` to `/`.
-public machine pathbuf_append(dst: @mutable [u8], cur: u64, src: @[u8]) -> u64
-requires cur <= dst.length terminates? {
+public machine pathbuf_append(
+    dst: @mutable [u8],
+    cur: u64,
+    src: @[u8]
+) -> u64
+    requires cur <= dst.length
+    terminates?
+{
     transition src.length <= dst.length - cur {
         true -> copy_loop(dst, cur, src, 0),
-        _ -> match dst.length < 18446744073709551615 { true -> dst.length + 1, _ -> PATH_BUF_ERR }
+        _ ->
+            match dst.length < 18446744073709551615 {
+                true -> dst.length + 1,
+                _ -> PATH_BUF_ERR
+            }
     }
-    machine copy_loop(dst: @mutable [u8], base: u64, src: @[u8], i: u64) -> u64
-    requires base <= dst.length, src.length <= dst.length - base terminates? {
+    machine copy_loop(
+        dst: @mutable [u8],
+        base: u64,
+        src: @[u8],
+        i: u64
+    ) -> u64
+        requires base <= dst.length, src.length <= dst.length - base
+        terminates?
+    {
         transition i < src.length {
             true -> step(dst, base, src, i),
             _ -> (base + src.length)
         }
     }
-    machine step(dst: @mutable [u8], base: u64, src: @[u8], i: u64) -> u64
-    requires base <= dst.length, src.length <= dst.length - base, i < src.length terminates? {
+    machine step(
+        dst: @mutable [u8],
+        base: u64,
+        src: @[u8],
+        i: u64
+    ) -> u64
+        requires base <= dst.length, src.length <= dst.length - base, i < src.length
+        terminates?
+    {
         let b: u8 = src[i];
-        dst[base + i] = match b == 92 { true -> 47, _ -> b };
-        transition { _ -> copy_loop(dst, base, src, i + 1) }
+        dst[base + i] = match b == 92 {
+            true -> 47,
+            _ -> b
+        };
+        transition {
+            _ -> copy_loop(dst, base, src, i + 1)
+        }
     }
 }
 
-public machine probe_file_exists(path: @[u8]) -> bool
-blocks?
-reaches |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+public machine probe_file_exists(
+    path: @[u8]
+) -> bool
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     mutable tiny: [u8; 64];
     transition |bytes|::no_nul(path) && path.length > 0 {
         true -> blocks? do_probe(path, @mutable tiny),
         _ -> false
     }
-    machine do_probe(path: @[u8], tiny: @mutable [u8; 64]) -> bool
-    requires |bytes|::no_nul(path)
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+    machine do_probe(
+        path: @[u8],
+        tiny: @mutable [u8; 64]
+    ) -> bool
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let r: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable tiny[..], 64);
         transition r {
             |fs|::IoResult::Ok { count } -> true,
@@ -768,24 +1010,45 @@ reaches |fsauth|::FilesystemContentRead
     }
 }
 
-public machine build_up_prefix(depth: u64, out: @mutable [u8]) -> u64
-ensures result <= out.length terminates? {
+public machine build_up_prefix(
+    depth: u64,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+    terminates?
+{
     walk(depth, 0, out, 0)
-    machine walk(depth: u64, d: u64, out: @mutable [u8], pos: u64) -> u64
-    requires pos <= out.length
-    ensures result <= out.length terminates? {
+    machine walk(
+        depth: u64,
+        d: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> u64
+        requires pos <= out.length
+        ensures result <= out.length
+        terminates?
+    {
         transition d < depth && d < 64 && out.length >= 3 && pos <= out.length - 3 {
             true -> step(depth, d, out, pos),
             _ -> pos
         }
     }
-    machine step(depth: u64, d: u64, out: @mutable [u8], pos: u64) -> u64
-    requires d < 64, out.length >= 3, pos <= out.length - 3
-    ensures result <= out.length terminates? {
+    machine step(
+        depth: u64,
+        d: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> u64
+        requires d < 64, out.length >= 3, pos <= out.length - 3
+        ensures result <= out.length
+        terminates?
+    {
         out[pos] = 46;
         out[pos + 1] = 46;
         out[pos + 2] = 47;
-        transition { _ -> walk(depth, d + 1, out, pos + 3) }
+        transition {
+            _ -> walk(depth, d + 1, out, pos + 3)
+        }
     }
 }
 
@@ -796,14 +1059,26 @@ public machine add_pkg_root(
     dir_s: u64,
     dir_l: u64,
     is_bundled: u8
-) -> u16 terminates? {
+) -> u16
+    terminates?
+{
     let idx: u64 = pool.pkg_count;
     transition idx < MAX_PKG_ROOTS {
         true -> wr(pool, idx, name_s, name_l, dir_s, dir_l, is_bundled),
         _ -> |arena|::PKG_INVALID
     }
-    machine wr(pool: @mutable ProjectPool, idx: u64, ns: u64, nl: u64, ds: u64, dl: u64, bund: u8) -> u16
-    requires idx < MAX_PKG_ROOTS terminates? {
+    machine wr(
+        pool: @mutable ProjectPool,
+        idx: u64,
+        ns: u64,
+        nl: u64,
+        ds: u64,
+        dl: u64,
+        bund: u8
+    ) -> u16
+        requires idx < MAX_PKG_ROOTS
+        terminates?
+    {
         pool.pkg_name_start[idx] = ns;
         pool.pkg_name_len[idx] = nl;
         pool.pkg_dir_start[idx] = ds;
@@ -814,16 +1089,36 @@ public machine add_pkg_root(
     }
 }
 
-public machine find_pkg_by_dir(pool: @ProjectPool, dir_s: u64, dir_l: u64) -> u16 terminates? {
+public machine find_pkg_by_dir(
+    pool: @ProjectPool,
+    dir_s: u64,
+    dir_l: u64
+) -> u16
+    terminates?
+{
     walk(pool, dir_s, dir_l, 0)
-    machine walk(pool: @ProjectPool, ds: u64, dl: u64, i: u64) -> u16 terminates? {
+    machine walk(
+        pool: @ProjectPool,
+        ds: u64,
+        dl: u64,
+        i: u64
+    ) -> u16
+        terminates?
+    {
         transition i < pool.pkg_count && i < MAX_PKG_ROOTS {
             true -> step(pool, ds, dl, i),
             _ -> |arena|::PKG_INVALID
         }
     }
-    machine step(pool: @ProjectPool, ds: u64, dl: u64, i: u64) -> u16
-    requires i < MAX_PKG_ROOTS terminates? {
+    machine step(
+        pool: @ProjectPool,
+        ds: u64,
+        dl: u64,
+        i: u64
+    ) -> u16
+        requires i < MAX_PKG_ROOTS
+        terminates?
+    {
         transition buf_spans_eq(@pool.buf[..], pool.pkg_dir_start[i], pool.pkg_dir_len[i], ds, dl) {
             true -> i as u16,
             _ -> walk(pool, ds, dl, i + 1)
@@ -831,16 +1126,39 @@ public machine find_pkg_by_dir(pool: @ProjectPool, dir_s: u64, dir_l: u64) -> u1
     }
 }
 
-public machine find_loaded_file(pool: @ProjectPool, pkg_id: u16, rel_s: u64, rel_l: u64) -> u64 terminates? {
+public machine find_loaded_file(
+    pool: @ProjectPool,
+    pkg_id: u16,
+    rel_s: u64,
+    rel_l: u64
+) -> u64
+    terminates?
+{
     walk(pool, pkg_id, rel_s, rel_l, 0)
-    machine walk(pool: @ProjectPool, pkg_id: u16, rs: u64, rl: u64, i: u64) -> u64 terminates? {
+    machine walk(
+        pool: @ProjectPool,
+        pkg_id: u16,
+        rs: u64,
+        rl: u64,
+        i: u64
+    ) -> u64
+        terminates?
+    {
         transition i < pool.file_count && i < MAX_LOADED_FILES {
             true -> step(pool, pkg_id, rs, rl, i),
             _ -> 0
         }
     }
-    machine step(pool: @ProjectPool, pkg_id: u16, rs: u64, rl: u64, i: u64) -> u64
-    requires i < MAX_LOADED_FILES terminates? {
+    machine step(
+        pool: @ProjectPool,
+        pkg_id: u16,
+        rs: u64,
+        rl: u64,
+        i: u64
+    ) -> u64
+        requires i < MAX_LOADED_FILES
+        terminates?
+    {
         transition pool.file_pkg[i] == pkg_id && buf_spans_eq(@pool.buf[..], pool.file_path_start[i], pool.file_path_len[i], rs, rl) {
             true -> (i + 1),
             _ -> walk(pool, pkg_id, rs, rl, i + 1)
@@ -850,38 +1168,66 @@ public machine find_loaded_file(pool: @ProjectPool, pkg_id: u16, rel_s: u64, rel
 
 // --- Lexer-based `use` Extractor (for any loaded source slice) ---
 
-public machine shift_toks(ts: @mutable |lex|::TokenStream, base: u64) terminates? {
+public machine shift_toks(
+    ts: @mutable |lex|::TokenStream,
+    base: u64
+)
+    terminates?
+{
     walk(ts, base, 1);
-    machine walk(ts: @mutable |lex|::TokenStream, base: u64, i: u64) terminates? {
+    machine walk(
+        ts: @mutable |lex|::TokenStream,
+        base: u64,
+        i: u64
+    )
+        terminates?
+    {
         transition i <= ts.count && i < 4096 {
             true -> step(ts, base, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step(ts: @mutable |lex|::TokenStream, base: u64, i: u64)
-    requires i < 4096 terminates? {
+    machine step(
+        ts: @mutable |lex|::TokenStream,
+        base: u64,
+        i: u64
+    )
+        requires i < 4096
+        terminates?
+    {
         let cur: u64 = ts.tokens[i].start;
         match cur <= POOL_CAP && base <= POOL_CAP - cur {
-            true -> { ts.tokens[i].start = cur + base; },
-            _ -> {}
+            true -> {
+                ts.tokens[i].start = cur + base;
+            },
+            _ -> {
+            }
         };
-        transition { _ -> walk(ts, base, i + 1) }
+        transition {
+            _ -> walk(ts, base, i + 1)
+        }
     }
 }
 
-public machine is_import_use_tok(ts: @|lex|::TokenStream, i: u64) -> bool
-requires i < 4092 terminates? {
+public machine is_import_use_tok(
+    ts: @|lex|::TokenStream,
+    i: u64
+) -> bool
+    requires i < 4092
+    terminates?
+{
     let k: u16 = ts.tokens[i].kind;
-    let prev_k: u16 = match i > 1 { true -> ts.tokens[i - 1].kind, _ -> 0 };
-    let next_k: u16 = match i + 1 <= ts.count { true -> ts.tokens[i + 1].kind, _ -> 0 };
-    k == |lex|::TOK_USE
-        && prev_k != |lex|::TOK_MACHINE
-        && prev_k != |lex|::TOK_COLON2
-        && prev_k != |lex|::TOK_DOT
-        && prev_k != |lex|::TOK_CONST
-        && prev_k != |lex|::TOK_DATA
-        && prev_k != |lex|::TOK_LET
-        && (next_k == |lex|::TOK_LBRACE || next_k == |lex|::TOK_IDENT || next_k == |lex|::TOK_DOT)
+    let prev_k: u16 = match i > 1 {
+        true -> ts.tokens[i - 1].kind,
+        _ -> 0
+    };
+    let next_k: u16 = match i + 1 <= ts.count {
+        true -> ts.tokens[i + 1].kind,
+        _ -> 0
+    };
+    k == |lex|::TOK_USE && prev_k != |lex|::TOK_MACHINE && prev_k != |lex|::TOK_COLON2 && prev_k != |lex|::TOK_DOT && prev_k != |lex|::TOK_CONST
+        && prev_k != |lex|::TOK_DATA && prev_k != |lex|::TOK_LET && (next_k == |lex|::TOK_LBRACE || next_k == |lex|::TOK_IDENT || next_k == |lex|::TOK_DOT)
 }
 
 public machine resolve_local_str_let(
@@ -892,7 +1238,9 @@ public machine resolve_local_str_let(
     nl: u64,
     out_s: @mutable u64,
     out_l: @mutable u64
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     $out_s = 0;
     $out_l = 0;
     let scope_floor: u64 = find_enclosing_machine_floor(ts, limit_i, 1, 0, false, 1);
@@ -908,7 +1256,9 @@ public machine resolve_local_str_let(
         depth: u64,
         saw_mach_hdr: bool,
         cur_floor: u64
-    ) -> u64 terminates? {
+    ) -> u64
+        terminates?
+    {
         transition k < limit_i && k < 4094 && k <= ts.count {
             true -> step_floor(ts, limit_i, k, depth, saw_mach_hdr, cur_floor),
             _ -> cur_floor
@@ -921,21 +1271,33 @@ public machine resolve_local_str_let(
             saw_mach_hdr: bool,
             cur_floor: u64
         ) -> u64
-        requires k < 4094 terminates? {
+            requires k < 4094
+            terminates?
+        {
             let tk: u16 = ts.tokens[k].kind;
             let next_hdr: bool = match tk == |lex|::TOK_MACHINE {
                 true -> true,
-                _ -> match tk == |lex|::TOK_LBRACE || tk == |lex|::TOK_SEMI {
-                    true -> false,
-                    _ -> saw_mach_hdr
-                }
+                _ ->
+                    match tk == |lex|::TOK_LBRACE || tk == |lex|::TOK_SEMI {
+                        true -> false,
+                        _ -> saw_mach_hdr
+                    }
             };
             let next_depth: u64 = match tk == |lex|::TOK_LBRACE {
-                true -> match depth < 64 { true -> depth + 1, _ -> depth },
-                _ -> match tk == |lex|::TOK_RBRACE {
-                    true -> match depth > 0 { true -> depth - 1, _ -> 0 },
-                    _ -> depth
-                }
+                true ->
+                    match depth < 64 {
+                        true -> depth + 1,
+                        _ -> depth
+                    },
+                _ ->
+                    match tk == |lex|::TOK_RBRACE {
+                        true ->
+                            match depth > 0 {
+                                true -> depth - 1,
+                                _ -> 0
+                            },
+                        _ -> depth
+                    }
             };
             let next_floor: u64 = match tk == |lex|::TOK_LBRACE && saw_mach_hdr {
                 true -> k + 1,
@@ -956,7 +1318,9 @@ public machine resolve_local_str_let(
         close_cnt: u64,
         out_s: @mutable u64,
         out_l: @mutable u64
-    ) -> bool terminates? {
+    ) -> bool
+        terminates?
+    {
         transition i >= floor_i && i > 0 && i < 4094 {
             true -> step_back(buf, ts, limit_i, floor_i, ns, nl, i, close_cnt, out_s, out_l),
             _ -> false
@@ -974,20 +1338,27 @@ public machine resolve_local_str_let(
         out_s: @mutable u64,
         out_l: @mutable u64
     ) -> bool
-    requires i > 0, i < 4094 terminates? {
+        requires i > 0, i < 4094
+        terminates?
+    {
         let tk: u16 = ts.tokens[i].kind;
         let next_cc: u64 = match tk == |lex|::TOK_RBRACE {
-            true -> match close_cnt < 64 { true -> close_cnt + 1, _ -> close_cnt },
-            _ -> match tk == |lex|::TOK_LBRACE {
-                true -> match close_cnt > 0 { true -> close_cnt - 1, _ -> 0 },
-                _ -> close_cnt
-            }
+            true ->
+                match close_cnt < 64 {
+                    true -> close_cnt + 1,
+                    _ -> close_cnt
+                },
+            _ ->
+                match tk == |lex|::TOK_LBRACE {
+                    true ->
+                        match close_cnt > 0 {
+                            true -> close_cnt - 1,
+                            _ -> 0
+                        },
+                    _ -> close_cnt
+                }
         };
-        let is_let_match: bool = close_cnt == 0
-            && tk == |lex|::TOK_LET
-            && i + 3 <= ts.count
-            && i + 1 < limit_i
-            && ts.tokens[i + 1].kind == |lex|::TOK_IDENT
+        let is_let_match: bool = close_cnt == 0 && tk == |lex|::TOK_LET && i + 3 <= ts.count && i + 1 < limit_i && ts.tokens[i + 1].kind == |lex|::TOK_IDENT
             && buf_spans_eq(buf, ts.tokens[i + 1].start, ts.tokens[i + 1].len, ns, nl);
         transition is_let_match {
             true -> scan_eq(ts, limit_i, i + 2, 0, out_s, out_l),
@@ -1001,7 +1372,9 @@ public machine resolve_local_str_let(
         bdepth: u64,
         out_s: @mutable u64,
         out_l: @mutable u64
-    ) -> bool terminates? {
+    ) -> bool
+        terminates?
+    {
         transition j < limit_i && j <= ts.count && j < 4092 {
             true -> step_eq(ts, limit_i, j, bdepth, out_s, out_l),
             _ -> false
@@ -1015,27 +1388,46 @@ public machine resolve_local_str_let(
         out_s: @mutable u64,
         out_l: @mutable u64
     ) -> bool
-    requires j < 4092 terminates? {
+        requires j < 4092
+        terminates?
+    {
         let k: u16 = ts.tokens[j].kind;
         let nb: u64 = match k == |lex|::TOK_LBRACKET {
-            true -> match bdepth < 64 { true -> bdepth + 1, _ -> bdepth },
-            _ -> match k == |lex|::TOK_RBRACKET {
-                true -> match bdepth > 0 { true -> bdepth - 1, _ -> 0 },
-                _ -> bdepth
-            }
+            true ->
+                match bdepth < 64 {
+                    true -> bdepth + 1,
+                    _ -> bdepth
+                },
+            _ ->
+                match k == |lex|::TOK_RBRACKET {
+                    true ->
+                        match bdepth > 0 {
+                            true -> bdepth - 1,
+                            _ -> 0
+                        },
+                    _ -> bdepth
+                }
         };
         let stop_stmt: bool = bdepth == 0 && (k == |lex|::TOK_SEMI || k == |lex|::TOK_LBRACE || k == |lex|::TOK_RBRACE);
         transition {
             stop_stmt -> false,
-            k == |lex|::TOK_EQ && bdepth == 0 -> match j + 1 <= ts.count && ts.tokens[j + 1].kind == |lex|::TOK_STRING {
-                true -> take_str(ts, j + 1, out_s, out_l),
-                _ -> false
-            },
+            k == |lex|::TOK_EQ && bdepth == 0 ->
+                match j + 1 <= ts.count && ts.tokens[j + 1].kind == |lex|::TOK_STRING {
+                    true -> take_str(ts, j + 1, out_s, out_l),
+                    _ -> false
+                },
             _ -> scan_eq(ts, limit_i, j + 1, nb, out_s, out_l)
         }
     }
-    machine take_str(ts: @|lex|::TokenStream, si: u64, out_s: @mutable u64, out_l: @mutable u64) -> bool
-    requires si < 4096 terminates? {
+    machine take_str(
+        ts: @|lex|::TokenStream,
+        si: u64,
+        out_s: @mutable u64,
+        out_l: @mutable u64
+    ) -> bool
+        requires si < 4096
+        terminates?
+    {
         let st: |lex|::Token = ts.tokens[si];
         let ok: bool = st.len >= 2 && st.start < POOL_CAP && st.len - 2 <= POOL_CAP - (st.start + 1);
         match ok {
@@ -1053,18 +1445,35 @@ public machine extract_uses_from_tokens(
     buf: @[u8],
     ts: @|lex|::TokenStream,
     out: @mutable ParsedUseList
-) terminates? {
+)
+    terminates?
+{
     out.count = 0;
     walk(buf, ts, 1, out);
 
-    machine walk(buf: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable ParsedUseList) terminates? {
+    machine walk(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        out: @mutable ParsedUseList
+    )
+        terminates?
+    {
         transition i <= ts.count && i < 4092 {
             true -> step(buf, ts, i, out),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step(buf: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable ParsedUseList)
-    requires i < 4092 terminates? {
+    machine step(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        out: @mutable ParsedUseList
+    )
+        requires i < 4092
+        terminates?
+    {
         let k: u16 = ts.tokens[i].kind;
         transition {
             is_import_use_tok(ts, i) -> parse_one(buf, ts, i + 1, out),
@@ -1074,41 +1483,89 @@ public machine extract_uses_from_tokens(
             _ -> walk(buf, ts, i + 1, out)
         }
     }
-    machine skip_braces(buf: @[u8], ts: @|lex|::TokenStream, i: u64, depth: u64, out: @mutable ParsedUseList) terminates? {
+    machine skip_braces(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        depth: u64,
+        out: @mutable ParsedUseList
+    )
+        terminates?
+    {
         transition i <= ts.count && i < 4092 && depth > 0 {
             true -> step_br(buf, ts, i, depth, out),
             _ -> walk(buf, ts, i, out)
         }
     }
-    machine step_br(buf: @[u8], ts: @|lex|::TokenStream, i: u64, depth: u64, out: @mutable ParsedUseList)
-    requires i < 4092, depth > 0 terminates? {
+    machine step_br(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        depth: u64,
+        out: @mutable ParsedUseList
+    )
+        requires i < 4092, depth > 0
+        terminates?
+    {
         let k: u16 = ts.tokens[i].kind;
         let nd: u64 = match k == |lex|::TOK_LBRACE && depth < 1000 {
             true -> depth + 1,
-            _ -> match k == |lex|::TOK_RBRACE { true -> depth - 1, _ -> depth }
+            _ ->
+                match k == |lex|::TOK_RBRACE {
+                    true -> depth - 1,
+                    _ -> depth
+                }
         };
-        transition { _ -> skip_braces(buf, ts, i + 1, nd, out) }
+        transition {
+            _ -> skip_braces(buf, ts, i + 1, nd, out)
+        }
     }
-    machine parse_one(buf: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable ParsedUseList)
-    requires i < 4093 terminates? {
-        let has_root: bool = i < 4088
-            && ts.tokens[i].kind == |lex|::TOK_LBRACE
-            && ts.tokens[i + 1].kind == |lex|::TOK_IDENT
-            && ts.tokens[i + 2].kind == |lex|::TOK_RBRACE
+    machine parse_one(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        out: @mutable ParsedUseList
+    )
+        requires i < 4093
+        terminates?
+    {
+        let has_root: bool = i < 4088 && ts.tokens[i].kind == |lex|::TOK_LBRACE && ts.tokens[i + 1].kind == |lex|::TOK_IDENT && ts.tokens[i + 2].kind == |lex|::TOK_RBRACE
             && ts.tokens[i + 3].kind == |lex|::TOK_SLASH;
         transition has_root {
             true -> scan_rel(buf, ts, i + 4, ts.tokens[i + 1].start, ts.tokens[i + 1].len, ts.tokens[i + 4].start, i + 4, out),
             _ -> scan_rel(buf, ts, i, 0, 0, ts.tokens[i].start, i, out)
         }
     }
-    machine scan_rel(buf: @[u8], ts: @|lex|::TokenStream, cur: u64, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList) terminates? {
+    machine scan_rel(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        rs: u64,
+        rl: u64,
+        rel_s: u64,
+        last_i: u64,
+        out: @mutable ParsedUseList
+    )
+        terminates?
+    {
         transition cur <= ts.count && cur < 4092 {
             true -> step_rel(buf, ts, cur, rs, rl, rel_s, last_i, out),
             _ -> walk(buf, ts, cur, out)
         }
     }
-    machine step_rel(buf: @[u8], ts: @|lex|::TokenStream, cur: u64, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList)
-    requires cur < 4092 terminates? {
+    machine step_rel(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        rs: u64,
+        rl: u64,
+        rel_s: u64,
+        last_i: u64,
+        out: @mutable ParsedUseList
+    )
+        requires cur < 4092
+        terminates?
+    {
         let k: u16 = ts.tokens[cur].kind;
         transition {
             k == |lex|::TOK_SEMI -> emit_u(buf, ts, cur + 1, rs, rl, rel_s, last_i, out),
@@ -1116,28 +1573,70 @@ public machine extract_uses_from_tokens(
             _ -> scan_rel(buf, ts, cur + 1, rs, rl, rel_s, cur, out)
         }
     }
-    machine skip_alias(buf: @[u8], ts: @|lex|::TokenStream, cur: u64, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList)
-    requires cur < 4093 terminates? {
+    machine skip_alias(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        rs: u64,
+        rl: u64,
+        rel_s: u64,
+        last_i: u64,
+        out: @mutable ParsedUseList
+    )
+        requires cur < 4093
+        terminates?
+    {
         let next_i: u64 = match cur < 4090 && ts.tokens[cur + 1].kind == |lex|::TOK_SEMI {
             true -> cur + 2,
             _ -> cur + 1
         };
-        transition { _ -> emit_u(buf, ts, next_i, rs, rl, rel_s, last_i, out) }
+        transition {
+            _ -> emit_u(buf, ts, next_i, rs, rl, rel_s, last_i, out)
+        }
     }
-    machine emit_u(buf: @[u8], ts: @|lex|::TokenStream, next_i: u64, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList) terminates? {
+    machine emit_u(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        next_i: u64,
+        rs: u64,
+        rl: u64,
+        rel_s: u64,
+        last_i: u64,
+        out: @mutable ParsedUseList
+    )
+        terminates?
+    {
         let ok_l: bool = last_i < 4096 && out.count < 64;
         match ok_l {
             true -> push_u(ts, rs, rl, rel_s, last_i, out),
-            _ -> {}
+            _ -> {
+            }
         };
-        transition { _ -> walk(buf, ts, next_i, out) }
+        transition {
+            _ -> walk(buf, ts, next_i, out)
+        }
     }
-    machine push_u(ts: @|lex|::TokenStream, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList)
-    requires last_i < 4096, out.count < 64 terminates? {
+    machine push_u(
+        ts: @|lex|::TokenStream,
+        rs: u64,
+        rl: u64,
+        rel_s: u64,
+        last_i: u64,
+        out: @mutable ParsedUseList
+    )
+        requires last_i < 4096, out.count < 64
+        terminates?
+    {
         let lt: |lex|::Token = ts.tokens[last_i];
         let end_ok: bool = lt.start <= POOL_CAP && lt.len <= POOL_CAP - lt.start;
-        let rel_e: u64 = match end_ok { true -> lt.start + lt.len, _ -> rel_s };
-        let rel_l: u64 = match rel_e >= rel_s { true -> rel_e - rel_s, _ -> 0 };
+        let rel_e: u64 = match end_ok {
+            true -> lt.start + lt.len,
+            _ -> rel_s
+        };
+        let rel_l: u64 = match rel_e >= rel_s {
+            true -> rel_e - rel_s,
+            _ -> 0
+        };
         let idx: u64 = out.count;
         match rel_l >= 5 {
             true -> {
@@ -1147,42 +1646,91 @@ public machine extract_uses_from_tokens(
                 out.rel_l[idx] = rel_l;
                 out.count = idx + 1;
             },
-            _ -> {}
+            _ -> {
+            }
         };
     }
 }
 
 // --- `build.omg` Inspector (use map, InterpretedBuild, Build::bind, Package name) ---
 
-public machine filename_stem_in_buf(buf: @[u8], rel_s: u64, rel_l: u64) -> u64 terminates? {
+public machine filename_stem_in_buf(
+    buf: @[u8],
+    rel_s: u64,
+    rel_l: u64
+) -> u64
+    terminates?
+{
     transition rel_l >= 5 && rel_s <= buf.length && rel_l <= buf.length - rel_s {
         true -> walk(buf, rel_s, rel_s + rel_l - 4, rel_s),
         _ -> rel_s
     }
-    machine walk(buf: @[u8], i: u64, end: u64, last_s: u64) -> u64
-    requires end <= buf.length terminates? {
+    machine walk(
+        buf: @[u8],
+        i: u64,
+        end: u64,
+        last_s: u64
+    ) -> u64
+        requires end <= buf.length
+        terminates?
+    {
         transition i < end {
             true -> step(buf, i, end, last_s),
             _ -> last_s
         }
     }
-    machine step(buf: @[u8], i: u64, end: u64, last_s: u64) -> u64
-    requires i < end, end <= buf.length terminates? {
-        let ns: u64 = match buf[i] == 47 { true -> i + 1, _ -> last_s };
-        transition { _ -> walk(buf, i + 1, end, ns) }
+    machine step(
+        buf: @[u8],
+        i: u64,
+        end: u64,
+        last_s: u64
+    ) -> u64
+        requires i < end, end <= buf.length
+        terminates?
+    {
+        let ns: u64 = match buf[i] == 47 {
+            true -> i + 1,
+            _ -> last_s
+        };
+        transition {
+            _ -> walk(buf, i + 1, end, ns)
+        }
     }
 }
 
-public machine lookup_build_use(buf: @[u8], uses: @BuildUseMap, alias_s: u64, alias_l: u64) -> u64 terminates? {
+public machine lookup_build_use(
+    buf: @[u8],
+    uses: @BuildUseMap,
+    alias_s: u64,
+    alias_l: u64
+) -> u64
+    terminates?
+{
     walk(buf, uses, alias_s, alias_l, 0)
-    machine walk(buf: @[u8], uses: @BuildUseMap, as_s: u64, as_l: u64, i: u64) -> u64 terminates? {
+    machine walk(
+        buf: @[u8],
+        uses: @BuildUseMap,
+        as_s: u64,
+        as_l: u64,
+        i: u64
+    ) -> u64
+        terminates?
+    {
         transition i < uses.count && i < 16 {
             true -> step(buf, uses, as_s, as_l, i),
             _ -> 16
         }
     }
-    machine step(buf: @[u8], uses: @BuildUseMap, as_s: u64, as_l: u64, i: u64) -> u64
-    requires i < 16 terminates? {
+    machine step(
+        buf: @[u8],
+        uses: @BuildUseMap,
+        as_s: u64,
+        as_l: u64,
+        i: u64
+    ) -> u64
+        requires i < 16
+        terminates?
+    {
         transition buf_spans_eq(buf, uses.alias_s[i], uses.alias_l[i], as_s, as_l) {
             true -> i,
             _ -> walk(buf, uses, as_s, as_l, i + 1)
@@ -1192,45 +1740,75 @@ public machine lookup_build_use(buf: @[u8], uses: @BuildUseMap, alias_s: u64, al
 
 // --- Bundled `{omega}` File Scannability Check ---
 
-public machine is_scannable_omega_rel(buf: @[u8], rel_s: u64, rel_l: u64) -> bool terminates? {
-    rel_l >= 5 && rel_s <= buf.length && rel_l <= buf.length - rel_s
-        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/numeric/numeric_policy.omg")
-        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/nat.omg")
-        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/proof/foundation.omg")
+public machine is_scannable_omega_rel(
+    buf: @[u8],
+    rel_s: u64,
+    rel_l: u64
+) -> bool
+    terminates?
+{
+    rel_l >= 5 && rel_s <= buf.length && rel_l <= buf.length - rel_s && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/numeric/numeric_policy.omg")
+        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/nat.omg") && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/proof/foundation.omg")
 }
 
-public machine is_emittable_bundled_rel(buf: @[u8], rel_s: u64, rel_l: u64) -> bool terminates? {
-    buf_span_eq_lit(buf, rel_s, rel_l, "language/core/cryptography/blake3.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/numeric/numeric_conversion.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/collections/byte_observation.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/cryptography/sha256.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/math.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/types/conversion.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/proof/equality.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/types/option.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/int.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/nat.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/collections/slice.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/collections/array.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/wire/wire.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "network.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "windows_network_host.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "posix_network_host.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "program_launch.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "worker_pool.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "cpu_topology.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "calling.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "families/posix/byte_view_calling.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "families/darwin/calling.omg")
+public machine is_emittable_bundled_rel(
+    buf: @[u8],
+    rel_s: u64,
+    rel_l: u64
+) -> bool
+    terminates?
+{
+    buf_span_eq_lit(buf, rel_s, rel_l, "language/core/cryptography/blake3.omg") || buf_span_eq_lit(
+        buf,
+        rel_s,
+        rel_l,
+        "language/core/numeric/numeric_conversion.omg"
+    ) || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/collections/byte_observation.omg") || buf_span_eq_lit(
+        buf,
+        rel_s,
+        rel_l,
+        "language/core/cryptography/sha256.omg"
+    ) || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/math.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/types/conversion.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/proof/equality.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/types/option.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/int.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/nat.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/collections/slice.omg") || buf_span_eq_lit(
+        buf,
+        rel_s,
+        rel_l,
+        "language/core/collections/array.omg"
+    ) || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/wire/wire.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "network.omg") || buf_span_eq_lit(
+        buf,
+        rel_s,
+        rel_l,
+        "windows_network_host.omg"
+    ) || buf_span_eq_lit(buf, rel_s, rel_l, "posix_network_host.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "program_launch.omg") || buf_span_eq_lit(
+        buf,
+        rel_s,
+        rel_l,
+        "worker_pool.omg"
+    ) || buf_span_eq_lit(buf, rel_s, rel_l, "cpu_topology.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "calling.omg") || buf_span_eq_lit(
+        buf,
+        rel_s,
+        rel_l,
+        "families/posix/byte_view_calling.omg"
+    ) || buf_span_eq_lit(buf, rel_s, rel_l, "families/darwin/calling.omg")
 }
 
 // --- Build Disk Path for `(pkg_id, rel_path)` ---
 
-public machine done_mask_zero() -> DoneMask256 terminates? {
+public machine done_mask_zero(
+) -> DoneMask256
+    terminates?
+{
     DoneMask256 { w0: 0, w1: 0, w2: 0, w3: 0 }
 }
 
-public machine done_mask_set(m: DoneMask256, idx: u64) -> DoneMask256 terminates? {
+public machine done_mask_set(
+    m: DoneMask256,
+    idx: u64
+) -> DoneMask256
+    terminates?
+{
     let bit: u64 = 1u64 << (idx & 63);
     let w: u64 = idx >> 6;
     transition w {
@@ -1242,8 +1820,13 @@ public machine done_mask_set(m: DoneMask256, idx: u64) -> DoneMask256 terminates
     }
 }
 
-public machine file_deps_clear(pool: @mutable ProjectPool, fidx: u64)
-requires fidx < MAX_LOADED_FILES terminates? {
+public machine file_deps_clear(
+    pool: @mutable ProjectPool,
+    fidx: u64
+)
+    requires fidx < MAX_LOADED_FILES
+    terminates?
+{
     let base: u64 = fidx * 4;
     pool.file_deps[base] = 0;
     pool.file_deps[base + 1] = 0;
@@ -1251,39 +1834,75 @@ requires fidx < MAX_LOADED_FILES terminates? {
     pool.file_deps[base + 3] = 0;
 }
 
-public machine file_deps_set(pool: @mutable ProjectPool, fidx: u64, dep_idx: u64)
-requires fidx < MAX_LOADED_FILES terminates? {
+public machine file_deps_set(
+    pool: @mutable ProjectPool,
+    fidx: u64,
+    dep_idx: u64
+)
+    requires fidx < MAX_LOADED_FILES
+    terminates?
+{
     transition dep_idx < MAX_LOADED_FILES {
         true -> wr_bit(pool, fidx, dep_idx),
-        _ -> {}
+        _ -> {
+        }
     }
-    machine wr_bit(pool: @mutable ProjectPool, fidx: u64, dep_idx: u64)
-    requires fidx < MAX_LOADED_FILES, dep_idx < MAX_LOADED_FILES terminates? {
+    machine wr_bit(
+        pool: @mutable ProjectPool,
+        fidx: u64,
+        dep_idx: u64
+    )
+        requires fidx < MAX_LOADED_FILES, dep_idx < MAX_LOADED_FILES
+        terminates?
+    {
         let word_off: u64 = fidx * 4 + (dep_idx >> 6);
         let bit: u64 = 1u64 << (dep_idx & 63);
         pool.file_deps[word_off] = pool.file_deps[word_off] | bit;
     }
 }
 
-public machine file_deps_ready(pool: @ProjectPool, fidx: u64, dm: DoneMask256) -> bool
-requires fidx < MAX_LOADED_FILES terminates? {
+public machine file_deps_ready(
+    pool: @ProjectPool,
+    fidx: u64,
+    dm: DoneMask256
+) -> bool
+    requires fidx < MAX_LOADED_FILES
+    terminates?
+{
     let base: u64 = fidx * 4;
-    ((pool.file_deps[base] & (~dm.w0)) == 0)
-        && ((pool.file_deps[base + 1] & (~dm.w1)) == 0)
-        && ((pool.file_deps[base + 2] & (~dm.w2)) == 0)
-        && ((pool.file_deps[base + 3] & (~dm.w3)) == 0)
+    ((pool.file_deps[base] & (~dm.w0)) == 0) && ((pool.file_deps[base + 1] & (~dm.w1)) == 0) && ((pool.file_deps[base + 2] & (~dm.w2)) == 0) && ((pool.file_deps[base + 3] & (~dm.w3)) == 0)
 }
 
-public machine find_loaded_file_slice(pool: @ProjectPool, pkg_id: u16, rel: @[u8]) -> u64 terminates? {
+public machine find_loaded_file_slice(
+    pool: @ProjectPool,
+    pkg_id: u16,
+    rel: @[u8]
+) -> u64
+    terminates?
+{
     walk(pool, pkg_id, rel, 0)
-    machine walk(pool: @ProjectPool, pkg_id: u16, rel: @[u8], i: u64) -> u64 terminates? {
+    machine walk(
+        pool: @ProjectPool,
+        pkg_id: u16,
+        rel: @[u8],
+        i: u64
+    ) -> u64
+        terminates?
+    {
         transition i < pool.file_count && i < MAX_LOADED_FILES {
             true -> step(pool, pkg_id, rel, i),
             _ -> 0
         }
     }
-    machine step(pool: @ProjectPool, pkg_id: u16, rel: @[u8], i: u64) -> u64
-    requires i < MAX_LOADED_FILES terminates? {
+    machine step(
+        pool: @ProjectPool,
+        pkg_id: u16,
+        rel: @[u8],
+        i: u64
+    ) -> u64
+        requires i < MAX_LOADED_FILES
+        terminates?
+    {
         transition pool.file_pkg[i] == pkg_id && buf_span_eq_lit(@pool.buf[..], pool.file_path_start[i], pool.file_path_len[i], rel) {
             true -> (i + 1),
             _ -> walk(pool, pkg_id, rel, i + 1)
@@ -1303,7 +1922,13 @@ public data DepVarBindState {
 
 // The selected file's declaration scope decides which machine receives the
 // plan. A nested machine named build belongs to its parent and cannot receive it.
-public machine build_entry_status(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> u8 terminates? {
+public machine build_entry_status(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> u8
+    terminates?
+{
     let parsed: bool = |index|::scan_declarations(src, ts, prog);
     let status: u8 = match parsed {
         true -> declared_build_entry(src, prog),
@@ -1313,7 +1938,10 @@ public machine build_entry_status(src: @[u8], ts: @|lex|::TokenStream, prog: @mu
     status
 }
 
-public machine merge_build_entries(previous: u8, batch: u8) -> u8 {
+public machine merge_build_entries(
+    previous: u8,
+    batch: u8
+) -> u8 {
     transition {
         previous == LOAD_ERR_NO_BUILD_ENTRY -> batch,
         batch == LOAD_ERR_NO_BUILD_ENTRY -> previous,
@@ -1321,33 +1949,93 @@ public machine merge_build_entries(previous: u8, batch: u8) -> u8 {
     }
 }
 
-public machine declared_build_entry(src: @[u8], prog: @|pops|::ProgramArena) -> u8 terminates? {
-    find_entry(src, prog, 1, 0)
+public machine empty_build_scope(
+) -> BuildSourceScope {
+    BuildSourceScope {
+        entry_status: LOAD_ERR_NO_BUILD_ENTRY,
+        declares_build_plan: false
+    }
+}
 
-    machine find_entry(src: @[u8], prog: @|pops|::ProgramArena, i: u64, found: u64) -> u8 terminates? {
-        transition {
-            i <= prog.decl_count && i < |arena|::MAX_DECLS -> inspect(src, prog, i, found),
-            found > 0 && found < |arena|::MAX_DECLS -> receiver(prog, found),
-            _ -> LOAD_ERR_NO_BUILD_ENTRY
+// Only the selected Build source can suppress installation of the Build prelude.
+public machine selected_build_entry(
+    scope: BuildSourceScope
+) -> u8 {
+    transition {
+        scope.entry_status == LOAD_ERR_NONE && scope.declares_build_plan -> LOAD_ERR_BUILD_PLAN_OWNER,
+        _ -> scope.entry_status
+    }
+}
+
+public machine declared_build_entry(
+    src: @[u8],
+    prog: @|pops|::ProgramArena
+) -> u8
+    terminates?
+{
+    selected_build_entry(inspect_build_scope(src, prog, empty_build_scope()))
+}
+
+public machine inspect_build_scope(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    prior: BuildSourceScope
+) -> BuildSourceScope
+    terminates?
+{
+    walk(src, prog, 1, prior)
+
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        i: u64,
+        scope: BuildSourceScope
+    ) -> BuildSourceScope
+        terminates?
+    {
+        transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
+            true -> inspect(src, prog, i, scope),
+            _ -> scope
         }
     }
-    machine inspect(src: @[u8], prog: @|pops|::ProgramArena, i: u64, found: u64) -> u8
-    requires i < |arena|::MAX_DECLS terminates? {
+    machine inspect(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        i: u64,
+        scope: BuildSourceScope
+    ) -> BuildSourceScope
+        requires i < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[i];
-        let free_build: bool = d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0
-            && d.name_start <= src.length && d.name_len <= src.length - d.name_start
-            && slice_eq_lit(@src[d.name_start..d.name_start + d.name_len], "build");
+        let free_build: bool = d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0 && buf_span_eq_lit(src, d.name_start, d.name_len, "build");
+        let local_plan: bool = d.kind == |arena|::DECL_DATA && d.parent_decl == 0 && buf_span_eq_lit(src, d.name_start, d.name_len, "BuildPlan");
+        let status: u8 = match free_build {
+            true -> merge_build_entries(scope.entry_status, receiver(prog, i)),
+            _ -> scope.entry_status
+        };
+        let next: BuildSourceScope = BuildSourceScope {
+            entry_status: status,
+            declares_build_plan: scope.declares_build_plan || local_plan
+        };
         transition {
-            free_build && found != 0 -> LOAD_ERR_AMBIGUOUS_BUILD,
-            free_build -> find_entry(src, prog, i + 1, i),
-            _ -> find_entry(src, prog, i + 1, found)
+            _ -> walk(src, prog, i + 1, next)
         }
     }
-    machine receiver(prog: @|pops|::ProgramArena, id: u64) -> u8
-    requires id < |arena|::MAX_DECLS terminates? {
+    machine receiver(
+        prog: @|pops|::ProgramArena,
+        id: u64
+    ) -> u8
+        requires id < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[id];
         transition d.body_len > 0 && d.param_count == 1 && d.first_param > 0 && d.first_param < |arena|::MAX_PARAMS {
-            true -> match (prog.param_flags[d.first_param] & |arena|::PARAM_ERASED) == 0 { true -> LOAD_ERR_NONE, _ -> LOAD_ERR_BUILD_RECEIVER },
+            true ->
+                match (prog.param_flags[d.first_param] & |arena|::PARAM_ERASED) == 0 {
+                    true -> LOAD_ERR_NONE,
+                    _ -> LOAD_ERR_BUILD_RECEIVER
+                },
             _ -> LOAD_ERR_BUILD_RECEIVER
         }
     }
@@ -1358,19 +2046,35 @@ public machine declared_build_entry(src: @[u8], prog: @|pops|::ProgramArena) -> 
 // All source products admit the indexed mathematical declarations before
 // interpreting or publishing. Streamed declarations own their source spans
 // from the indexing pass. Contiguous projects still have their entire index.
-public machine admit_declarations(pool: @mutable ProjectPool, program: @|pops|::ProgramArena) -> bool terminates? {
+public machine admit_declarations(
+    pool: @mutable ProjectPool,
+    program: @|pops|::ProgramArena
+) -> bool
+    terminates?
+{
     let size: u64 = pool.len;
     let collected: bool = pool.streaming_mode || (size <= POOL_CAP && collect_index(pool, program, size));
     collected && |proofs|::verify(@pool.declaration_proofs)
-    machine collect_index(pool: @mutable ProjectPool, program: @|pops|::ProgramArena, size: u64) -> bool
-    requires size <= POOL_CAP terminates? {
+    machine collect_index(
+        pool: @mutable ProjectPool,
+        program: @|pops|::ProgramArena,
+        size: u64
+    ) -> bool
+        requires size <= POOL_CAP
+        terminates?
+    {
         mutable targets: |proofs|::ResolvedImports;
         |proofs|::resolve_indexed_imports(@pool.buf[0..size], program, @mutable targets);
         |proofs|::collect(@mutable pool.declaration_proofs, @pool.buf[0..size], program, 0, @targets)
     }
 }
 
-public machine project_pool_has_target_entry(pool: @ProjectPool, target: u8) -> bool terminates? {
+public machine project_pool_has_target_entry(
+    pool: @ProjectPool,
+    target: u8
+) -> bool
+    terminates?
+{
     let tidx: u64 = target as u64;
     match tidx >= 1 && tidx <= 6 {
         true -> pool.target_entry_fid[tidx] > 0 && pool.target_entry_name_len[tidx] > 0,
@@ -1385,17 +2089,35 @@ public data DotBloom [copy] {
     w3: u64;
 }
 
-public machine dot_bloom_add(b: @mutable DotBloom, h: u64) terminates? {
+public machine dot_bloom_add(
+    b: @mutable DotBloom,
+    h: u64
+)
+    terminates?
+{
     let bit: u64 = 1u64 << (h & 63);
     match (h >> 6) & 3 {
-        0 -> { b.w0 = b.w0 | bit; },
-        1 -> { b.w1 = b.w1 | bit; },
-        2 -> { b.w2 = b.w2 | bit; },
-        _ -> { b.w3 = b.w3 | bit; }
+        0 -> {
+            b.w0 = b.w0 | bit;
+        },
+        1 -> {
+            b.w1 = b.w1 | bit;
+        },
+        2 -> {
+            b.w2 = b.w2 | bit;
+        },
+        _ -> {
+            b.w3 = b.w3 | bit;
+        }
     };
 }
 
-public machine dot_bloom_has(b: @DotBloom, h: u64) -> bool terminates? {
+public machine dot_bloom_has(
+    b: @DotBloom,
+    h: u64
+) -> bool
+    terminates?
+{
     let bit: u64 = 1u64 << (h & 63);
     match (h >> 6) & 3 {
         0 -> (b.w0 & bit) != 0,
@@ -1409,43 +2131,82 @@ public machine materialize_stream_boundaries(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
     sidx: @|pops|::StreamDeclIndex
-) terminates? {
+)
+    terminates?
+{
     let orig_decls: u64 = prog.decl_count;
     transition prog.effects.dirty != 0 && sidx.active != 0 && sidx.count > 0 && orig_decls > 0 {
         true -> walk_decls(src, prog, sidx, orig_decls, 1),
-        _ -> {}
+        _ -> {
+        }
     }
 
-    machine walk_decls(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, lim: u64, did: u64) terminates? {
+    machine walk_decls(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        lim: u64,
+        did: u64
+    )
+        terminates?
+    {
         transition did <= lim && did < |arena|::MAX_DECLS {
             true -> step_d(src, prog, sidx, lim, did),
-            _ -> {}
+            _ -> {
+            }
         }
-        machine step_d(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, lim: u64, did: u64)
-        requires did < |arena|::MAX_DECLS terminates? {
+        machine step_d(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex,
+            lim: u64,
+            did: u64
+        )
+            requires did < |arena|::MAX_DECLS
+            terminates?
+        {
             let fl: u8 = prog.effects.decl_op_flags[did];
             let rs: u64 = prog.effects.reaches_start[did];
             let rl: u64 = prog.effects.reaches_len[did];
             match (fl & |arena|::EFF_HAS_REACHES) != 0 && rl > 0 && rs <= src.length && rl <= src.length - rs {
                 true -> scan_list(src, prog, sidx, rs, rs + rl),
-                _ -> {}
+                _ -> {
+                }
             };
-            transition { _ -> walk_decls(src, prog, sidx, lim, did + 1) }
+            transition {
+                _ -> walk_decls(src, prog, sidx, lim, did + 1)
+            }
         }
     }
 
-    machine is_id_ch(b: u8) -> bool terminates? {
+    machine is_id_ch(
+        b: u8
+    ) -> bool
+        terminates?
+    {
         (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
     }
 
-    machine skip_sep(src: @[u8], i: u64, end: u64) -> u64
-    requires end <= src.length terminates? {
+    machine skip_sep(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> u64
+        requires end <= src.length
+        terminates?
+    {
         transition i < end {
             true -> step_s(src, i, end),
             _ -> i
         }
-        machine step_s(src: @[u8], i: u64, end: u64) -> u64
-        requires i < end, end <= src.length terminates? {
+        machine step_s(
+            src: @[u8],
+            i: u64,
+            end: u64
+        ) -> u64
+            requires i < end, end <= src.length
+            terminates?
+        {
             let b: u8 = src[i];
             transition b == 32 || b == 9 || b == 10 || b == 13 || b == 43 || b == 44 {
                 true -> skip_sep(src, i + 1, end),
@@ -1454,21 +2215,39 @@ public machine materialize_stream_boundaries(
         }
     }
 
-    machine skip_qual(src: @[u8], p: u64, end: u64) -> u64
-    requires end <= src.length terminates? {
+    machine skip_qual(
+        src: @[u8],
+        p: u64,
+        end: u64
+    ) -> u64
+        requires end <= src.length
+        terminates?
+    {
         transition p < end && src[p] == 124 {
             true -> find_cc(src, p + 1, end),
             _ -> p
         }
-        machine find_cc(src: @[u8], i: u64, end: u64) -> u64
-        requires end <= src.length terminates? {
+        machine find_cc(
+            src: @[u8],
+            i: u64,
+            end: u64
+        ) -> u64
+            requires end <= src.length
+            terminates?
+        {
             transition end >= 3 && i < end - 2 {
                 true -> step_cc(src, i, end),
                 _ -> i
             }
         }
-        machine step_cc(src: @[u8], i: u64, end: u64) -> u64
-        requires end >= 3, i < end - 2, end <= src.length terminates? {
+        machine step_cc(
+            src: @[u8],
+            i: u64,
+            end: u64
+        ) -> u64
+            requires end >= 3, i < end - 2, end <= src.length
+            terminates?
+        {
             transition src[i] == 124 && src[i + 1] == 58 && src[i + 2] == 58 {
                 true -> (i + 3),
                 _ -> find_cc(src, i + 1, end)
@@ -1476,14 +2255,26 @@ public machine materialize_stream_boundaries(
         }
     }
 
-    machine scan_id(src: @[u8], i: u64, end: u64) -> u64
-    requires end <= src.length terminates? {
+    machine scan_id(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> u64
+        requires end <= src.length
+        terminates?
+    {
         transition i < end {
             true -> step_i(src, i, end),
             _ -> i
         }
-        machine step_i(src: @[u8], i: u64, end: u64) -> u64
-        requires i < end, end <= src.length terminates? {
+        machine step_i(
+            src: @[u8],
+            i: u64,
+            end: u64
+        ) -> u64
+            requires i < end, end <= src.length
+            terminates?
+        {
             transition is_id_ch(src[i]) {
                 true -> scan_id(src, i + 1, end),
                 _ -> i
@@ -1491,62 +2282,130 @@ public machine materialize_stream_boundaries(
         }
     }
 
-    machine skip_gargs(src: @[u8], cur: u64, end: u64) -> u64
-    requires end <= src.length terminates? {
+    machine skip_gargs(
+        src: @[u8],
+        cur: u64,
+        end: u64
+    ) -> u64
+        requires end <= src.length
+        terminates?
+    {
         transition cur < end && src[cur] == 60 {
             true -> walk_g(src, cur + 1, end, 1),
             _ -> cur
         }
-        machine walk_g(src: @[u8], i: u64, end: u64, dep: u64) -> u64
-        requires end <= src.length terminates? {
+        machine walk_g(
+            src: @[u8],
+            i: u64,
+            end: u64,
+            dep: u64
+        ) -> u64
+            requires end <= src.length
+            terminates?
+        {
             transition i < end && dep > 0 {
                 true -> step_g(src, i, end, dep),
                 _ -> i
             }
         }
-        machine step_g(src: @[u8], i: u64, end: u64, dep: u64) -> u64
-        requires i < end, end <= src.length, dep > 0 terminates? {
+        machine step_g(
+            src: @[u8],
+            i: u64,
+            end: u64,
+            dep: u64
+        ) -> u64
+            requires i < end, end <= src.length, dep > 0
+            terminates?
+        {
             let b: u8 = src[i];
-            let nd: u64 = match b == 60 && dep < 16 { true -> dep + 1, _ -> match b == 62 { true -> dep - 1, _ -> dep } };
+            let nd: u64 = match b == 60 && dep < 16 {
+                true -> dep + 1,
+                _ ->
+                    match b == 62 {
+                        true -> dep - 1,
+                        _ -> dep
+                    }
+            };
             walk_g(src, i + 1, end, nd)
         }
     }
 
-    machine scan_list(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, cur: u64, end: u64)
-    requires end <= src.length terminates? {
+    machine scan_list(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        cur: u64,
+        end: u64
+    )
+        requires end <= src.length
+        terminates?
+    {
         let p: u64 = skip_sep(src, cur, end);
         transition p < end {
             true -> step_item(src, prog, sidx, p, end),
-            _ -> {}
+            _ -> {
+            }
         }
-        machine step_item(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, p: u64, end: u64)
-        requires p < end, end <= src.length terminates? {
+        machine step_item(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex,
+            p: u64,
+            end: u64
+        )
+            requires p < end, end <= src.length
+            terminates?
+        {
             let ns: u64 = skip_qual(src, p, end);
             let ie: u64 = scan_id(src, ns, end);
             let np: u64 = skip_gargs(src, ie, end);
-            let nl: u64 = match ie > ns { true -> ie - ns, _ -> 0 };
+            let nl: u64 = match ie > ns {
+                true -> ie - ns,
+                _ -> 0
+            };
             match nl > 0 && ns <= src.length && nl <= src.length - ns {
                 true -> ensure_boundary(src, prog, sidx, ns, nl),
-                _ -> {}
+                _ -> {
+                }
             };
             transition np > p {
                 true -> scan_list(src, prog, sidx, np, end),
-                _ -> {}
+                _ -> {
+                }
             }
         }
     }
 
-    machine find_sidx_boundary(sidx: @|pops|::StreamDeclIndex, h: u64) -> u64 terminates? {
+    machine find_sidx_boundary(
+        sidx: @|pops|::StreamDeclIndex,
+        h: u64
+    ) -> u64
+        terminates?
+    {
         let head: u64 = sidx.buckets[h & 8191] as u64;
         walk_b(sidx, h, head, 0)
-        machine walk_b(sidx: @|pops|::StreamDeclIndex, h: u64, slot: u64, steps: u64) -> u64 terminates? {
+        machine walk_b(
+            sidx: @|pops|::StreamDeclIndex,
+            h: u64,
+            slot: u64,
+            steps: u64
+        ) -> u64
+            terminates?
+        {
             transition slot > 0 && slot < 8192 && steps < 64 {
                 true -> step_b(sidx, h, slot, steps),
                 _ -> 0
             }
         }
-        machine step_b(sidx: @|pops|::StreamDeclIndex, h: u64, slot: u64, steps: u64) -> u64
-        requires slot < 8192, steps < 64 terminates? {
+        machine step_b(
+            sidx: @|pops|::StreamDeclIndex,
+            h: u64,
+            slot: u64,
+            steps: u64
+        ) -> u64
+            requires slot < 8192, steps < 64
+            terminates?
+        {
             let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
             transition e.kind == |arena|::DECL_BOUNDARY && e.name_hash == h {
                 true -> slot,
@@ -1555,15 +2414,32 @@ public machine materialize_stream_boundaries(
         }
     }
 
-    machine has_boundary_decl(src: @[u8], prog: @|pops|::ProgramArena, h: u64, k: u64) -> bool terminates? {
+    machine has_boundary_decl(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        h: u64,
+        k: u64
+    ) -> bool
+        terminates?
+    {
         transition k <= prog.decl_count && k < |arena|::MAX_DECLS {
             true -> step_hb(src, prog, h, k),
             _ -> false
         }
-        machine step_hb(src: @[u8], prog: @|pops|::ProgramArena, h: u64, k: u64) -> bool
-        requires k < |arena|::MAX_DECLS terminates? {
+        machine step_hb(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            h: u64,
+            k: u64
+        ) -> bool
+            requires k < |arena|::MAX_DECLS
+            terminates?
+        {
             let d: |ptab|::Decl = prog.decls[k];
-            let nh: u64 = match d.name_len > 0 { true -> |arena|::fnv1a_span(src, d.name_start, d.name_len), _ -> d.name_start };
+            let nh: u64 = match d.name_len > 0 {
+                true -> |arena|::fnv1a_span(src, d.name_start, d.name_len),
+                _ -> d.name_start
+            };
             transition d.kind == |arena|::DECL_BOUNDARY && nh == h {
                 true -> true,
                 _ -> has_boundary_decl(src, prog, h, k + 1)
@@ -1571,24 +2447,50 @@ public machine materialize_stream_boundaries(
         }
     }
 
-    machine ensure_boundary(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, ns: u64, nl: u64)
-    requires nl > 0, ns <= src.length, nl <= src.length - ns terminates? {
+    machine ensure_boundary(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        ns: u64,
+        nl: u64
+    )
+        requires nl > 0, ns <= src.length, nl <= src.length - ns
+        terminates?
+    {
         let h: u64 = |arena|::fnv1a_span(src, ns, nl);
         let ex: bool = has_boundary_decl(src, prog, h, 1);
         transition !ex && prog.decl_count < |arena|::MAX_DECLS - 1 {
             true -> try_add(src, prog, sidx, h, ns, nl),
-            _ -> {}
+            _ -> {
+            }
         }
-        machine try_add(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, h: u64, ns: u64, nl: u64)
-        requires nl > 0, ns <= src.length, nl <= src.length - ns, prog.decl_count < |arena|::MAX_DECLS - 1 terminates? {
+        machine try_add(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex,
+            h: u64,
+            ns: u64,
+            nl: u64
+        )
+            requires nl > 0, ns <= src.length, nl <= src.length - ns, prog.decl_count < |arena|::MAX_DECLS - 1
+            terminates?
+        {
             let slot: u64 = find_sidx_boundary(sidx, h);
             transition slot > 0 && slot < 8192 {
                 true -> do_add(src, prog, ns, nl),
-                _ -> {}
+                _ -> {
+                }
             }
         }
-        machine do_add(src: @[u8], prog: @mutable |pops|::ProgramArena, ns: u64, nl: u64)
-        requires nl > 0, ns <= src.length, nl <= src.length - ns, prog.decl_count < |arena|::MAX_DECLS - 1 terminates? {
+        machine do_add(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            ns: u64,
+            nl: u64
+        )
+            requires nl > 0, ns <= src.length, nl <= src.length - ns, prog.decl_count < |arena|::MAX_DECLS - 1
+            terminates?
+        {
             let d: |ptab|::Decl = |ptab|::Decl {
                 kind: |arena|::DECL_BOUNDARY,
                 flags: |arena|::FLAG_PUBLIC,
@@ -1627,17 +2529,22 @@ public machine materialize_stream_boundaries(
             match pushed && new_did > 0 && new_did < |arena|::MAX_DECLS {
                 true -> {
                     let raw_bit: u8 = prog.effects.next_boundary_bit;
-                    let bit: u8 = match raw_bit < 2 { true -> 2, _ -> raw_bit };
+                    let bit: u8 = match raw_bit < 2 {
+                        true -> 2,
+                        _ -> raw_bit
+                    };
                     match bit <= 63 {
                         true -> {
                             prog.effects.next_boundary_bit = bit + 1;
                             prog.effects.boundary_bit[new_did] = bit;
                             prog.effects.boundary_parent_mask[new_did] = |arena|::bit_u64(bit);
                         },
-                        _ -> {}
+                        _ -> {
+                        }
                     };
                 },
-                _ -> {}
+                _ -> {
+                }
             };
         }
     }
@@ -1645,21 +2552,21 @@ public machine materialize_stream_boundaries(
 
 public const STREAM_MODE_CHECK: u8 = 1;
 public const STREAM_MODE_BUILD: u8 = 2;
-public const STREAM_MODE_SCAN: u8  = 3;
+public const STREAM_MODE_SCAN: u8 = 3;
 
-public const STREAM_FAIL_NONE: u8  = 0;
-public const STREAM_FAIL_IO: u8    = 1;
+public const STREAM_FAIL_NONE: u8 = 0;
+public const STREAM_FAIL_IO: u8 = 1;
 public const STREAM_FAIL_INDEX: u8 = 2;
 public const STREAM_FAIL_LOWER: u8 = 3;
 public const STREAM_FAIL_CHECK: u8 = 4;
-public const STREAM_FAIL_EMIT: u8  = 5;
+public const STREAM_FAIL_EMIT: u8 = 5;
 // Lowering records internal details separately from language diagnostics with the same number.
 public const STREAM_FAIL_LOWER_DETAIL: u8 = 6;
 
-public const STREAM_CODE_CAP: u64    = 16777216; // 16 MiB of linked machine code across all emitted batches
-public const STREAM_MAX_SYMS: u64    = 16384;    // Global symbol-offset table (1..16383)
-public const STREAM_SYM_BUCKETS: u64 = 32768;    // Power-of-2 hash buckets
-public const STREAM_MAX_FIXUPS: u64  = 65536;    // Global cross-batch and import fixups
+public const STREAM_CODE_CAP: u64 = 16777216; // 16 MiB of linked machine code across all emitted batches
+public const STREAM_MAX_SYMS: u64 = 16384; // Global symbol-offset table (1..16383)
+public const STREAM_SYM_BUCKETS: u64 = 32768; // Power-of-2 hash buckets
+public const STREAM_MAX_FIXUPS: u64 = 65536; // Global cross-batch and import fixups
 
 public data StreamLinkView {
     file: |fs|::File;
@@ -1684,7 +2591,11 @@ public data StreamLinkView {
     ok: bool;
 }
 
-public machine stream_link_disabled(link: @mutable StreamLinkView) terminates? {
+public machine stream_link_disabled(
+    link: @mutable StreamLinkView
+)
+    terminates?
+{
     link.out_view = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 1, 1, 0);
     link.enabled = false;
     link.sym_count = 0;
@@ -1698,7 +2609,12 @@ public machine stream_link_disabled(link: @mutable StreamLinkView) terminates? {
     link.ok = true;
 }
 
-public machine stream_link_init(link: @mutable StreamLinkView, file: |fs|::File) terminates? {
+public machine stream_link_init(
+    link: @mutable StreamLinkView,
+    file: |fs|::File
+)
+    terminates?
+{
     link.file = file;
     link.out_view = |slab|::out_view_init(|slab|::SLAB_MODE_FILE, STREAM_CODE_CAP, STREAM_MAX_FIXUPS, 0);
     link.enabled = true;
@@ -1714,28 +2630,54 @@ public machine stream_link_init(link: @mutable StreamLinkView, file: |fs|::File)
     clear_buckets(link, 0);
     clear_emitted(link, 0);
 
-    machine clear_buckets(link: @mutable StreamLinkView, i: u64) terminates? {
+    machine clear_buckets(
+        link: @mutable StreamLinkView,
+        i: u64
+    )
+        terminates?
+    {
         transition i < STREAM_SYM_BUCKETS {
             true -> step_b(link, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_b(link: @mutable StreamLinkView, i: u64)
-    requires i < STREAM_SYM_BUCKETS terminates? {
+    machine step_b(
+        link: @mutable StreamLinkView,
+        i: u64
+    )
+        requires i < STREAM_SYM_BUCKETS
+        terminates?
+    {
         link.sym_buckets[i] = 0;
-        transition { _ -> clear_buckets(link, i + 1) }
+        transition {
+            _ -> clear_buckets(link, i + 1)
+        }
     }
-    machine clear_emitted(link: @mutable StreamLinkView, i: u64) terminates? {
+    machine clear_emitted(
+        link: @mutable StreamLinkView,
+        i: u64
+    )
+        terminates?
+    {
         transition i < STREAM_MAX_SYMS {
             true -> step_e(link, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_e(link: @mutable StreamLinkView, i: u64)
-    requires i < STREAM_MAX_SYMS terminates? {
+    machine step_e(
+        link: @mutable StreamLinkView,
+        i: u64
+    )
+        requires i < STREAM_MAX_SYMS
+        terminates?
+    {
         link.decl_emitted[i] = 0;
         link.decl_offsets[i] = 0;
-        transition { _ -> clear_emitted(link, i + 1) }
+        transition {
+            _ -> clear_emitted(link, i + 1)
+        }
     }
 }
 
@@ -1745,7 +2687,9 @@ public machine stream_sym_intern(
     fhash: u32,
     phash: u64,
     nhash: u64
-) -> u32 terminates? {
+) -> u32
+    terminates?
+{
     let fh64: u64 = fhash as u64;
     let pk64: u64 = pkg_id as u64;
     let h: u64 = (nhash ^ (phash >> 7) ^ (phash >> 17) ^ (fh64 << 1) ^ (fh64 >> 13) ^ (pk64 << 5)) & 32767;
@@ -1760,25 +2704,52 @@ public machine stream_sym_intern(
             0
         }
     }
-    machine probe(link: @StreamLinkView, pkg_id: u16, fhash: u32, phash: u64, nhash: u64, cur: u64, steps: u64) -> u32 terminates? {
+    machine probe(
+        link: @StreamLinkView,
+        pkg_id: u16,
+        fhash: u32,
+        phash: u64,
+        nhash: u64,
+        cur: u64,
+        steps: u64
+    ) -> u32
+        terminates?
+    {
         transition cur > 0 && cur < STREAM_MAX_SYMS && steps < 128 {
             true -> step_p(link, pkg_id, fhash, phash, nhash, cur, steps),
             _ -> 0
         }
     }
-    machine step_p(link: @StreamLinkView, pkg_id: u16, fhash: u32, phash: u64, nhash: u64, cur: u64, steps: u64) -> u32
-    requires cur < STREAM_MAX_SYMS, steps < 128 terminates? {
-        let hit: bool = link.sym_pkg[cur] == pkg_id
-            && link.sym_fhash[cur] == fhash
-            && link.sym_phash[cur] == phash
-            && link.sym_nhash[cur] == nhash;
+    machine step_p(
+        link: @StreamLinkView,
+        pkg_id: u16,
+        fhash: u32,
+        phash: u64,
+        nhash: u64,
+        cur: u64,
+        steps: u64
+    ) -> u32
+        requires cur < STREAM_MAX_SYMS, steps < 128
+        terminates?
+    {
+        let hit: bool = link.sym_pkg[cur] == pkg_id && link.sym_fhash[cur] == fhash && link.sym_phash[cur] == phash && link.sym_nhash[cur] == nhash;
         transition hit {
             true -> cur as u32,
             _ -> probe(link, pkg_id, fhash, phash, nhash, link.sym_next[cur] as u64, steps + 1)
         }
     }
-    machine insert_sym(link: @mutable StreamLinkView, h: u64, head: u64, pkg_id: u16, fhash: u32, phash: u64, nhash: u64) -> u32
-    requires h < STREAM_SYM_BUCKETS, link.sym_count < STREAM_MAX_SYMS - 1 terminates? {
+    machine insert_sym(
+        link: @mutable StreamLinkView,
+        h: u64,
+        head: u64,
+        pkg_id: u16,
+        fhash: u32,
+        phash: u64,
+        nhash: u64
+    ) -> u32
+        requires h < STREAM_SYM_BUCKETS, link.sym_count < STREAM_MAX_SYMS - 1
+        terminates?
+    {
         let nid: u64 = link.sym_count + 1;
         link.sym_count = nid;
         link.sym_pkg[nid] = pkg_id;
@@ -1793,40 +2764,70 @@ public machine stream_sym_intern(
     }
 }
 
-public machine compute_parent_hash(src: @[u8], prog: @|pops|::ProgramArena, did: u64, depth: u64) -> u64
-requires did < |arena|::MAX_DECLS terminates? {
+public machine compute_parent_hash(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    did: u64,
+    depth: u64
+) -> u64
+    requires did < |arena|::MAX_DECLS
+    terminates?
+{
     walk_ph(src, prog, did, depth, 0)
-    machine walk_ph(src: @[u8], prog: @|pops|::ProgramArena, cur: u64, depth: u64, acc: u64) -> u64
-    requires cur < |arena|::MAX_DECLS terminates? {
+    machine walk_ph(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        cur: u64,
+        depth: u64,
+        acc: u64
+    ) -> u64
+        requires cur < |arena|::MAX_DECLS
+        terminates?
+    {
         let par: u64 = prog.decls[cur].parent_decl;
         transition par > 0 && par < |arena|::MAX_DECLS && depth < 16 {
             true -> step_ph(src, prog, par, depth, acc),
             _ -> acc
         }
     }
-    machine step_ph(src: @[u8], prog: @|pops|::ProgramArena, par: u64, depth: u64, acc: u64) -> u64
-    requires par < |arena|::MAX_DECLS, depth < 16 terminates? {
+    machine step_ph(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        par: u64,
+        depth: u64,
+        acc: u64
+    ) -> u64
+        requires par < |arena|::MAX_DECLS, depth < 16
+        terminates?
+    {
         let pd: |ptab|::Decl = prog.decls[par];
         let pnh: u64 = |arena|::fnv1a_span(src, pd.name_start, pd.name_len);
         let nacc: u64 = (pnh ^ (acc >> 5) ^ ((acc & 4294967295u64) << 7)) | 1;
-        transition { _ -> walk_ph(src, prog, par, depth + 1, nacc) }
+        transition {
+            _ -> walk_ph(src, prog, par, depth + 1, nacc)
+        }
     }
 }
 
-public machine is_entry_decl_link(pool: @ProjectPool, src: @[u8], d: |ptab|::Decl) -> bool terminates? {
+public machine is_entry_decl_link(
+    pool: @ProjectPool,
+    src: @[u8],
+    d: |ptab|::Decl
+) -> bool
+    terminates?
+{
     let es: u64 = pool.entry_name_start;
     let el: u64 = pool.entry_name_len;
     transition {
         el > 0 && es <= POOL_CAP && el <= POOL_CAP - es && d.name_start <= src.length && d.name_len <= src.length - d.name_start ->
-            slice_eq_lit(@src[d.name_start .. d.name_start + d.name_len], @pool.buf[es .. es + el]),
+            slice_eq_lit(@src[d.name_start..d.name_start + d.name_len], @pool.buf[es..es + el]),
         d.name_start <= src.length && d.name_len <= src.length - d.name_start ->
-            (slice_eq_lit(@src[d.name_start .. d.name_start + d.name_len], "entry_start")
-                || slice_eq_lit(@src[d.name_start .. d.name_start + d.name_len], "main")),
+            (slice_eq_lit(@src[d.name_start..d.name_start + d.name_len], "entry_start") || slice_eq_lit(@src[d.name_start..d.name_start + d.name_len], "main")),
         _ -> false
     }
 }
 
-public const MAX_SCAN_FAIL_LOG: u64     = 512;
+public const MAX_SCAN_FAIL_LOG: u64 = 512;
 public const SCAN_FAIL_NAME_STRIDE: u64 = 32;
 
 public data StreamPassStats {
@@ -1868,7 +2869,11 @@ public data BatchRetryState {
     round_passed: u64;
 }
 
-public machine reset_stream_pass_stats(stats: @mutable StreamPassStats) terminates? {
+public machine reset_stream_pass_stats(
+    stats: @mutable StreamPassStats
+)
+    terminates?
+{
     stats.pass2_files = 0;
     stats.pass2_machines = 0;
     stats.pass3_machines = 0;
@@ -1885,66 +2890,154 @@ public machine reset_stream_pass_stats(stats: @mutable StreamPassStats) terminat
     stats.fail_log_count = 0;
     stats.ok = true;
     clear_f(stats, 0);
-    machine clear_f(stats: @mutable StreamPassStats, i: u64) terminates? {
+    machine clear_f(
+        stats: @mutable StreamPassStats,
+        i: u64
+    )
+        terminates?
+    {
         transition i < 256 {
             true -> step_c(stats, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_c(stats: @mutable StreamPassStats, i: u64)
-    requires i < 256 terminates? {
+    machine step_c(
+        stats: @mutable StreamPassStats,
+        i: u64
+    )
+        requires i < 256
+        terminates?
+    {
         stats.file_fail_stage[i] = 0;
         stats.file_fail_err[i] = 0;
         stats.file_fail_pos[i] = 0;
         stats.file_fail_cnt[i] = 0;
         stats.file_pass_cnt[i] = 0;
-        transition { _ -> clear_f(stats, i + 1) }
+        transition {
+            _ -> clear_f(stats, i + 1)
+        }
     }
 }
 
 public machine publish_batch_ret_sums_to_sidx(
-    src: @[u8], prog: @|pops|::ProgramArena, sidx: @mutable |pops|::StreamDeclIndex,
-    pkg_id: u16, fhash: u32, lim: u64, did: u64, cs: @|cst|::CheckState
-) terminates? {
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    pkg_id: u16,
+    fhash: u32,
+    lim: u64,
+    did: u64,
+    cs: @|cst|::CheckState
+)
+    terminates?
+{
     transition did <= lim && did < |arena|::MAX_DECLS {
         true -> step_pub(src, prog, sidx, pkg_id, fhash, lim, did, cs),
-        _ -> {}
+        _ -> {
+        }
     }
     machine step_pub(
-        src: @[u8], prog: @|pops|::ProgramArena, sidx: @mutable |pops|::StreamDeclIndex,
-        pkg_id: u16, fhash: u32, lim: u64, did: u64, cs: @|cst|::CheckState
-    ) requires did < |arena|::MAX_DECLS terminates? {
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex,
+        pkg_id: u16,
+        fhash: u32,
+        lim: u64,
+        did: u64,
+        cs: @|cst|::CheckState
+    )
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[did];
         match d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0 && d.name_len > 0 && (cs.ret_sum_valid[did] & 1) != 0 {
-            true -> update_sidx_ret(sidx, |arena|::fnv1a_span(src, d.name_start, d.name_len), pkg_id, fhash, cs.ret_sum_lo[did], cs.ret_sum_hi[did], cs.ret_sum_valid[did], cs.ret_ge_param_mask[did], cs.ret_le_param_mask[did]),
-            _ -> {}
+            true ->
+                update_sidx_ret(
+                    sidx,
+                    |arena|::fnv1a_span(src, d.name_start, d.name_len),
+                    pkg_id,
+                    fhash,
+                    cs.ret_sum_lo[did],
+                    cs.ret_sum_hi[did],
+                    cs.ret_sum_valid[did],
+                    cs.ret_ge_param_mask[did],
+                    cs.ret_le_param_mask[did]
+                ),
+            _ -> {
+            }
         };
-        transition { _ -> publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, lim, did + 1, cs) }
+        transition {
+            _ -> publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, lim, did + 1, cs)
+        }
     }
-    machine update_sidx_ret(sidx: @mutable |pops|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, lo: u64, hi: u64, valid: u8, ge_mask: u8, le_mask: u8) terminates? {
+    machine update_sidx_ret(
+        sidx: @mutable |pops|::StreamDeclIndex,
+        nh: u64,
+        pkg_id: u16,
+        fhash: u32,
+        lo: u64,
+        hi: u64,
+        valid: u8,
+        ge_mask: u8,
+        le_mask: u8
+    )
+        terminates?
+    {
         let head: u64 = sidx.buckets[nh & 8191] as u64;
         walk_b(sidx, nh, pkg_id, fhash, lo, hi, valid, ge_mask, le_mask, head, 0)
-        machine walk_b(sidx: @mutable |pops|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, lo: u64, hi: u64, valid: u8, ge_mask: u8, le_mask: u8, cur: u64, hops: u64) terminates? {
+        machine walk_b(
+            sidx: @mutable |pops|::StreamDeclIndex,
+            nh: u64,
+            pkg_id: u16,
+            fhash: u32,
+            lo: u64,
+            hi: u64,
+            valid: u8,
+            ge_mask: u8,
+            le_mask: u8,
+            cur: u64,
+            hops: u64
+        )
+            terminates?
+        {
             transition cur > 0 && cur < 8192 && hops < 64 {
                 true -> chk_b(sidx, nh, pkg_id, fhash, lo, hi, valid, ge_mask, le_mask, cur, hops),
-                _ -> {}
+                _ -> {
+                }
             }
         }
-        machine chk_b(sidx: @mutable |pops|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, lo: u64, hi: u64, valid: u8, ge_mask: u8, le_mask: u8, cur: u64, hops: u64)
-        requires cur < 8192, hops < 64 terminates? {
+        machine chk_b(
+            sidx: @mutable |pops|::StreamDeclIndex,
+            nh: u64,
+            pkg_id: u16,
+            fhash: u32,
+            lo: u64,
+            hi: u64,
+            valid: u8,
+            ge_mask: u8,
+            le_mask: u8,
+            cur: u64,
+            hops: u64
+        )
+            requires cur < 8192, hops < 64
+            terminates?
+        {
             let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
             let nxt: u64 = sidx.next_chain[cur] as u64;
             transition e.name_hash == nh && e.kind == |arena|::DECL_MACHINE && e.pkg_id == pkg_id && e.file_path_hash == fhash {
-                true -> match e.ret_ty != 100 && e.ret_ty != 6 && e.ret_ty != 0 && e.ret_ty != 1 {
-                    true -> {
-                        sidx.entries[cur].const_val = hi;
-                        sidx.entries[cur].ret_lo = lo;
-                        sidx.entries[cur].ret_valid = valid;
-                        sidx.entries[cur].copy_kind = 1 | ((ge_mask & 127) << 1);
-                        sidx.entries[cur].ret_le_mask = le_mask;
+                true ->
+                    match e.ret_ty != 100 && e.ret_ty != 6 && e.ret_ty != 0 && e.ret_ty != 1 {
+                        true -> {
+                            sidx.entries[cur].const_val = hi;
+                            sidx.entries[cur].ret_lo = lo;
+                            sidx.entries[cur].ret_valid = valid;
+                            sidx.entries[cur].copy_kind = 1 | ((ge_mask & 127) << 1);
+                            sidx.entries[cur].ret_le_mask = le_mask;
+                        },
+                        _ -> {
+                        }
                     },
-                    _ -> {}
-                },
                 _ -> walk_b(sidx, nh, pkg_id, fhash, lo, hi, valid, ge_mask, le_mask, nxt, hops + 1)
             }
         }
@@ -1959,7 +3052,9 @@ public machine resolve_batch_decl_sym(
     cur_fhash: u32,
     did: u64,
     link: @mutable StreamLinkView
-) -> u32 terminates? {
+) -> u32
+    terminates?
+{
     transition did > 0 && did < |arena|::MAX_DECLS {
         true -> do_res(src, prog, sidx, cur_pkg, cur_fhash, did, link),
         _ -> {
@@ -1976,7 +3071,9 @@ public machine resolve_batch_decl_sym(
         did: u64,
         link: @mutable StreamLinkView
     ) -> u32
-    requires did < |arena|::MAX_DECLS terminates? {
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[did];
         let nh: u64 = |arena|::fnv1a_span(src, d.name_start, d.name_len);
         let sat_ph: u64 = match d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS {
@@ -1995,9 +3092,18 @@ public machine resolve_batch_decl_sym(
             }
         }
     }
-    machine sat_parent_hash(src: @[u8], pd: |ptab|::Decl) -> u64 terminates? {
+    machine sat_parent_hash(
+        src: @[u8],
+        pd: |ptab|::Decl
+    ) -> u64
+        terminates?
+    {
         match pd.kind == |arena|::DECL_SATISFIES {
-            true -> match pd.name_len > 0 { true -> |arena|::fnv1a_span(src, pd.name_start, pd.name_len), _ -> pd.name_start },
+            true ->
+                match pd.name_len > 0 {
+                    true -> |arena|::fnv1a_span(src, pd.name_start, pd.name_len),
+                    _ -> pd.name_start
+                },
             _ -> 0
         }
     }
@@ -2010,7 +3116,9 @@ public machine resolve_batch_decl_sym(
         nh: u64,
         link: @mutable StreamLinkView
     ) -> u32
-    requires fid < |arena|::MAX_FILES terminates? {
+        requires fid < |arena|::MAX_FILES
+        terminates?
+    {
         let sf: |ptab|::SourceFile = prog.files[fid];
         let fp_pkg: u16 = prog.mods.file_pkg_id[fid];
         let fp_hash: u32 = |arena|::fnv1a_span32(src, sf.path_start, sf.path_len);
@@ -2022,7 +3130,15 @@ public machine resolve_batch_decl_sym(
             true -> {
                 let s1: u64 = |arena|::stream_decl_lookup(sidx, fp_pkg, fp_hash, nh, |arena|::DECL_MACHINE, false);
                 match s1 == 0 && fp_pkg == |arena|::PKG_OMEGA && prog.file_count >= 1 && sf.path_len > 0 {
-                    true -> |arena|::stream_decl_lookup(sidx, fp_pkg, |arena|::omega_rel_fhash32(src, prog, 1, sf.path_start, sf.path_len), nh, |arena|::DECL_MACHINE, false),
+                    true ->
+                        |arena|::stream_decl_lookup(
+                            sidx,
+                            fp_pkg,
+                            |arena|::omega_rel_fhash32(src, prog, 1, sf.path_start, sf.path_len),
+                            nh,
+                            |arena|::DECL_MACHINE,
+                            false
+                        ),
                     _ -> s1
                 }
             },
@@ -2034,67 +3150,92 @@ public machine resolve_batch_decl_sym(
             _ -> stream_sym_intern(link, fp_pkg, fp_hash, sat_ph, nh)
         }
     }
-    machine intern_sat_from_slot(sidx: @|pops|::StreamDeclIndex, slot: u64, sat_ph: u64, nh: u64, link: @mutable StreamLinkView) -> u32
-    requires slot < 8192 terminates? {
+    machine intern_sat_from_slot(
+        sidx: @|pops|::StreamDeclIndex,
+        slot: u64,
+        sat_ph: u64,
+        nh: u64,
+        link: @mutable StreamLinkView
+    ) -> u32
+        requires slot < 8192
+        terminates?
+    {
         let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
         stream_sym_intern(link, e.pkg_id, e.file_path_hash, sat_ph, nh)
     }
-    machine intern_from_slot(sidx: @|pops|::StreamDeclIndex, slot: u64, link: @mutable StreamLinkView) -> u32
-    requires slot < 8192 terminates? {
+    machine intern_from_slot(
+        sidx: @|pops|::StreamDeclIndex,
+        slot: u64,
+        link: @mutable StreamLinkView
+    ) -> u32
+        requires slot < 8192
+        terminates?
+    {
         let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
         stream_sym_intern(link, e.pkg_id, e.file_path_hash, 0, e.name_hash)
     }
 }
 
 // `omega --check` with no path argument: search CWD and up to 8 ancestors for `build.omg`.
-public machine find_enclosing_build(out_path: @mutable [u8]) -> u64
-blocks?
-reaches |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
-    blocks? walk(0, out_path)
-    machine walk(depth: u64, out_path: @mutable [u8]) -> u64
+public machine find_enclosing_build(
+    out_path: @mutable [u8]
+) -> u64
     blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    blocks? walk(0, out_path)
+    machine walk(
+        depth: u64,
+        out_path: @mutable [u8]
+    ) -> u64
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         transition depth <= 8 {
             true -> blocks? try_depth(depth, out_path),
             _ -> 0
         }
     }
-    machine try_depth(depth: u64, out_path: @mutable [u8]) -> u64
-    requires depth <= 8
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+    machine try_depth(
+        depth: u64,
+        out_path: @mutable [u8]
+    ) -> u64
+        requires depth <= 8
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let pfx_len: u64 = build_up_prefix(depth, out_path);
         blocks? check_cand(depth, out_path, pfx_len)
     }
-    machine check_cand(depth: u64, out_path: @mutable [u8], pfx_len: u64) -> u64
-    requires depth <= 8, pfx_len <= out_path.length
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+    machine check_cand(
+        depth: u64,
+        out_path: @mutable [u8],
+        pfx_len: u64
+    ) -> u64
+        requires depth <= 8, pfx_len <= out_path.length
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let total: u64 = pathbuf_append(out_path, pfx_len, "build.omg");
         transition total <= out_path.length {
             true -> blocks? test_it(depth, out_path, total),
             _ -> 0
         }
     }
-    machine test_it(depth: u64, out_path: @mutable [u8], total: u64) -> u64
-    requires depth <= 8, total <= out_path.length
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+    machine test_it(
+        depth: u64,
+        out_path: @mutable [u8],
+        total: u64
+    ) -> u64
+        requires depth <= 8, total <= out_path.length
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let found: bool = blocks? probe_file_exists(@out_path[0..total]);
         transition found {
             true -> total,
