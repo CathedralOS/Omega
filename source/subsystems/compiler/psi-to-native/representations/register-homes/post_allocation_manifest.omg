@@ -149,3 +149,24 @@ public machine manifest_eq(
         @b.statistics
     )
 }
+
+public machine allocation_publication_facts_retain(
+    manifest_handle: u64,
+    selections_identity: [u8; 32],
+    budget: |bud|::OptimizationWorkBudget
+) -> AllocationPublicationFacts {
+    AllocationPublicationFacts {
+        manifest_handle: manifest_handle,
+        selections_identity: selections_identity,
+        budget: budget
+    }
+}
+
+public machine allocation_publication_facts_eq(
+    a: @AllocationPublicationFacts,
+    b: @AllocationPublicationFacts
+) -> bool
+    terminates?
+{
+    a.manifest_handle == b.manifest_handle && digest32_eq(@a.selections_identity, @b.selections_identity) && |bud|::budget_equals(a.budget, b.budget)
+}

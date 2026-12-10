@@ -4,6 +4,7 @@
 
 use {backend_register_model}/register_vocabulary.omg as rv;
 use {backend_target}/target_profile.omg as tp;
+use {operation_evidence}/provenance.omg as prov;
 use {optimization_core}/budget.omg as bud;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/digest_encoder.omg as dde;
@@ -11,6 +12,7 @@ use constraints.omg as con;
 use literal_fold.omg as lf;
 use post_allocation_manifest.omg as man;
 use recovery.omg as rec;
+use register_homes.omg as rh;
 
 public data RegisterHomesTestBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -20,6 +22,11 @@ public data RegisterHomesTestBufs {
     xform_pool_b: [u8; 8];
     raw_expected: [u8; 256];
     funcs: [|rec|::FunctionRegisterHomes; 4];
+    homes: [|rec|::VirtualRegisterHome; 8];
+    legality_funcs: [|con|::FunctionAllocationLegality; 4];
+    callee_funcs: [|rh|::FunctionAllocatedCalleeSavedRequirements; 4];
+    copies: [|rec|::FixedViewCopy; 2];
+    copy_dests: [|rec|::FixedViewCopyDestination; 4];
 }
 
 public trait RegisterHomesTests {
@@ -378,4 +385,225 @@ public machine test_homes_lookup_and_fixed_view_copy_comparison(
     require_true(|rec|::fixed_view_copy_plan_headers_eq(@base_hdr, @base_hdr));
     require_true(!|rec|::fixed_view_copy_plan_headers_eq(@base_hdr, @diff_src));
     require_true(!|rec|::fixed_view_copy_plan_headers_eq(@base_hdr, @diff_tx));
+
+    mutable diff_env: |rec|::FixedViewCopyPlanHeader = base_hdr;
+    diff_env.register_environment = filled32(99u8);
+    require_true(!|rec|::fixed_view_copy_plan_headers_eq(@base_hdr, @diff_env));
+
+    // Full FixedViewCopyPlan comparison including destination slices.
+    bufs.copy_dests[0] = |rec|::FixedViewCopyDestination {
+        site: |con|::VirtualFixedConstraintSite {
+            kind: |con|::FIXED_SITE_OPERAND,
+            position: 4u32,
+            point: 5u32,
+            instruction: 6u32,
+            operand: 0u16,
+            access: 0u8
+        },
+        block: 8u32,
+        view: 7u16
+    };
+    bufs.copy_dests[1] = |rec|::FixedViewCopyDestination {
+        site: |con|::VirtualFixedConstraintSite {
+            kind: |con|::FIXED_SITE_OPERAND,
+            position: 9u32,
+            point: 10u32,
+            instruction: 11u32,
+            operand: 0u16,
+            access: 0u8
+        },
+        block: 12u32,
+        view: 7u16
+    };
+    bufs.copies[0] = |rec|::FixedViewCopy {
+        function_index: 0u32,
+        machine: 1u64,
+        source_virtual_register: 1u32,
+        source_value: 2u64,
+        source_definition_site: |prov|::ValueDefinitionSite {
+            kind: |prov|::DEF_FUNC_PARAM,
+            block: 0u64,
+            position_or_node: 1u32
+        },
+        from_view: 3u16,
+        to_view: 7u16,
+        insertion_block: 8u32,
+        before_instruction: 6u32,
+        destinations: |rv|::SliceRange { start: 0u64, end: 2u64 },
+        copy_instruction: 9u32,
+        result_virtual_register: 10u32,
+        copy_constraint_family: 1u8,
+        copy_constraint_variant: 11u32
+    };
+    bufs.copies[1] = bufs.copies[0];
+    bufs.copies[1].to_view = 9u16;
+
+    mutable diff_copy_hdr: |rec|::FixedViewCopyPlanHeader = base_hdr;
+    diff_copy_hdr.copies = |rv|::SliceRange { start: 1u64, end: 2u64 };
+    require_true(|rec|::fixed_view_copy_plan_eq(@base_hdr, @base_hdr, @bufs.copies[..], @bufs.copies[..], @bufs.copy_dests[..], @bufs.copy_dests[..]));
+    require_true(!|rec|::fixed_view_copy_plan_eq(@base_hdr, @diff_copy_hdr, @bufs.copies[..], @bufs.copies[..], @bufs.copy_dests[..], @bufs.copy_dests[..]));
+}
+
+public machine test_register_home_plan_dense_sparse_and_handles(
+    bufs: @mutable RegisterHomesTestBufs
+)
+    satisfies RegisterHomesTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.homes[0] = |rec|::VirtualRegisterHome { virtual_register: 0u32, class_id: 0u16, view: 1u16 };
+    bufs.homes[1] = |rec|::VirtualRegisterHome { virtual_register: 1u32, class_id: 0u16, view: 2u16 };
+    bufs.homes[2] = |rec|::VirtualRegisterHome { virtual_register: 2u32, class_id: 0u16, view: 3u16 };
+    bufs.homes[3] = |rec|::VirtualRegisterHome { virtual_register: 2u32, class_id: 0u16, view: 9u16 };
+
+    // Dense 1-based machines (1, 2) + sparse machine (9).
+    bufs.funcs[0] = |rec|::FunctionRegisterHomes {
+        machine: 1u64,
+        assignments: |rv|::SliceRange { start: 0u64, end: 1u64 }
+    };
+    bufs.funcs[1] = |rec|::FunctionRegisterHomes {
+        machine: 2u64,
+        assignments: |rv|::SliceRange { start: 1u64, end: 2u64 }
+    };
+    bufs.funcs[2] = |rec|::FunctionRegisterHomes {
+        machine: 9u64,
+        assignments: |rv|::SliceRange { start: 2u64, end: 3u64 }
+    };
+    bufs.funcs[3] = |rec|::FunctionRegisterHomes {
+        machine: 9u64,
+        assignments: |rv|::SliceRange { start: 3u64, end: 4u64 }
+    };
+
+    let plan: |rh|::RegisterHomePlan = |rh|::RegisterHomePlan {
+        selected_handle: 10u64,
+        register_environment: filled32(1u8),
+        allocator_availability: filled32(2u8),
+        functions: |rv|::SliceRange { start: 0u64, end: 3u64 }
+    };
+    let hit1: |rec|::OptIndex = |rh|::register_home_plan_function(@plan, @bufs.funcs[..], 1u64);
+    let hit2: |rec|::OptIndex = |rh|::register_home_plan_function(@plan, @bufs.funcs[..], 2u64);
+    let hit9: |rec|::OptIndex = |rh|::register_home_plan_function(@plan, @bufs.funcs[..], 9u64);
+    let miss: |rec|::OptIndex = |rh|::register_home_plan_function(@plan, @bufs.funcs[..], 99u64);
+    require_true(hit1.found && hit1.index == 0u64);
+    require_true(hit2.found && hit2.index == 1u64);
+    require_true(hit9.found && hit9.index == 2u64);
+    require_true(!miss.found);
+
+    // Non-zero slice offset plan preserves absolute pool index.
+    let sub_plan: |rh|::RegisterHomePlan = |rh|::RegisterHomePlan {
+        selected_handle: 10u64,
+        register_environment: filled32(1u8),
+        allocator_availability: filled32(2u8),
+        functions: |rv|::SliceRange { start: 1u64, end: 3u64 }
+    };
+    let sub_hit: |rec|::OptIndex = |rh|::register_home_plan_function(@sub_plan, @bufs.funcs[..], 9u64);
+    require_true(sub_hit.found && sub_hit.index == 2u64);
+
+    // Structural plan equality catches assignment diffs and selected_handle diffs.
+    mutable other_plan: |rh|::RegisterHomePlan = plan;
+    require_true(|rh|::register_home_plan_eq(@plan, @other_plan, @bufs.funcs[..], @bufs.funcs[..], @bufs.homes[..], @bufs.homes[..]));
+    other_plan.selected_handle = 11u64;
+    require_true(!|rh|::register_home_plan_eq(@plan, @other_plan, @bufs.funcs[..], @bufs.funcs[..], @bufs.homes[..], @bufs.homes[..]));
+
+    // Handle naming & equality semantics.
+    let h_alive: |rh|::RegisterHomePlanHandle = |rh|::register_home_plan_handle_of(42u64, true);
+    let h_clone: |rh|::RegisterHomePlanHandle = |rh|::register_home_plan_handle_of(43u64, true);
+    let h_dead: |rh|::RegisterHomePlanHandle = |rh|::register_home_plan_handle_of(44u64, false);
+    require_true(|rh|::register_home_plan_handle_names(h_alive, 42u64, false));
+    require_true(|rh|::register_home_plan_handle_names(h_alive, 43u64, true));
+    require_true(!|rh|::register_home_plan_handle_names(h_dead, 43u64, true));
+    require_true(|rh|::register_home_plan_handles_eq(h_alive, h_clone, true));
+    require_true(!|rh|::register_home_plan_handles_eq(h_alive, h_dead, true));
+}
+
+public machine test_legality_callee_saved_and_publication_plans(
+    bufs: @mutable RegisterHomesTestBufs
+)
+    satisfies RegisterHomesTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.legality_funcs[0] = |con|::FunctionAllocationLegality {
+        machine: 1u64,
+        virtual_registers: |rv|::SliceRange { start: 0u64, end: 3u64 }
+    };
+    bufs.legality_funcs[1] = |con|::FunctionAllocationLegality {
+        machine: 2u64,
+        virtual_registers: |rv|::SliceRange { start: 3u64, end: 5u64 }
+    };
+    let legality_plan: |con|::AllocationLegalityPlan = |con|::AllocationLegalityPlan {
+        selected_handle: 1u64,
+        register_environment: filled32(1u8),
+        allocator_availability: filled32(2u8),
+        functions: |rv|::SliceRange { start: 0u64, end: 2u64 }
+    };
+    require_true(|con|::count_legality_virtual_registers(@legality_plan, @bufs.legality_funcs[..], 8u64) == 5u64);
+
+    let b: |bud|::BudgetResult = |bud|::budget_new(5u64, 5u64, 5u64, 5u64, 5u64);
+    let facts_a: |man|::AllocationPublicationFacts = |man|::allocation_publication_facts_retain(77u64, filled32(3u8), b.budget);
+    let facts_b: |man|::AllocationPublicationFacts = |man|::allocation_publication_facts_retain(77u64, filled32(3u8), b.budget);
+    let facts_c: |man|::AllocationPublicationFacts = |man|::allocation_publication_facts_retain(78u64, filled32(3u8), b.budget);
+    require_true(|man|::allocation_publication_facts_eq(@facts_a, @facts_b));
+    require_true(!|man|::allocation_publication_facts_eq(@facts_a, @facts_c));
+
+    bufs.callee_funcs[0] = |rh|::FunctionAllocatedCalleeSavedRequirements {
+        machine: 1u64,
+        modified_units: |rv|::SliceRange { start: 0u64, end: 1u64 }
+    };
+    bufs.callee_funcs[1] = |rh|::FunctionAllocatedCalleeSavedRequirements {
+        machine: 2u64,
+        modified_units: |rv|::SliceRange { start: 1u64, end: 3u64 }
+    };
+    let usage: |bud|::OptimizationWorkUsage = |bud|::OptimizationWorkUsage {
+        rule_evaluations: 0u64,
+        candidates: 0u64,
+        validation_steps: 0u64,
+        commits: 0u64,
+        iterations: 0u64
+    };
+    let req_plan: |rh|::AllocatedCalleeSavedRequirementPlan = |rh|::AllocatedCalleeSavedRequirementPlan {
+        selected_handle: 1u64,
+        homes: |rh|::register_home_plan_handle_of(2u64, true),
+        post_allocation_manifest_handle: 3u64,
+        register_environment: filled32(4u8),
+        physical_register_model: filled32(7u8),
+        target: |tp|::target_linux_x64(),
+        abi: 0u8,
+        callee_saved_units: |rv|::SliceRange { start: 0u64, end: 2u64 },
+        policy: |rec|::CALLEE_SAVED_POLICY_ALLOCATED_WRITES_V1,
+        budget: b.budget,
+        usage: usage,
+        functions: |rv|::SliceRange { start: 0u64, end: 2u64 }
+    };
+    require_true(|rh|::count_modified_callee_saved_units(@req_plan, @bufs.callee_funcs[..], 4u64) == 3u64);
+
+    let w_clobber_a: |rec|::CalleeSavedModificationWitness = |rec|::CalleeSavedModificationWitness {
+        kind: |rec|::WITNESS_IMPLICIT_CLOBBER,
+        block: 0u32,
+        instruction: 1u32,
+        operand: 0u16,
+        virtual_register: 0u32,
+        home_view: 0u16,
+        write_semantics: 0u8
+    };
+    let w_clobber_b: |rec|::CalleeSavedModificationWitness = |rec|::CalleeSavedModificationWitness {
+        kind: |rec|::WITNESS_IMPLICIT_CLOBBER,
+        block: 0u32,
+        instruction: 1u32,
+        operand: 9u16,
+        virtual_register: 9u32,
+        home_view: 9u16,
+        write_semantics: 9u8
+    };
+    let w_def: |rec|::CalleeSavedModificationWitness = |rec|::CalleeSavedModificationWitness {
+        kind: |rec|::WITNESS_IMPLICIT_DEF,
+        block: 0u32,
+        instruction: 1u32,
+        operand: 0u16,
+        virtual_register: 0u32,
+        home_view: 0u16,
+        write_semantics: 0u8
+    };
+    require_true(|rh|::callee_saved_witness_eq(@w_clobber_a, @w_clobber_b));
+    require_true(!|rh|::callee_saved_witness_eq(@w_clobber_a, @w_def));
 }

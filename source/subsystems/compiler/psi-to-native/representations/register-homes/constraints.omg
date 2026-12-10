@@ -3,6 +3,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/register-homes/src/constraints.rs` 1:1.
 
 use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_target}/target_profile.omg as tp;
+use {optimization_core}/budget.omg as bud;
 use {wire}/digest_encoder.omg as dde;
 
 public const AVAILABILITY_POLICY_ALL_ENV_V1: u8 = 0u8;
@@ -212,4 +214,92 @@ public machine allocator_availability_identity(
         _ -> |dde|::dde_len(enc, 0u64)
     };
     |dde|::dde_finish(enc)
+}
+
+public data FunctionAllocationLegality [copy] {
+    machine: u64;
+    virtual_registers: |rv|::SliceRange;
+}
+
+public data AllocationLegalityPlan [copy] {
+    selected_handle: u64;
+    register_environment: [u8; 32];
+    allocator_availability: [u8; 32];
+    functions: |rv|::SliceRange;
+}
+
+public data FunctionFixedPrecoloredIntervals [copy] {
+    machine: u64;
+    intervals: |rv|::SliceRange;
+}
+
+public data FixedPrecoloredIntervalPlan [copy] {
+    selected_handle: u64;
+    register_environment: [u8; 32];
+    allocator_availability: [u8; 32];
+    optimization_unit: [u8; 32];
+    work_schedule: u64;
+    policy: u8;
+    budget: |bud|::OptimizationWorkBudget;
+    usage: |bud|::OptimizationWorkUsage;
+    functions: |rv|::SliceRange;
+}
+
+public data FunctionFixedPrecoloredSplitRequirements [copy] {
+    machine: u64;
+    registers: |rv|::SliceRange;
+}
+
+public data FixedPrecoloredSplitRequirementPlan [copy] {
+    selected_handle: u64;
+    register_environment: [u8; 32];
+    allocator_availability: [u8; 32];
+    optimization_unit: [u8; 32];
+    work_schedule: u64;
+    target: |tp|::NativeTarget;
+    policy: u8;
+    budget: |bud|::OptimizationWorkBudget;
+    usage: |bud|::OptimizationWorkUsage;
+    functions: |rv|::SliceRange;
+}
+
+// Counts total virtual-register legality entries across a plan's function slice,
+// mirroring `AllocationLegalityPlan::virtual_registers().count()`.
+public machine count_legality_virtual_registers(
+    plan: @AllocationLegalityPlan,
+    functions: @[FunctionAllocationLegality],
+    vreg_pool_len: u64
+) -> u64
+    terminates?
+{
+    match |rv|::range_valid(plan.functions, functions.length) {
+        true -> walk(@functions[plan.functions.start..plan.functions.end], vreg_pool_len, 0u64, 0u64),
+        _ -> 0u64
+    }
+
+    machine walk(
+        rows: @[FunctionAllocationLegality],
+        vreg_pool_len: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let r: |rv|::SliceRange = rows[i].virtual_registers;
+                let n: u64 = match |rv|::range_valid(r, vreg_pool_len) {
+                    true -> r.end - r.start,
+                    _ -> 0u64
+                };
+                let next_acc: u64 = match acc <= 18446744073709551615u64 - n {
+                    true -> acc + n,
+                    _ -> 18446744073709551615u64
+                };
+                walk(rows, vreg_pool_len, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
 }

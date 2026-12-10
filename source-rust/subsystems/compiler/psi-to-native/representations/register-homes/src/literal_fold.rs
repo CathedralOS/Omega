@@ -161,7 +161,7 @@ impl LiteralFoldPolicy {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct LiteralFoldPlan {
     pub source_selected: Arc<SelectedInstructionPlan>,
     pub register_environment: TargetRegisterEnvironmentIdentity,
@@ -174,6 +174,25 @@ pub struct LiteralFoldPlan {
     pub usage: OptimizationWorkUsage,
     pub functions: Vec<FunctionLiteralFold>,
     pub transformed_selected: Arc<SelectedInstructionPlan>,
+}
+
+impl PartialEq for LiteralFoldPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.policy == other.policy
+            && self.work_schedule == other.work_schedule
+            && self.budget == other.budget
+            && self.usage == other.usage
+            && self.register_environment == other.register_environment
+            && self.allocator_availability == other.allocator_availability
+            && self.machine_effect_catalog == other.machine_effect_catalog
+            && self.optimization_unit == other.optimization_unit
+            && self.functions.len() == other.functions.len()
+            && self.functions == other.functions
+            && (Arc::ptr_eq(&self.source_selected, &other.source_selected)
+                || *self.source_selected == *other.source_selected)
+            && (Arc::ptr_eq(&self.transformed_selected, &other.transformed_selected)
+                || *self.transformed_selected == *other.transformed_selected)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

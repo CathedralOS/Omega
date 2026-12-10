@@ -7,6 +7,7 @@ use {backend_register_model}/register_vocabulary.omg as rv;
 use {operation_evidence}/provenance.omg as prov;
 use {optimization_core}/budget.omg as bud;
 use constraints.omg as con;
+use post_allocation_manifest.omg as man;
 
 // FixedPrecoloredSegmentHomePolicy / AllocatedCalleeSavedRequirementPolicy tags.
 public const SEGMENT_HOME_POLICY_MOST_CONSTRAINED_V1: u8 = 0u8;
@@ -161,14 +162,112 @@ public data PressureRematerializationAction [copy] {
     materialize_constraint_variant: u32;
 }
 
-// Mirrors `RegisterHomePlan::function(&self, machine: MachineId)`.
+public data PressureRecoveryClassification [copy] {
+    block: u32;
+    point: u32;
+    victim: u32;
+    role_kind: u8;
+    current_view: u16;
+    reclaimed_view: u16;
+    scalar_type: u8;
+    class_id: u16;
+    origin_kind: u8;
+    origin_index: u32;
+    has_definition_site: bool;
+    definition_site: |prov|::ValueDefinitionSite;
+    classification_kind: u8;
+    defining_instruction: u32;
+    source_value: u64;
+    value_signed: bool;
+    value_bits: u64;
+    provenance_kind: u8;
+    future_uses: |rv|::SliceRange;
+    no_recovery_reason: u8;
+}
+
+public data FunctionRecoveryClassification [copy] {
+    machine: u64;
+    has_classification: bool;
+    classification_index: u64;
+}
+
+public data RecoveryClassificationPlan [copy] {
+    selected_handle: u64;
+    register_environment: [u8; 32];
+    allocator_availability: [u8; 32];
+    optimization_unit: [u8; 32];
+    work_schedule: u64;
+    policy: u8;
+    budget: |bud|::OptimizationWorkBudget;
+    usage: |bud|::OptimizationWorkUsage;
+    functions: |rv|::SliceRange;
+}
+
+public data SpillChoice [copy] {
+    block: u32;
+    point: u32;
+    incoming: u32;
+    incoming_class: u16;
+    incoming_common_candidates: |rv|::SliceRange;
+    active_residents: |rv|::SliceRange;
+    contenders: |rv|::SliceRange;
+    selected_victim: u32;
+}
+
+public data FunctionSpillChoices [copy] {
+    machine: u64;
+    has_choice: bool;
+    choice_index: u64;
+}
+
+public data SpillChoicePlan [copy] {
+    selected_handle: u64;
+    register_environment: [u8; 32];
+    allocator_availability: [u8; 32];
+    policy: u8;
+    budget: |bud|::OptimizationWorkBudget;
+    usage: |bud|::OptimizationWorkUsage;
+    functions: |rv|::SliceRange;
+}
+
+public data FunctionPressureRematerialization [copy] {
+    machine: u64;
+    has_action: bool;
+    action_index: u64;
+}
+
+public data PressureRematerializationPlan [copy] {
+    source_selected_handle: u64;
+    register_environment: [u8; 32];
+    allocator_availability: [u8; 32];
+    optimization_unit: [u8; 32];
+    work_schedule: u64;
+    policy: u8;
+    budget: |bud|::OptimizationWorkBudget;
+    usage: |bud|::OptimizationWorkUsage;
+    functions: |rv|::SliceRange;
+    transformed_selected_handle: u64;
+}
+
+// Mirrors `RegisterHomePlan::function(&self, machine: MachineId)` with an O(1)
+// dense 1-based MachineId probe before falling back to linear scan.
 public machine lookup_function_homes(
     functions: @[FunctionRegisterHomes],
     machine: u64
 ) -> OptIndex
     terminates?
 {
-    walk(functions, machine, 0u64)
+    match machine > 0u64 && (machine -1u64) < functions.length {
+        true -> {
+            let idx: u64 =
+            machine -1u64;
+            match functions[idx].machine == machine {
+                true -> OptIndex { found: true, index: idx },
+                _ -> walk(functions, machine, 0u64)
+            }
+        },
+        _ -> walk(functions, machine, 0u64)
+    }
 
     machine walk(
         functions: @[FunctionRegisterHomes],
@@ -197,11 +296,115 @@ public machine fixed_view_copy_destination_eq(
         && a.site.operand == b.site.operand && a.site.access == b.site.access && a.block == b.block && a.view == b.view
 }
 
+machine fixed_view_copy_dest_slice_eq(
+    a: @[FixedViewCopyDestination],
+    b: @[FixedViewCopyDestination]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> walk(a, b, 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        a: @[FixedViewCopyDestination],
+        b: @[FixedViewCopyDestination],
+        i: u64
+    ) -> bool
+        requires i <= a.length
+        requires a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match fixed_view_copy_destination_eq(@a[i], @b[i]) {
+                    true -> walk(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine fixed_view_copy_eq(
+    a: @FixedViewCopy,
+    b: @FixedViewCopy,
+    dests_a: @[FixedViewCopyDestination],
+    dests_b: @[FixedViewCopyDestination]
+) -> bool
+    terminates?
+{
+    match a.function_index == b.function_index && a.machine == b.machine && a.source_virtual_register == b.source_virtual_register && a.source_value == b.source_value
+            && a.source_definition_site.kind == b.source_definition_site.kind && a.source_definition_site.block == b.source_definition_site.block
+            && a.source_definition_site.position_or_node == b.source_definition_site.position_or_node && a.from_view == b.from_view && a.to_view == b.to_view
+            && a.insertion_block == b.insertion_block && a.before_instruction == b.before_instruction && a.copy_instruction == b.copy_instruction
+            && a.result_virtual_register == b.result_virtual_register && a.copy_constraint_family == b.copy_constraint_family && a.copy_constraint_variant == b.copy_constraint_variant
+            && |rv|::range_valid(a.destinations, dests_a.length) && |rv|::range_valid(b.destinations, dests_b.length) {
+        true -> fixed_view_copy_dest_slice_eq(@dests_a[a.destinations.start..a.destinations.end], @dests_b[b.destinations.start..b.destinations.end]),
+        _ -> false
+    }
+}
+
+machine fixed_view_copy_slice_eq(
+    a: @[FixedViewCopy],
+    b: @[FixedViewCopy],
+    dests_a: @[FixedViewCopyDestination],
+    dests_b: @[FixedViewCopyDestination]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> walk(a, b, dests_a, dests_b, 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        a: @[FixedViewCopy],
+        b: @[FixedViewCopy],
+        dests_a: @[FixedViewCopyDestination],
+        dests_b: @[FixedViewCopyDestination],
+        i: u64
+    ) -> bool
+        requires i <= a.length
+        requires a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match fixed_view_copy_eq(@a[i], @b[i], dests_a, dests_b) {
+                    true -> walk(a, b, dests_a, dests_b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
 public machine fixed_view_copy_plan_headers_eq(
     a: @FixedViewCopyPlanHeader,
     b: @FixedViewCopyPlanHeader
-) -> bool {
-    a.source_selected_handle == b.source_selected_handle && a.policy == b.policy && |bud|::budget_equals(a.budget, b.budget) && a.usage.rule_evaluations == b.usage.rule_evaluations
-        && a.usage.candidates == b.usage.candidates && a.usage.validation_steps == b.usage.validation_steps && a.usage.commits == b.usage.commits
-        && a.usage.iterations == b.usage.iterations && a.transformed_handle == b.transformed_handle
+) -> bool
+    terminates?
+{
+    a.policy == b.policy && |bud|::budget_equals(a.budget, b.budget) && a.usage.rule_evaluations == b.usage.rule_evaluations && a.usage.candidates == b.usage.candidates
+        && a.usage.validation_steps == b.usage.validation_steps && a.usage.commits == b.usage.commits && a.usage.iterations == b.usage.iterations
+        && |man|::digest32_eq(@a.register_environment, @b.register_environment) && |man|::digest32_eq(@a.allocator_availability, @b.allocator_availability)
+        && a.source_selected_handle == b.source_selected_handle && a.transformed_handle == b.transformed_handle
+}
+
+public machine fixed_view_copy_plan_eq(
+    a: @FixedViewCopyPlanHeader,
+    b: @FixedViewCopyPlanHeader,
+    copies_a: @[FixedViewCopy],
+    copies_b: @[FixedViewCopy],
+    dests_a: @[FixedViewCopyDestination],
+    dests_b: @[FixedViewCopyDestination]
+) -> bool
+    terminates?
+{
+    match fixed_view_copy_plan_headers_eq(a, b) && |rv|::range_valid(a.copies, copies_a.length) && |rv|::range_valid(b.copies, copies_b.length) {
+        true -> fixed_view_copy_slice_eq(@copies_a[a.copies.start..a.copies.end], @copies_b[b.copies.start..b.copies.end], dests_a, dests_b),
+        _ -> false
+    }
 }
