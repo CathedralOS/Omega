@@ -21,7 +21,7 @@ GitHub Pages dashboard above.
 | `linux_x86_64` | Intel Xeon @ 2.30GHz (2c · 8 GiB) | [data/linux_x86_64--intel-xeon-2c-8g.json](data/linux_x86_64--intel-xeon-2c-8g.json) | [linux_x86_64.md](linux_x86_64.md) | `04292d99ee9` |
 | `linux_x86_64` | Intel Core i7-11800H (8c/16t · 32 GiB) | [data/linux_x86_64--intel-i7-11800h-8c-32g.json](data/linux_x86_64--intel-i7-11800h-8c-32g.json) | [linux_x86_64--intel-i7-11800h-8c-32g.md](linux_x86_64--intel-i7-11800h-8c-32g.md) | `eb46ad17eeb` |
 | `linux_arm64` | — | pending | — | — |
-| `macos_x86_64` | Intel Core i9-9880H (8c/16t · 16 GiB) | [data/macos_x86_64--intel-i9-9880h-8c-16g.json](data/macos_x86_64--intel-i9-9880h-8c-16g.json) | [macos_x86_64.md](macos_x86_64.md) | `c2a2e8c97c9` |
+| `macos_x86_64` | Intel Core i9-9880H (8c/16t · 16 GiB) | [data/macos_x86_64--intel-i9-9880h-8c-16g.json](data/macos_x86_64--intel-i9-9880h-8c-16g.json) | [macos_x86_64.md](macos_x86_64.md) | `13a5db63d06` |
 | `macos_x86_64` | Intel Core i9-8950HK (6c/12t · 16 GiB) | [data/macos_x86_64--intel-i9-8950hk-6c-16g.json](data/macos_x86_64--intel-i9-8950hk-6c-16g.json) | [macos_x86_64--intel-i9-8950hk-6c-16g.md](macos_x86_64--intel-i9-8950hk-6c-16g.md) | `ec1079dae3b` |
 | `windows_x86_64` | Intel Core i9-12900K (16c/24t · 128 GiB) | [data/windows_x86_64--intel-i9-12900k-16c-128g.json](data/windows_x86_64--intel-i9-12900k-16c-128g.json) | [windows_x86_64.md](windows_x86_64.md) | `09ef8f7d331` |
 | `windows_arm64` | — | pending | — | — |
