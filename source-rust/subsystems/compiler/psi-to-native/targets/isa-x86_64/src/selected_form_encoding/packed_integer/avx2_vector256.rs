@@ -81,6 +81,13 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedUnpackLowQuadwordsI16x16Reg
             | Kind::PackedUnpackHighQuadwordsI16x16Reg
             | Kind::PackedNarrowPairInLanesI16x16ToU8x32Reg
+            | Kind::PackedBroadcastLoad64To256 { .. }
+            | Kind::PackedBroadcastLoad128To256 { .. }
+            | Kind::PackedExtractLow128Of256Reg
+            | Kind::PackedExtractHigh128Of256Reg
+            | Kind::PackedBlendHalvesI256Reg
+            | Kind::PackedWidenLowInLanesU8x32Reg
+            | Kind::PackedWidenHighInLanesU8x32Reg
     )
 }
 
@@ -188,6 +195,134 @@ fn spec(
                 },
                 trap: Trap::MayArchitecturalFaultV1,
             })
+        }
+        Kind::PackedBroadcastLoad64To256 { byte_offset }
+        | Kind::PackedBroadcastLoad128To256 { byte_offset } => {
+            let (family, byte_count) = match kind {
+                Kind::PackedBroadcastLoad64To256 { .. } => (Family::PackedBroadcastLoad64To256, 8),
+                _ => (Family::PackedBroadcastLoad128To256, 16),
+            };
+            check_alt(physical, alternative, family)?;
+            let &[ptr_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
+            let base = resolve_gpr(physical, ptr_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            let instruction = if byte_count == 8 {
+                Insn::VpbroadcastqYmmLoad {
+                    destination_ymm,
+                    base,
+                    disp,
+                }
+            } else {
+                Insn::Vbroadcasti128Load {
+                    destination_ymm,
+                    base,
+                    disp,
+                }
+            };
+            Ok(Vector256Spec {
+                instructions: vec![instruction],
+                reads: vec![ptr_id],
+                writes: vec![dst_id],
+                ext_reads: vec![0],
+                ext_writes: vec![1],
+                clobbers: Vec::new(),
+                memory: MemEff::PackedVectorLoadBytesV1 {
+                    pointer_operand: 0,
+                    byte_count,
+                },
+                trap: Trap::MayArchitecturalFaultV1,
+            })
+        }
+        Kind::PackedExtractLow128Of256Reg | Kind::PackedExtractHigh128Of256Reg => {
+            let family = match kind {
+                Kind::PackedExtractLow128Of256Reg => Family::PackedExtractLow128Of256Reg,
+                _ => Family::PackedExtractHigh128Of256Reg,
+            };
+            check_alt(physical, alternative, family)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_ymm = resolve_ymm(physical, src_id)?;
+            let destination_xmm = resolve_xmm(physical, dst_id)?;
+            let insns = match kind {
+                // The low lane already is the `xmm` view of the source register.
+                Kind::PackedExtractLow128Of256Reg if destination_xmm == source_ymm => Vec::new(),
+                Kind::PackedExtractLow128Of256Reg => vec![Insn::VmovapsReg {
+                    destination_xmm,
+                    source_xmm: source_ymm,
+                }],
+                _ => vec![Insn::Vextractf128Hi {
+                    destination_xmm,
+                    source_ymm,
+                }],
+            };
+            Ok(pure(insns, vec![src_id], vec![dst_id], vec![0], vec![1]))
+        }
+        Kind::PackedBlendHalvesI256Reg => {
+            check_alt(physical, alternative, Family::PackedBlendHalvesI256Reg)?;
+            let &[lhs_id, rhs_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let left_ymm = resolve_ymm(physical, lhs_id)?;
+            let right_ymm = resolve_ymm(physical, rhs_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            // Dwords 0..3 (the low lane) come from `left`, dwords 4..7 from `right`.
+            Ok(pure(
+                vec![Insn::VpblenddYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                    imm: 0xf0,
+                }],
+                vec![lhs_id, rhs_id],
+                vec![dst_id],
+                vec![0, 1],
+                vec![2],
+            ))
+        }
+        Kind::PackedWidenLowInLanesU8x32Reg | Kind::PackedWidenHighInLanesU8x32Reg => {
+            let family = match kind {
+                Kind::PackedWidenLowInLanesU8x32Reg => Family::PackedWidenLowInLanesU8x32Reg,
+                _ => Family::PackedWidenHighInLanesU8x32Reg,
+            };
+            check_alt(physical, alternative, family)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_ymm = resolve_ymm(physical, src_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            // Interleaving each byte with itself and shifting every word right by
+            // eight zero-extends the selected half of each lane without a zero
+            // register, so the source and destination may share a register.
+            let unpack = match kind {
+                Kind::PackedWidenLowInLanesU8x32Reg => Insn::VpunpcklbwYmm {
+                    destination_ymm,
+                    left_ymm: source_ymm,
+                    right_ymm: source_ymm,
+                },
+                _ => Insn::VpunpckhbwYmm {
+                    destination_ymm,
+                    left_ymm: source_ymm,
+                    right_ymm: source_ymm,
+                },
+            };
+            Ok(pure(
+                vec![
+                    unpack,
+                    Insn::VpsrlwImmYmm {
+                        destination_ymm,
+                        source_ymm: destination_ymm,
+                        count: 8,
+                    },
+                ],
+                vec![src_id],
+                vec![dst_id],
+                vec![0],
+                vec![1],
+            ))
         }
         Kind::PackedCopy256Reg => {
             check_alt(physical, alternative, Family::PackedCopy256Reg)?;

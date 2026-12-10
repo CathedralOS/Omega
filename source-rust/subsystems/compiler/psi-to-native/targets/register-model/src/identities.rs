@@ -529,6 +529,7 @@ pub fn target_register_environment_identity(
         selected_keys.packed_copy_128_reg,
         selected_keys.packed_reduce_int_reg,
         selected_keys.packed_shift_lanes_i16x8_reg,
+        selected_keys.packed_extract_128_of_256_reg,
         selected_keys.packed_concat_u8x8_reg,
         selected_keys.packed_shuffle_general_i16x8_reg,
         selected_keys.packed_deinterleave3_u8x16_mem_to_regs,

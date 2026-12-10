@@ -482,6 +482,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_copy_128_reg: Some(crate::X86_64_PACKED_COPY_128_REG),
             packed_reduce_int_reg: Some(crate::X86_64_PACKED_REDUCE_INT_REG),
             packed_shift_lanes_i16x8_reg: Some(crate::X86_64_PACKED_SHIFT_LANES_I16X8_REG),
+            packed_extract_128_of_256_reg: Some(crate::X86_64_PACKED_EXTRACT_128_OF_256_REG),
             packed_concat_u8x8_reg: Some(crate::X86_64_PACKED_CONCAT_U8X8_REG),
             packed_shuffle_general_i16x8_reg: Some(crate::X86_64_PACKED_SHUFFLE_GENERAL_I16X8_REG),
             packed_deinterleave3_u8x16_mem_to_regs: Some(

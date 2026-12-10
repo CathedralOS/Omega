@@ -1152,10 +1152,19 @@ fn validate_non_return_effects(
             None,
         )
         | (
-            SelectedInstructionKind::PackedLoad64ZeroExtend { .. },
+            SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+            | SelectedInstructionKind::PackedBroadcastLoad64To256 { .. },
             MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
                 pointer_operand: 0,
                 byte_count: 8,
+            },
+            None,
+        )
+        | (
+            SelectedInstructionKind::PackedBroadcastLoad128To256 { .. },
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 16,
             },
             None,
         )

@@ -117,6 +117,8 @@ pub enum PackedIntegerBinaryOperation {
     UnpackLowQuadwordsInLanesI16x16,
     UnpackHighQuadwordsInLanesI16x16,
     NarrowPairInLanesI16x16ToU8x32Saturating,
+    BroadcastPairI16x4ToI16x16,
+    ConcatPairU8x16ToU8x32,
     CmpGeU16x8,
     CmpGtU16x8,
     SubHalvingU16x8,
@@ -193,6 +195,10 @@ pub enum PackedIntegerUnaryOperation {
     CastI16x8ToU16x8,
     CastU32x4ToI32x4,
     CastI32x4ToU32x4,
+    WidenLowInLanesU8x32ToI16x16,
+    WidenHighInLanesU8x32ToI16x16,
+    LowHalfU8x32,
+    HighHalfU8x32,
 }
 
 /// Ternary packed integer operations taking three fixed-array inputs and returning a fixed array.

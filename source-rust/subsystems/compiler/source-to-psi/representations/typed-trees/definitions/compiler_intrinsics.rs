@@ -972,7 +972,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::ReduceAddU8x16
             | PackedIntegerPrimitive::ReduceMinU8x16
             | PackedIntegerPrimitive::ReduceMaxU8x16
-            | PackedIntegerPrimitive::UdotAddU8x16ToU32x4 => (u8_atom, 16),
+            | PackedIntegerPrimitive::UdotAddU8x16ToU32x4
+            | PackedIntegerPrimitive::ConcatPairU8x16ToU8x32 => (u8_atom, 16),
             PackedIntegerPrimitive::ConcatU8x8
             | PackedIntegerPrimitive::AvgU8x8
             | PackedIntegerPrimitive::WidenAddU8x8ToI16x8
@@ -1105,7 +1106,8 @@ fn packed_integer_header(
             PackedIntegerPrimitive::WidenU8x4ToI16x8
             | PackedIntegerPrimitive::WidenDupU8x4ToI16x8 => (u8_atom, 4),
             PackedIntegerPrimitive::LoadI16x4ZeroExtend
-            | PackedIntegerPrimitive::WidenI16x4ToI32x4 => (i16_atom, 4),
+            | PackedIntegerPrimitive::WidenI16x4ToI32x4
+            | PackedIntegerPrimitive::BroadcastPairI16x4ToI16x16 => (i16_atom, 4),
             PackedIntegerPrimitive::WrappingAddI16x16
             | PackedIntegerPrimitive::WrappingSubI16x16
             | PackedIntegerPrimitive::MulAddWordsI16x16ToI32x8
@@ -1131,7 +1133,11 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitOrU8x32
             | PackedIntegerPrimitive::MinU8x32
             | PackedIntegerPrimitive::MaxU8x32
-            | PackedIntegerPrimitive::EqualU8x32 => (u8_atom, 32),
+            | PackedIntegerPrimitive::EqualU8x32
+            | PackedIntegerPrimitive::WidenLowInLanesU8x32ToI16x16
+            | PackedIntegerPrimitive::WidenHighInLanesU8x32ToI16x16
+            | PackedIntegerPrimitive::LowHalfU8x32
+            | PackedIntegerPrimitive::HighHalfU8x32 => (u8_atom, 32),
             _ => (i16_atom, 8),
         };
     let (result, result_lanes): (_, usize) =
@@ -1167,7 +1173,9 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::StoreLeI32x4
             | PackedIntegerPrimitive::StoreLeU32x4
             | PackedIntegerPrimitive::StoreLeF32x4
-            | PackedIntegerPrimitive::StoreLeF64x2 => (u8_atom, 16),
+            | PackedIntegerPrimitive::StoreLeF64x2
+            | PackedIntegerPrimitive::LowHalfU8x32
+            | PackedIntegerPrimitive::HighHalfU8x32 => (u8_atom, 16),
             PackedIntegerPrimitive::MovemaskU8x16
             | PackedIntegerPrimitive::MovemaskU32x4
             | PackedIntegerPrimitive::MovemaskU64x2
@@ -1198,7 +1206,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitOrU8x32
             | PackedIntegerPrimitive::MinU8x32
             | PackedIntegerPrimitive::MaxU8x32
-            | PackedIntegerPrimitive::EqualU8x32 => (u8_atom, 32),
+            | PackedIntegerPrimitive::EqualU8x32
+            | PackedIntegerPrimitive::ConcatPairU8x16ToU8x32 => (u8_atom, 32),
             PackedIntegerPrimitive::WrappingAddU32x4
             | PackedIntegerPrimitive::UdotU8x16ToU32x4
             | PackedIntegerPrimitive::UdotAddU8x16ToU32x4
@@ -1279,7 +1288,10 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::UnpackLowQuadwordsInLanesI16x16
             | PackedIntegerPrimitive::UnpackHighQuadwordsInLanesI16x16
             | PackedIntegerPrimitive::ShiftRightI16x16
-            | PackedIntegerPrimitive::WidenU8x16ToI16x16 => (i16_atom, 16),
+            | PackedIntegerPrimitive::WidenU8x16ToI16x16
+            | PackedIntegerPrimitive::BroadcastPairI16x4ToI16x16
+            | PackedIntegerPrimitive::WidenLowInLanesU8x32ToI16x16
+            | PackedIntegerPrimitive::WidenHighInLanesU8x32ToI16x16 => (i16_atom, 16),
             PackedIntegerPrimitive::MulAddWordsI16x16ToI32x8
             | PackedIntegerPrimitive::WrappingAddI32x8
             | PackedIntegerPrimitive::WrappingSubI32x8

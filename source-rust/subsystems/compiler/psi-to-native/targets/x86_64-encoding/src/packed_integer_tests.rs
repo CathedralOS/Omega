@@ -1404,6 +1404,27 @@ fn avx2_int256_instructions_round_trip() {
                     left_ymm: r1,
                     right_ymm: r2,
                 },
+                VpunpcklbwYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpunpckhbwYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpsrlwImmYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                    count: 8,
+                },
+                VpblenddYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                    imm: 0xf0,
+                },
             ] {
                 let mut bytes = Vec::new();
                 instruction.encode(&mut bytes).unwrap();
@@ -1455,6 +1476,79 @@ fn avx2_int256_instructions_round_trip() {
         }),
         [0xc4, 0xe2, 0x7d, 0x23, 0xc1]
     );
+    // vpunpcklbw ymm0, ymm1, ymm2 / vpunpckhbw ymm0, ymm1, ymm2 / vpsrlw ymm0, ymm1, 8.
+    assert_eq!(
+        encode_check(VpunpcklbwYmm {
+            destination_ymm: 0,
+            left_ymm: 1,
+            right_ymm: 2,
+        }),
+        [0xc5, 0xf5, 0x60, 0xc2]
+    );
+    assert_eq!(
+        encode_check(VpunpckhbwYmm {
+            destination_ymm: 0,
+            left_ymm: 1,
+            right_ymm: 2,
+        }),
+        [0xc5, 0xf5, 0x68, 0xc2]
+    );
+    assert_eq!(
+        encode_check(VpsrlwImmYmm {
+            destination_ymm: 0,
+            source_ymm: 1,
+            count: 8,
+        }),
+        [0xc5, 0xfd, 0x71, 0xd1, 0x08]
+    );
+    // vpblendd ymm0, ymm1, ymm2, 0xf0.
+    assert_eq!(
+        encode_check(VpblenddYmm {
+            destination_ymm: 0,
+            left_ymm: 1,
+            right_ymm: 2,
+            imm: 0xf0,
+        }),
+        [0xc4, 0xe3, 0x75, 0x02, 0xc2, 0xf0]
+    );
+    // vpbroadcastq ymm0, [rdi+8] / vbroadcasti128 ymm0, [rdi+0x20].
+    assert_eq!(
+        encode_check(VpbroadcastqYmmLoad {
+            destination_ymm: 0,
+            base: 7,
+            disp: 8,
+        }),
+        [0xc4, 0xe2, 0x7d, 0x59, 0x47, 0x08]
+    );
+    assert_eq!(
+        encode_check(Vbroadcasti128Load {
+            destination_ymm: 0,
+            base: 7,
+            disp: 0x20,
+        }),
+        [0xc4, 0xe2, 0x7d, 0x5a, 0x47, 0x20]
+    );
+    for instruction in [
+        VpbroadcastqYmmLoad {
+            destination_ymm: 9,
+            base: 12,
+            disp: 0,
+        },
+        Vbroadcasti128Load {
+            destination_ymm: 3,
+            base: 13,
+            disp: -200,
+        },
+    ] {
+        let mut bytes = Vec::new();
+        instruction.encode(&mut bytes).unwrap();
+        bytes.push(0xcc);
+        assert_eq!(
+            Instruction::decode(&bytes),
+            Some((instruction, &[0xcc][..])),
+            "{instruction:?}"
+        );
+    }
     for invalid in [
         VpsrawImmYmm {
             destination_ymm: 0,

@@ -204,6 +204,12 @@ pub enum PackedIntegerPrimitive {
     UnpackLowQuadwordsInLanesI16x16,
     UnpackHighQuadwordsInLanesI16x16,
     NarrowPairInLanesI16x16ToU8x32Saturating,
+    BroadcastPairI16x4ToI16x16,
+    ConcatPairU8x16ToU8x32,
+    WidenLowInLanesU8x32ToI16x16,
+    WidenHighInLanesU8x32ToI16x16,
+    LowHalfU8x32,
+    HighHalfU8x32,
     CmpGeU16x8,
     CmpGtU16x8,
     SubHalvingU16x8,
@@ -269,7 +275,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 244] = [
+    pub const ALL: [Self; 250] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -471,6 +477,12 @@ impl PackedIntegerPrimitive {
         Self::UnpackLowQuadwordsInLanesI16x16,
         Self::UnpackHighQuadwordsInLanesI16x16,
         Self::NarrowPairInLanesI16x16ToU8x32Saturating,
+        Self::BroadcastPairI16x4ToI16x16,
+        Self::ConcatPairU8x16ToU8x32,
+        Self::WidenLowInLanesU8x32ToI16x16,
+        Self::WidenHighInLanesU8x32ToI16x16,
+        Self::LowHalfU8x32,
+        Self::HighHalfU8x32,
         Self::CmpGeU16x8,
         Self::CmpGtU16x8,
         Self::SubHalvingU16x8,
@@ -721,6 +733,12 @@ impl PackedIntegerPrimitive {
             Self::UnpackLowQuadwordsInLanesI16x16 => "vpunpcklqdq_i16x16",
             Self::UnpackHighQuadwordsInLanesI16x16 => "vpunpckhqdq_i16x16",
             Self::NarrowPairInLanesI16x16ToU8x32Saturating => "vpackuswb_in_lanes_i16x16",
+            Self::BroadcastPairI16x4ToI16x16 => "vpbroadcastq_pair_i16x16",
+            Self::ConcatPairU8x16ToU8x32 => "vinserti128_u8x32",
+            Self::WidenLowInLanesU8x32ToI16x16 => "vpunpcklbw_zero_u8x32",
+            Self::WidenHighInLanesU8x32ToI16x16 => "vpunpckhbw_zero_u8x32",
+            Self::LowHalfU8x32 => "vextracti128_low_u8x32",
+            Self::HighHalfU8x32 => "vextracti128_high_u8x32",
             Self::CmpGeU16x8 => "vpcmpgeuw",
             Self::CmpGtU16x8 => "vpcmpgtuw",
             Self::SubHalvingU16x8 => "vuhsubw",
@@ -910,6 +928,8 @@ impl PackedIntegerPrimitive {
             | Self::UnpackLowQuadwordsInLanesI16x16
             | Self::UnpackHighQuadwordsInLanesI16x16
             | Self::NarrowPairInLanesI16x16ToU8x32Saturating
+            | Self::BroadcastPairI16x4ToI16x16
+            | Self::ConcatPairU8x16ToU8x32
             | Self::CmpGeU16x8
             | Self::CmpGtU16x8
             | Self::SubHalvingU16x8
@@ -974,6 +994,10 @@ impl PackedIntegerPrimitive {
             | Self::ShiftRightI32x8
             | Self::WidenU8x16ToI16x16
             | Self::WidenI16x8ToI32x8
+            | Self::WidenLowInLanesU8x32ToI16x16
+            | Self::WidenHighInLanesU8x32ToI16x16
+            | Self::LowHalfU8x32
+            | Self::HighHalfU8x32
             | Self::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating
             | Self::ReduceAddU8x16
             | Self::ReduceMinU8x16

@@ -4,1236 +4,1689 @@
 // declaration is named by its mnemonic and states the typed places the
 // instruction reads and the fresh array it writes. Each input names its own
 // shared loan.
-
 // 16-bit lanes wrap independently.
-public machine vpaddw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpaddw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
-public machine vpsubw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpsubw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // 8-bit lanes wrap independently.
-public machine vpaddb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpaddb<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
-public machine vpminsw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpminsw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // A result lane is -1 when the left lane is greater and 0 otherwise.
-public machine vpcmpgtw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpcmpgtw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
-public machine vpand<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpand<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // The result is `!mask & value` across all 128 bits.
-public machine vpandn<'left, 'right>(mask: @'left [i16; 8], value: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpandn<'left, 'right>(
+    mask: @'left[i16; 8],
+    value: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Negating -32768 wraps to -32768.
-public machine vpabsw<'input>(source: @'input [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpabsw<'input>(
+    source: @'input[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Lane-wise absolute difference `|left[i] - right[i]|` as unsigned 16-bit
 // bit pattern in i16 lanes (identical to ARM64 `sabd.8h` and SSE2 `pmaxsw - pminsw`).
-public machine vpabsdiffw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpabsdiffw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Lane-wise wrapping 16-bit signed multiplication.
-public machine vpmullw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpmullw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Byte-wise 16-lane table shuffle (`indices[i] < 16` selects `table[indices[i]]`, else 0).
-public machine vpshufb<'left, 'right>(table: @'left [u8; 16], indices: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpshufb<'left, 'right>(
+    table: @'left[u8; 16],
+    indices: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // Bitwise OR across 16 bytes.
-public machine vpor<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpor<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // Lane-wise wrapping 32-bit signed addition.
-public machine vpaddd_i32<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpaddd_i32<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Lane-wise wrapping 32-bit signed multiplication.
-public machine vpmulld<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpmulld<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Lane-wise arithmetic right shift on four 32-bit signed lanes.
-public machine vpsrad<'input, const Count: u64>(source: @'input [i32; 4]) -> [i32; 4]
-reaches none
-requires Count < 32u64
-;
+public machine vpsrad<'input, const Count: u64>(
+    source: @'input[i32; 4]
+) -> [i32; 4]
+    reaches none
+    requires Count < 32u64;
 
 // Sign-extend four 16-bit lanes to four 32-bit lanes.
-public machine vpmovsxwd_low4<'input>(source: @'input [i16; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpmovsxwd_low4<'input>(
+    source: @'input[i16; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Saturating narrow four 32-bit signed lanes to four 16-bit signed lanes.
-public machine vpackssdw_low4<'input>(source: @'input [i32; 4]) -> [i16; 4]
-reaches none
-;
+public machine vpackssdw_low4<'input>(
+    source: @'input[i32; 4]
+) -> [i16; 4]
+    reaches none;
 
 // Lane-wise wrapping 32-bit signed subtraction.
-public machine vpsubd_i32<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpsubd_i32<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Saturating pack two 4-lane 32-bit signed vectors into one 8-lane 16-bit signed vector.
-public machine vpackssdw_i16x8<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i16; 8]
-reaches none
-;
+public machine vpackssdw_i16x8<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i16; 8]
+    reaches none;
 
 // Deinterleave 16 packed 3-byte tuples (48 bytes AoS) into 3 contiguous 16-byte planes (48 bytes SoA).
-public machine vdeinterleave3_u8x16<'input>(source: @'input [u8; 48]) -> [u8; 48]
-reaches none
-;
+public machine vdeinterleave3_u8x16<'input>(
+    source: @'input[u8; 48]
+) -> [u8; 48]
+    reaches none;
 
 // Interleave 3 contiguous 16-byte planes (48 bytes SoA) into 16 packed 3-byte tuples (48 bytes AoS).
-public machine vinterleave3_u8x16<'input>(source: @'input [u8; 48]) -> [u8; 48]
-reaches none
-;
+public machine vinterleave3_u8x16<'input>(
+    source: @'input[u8; 48]
+) -> [u8; 48]
+    reaches none;
 
 // Concatenate two 8-byte vectors into one 16-byte vector.
-public machine vconcat_u8x8<'left, 'right>(left: @'left [u8; 8], right: @'right [u8; 8]) -> [u8; 16]
-reaches none
-;
+public machine vconcat_u8x8<'left, 'right>(
+    left: @'left[u8; 8],
+    right: @'right[u8; 8]
+) -> [u8; 16]
+    reaches none;
 
 // Deinterleave 16 packed 4-byte tuples (64 bytes AoS) into 4 contiguous 16-byte planes (64 bytes SoA).
-public machine vdeinterleave4_u8x16<'input>(source: @'input [u8; 64]) -> [u8; 64]
-reaches none
-;
+public machine vdeinterleave4_u8x16<'input>(
+    source: @'input[u8; 64]
+) -> [u8; 64]
+    reaches none;
 
 // Interleave 4 contiguous 16-byte planes (64 bytes SoA) into 16 packed 4-byte tuples (64 bytes AoS).
-public machine vinterleave4_u8x16<'input>(source: @'input [u8; 64]) -> [u8; 64]
-reaches none
-;
+public machine vinterleave4_u8x16<'input>(
+    source: @'input[u8; 64]
+) -> [u8; 64]
+    reaches none;
 
 // Interleave 4 contiguous 8-byte planes (32 bytes SoA) into 8 packed 4-byte tuples (32 bytes AoS).
-public machine vinterleave4_u8x8<'input>(source: @'input [u8; 32]) -> [u8; 32]
-reaches none
-;
+public machine vinterleave4_u8x8<'input>(
+    source: @'input[u8; 32]
+) -> [u8; 32]
+    reaches none;
 
-public machine vpsraw<'input, const Count: u64>(source: @'input [i16; 8]) -> [i16; 8]
-reaches none
-requires Count < 16u64
-;
+public machine vpsraw<'input, const Count: u64>(
+    source: @'input[i16; 8]
+) -> [i16; 8]
+    reaches none
+    requires Count < 16u64;
 
 // Interleave lanes of the two inputs. Lanes 0 to 7 name the left input and
 // 8 to 15 the right input: vpunpcklwd produces 0, 8, 1, 9, 2, 10, 3, 11.
-public machine vpunpcklwd<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpunpcklwd<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
-public machine vpunpckhwd<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpunpckhwd<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
-public machine vpunpckldq<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpunpckldq<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
-public machine vpunpckhdq<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpunpckhdq<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
-public machine vpunpcklqdq<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpunpcklqdq<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
-public machine vpunpckhqdq<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpunpckhqdq<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Zero-extend eight bytes to eight 16-bit lanes.
-public machine vpmovzxbw<'input>(source: @'input [u8; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpmovzxbw<'input>(
+    source: @'input[u8; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Pack eight 16-bit lanes to bytes with unsigned saturation. The destination
 // receives the low quadword of the packed register.
-public machine vpackuswb<'input>(source: @'input [i16; 8]) -> [u8; 8]
-reaches none
-;
+public machine vpackuswb<'input>(
+    source: @'input[i16; 8]
+) -> [u8; 8]
+    reaches none;
 
 // Zero-extend four bytes into the low four 16-bit lanes and clear the upper
 // four lanes. x86-64 realizes it as `vmovd` then `vpmovzxbw`, reading exactly
 // four bytes.
-public machine vpmovzxbw_low4<'input>(source: @'input [u8; 4]) -> [i16; 8]
-reaches none
-;
+public machine vpmovzxbw_low4<'input>(
+    source: @'input[u8; 4]
+) -> [i16; 8]
+    reaches none;
 
 // Pack the low four 16-bit lanes to bytes with unsigned saturation. x86-64
 // realizes it as `vpackuswb` then `vmovd`, writing exactly four bytes.
-public machine vpackuswb_low4<'input>(source: @'input [i16; 8]) -> [u8; 4]
-reaches none
-;
+public machine vpackuswb_low4<'input>(
+    source: @'input[i16; 8]
+) -> [u8; 4]
+    reaches none;
 
 // Load four 16-bit lanes and clear the upper four lanes.
-public machine vmovq<'input>(source: @'input [i16; 4]) -> [i16; 8]
-reaches none
-;
+public machine vmovq<'input>(
+    source: @'input[i16; 4]
+) -> [i16; 8]
+    reaches none;
 
 // 32-bit unsigned lanes wrap independently.
-public machine vpaddd<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpaddd<'left, 'right>(
+    left: @'left[u32; 4],
+    right: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Unsigned 4-way byte dot-product: lane j = sum_{k=0..4} left[4j+k] * right[4j+k].
-public machine vudot<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u32; 4]
-reaches none
-;
+public machine vudot<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u32; 4]
+    reaches none;
 
 // Bitwise XOR across 16 packed byte lanes.
-public machine vpxor<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpxor<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // Carryless 64x64->128 multiply fold on little-endian 64-bit halves:
 // clmul(acc_lo64, k_lo64) ^ clmul(acc_hi64, k_hi64).
-public machine vclmul_step<'left, 'right>(acc: @'left [u8; 16], k: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vclmul_step<'left, 'right>(
+    acc: @'left[u8; 16],
+    k: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // IEEE-754 binary32 4-lane packed arithmetic.
-public machine vaddps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
-reaches none
-;
+public machine vaddps<'left, 'right>(
+    left: @'left[f32; 4],
+    right: @'right[f32; 4]
+) -> [f32; 4]
+    reaches none;
 
-public machine vsubps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
-reaches none
-;
+public machine vsubps<'left, 'right>(
+    left: @'left[f32; 4],
+    right: @'right[f32; 4]
+) -> [f32; 4]
+    reaches none;
 
-public machine vmulps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
-reaches none
-;
+public machine vmulps<'left, 'right>(
+    left: @'left[f32; 4],
+    right: @'right[f32; 4]
+) -> [f32; 4]
+    reaches none;
 
 // IEEE-754 binary32 4-lane fused multiply-add: a * b + c with single rounding.
-public machine vfmaddps<'a, 'b, 'c>(a: @'a [f32; 4], b: @'b [f32; 4], c: @'c [f32; 4]) -> [f32; 4]
-reaches none
-;
+public machine vfmaddps<'a, 'b, 'c>(
+    a: @'a[f32; 4],
+    b: @'b[f32; 4],
+    c: @'c[f32; 4]
+) -> [f32; 4]
+    reaches none;
 
 // Narrow two signed i16x8 vectors into one unsigned u8x16 vector with saturation to [0, 255].
-public machine vpackuswb_u8x16<'left, 'right>(low: @'left [i16; 8], high: @'right [i16; 8]) -> [u8; 16]
-reaches none
-;
+public machine vpackuswb_u8x16<'left, 'right>(
+    low: @'left[i16; 8],
+    high: @'right[i16; 8]
+) -> [u8; 16]
+    reaches none;
 
 // Widen and duplicate 4 u8 samples into 8 i16 lanes: [u0, u0, u1, u1, u2, u2, u3, u3].
-public machine vwiden_dup_u8x4_i16x8<'input>(input: @'input [u8; 4]) -> [i16; 8]
-reaches none
-;
+public machine vwiden_dup_u8x4_i16x8<'input>(
+    input: @'input[u8; 4]
+) -> [i16; 8]
+    reaches none;
 
 // Rounding arithmetic right shift of four signed i32 lanes by a constant count in 0..32.
-public machine vsrshrd<'input, const Count: u64>(input: @'input [i32; 4]) -> [i32; 4]
-requires Count < 32u64
-reaches none
-;
+public machine vsrshrd<'input, const Count: u64>(
+    input: @'input[i32; 4]
+) -> [i32; 4]
+    requires Count < 32u64
+    reaches none;
 
 // Sign-extend low 4 lanes of [i16; 8] to [i32; 4].
-public machine vwiden_low_i16x8<'input>(input: @'input [i16; 8]) -> [i32; 4]
-reaches none
-;
+public machine vwiden_low_i16x8<'input>(
+    input: @'input[i16; 8]
+) -> [i32; 4]
+    reaches none;
 
 // Sign-extend high 4 lanes of [i16; 8] to [i32; 4].
-public machine vwiden_high_i16x8<'input>(input: @'input [i16; 8]) -> [i32; 4]
-reaches none
-;
+public machine vwiden_high_i16x8<'input>(
+    input: @'input[i16; 8]
+) -> [i32; 4]
+    reaches none;
 
 // Lane-wise byte equality mask: 0xFF when left[i] == right[i], else 0x00.
-public machine vpcmpeqb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpcmpeqb<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // Lane-wise signed 8-bit greater-than mask: 0xFF when (left[i] as i8) > (right[i] as i8), else 0x00.
-public machine vpcmpgtb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpcmpgtb<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // Bitwise AND across 16 packed byte lanes.
-public machine vpand_u8x16<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpand_u8x16<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // Extract the sign bit (bit 7) of each of the 16 byte lanes into bits 0..15 of a u32 (bits 16..31 are 0).
-public machine vpmovmskb<'input>(source: @'input [u8; 16]) -> [u32; 1]
-reaches none
-;
+public machine vpmovmskb<'input>(
+    source: @'input[u8; 16]
+) -> [u32; 1]
+    reaches none;
 
 // Extract the sign bit (bit 31) of each of the 4 u32 lanes into bits 0..3 of a u32 (bits 4..31 are 0).
-public machine vmovmskps<'input>(source: @'input [u32; 4]) -> [u32; 1]
-reaches none
-;
+public machine vmovmskps<'input>(
+    source: @'input[u32; 4]
+) -> [u32; 1]
+    reaches none;
 
 // Extract the sign bit (bit 63) of each of the 2 u64 lanes into bits 0..1 of a u32 (bits 2..31 are 0).
-public machine vmovmskpd<'input>(source: @'input [u64; 2]) -> [u32; 1]
-reaches none
-;
+public machine vmovmskpd<'input>(
+    source: @'input[u64; 2]
+) -> [u32; 1]
+    reaches none;
 
 // Lane-wise logical left shift on four 32-bit unsigned lanes by a constant count in 0..32.
-public machine vpslld<'input, const Count: u64>(source: @'input [u32; 4]) -> [u32; 4]
-reaches none
-requires Count < 32u64
-;
+public machine vpslld<'input, const Count: u64>(
+    source: @'input[u32; 4]
+) -> [u32; 4]
+    reaches none
+    requires Count < 32u64;
 
 // Lane-wise logical right shift on four 32-bit unsigned lanes by a constant count in 0..32.
-public machine vpsrld<'input, const Count: u64>(source: @'input [u32; 4]) -> [u32; 4]
-reaches none
-requires Count < 32u64
-;
+public machine vpsrld<'input, const Count: u64>(
+    source: @'input[u32; 4]
+) -> [u32; 4]
+    reaches none
+    requires Count < 32u64;
 
 // Bitwise AND across four 32-bit unsigned lanes.
-public machine vpand_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpand_u32x4<'left, 'right>(
+    left: @'left[u32; 4],
+    right: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Bitwise AND-NOT (`!mask & value`) across four 32-bit unsigned lanes.
-public machine vpandn_u32x4<'left, 'right>(mask: @'left [u32; 4], value: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpandn_u32x4<'left, 'right>(
+    mask: @'left[u32; 4],
+    value: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Bitwise XOR across four 32-bit unsigned lanes.
-public machine vpxor_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpxor_u32x4<'left, 'right>(
+    left: @'left[u32; 4],
+    right: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Bitwise OR across four 32-bit unsigned lanes.
-public machine vpor_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpor_u32x4<'left, 'right>(
+    left: @'left[u32; 4],
+    right: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Load 16 bytes as four little-endian 32-bit unsigned lanes.
-public machine vload_le_u32x4<'input>(source: @'input [u8; 16]) -> [u32; 4]
-reaches none
-;
+public machine vload_le_u32x4<'input>(
+    source: @'input[u8; 16]
+) -> [u32; 4]
+    reaches none;
 
 // Interleave low 32-bit lanes: [left[0], right[0], left[1], right[1]].
-public machine vpunpckldq_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpunpckldq_u32x4<'left, 'right>(
+    left: @'left[u32; 4],
+    right: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Interleave high 32-bit lanes: [left[2], right[2], left[3], right[3]].
-public machine vpunpckhdq_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpunpckhdq_u32x4<'left, 'right>(
+    left: @'left[u32; 4],
+    right: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Interleave low 64-bit halves: [left[0], left[1], right[0], right[1]].
-public machine vpunpcklqdq_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpunpcklqdq_u32x4<'left, 'right>(
+    left: @'left[u32; 4],
+    right: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Interleave high 64-bit halves: [left[2], left[3], right[2], right[3]].
-public machine vpunpckhqdq_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpunpckhqdq_u32x4<'left, 'right>(
+    left: @'left[u32; 4],
+    right: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Interleave low 32-bit signed lanes: [left[0], right[0], left[1], right[1]].
-public machine vpunpckldq_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpunpckldq_i32x4<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Interleave high 32-bit signed lanes: [left[2], right[2], left[3], right[3]].
-public machine vpunpckhdq_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpunpckhdq_i32x4<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Interleave low 64-bit signed halves: [left[0], left[1], right[0], right[1]].
-public machine vpunpcklqdq_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpunpcklqdq_i32x4<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Interleave high 64-bit signed halves: [left[2], left[3], right[2], right[3]].
-public machine vpunpckhqdq_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpunpckhqdq_i32x4<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // IEEE-754 binary32 8-lane packed arithmetic.
-public machine add_f32x8<'left, 'right>(left: @'left [f32; 8], right: @'right [f32; 8]) -> [f32; 8]
-reaches none
-;
+public machine add_f32x8<'left, 'right>(
+    left: @'left[f32; 8],
+    right: @'right[f32; 8]
+) -> [f32; 8]
+    reaches none;
 
-public machine sub_f32x8<'left, 'right>(left: @'left [f32; 8], right: @'right [f32; 8]) -> [f32; 8]
-reaches none
-;
+public machine sub_f32x8<'left, 'right>(
+    left: @'left[f32; 8],
+    right: @'right[f32; 8]
+) -> [f32; 8]
+    reaches none;
 
-public machine mul_f32x8<'left, 'right>(left: @'left [f32; 8], right: @'right [f32; 8]) -> [f32; 8]
-reaches none
-;
+public machine mul_f32x8<'left, 'right>(
+    left: @'left[f32; 8],
+    right: @'right[f32; 8]
+) -> [f32; 8]
+    reaches none;
 
 // IEEE-754 binary32 8-lane fused multiply-add: a * b + acc with single rounding.
-public machine fma_f32x8<'acc, 'a, 'b>(acc: @'acc [f32; 8], a: @'a [f32; 8], b: @'b [f32; 8]) -> [f32; 8]
-reaches none
-;
+public machine fma_f32x8<'acc, 'a, 'b>(
+    acc: @'acc[f32; 8],
+    a: @'a[f32; 8],
+    b: @'b[f32; 8]
+) -> [f32; 8]
+    reaches none;
 
 // Broadcast one binary32 lane to all eight lanes of [f32; 8].
-public machine splat_f32x8<'input>(source: @'input [f32; 1]) -> [f32; 8]
-reaches none
-;
+public machine splat_f32x8<'input>(
+    source: @'input[f32; 1]
+) -> [f32; 8]
+    reaches none;
 
 // Horizontal sum of eight binary32 lanes in exact tree order:
 // ((a[0] + a[4]) + (a[1] + a[5])) + ((a[2] + a[6]) + (a[3] + a[7])).
-public machine hsum_f32x8<'input>(source: @'input [f32; 8]) -> [f32; 1]
-reaches none
-;
+public machine hsum_f32x8<'input>(
+    source: @'input[f32; 8]
+) -> [f32; 1]
+    reaches none;
 
 // 8-bit unsigned lanes wrap independently under subtraction.
-public machine vpsubb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpsubb<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // Lane-wise unsigned 8-bit minimum across 16 bytes.
-public machine vpminub<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpminub<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // Lane-wise unsigned 8-bit maximum across 16 bytes.
-public machine vpmaxub<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpmaxub<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // Lane-wise 32-bit equality mask: 0xFFFF_FFFF when left[i] == right[i], else 0.
-public machine vpcmpeqd<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpcmpeqd<'left, 'right>(
+    left: @'left[u32; 4],
+    right: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Lane-wise signed 32-bit greater-than mask: -1 when left[i] > right[i], else 0.
-public machine vpcmpgtd<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpcmpgtd<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // IEEE-754 binary32 4-lane packed division.
-public machine vdivps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
-reaches none
-;
+public machine vdivps<'left, 'right>(
+    left: @'left[f32; 4],
+    right: @'right[f32; 4]
+) -> [f32; 4]
+    reaches none;
 
 // IEEE-754 binary64 2-lane packed arithmetic.
-public machine vaddpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
-reaches none
-;
+public machine vaddpd<'left, 'right>(
+    left: @'left[f64; 2],
+    right: @'right[f64; 2]
+) -> [f64; 2]
+    reaches none;
 
-public machine vsubpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
-reaches none
-;
+public machine vsubpd<'left, 'right>(
+    left: @'left[f64; 2],
+    right: @'right[f64; 2]
+) -> [f64; 2]
+    reaches none;
 
-public machine vmulpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
-reaches none
-;
+public machine vmulpd<'left, 'right>(
+    left: @'left[f64; 2],
+    right: @'right[f64; 2]
+) -> [f64; 2]
+    reaches none;
 
-public machine vdivpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
-reaches none
-;
+public machine vdivpd<'left, 'right>(
+    left: @'left[f64; 2],
+    right: @'right[f64; 2]
+) -> [f64; 2]
+    reaches none;
 
 // Lane-wise signed 16-bit high multiply: ((left[i] as i32 * right[i] as i32) >> 16) as i16.
-public machine vpmulhw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpmulhw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Lane-wise signed 16-bit saturating rounding doubling high multiply (Q15):
 // clamp((((left[i] as i32 * right[i] as i32) >> 14) + 1) >> 1, -32768, 32767) as i16.
-public machine vpmulhrsw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpmulhrsw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // 64-bit unsigned lanes wrap independently under addition.
-public machine vpaddq<'left, 'right>(left: @'left [u64; 2], right: @'right [u64; 2]) -> [u64; 2]
-reaches none
-;
+public machine vpaddq<'left, 'right>(
+    left: @'left[u64; 2],
+    right: @'right[u64; 2]
+) -> [u64; 2]
+    reaches none;
 
 // 64-bit unsigned lanes wrap independently under subtraction.
-public machine vpsubq<'left, 'right>(left: @'left [u64; 2], right: @'right [u64; 2]) -> [u64; 2]
-reaches none
-;
+public machine vpsubq<'left, 'right>(
+    left: @'left[u64; 2],
+    right: @'right[u64; 2]
+) -> [u64; 2]
+    reaches none;
 
 // Lane-wise signed 16-bit maximum across 8 lanes.
-public machine vpmaxsw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpmaxsw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Lane-wise 16-bit equality mask: -1 when left[i] == right[i], else 0.
-public machine vpcmpeqw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpcmpeqw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // 32-bit unsigned lanes wrap independently under subtraction.
-public machine vpsubd<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpsubd<'left, 'right>(
+    left: @'left[u32; 4],
+    right: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // 8-bit unsigned lanes saturate to [0, 255] under addition.
-public machine vpaddusb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpaddusb<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // 8-bit unsigned lanes saturate to [0, 255] under subtraction.
-public machine vpsubusb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpsubusb<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // 8-bit signed lanes (encoded in u8 bytes) saturate to [-128, 127] under addition.
-public machine vpaddsb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpaddsb<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // 8-bit signed lanes (encoded in u8 bytes) saturate to [-128, 127] under subtraction.
-public machine vpsubsb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpsubsb<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // 16-bit signed lanes saturate to [-32768, 32767] under addition.
-public machine vpaddsw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpaddsw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // 16-bit signed lanes saturate to [-32768, 32767] under subtraction.
-public machine vpsubsw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpsubsw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // 16-bit unsigned lanes (encoded in i16 lanes) saturate to [0, 65535] under addition.
-public machine vpaddusw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpaddusw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // 16-bit unsigned lanes (encoded in i16 lanes) saturate to [0, 65535] under subtraction.
-public machine vpsubusw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpsubusw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // 8-bit signed lane-wise minimum (encoded in u8 bytes).
-public machine vpminsb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpminsb<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // 8-bit signed lane-wise maximum (encoded in u8 bytes).
-public machine vpmaxsb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpmaxsb<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // 16-bit unsigned lane-wise minimum (encoded in i16 lanes).
-public machine vpminuw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpminuw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // 16-bit unsigned lane-wise maximum (encoded in i16 lanes).
-public machine vpmaxuw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpmaxuw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // 32-bit signed lane-wise minimum.
-public machine vpminsd<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpminsd<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // 32-bit signed lane-wise maximum.
-public machine vpmaxsd<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpmaxsd<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // 32-bit unsigned lane-wise minimum.
-public machine vpminud<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpminud<'left, 'right>(
+    left: @'left[u32; 4],
+    right: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // 32-bit unsigned lane-wise maximum.
-public machine vpmaxud<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vpmaxud<'left, 'right>(
+    left: @'left[u32; 4],
+    right: @'right[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // 8-bit unsigned rounding average: (left[i] + right[i] + 1) >> 1.
-public machine vpavgb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpavgb<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // 8-lane 8-bit unsigned rounding average: (left[i] + right[i] + 1) >> 1.
-public machine vpavgb_u8x8<'left, 'right>(left: @'left [u8; 8], right: @'right [u8; 8]) -> [u8; 8]
-reaches none
-;
+public machine vpavgb_u8x8<'left, 'right>(
+    left: @'left[u8; 8],
+    right: @'right[u8; 8]
+) -> [u8; 8]
+    reaches none;
 
 // 16-bit unsigned rounding average (encoded in i16 lanes): (left[i] + right[i] + 1) >> 1.
-public machine vpavgw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpavgw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // 16-bit unsigned high multiply (encoded in i16 lanes): ((left[i] * right[i]) >> 16) as u16.
-public machine vpmulhuw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpmulhuw<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Pairwise signed 16-bit multiply-add into four wrapping 32-bit signed lanes.
-public machine vpmaddwd<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i32; 4]
-reaches none
-;
+public machine vpmaddwd<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i32; 4]
+    reaches none;
 
 // 64-bit lane equality mask: all 1s when equal and 0 otherwise.
-public machine vpcmpeqq<'left, 'right>(left: @'left [u64; 2], right: @'right [u64; 2]) -> [u64; 2]
-reaches none
-;
+public machine vpcmpeqq<'left, 'right>(
+    left: @'left[u64; 2],
+    right: @'right[u64; 2]
+) -> [u64; 2]
+    reaches none;
 
 // 64-bit signed greater-than mask (encoded in u64 lanes): all 1s when left > right and 0 otherwise.
-public machine vpcmpgtq<'left, 'right>(left: @'left [u64; 2], right: @'right [u64; 2]) -> [u64; 2]
-reaches none
-;
+public machine vpcmpgtq<'left, 'right>(
+    left: @'left[u64; 2],
+    right: @'right[u64; 2]
+) -> [u64; 2]
+    reaches none;
 
 // Lane-wise IEEE-754 binary32 square root across four f32 lanes.
-public machine vsqrtps<'source>(source: @'source [f32; 4]) -> [f32; 4]
-reaches none
-;
+public machine vsqrtps<'source>(
+    source: @'source[f32; 4]
+) -> [f32; 4]
+    reaches none;
 
 // Lane-wise IEEE-754 binary32 exact sign-bit negation across four f32 lanes.
-public machine vnegps<'source>(source: @'source [f32; 4]) -> [f32; 4]
-reaches none
-;
+public machine vnegps<'source>(
+    source: @'source[f32; 4]
+) -> [f32; 4]
+    reaches none;
 
 // Bitwise select across four f32 lanes: (mask & when_true) | (~mask & when_false).
-public machine vbslps<'m, 't, 'f>(mask: @'m [u32; 4], when_true: @'t [f32; 4], when_false: @'f [f32; 4]) -> [f32; 4]
-reaches none
-;
+public machine vbslps<'m, 't, 'f>(
+    mask: @'m[u32; 4],
+    when_true: @'t[f32; 4],
+    when_false: @'f[f32; 4]
+) -> [f32; 4]
+    reaches none;
 
 // Lane-wise IEEE-754 binary64 square root across two f64 lanes.
-public machine vsqrtpd<'source>(source: @'source [f64; 2]) -> [f64; 2]
-reaches none
-;
+public machine vsqrtpd<'source>(
+    source: @'source[f64; 2]
+) -> [f64; 2]
+    reaches none;
 
 // Lane-wise logical left shift on eight 16-bit lanes by a constant count in 0..16.
-public machine vpsllw<'input, const Count: u64>(source: @'input [i16; 8]) -> [i16; 8]
-reaches none
-requires Count < 16u64
-;
+public machine vpsllw<'input, const Count: u64>(
+    source: @'input[i16; 8]
+) -> [i16; 8]
+    reaches none
+    requires Count < 16u64;
 
 // Lane-wise logical right shift on eight 16-bit lanes by a constant count in 0..16.
-public machine vpsrlw<'input, const Count: u64>(source: @'input [i16; 8]) -> [i16; 8]
-reaches none
-requires Count < 16u64
-;
+public machine vpsrlw<'input, const Count: u64>(
+    source: @'input[i16; 8]
+) -> [i16; 8]
+    reaches none
+    requires Count < 16u64;
 
 // Lane-wise logical left shift on two 64-bit unsigned lanes by a constant count in 0..64.
-public machine vpsllq<'input, const Count: u64>(source: @'input [u64; 2]) -> [u64; 2]
-reaches none
-requires Count < 64u64
-;
+public machine vpsllq<'input, const Count: u64>(
+    source: @'input[u64; 2]
+) -> [u64; 2]
+    reaches none
+    requires Count < 64u64;
 
 // Lane-wise logical right shift on two 64-bit unsigned lanes by a constant count in 0..64.
-public machine vpsrlq<'input, const Count: u64>(source: @'input [u64; 2]) -> [u64; 2]
-reaches none
-requires Count < 64u64
-;
+public machine vpsrlq<'input, const Count: u64>(
+    source: @'input[u64; 2]
+) -> [u64; 2]
+    reaches none
+    requires Count < 64u64;
 
 // Lane-wise IEEE-754 binary32 ordered equality mask (all 1s when equal, else 0).
-public machine vcmpeqps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vcmpeqps<'left, 'right>(
+    left: @'left[f32; 4],
+    right: @'right[f32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Lane-wise IEEE-754 binary32 ordered less-than mask (all 1s when left < right, else 0).
-public machine vcmpltps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vcmpltps<'left, 'right>(
+    left: @'left[f32; 4],
+    right: @'right[f32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Lane-wise IEEE-754 binary32 ordered less-than-or-equal mask (all 1s when left <= right, else 0).
-public machine vcmpleps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vcmpleps<'left, 'right>(
+    left: @'left[f32; 4],
+    right: @'right[f32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Lane-wise IEEE-754 binary64 ordered equality mask (all 1s when equal, else 0).
-public machine vcmpeqpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [u64; 2]
-reaches none
-;
+public machine vcmpeqpd<'left, 'right>(
+    left: @'left[f64; 2],
+    right: @'right[f64; 2]
+) -> [u64; 2]
+    reaches none;
 
 // Lane-wise IEEE-754 binary64 ordered less-than mask (all 1s when left < right, else 0).
-public machine vcmpltpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [u64; 2]
-reaches none
-;
+public machine vcmpltpd<'left, 'right>(
+    left: @'left[f64; 2],
+    right: @'right[f64; 2]
+) -> [u64; 2]
+    reaches none;
 
 // Lane-wise IEEE-754 binary64 ordered less-than-or-equal mask (all 1s when left <= right, else 0).
-public machine vcmplepd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [u64; 2]
-reaches none
-;
+public machine vcmplepd<'left, 'right>(
+    left: @'left[f64; 2],
+    right: @'right[f64; 2]
+) -> [u64; 2]
+    reaches none;
 
 // IEEE-754 binary64 2-lane fused multiply-add: a * b + c with single rounding.
-public machine vfmaddpd<'a, 'b, 'c>(a: @'a [f64; 2], b: @'b [f64; 2], c: @'c [f64; 2]) -> [f64; 2]
-reaches none
-;
+public machine vfmaddpd<'a, 'b, 'c>(
+    a: @'a[f64; 2],
+    b: @'b[f64; 2],
+    c: @'c[f64; 2]
+) -> [f64; 2]
+    reaches none;
 
 // Lane-wise signed 8-bit wrapping absolute value (encoded in u8 bytes; -128 wraps to -128).
-public machine vpabsb<'input>(source: @'input [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpabsb<'input>(
+    source: @'input[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // Lane-wise signed 32-bit wrapping absolute value (-2147483648 wraps to -2147483648).
-public machine vpabsd<'input>(source: @'input [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpabsd<'input>(
+    source: @'input[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Shift 16 packed bytes left toward higher byte indices by a constant byte count in 0..16, shifting in zeros.
-public machine vpslldq<'input, const Count: u64>(source: @'input [u8; 16]) -> [u8; 16]
-reaches none
-requires Count < 16u64
-;
+public machine vpslldq<'input, const Count: u64>(
+    source: @'input[u8; 16]
+) -> [u8; 16]
+    reaches none
+    requires Count < 16u64;
 
 // Shift 16 packed bytes right toward lower byte indices by a constant byte count in 0..16, shifting in zeros.
-public machine vpsrldq<'input, const Count: u64>(source: @'input [u8; 16]) -> [u8; 16]
-reaches none
-requires Count < 16u64
-;
+public machine vpsrldq<'input, const Count: u64>(
+    source: @'input[u8; 16]
+) -> [u8; 16]
+    reaches none
+    requires Count < 16u64;
 
 // Convert four signed 32-bit integer lanes to IEEE-754 binary32 lanes (round-to-nearest-even).
-public machine vcvtdq2ps<'input>(source: @'input [i32; 4]) -> [f32; 4]
-reaches none
-;
+public machine vcvtdq2ps<'input>(
+    source: @'input[i32; 4]
+) -> [f32; 4]
+    reaches none;
 
 // Convert four IEEE-754 binary32 lanes to signed 32-bit integers with truncation toward zero and saturation
 // (NaN -> 0, >= 2^31 -> i32::MAX, <= -2^31 -> i32::MIN).
-public machine vcvttps2dq<'input>(source: @'input [f32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vcvttps2dq<'input>(
+    source: @'input[f32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Concatenate `high` (upper 16 bytes) and `low` (lower 16 bytes) into 32 bytes, shift right by `Count` bytes
 // (`Count < 16`), and return the low 16 bytes (`out[i] = (i + Count < 16) ? low[i + Count] : high[i + Count - 16]`).
-public machine vpalignr<'high, 'low, const Count: u64>(high: @'high [u8; 16], low: @'low [u8; 16]) -> [u8; 16]
-reaches none
-requires Count < 16u64
-;
+public machine vpalignr<'high, 'low, const Count: u64>(
+    high: @'high[u8; 16],
+    low: @'low[u8; 16]
+) -> [u8; 16]
+    reaches none
+    requires Count < 16u64;
 
 // Permute four packed 32-bit lanes by an 8-bit immediate control (`Control < 256`), where each 2-bit
 // field selects the source lane for that destination lane (`out[i] = source[(Control >> (2 * i)) & 3]`).
-public machine vpshufd<'input, const Control: u64>(source: @'input [u32; 4]) -> [u32; 4]
-reaches none
-requires Control < 256u64
-;
+public machine vpshufd<'input, const Control: u64>(
+    source: @'input[u32; 4]
+) -> [u32; 4]
+    reaches none
+    requires Control < 256u64;
 
 // Permute four packed binary32 lanes by an 8-bit immediate control (`Control < 256`).
-public machine vpshufd_f32x4<'input, const Control: u64>(source: @'input [f32; 4]) -> [f32; 4]
-reaches none
-requires Control < 256u64
-;
+public machine vpshufd_f32x4<'input, const Control: u64>(
+    source: @'input[f32; 4]
+) -> [f32; 4]
+    reaches none
+    requires Control < 256u64;
 
 // Lane-wise IEEE-754 `minNum` on four binary32 lanes (`-0.0 < +0.0`, non-NaN wins over NaN).
-public machine vminps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
-reaches none
-;
+public machine vminps<'left, 'right>(
+    left: @'left[f32; 4],
+    right: @'right[f32; 4]
+) -> [f32; 4]
+    reaches none;
 
 // Lane-wise IEEE-754 `maxNum` on four binary32 lanes (`+0.0 > -0.0`, non-NaN wins over NaN).
-public machine vmaxps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
-reaches none
-;
+public machine vmaxps<'left, 'right>(
+    left: @'left[f32; 4],
+    right: @'right[f32; 4]
+) -> [f32; 4]
+    reaches none;
 
 // Lane-wise IEEE-754 `minNum` on two binary64 lanes (`-0.0 < +0.0`, non-NaN wins over NaN).
-public machine vminpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
-reaches none
-;
+public machine vminpd<'left, 'right>(
+    left: @'left[f64; 2],
+    right: @'right[f64; 2]
+) -> [f64; 2]
+    reaches none;
 
 // Lane-wise IEEE-754 `maxNum` on two binary64 lanes (`+0.0 > -0.0`, non-NaN wins over NaN).
-public machine vmaxpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
-reaches none
-;
+public machine vmaxpd<'left, 'right>(
+    left: @'left[f64; 2],
+    right: @'right[f64; 2]
+) -> [f64; 2]
+    reaches none;
 
 // AArch64 2-register NEON table lookup (`tbl.16b Vd, {Vn, Vn+1}, Vm`): for each lane `i` in `0..16`,
 // `k = indices[i]`; yields `t0[k]` if `k < 16`, `t1[k - 16]` if `k < 32`, else `0`.
-public machine vtbl2_u8x16<'t0, 't1, 'idx>(t0: @'t0 [u8; 16], t1: @'t1 [u8; 16], indices: @'idx [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vtbl2_u8x16<'t0, 't1, 'idx>(
+    t0: @'t0[u8; 16],
+    t1: @'t1[u8; 16],
+    indices: @'idx[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // Bitwise AND across four 32-bit signed lanes.
-public machine vpand_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpand_i32x4<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Bitwise AND-NOT (`!mask & value`) across four 32-bit signed lanes.
-public machine vpandn_i32x4<'left, 'right>(mask: @'left [i32; 4], value: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpandn_i32x4<'left, 'right>(
+    mask: @'left[i32; 4],
+    value: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Bitwise OR across four 32-bit signed lanes.
-public machine vpor_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpor_i32x4<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Bitwise XOR across four 32-bit signed lanes.
-public machine vpxor_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vpxor_i32x4<'left, 'right>(
+    left: @'left[i32; 4],
+    right: @'right[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Bitwise OR across eight 16-bit signed lanes.
-public machine vpor_i16x8<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpor_i16x8<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Bitwise XOR across eight 16-bit signed lanes.
-public machine vpxor_i16x8<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpxor_i16x8<'left, 'right>(
+    left: @'left[i16; 8],
+    right: @'right[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Bitwise AND across eight 16-bit unsigned lanes.
-public machine vpand_u16x8<'left, 'right>(left: @'left [u16; 8], right: @'right [u16; 8]) -> [u16; 8]
-reaches none
-;
+public machine vpand_u16x8<'left, 'right>(
+    left: @'left[u16; 8],
+    right: @'right[u16; 8]
+) -> [u16; 8]
+    reaches none;
 
 // Bitwise AND-NOT (`!mask & value`) across eight 16-bit unsigned lanes.
-public machine vpandn_u16x8<'left, 'right>(mask: @'left [u16; 8], value: @'right [u16; 8]) -> [u16; 8]
-reaches none
-;
+public machine vpandn_u16x8<'left, 'right>(
+    mask: @'left[u16; 8],
+    value: @'right[u16; 8]
+) -> [u16; 8]
+    reaches none;
 
 // Bitwise OR across eight 16-bit unsigned lanes.
-public machine vpor_u16x8<'left, 'right>(left: @'left [u16; 8], right: @'right [u16; 8]) -> [u16; 8]
-reaches none
-;
+public machine vpor_u16x8<'left, 'right>(
+    left: @'left[u16; 8],
+    right: @'right[u16; 8]
+) -> [u16; 8]
+    reaches none;
 
 // Bitwise XOR across eight 16-bit unsigned lanes.
-public machine vpxor_u16x8<'left, 'right>(left: @'left [u16; 8], right: @'right [u16; 8]) -> [u16; 8]
-reaches none
-;
+public machine vpxor_u16x8<'left, 'right>(
+    left: @'left[u16; 8],
+    right: @'right[u16; 8]
+) -> [u16; 8]
+    reaches none;
 
 // Bitwise AND across sixteen 8-bit signed lanes.
-public machine vpand_i8x16<'left, 'right>(left: @'left [i8; 16], right: @'right [i8; 16]) -> [i8; 16]
-reaches none
-;
+public machine vpand_i8x16<'left, 'right>(
+    left: @'left[i8; 16],
+    right: @'right[i8; 16]
+) -> [i8; 16]
+    reaches none;
 
 // Bitwise AND-NOT (`!mask & value`) across sixteen 8-bit signed lanes.
-public machine vpandn_i8x16<'left, 'right>(mask: @'left [i8; 16], value: @'right [i8; 16]) -> [i8; 16]
-reaches none
-;
+public machine vpandn_i8x16<'left, 'right>(
+    mask: @'left[i8; 16],
+    value: @'right[i8; 16]
+) -> [i8; 16]
+    reaches none;
 
 // Bitwise OR across sixteen 8-bit signed lanes.
-public machine vpor_i8x16<'left, 'right>(left: @'left [i8; 16], right: @'right [i8; 16]) -> [i8; 16]
-reaches none
-;
+public machine vpor_i8x16<'left, 'right>(
+    left: @'left[i8; 16],
+    right: @'right[i8; 16]
+) -> [i8; 16]
+    reaches none;
 
 // Bitwise XOR across sixteen 8-bit signed lanes.
-public machine vpxor_i8x16<'left, 'right>(left: @'left [i8; 16], right: @'right [i8; 16]) -> [i8; 16]
-reaches none
-;
+public machine vpxor_i8x16<'left, 'right>(
+    left: @'left[i8; 16],
+    right: @'right[i8; 16]
+) -> [i8; 16]
+    reaches none;
 
 // Bitwise AND-NOT (`!mask & value`) across sixteen 8-bit unsigned lanes.
-public machine vpandn_u8x16<'left, 'right>(mask: @'left [u8; 16], value: @'right [u8; 16]) -> [u8; 16]
-reaches none
-;
+public machine vpandn_u8x16<'left, 'right>(
+    mask: @'left[u8; 16],
+    value: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
 
 // Lane-wise logical left shift on four 32-bit signed lanes by a constant count in 0..32.
-public machine vpslld_i32x4<'input, const Count: u64>(source: @'input [i32; 4]) -> [i32; 4]
-reaches none
-requires Count < 32u64
-;
+public machine vpslld_i32x4<'input, const Count: u64>(
+    source: @'input[i32; 4]
+) -> [i32; 4]
+    reaches none
+    requires Count < 32u64;
 
 // Lane-wise logical right shift on four 32-bit signed lanes by a constant count in 0..32.
-public machine vpsrld_i32x4<'input, const Count: u64>(source: @'input [i32; 4]) -> [i32; 4]
-reaches none
-requires Count < 32u64
-;
+public machine vpsrld_i32x4<'input, const Count: u64>(
+    source: @'input[i32; 4]
+) -> [i32; 4]
+    reaches none
+    requires Count < 32u64;
 
 // Lane-wise wrapping 16-bit signed multiply-add: acc[i] + a[i] * b[i] (operands: a, b, acc).
-public machine vpmuladdw<'a, 'b, 'acc>(a: @'a [i16; 8], b: @'b [i16; 8], acc: @'acc [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpmuladdw<'a, 'b, 'acc>(
+    a: @'a[i16; 8],
+    b: @'b[i16; 8],
+    acc: @'acc[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Lane-wise wrapping 16-bit signed multiply-subtract: acc[i] - a[i] * b[i] (operands: a, b, acc).
-public machine vpmulsubw<'a, 'b, 'acc>(a: @'a [i16; 8], b: @'b [i16; 8], acc: @'acc [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vpmulsubw<'a, 'b, 'acc>(
+    a: @'a[i16; 8],
+    b: @'b[i16; 8],
+    acc: @'acc[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Zero-extend eight unsigned bytes from each input and add lane-wise into eight i16 lanes:
 // (left[i] as i16) + (right[i] as i16). Lowers to NEON `uaddl.8h` on AArch64.
-public machine vuaddl_u8x8<'left, 'right>(left: @'left [u8; 8], right: @'right [u8; 8]) -> [i16; 8]
-reaches none
-;
+public machine vuaddl_u8x8<'left, 'right>(
+    left: @'left[u8; 8],
+    right: @'right[u8; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Zero-extend the low eight unsigned bytes of each 16-byte input and add lane-wise into eight i16 lanes:
 // (left[i] as i16) + (right[i] as i16) for i in 0..8. Lowers to NEON `uaddl.8h` on AArch64.
-public machine vuaddl_low_u8x16<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [i16; 8]
-reaches none
-;
+public machine vuaddl_low_u8x16<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [i16; 8]
+    reaches none;
 
 // Zero-extend the high eight unsigned bytes of each 16-byte input and add lane-wise into eight i16 lanes:
 // (left[i + 8] as i16) + (right[i + 8] as i16) for i in 0..8. Lowers to NEON `uaddl2.8h` on AArch64.
-public machine vuaddl_high_u8x16<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [i16; 8]
-reaches none
-;
+public machine vuaddl_high_u8x16<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [i16; 8]
+    reaches none;
 
 // Widening unsigned 8x8 -> 16-bit lane multiply: (left[i] as u16) * (right[i] as u16).
 // Lowers to NEON `umull.8h` on AArch64.
-public machine vumull_u8x8<'left, 'right>(left: @'left [u8; 8], right: @'right [u8; 8]) -> [u16; 8]
-reaches none
-;
+public machine vumull_u8x8<'left, 'right>(
+    left: @'left[u8; 8],
+    right: @'right[u8; 8]
+) -> [u16; 8]
+    reaches none;
 
 // Widening unsigned 8x8 -> 16-bit lane multiply-accumulate (wrapping mod 2^16):
 // acc[i] +% ((a[i] as u16) * (b[i] as u16)) (operands: a, b, acc). Lowers to NEON `umlal.8h` on AArch64.
-public machine vumlal_u8x8<'a, 'b, 'acc>(a: @'a [u8; 8], b: @'b [u8; 8], acc: @'acc [u16; 8]) -> [u16; 8]
-reaches none
-;
+public machine vumlal_u8x8<'a, 'b, 'acc>(
+    a: @'a[u8; 8],
+    b: @'b[u8; 8],
+    acc: @'acc[u16; 8]
+) -> [u16; 8]
+    reaches none;
 
 // Unsigned saturating rounding narrowing right shift of eight u16 lanes by a constant count in 0..9:
 // count == 0: min(source[i], 255) as u8 (`uqxtn.8b`);
 // 1 <= count <= 8: min(((source[i] as u32) + (1 << (Count - 1))) >> Count, 255) as u8 (`uqrshrn.8b`).
-public machine vuqrshrn_u16x8<'input, const Count: u64>(source: @'input [u16; 8]) -> [u8; 8]
-reaches none
-requires Count < 9u64
-;
+public machine vuqrshrn_u16x8<'input, const Count: u64>(
+    source: @'input[u16; 8]
+) -> [u8; 8]
+    reaches none
+    requires Count < 9u64;
 
 // 256-bit AVX2 integer packed arithmetic on sixteen signed 16-bit lanes (`i16x16`)
 // and eight signed 32-bit lanes (`i32x8`). Lower to 256-bit `ymm` AVX2 instructions
 // on x86-64 and split into two 128-bit operations on targets without 256-bit SIMD.
 
 // Sixteen signed 16-bit lanes wrap independently under addition.
-public machine vpaddw_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i16; 16]
-reaches none
-;
+public machine vpaddw_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
 
 // Sixteen signed 16-bit lanes wrap independently under subtraction.
-public machine vpsubw_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i16; 16]
-reaches none
-;
+public machine vpsubw_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
 
 // Multiply adjacent signed 16-bit pairs and sum into eight signed 32-bit lanes:
 // out[k] = left[2*k] * right[2*k] + left[2*k + 1] * right[2*k + 1] for k in 0..8.
-public machine vpmaddwd_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i32; 8]
-reaches none
-;
+public machine vpmaddwd_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i32; 8]
+    reaches none;
 
 // Eight signed 32-bit lanes wrap independently under addition.
-public machine vpaddd_i32x8<'left, 'right>(left: @'left [i32; 8], right: @'right [i32; 8]) -> [i32; 8]
-reaches none
-;
+public machine vpaddd_i32x8<'left, 'right>(
+    left: @'left[i32; 8],
+    right: @'right[i32; 8]
+) -> [i32; 8]
+    reaches none;
 
 // Eight signed 32-bit lanes wrap independently under subtraction.
-public machine vpsubd_i32x8<'left, 'right>(left: @'left [i32; 8], right: @'right [i32; 8]) -> [i32; 8]
-reaches none
-;
+public machine vpsubd_i32x8<'left, 'right>(
+    left: @'left[i32; 8],
+    right: @'right[i32; 8]
+) -> [i32; 8]
+    reaches none;
 
 // Eight signed 32-bit lanes wrap independently under multiplication.
-public machine vpmulld_i32x8<'left, 'right>(left: @'left [i32; 8], right: @'right [i32; 8]) -> [i32; 8]
-reaches none
-;
+public machine vpmulld_i32x8<'left, 'right>(
+    left: @'left[i32; 8],
+    right: @'right[i32; 8]
+) -> [i32; 8]
+    reaches none;
 
 // Saturating narrow of two 8-lane signed 32-bit vectors into sixteen signed 16-bit lanes
 // in linear lane order: [left[0..8], right[0..8]] clamped to [-32768..=32767].
-public machine vpackssdw_i32x8<'left, 'right>(left: @'left [i32; 8], right: @'right [i32; 8]) -> [i16; 16]
-reaches none
-;
+public machine vpackssdw_i32x8<'left, 'right>(
+    left: @'left[i32; 8],
+    right: @'right[i32; 8]
+) -> [i16; 16]
+    reaches none;
 
 // Saturating narrow of two 16-lane signed 16-bit vectors into thirty-two unsigned 8-bit lanes
 // in linear lane order: [left[0..16], right[0..16]] clamped to [0..=255].
-public machine vpackuswb_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [u8; 32]
-reaches none
-;
+public machine vpackuswb_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [u8; 32]
+    reaches none;
 
 // Lane-wise arithmetic right shift on sixteen 16-bit signed lanes by a constant count in 0..16.
-public machine vpsraw_i16x16<'input, const Count: u64>(source: @'input [i16; 16]) -> [i16; 16]
-reaches none
-requires Count < 16u64
-;
+public machine vpsraw_i16x16<'input, const Count: u64>(
+    source: @'input[i16; 16]
+) -> [i16; 16]
+    reaches none
+    requires Count < 16u64;
 
 // Lane-wise arithmetic right shift on eight 32-bit signed lanes by a constant count in 0..32.
-public machine vpsrad_i32x8<'input, const Count: u64>(source: @'input [i32; 8]) -> [i32; 8]
-reaches none
-requires Count < 32u64
-;
+public machine vpsrad_i32x8<'input, const Count: u64>(
+    source: @'input[i32; 8]
+) -> [i32; 8]
+    reaches none
+    requires Count < 32u64;
 
 // Zero-extend sixteen unsigned bytes to sixteen signed 16-bit lanes.
-public machine vpmovzxbw_u8x16<'input>(source: @'input [u8; 16]) -> [i16; 16]
-reaches none
-;
+public machine vpmovzxbw_u8x16<'input>(
+    source: @'input[u8; 16]
+) -> [i16; 16]
+    reaches none;
 
 // Sign-extend eight signed 16-bit lanes to eight signed 32-bit lanes.
-public machine vpmovsxwd_i16x8<'input>(source: @'input [i16; 8]) -> [i32; 8]
-reaches none
-;
+public machine vpmovsxwd_i16x8<'input>(
+    source: @'input[i16; 8]
+) -> [i32; 8]
+    reaches none;
 
 // 256-bit AVX2 unsigned byte (`u8x32`) and per-128-bit-lane `i16x16` / `i32x8` operations.
 
 // Thirty-two unsigned 8-bit lanes wrap independently under addition.
-public machine vpaddb_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
-reaches none
-;
+public machine vpaddb_u8x32<'left, 'right>(
+    left: @'left[u8; 32],
+    right: @'right[u8; 32]
+) -> [u8; 32]
+    reaches none;
 
 // Thirty-two unsigned 8-bit lanes wrap independently under subtraction.
-public machine vpsubb_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
-reaches none
-;
+public machine vpsubb_u8x32<'left, 'right>(
+    left: @'left[u8; 32],
+    right: @'right[u8; 32]
+) -> [u8; 32]
+    reaches none;
 
 // Bitwise XOR across thirty-two unsigned 8-bit lanes.
-public machine vpxor_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
-reaches none
-;
+public machine vpxor_u8x32<'left, 'right>(
+    left: @'left[u8; 32],
+    right: @'right[u8; 32]
+) -> [u8; 32]
+    reaches none;
 
 // Bitwise AND across thirty-two unsigned 8-bit lanes.
-public machine vpand_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
-reaches none
-;
+public machine vpand_u8x32<'left, 'right>(
+    left: @'left[u8; 32],
+    right: @'right[u8; 32]
+) -> [u8; 32]
+    reaches none;
 
 // Bitwise OR across thirty-two unsigned 8-bit lanes.
-public machine vpor_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
-reaches none
-;
+public machine vpor_u8x32<'left, 'right>(
+    left: @'left[u8; 32],
+    right: @'right[u8; 32]
+) -> [u8; 32]
+    reaches none;
 
 // Lane-wise unsigned minimum across thirty-two 8-bit lanes.
-public machine vpminub_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
-reaches none
-;
+public machine vpminub_u8x32<'left, 'right>(
+    left: @'left[u8; 32],
+    right: @'right[u8; 32]
+) -> [u8; 32]
+    reaches none;
 
 // Lane-wise unsigned maximum across thirty-two 8-bit lanes.
-public machine vpmaxub_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
-reaches none
-;
+public machine vpmaxub_u8x32<'left, 'right>(
+    left: @'left[u8; 32],
+    right: @'right[u8; 32]
+) -> [u8; 32]
+    reaches none;
 
 // Lane-wise byte equality mask (0xFF when left[i] == right[i], else 0x00) across thirty-two bytes.
-public machine vpcmpeqb_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
-reaches none
-;
+public machine vpcmpeqb_u8x32<'left, 'right>(
+    left: @'left[u8; 32],
+    right: @'right[u8; 32]
+) -> [u8; 32]
+    reaches none;
 
 // Per-128-bit-lane interleave of low four 16-bit words from each half:
 // [l0, r0, l1, r1, l2, r2, l3, r3, l8, r8, l9, r9, l10, r10, l11, r11].
-public machine vpunpcklwd_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i16; 16]
-reaches none
-;
+public machine vpunpcklwd_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
 
 // Per-128-bit-lane interleave of high four 16-bit words from each half:
 // [l4, r4, l5, r5, l6, r6, l7, r7, l12, r12, l13, r13, l14, r14, l15, r15].
-public machine vpunpckhwd_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i16; 16]
-reaches none
-;
+public machine vpunpckhwd_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
 
 // Per-128-bit-lane saturating narrow of two 8-lane signed 32-bit vectors into sixteen i16 lanes:
 // [sat(left[0..4]), sat(right[0..4]), sat(left[4..8]), sat(right[4..8])].
-public machine vpackssdw_in_lanes_i32x8<'left, 'right>(left: @'left [i32; 8], right: @'right [i32; 8]) -> [i16; 16]
-reaches none
-;
+public machine vpackssdw_in_lanes_i32x8<'left, 'right>(
+    left: @'left[i32; 8],
+    right: @'right[i32; 8]
+) -> [i16; 16]
+    reaches none;
 
 // Unsigned 4-way 8-bit dot-product accumulate into four u32 lanes (wrapping mod 2^32):
 // acc[i] +% sum_{k=0..4} ((a[4*i + k] as u32) * (b[4*i + k] as u32)) (operands: a, b, acc).
 // Lowers to NEON `udot.4s` on Apple Silicon / DotProd targets and baseline NEON/SSE2 elsewhere.
-public machine vudot_add<'a, 'b, 'acc>(a: @'a [u8; 16], b: @'b [u8; 16], acc: @'acc [u32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vudot_add<'a, 'b, 'acc>(
+    a: @'a[u8; 16],
+    b: @'b[u8; 16],
+    acc: @'acc[u32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // Signed 4-way 8-bit dot-product accumulate into four i32 lanes (wrapping mod 2^32):
 // acc[i] +% sum_{k=0..4} ((a[4*i + k] as i32) * (b[4*i + k] as i32)) (operands: a, b, acc).
 // Lowers to NEON `sdot.4s` on Apple Silicon / DotProd targets and baseline NEON/SSE2 elsewhere.
-public machine vsdot_add<'a, 'b, 'acc>(a: @'a [i8; 16], b: @'b [i8; 16], acc: @'acc [i32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vsdot_add<'a, 'b, 'acc>(
+    a: @'a[i8; 16],
+    b: @'b[i8; 16],
+    acc: @'acc[i32; 4]
+) -> [i32; 4]
+    reaches none;
 
 // Per-128-bit-lane interleave of low two 32-bit pairs (pairs of i16) from each half:
 // [l0, l1, r0, r1, l2, l3, r2, r3, l8, l9, r8, r9, l10, l11, r10, r11].
-public machine vpunpckldq_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i16; 16]
-reaches none
-;
+public machine vpunpckldq_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
 
 // Per-128-bit-lane interleave of high two 32-bit pairs (pairs of i16) from each half:
 // [l4, l5, r4, r5, l6, l7, r6, r7, l12, l13, r12, r13, l14, l15, r14, r15].
-public machine vpunpckhdq_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i16; 16]
-reaches none
-;
+public machine vpunpckhdq_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
 
 // Per-128-bit-lane interleave of low 64-bit halves (4x i16) from each 128-bit lane:
 // [l0..l4, r0..r4, l8..l12, r8..r12].
-public machine vpunpcklqdq_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i16; 16]
-reaches none
-;
+public machine vpunpcklqdq_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
 
 // Per-128-bit-lane interleave of high 64-bit halves (4x i16) from each 128-bit lane:
 // [l4..l8, r4..r8, l12..l16, r12..r16].
-public machine vpunpckhqdq_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i16; 16]
-reaches none
-;
+public machine vpunpckhqdq_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
 
 // Per-128-bit-lane unsigned saturating pack of two 16-lane i16 vectors into thirty-two u8 lanes:
 // [sat_u8(left[0..8]), sat_u8(right[0..8]), sat_u8(left[8..16]), sat_u8(right[8..16])].
-public machine vpackuswb_in_lanes_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [u8; 32]
-reaches none
-;
+public machine vpackuswb_in_lanes_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [u8; 32]
+    reaches none;
+
+// Repeat each four-lane input across both 64-bit halves of its own 128-bit lane:
+// [low, low, high, high]. x86-64 realizes each half as a `vpbroadcastq` load and
+// joins them with `vpblendd`, so no shuffle-port work is spent.
+public machine vpbroadcastq_pair_i16x16<'low, 'high>(
+    low: @'low[i16; 4],
+    high: @'high[i16; 4]
+) -> [i16; 16]
+    reaches none;
+
+// Join two sixteen-byte inputs into one 256-bit value in linear order [low, high].
+// x86-64 realizes each half as a `vbroadcasti128` load joined by `vpblendd`.
+public machine vinserti128_u8x32<'low, 'high>(
+    low: @'low[u8; 16],
+    high: @'high[u8; 16]
+) -> [u8; 32]
+    reaches none;
+
+// Zero-extend the low eight bytes of each 128-bit lane to 16-bit lanes:
+// result[0..8] = source[0..8], result[8..16] = source[16..24].
+public machine vpunpcklbw_zero_u8x32<'input>(
+    source: @'input[u8; 32]
+) -> [i16; 16]
+    reaches none;
+
+// Zero-extend the high eight bytes of each 128-bit lane to 16-bit lanes:
+// result[0..8] = source[8..16], result[8..16] = source[24..32].
+public machine vpunpckhbw_zero_u8x32<'input>(
+    source: @'input[u8; 32]
+) -> [i16; 16]
+    reaches none;
+
+// The low 128-bit lane: source[0..16].
+public machine vextracti128_low_u8x32<'input>(
+    source: @'input[u8; 32]
+) -> [u8; 16]
+    reaches none;
+
+// The high 128-bit lane: source[16..32].
+public machine vextracti128_high_u8x32<'input>(
+    source: @'input[u8; 32]
+) -> [u8; 16]
+    reaches none;
 
 // Unsigned 16-bit lane compare greater-or-equal (`cmhs.8h`): 0xFFFF when left[i] >= right[i], else 0.
-public machine vpcmpgeuw<'left, 'right>(left: @'left [u16; 8], right: @'right [u16; 8]) -> [u16; 8]
-reaches none
-;
+public machine vpcmpgeuw<'left, 'right>(
+    left: @'left[u16; 8],
+    right: @'right[u16; 8]
+) -> [u16; 8]
+    reaches none;
 
 // Unsigned 16-bit lane compare strictly greater (`cmhi.8h`): 0xFFFF when left[i] > right[i], else 0.
-public machine vpcmpgtuw<'left, 'right>(left: @'left [u16; 8], right: @'right [u16; 8]) -> [u16; 8]
-reaches none
-;
+public machine vpcmpgtuw<'left, 'right>(
+    left: @'left[u16; 8],
+    right: @'right[u16; 8]
+) -> [u16; 8]
+    reaches none;
 
 // Unsigned 16-bit halving subtract (`uhsub.8h`): (((left[i] as i32) - (right[i] as i32)) >> 1) as u16.
-public machine vuhsubw<'left, 'right>(left: @'left [u16; 8], right: @'right [u16; 8]) -> [u16; 8]
-reaches none
-;
+public machine vuhsubw<'left, 'right>(
+    left: @'left[u16; 8],
+    right: @'right[u16; 8]
+) -> [u16; 8]
+    reaches none;
 
 // Signed 16-bit per-lane variable shift (`sshl.8h`): low signed byte of shifts[i] shifts left (>=0) or arithmetic right (<0).
-public machine vsshlw<'val, 'shift>(values: @'val [i16; 8], shifts: @'shift [i16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vsshlw<'val, 'shift>(
+    values: @'val[i16; 8],
+    shifts: @'shift[i16; 8]
+) -> [i16; 8]
+    reaches none;
 
 // Unsigned 16-bit per-lane variable shift (`ushl.8h`): low signed byte of shifts[i] shifts left (>=0) or logical right (<0).
-public machine vushlw<'val, 'shift>(values: @'val [u16; 8], shifts: @'shift [i16; 8]) -> [u16; 8]
-reaches none
-;
+public machine vushlw<'val, 'shift>(
+    values: @'val[u16; 8],
+    shifts: @'shift[i16; 8]
+) -> [u16; 8]
+    reaches none;
 
 // Signed-to-unsigned saturating rounding narrowing right shift of eight i16 lanes by Count in 0..9:
 // Count == 0: clamp(source[i], 0, 255) as u8 (`sqxtun.8b`);
 // 1 <= Count <= 8: clamp(((source[i] as i32) + (1 << (Count - 1))) >> Count, 0, 255) as u8 (`sqrshrun.8b`).
-public machine vsqrshrun_i16x8<'input, const Count: u64>(source: @'input [i16; 8]) -> [u8; 8]
-reaches none
-requires Count < 9u64
-;
+public machine vsqrshrun_i16x8<'input, const Count: u64>(
+    source: @'input[i16; 8]
+) -> [u8; 8]
+    reaches none
+    requires Count < 9u64;
 
 // Horizontal integer reductions returning the scalar lane value zero-extended in [u32; 1].
-public machine vaddv_u8x16<'input>(source: @'input [u8; 16]) -> [u32; 1]
-reaches none
-;
+public machine vaddv_u8x16<'input>(
+    source: @'input[u8; 16]
+) -> [u32; 1]
+    reaches none;
 
-public machine vuminv_u8x16<'input>(source: @'input [u8; 16]) -> [u32; 1]
-reaches none
-;
+public machine vuminv_u8x16<'input>(
+    source: @'input[u8; 16]
+) -> [u32; 1]
+    reaches none;
 
-public machine vumaxv_u8x16<'input>(source: @'input [u8; 16]) -> [u32; 1]
-reaches none
-;
+public machine vumaxv_u8x16<'input>(
+    source: @'input[u8; 16]
+) -> [u32; 1]
+    reaches none;
 
-public machine vaddv_i16x8<'input>(source: @'input [i16; 8]) -> [u32; 1]
-reaches none
-;
+public machine vaddv_i16x8<'input>(
+    source: @'input[i16; 8]
+) -> [u32; 1]
+    reaches none;
 
-public machine vsminv_i16x8<'input>(source: @'input [i16; 8]) -> [u32; 1]
-reaches none
-;
+public machine vsminv_i16x8<'input>(
+    source: @'input[i16; 8]
+) -> [u32; 1]
+    reaches none;
 
-public machine vsmaxv_i16x8<'input>(source: @'input [i16; 8]) -> [u32; 1]
-reaches none
-;
+public machine vsmaxv_i16x8<'input>(
+    source: @'input[i16; 8]
+) -> [u32; 1]
+    reaches none;
 
-public machine vuminv_u16x8<'input>(source: @'input [u16; 8]) -> [u32; 1]
-reaches none
-;
+public machine vuminv_u16x8<'input>(
+    source: @'input[u16; 8]
+) -> [u32; 1]
+    reaches none;
 
-public machine vumaxv_u16x8<'input>(source: @'input [u16; 8]) -> [u32; 1]
-reaches none
-;
+public machine vumaxv_u16x8<'input>(
+    source: @'input[u16; 8]
+) -> [u32; 1]
+    reaches none;
 
-public machine vaddv_i32x4<'input>(source: @'input [i32; 4]) -> [u32; 1]
-reaches none
-;
+public machine vaddv_i32x4<'input>(
+    source: @'input[i32; 4]
+) -> [u32; 1]
+    reaches none;
 
-public machine vsminv_i32x4<'input>(source: @'input [i32; 4]) -> [u32; 1]
-reaches none
-;
+public machine vsminv_i32x4<'input>(
+    source: @'input[i32; 4]
+) -> [u32; 1]
+    reaches none;
 
-public machine vsmaxv_i32x4<'input>(source: @'input [i32; 4]) -> [u32; 1]
-reaches none
-;
+public machine vsmaxv_i32x4<'input>(
+    source: @'input[i32; 4]
+) -> [u32; 1]
+    reaches none;
 
-public machine vuminv_u32x4<'input>(source: @'input [u32; 4]) -> [u32; 1]
-reaches none
-;
+public machine vuminv_u32x4<'input>(
+    source: @'input[u32; 4]
+) -> [u32; 1]
+    reaches none;
 
-public machine vumaxv_u32x4<'input>(source: @'input [u32; 4]) -> [u32; 1]
-reaches none
-;
+public machine vumaxv_u32x4<'input>(
+    source: @'input[u32; 4]
+) -> [u32; 1]
+    reaches none;
 
 // Zero-cost 16-byte little-endian byte loads/stores and vector lane reinterpretations.
-public machine vload_le_i16x8<'input>(source: @'input [u8; 16]) -> [i16; 8]
-reaches none
-;
+public machine vload_le_i16x8<'input>(
+    source: @'input[u8; 16]
+) -> [i16; 8]
+    reaches none;
 
-public machine vstore_le_i16x8<'input>(source: @'input [i16; 8]) -> [u8; 16]
-reaches none
-;
+public machine vstore_le_i16x8<'input>(
+    source: @'input[i16; 8]
+) -> [u8; 16]
+    reaches none;
 
-public machine vload_le_u16x8<'input>(source: @'input [u8; 16]) -> [u16; 8]
-reaches none
-;
+public machine vload_le_u16x8<'input>(
+    source: @'input[u8; 16]
+) -> [u16; 8]
+    reaches none;
 
-public machine vstore_le_u16x8<'input>(source: @'input [u16; 8]) -> [u8; 16]
-reaches none
-;
+public machine vstore_le_u16x8<'input>(
+    source: @'input[u16; 8]
+) -> [u8; 16]
+    reaches none;
 
-public machine vload_le_i32x4<'input>(source: @'input [u8; 16]) -> [i32; 4]
-reaches none
-;
+public machine vload_le_i32x4<'input>(
+    source: @'input[u8; 16]
+) -> [i32; 4]
+    reaches none;
 
-public machine vstore_le_i32x4<'input>(source: @'input [i32; 4]) -> [u8; 16]
-reaches none
-;
+public machine vstore_le_i32x4<'input>(
+    source: @'input[i32; 4]
+) -> [u8; 16]
+    reaches none;
 
-public machine vstore_le_u32x4<'input>(source: @'input [u32; 4]) -> [u8; 16]
-reaches none
-;
+public machine vstore_le_u32x4<'input>(
+    source: @'input[u32; 4]
+) -> [u8; 16]
+    reaches none;
 
-public machine vcast_u16x8_to_i16x8<'input>(source: @'input [u16; 8]) -> [i16; 8]
-reaches none
-;
+public machine vcast_u16x8_to_i16x8<'input>(
+    source: @'input[u16; 8]
+) -> [i16; 8]
+    reaches none;
 
-public machine vcast_i16x8_to_u16x8<'input>(source: @'input [i16; 8]) -> [u16; 8]
-reaches none
-;
+public machine vcast_i16x8_to_u16x8<'input>(
+    source: @'input[i16; 8]
+) -> [u16; 8]
+    reaches none;
 
-public machine vcast_u32x4_to_i32x4<'input>(source: @'input [u32; 4]) -> [i32; 4]
-reaches none
-;
+public machine vcast_u32x4_to_i32x4<'input>(
+    source: @'input[u32; 4]
+) -> [i32; 4]
+    reaches none;
 
-public machine vcast_i32x4_to_u32x4<'input>(source: @'input [i32; 4]) -> [u32; 4]
-reaches none
-;
+public machine vcast_i32x4_to_u32x4<'input>(
+    source: @'input[i32; 4]
+) -> [u32; 4]
+    reaches none;
 
 // IEEE-754 packed abs/neg, horizontal reductions, and 16-byte LE byte loads/stores.
-public machine vabsps<'input>(source: @'input [f32; 4]) -> [f32; 4]
-reaches none
-;
+public machine vabsps<'input>(
+    source: @'input[f32; 4]
+) -> [f32; 4]
+    reaches none;
 
-public machine vabspd<'input>(source: @'input [f64; 2]) -> [f64; 2]
-reaches none
-;
+public machine vabspd<'input>(
+    source: @'input[f64; 2]
+) -> [f64; 2]
+    reaches none;
 
-public machine vnegpd<'input>(source: @'input [f64; 2]) -> [f64; 2]
-reaches none
-;
+public machine vnegpd<'input>(
+    source: @'input[f64; 2]
+) -> [f64; 2]
+    reaches none;
 
-public machine hsum_f32x4<'input>(source: @'input [f32; 4]) -> [f32; 1]
-reaches none
-;
+public machine hsum_f32x4<'input>(
+    source: @'input[f32; 4]
+) -> [f32; 1]
+    reaches none;
 
-public machine hmin_f32x4<'input>(source: @'input [f32; 4]) -> [f32; 1]
-reaches none
-;
+public machine hmin_f32x4<'input>(
+    source: @'input[f32; 4]
+) -> [f32; 1]
+    reaches none;
 
-public machine hmax_f32x4<'input>(source: @'input [f32; 4]) -> [f32; 1]
-reaches none
-;
+public machine hmax_f32x4<'input>(
+    source: @'input[f32; 4]
+) -> [f32; 1]
+    reaches none;
 
-public machine hsum_f64x2<'input>(source: @'input [f64; 2]) -> [f64; 1]
-reaches none
-;
+public machine hsum_f64x2<'input>(
+    source: @'input[f64; 2]
+) -> [f64; 1]
+    reaches none;
 
-public machine hmin_f64x2<'input>(source: @'input [f64; 2]) -> [f64; 1]
-reaches none
-;
+public machine hmin_f64x2<'input>(
+    source: @'input[f64; 2]
+) -> [f64; 1]
+    reaches none;
 
-public machine hmax_f64x2<'input>(source: @'input [f64; 2]) -> [f64; 1]
-reaches none
-;
+public machine hmax_f64x2<'input>(
+    source: @'input[f64; 2]
+) -> [f64; 1]
+    reaches none;
 
-public machine vload_le_f32x4<'input>(source: @'input [u8; 16]) -> [f32; 4]
-reaches none
-;
+public machine vload_le_f32x4<'input>(
+    source: @'input[u8; 16]
+) -> [f32; 4]
+    reaches none;
 
-public machine vstore_le_f32x4<'input>(source: @'input [f32; 4]) -> [u8; 16]
-reaches none
-;
+public machine vstore_le_f32x4<'input>(
+    source: @'input[f32; 4]
+) -> [u8; 16]
+    reaches none;
 
-public machine vload_le_f64x2<'input>(source: @'input [u8; 16]) -> [f64; 2]
-reaches none
-;
+public machine vload_le_f64x2<'input>(
+    source: @'input[u8; 16]
+) -> [f64; 2]
+    reaches none;
 
-public machine vstore_le_f64x2<'input>(source: @'input [f64; 2]) -> [u8; 16]
-reaches none
-;
+public machine vstore_le_f64x2<'input>(
+    source: @'input[f64; 2]
+) -> [u8; 16]
+    reaches none;

@@ -521,6 +521,10 @@ fn encoded_effects(
         | Semantic::PackedSraI32x8Reg
         | Semantic::PackedWidenU8x16ToI16x16Reg
         | Semantic::PackedWidenI16x8ToI32x8Reg
+        | Semantic::PackedWidenLowInLanesU8x32Reg
+        | Semantic::PackedExtractLow128Of256Reg
+        | Semantic::PackedExtractHigh128Of256Reg
+        | Semantic::PackedWidenHighInLanesU8x32Reg
         | Semantic::PackedFromGpr64ZeroExtend
         | Semantic::PackedBroadcastGpr
         | Semantic::PackedToGpr64
@@ -592,6 +596,7 @@ fn encoded_effects(
         | Semantic::PackedUnpackLowQuadwordsI16x16Reg
         | Semantic::PackedUnpackHighQuadwordsI16x16Reg
         | Semantic::PackedNarrowPairInLanesI16x16ToU8x32Reg
+        | Semantic::PackedBlendHalvesI256Reg
         | Semantic::PackedMulI32x8Reg
         | Semantic::PackedPackI32x8ToI16x16Reg
         | Semantic::PackedNarrowI16x16ToU8x32Reg
@@ -1154,6 +1159,13 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedWidenI16x8ToI32x8Reg => Size::ExactBytes(5),
         Semantic::PackedSraI16x16Reg | Semantic::PackedSraI32x8Reg => {
             crate::encoder_resolved(5, Some(6))
+        }
+        Semantic::PackedBlendHalvesI256Reg | Semantic::PackedExtractHigh128Of256Reg => {
+            Size::ExactBytes(6)
+        }
+        Semantic::PackedExtractLow128Of256Reg => crate::encoder_resolved(0, Some(5)),
+        Semantic::PackedWidenLowInLanesU8x32Reg | Semantic::PackedWidenHighInLanesU8x32Reg => {
+            crate::encoder_resolved(9, Some(11))
         }
         Semantic::PackedPackI32x8ToI16x16Reg | Semantic::PackedNarrowI16x16ToU8x32Reg => {
             crate::encoder_resolved(10, Some(11))

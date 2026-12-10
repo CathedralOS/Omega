@@ -1418,6 +1418,77 @@ impl Instruction {
                 left_ymm,
                 right_ymm,
             } => reg_bin(1, 0x6d, destination_ymm, left_ymm, right_ymm),
+            Self::VpunpcklbwYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0x60, destination_ymm, left_ymm, right_ymm),
+            Self::VpunpckhbwYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0x68, destination_ymm, left_ymm, right_ymm),
+            Self::VpsrlwImmYmm {
+                destination_ymm,
+                source_ymm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_ymm,
+                opcode: 0x71,
+                reg: 2,
+                rm: source_ymm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpblenddYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+                imm,
+            } => Some(VexSpec {
+                map: 3,
+                pp: 1,
+                w: false,
+                vvvv: left_ymm,
+                opcode: 0x02,
+                reg: destination_ymm,
+                rm: right_ymm,
+                mem_disp: None,
+                imm8: Some(imm),
+            }),
+            Self::VpbroadcastqYmmLoad {
+                destination_ymm,
+                base,
+                disp,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x59,
+                reg: destination_ymm,
+                rm: base,
+                mem_disp: Some(disp),
+                imm8: None,
+            }),
+            Self::Vbroadcasti128Load {
+                destination_ymm,
+                base,
+                disp,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x5a,
+                reg: destination_ymm,
+                rm: base,
+                mem_disp: Some(disp),
+                imm8: None,
+            }),
             _ => None,
         }
     }
@@ -1462,6 +1533,12 @@ impl Instruction {
                 | Self::VpunpckhdqYmm { .. }
                 | Self::VpunpcklqdqYmm { .. }
                 | Self::VpunpckhqdqYmm { .. }
+                | Self::VpunpcklbwYmm { .. }
+                | Self::VpunpckhbwYmm { .. }
+                | Self::VpsrlwImmYmm { .. }
+                | Self::VpblenddYmm { .. }
+                | Self::VpbroadcastqYmmLoad { .. }
+                | Self::Vbroadcasti128Load { .. }
         )
     }
 

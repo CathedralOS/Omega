@@ -304,6 +304,8 @@ pub(super) fn validate_declaration_header(
         }
         MachineSemanticKind::PackedLoad128
         | MachineSemanticKind::PackedLoad256
+        | MachineSemanticKind::PackedBroadcastLoad64To256
+        | MachineSemanticKind::PackedBroadcastLoad128To256
         | MachineSemanticKind::PackedLoad64ZeroExtend
         | MachineSemanticKind::PackedLoad32ZeroExtend
         | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
@@ -557,6 +559,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
         | MachineSemanticKind::PackedLoad256
         | MachineSemanticKind::PackedStore256
+        | MachineSemanticKind::PackedBroadcastLoad64To256
+        | MachineSemanticKind::PackedBroadcastLoad128To256
         | MachineSemanticKind::PackedLoad64ZeroExtend
         | MachineSemanticKind::PackedStore64
         | MachineSemanticKind::PackedLoad32ZeroExtend
@@ -691,7 +695,8 @@ pub(super) fn validate_size_knowledge(
     match size {
         // Only a register copy may encode to nothing: when allocation
         // gives its source and destination the same register, the value
-        // is already in place.
+        // is already in place. Taking the low 128 bits of a 256-bit
+        // register is such a copy (`vmovaps xmm, xmm`).
         MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 0,
             maximum_bytes: Some(_),
@@ -701,6 +706,7 @@ pub(super) fn validate_size_knowledge(
                 | MachineSemanticKind::CopyFloat64
                 | MachineSemanticKind::PackedCopy128Reg
                 | MachineSemanticKind::PackedCopy256Reg
+                | MachineSemanticKind::PackedExtractLow128Of256Reg
                 | MachineSemanticKind::Float64ToVector128
                 | MachineSemanticKind::Vector128ToFloat64
         ) => {}

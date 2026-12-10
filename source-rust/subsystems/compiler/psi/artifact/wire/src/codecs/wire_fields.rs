@@ -355,6 +355,8 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             SubHalvingU16x8 => writer.u8(118),
             ShiftLanesI16x8 => writer.u8(119),
             ShiftLanesU16x8 => writer.u8(120),
+            BroadcastPairI16x4ToI16x16 => writer.u8(121),
+            ConcatPairU8x16ToU8x32 => writer.u8(122),
         }
         Ok(())
     }
@@ -500,6 +502,8 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             118 => SubHalvingU16x8,
             119 => ShiftLanesI16x8,
             120 => ShiftLanesU16x8,
+            121 => BroadcastPairI16x4ToI16x16,
+            122 => ConcatPairU8x16ToU8x32,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -633,6 +637,10 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             CastI16x8ToU16x8 => writer.u8(63),
             CastU32x4ToI32x4 => writer.u8(64),
             CastI32x4ToU32x4 => writer.u8(65),
+            WidenLowInLanesU8x32ToI16x16 => writer.u8(66),
+            WidenHighInLanesU8x32ToI16x16 => writer.u8(67),
+            LowHalfU8x32 => writer.u8(68),
+            HighHalfU8x32 => writer.u8(69),
         }
         Ok(())
     }
@@ -845,6 +853,10 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             63 => CastI16x8ToU16x8,
             64 => CastU32x4ToI32x4,
             65 => CastI32x4ToU32x4,
+            66 => WidenLowInLanesU8x32ToI16x16,
+            67 => WidenHighInLanesU8x32ToI16x16,
+            68 => LowHalfU8x32,
+            69 => HighHalfU8x32,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

@@ -1828,6 +1828,13 @@ fn encoded_effects(
         | S::VZeroUpper
         | S::PackedLoad256
         | S::PackedStore256
+        | S::PackedBroadcastLoad64To256
+        | S::PackedBroadcastLoad128To256
+        | S::PackedExtractLow128Of256Reg
+        | S::PackedExtractHigh128Of256Reg
+        | S::PackedBlendHalvesI256Reg
+        | S::PackedWidenLowInLanesU8x32Reg
+        | S::PackedWidenHighInLanesU8x32Reg
         | S::PackedCopy256Reg
         | S::PackedSplatF32x8Reg
         | S::PackedAddF32x8Reg

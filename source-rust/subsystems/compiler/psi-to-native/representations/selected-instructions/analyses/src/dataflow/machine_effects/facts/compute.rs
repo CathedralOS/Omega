@@ -1186,6 +1186,18 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedCopy128Reg => MachineSemanticKind::PackedCopy128Reg,
         SelectedInstructionKind::VZeroUpper => MachineSemanticKind::VZeroUpper,
         SelectedInstructionKind::PackedLoad256 { .. } => MachineSemanticKind::PackedLoad256,
+        SelectedInstructionKind::PackedBroadcastLoad64To256 { .. } => {
+            MachineSemanticKind::PackedBroadcastLoad64To256
+        }
+        SelectedInstructionKind::PackedBroadcastLoad128To256 { .. } => {
+            MachineSemanticKind::PackedBroadcastLoad128To256
+        }
+        SelectedInstructionKind::PackedExtractLow128Of256Reg => {
+            MachineSemanticKind::PackedExtractLow128Of256Reg
+        }
+        SelectedInstructionKind::PackedExtractHigh128Of256Reg => {
+            MachineSemanticKind::PackedExtractHigh128Of256Reg
+        }
         SelectedInstructionKind::PackedStore256 { .. } => MachineSemanticKind::PackedStore256,
         SelectedInstructionKind::PackedCopy256Reg => MachineSemanticKind::PackedCopy256Reg,
         SelectedInstructionKind::PackedSplatF32x8Reg => MachineSemanticKind::PackedSplatF32x8Reg,
@@ -1251,6 +1263,15 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg => {
             MachineSemanticKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
+        }
+        SelectedInstructionKind::PackedBlendHalvesI256Reg => {
+            MachineSemanticKind::PackedBlendHalvesI256Reg
+        }
+        SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg => {
+            MachineSemanticKind::PackedWidenLowInLanesU8x32Reg
+        }
+        SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg => {
+            MachineSemanticKind::PackedWidenHighInLanesU8x32Reg
         }
         SelectedInstructionKind::PackedConcatU8x8Reg => MachineSemanticKind::PackedConcatU8x8Reg,
         SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg => {
