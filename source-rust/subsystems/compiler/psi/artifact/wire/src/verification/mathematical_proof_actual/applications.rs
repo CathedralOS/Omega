@@ -9,22 +9,23 @@ pub(crate) fn prepare(
     caller: &[ErasedProofFormal],
     expected: &TerminalModule,
     trusted_caller: &[ErasedProofFormal],
-    certificate: &[u8],
+    proof_evidence: &[u8],
     arguments: &[MathematicalArgument],
     expected_result_key: &[u8],
     slot: &super::slots::Slot<'_>,
     trusted_slot: &super::slots::Slot<'_>,
     budget: &mut Budget,
-) -> Result<crate::DecodedMathematicalCertificate, Error> {
+) -> Result<crate::DecodedMathematicalProofEvidence, Error> {
     if arguments.is_empty() {
         return Err(Error::SourceCarrierMismatch);
     }
-    let mut decoded = crate::decode_mathematical_certificate(certificate).map_err(Error::Wire)?;
-    if decoded.certificate.level_arity != 0 || !decoded.certificate.context.is_empty() {
+    let mut decoded =
+        crate::decode_mathematical_proof_evidence(proof_evidence).map_err(Error::Wire)?;
+    if decoded.proof_evidence.level_arity != 0 || !decoded.proof_evidence.context.is_empty() {
         return Err(Error::OpenContext);
     }
-    let signature = Signature::from_declarations(decoded.certificate.signature.clone());
-    let mut result = decoded.certificate.expected;
+    let signature = Signature::from_declarations(decoded.proof_evidence.signature.clone());
+    let mut result = decoded.proof_evidence.expected;
     for argument in arguments {
         let carrier = match argument {
             MathematicalArgument::Formal { position } => {
@@ -116,10 +117,10 @@ pub(crate) fn prepare(
         .map_err(Error::Kernel)?;
         let key = mathematical_carrier_key(
             &decoded.arena,
-            &mathematical_kernel::MathematicalCertificate {
+            &mathematical_kernel::MathematicalProofEvidence {
                 term: domain,
                 expected: domain,
-                ..decoded.certificate.clone()
+                ..decoded.proof_evidence.clone()
             },
         )
         .map_err(Error::Wire)?;
@@ -137,10 +138,10 @@ pub(crate) fn prepare(
     .map_err(Error::Kernel)?;
     let key = mathematical_carrier_key(
         &decoded.arena,
-        &mathematical_kernel::MathematicalCertificate {
+        &mathematical_kernel::MathematicalProofEvidence {
             term: result,
             expected: result,
-            ..decoded.certificate.clone()
+            ..decoded.proof_evidence.clone()
         },
     )
     .map_err(Error::Wire)?;

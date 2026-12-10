@@ -410,7 +410,7 @@ fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
 }
 
 /// Searches started during one explicit proof invocation. Callers retain the
-/// activity across certificate reuse to detect any additional search.
+/// activity across proof evidence reuse to detect any additional search.
 #[derive(Debug, Default)]
 pub struct ProofSearchActivity {
     pub(in crate::proofs::prove) mode: crate::AutomaticDischargeMode,
@@ -434,9 +434,9 @@ pub struct ProofSearchActivity {
     pub(in crate::proofs::prove) in_progress_bound_reuses: usize,
     #[cfg(test)]
     pub(in crate::proofs::prove) disjunction_materializations: usize,
-    /// Owned certificate copies returned by `bound`, excluding scalar-only queries.
+    /// Owned proof evidence copies returned by `bound`, excluding scalar-only queries.
     #[cfg(test)]
-    pub(in crate::proofs::prove) bound_certificate_copies: usize,
+    pub(in crate::proofs::prove) bound_proof_evidence_copies: usize,
     /// Nodes emitted for the candidate fact, excluding the opposite search.
     #[cfg(test)]
     pub(in crate::proofs::prove) refutation_fact_nodes: usize,
@@ -547,9 +547,9 @@ impl ProofSearchActivity {
             self.disjunction_materializations = self
                 .disjunction_materializations
                 .saturating_add(other.disjunction_materializations);
-            self.bound_certificate_copies = self
-                .bound_certificate_copies
-                .saturating_add(other.bound_certificate_copies);
+            self.bound_proof_evidence_copies = self
+                .bound_proof_evidence_copies
+                .saturating_add(other.bound_proof_evidence_copies);
             self.refutation_fact_nodes = self
                 .refutation_fact_nodes
                 .saturating_add(other.refutation_fact_nodes);

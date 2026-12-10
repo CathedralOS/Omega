@@ -1,11 +1,11 @@
 /*
-    Denotation and elaboration of bounded `ProofNode` certificates into the
+    Denotation and elaboration of bounded `ProofNode` proof evidence into the
     common mathematical core: propositional connectives, Boolean case analysis,
     value-equality transport, signed binary numerals, and table-driven integer
     arithmetic and order laws.
 
-    Every covered certificate elaborates into a `Term` judgment and is
-    re-decided through `verify_mathematical_certificate`.
+    Every covered proof evidence elaborates into a `Term` judgment and is
+    re-decided through `verify_mathematical_proof_evidence`.
 */
 
 use std::cmp::Ordering;
@@ -15,9 +15,9 @@ use arena::HandleKeyMap;
 use bignum::BigInt;
 use mathematical_kernel::{
     Budget, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration, Level,
-    MathematicalCertificate, Signature, Sort, Term, TermArena, TermHandle,
-    certificate_assumption_closure_count, infer_sort, shift, substitute,
-    verify_mathematical_certificate, weak_head_normalize_retaining,
+    MathematicalProofEvidence, Signature, Sort, Term, TermArena, TermHandle,
+    proof_evidence_assumption_closure_count, infer_sort, shift, substitute,
+    verify_mathematical_proof_evidence, weak_head_normalize_retaining,
 };
 use semantic_vocabulary::{
     ContentAlgebra, ContentAlgebraKind, ContentTerm, IntegerCarrier, IntegerMathLiteral,
@@ -58,7 +58,7 @@ pub use theorems::{
 
 pub struct BoundedDenotation {
     pub arena: TermArena,
-    pub certificate: MathematicalCertificate,
+    pub proof_evidence: MathematicalProofEvidence,
     pub rules: Vec<AcceptedProofRule>,
     pub assumptions: Vec<AcceptedPremise>,
     pub semantic_axioms: Vec<AcceptedPremise>,
@@ -66,39 +66,39 @@ pub struct BoundedDenotation {
 
 impl BoundedDenotation {
     pub fn receipt(&self) -> MathematicalJudgmentReceipt {
-        MathematicalJudgmentReceipt::for_certificate(&self.arena, &self.certificate)
+        MathematicalJudgmentReceipt::for_proof_evidence(&self.arena, &self.proof_evidence)
     }
 }
 
 impl MathematicalJudgmentReceipt {
-    /// Emit a receipt only after the kernel checks the complete certificate.
+    /// Emit a receipt only after the kernel checks the complete proof evidence.
     pub fn verify(
         arena: &mut TermArena,
-        certificate: &MathematicalCertificate,
+        proof_evidence: &MathematicalProofEvidence,
         budget: &mut Budget,
     ) -> Result<Self, CoreError> {
-        verify_mathematical_certificate(arena, certificate, budget)?;
-        Ok(Self::for_certificate(arena, certificate))
+        verify_mathematical_proof_evidence(arena, proof_evidence, budget)?;
+        Ok(Self::for_proof_evidence(arena, proof_evidence))
     }
 
-    fn for_certificate(arena: &TermArena, certificate: &MathematicalCertificate) -> Self {
+    fn for_proof_evidence(arena: &TermArena, proof_evidence: &MathematicalProofEvidence) -> Self {
         Self::with_assumption_closure(
             arena,
-            certificate,
-            certificate_assumption_closure_count(arena, certificate),
+            proof_evidence,
+            proof_evidence_assumption_closure_count(arena, proof_evidence),
         )
     }
 
     fn with_assumption_closure(
         arena: &TermArena,
-        certificate: &MathematicalCertificate,
+        proof_evidence: &MathematicalProofEvidence,
         assumption_closure: usize,
     ) -> Self {
         let sat = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         MathematicalJudgmentReceipt {
-            declarations: sat(certificate.signature.len()),
+            declarations: sat(proof_evidence.signature.len()),
             assumption_closure: sat(assumption_closure),
-            context_depth: sat(certificate.context.len()),
+            context_depth: sat(proof_evidence.context.len()),
             arena_slots: sat(arena.len()),
         }
     }
@@ -106,7 +106,7 @@ impl MathematicalJudgmentReceipt {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoundedDenotationError {
-    Certificate(ProofError),
+    ProofEvidence(ProofError),
     Unsupported(&'static str),
     Kernel(CoreError),
     DepthLimitExceeded,
@@ -115,14 +115,14 @@ pub enum BoundedDenotationError {
 crate::debug_display!(BoundedDenotationError);
 impl std::error::Error for BoundedDenotationError {}
 
-pub fn denote_bounded_certificate(
+pub fn denote_bounded_proof_evidence(
     context: &PropositionContext,
     goal: &Proposition,
     assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
     proof: &ProofNode,
 ) -> Result<BoundedDenotation, BoundedDenotationError> {
-    denote_bounded_certificate_with_machine_parameters(
+    denote_bounded_proof_evidence_with_machine_parameters(
         Denotation::new(),
         context,
         goal,
@@ -137,7 +137,7 @@ pub fn denote_bounded_certificate(
 /// Check a closed derivation over a theorem's subjects with each sum input
 /// bound to its declaration, so that its case tests compute and a case
 /// exhaustion is derived by the sum's recursor.
-pub(crate) fn verify_bounded_certificate_over_data(
+pub(crate) fn verify_bounded_proof_evidence_over_data(
     context: &PropositionContext,
     goal: &Proposition,
     data_subjects: &[DataSubject],
@@ -148,7 +148,7 @@ pub(crate) fn verify_bounded_certificate_over_data(
     for subject in data_subjects {
         denotation.declare_data_subject(subject)?;
     }
-    let mut denoted = denote_bounded_certificate_with_machine_parameters(
+    let mut denoted = denote_bounded_proof_evidence_with_machine_parameters(
         denotation,
         context,
         goal,
@@ -158,13 +158,13 @@ pub(crate) fn verify_bounded_certificate_over_data(
         proof,
         false,
     )?;
-    verify_mathematical_certificate(&mut denoted.arena, &denoted.certificate, budget)
+    verify_mathematical_proof_evidence(&mut denoted.arena, &denoted.proof_evidence, budget)
         .map_err(BoundedDenotationError::Kernel)?;
     Ok(denoted)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn denote_bounded_certificate_with_machine_parameters(
+fn denote_bounded_proof_evidence_with_machine_parameters(
     denotation: Denotation,
     context: &PropositionContext,
     goal: &Proposition,
@@ -187,8 +187,8 @@ fn denote_bounded_certificate_with_machine_parameters(
     )?;
     let term = elab.node(proof)?;
     if proof.conclusion != *goal {
-        return Err(BoundedDenotationError::Certificate(
-            ProofError::CertificateConclusionMismatch(crate::StatementMismatch::between(
+        return Err(BoundedDenotationError::ProofEvidence(
+            ProofError::ProofEvidenceConclusionMismatch(crate::StatementMismatch::between(
                 goal,
                 &proof.conclusion,
             )),
@@ -197,7 +197,7 @@ fn denote_bounded_certificate_with_machine_parameters(
     Ok(elab.finish(term))
 }
 
-pub fn verify_bounded_certificate(
+pub fn verify_bounded_proof_evidence(
     context: &PropositionContext,
     goal: &Proposition,
     assumptions: &[Proposition],
@@ -205,7 +205,7 @@ pub fn verify_bounded_certificate(
     proof: &ProofNode,
     budget: &mut Budget,
 ) -> Result<BoundedDenotation, BoundedDenotationError> {
-    verify_bounded_certificate_with_machine_parameters(
+    verify_bounded_proof_evidence_with_machine_parameters(
         context,
         goal,
         assumptions,
@@ -218,7 +218,7 @@ pub fn verify_bounded_certificate(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn verify_bounded_certificate_with_machine_parameters(
+pub(crate) fn verify_bounded_proof_evidence_with_machine_parameters(
     context: &PropositionContext,
     goal: &Proposition,
     assumptions: &[Proposition],
@@ -228,7 +228,7 @@ pub(crate) fn verify_bounded_certificate_with_machine_parameters(
     budget: &mut Budget,
     prevalidated: bool,
 ) -> Result<BoundedDenotation, BoundedDenotationError> {
-    verify_bounded_certificate_with_receipt(
+    verify_bounded_proof_evidence_with_receipt(
         context,
         goal,
         assumptions,
@@ -242,7 +242,7 @@ pub(crate) fn verify_bounded_certificate_with_machine_parameters(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn verify_bounded_certificate_with_receipt(
+pub(crate) fn verify_bounded_proof_evidence_with_receipt(
     context: &PropositionContext,
     goal: &Proposition,
     assumptions: &[Proposition],
@@ -258,7 +258,7 @@ pub(crate) fn verify_bounded_certificate_with_receipt(
         Some(prefix) => Denotation::from_checked_integer_prefix(prefix),
         None => Denotation::new(),
     };
-    let mut denoted = denote_bounded_certificate_with_machine_parameters(
+    let mut denoted = denote_bounded_proof_evidence_with_machine_parameters(
         denotation,
         context,
         goal,
@@ -270,33 +270,33 @@ pub(crate) fn verify_bounded_certificate_with_receipt(
     )?;
     let assumption_closure = match prefix {
         Some(prefix) => prefix
-            .verify_certificate_with_assumption_count(
+            .verify_proof_evidence_with_assumption_count(
                 &mut denoted.arena,
-                &denoted.certificate,
+                &denoted.proof_evidence,
                 budget,
             )
             .map_err(BoundedDenotationError::Kernel)?,
         None => {
-            verify_mathematical_certificate(&mut denoted.arena, &denoted.certificate, budget)
+            verify_mathematical_proof_evidence(&mut denoted.arena, &denoted.proof_evidence, budget)
                 .map_err(BoundedDenotationError::Kernel)?;
-            certificate_assumption_closure_count(&denoted.arena, &denoted.certificate)
+            proof_evidence_assumption_closure_count(&denoted.arena, &denoted.proof_evidence)
         }
     };
     let receipt = MathematicalJudgmentReceipt::with_assumption_closure(
         &denoted.arena,
-        &denoted.certificate,
+        &denoted.proof_evidence,
         assumption_closure,
     );
     Ok((denoted, receipt))
 }
 
 /// Chooses the smallest kernel-checked [`IntegerTheoryTier`] prefix that covers
-/// the integer operations and rules appearing in this certificate.
+/// the integer operations and rules appearing in this proof evidence.
 ///
 /// This is purely a performance hint: if elaboration requests an additional
 /// integer layer not included in the chosen prefix, `Denotation` appends it
-/// after the prefix and `CheckedIntegerPrefix::verify_certificate` checks it.
-/// Certificates that do not touch integers return `None` and start with an
+/// after the prefix and `CheckedIntegerPrefix::verify_proof_evidence` checks it.
+/// Proof evidence records that do not touch integers return `None` and start with an
 /// empty signature.
 fn required_integer_theory_tier(
     goal: &Proposition,
@@ -1067,7 +1067,7 @@ mod tier_tests {
                 },
             },
         };
-        let (denoted, receipt) = verify_bounded_certificate_with_receipt(
+        let (denoted, receipt) = verify_bounded_proof_evidence_with_receipt(
             &ctx,
             &goal,
             std::slice::from_ref(&prem),
@@ -1083,9 +1083,9 @@ mod tier_tests {
             .1
             .len();
         assert!(
-            denoted.certificate.signature.len() < div_prefix_len,
+            denoted.proof_evidence.signature.len() < div_prefix_len,
             "multiply bound should stay below Div prefix size ({} < {div_prefix_len})",
-            denoted.certificate.signature.len()
+            denoted.proof_evidence.signature.len()
         );
         assert_eq!(receipt, denoted.receipt());
         assert_eq!(receipt.assumption_closure, 2);
@@ -1111,7 +1111,7 @@ mod tier_tests {
             },
         };
         assert!(
-            verify_bounded_certificate_with_receipt(
+            verify_bounded_proof_evidence_with_receipt(
                 &ctx,
                 &bad_goal,
                 std::slice::from_ref(&prem),

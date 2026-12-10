@@ -159,10 +159,10 @@ Published buckets are fingerprinted and normalized by cause. Each holds a canoni
 
 The verifier proves every site guard from entry and CFG facts and checks same-cause coverage: either the published route is `Truth`, or the guard set contains a canonical predicate from that route. Call composition substitutes actual arguments and caller path facts; disproving every route removes that cause's edge from the caller's semantic frontier.
 
-A callee-body fact is usable only when the body lies in the same fingerprinted verification unit; otherwise use the imported published ceiling and its certificate.
+A callee-body fact is usable only when the body lies in the same fingerprinted verification unit; otherwise use the imported published ceiling and its proof evidence.
 
 The frontier lower bound lists obligations definitely live at the site. It does not enumerate the dynamically abandoned frontier, certify unlisted state or external effects, or authorize survivors. Restart needs separate closed-custody, recovery, external-reset, and target-isolation evidence.
 
 The interpreter returns a distinct crash outcome carrying the cause and semantic site, not normal result data. Build-time evaluation rejects a call with a surviving crash route, while a call that disproves every route stays admissible. Native lowering preserves reachable no-successor leaves. A physical check may stay even after a caller proves its semantic edge unreachable, unless valid specialization removes it.
 
-Crash obligations are semantic and fingerprinted; their proof derivations are replaceable certificate material.
+Crash obligations are semantic and fingerprinted; their proof derivations are replaceable proof evidence material.

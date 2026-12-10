@@ -1,4 +1,4 @@
-use {kernel}/certificate.omg as verifier;
+use {kernel}/proof_evidence.omg as verifier;
 use {kernel}/levels.omg as levels;
 
 machine main() -> u8 terminates? {

@@ -532,7 +532,7 @@ pub struct StaticProviderCandidate<Declaration = terminal_psi::NominalDeclaratio
 /// `StructuralByteSequenceFieldRead`, `ByteSequenceWrite`, `ElementViewRead`,
 /// `ByteSequenceSubslice`, `ElementViewSubslice`, or a `RuntimeIndex` path
 /// segment), `terminal_obligation` names that exact obligation so publication
-/// seals the derived bound certificate without repeating proof search.
+/// seals the derived bound proof evidence without repeating proof search.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CollectionOperationContract {
     pub site: crate::obligations::ExecutionSite,

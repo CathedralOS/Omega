@@ -4,7 +4,7 @@ use crate::integer_rules::integer_affine::{
     integer_affine_wrapping_evidence, map_integer_affine_bound,
 };
 use crate::proof::assumption_proof;
-use crate::{ProofNode, ProofRule, check_certificate};
+use crate::{ProofNode, ProofRule, check_proof_evidence};
 use crate::{affine_witness, value_context};
 use semantic_vocabulary::IntegerType;
 use semantic_vocabulary::Proposition;
@@ -41,14 +41,14 @@ fn direct_literal_remainder_maps_and_certifies_without_invented_definitions() {
             witness,
         },
     };
-    check_certificate(&context, &goal, from_ref(&premise), &[], &proof)
+    check_proof_evidence(&context, &goal, from_ref(&premise), &[], &proof)
         .expect("the direct expression bound independently checks");
     let false_goal = Proposition::LessOrEqual(target, unsigned_literal(integer_type, 56));
     let false_proof = ProofNode {
         conclusion: false_goal.clone(),
         ..proof
     };
-    assert!(check_certificate(&context, &false_goal, &[premise], &[], &false_proof).is_err());
+    assert!(check_proof_evidence(&context, &false_goal, &[premise], &[], &false_proof).is_err());
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn wrapping_remainder_retains_landed_divisor_and_carrier_specific_bounds() {
                 witness: witness.clone(),
             },
         };
-        check_certificate(&context, &goal, from_ref(&premise), &axioms, &proof)
+        check_proof_evidence(&context, &goal, from_ref(&premise), &axioms, &proof)
             .expect("unsigned wrapping remainder bounds retain the checked literal landing");
         if expected > 0 {
             let false_goal = Proposition::LessOrEqual(
@@ -168,7 +168,7 @@ fn wrapping_remainder_retains_landed_divisor_and_carrier_specific_bounds() {
                 ..proof
             };
             assert!(
-                check_certificate(&context, &false_goal, &[premise], &axioms, &false_proof)
+                check_proof_evidence(&context, &false_goal, &[premise], &axioms, &false_proof)
                     .is_err()
             );
         }
@@ -213,7 +213,7 @@ fn wrapping_remainder_retains_landed_divisor_and_carrier_specific_bounds() {
             witness: signed_witness,
         },
     };
-    check_certificate(
+    check_proof_evidence(
         &signed_context,
         &goal,
         from_ref(&premise),
@@ -223,7 +223,7 @@ fn wrapping_remainder_retains_landed_divisor_and_carrier_specific_bounds() {
     .unwrap();
     proof.conclusion = Proposition::LessOrEqual(literal(signed, 0), value(3, signed));
     assert!(
-        check_certificate(
+        check_proof_evidence(
             &signed_context,
             &proof.conclusion,
             &[premise],

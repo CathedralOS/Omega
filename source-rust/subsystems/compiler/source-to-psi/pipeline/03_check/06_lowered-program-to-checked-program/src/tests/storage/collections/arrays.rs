@@ -122,7 +122,7 @@ fn equal_selectors_do_not_share_bounds_between_different_extents() {
         matches!(kind, ObligationKind::CollectionRequirement { .. })
     });
     assert_eq!(actual.len(), 2);
-    assert_kernel_checked(&elaboration, 1, actual[0].0, certificate(actual[0].1));
+    assert_kernel_checked(&elaboration, 1, actual[0].0, proof_evidence(actual[0].1));
     assert_unproved(actual[1].1);
 }
 
@@ -169,7 +169,7 @@ fn every_bound_in_a_long_short_circuit_guard_reaches_its_array_read() {
             if last_bound == 5 && position + 1 == selector_count {
                 assert_unproved(verdict);
             } else {
-                assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+                assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
             }
         }
     }

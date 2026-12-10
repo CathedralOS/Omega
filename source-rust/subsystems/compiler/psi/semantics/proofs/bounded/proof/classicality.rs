@@ -3,7 +3,7 @@
     rules.
 
     We assign each `AcceptedProofRule` its `ProofRuleFoundation` so consumers
-    can audit whether a certificate remains within the constructive core.
+    can audit whether a proof evidence remains within the constructive core.
 */
 
 use crate::proof::AcceptedProofRule;

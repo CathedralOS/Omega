@@ -16,7 +16,7 @@ pub struct LawJudgment {
     pub clause: u32,
     pub decision: MathematicalCoreDecision,
     /// The proof, its statement and the declarations they depend on.
-    pub certificate: Vec<u8>,
+    pub proof_evidence: Vec<u8>,
     /// Kernel conversion steps spent finding and checking the proof.
     pub conversion_steps: u32,
     /// The machine whose `ensures` clause `clause` this law proves for every
@@ -40,7 +40,7 @@ pub struct SignatureJudgment {
 pub struct DataCarrier {
     /// The data's source type identity text.
     pub type_identity: String,
-    /// The carrier key the encoding specifies: a closed certificate whose term
+    /// The carrier key the encoding specifies: a closed proof evidence record whose term
     /// and expected type are both the data's type. Its signature is the
     /// declarations up to and including the data's own, the prefix the type
     /// depends on, so the key does not change when the program adds a later
@@ -79,7 +79,7 @@ pub(super) fn carriers(
             }
             _ => position + 1,
         };
-        let certificate = MathematicalCertificate::with_signature(
+        let proof_evidence = MathematicalProofEvidence::with_signature(
             declarations[..prefix_end].to_vec(),
             Vec::new(),
             ty,
@@ -87,7 +87,7 @@ pub(super) fn carriers(
         );
         carriers.push(DataCarrier {
             type_identity: type_identity.clone(),
-            carrier_key: terminal_codec::mathematical_carrier_key(arena, &certificate)?,
+            carrier_key: terminal_codec::mathematical_carrier_key(arena, &proof_evidence)?,
         });
     }
     Ok(carriers)

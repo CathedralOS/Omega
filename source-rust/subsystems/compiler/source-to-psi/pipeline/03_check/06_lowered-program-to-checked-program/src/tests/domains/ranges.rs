@@ -53,7 +53,7 @@ fn assert_upper(requires: Vec<Proposition>, first: Strict, operand: Expression, 
     };
     let (elaboration, result) = run(vec![program(MAX - upper)]);
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     let (elaboration, result) = run(vec![program(MAX - upper + 1)]);
     let verdicts = verdicts(&elaboration, &result, 1, safety);
@@ -78,12 +78,12 @@ fn an_exact_cast_transports_the_guard_for_the_same_byte_slice() {
     let mut proofs = 0;
     for (machine, discharge) in checked.discharge.machines.iter() {
         for (obligation, result) in discharge.verdicts.iter() {
-            if let Ok(Discharged::Certificate(evidence)) = result {
+            if let Ok(Discharged::ProofEvidence(evidence)) = result {
                 crate::reverify(
                     &mut replay,
                     machine,
                     obligation,
-                    &evidence.certificate,
+                    &evidence.proof_evidence,
                     &mut activity,
                 )
                 .unwrap();
@@ -151,7 +151,7 @@ fn an_unsigned_remainder_is_below_a_positive_divisor() {
     };
     let (elaboration, result) = run(vec![difference]);
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
 }
 
@@ -234,7 +234,7 @@ fn a_remainder_by_a_value_lies_between_zero_and_its_dividend() {
         for (second, fits) in [(Strict::Add, maximum - 7), (Strict::Subtract, maximum - 6)] {
             let (elaboration, result) = run(vec![signed_remainder(clause.clone(), second, fits)]);
             for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-                assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+                assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
             }
             let (elaboration, result) =
                 run(vec![signed_remainder(clause.clone(), second, fits + 1)]);
@@ -263,7 +263,7 @@ fn a_remainder_by_a_value_that_may_be_zero_or_minus_one_gets_no_bound() {
     let admits_minus_one = Proposition::LessOrEqual(divisor.clone(), signed(-1));
     let (elaboration, result) = run(vec![signed_remainder(admits_minus_one, Strict::Add, fits)]);
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     // Unsigned, with no `1 <= b`.
     let program = after(
@@ -300,7 +300,7 @@ fn a_quotient_by_a_positive_value_is_at_most_its_nonnegative_dividend() {
     // two values, with no bound on either.
     let (elaboration, result) = run(vec![dividend_less_quotient(vec![at_least(2, 1)], None)]);
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     // The relation is `<=` and no more: a / b == a when b == 1, so one less
     // is not in range.
@@ -326,7 +326,7 @@ fn a_quotient_by_a_positive_value_is_at_most_its_nonnegative_dividend() {
     let fits = i128::from(i32::MAX) - 1000;
     let (elaboration, result) = run(vec![program(0, fits)]);
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     let (elaboration, result) = run(vec![program(0, fits + 1)]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety).last().unwrap().1);
@@ -334,7 +334,7 @@ fn a_quotient_by_a_positive_value_is_at_most_its_nonnegative_dividend() {
     // [-1, 1000], so adding `fits` stays in i32 range while `fits + 1` does not.
     let (elaboration, result) = run(vec![program(-1, fits)]);
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     let (elaboration, result) = run(vec![program(-1, fits + 1)]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety).last().unwrap().1);
@@ -383,7 +383,7 @@ fn a_shift_by_a_count_a_requirement_fixes_scales_both_bounds() {
     };
     let (elaboration, result) = run(vec![program(100)]);
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     let (elaboration, result) = run(vec![program(101)]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety).last().unwrap().1);
@@ -424,7 +424,7 @@ fn a_signed_quotient_by_a_negative_literal_reverses_its_bounds() {
     for (second, fits) in [(Strict::Add, maximum - 5), (Strict::Subtract, maximum - 9)] {
         let (elaboration, result) = run(vec![program(second, fits)]);
         for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-            assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+            assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
         }
         let (elaboration, result) = run(vec![program(second, fits + 1)]);
         assert_unproved(verdicts(&elaboration, &result, 1, safety).last().unwrap().1);
@@ -450,7 +450,7 @@ fn an_obligation_on_a_branch_its_guard_rules_out_closes_by_contradiction() {
     let guard = |limit| compare(Strict::Less, slot(0, u32_type()), unsigned(limit));
     let (elaboration, result) = run(vec![branching(vec![at_least(1, 10)], guard(5), dead())]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
-    assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     // `a < 11` leaves `a == 10` reachable, where the subtraction underflows.
     let (elaboration, result) = run(vec![branching(vec![at_least(1, 10)], guard(11), dead())]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety)[0].1);
@@ -477,7 +477,7 @@ fn an_order_between_two_values_rules_out_the_guard_that_contradicts_it() {
         let (elaboration, result) = run(vec![branching(requires, guard(operation), dead())]);
         let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
         // Every step is a rule the mathematical core derives.
-        assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     }
 }
 
@@ -536,7 +536,7 @@ fn a_widening_cast_keeps_its_operands_bounds_in_the_wider_carrier() {
     let (elaboration, result) = run(vec![program(IntegerValue::Unsigned(MAX - 255))]);
     let all = verdicts(&elaboration, &result, 1, safety);
     assert_eq!(all.len(), 1, "a widening owes nothing");
-    assert_kernel_accepted(&elaboration, 1, all[0].0, certificate(all[0].1));
+    assert_kernel_accepted(&elaboration, 1, all[0].0, proof_evidence(all[0].1));
     let (elaboration, result) = run(vec![program(IntegerValue::Unsigned(MAX - 254))]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety)[0].1);
 }
@@ -558,7 +558,7 @@ fn a_narrowing_cast_owes_representability_and_carries_the_bound_across() {
     let all = verdicts(&elaboration, &result, 1, safety);
     assert_eq!(all.len(), 2, "the cast and the add each owe one");
     for (obligation, verdict) in all {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     // One more and the add can leave u8.
     let (elaboration, result) = run(vec![program(200, 56)]);
@@ -581,7 +581,7 @@ fn a_cast_across_signs_needs_the_missing_side_only() {
         formal(1, i32_type()),
     )])]);
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     let (elaboration, result) = run(vec![to_unsigned(Vec::new())]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety)[0].1);
@@ -590,7 +590,7 @@ fn a_cast_across_signs_needs_the_missing_side_only() {
         |requires| after_a_cast(u32_type(), requires, i32_type(), IntegerValue::Signed(0));
     let (elaboration, result) = run(vec![to_signed(vec![at_most(1, i32::MAX as u128)])]);
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     let (elaboration, result) = run(vec![to_signed(Vec::new())]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety)[0].1);
@@ -620,7 +620,7 @@ fn a_signed_remainder_by_a_divisor_its_bounds_fix_is_below_that_divisor() {
     let top = i128::from(i32::MAX);
     let (elaboration, result) = run(vec![program(top - 15)]);
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     // One more would need the remainder to be at most 14.
     let (elaboration, result) = run(vec![program(top - 14)]);
@@ -802,12 +802,12 @@ fn a_positive_gap_and_quotient_certify_an_interior_probe() {
     let mut proofs = 0;
     for (machine, discharge) in checked.discharge.machines.iter() {
         for (id, verdict) in discharge.verdicts.iter() {
-            if let Ok(Discharged::Certificate(evidence)) = verdict {
+            if let Ok(Discharged::ProofEvidence(evidence)) = verdict {
                 crate::reverify(
                     &mut replay,
                     machine,
                     id,
-                    &evidence.certificate,
+                    &evidence.proof_evidence,
                     &mut activity,
                 )
                 .unwrap();
@@ -860,12 +860,12 @@ requires index < items.length
     let mut replay = crate::prepare_replay(&mut source, &mut activity).unwrap();
     for (machine, discharge) in checked.discharge.machines.iter() {
         for (id, verdict) in discharge.verdicts.iter() {
-            if let Ok(Discharged::Certificate(evidence)) = verdict {
+            if let Ok(Discharged::ProofEvidence(evidence)) = verdict {
                 crate::reverify(
                     &mut replay,
                     machine,
                     id,
-                    &evidence.certificate,
+                    &evidence.proof_evidence,
                     &mut activity,
                 )
                 .unwrap();

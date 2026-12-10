@@ -32,7 +32,7 @@ bootstrap compiler and Omega compiler respectively. Implementation and remaining
 closure work are tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
 
 The [math-kernel fixture suite](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel)
-builds the production modules directly. `kernel-certificate` checks a closed
+builds the production modules directly. `kernel-proof-evidence` checks a closed
 term of type Two and rejects an ill-typed term. `kernel-source-proof` checks
 the same distinction through the source-declaration verifier.
 `kernel-self-test` compiles and runs the kernel's own thirteen test groups.
@@ -746,7 +746,7 @@ also keeps a checked subtraction in a local and compares against that limit.
 [Scanner programs and refusal cases](../../../tests/fixtures/bootstrap/compiler_cases/guarded_slice_scans)
 For a literal scale, the bootstrap checker divides the available unsigned
 capacity by the scale and checks the input against that bound. This covers the
-decimal scanner in `math-kernel/certificate.omg`. On the successful path,
+decimal scanner in `math-kernel/proof_evidence.omg`. On the successful path,
 `acc <= 429496720` and `digit <= 9` leave room for both `acc * 10` and the
 addition. The same rule applies to other literal bases and to commuted operands.
 [Scaled arithmetic cases](../../../tests/fixtures/bootstrap/compiler_cases/scaled_u32)

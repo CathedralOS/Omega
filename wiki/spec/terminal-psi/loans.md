@@ -48,7 +48,7 @@ Suspension and freeze containment bind exact child and parent resources, accesse
 
 Same-boundary lineage closure and state-exit direct-root handoff are distinct outcomes: the first proves the final carrier ends at the child's exact boundary, while the second requires state exit and an exact direct-root lifetime. Neither label alone proves restored use, cleanup, transfer, or linear discharge.
 
-State-exit closure is a checked resource disposition, not a serialized Terminal root-handoff certificate, and has no executable consumer. The lowered-form checker still closes exclusive lineages and shared cohorts; lowering must not shrink accepted loans into a second exclusive-only publication vocabulary.
+State-exit closure is a checked resource disposition, not a serialized Terminal root-handoff proof evidence, and has no executable consumer. The lowered-form checker still closes exclusive lineages and shared cohorts; lowering must not shrink accepted loans into a second exclusive-only publication vocabulary.
 
 A dynamic place segment names an opaque selector-formation occurrence scoped to the handoff's state invocation. Parent segments keep their original capture identities when a child projects further, and only the new suffix belongs to the child. These identities track lineage correspondence, not scalar equality, disjointness, bounds, or wildcard storage authority. Executable indexed projections still carry their own evaluated selectors and bounds obligations separately.
 

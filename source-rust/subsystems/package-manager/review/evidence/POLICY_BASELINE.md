@@ -161,7 +161,7 @@ other rows (including permissions and Build grants) keep their existing bytes.
 One bounded envelope accounts for the baseline's resources and validates
 package, target, and structural links without an old checkout. It excludes
 source pins and decision history (owned by the lock), source-location sidecars,
-and compiler waiver or proof certificates. Fresh admission still runs the
+and compiler waiver or proof evidence records. Fresh admission still runs the
 compiler's proof checks, and recovering a component or baseline is never an
 acceptance decision.
 

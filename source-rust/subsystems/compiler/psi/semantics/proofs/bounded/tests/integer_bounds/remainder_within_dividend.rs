@@ -12,7 +12,7 @@
 
 use proof_admission::{
     AcceptedProofRule, IntegerAffineWitness, PrimitiveJudgment, ProofNode, ProofRule,
-    accept_certificate, check_certificate, check_integer_affine_bound_conversion,
+    accept_proof_evidence, check_proof_evidence, check_integer_affine_bound_conversion,
     check_integer_affine_witness, decide_primitive, map_integer_affine_bound,
 };
 use semantic_vocabulary::{
@@ -258,8 +258,8 @@ fn the_bounds_agree_with_the_computed_remainder_on_every_pair_of_small_operands(
 }
 
 #[test]
-fn whole_certificates_are_accepted_exactly_where_the_divisor_premise_is_provable() {
-    // The same statement through `check_certificate`, with both operands
+fn whole_proof_evidence_are_accepted_exactly_where_the_divisor_premise_is_provable() {
+    // The same statement through `check_proof_evidence`, with both operands
     // pinned by facts and the divisor premise derived from them, on the
     // operands at and next to the ends of the range and zero.
     for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
@@ -275,7 +275,7 @@ fn whole_certificates_are_accepted_exactly_where_the_divisor_premise_is_provable
             for &d in &edges {
                 let facts = pinned(integer, a, d);
                 let accepts = |proof: &ProofNode| {
-                    check_certificate(&context, &proof.conclusion, &facts, &axioms, proof).is_ok()
+                    check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, proof).is_ok()
                 };
                 for positive in [true, false] {
                     if !positive && sign == IntegerSign::Unsigned {
@@ -303,7 +303,7 @@ fn whole_certificates_are_accepted_exactly_where_the_divisor_premise_is_provable
     }
 }
 
-/// `dividend <= 7`, `0 < divisor`, and the certificate of `result <= 7`.
+/// `dividend <= 7`, `0 < divisor`, and the proof evidence of `result <= 7`.
 fn small_case(integer: IntegerType) -> ([Proposition; 2], ProofNode) {
     let facts = [
         Proposition::LessOrEqual(value(DIVIDEND, integer), literal(integer, 7)),
@@ -324,7 +324,7 @@ fn an_acceptance_records_the_checked_row_and_its_definition() {
         let integer = carrier(sign);
         let (facts, proof) = small_case(integer);
         let axioms = [definition(integer)];
-        let accepted = accept_certificate(
+        let accepted = accept_proof_evidence(
             &context(integer),
             &proof.conclusion,
             &facts,
@@ -379,7 +379,7 @@ fn a_missing_weaker_or_misdirected_divisor_premise_is_refused() {
             assumption(facts[1].clone(), 1),
         );
         assert!(
-            check_certificate(&context, &proof.conclusion, &facts, &axioms, &proof).is_err(),
+            check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).is_err(),
             "{premise:?}"
         );
     }
@@ -399,7 +399,7 @@ fn a_missing_weaker_or_misdirected_divisor_premise_is_refused() {
                 witness: witness(integer),
             },
         };
-        assert!(check_certificate(&context, &proof.conclusion, &facts, &axioms, &proof).is_err());
+        assert!(check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).is_err());
     }
 }
 
@@ -409,10 +409,10 @@ fn a_changed_dividend_bound_definition_or_conclusion_is_refused() {
     let context = context(integer);
     let (facts, proof) = small_case(integer);
     let axioms = [definition(integer)];
-    check_certificate(&context, &proof.conclusion, &facts, &axioms, &proof).unwrap();
+    check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).unwrap();
 
     let refused = |facts: &[Proposition], axioms: &[Proposition], proof: &ProofNode| {
-        check_certificate(&context, &proof.conclusion, facts, axioms, proof).is_err()
+        check_proof_evidence(&context, &proof.conclusion, facts, axioms, proof).is_err()
     };
     // A strict bound on the dividend has no image.
     let strict = [

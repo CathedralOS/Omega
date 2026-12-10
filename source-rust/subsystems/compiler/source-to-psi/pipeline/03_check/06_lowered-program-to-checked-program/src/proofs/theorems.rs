@@ -303,7 +303,7 @@ fn lookup(
 }
 
 /// Prepare only missing derivations. Received evidence is replayed unchanged,
-/// and a malformed retained certificate cannot become a fresh trusted proof.
+/// and a malformed retained proof evidence cannot become a fresh trusted proof.
 pub(crate) fn finalize_citations(
     module: &mut TerminalModule,
     activity: &mut crate::ProofSearchActivity,
@@ -583,7 +583,7 @@ fn derive_supply(
     inner: MachineId,
     failure: &str,
     activity: &mut crate::ProofSearchActivity,
-) -> Checked<Vec<terminal_psi::CertificateEnvelope>> {
+) -> Checked<Vec<terminal_psi::ProofEvidenceEnvelope>> {
     let invalid = |reason| {
         refusal(
             RefusalReason::ForeignIdentity,
@@ -611,7 +611,7 @@ fn derive_citation(
     goals: &[Proposition; 3],
     failure: &str,
     activity: &mut crate::ProofSearchActivity,
-) -> Checked<Vec<terminal_psi::CertificateEnvelope>> {
+) -> Checked<Vec<terminal_psi::ProofEvidenceEnvelope>> {
     let invalid = |reason| {
         refusal(
             RefusalReason::ForeignIdentity,

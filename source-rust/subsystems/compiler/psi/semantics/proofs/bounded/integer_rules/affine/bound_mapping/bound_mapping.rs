@@ -407,7 +407,7 @@ fn push_wrapping_evidence(
     operand: &ScalarTerm,
     literal: i128,
 ) -> Result<(), IntegerAffineBoundConversionError> {
-    // Existing unsigned zero-add certificates cite the upper carrier bound.
+    // Existing unsigned zero-add proof evidence records cite the upper carrier bound.
     let upper = literal > 0 || (literal == 0 && integer_type.sign() == IntegerSign::Unsigned);
     let endpoint = if upper {
         integer_type.maximum_big()

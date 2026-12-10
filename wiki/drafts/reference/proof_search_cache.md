@@ -27,7 +27,7 @@ format, or source change.
 
 [Published judgments](../../spec/terminal-psi/product.md#publication-and-separate-consumption)
 are separate: host authorization lets a consumer trust a producer's exact
-judgment without re-proving or replaying certificates, whereas an in-process
+judgment without re-proving or replaying proof evidence records, whereas an in-process
 cache lookup grants no such trust. Evaluation reuse also preserves
 [logical accounting](../../spec/language/evaluation.md).
 

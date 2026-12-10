@@ -42,7 +42,7 @@ Whether a loan may be formed is a resource judgment, not a proposition
 (loans.md: "Loan descent, access attenuation, temporal containment and
 restoration are resource judgments. Logical facts cannot create, amplify,
 transfer, extend, return, consume or duplicate authority."), so it has no
-certificate, as the initialization judgment has none. Two refusals, each
+proof evidence, as the initialization judgment has none. Two refusals, each
 `RefusalReason::Conflict`, a compile error of the program:
 
 - Two loans of one call whose places may share storage, when either is

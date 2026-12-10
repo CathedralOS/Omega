@@ -256,7 +256,7 @@ fn generic_data_recursive_at_other_arguments_is_judged_at_its_application() {
     );
 }
 
-/// `reverse_reverse`'s published certificate, with `forge` applied to the
+/// `reverse_reverse`'s published proof evidence, with `forge` applied to the
 /// recursor of the generic `Seq` block in its signature, through the wire
 /// format a Psi consumer reads, and the kernel's verdict on it.
 fn verify_forged(
@@ -269,9 +269,9 @@ fn verify_forged(
         .iter()
         .find(|law| law.machine == "reverse_reverse")
         .expect("the law is judged");
-    let mut decoded = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
+    let mut decoded = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     // The block's recursor: the one whose family has a uniform parameter.
-    let signature = &mut decoded.certificate.signature;
+    let signature = &mut decoded.proof_evidence.signature;
     let recursor = signature
         .iter()
         .position(|declaration| match declaration.kind {
@@ -284,12 +284,12 @@ fn verify_forged(
         .expect("the generic block's recursor");
     forge(&mut decoded.arena, signature, recursor);
     let bytes =
-        terminal_codec::encode_mathematical_certificate(&decoded.arena, &decoded.certificate)
-            .expect("a forged certificate still encodes");
-    let mut read = terminal_codec::decode_mathematical_certificate(&bytes).unwrap();
-    proof_admission::verify_mathematical_certificate(
+        terminal_codec::encode_mathematical_proof_evidence(&decoded.arena, &decoded.proof_evidence)
+            .expect("a forged proof evidence record still encodes");
+    let mut read = terminal_codec::decode_mathematical_proof_evidence(&bytes).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut read.arena,
-        &read.certificate,
+        &read.proof_evidence,
         &mut Default::default(),
     )
     .map(|_| ())
@@ -297,7 +297,7 @@ fn verify_forged(
 
 #[test]
 fn a_published_seq_proof_checks_on_its_own() {
-    verify_forged(|_, _, _| {}).expect("the certificate as published verifies");
+    verify_forged(|_, _, _| {}).expect("the proof evidence as published verifies");
 }
 
 #[test]
@@ -388,17 +388,17 @@ ensures |proof|::Identity::<List<T>>(xs, xs) {}
     let accepted = judged(SOURCE);
     let sig = signature(&accepted);
     let law = sig.laws.iter().find(|law| law.machine == "same").unwrap();
-    let mut checked = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
-        &checked.certificate,
+        &checked.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();
     let closure =
-        proof_admission::certificate_assumption_closure(&checked.arena, &checked.certificate);
+        proof_admission::proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
     assert_eq!(closure.len(), 1, "only the arbitrary element carrier");
-    let carrier = &checked.certificate.signature[*closure.first().unwrap() as usize];
+    let carrier = &checked.proof_evidence.signature[*closure.first().unwrap() as usize];
     assert!(carrier.body.is_none());
     assert!(matches!(
         checked.arena.get(carrier.ty),
@@ -434,19 +434,19 @@ fn open_list_reversal_uses_its_tail_induction_hypothesis() {
     let mut helper_keys = Vec::new();
     for law in &accepted.laws {
         let mut decoded =
-            terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-        proof_admission::verify_mathematical_certificate(
+            terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+        proof_admission::verify_mathematical_proof_evidence(
             &mut decoded.arena,
-            &decoded.certificate,
+            &decoded.proof_evidence,
             &mut Default::default(),
         )
         .unwrap();
         let closure =
-            proof_admission::certificate_assumption_closure(&decoded.arena, &decoded.certificate);
+            proof_admission::proof_evidence_assumption_closure(&decoded.arena, &decoded.proof_evidence);
         let mut citations = Vec::new();
         let mut element_types = Vec::new();
         for index in closure {
-            let entry = &decoded.certificate.signature[index as usize];
+            let entry = &decoded.proof_evidence.signature[index as usize];
             assert!(entry.body.is_none());
             if matches!(
                 decoded.arena.get(entry.ty),
@@ -454,7 +454,7 @@ fn open_list_reversal_uses_its_tail_induction_hypothesis() {
             ) {
                 element_types.push(index);
             } else {
-                let mut premise = decoded.certificate.clone();
+                let mut premise = decoded.proof_evidence.clone();
                 premise.expected = entry.ty;
                 citations.push(
                     terminal_codec::theorem_implication_key(&decoded.arena, &premise).unwrap(),
@@ -463,14 +463,14 @@ fn open_list_reversal_uses_its_tail_induction_hypothesis() {
         }
         assert_eq!(element_types.len(), 1, "one arbitrary element type");
         let arena = &decoded.arena;
-        let proof_admission::Term::Pi { domain, .. } = arena.get(decoded.certificate.expected)
+        let proof_admission::Term::Pi { domain, .. } = arena.get(decoded.proof_evidence.expected)
         else {
             panic!("expected a law quantified over lists");
         };
         let proof_admission::Term::Constant { declaration, .. } = arena.get(domain) else {
             panic!("expected list carrier, got {:?}", arena.get(domain));
         };
-        let list = decoded.certificate.signature[declaration as usize]
+        let list = decoded.proof_evidence.signature[declaration as usize]
             .body
             .expect("applied List type");
         let proof_admission::Term::Apply { argument, .. } = arena.get(list) else {
@@ -487,7 +487,7 @@ fn open_list_reversal_uses_its_tail_induction_hypothesis() {
                     "induction requires no axiom about the elements"
                 );
                 helper_keys.push(
-                    terminal_codec::theorem_implication_key(&decoded.arena, &decoded.certificate)
+                    terminal_codec::theorem_implication_key(&decoded.arena, &decoded.proof_evidence)
                         .unwrap(),
                 );
             }

@@ -75,7 +75,7 @@ pub(crate) fn close(
             let Some(proof) = prove(context, checked.goal(), checked.requirements(), 0) else {
                 continue;
             };
-            if checked.check_certificate(context, &proof).is_err() {
+            if checked.check_proof_evidence(context, &proof).is_err() {
                 continue;
             }
             if storage.is_empty() {

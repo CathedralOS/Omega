@@ -5,7 +5,7 @@
 //! - [`machine`] checks each prepared machine and records body and contract facts.
 //! - [`substitution`] binds call arguments, result equations, and storage or entry goals.
 //! - [`goals`] builds proof goals and routes proof, identity, and case checks.
-//! - [`knowledge_index`] indexes dominating facts and searches for certificates.
+//! - [`knowledge_index`] indexes dominating facts and searches for proof evidence records.
 //! - [`verification`] collects hypotheses, compacts proof indices, and verifies with the kernel.
 
 mod assembly_obligations;
@@ -27,7 +27,7 @@ pub(crate) use knowledge_index::NarrowedKnowledge;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use knowledge_index::connected;
 pub(crate) use knowledge_index::{
-    KnowledgeIndex, KnowledgeIndexPool, formed_observation_axioms, search_certificate, unproved,
+    KnowledgeIndex, KnowledgeIndexPool, formed_observation_axioms, search_proof_evidence, unproved,
 };
 use machine::machine;
 #[cfg(any(test, feature = "test-support"))]
@@ -46,7 +46,7 @@ pub(crate) use substitution::{
 };
 pub use verification::derive_contract_obligation;
 pub(crate) use verification::{
-    Hypotheses, derive_theorem_obligation, hypotheses, verify, verify_certificate,
+    Hypotheses, derive_theorem_obligation, hypotheses, verify, verify_proof_evidence,
 };
 
 use crate::calls::static_contracts;
@@ -60,7 +60,7 @@ use crate::reports::branch_warnings;
 use crate::storage::{owned_cleanup, places};
 use crate::{Carried, ProofSearchActivity};
 use arena::IdTable;
-use proof_admission::{AcceptedFact, CertificateEnvelope};
+use proof_admission::{AcceptedFact, ProofEvidenceEnvelope};
 use semantic_vocabulary::{
     BlockId, EdgeId, InvocationSite, MachineId, ObligationId, PlaceId, Proposition, ValueId,
 };
@@ -89,14 +89,14 @@ pub(crate) struct VerifiedAffine {
 pub struct Evidence {
     /// Goal the kernel checked over this machine's values.
     pub goal: Proposition,
-    /// Knowledge rows passed as certificate assumptions, by index.
+    /// Knowledge rows passed as proof evidence assumptions, by index.
     pub assumptions: Vec<KnowledgeId>,
-    /// Program-point semantic axioms, in certificate order. Verification appends
+    /// Program-point semantic axioms, in proof evidence order. Verification appends
     /// intrinsic bounds of the consumer's goal after these rows.
     pub axioms: Vec<KnowledgeId>,
-    pub certificate: CertificateEnvelope,
+    pub proof_evidence: ProofEvidenceEnvelope,
     /// Kernel acceptance result, including whether the math core checked the
-    /// certificate or refused an unsupported rule family.
+    /// proof evidence or refused an unsupported rule family.
     pub fact: AcceptedFact,
 }
 
@@ -114,7 +114,7 @@ pub enum Discharged {
     RetainedMembership,
     /// Typed source `Identity` checked against its mathematical term.
     Identity(equality::Judgment),
-    /// The certificate proves the generic equality. The checker verified that
+    /// The proof evidence proves the generic equality. The checker verified that
     /// substituting this machine's static arguments yields the concrete goal.
     SpecializedIndex {
         generic: Box<equality::Judgment>,
@@ -123,15 +123,15 @@ pub enum Discharged {
     /// Conjunction of same-type integer comparisons proved by operand identity.
     Identities(Vec<equality::Judgment>),
     /// Conjunction combining typed declaration identities with scalar or
-    /// structural clauses proved by certificates.
+    /// structural clauses proved by proof evidence records.
     MixedConjunction {
-        certificates: Vec<Evidence>,
+        proof_evidence: Vec<Evidence>,
         identities: Vec<equality::Judgment>,
     },
     /// The result conserves the declared projection of every listed owned entry claim on all normal returns.
     ConservedContent(Vec<semantic_vocabulary::ClaimId>),
-    /// Certificate accepted by the kernel.
-    Certificate(Evidence),
+    /// Proof evidence accepted by the kernel.
+    ProofEvidence(Evidence),
     /// A `NormalGuarantee` of a theorem over value-indexed data. The theorem's
     /// body is an induction over erased evidence that never runs; the math
     /// signature proves the clause for all formal values and the kernel checks
@@ -144,7 +144,7 @@ pub enum Discharged {
     /// Ground prerequisite still needed in its concrete target closure.
     TargetCondition(Box<TargetCondition>),
     /// A `PublishedGuarantee` whose `NormalGuarantee` on every normal return
-    /// edge has a certificate (listed here). Empty when the machine has no
+    /// edge has a proof evidence record (listed here). Empty when the machine has no
     /// normal return, where the clause holds vacuously.
     EveryExit(Vec<ObligationId>),
     /// A `DataDomain` clause that a store or zero-initialization did not prove,
@@ -168,17 +168,17 @@ pub enum Discharged {
     /// reads (`Storage::untouched`): the clause stays true, so the store
     /// neither opens nor closes a window (dependent_values.md: "A write known
     /// to preserve the default domain keeps it established."). Structural check
-    /// with no certificate.
+    /// with no proof evidence.
     Preserved,
     /// A valid `Loan`: no other loan in the call conflicts with it, and any
     /// reborrow asks for no more access than its parent (`places::loans`).
     /// loans.md: "Loan descent, access attenuation, temporal containment and
     /// restoration are resource judgments. Logical facts cannot create,
     /// amplify, transfer, extend, return, consume or duplicate authority."
-    /// Structural check with no certificate; the loan ends when its call returns.
+    /// Structural check with no proof evidence; the loan ends when its call returns.
     Lent,
     /// Canonical finite integer relation and its authenticated private bindings.
-    /// Each internal edge comparison has its own kernel certificate; no `Truth`
+    /// Each internal edge comparison has its own kernel proof evidence; no `Truth`
     /// proposition stands in for well-foundedness.
     FiniteIntegerRanking(FiniteIntegerRanking),
     /// Proved obligation whose heavyweight `Evidence` / proof tree was already
@@ -188,10 +188,10 @@ pub enum Discharged {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Discharged {
-    pub const fn certificate(&self) -> Option<&Evidence> {
+    pub const fn proof_evidence(&self) -> Option<&Evidence> {
         match self {
-            Self::Certificate(evidence) => Some(evidence),
-            Self::MixedConjunction { certificates, .. } => match certificates.as_slice() {
+            Self::ProofEvidence(evidence) => Some(evidence),
+            Self::MixedConjunction { proof_evidence, .. } => match proof_evidence.as_slice() {
                 [first, ..] => Some(first),
                 [] => None,
             },
@@ -219,7 +219,7 @@ impl Discharged {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowUse {
     /// The `DataDomain` check left unproved by the opening write
-    /// (`Discharged::Window`); identifies both the window and its certificate.
+    /// (`Discharged::Window`); identifies both the window and its proof evidence.
     pub opened_by: ObligationId,
     /// Consumption site: the operation, or the terminator's edge or block.
     pub at: Construct,
@@ -298,7 +298,7 @@ pub struct Discharge {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DischargeRetention {
     RetainAll,
-    ReleaseCertificates { seal_operations: bool },
+    ReleaseProofEvidence { seal_operations: bool },
 }
 
 impl Discharge {
@@ -323,7 +323,7 @@ impl Discharge {
     /// Returns one seal per proved `OperationSafety` check and per proved
     /// `CollectionRequirement` that owns a Terminal Psi indexing/range check
     /// (`terminal_obligation == Some(obligation)`). Publication saves these
-    /// seals with their full certificates in `ObligationEvidenceSeal`.
+    /// seals with their full proof evidence records in `ObligationEvidenceSeal`.
     pub fn operation_seals(
         &self,
         elaboration: &Elaboration,
@@ -355,7 +355,7 @@ impl Discharge {
             )?;
             let lowered = terminal_machine(&elaboration.module.machines, machine, machine)?;
             for (obligation, verdict) in result.verdicts.iter() {
-                let Ok(Discharged::Certificate(evidence)) = verdict else {
+                let Ok(Discharged::ProofEvidence(evidence)) = verdict else {
                     continue;
                 };
                 let row = terminal_check_tables::row(
@@ -407,7 +407,7 @@ impl Discharge {
             });
 
         let build_seal = |item: SealWork<'_>| -> Checked<ObligationEvidenceSeal> {
-            let (machine, tables, obligation, evidence, sealed_goal, mut sealed_certificate) =
+            let (machine, tables, obligation, evidence, sealed_goal, mut sealed_proof_evidence) =
                 match item {
                     SealWork::OperationSafety {
                         machine,
@@ -420,7 +420,7 @@ impl Discharge {
                         obligation,
                         evidence,
                         evidence.goal.clone(),
-                        evidence.certificate.clone(),
+                        evidence.proof_evidence.clone(),
                     ),
                     SealWork::CollectionRequirement {
                         machine,
@@ -446,7 +446,7 @@ impl Discharge {
                             obligation,
                         )?;
                         let proof =
-                        project_proof(&evidence.certificate.proof, &canonical).ok_or_else(
+                        project_proof(&evidence.proof_evidence.proof, &canonical).ok_or_else(
                             || {
                                 refusal(
                                     RefusalReason::ForeignIdentity,
@@ -456,15 +456,15 @@ impl Discharge {
                                 )
                             },
                         )?;
-                        let mut certificate = evidence.certificate.clone();
-                        certificate.proof = proof;
+                        let mut proof_evidence = evidence.proof_evidence.clone();
+                        proof_evidence.proof = proof;
                         (
                             machine,
                             tables,
                             obligation,
                             evidence,
                             canonical,
-                            certificate,
+                            proof_evidence,
                         )
                     }
                 };
@@ -486,7 +486,7 @@ impl Discharge {
             let mut axioms = resolve(&evidence.axioms)?;
             // The published proof has its own premise ordinals. Compact after
             // projection so a collection proof carries only its terminal bound.
-            verification::compact_premises(&mut sealed_certificate, &mut assumptions, &mut axioms);
+            verification::compact_premises(&mut sealed_proof_evidence, &mut assumptions, &mut axioms);
             let axioms = formed_observation_axioms(&sealed_goal, axioms).into_owned();
             ObligationEvidenceSeal::seal(
                 machine,
@@ -494,7 +494,7 @@ impl Discharge {
                 sealed_goal,
                 assumptions,
                 axioms,
-                sealed_certificate,
+                sealed_proof_evidence,
             )
             .map_err(|error| Refusal {
                 reason: RefusalReason::ForeignIdentity,
@@ -527,7 +527,7 @@ fn build_machine_seals(
 ) -> Checked<Vec<ObligationEvidenceSeal>> {
     let mut seals = Vec::new();
     for (obligation, verdict) in result.verdicts.iter() {
-        let Ok(Discharged::Certificate(evidence)) = verdict else {
+        let Ok(Discharged::ProofEvidence(evidence)) = verdict else {
             continue;
         };
         let row = terminal_check_tables::row(
@@ -536,9 +536,9 @@ fn build_machine_seals(
             machine,
             Construct::Obligation(obligation),
         )?;
-        let (sealed_goal, mut sealed_certificate) = match row.kind {
+        let (sealed_goal, mut sealed_proof_evidence) = match row.kind {
             ObligationKind::OperationSafety { .. } => {
-                (evidence.goal.clone(), evidence.certificate.clone())
+                (evidence.goal.clone(), evidence.proof_evidence.clone())
             }
             ObligationKind::CollectionRequirement { contract, .. } => {
                 let contract_row = terminal_check_tables::row(
@@ -564,7 +564,7 @@ fn build_machine_seals(
                     obligation,
                 )?;
                 let proof =
-                    project_proof(&evidence.certificate.proof, &canonical).ok_or_else(|| {
+                    project_proof(&evidence.proof_evidence.proof, &canonical).ok_or_else(|| {
                         refusal(
                             RefusalReason::ForeignIdentity,
                             machine,
@@ -572,9 +572,9 @@ fn build_machine_seals(
                             "collection requirement proof does not cover its terminal bound",
                         )
                     })?;
-                let mut certificate = evidence.certificate.clone();
-                certificate.proof = proof;
-                (canonical, certificate)
+                let mut proof_evidence = evidence.proof_evidence.clone();
+                proof_evidence.proof = proof;
+                (canonical, proof_evidence)
             }
             _ => continue,
         };
@@ -594,7 +594,7 @@ fn build_machine_seals(
         };
         let mut assumptions = resolve(&evidence.assumptions)?;
         let mut axioms = resolve(&evidence.axioms)?;
-        verification::compact_premises(&mut sealed_certificate, &mut assumptions, &mut axioms);
+        verification::compact_premises(&mut sealed_proof_evidence, &mut assumptions, &mut axioms);
         let axioms = formed_observation_axioms(&sealed_goal, axioms).into_owned();
         let seal = ObligationEvidenceSeal::seal(
             machine,
@@ -602,7 +602,7 @@ fn build_machine_seals(
             sealed_goal,
             assumptions,
             axioms,
-            sealed_certificate,
+            sealed_proof_evidence,
         )
         .map_err(|error| Refusal {
             reason: RefusalReason::ForeignIdentity,
@@ -619,11 +619,11 @@ fn build_machine_seals(
     Ok(seals)
 }
 
-fn release_machine_certificates(result: &mut MachineDischarge) {
+fn release_machine_proof_evidence(result: &mut MachineDischarge) {
     for (_, verdict) in result.verdicts.iter_mut() {
         let replace = matches!(
             verdict,
-            Ok(Discharged::Certificate(_)
+            Ok(Discharged::ProofEvidence(_)
                 | Discharged::MixedConjunction { .. }
                 | Discharged::Law(_)
                 | Discharged::SpecializedIndex { .. }
@@ -795,11 +795,11 @@ pub fn discharge(
     discharge_inner(elaboration, &[], &[], activity)
 }
 
-/// Like `discharge`, but reuses certificates from `carried` for machines that
+/// Like `discharge`, but reuses proof evidence records from `carried` for machines that
 /// stage 04 specialized from an already-proved generic check form. The kernel
-/// verifies each carried certificate against the specialized goal and
+/// verifies each carried proof evidence against the specialized goal and
 /// hypotheses without re-running proof search (generics.md, "Static type
-/// equality"). Any requirement without an accepted carried certificate falls
+/// equality"). Any requirement without an accepted carried proof evidence falls
 /// back to ordinary checking, so carrying never changes the verdict.
 #[cfg(any(test, feature = "test-support"))]
 pub fn discharge_carrying(
@@ -1074,7 +1074,7 @@ pub(crate) fn finish_discharge<'m>(
     };
     let seal_type_index = matches!(
         retention,
-        DischargeRetention::ReleaseCertificates {
+        DischargeRetention::ReleaseProofEvidence {
             seal_operations: true
         }
     )
@@ -1153,7 +1153,7 @@ pub(crate) fn finish_discharge<'m>(
             guard.record_final_counts(tables.obligations.len(), tables.knowledge.len());
             guard.set_subphase("seals", tables.knowledge.len());
             let mut machine_seals = Vec::new();
-            if let DischargeRetention::ReleaseCertificates { seal_operations } = retention {
+            if let DischargeRetention::ReleaseProofEvidence { seal_operations } = retention {
                 let all_ok = result.verdicts.values().all(Result::is_ok)
                     && result.uses.iter().all(|used| used.verdict.is_ok())
                     && result.windows.iter().all(|window| window.verdict.is_ok())
@@ -1170,7 +1170,7 @@ pub(crate) fn finish_discharge<'m>(
                         &result,
                     )?;
                 }
-                release_machine_certificates(&mut result);
+                release_machine_proof_evidence(&mut result);
                 if all_ok {
                     result.uses = Vec::new();
                     result.windows = Vec::new();

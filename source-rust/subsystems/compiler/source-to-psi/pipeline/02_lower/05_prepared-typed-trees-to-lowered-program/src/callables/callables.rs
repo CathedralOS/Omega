@@ -116,7 +116,7 @@ impl CallableNamespace {
 
     /// Copy the reader's contracts into the module using the ordinary
     /// signature lowering. The rows only name obligations here; the checker
-    /// must supply their certificates before it can publish an artifact.
+    /// must supply their proof evidence records before it can publish an artifact.
     pub(crate) fn publish(
         &self,
         context: MachineId,

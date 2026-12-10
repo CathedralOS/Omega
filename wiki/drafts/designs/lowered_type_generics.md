@@ -67,7 +67,7 @@ This never generalizes to checking a symbolic integer family by enumerating a
 few widths. Such a body must rely only on properties shared by all allowed
 types; unsupported symbolic reasoning rejects explicitly.
 
-## What a carried certificate must preserve
+## What a carried proof evidence record must preserve
 
 Substitute exact types, values, lifetimes, and operation evidence into the
 derivation's subjects and premises, and check that the result proves the target
@@ -77,7 +77,7 @@ in a live arm.
 
 Local instantiation differs from admitting an external artifact. Reuse depends
 on the host trusting that exact artifact and producer under the product
-contract; merely holding a certificate or matching ID grants no trust. Neither
+contract; merely holding a proof evidence record or matching ID grants no trust. Neither
 path may substitute a same-named unrelated parameter or a private body guarantee.
 
 ## The alternative to reject

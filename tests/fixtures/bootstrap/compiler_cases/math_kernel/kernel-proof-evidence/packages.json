@@ -7,13 +7,13 @@
     "uses": [
       "kernel"
     ],
-    "root": "tests/fixtures/bootstrap/kernel_terms/pass/certificate"
+    "root": "tests/fixtures/bootstrap/kernel_terms/pass/proof_evidence"
   },
   {
     "name": "kernel",
     "role": 1,
     "files": [
-      "certificate.omg",
+      "proof_evidence.omg",
       "signature.omg",
       "quotient.omg",
       "inductive.omg",

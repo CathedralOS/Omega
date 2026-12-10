@@ -21,11 +21,11 @@ pub enum MathematicalArgument {
 pub enum ProofTerm {
     Mathematical {
         type_identity: String,
-        certificate: Vec<u8>,
+        proof_evidence: Vec<u8>,
     },
     MathematicalApplication {
         type_identity: String,
-        certificate: Vec<u8>,
+        proof_evidence: Vec<u8>,
         arguments: Vec<MathematicalArgument>,
         formal_scope: ProofFormalScope,
     },
@@ -125,19 +125,19 @@ impl ProofTerm {
             }
             ProofTerm::Mathematical {
                 type_identity,
-                certificate,
+                proof_evidence,
             } => {
-                if type_identity.is_empty() || certificate.is_empty() {
+                if type_identity.is_empty() || proof_evidence.is_empty() {
                     return Err(PropositionError::EmptyProofTermTypeIdentity);
                 }
             }
             ProofTerm::MathematicalApplication {
                 type_identity,
-                certificate,
+                proof_evidence,
                 arguments,
                 ..
             } => {
-                if type_identity.is_empty() || certificate.is_empty() || arguments.is_empty() {
+                if type_identity.is_empty() || proof_evidence.is_empty() || arguments.is_empty() {
                     return Err(PropositionError::EmptyProofTermTypeIdentity);
                 }
                 for argument in arguments {
@@ -250,19 +250,19 @@ impl Clone for ProofTerm {
             let copy = match node {
                 Mathematical {
                     type_identity,
-                    certificate,
+                    proof_evidence,
                 } => Mathematical {
                     type_identity: type_identity.clone(),
-                    certificate: certificate.clone(),
+                    proof_evidence: proof_evidence.clone(),
                 },
                 MathematicalApplication {
                     type_identity,
-                    certificate,
+                    proof_evidence,
                     arguments,
                     formal_scope,
                 } => MathematicalApplication {
                     type_identity: type_identity.clone(),
-                    certificate: certificate.clone(),
+                    proof_evidence: proof_evidence.clone(),
                     arguments: arguments.clone(),
                     formal_scope: *formal_scope,
                 },
@@ -331,23 +331,23 @@ impl PartialEq for ProofTerm {
                 (
                     Mathematical {
                         type_identity: t1,
-                        certificate: c1,
+                        proof_evidence: c1,
                     },
                     Mathematical {
                         type_identity: t2,
-                        certificate: c2,
+                        proof_evidence: c2,
                     },
                 ) => t1 == t2 && c1 == c2,
                 (
                     MathematicalApplication {
                         type_identity: t1,
-                        certificate: c1,
+                        proof_evidence: c1,
                         arguments: a1,
                         formal_scope: s1,
                     },
                     MathematicalApplication {
                         type_identity: t2,
-                        certificate: c2,
+                        proof_evidence: c2,
                         arguments: a2,
                         formal_scope: s2,
                     },
@@ -464,23 +464,23 @@ impl Ord for ProofTerm {
                 (
                     Mathematical {
                         type_identity: t1,
-                        certificate: c1,
+                        proof_evidence: c1,
                     },
                     Mathematical {
                         type_identity: t2,
-                        certificate: c2,
+                        proof_evidence: c2,
                     },
                 ) => t1.cmp(t2).then_with(|| c1.cmp(c2)),
                 (
                     MathematicalApplication {
                         type_identity: t1,
-                        certificate: c1,
+                        proof_evidence: c1,
                         arguments: a1,
                         formal_scope: s1,
                     },
                     MathematicalApplication {
                         type_identity: t2,
-                        certificate: c2,
+                        proof_evidence: c2,
                         arguments: a2,
                         formal_scope: s2,
                     },
@@ -578,19 +578,19 @@ impl std::hash::Hash for ProofTerm {
             match current {
                 Mathematical {
                     type_identity,
-                    certificate,
+                    proof_evidence,
                 } => {
                     type_identity.hash(state);
-                    certificate.hash(state);
+                    proof_evidence.hash(state);
                 }
                 MathematicalApplication {
                     type_identity,
-                    certificate,
+                    proof_evidence,
                     arguments,
                     formal_scope,
                 } => {
                     type_identity.hash(state);
-                    certificate.hash(state);
+                    proof_evidence.hash(state);
                     arguments.hash(state);
                     formal_scope.hash(state);
                 }

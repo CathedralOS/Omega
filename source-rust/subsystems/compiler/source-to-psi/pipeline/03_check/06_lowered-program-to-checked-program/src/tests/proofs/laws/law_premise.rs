@@ -87,17 +87,17 @@ fn a_law_with_a_premise_is_a_statement_that_takes_its_proof() {
         // statement, not assumed in the signature.
         assert_eq!((receipt.context_depth, receipt.assumption_closure), (0, 0));
         let mut checked =
-            terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-        proof_admission::verify_mathematical_certificate(
+            terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+        proof_admission::verify_mathematical_proof_evidence(
             &mut checked.arena,
-            &checked.certificate,
+            &checked.proof_evidence,
             &mut Default::default(),
         )
         .unwrap();
         // The statement binds each formal, then a proof of the premise, an
         // equality, and concludes an equality.
         let arena = &checked.arena;
-        let mut statement = checked.certificate.expected;
+        let mut statement = checked.proof_evidence.expected;
         let mut binders = Vec::new();
         while let Term::Pi { domain, codomain } = arena.get(statement) {
             binders.push(domain);

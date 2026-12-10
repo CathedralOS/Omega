@@ -83,7 +83,7 @@ Published identity keeps the guarantee, explicit premises (including binder
 premises), and the terminal/failure contract. Adding or removing a binder
 premise in a body changes the published contract even when the header still
 publishes the default termination guarantee. Ranking subjects, views, rank
-ranges, cyclic-component mappings, and proof certificates stay private. Editing
+ranges, cyclic-component mappings, and proof evidence records stay private. Editing
 a valid witness revalidates the provider and its proof cache without changing
 caller or requirement identity or forcing contract-driven recompilation. Public
 complexity or resource promises belong in their own explicit contracts, not in
@@ -171,9 +171,9 @@ descent check. Local decreases alone never prove well-foundedness. Using an
 admitted custom ranking theory makes dependent recursive proofs
 admission-dependent. Calls leaving the component use ordinary contract
 application. [Terminal control](../terminal-psi/control_flow.md) defines
-reconstruction and grouped certificates.
+reconstruction and grouped proof evidence records.
 
-This certificate proves eventual termination only. It does not allow importing
+This proof evidence proves eventual termination only. It does not allow importing
 a recursive callee's contract as an induction hypothesis across a
 rank-preserving edge; that separately requires strict descent on that exact
 edge under [proof citation](../proofs/contracts.md#citation-and-induction),

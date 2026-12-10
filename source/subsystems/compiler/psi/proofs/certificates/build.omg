@@ -1,8 +1,0 @@
-use certificates_test.omg as ctest;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "psi_proofs_certificates" };
-    _ = builder.tests.group::<|ctest|::PsiProofsCertificatesTests::run>();
-}

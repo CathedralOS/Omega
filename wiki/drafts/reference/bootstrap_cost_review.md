@@ -105,7 +105,7 @@ estimate the full streaming encoder:
 | Exact source capacity | At `12090b9803e8c91732f94f18f8582874068cd2ca`: shape-mediated and direct counting checked at 547,817 and 641,773 work (1,718,316 and 1,999,560 request bytes). Neither checks ASCII or scanning. |
 | Normalized identity state fold | At `06b76d3eb68963c4e4c8ed8903b686ebc921fc34`: 681,724 work; execution hit Incomplete at 655,361. A no-op byte step, neither an encoder nor a lower bound. |
 | Connected literal components | At `802320b216f7dfa42cbe87ba44d3b1e47d3bd2e6`: history-bearing vs. factored local transitions checked at 24,489 vs. 27,673 work under the same theory. Local reuse did not make factoring cheaper; literal opcodes left dispatch, limits, and finalization unproved. |
-| Normalized linked-list recipe | Floor of `184 * 46484 = 8,553,056` bytes already exceeds the 8-MiB request cap before theory and states. Rules out that recipe, not all certificates. |
+| Normalized linked-list recipe | Floor of `184 * 46484 = 8,553,056` bytes already exceeds the 8-MiB request cap before theory and states. Rules out that recipe, not all proof evidence records. |
 | Stateful binary-tree traversal | At `efe1898f290ac9b8220139f6331c7af74f57218f`: 42,081 Join/state keys and 7,096 right-source refs give `55*42081 + 4*7096 = 2,342,839` work (2,890,656 with shape capacity), still excluding byte steps, collection, ASCII, encoding, output, and finalization. |
 
 Because that last trace kept completed tokens whereas the streaming encoder does
@@ -142,7 +142,7 @@ proof rows, 69,538 ground terms, and 4,667,320 owner+witness bytes (~56% of the
 per-result fragments, Join composition, and a final flatten.
 
 **Component ledger (work).** Measured where available, estimated otherwise; not
-a full checked certificate.
+a full checked proof evidence.
 
 | Component | Derived work | Basis |
 | --- | ---: | --- |
@@ -194,7 +194,7 @@ and 8,575-byte tape, it rebuilt
 `encode_Beta(S, 0x4000000, 0xfffffc) = Success(T)` in 24.1 seconds:
 
 - owner proposition: 534,208 bytes (22,339 terms);
-- certificate: 134,800,268 bytes across 2,130,039 witness terms and 3,182,484
+- proof evidence: 134,800,268 bytes across 2,130,039 witness terms and 3,182,484
   proof rows (1,018,573 unfold, 1,157,485 transitivity, 936,597 congruence,
   69,829 reflexivity; max depth 204);
 - total request: 135,451,492 bytes (16.1x the 8,388,608-byte cap);
@@ -211,11 +211,11 @@ work, still above every limit.
 designs; the consolidated candidate supersedes both. Measured at 16.1x request
 bytes and ~70-80x work (reproduced at `6a1751fe08` on macOS arm64), a single
 request cannot fit the current provisions. Three options remained: shrink the
-3.18M-row / 2.13M-term certificate by ~100x toward ~675k work (unrealistic), add
+3.18M-row / 2.13M-term proof evidence by ~100x toward ~675k work (unrealistic), add
 checked closed-lemma composition across requests (needs owner escalation — plain
 splitting does not work because the checker only resolves earlier rows in one
 table), or expand native backing (owner decision). That choice is filed as owner
-decision `beta-encoding-certificate-admission`. Do not pick a larger profile
+decision `beta-encoding-proof_evidence-admission`. Do not pick a larger profile
 directly from these numbers.
 
 ## Coherent provisions
@@ -227,7 +227,7 @@ and Gamma's frame and arena — not a work constant in isolation. Current limits
 are 8 MiB and 655,360 work; larger private limits are candidates, not language
 changes.
 
-**Decision — superseded by owner decision `beta-encoding-certificate-admission`,
+**Decision — superseded by owner decision `beta-encoding-proof_evidence-admission`,
 which selects native backing; the provisions declined here now belong to
 GAMMA-DERIVATION-CHECKER, and this section records why no smaller edit works.**
 Every integrated scenario runs ~9-41x over the 655,360 work cap and ~1.6-3.1x

@@ -38,7 +38,7 @@
 - **Borrow & interpreter rules:** `borrow_at` / `borrow_mutable_at` produce caller-chosen lifetimes (`loan_origin_param = 255`); the Psi interpreter rejects paths invoking either op. `upgrade_mutability` reborrows the input for at most its remaining lifetime, suspends `@T` while active, keeps domain qualification, and invalidates value facts on writes.
 
 ### 1.4 `logical_work` (Schedule-1 Accounting)
-- **Spec:** `wiki/spec/resources/logical_work.md#work-is-an-accounting-domain`, `#composition-and-charged-work`, `#restricted-certificates`, `#cycles-and-unavailable-bounds`; `wiki/spec/terminal-psi/observations.md#other-observation-domains`.
+- **Spec:** `wiki/spec/resources/logical_work.md#work-is-an-accounting-domain`, `#composition-and-charged-work`, `#restricted-proof_evidence`, `#cycles-and-unavailable-bounds`; `wiki/spec/terminal-psi/observations.md#other-observation-domains`.
 - **Schedule 1:** Charges `1` unit per executed non-erased Psi op (`(inst.flags & INST_ERASED) == 0`) or taken CFG edge (`ReturnUnit` charges 1 edge, 0 invented value ops; proof/erased ops charge 0).
 - **Composition:** Sequential ops/calls sum; mutually exclusive branches take `max`; crash/exit counts only the reached path; bounded cycles charge `entry + bound * max_iter_work + exit` (well-founded ranking without a quantitative bound yields `Unknown`).
 - **Static verdicts:** `Bounded(K)` / `Unknown(reason)` / `NoFiniteGuarantee(subject, cause)`.
@@ -111,7 +111,7 @@
   public data WorkTable {
       work_status: [u8; 512];       // WORK_*
       work_bound: [u64; 512];       // Proved Schedule-1 max logical work units
-      work_req_ceiling: [u64; 512]; // Optional requested certificate ceiling (0 = none)
+      work_req_ceiling: [u64; 512]; // Optional requested proof evidence ceiling (0 = none)
       wcsu_bytes: [u64; 512];       // Derived worst-case stack demand in bytes
   }
   ```

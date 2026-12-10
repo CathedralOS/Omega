@@ -1,12 +1,12 @@
 use std::collections::BTreeSet;
 
 use mathematical_kernel::{
-    Budget, certificate_assumption_closure, verify_mathematical_certificates,
+    Budget, proof_evidence_assumption_closure, verify_mathematical_proof_evidence_batch,
 };
 use terminal_psi::{TerminalIndexedTheorem, TerminalModule};
 
 use crate::{
-    MathematicalProofActualError as Error, decode_mathematical_certificate,
+    MathematicalProofActualError as Error, decode_mathematical_proof_evidence,
     mathematical_carrier_key,
 };
 
@@ -67,17 +67,18 @@ pub fn verify_indexed_theorem_roots(
             return Err(Error::SourceCarrierMismatch);
         }
         matched[*position] = true;
-        let decoded = decode_mathematical_certificate(&actual.certificate).map_err(Error::Wire)?;
+        let decoded =
+            decode_mathematical_proof_evidence(&actual.proof_evidence).map_err(Error::Wire)?;
         let expected_judgment =
-            decode_mathematical_certificate(&trusted.certificate).map_err(Error::Wire)?;
-        if !decoded.certificate.context.is_empty()
-            || !expected_judgment.certificate.context.is_empty()
-            || decoded.certificate.level_arity != expected_judgment.certificate.level_arity
+            decode_mathematical_proof_evidence(&trusted.proof_evidence).map_err(Error::Wire)?;
+        if !decoded.proof_evidence.context.is_empty()
+            || !expected_judgment.proof_evidence.context.is_empty()
+            || decoded.proof_evidence.level_arity != expected_judgment.proof_evidence.level_arity
         {
             return Err(Error::OpenContext);
         }
-        if mathematical_carrier_key(&decoded.arena, &decoded.certificate).map_err(Error::Wire)?
-            != mathematical_carrier_key(&expected_judgment.arena, &expected_judgment.certificate)
+        if mathematical_carrier_key(&decoded.arena, &decoded.proof_evidence).map_err(Error::Wire)?
+            != mathematical_carrier_key(&expected_judgment.arena, &expected_judgment.proof_evidence)
                 .map_err(Error::Wire)?
         {
             return Err(Error::KernelCarrierMismatch);
@@ -86,11 +87,11 @@ pub fn verify_indexed_theorem_roots(
     }
     let judgments = pending
         .iter()
-        .map(|(decoded, _, _)| (&decoded.arena, &decoded.certificate))
+        .map(|(decoded, _, _)| (&decoded.arena, &decoded.proof_evidence))
         .collect::<Vec<_>>();
-    verify_mathematical_certificates(&judgments, budget).map_err(Error::KernelBatch)?;
+    verify_mathematical_proof_evidence_batch(&judgments, budget).map_err(Error::KernelBatch)?;
     for (decoded, actual, granted) in &pending {
-        let closure = certificate_assumption_closure(&decoded.arena, &decoded.certificate);
+        let closure = proof_evidence_assumption_closure(&decoded.arena, &decoded.proof_evidence);
         if closure.iter().copied().collect::<Vec<_>>() != actual.assumption_closure {
             return Err(Error::KernelCarrierMismatch);
         }

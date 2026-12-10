@@ -134,7 +134,7 @@ and adaptations. They are resultless evidence, not executable witnesses or
 runtime dictionaries; authored representative code and checked adaptations do
 the runtime work, and keeping a theorem never manufactures code. The compiler
 must verify how the executable body connects to the public operation rather than
-inferring it from a matching name or the mere presence of a certificate.
+inferring it from a matching name or the mere presence of a proof evidence record.
 
 Only runtime-relevant execution or requested materialization demands an
 executable representation and implementation. Valid proof-only correspondence
@@ -478,7 +478,7 @@ completeness direction. A missing automatic implication points to explicit
 transport; observing a representation points to a named lifted operation;
 effectful, nonterminating, or custody-bearing requests name the unsupported
 behavioral or occurrence relation. Diagnostic reconstruction grants no
-certificate or execution authority.
+proof evidence or execution authority.
 
 ### Quotient correspondence judgment
 

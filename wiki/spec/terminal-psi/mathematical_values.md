@@ -4,7 +4,7 @@ These are proof-only denotations — not runtime values or source syntax — tha
 
 The bounded vocabularies below interpret into the shared [foundation](../proofs/foundation.md) and [native inductive profile](../proofs/inductive_profile.md) rather than forming a separate calculus. Keep exact declaration/encoding correspondence and assumed-law dependencies; a well-formed encoded term does not by itself prove it matches the artifact's required question.
 
-Publication preserves these semantic values, types, definitions, and subjects. Reusing proved mathematical judgments follows [Psi admission](product.md#publication-and-separate-consumption). Certificate encodings are canonical data that confer no truth or execution authority just by being present, and receipt needs neither theorem search nor kernel replay.
+Publication preserves these semantic values, types, definitions, and subjects. Reusing proved mathematical judgments follows [Psi admission](product.md#publication-and-separate-consumption). Proof evidence encodings are canonical data that confer no truth or execution authority just by being present, and receipt needs neither theorem search nor kernel replay.
 
 ## Integer terms
 

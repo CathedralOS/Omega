@@ -123,7 +123,7 @@ pub(crate) fn check_formed_cached_in(
     .map(JudgmentValue::require_checked)
 }
 
-pub(crate) fn check_certificate_context(
+pub(crate) fn check_proof_evidence_context(
     arena: &mut TermArena,
     context: Context,
     bindings: &[TermHandle],
@@ -132,7 +132,7 @@ pub(crate) fn check_certificate_context(
     budget: &mut Budget,
 ) -> Result<(), CoreError> {
     let mut inferred = InferredTypes::under_arena(arena, &context);
-    check_certificate_context_with_cache(
+    check_proof_evidence_context_with_cache(
         arena,
         context,
         bindings,
@@ -143,7 +143,7 @@ pub(crate) fn check_certificate_context(
     )
 }
 
-pub(crate) fn check_certificate_context_with_cache(
+pub(crate) fn check_proof_evidence_context_with_cache(
     arena: &mut TermArena,
     mut context: Context,
     bindings: &[TermHandle],

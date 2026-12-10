@@ -3,7 +3,7 @@ use crate::{
     CorrelatedAffineBranchWitness, CorrelatedAffineStepWitness, IntegerAffineWitness,
     IntegerCastChainWitness, IntegerCorrelatedForbiddenRootWitness, forge_term_and_assert_rejected,
 };
-use mathematical_kernel::{Term, certificate_assumption_closure};
+use mathematical_kernel::{Term, proof_evidence_assumption_closure};
 use semantic_vocabulary::{
     ContentConservation, ContentDomainId, ContentPlaceSegment, ContentPlaceVersion,
     ContentProjectionIdentity, ContentStructuralPlace, PlaceId, StructuralPlaceKind,
@@ -110,8 +110,8 @@ fn verify_ok(
     axioms: &[Proposition],
     proof: &ProofNode,
 ) -> BoundedDenotation {
-    verify_bounded_certificate(ctx, goal, assumptions, axioms, proof, &mut budget())
-        .expect("valid certificate")
+    verify_bounded_proof_evidence(ctx, goal, assumptions, axioms, proof, &mut budget())
+        .expect("valid proof evidence")
 }
 fn verify_and_forge(
     ctx: &PropositionContext,
@@ -123,7 +123,7 @@ fn verify_and_forge(
     let d = test_utilities::verify_and_assert_forged(ctx, goal, assumptions, axioms, proof);
     let mut copy = BoundedDenotation {
         arena: d.arena.clone(),
-        certificate: d.certificate.clone(),
+        proof_evidence: d.proof_evidence.clone(),
         rules: d.rules.clone(),
         assumptions: d.assumptions.clone(),
         semantic_axioms: d.semantic_axioms.clone(),
@@ -205,18 +205,18 @@ fn imp(p: Proposition, c: Proposition) -> Proposition {
 }
 
 fn assert_rechecks_and_rejects_forge(d: &BoundedDenotation) {
-    let mut cert = d.certificate.clone();
+    let mut evidence = d.proof_evidence.clone();
     let mut arena = d.arena.clone();
-    verify_mathematical_certificate(&mut arena, &cert, &mut budget()).expect("re-verifies");
+    verify_mathematical_proof_evidence(&mut arena, &evidence, &mut budget()).expect("re-verifies");
     let two = arena.insert(Term::Two);
     let z = arena.insert(Term::TwoZero);
     let o = arena.insert(Term::TwoOne);
-    cert.expected = arena.insert(Term::Id {
+    evidence.expected = arena.insert(Term::Id {
         ty: two,
         left: z,
         right: o,
     });
-    assert!(verify_mathematical_certificate(&mut arena, &cert, &mut budget()).is_err());
+    assert!(verify_mathematical_proof_evidence(&mut arena, &evidence, &mut budget()).is_err());
 }
 
 // ------------------------------------------------------------------------
@@ -230,7 +230,7 @@ fn assert_order_theorem_application(checked: &BoundedDenotation, mut term: TermH
     let Term::Constant { declaration, .. } = checked.arena.get(term) else {
         panic!("expected a checked integer order theorem");
     };
-    assert!(!checked.certificate.signature[declaration as usize].is_assumption());
+    assert!(!checked.proof_evidence.signature[declaration as usize].is_assumption());
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn order_substitution_applies_a_checked_theorem_on_the_selected_endpoint() {
                     },
                 );
                 let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
-                assert_order_theorem_application(&checked, checked.certificate.term);
+                assert_order_theorem_application(&checked, checked.proof_evidence.term);
                 let both_changed = comparison(y.clone(), y.clone());
                 let invalid = node(both_changed.clone(), proof.rule);
                 expect_err(&context, &both_changed, &assumptions, &[], &invalid);
@@ -294,7 +294,7 @@ fn address_order_substitution_restates_the_bound_on_its_numeric_embedding() {
         },
     );
     let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
-    assert_order_theorem_application(&checked, checked.certificate.term);
+    assert_order_theorem_application(&checked, checked.proof_evidence.term);
     let wrong_bound = mle(mlit_u(1), mvar(1, address));
     expect_err(
         &context,
@@ -394,7 +394,7 @@ fn exact_source_order_projection_uses_checked_correspondence() {
             },
         );
         let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
-        assert_order_theorem_application(&checked, checked.certificate.term);
+        assert_order_theorem_application(&checked, checked.proof_evidence.term);
         let wrong = le(u(carrier, 1), expression);
         expect_err(
             &context,
@@ -480,10 +480,10 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         &[],
         &assume(0, p.clone()),
     );
-    assert!(d.certificate.signature.len() > 2);
-    assert_eq!(d.certificate.context.len(), 1);
+    assert!(d.proof_evidence.signature.len() > 2);
+    assert_eq!(d.proof_evidence.context.len(), 1);
     assert_eq!(
-        certificate_assumption_closure(&d.arena, &d.certificate).len(),
+        proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
         2,
         "only the two integer variables remain as assumptions"
     );
@@ -498,7 +498,7 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         },
     );
     let d_imp = verify_and_forge(&ctx, &imp_goal, &[], &[], &imp_proof);
-    assert!(d_imp.certificate.context.is_empty());
+    assert!(d_imp.proof_evidence.context.is_empty());
     assert!(d_imp.assumptions.is_empty());
 
     // Order weakening uses checked int_lt_to_le: only x and y are assumptions.
@@ -511,7 +511,7 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
     );
     let d_wk = verify_and_forge(&ctx, &p, std::slice::from_ref(&lt_xy), &[], &wk);
     assert_eq!(
-        certificate_assumption_closure(&d_wk.arena, &d_wk.certificate).len(),
+        proof_evidence_assumption_closure(&d_wk.arena, &d_wk.proof_evidence).len(),
         2,
         "order weakening introduces zero arithmetic law assumptions"
     );
@@ -527,13 +527,13 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         &[],
         &prim(PrimitiveJudgment::ClosedIntegerRelation, eq_1.clone()),
     );
-    assert!(d_eq.certificate.context.is_empty());
+    assert!(d_eq.proof_evidence.context.is_empty());
     assert!(matches!(
-        d_eq.arena.get(d_eq.certificate.term),
+        d_eq.arena.get(d_eq.proof_evidence.term),
         Term::Refl { .. }
     ));
     assert!(
-        certificate_assumption_closure(&d_eq.arena, &d_eq.certificate).is_empty(),
+        proof_evidence_assumption_closure(&d_eq.arena, &d_eq.proof_evidence).is_empty(),
         "closed integer equality needs zero assumptions"
     );
 
@@ -547,12 +547,12 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         &prim(PrimitiveJudgment::ClosedIntegerRelation, lt_1_2.clone()),
     );
     assert!(
-        certificate_assumption_closure(&d_ord.arena, &d_ord.certificate).is_empty(),
+        proof_evidence_assumption_closure(&d_ord.arena, &d_ord.proof_evidence).is_empty(),
         "closed literal order uses zero assumed laws"
     );
     // Find the first numeral prefix definition (1 = int_odd int_zero) and
     // verify that stripping or tampering its body causes the kernel to reject.
-    let Term::Apply { function, .. } = d_ord.arena.get(d_ord.certificate.expected) else {
+    let Term::Apply { function, .. } = d_ord.arena.get(d_ord.proof_evidence.expected) else {
         panic!("expected order application");
     };
     let Term::Apply {
@@ -568,15 +568,15 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
     else {
         panic!("expected numeral prefix constant for 1");
     };
-    let mut missing_def = d_ord.certificate.clone();
+    let mut missing_def = d_ord.proof_evidence.clone();
     missing_def.signature[one_decl as usize].body = None;
     assert!(
-        verify_mathematical_certificate(&mut d_ord.arena, &missing_def, &mut budget()).is_err()
+        verify_mathematical_proof_evidence(&mut d_ord.arena, &missing_def, &mut budget()).is_err()
     );
-    let mut tampered = d_ord.certificate.clone();
+    let mut tampered = d_ord.proof_evidence.clone();
     // Point `1` at `int_zero` so `1 < 2` no longer matches `int_even_before_odd` on `1`.
     let zero_pos = d_ord
-        .certificate
+        .proof_evidence
         .signature
         .iter()
         .position(|d| {
@@ -590,7 +590,9 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         levels: Vec::new(),
     });
     tampered.signature[one_decl as usize].body = Some(zero);
-    assert!(verify_mathematical_certificate(&mut d_ord.arena, &tampered, &mut budget()).is_err());
+    assert!(
+        verify_mathematical_proof_evidence(&mut d_ord.arena, &tampered, &mut budget()).is_err()
+    );
 
     // Truth has empty signature and empty closure
     let d_t = verify_ok(
@@ -600,8 +602,8 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         &[],
         &prim(PrimitiveJudgment::Truth, Proposition::Truth),
     );
-    assert!(d_t.certificate.signature.is_empty());
-    assert!(certificate_assumption_closure(&d_t.arena, &d_t.certificate).is_empty());
+    assert!(d_t.proof_evidence.signature.is_empty());
+    assert!(proof_evidence_assumption_closure(&d_t.arena, &d_t.proof_evidence).is_empty());
 
     // Closed primitive false order rejected before derivation
     let false_lt = lt(u(u8, 5), u(u8, 2));
@@ -632,9 +634,12 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
         },
     );
     let d_sym = verify_and_forge(&ctx, &eyx, std::slice::from_ref(&exy), &[], &sym);
-    assert_eq!(d_sym.arena.get(d_sym.certificate.term), Term::Variable(0));
     assert_eq!(
-        certificate_assumption_closure(&d_sym.arena, &d_sym.certificate).len(),
+        d_sym.arena.get(d_sym.proof_evidence.term),
+        Term::Variable(0)
+    );
+    assert_eq!(
+        proof_evidence_assumption_closure(&d_sym.arena, &d_sym.proof_evidence).len(),
         2,
         "only the two integer variables remain in the assumption closure"
     );
@@ -650,7 +655,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     );
     let d_bsym = verify_and_forge(&bctx, &eb10, std::slice::from_ref(&eb01), &[], &bsym);
     assert!(matches!(
-        d_bsym.arena.get(d_bsym.certificate.term),
+        d_bsym.arena.get(d_bsym.proof_evidence.term),
         Term::IdElim { .. }
     ));
 
@@ -663,7 +668,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     );
     let d_tr = verify_and_forge(&ctx, &exz, &[exy.clone(), eyz.clone()], &[], &tr);
     assert!(matches!(
-        d_tr.arena.get(d_tr.certificate.term),
+        d_tr.arena.get(d_tr.proof_evidence.term),
         Term::IdElim { .. }
     ));
 
@@ -682,7 +687,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     );
     let d_mtr = verify_and_forge(&ctx, &mxz, &[mxy.clone(), myz.clone()], &[], &mtr);
     assert!(matches!(
-        d_mtr.arena.get(d_mtr.certificate.term),
+        d_mtr.arena.get(d_mtr.proof_evidence.term),
         Term::IdElim { .. }
     ));
 
@@ -694,7 +699,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
         &[],
         &assume(0, mxy.clone()),
     );
-    assert_eq!(d_fm.arena.get(d_fm.certificate.term), Term::Variable(0));
+    assert_eq!(d_fm.arena.get(d_fm.proof_evidence.term), Term::Variable(0));
     let d_mf = verify_and_forge(
         &ctx,
         &exy,
@@ -702,7 +707,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
         &[],
         &assume(0, exy.clone()),
     );
-    assert_eq!(d_mf.arena.get(d_mf.certificate.term), Term::Variable(0));
+    assert_eq!(d_mf.arena.get(d_mf.proof_evidence.term), Term::Variable(0));
 
     // Order substitution citation + mismatch rejection
     let (lxz, lyz) = (lt(x.clone(), z.clone()), lt(y.clone(), z.clone()));
@@ -735,7 +740,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
         std::slice::from_ref(&eyz),
         &ax_node,
     );
-    assert_eq!(d_ax.certificate.context.len(), 2);
+    assert_eq!(d_ax.proof_evidence.context.len(), 2);
     assert_eq!(d_ax.semantic_axioms.len(), 1);
     assert!(d_ax.assumptions.is_empty());
 
@@ -775,11 +780,11 @@ fn equality_composition_keeps_both_directions_free_of_rule_assumptions() {
             &node(goal.clone(), rule.clone()),
         );
         assert!(matches!(
-            checked.arena.get(checked.certificate.term),
+            checked.arena.get(checked.proof_evidence.term),
             Term::IdElim { .. }
         ));
         assert_eq!(
-            certificate_assumption_closure(&checked.arena, &checked.certificate).len(),
+            proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence).len(),
             2,
             "only the two input values belong in the assumption closure"
         );
@@ -838,11 +843,14 @@ fn binary_carry_signed_zero_closures_and_large_opaque_values() {
         &prim(PrimitiveJudgment::ClosedIntegerRelation, goal.clone()),
     );
     assert_eq!(
-        certificate_assumption_closure(&d.arena, &d.certificate).len(),
+        proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
         1,
         "only the single opaque large value remains as an assumption"
     );
-    assert!(matches!(d.arena.get(d.certificate.term), Term::Refl { .. }));
+    assert!(matches!(
+        d.arena.get(d.proof_evidence.term),
+        Term::Refl { .. }
+    ));
 }
 
 // ------------------------------------------------------------------------
@@ -863,7 +871,7 @@ fn boolean_case_exhaustion_uses_only_the_scrutinee() {
         let proof = node(goal.clone(), ProofRule::StructuralCaseExhaustion);
         let checked = verify_and_forge(&ctx, &goal, &[], &[], &proof);
         assert_eq!(
-            certificate_assumption_closure(&checked.arena, &checked.certificate),
+            proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence),
             BTreeSet::from([0])
         );
         let wrong = cases(bval(1));
@@ -912,7 +920,7 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
                 },
             ),
         );
-        assert!(d.certificate.signature.is_empty());
+        assert!(d.proof_evidence.signature.is_empty());
         let wrong = eq(bnot(ScalarTerm::Boolean(a)), ScalarTerm::Boolean(a));
         expect_err(
             &PropositionContext::default(),
@@ -949,7 +957,7 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
                     },
                 ),
             );
-            assert!(certificate_assumption_closure(&d2.arena, &d2.certificate).is_empty());
+            assert!(proof_evidence_assumption_closure(&d2.arena, &d2.proof_evidence).is_empty());
         }
     }
     // Symbolic boolean distinctness & closure {0, 1}
@@ -964,7 +972,7 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
         &assume(0, eq_bc.clone()),
     );
     assert_eq!(
-        certificate_assumption_closure(&d_sym.arena, &d_sym.certificate),
+        proof_evidence_assumption_closure(&d_sym.arena, &d_sym.proof_evidence),
         BTreeSet::from([0, 1])
     );
 
@@ -2050,7 +2058,7 @@ fn correlated_forbidden_roots_positive_negative_out_of_interval_and_mutations() 
                 witness: witness.clone(),
             },
         );
-        let mut d = verify_bounded_certificate_with_machine_parameters(
+        let mut d = verify_bounded_proof_evidence_with_machine_parameters(
             &ctx5,
             &goal,
             &assumptions,
@@ -2072,7 +2080,7 @@ fn correlated_forbidden_roots_positive_negative_out_of_interval_and_mutations() 
             ]),
         ]);
         assert!(
-            verify_bounded_certificate_with_machine_parameters(
+            verify_bounded_proof_evidence_with_machine_parameters(
                 &ctx5,
                 &bad_goal,
                 &assumptions,
@@ -2306,16 +2314,17 @@ fn source_content_and_source_integer_theories() {
             codomain: expected,
         });
     }
-    let cert = MathematicalCertificate {
+    let evidence = MathematicalProofEvidence {
         signature: decls.clone(),
         level_arity: 0,
         context: Vec::new(),
         term: proof,
         expected,
     };
-    verify_mathematical_certificate(&mut arena, &cert, &mut budget()).expect("VectorStep checks");
+    verify_mathematical_proof_evidence(&mut arena, &evidence, &mut budget())
+        .expect("VectorStep checks");
     let roster: BTreeSet<u32> = theory.source_safety_roster().into_iter().collect();
-    for d in certificate_assumption_closure(&arena, &cert) {
+    for d in proof_evidence_assumption_closure(&arena, &evidence) {
         assert!(
             roster.contains(&d) || (first_input..after_inputs).contains(&d),
             "unexpected assumption {d}"
@@ -2363,14 +2372,14 @@ fn source_content_and_source_integer_theories() {
         .closed_predicate(&mut arena, &mut decls, eq_23_5)
         .unwrap()
         .expect("2+3=5");
-    let cert_c = MathematicalCertificate {
+    let evidence_c = MathematicalProofEvidence {
         signature: decls.clone(),
         level_arity: 0,
         context: Vec::new(),
         term: pr_closed,
         expected: eq_23_5,
     };
-    verify_mathematical_certificate(&mut arena, &cert_c, &mut budget()).unwrap();
+    verify_mathematical_proof_evidence(&mut arena, &evidence_c, &mut budget()).unwrap();
     let lt_2_5 = arena.apply_binary(lt_h, two, five);
     assert!(
         theory
@@ -2659,9 +2668,9 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
             },
         );
         let d = verify_and_forge(&c_ctx, &g, &[], &[p1, p2], &pr);
-        assert_eq!(d.certificate.signature.len(), signature_len);
+        assert_eq!(d.proof_evidence.signature.len(), signature_len);
         assert!(matches!(
-            d.arena.get(d.certificate.term),
+            d.arena.get(d.proof_evidence.term),
             Term::IdElim { .. }
         ));
     }
@@ -2674,7 +2683,7 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
         &prim(PrimitiveJudgment::ReflexiveEquality, cc00.clone()),
     );
     assert!(matches!(
-        d_refl.arena.get(d_refl.certificate.term),
+        d_refl.arena.get(d_refl.proof_evidence.term),
         Term::Refl { .. }
     ));
     let (p_ab, g_ac) = (cons("a", "b"), cons("a", "c"));
@@ -2757,7 +2766,7 @@ fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
                     },
                 );
             }
-            let res = verify_bounded_certificate(
+            let res = verify_bounded_proof_evidence(
                 &PropositionContext::default(),
                 &Proposition::Truth,
                 &[],
@@ -2890,7 +2899,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&mul_right.arena, &mul_right.certificate).len(),
+        proof_evidence_assumption_closure(&mul_right.arena, &mul_right.proof_evidence).len(),
         3,
         "right IntegerMultiplyOrder must use only the 3 integer variables as assumptions"
     );
@@ -2914,7 +2923,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&mul_left.arena, &mul_left.certificate).len(),
+        proof_evidence_assumption_closure(&mul_left.arena, &mul_left.proof_evidence).len(),
         3,
         "left IntegerMultiplyOrder must use only the 3 integer variables as assumptions"
     );
@@ -2957,7 +2966,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&d_pow.arena, &d_pow.certificate).len(),
+        proof_evidence_assumption_closure(&d_pow.arena, &d_pow.proof_evidence).len(),
         1,
         "open IntegerPowerOfTwoOrder must use only the exponent variable as an assumption"
     );
@@ -2978,7 +2987,8 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         ),
     );
     assert!(
-        certificate_assumption_closure(&d_pow_closed.arena, &d_pow_closed.certificate).is_empty(),
+        proof_evidence_assumption_closure(&d_pow_closed.arena, &d_pow_closed.proof_evidence)
+            .is_empty(),
         "closed IntegerPowerOfTwoOrder must have empty assumption closure"
     );
     // Negative twin: negative low exponent rejected.
@@ -3016,7 +3026,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&d_disc.arena, &d_disc.certificate).len(),
+        proof_evidence_assumption_closure(&d_disc.arena, &d_disc.proof_evidence).len(),
         2,
         "open IntegerOrderDiscreteness must use only a and b as assumptions"
     );
@@ -3059,7 +3069,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&d_add.arena, &d_add.certificate).len(),
+        proof_evidence_assumption_closure(&d_add.arena, &d_add.proof_evidence).len(),
         3,
         "open IntegerAddOrder must use only a, b, and r as assumptions"
     );
@@ -3085,7 +3095,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&d_add_closed.arena, &d_add_closed.certificate).len(),
+        proof_evidence_assumption_closure(&d_add_closed.arena, &d_add_closed.proof_evidence).len(),
         1,
         "closed IntegerAddOrder must use only r as an assumption"
     );
@@ -3109,7 +3119,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&d_le_tr.arena, &d_le_tr.certificate).len(),
+        proof_evidence_assumption_closure(&d_le_tr.arena, &d_le_tr.proof_evidence).len(),
         3
     );
 
@@ -3130,7 +3140,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&d_lt_tr.arena, &d_lt_tr.certificate).len(),
+        proof_evidence_assumption_closure(&d_lt_tr.arena, &d_lt_tr.proof_evidence).len(),
         3
     );
 
@@ -3150,7 +3160,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&d_anti.arena, &d_anti.certificate).len(),
+        proof_evidence_assumption_closure(&d_anti.arena, &d_anti.proof_evidence).len(),
         2
     );
 
@@ -3170,7 +3180,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&d_sub.arena, &d_sub.certificate).len(),
+        proof_evidence_assumption_closure(&d_sub.arena, &d_sub.proof_evidence).len(),
         3
     );
 }
@@ -3217,7 +3227,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&d_sat_le.arena, &d_sat_le.certificate).len(),
+        proof_evidence_assumption_closure(&d_sat_le.arena, &d_sat_le.proof_evidence).len(),
         6,
         "sat/sat <= must depend only on the 6 integer variables"
     );
@@ -3243,7 +3253,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&d_sat_lt_m.arena, &d_sat_lt_m.certificate).len(),
+        proof_evidence_assumption_closure(&d_sat_lt_m.arena, &d_sat_lt_m.proof_evidence).len(),
         6
     );
 
@@ -3268,7 +3278,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         ),
     );
     assert_eq!(
-        certificate_assumption_closure(&d_sat_lt_b.arena, &d_sat_lt_b.certificate).len(),
+        proof_evidence_assumption_closure(&d_sat_lt_b.arena, &d_sat_lt_b.proof_evidence).len(),
         6
     );
 
@@ -3399,7 +3409,7 @@ fn closed_exact_shift_left_large_counts_pass_kernel_budget() {
                 endpoint: 1,
             },
         );
-        crate::accept_certificate(&ctx, &goal, &[], &[], &proof)
+        crate::accept_proof_evidence(&ctx, &goal, &[], &[], &proof)
             .unwrap_or_else(|e| panic!("failed for ({val} << {count}): {e:?}"));
     }
 }
@@ -3464,7 +3474,7 @@ fn value_equality_transport_shift_left_passes_kernel_budget() {
                 ],
             },
         );
-        crate::accept_certificate(&ctx, &goal, &[], &axioms, &proof)
+        crate::accept_proof_evidence(&ctx, &goal, &[], &axioms, &proof)
             .unwrap_or_else(|e| panic!("failed for ({val} << {count}): {e:?}"));
     }
 }

@@ -110,22 +110,22 @@ fn the_kernel_judges_peano_addition_associative_by_induction() {
         receipt.declarations, receipt.arena_slots, law.conversion_steps
     );
 
-    let mut checked = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
-        &checked.certificate,
+        &checked.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();
     assert!(
-        proof_admission::certificate_assumption_closure(&checked.arena, &checked.certificate)
+        proof_admission::proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence)
             .is_empty()
     );
     // The law under proof is not among its own evidence: nothing the proof
     // is checked against is an assumption, and none states the law.
     let arena = &checked.arena;
-    let expected = checked.certificate.expected;
-    for declaration in &checked.certificate.signature {
+    let expected = checked.proof_evidence.expected;
+    for declaration in &checked.proof_evidence.signature {
         assert!(!declaration.is_assumption());
         assert!(!arena.structurally_equal(declaration.ty, expected));
     }
@@ -154,7 +154,7 @@ fn the_kernel_judges_peano_addition_associative_by_induction() {
     };
     assert!(matches!(
         checked
-            .certificate
+            .proof_evidence
             .signature
             .get(data as usize)
             .map(|declaration| &declaration.kind),
@@ -203,7 +203,7 @@ fn the_kernel_judges_peano_addition_associative_by_induction() {
     }
 
     // The proof is an induction on the first formal.
-    let mut proof = checked.certificate.term;
+    let mut proof = checked.proof_evidence.term;
     for _ in 0..3 {
         let Term::Lambda { body, .. } = arena.get(proof) else {
             panic!("one binder per formal")
@@ -425,18 +425,18 @@ fn right_distributivity_regroups_under_the_associativity_law_of_its_conformance(
         receipt.declarations, receipt.arena_slots, law.conversion_steps
     );
 
-    let mut checked = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
-        &checked.certificate,
+        &checked.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();
     let arena = &checked.arena;
-    let declarations = &checked.certificate.signature;
+    let declarations = &checked.proof_evidence.signature;
     // The one assumption is associativity of the operation the law's
     // statement adds with. The body never names it; the proof term does.
-    let closure = proof_admission::certificate_assumption_closure(arena, &checked.certificate);
+    let closure = proof_admission::proof_evidence_assumption_closure(arena, &checked.proof_evidence);
     let [assumed] = closure.iter().copied().collect::<Vec<_>>()[..] else {
         panic!("one assumption: {closure:?}")
     };
@@ -450,7 +450,7 @@ fn right_distributivity_regroups_under_the_associativity_law_of_its_conformance(
     );
     // The statement is times(plus(a, b), c) = plus(times(a, c), times(b, c)),
     // and nothing the proof is checked against states it.
-    let mut statement = checked.certificate.expected;
+    let mut statement = checked.proof_evidence.expected;
     while let proof_admission::Term::Pi { codomain, .. } = arena.get(statement) {
         statement = codomain;
     }
@@ -471,7 +471,7 @@ fn right_distributivity_regroups_under_the_associativity_law_of_its_conformance(
         }
     );
     for declaration in declarations {
-        assert!(!arena.structurally_equal(declaration.ty, checked.certificate.expected));
+        assert!(!arena.structurally_equal(declaration.ty, checked.proof_evidence.expected));
     }
 }
 
@@ -718,18 +718,18 @@ fn left_distributivity_reorders_under_the_commutativity_law_of_its_conformance()
 
     let distributes = law("times_distributes");
     let mut checked =
-        terminal_codec::decode_mathematical_certificate(&distributes.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+        terminal_codec::decode_mathematical_proof_evidence(&distributes.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
-        &checked.certificate,
+        &checked.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();
     let arena = &checked.arena;
-    let declarations = &checked.certificate.signature;
+    let declarations = &checked.proof_evidence.signature;
     // Its two assumptions are commutativity and associativity of one
     // operation. The body names neither; the proof term does.
-    let closure = proof_admission::certificate_assumption_closure(arena, &checked.certificate);
+    let closure = proof_admission::proof_evidence_assumption_closure(arena, &checked.proof_evidence);
     let mut laws: Vec<_> = closure
         .iter()
         .map(|&assumed| {
@@ -747,7 +747,7 @@ fn left_distributivity_reorders_under_the_commutativity_law_of_its_conformance()
     };
     assert_eq!(commuted, regrouped);
     for declaration in declarations {
-        assert!(!arena.structurally_equal(declaration.ty, checked.certificate.expected));
+        assert!(!arena.structurally_equal(declaration.ty, checked.proof_evidence.expected));
     }
 }
 

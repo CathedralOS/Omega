@@ -220,7 +220,7 @@ pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
         );
         if checked.is_ok_and(|checked| {
             super::payload_entry::prove(&context, checked.goal(), checked.requirements(), 0)
-                .is_some_and(|proof| checked.check_certificate(&context, &proof).is_ok())
+                .is_some_and(|proof| checked.check_proof_evidence(&context, &proof).is_ok())
         }) {
             contract.qualifications.push(domain.id);
         }

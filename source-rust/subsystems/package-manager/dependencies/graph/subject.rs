@@ -7,7 +7,7 @@
     The subject binds every package key and immutable resolution, the exact
     root request, every requester-local dependency request occurrence, and
     execution-only catalog provider graphs. Snapshot roots, cache paths,
-    transport execution observations, compiler evidence, certificates,
+    transport execution observations, compiler evidence, proof evidence,
     decisions, and artifacts are intentionally absent. Every catalog dependency records its purpose.
 */
 

@@ -13,7 +13,7 @@ Right now, the new checker rejects every program that writes a proof. Any
 `[erased]` binding, theorem citation, named proposition, identity claim, or
 quotient returns `Unsupported`. This lane adds those constructs to the
 lowered-form checker: each lowers by structure, and the single prover checks
-every obligation with a kernel-verified certificate. It adds no second prover
+every obligation with a kernel-verified proof evidence. It adds no second prover
 and no unverified assumptions.
 
 Most proof programs still cannot pass this lane alone because they lack a
@@ -101,7 +101,7 @@ Each slice reports:
    miss, including when the lowered form lacks enough data to point to source.
 
 A proof found once can be reused, but every consumer rechecks it against its own
-goal (`specialization-certificate-reuse`;
+goal (`specialization-proof_evidence-reuse`;
 `terminal_psi_to_terminal_psi::reverify`, `#2309`). Never trust a pass from an
 earlier compile as a check; searching again is always allowed.
 

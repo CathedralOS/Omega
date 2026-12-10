@@ -234,7 +234,7 @@ following from integer formation.
 Check bounds and realization limits before allocating huge endpoints, masks,
 limb arrays, or layout products — fitting in `u64` does not promise unlimited
 compile or storage resources. Resource limits must be diagnosed explicitly and
-must never truncate the width or alter semantics. Checker, certificates, Psi
+must never truncate the width or alter semantics. Checker, proof evidence records, Psi
 execution, and native lowering must keep the exact width and values even beyond
 host scalar limits, and published encodings must preserve them losslessly.
 
@@ -818,8 +818,8 @@ alone are never a sound bound for AND, OR, or XOR.
 
 Total proof-term formation, `embed`, policy removal, and FloatMeaning live in
 [mathematical proof contracts](../proofs/contracts.md#mathematical-values-and-quantification).
-Portable operation rules and checked certificates live in
-[integer certificates](../terminal-psi/integer_certificates.md).
+Portable operation rules and checked proof evidence records live in
+[integer proof evidence records](../terminal-psi/integer_proof_evidence.md).
 
 ## Floating formats and operations
 

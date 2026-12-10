@@ -9,7 +9,7 @@ fn verified_law(
     source: &str,
     name: &str,
     levels: u32,
-) -> terminal_codec::DecodedMathematicalCertificate {
+) -> terminal_codec::DecodedMathematicalProofEvidence {
     let verdicts = judged(source, &[]);
     assert!(
         verdicts
@@ -24,17 +24,17 @@ fn verified_law(
             _ => None,
         })
         .expect("the producer checks the erased machine’s law");
-    let mut proof = terminal_codec::decode_mathematical_certificate(&law.certificate)
-        .expect("the serialized mathematical certificate");
-    assert_eq!(proof.certificate.level_arity, levels);
-    assert!(proof.certificate.context.is_empty());
+    let mut proof = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence)
+        .expect("the serialized mathematical proof evidence");
+    assert_eq!(proof.proof_evidence.level_arity, levels);
+    assert!(proof.proof_evidence.context.is_empty());
     assert!(
-        proof_admission::certificate_assumption_closure(&proof.arena, &proof.certificate)
+        proof_admission::proof_evidence_assumption_closure(&proof.arena, &proof.proof_evidence)
             .is_empty()
     );
-    proof_admission::verify_mathematical_certificate(
+    proof_admission::verify_mathematical_proof_evidence(
         &mut proof.arena,
-        &proof.certificate,
+        &proof.proof_evidence,
         &mut Default::default(),
     )
     .expect("an independent checker verifies the quantified proof");
@@ -44,7 +44,7 @@ fn verified_law(
 #[test]
 fn erased_option_case_analysis_proves_map_composition_for_arbitrary_functions() {
     let mut proof = verified_law(COMPOSITION, "map_map", 3);
-    let mut statement = proof.certificate.expected;
+    let mut statement = proof.proof_evidence.expected;
     for level in 0..3 {
         let proof_admission::Term::Pi { domain, codomain } = proof.arena.get(statement) else {
             panic!("the theorem quantifies each carrier type");
@@ -64,7 +64,7 @@ fn erased_option_case_analysis_proves_map_composition_for_arbitrary_functions() 
     let mut budget = Default::default();
     let signature = proof_admission::check_signature(
         &mut proof.arena,
-        &proof.certificate.signature,
+        &proof.proof_evidence.signature,
         &mut budget,
     )
     .unwrap();

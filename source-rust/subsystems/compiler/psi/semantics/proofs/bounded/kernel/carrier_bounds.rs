@@ -129,7 +129,7 @@ fn mathematical_address_bounds_retain_the_exact_model_and_admit_evidence() {
                 conclusion: goal.clone(),
                 rule: crate::ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound),
             };
-            crate::accept_certificate(&context, &goal, &[], &[], &proof).unwrap();
+            crate::accept_proof_evidence(&context, &goal, &[], &[], &proof).unwrap();
             assert!(
                 decide_primitive(
                     &PropositionContext::default(),

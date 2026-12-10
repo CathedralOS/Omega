@@ -1,6 +1,6 @@
 #[path = "batch/batch.rs"]
 mod batch;
-pub use batch::{MathematicalCertificateBatchError, verify_mathematical_certificates};
+pub use batch::{MathematicalProofEvidenceBatchError, verify_mathematical_proof_evidence_batch};
 
 use std::collections::BTreeSet;
 
@@ -11,8 +11,10 @@ use super::signature::{
 use super::term::{TermArena, TermHandle};
 use super::typing::{Context, CoreError, InferredTypes};
 
+/// The judgment to check: under these declarations and context bindings,
+/// the proof term must have the expected type. Handles refer to one term arena.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MathematicalCertificate {
+pub struct MathematicalProofEvidence {
     pub signature: Vec<Declaration>,
     pub level_arity: u32,
     pub context: Vec<TermHandle>,
@@ -20,7 +22,7 @@ pub struct MathematicalCertificate {
     pub expected: TermHandle,
 }
 
-impl MathematicalCertificate {
+impl MathematicalProofEvidence {
     pub fn closed(context: Vec<TermHandle>, term: TermHandle, expected: TermHandle) -> Self {
         Self {
             signature: Vec::new(),
@@ -47,7 +49,7 @@ impl MathematicalCertificate {
     }
 }
 
-pub(crate) fn verify_certificate_judgment_with_signature(
+pub(crate) fn verify_proof_evidence_judgment_with_signature(
     arena: &mut TermArena,
     signature: &Signature,
     inferred: &mut InferredTypes,
@@ -65,7 +67,7 @@ pub(crate) fn verify_certificate_judgment_with_signature(
     let context = Context::with_level_arity(level_arity).with_signature(signature.clone());
     if level_arity == 0 {
         inferred.clear_scoped();
-        crate::typing::check_certificate_context_with_cache(
+        crate::typing::check_proof_evidence_context_with_cache(
             arena,
             context,
             context_bindings,
@@ -75,7 +77,7 @@ pub(crate) fn verify_certificate_judgment_with_signature(
             inferred,
         )
     } else {
-        crate::typing::check_certificate_context(
+        crate::typing::check_proof_evidence_context(
             arena,
             context,
             context_bindings,
@@ -86,106 +88,108 @@ pub(crate) fn verify_certificate_judgment_with_signature(
     }
 }
 
-fn verify_shared_certificate_returning_signature(
+fn verify_shared_proof_evidence_returning_signature(
     arena: &mut TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
     budget: &mut Budget,
 ) -> Result<(Signature, InferredTypes), CoreError> {
     let mut inferred = InferredTypes::for_arena(arena);
     let signature = crate::signature::check_signature_with_cache(
         arena,
-        &certificate.signature,
+        &proof_evidence.signature,
         budget,
         &mut inferred,
     )
     .map_err(|failure| failure.error)?;
-    verify_certificate_judgment_with_signature(
+    verify_proof_evidence_judgment_with_signature(
         arena,
         &signature,
         &mut inferred,
-        certificate.level_arity,
-        &certificate.context,
-        certificate.term,
-        certificate.expected,
+        proof_evidence.level_arity,
+        &proof_evidence.context,
+        proof_evidence.term,
+        proof_evidence.expected,
         budget,
     )?;
     Ok((signature, inferred))
 }
 
-pub(crate) fn verify_mathematical_certificate_returning_signature(
+pub(crate) fn verify_mathematical_proof_evidence_returning_signature(
     arena: &mut TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
     budget: &mut Budget,
 ) -> Result<Option<(Signature, InferredTypes)>, CoreError> {
     if arena.is_all_valid_and_interned() {
         // Every handle already in the arena is acyclic, non-dummy, and
-        // canonically hash-consed; authenticating each certificate root handle
+        // canonically hash-consed; authenticating each proof evidence root handle
         // validates the entire reachable DAG without re-walking or cloning.
-        for declaration in &certificate.signature {
+        for declaration in &proof_evidence.signature {
             arena.try_node(declaration.ty).ok_or(CoreError::DummyTerm)?;
             if let Some(body) = declaration.body {
                 arena.try_node(body).ok_or(CoreError::DummyTerm)?;
             }
         }
-        for &binding in &certificate.context {
+        for &binding in &proof_evidence.context {
             arena.try_node(binding).ok_or(CoreError::DummyTerm)?;
         }
         arena
-            .try_node(certificate.term)
+            .try_node(proof_evidence.term)
             .ok_or(CoreError::DummyTerm)?;
         arena
-            .try_node(certificate.expected)
+            .try_node(proof_evidence.expected)
             .ok_or(CoreError::DummyTerm)?;
-        return verify_shared_certificate_returning_signature(arena, certificate, budget).map(Some);
+        return verify_shared_proof_evidence_returning_signature(arena, proof_evidence, budget)
+            .map(Some);
     }
     // Keep shared syntax and inferred error terms in the caller's arena.
-    let shared = batch::share_certificate_in_place(arena, certificate)?;
-    verify_shared_certificate_returning_signature(arena, &shared, budget)?;
+    let shared = batch::share_proof_evidence_in_place(arena, proof_evidence)?;
+    verify_shared_proof_evidence_returning_signature(arena, &shared, budget)?;
     Ok(None)
 }
 
-pub fn verify_mathematical_certificate(
+pub fn verify_mathematical_proof_evidence(
     arena: &mut TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
     budget: &mut Budget,
 ) -> Result<(), CoreError> {
-    verify_mathematical_certificate_returning_signature(arena, certificate, budget).map(|_| ())
+    verify_mathematical_proof_evidence_returning_signature(arena, proof_evidence, budget)
+        .map(|_| ())
 }
 
-pub fn certificate_assumption_closure(
+pub fn proof_evidence_assumption_closure(
     arena: &TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
 ) -> BTreeSet<u32> {
-    let roots = certificate
+    let roots = proof_evidence
         .context
         .iter()
         .copied()
-        .chain([certificate.term, certificate.expected]);
-    declaration_assumption_closure(arena, &certificate.signature, roots)
+        .chain([proof_evidence.term, proof_evidence.expected]);
+    declaration_assumption_closure(arena, &proof_evidence.signature, roots)
 }
 
-pub fn certificate_assumption_closure_count(
+pub fn proof_evidence_assumption_closure_count(
     arena: &TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
 ) -> usize {
-    let roots = certificate
+    let roots = proof_evidence
         .context
         .iter()
         .copied()
-        .chain([certificate.term, certificate.expected]);
-    declaration_assumption_closure_count(arena, &certificate.signature, roots)
+        .chain([proof_evidence.term, proof_evidence.expected]);
+    declaration_assumption_closure_count(arena, &proof_evidence.signature, roots)
 }
 
 /// A required type does not change when its proof appends private declarations.
 /// Keep the whole original prefix through its last dependency, so opaque
 /// declarations retain their positions and distinct types never collapse.
-pub fn certificate_type_signature_prefix(
+pub fn proof_evidence_type_signature_prefix(
     arena: &TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
 ) -> Result<usize, CoreError> {
-    let mut pending = Vec::with_capacity(certificate.context.len() + 1);
-    pending.extend_from_slice(&certificate.context);
-    pending.push(certificate.expected);
+    let mut pending = Vec::with_capacity(proof_evidence.context.len() + 1);
+    pending.extend_from_slice(&proof_evidence.context);
+    pending.push(proof_evidence.expected);
     let mut visited = vec![0u64; (arena.len() + 65) / 64];
     let mut required = 0;
     while let Some(handle) = pending.pop() {
@@ -202,12 +206,12 @@ pub fn certificate_type_signature_prefix(
         visited[word] |= bit;
         if let crate::Term::Constant { declaration, .. } = node {
             let index = *declaration as usize;
-            let row = certificate
+            let row = proof_evidence
                 .signature
                 .get(index)
                 .ok_or(CoreError::UnknownDeclaration {
                     declaration: *declaration,
-                    signature_len: certificate.signature.len(),
+                    signature_len: proof_evidence.signature.len(),
                 })?;
             required = required.max(index + 1);
             if let crate::DeclarationKind::Inductive {

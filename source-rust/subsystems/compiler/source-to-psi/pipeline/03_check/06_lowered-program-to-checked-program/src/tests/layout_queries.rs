@@ -157,17 +157,17 @@ fn alignment_floors_are_replayed_from_the_consumers_formed_observations() {
         .iter()
         .filter(|(_, row)| matches!(row.kind, ObligationKind::CallRequirement { .. }))
         .map(|(id, _)| {
-            let Ok(Discharged::Certificate(evidence)) = verdicts.get(id).unwrap() else {
+            let Ok(Discharged::ProofEvidence(evidence)) = verdicts.get(id).unwrap() else {
                 panic!("the borrowed floor requires replayable evidence");
             };
-            (id, evidence.certificate.clone())
+            (id, evidence.proof_evidence.clone())
         })
         .collect();
     let [(first, first_proof), (second, second_proof)] = calls.as_slice() else {
         panic!("expected the two calls of need");
     };
     // Receive the machine and its two location names afresh. The saved
-    // certificate supplies no assumptions or facts about either input.
+    // proof evidence supplies no assumptions or facts about either input.
     let publication = accepted.publish().unwrap();
     accepted.elaboration.module =
         terminal_codec::decode_module(publication.artifact.semantic_bytes()).unwrap();
@@ -362,7 +362,7 @@ machine main() crashes? Trap {
 }
 
 // Portable acceptance keeps this target prerequisite pending. The CLI twin
-// must refuse it after selecting the actual layout; no early certificate
+// must refuse it after selecting the actual layout; no early proof evidence
 // may replace that check.
 fn assert_deferred_wrong_size(closure: &crate::AcceptedClosure) {
     use numerics::scalar_predicates::ScalarValue;

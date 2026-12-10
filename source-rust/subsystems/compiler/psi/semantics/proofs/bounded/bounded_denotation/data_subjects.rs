@@ -265,7 +265,7 @@ impl Denotation {
         prop: &Proposition,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let (place, cases) = crate::proof::case_exhaustion_cases(prop)
-            .map_err(BoundedDenotationError::Certificate)?;
+            .map_err(BoundedDenotationError::ProofEvidence)?;
         let Some((declared, subject)) = self.declared(place) else {
             return Err(BoundedDenotationError::Unsupported(
                 "a case exhaustion of other than a theorem's sum input",
@@ -277,7 +277,7 @@ impl Denotation {
             .collect::<Result<Vec<_>, _>>()?;
         let (data, entry) = (declared.data.clone(), declared.entry);
         if tested.len() != data.cases() {
-            return Err(BoundedDenotationError::Certificate(
+            return Err(BoundedDenotationError::ProofEvidence(
                 ProofError::RuleConclusionMismatch("a case exhaustion that omits a case"),
             ));
         }

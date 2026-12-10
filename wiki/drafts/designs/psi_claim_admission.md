@@ -58,7 +58,7 @@ actual value against its predicate are separate from static lookup and must
 remain intact.
 
 Keep the local proof kernel, its source-checking and interpreter uses, and the
-current certificate codec. Proof-term tags 5/6, indexed theorem rows, and
+current proof evidence codec. Proof-term tags 5/6, indexed theorem rows, and
 `PSICORE` remain canonically encoded, though they grant no admission authority.
 This work does not retire the codec or add a receiver theorem prover, proof
 sidecar, or guarded native backend. Remaining kernel integration for source

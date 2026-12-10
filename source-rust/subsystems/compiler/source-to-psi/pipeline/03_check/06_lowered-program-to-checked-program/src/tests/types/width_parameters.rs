@@ -20,7 +20,7 @@ fn positive(mut form: crate::lowering::Elaboration) {
     let questions = verdicts(&form, &discharged, 1, widths);
     assert_eq!(questions.len(), 1);
     let (question, verdict) = questions[0];
-    assert_kernel_checked(&form, 1, question, certificate(verdict));
+    assert_kernel_checked(&form, 1, question, proof_evidence(verdict));
     assert!(
         discharged
             .machines

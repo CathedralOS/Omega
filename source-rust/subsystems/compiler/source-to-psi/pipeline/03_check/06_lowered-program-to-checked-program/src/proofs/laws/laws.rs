@@ -6,7 +6,7 @@
 //! case is an equality over an arbitrary value of that case, proved by
 //! rewriting with the laws the case cites and with the law itself at a field
 //! of the case, and the cases are assembled with the data's induction
-//! principle. The kernel checks that term once, as the certificate the
+//! principle. The kernel checks that term once, as the proof evidence the
 //! judgment reports.
 
 mod citations;
@@ -29,7 +29,7 @@ use proving::{Frame, Proving, Split};
 
 use proof_admission::{
     Budget, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration, Level,
-    MathematicalCertificate, MathematicalCoreDecision, MathematicalJudgmentReceipt, Signature,
+    MathematicalProofEvidence, MathematicalCoreDecision, MathematicalJudgmentReceipt, Signature,
     Sort, Term, TermArena, TermHandle, check_signature_with_attribution, convertible, instantiate,
     shift,
 };
@@ -129,7 +129,7 @@ fn judge_laws(
     let mut unproved = Vec::new();
     for law in &laws {
         // An admission claim has no proof to check. Its statement stays the
-        // kernel assumption the signature declares, and the certificate of
+        // kernel assumption the signature declares, and the proof evidence of
         // every law that cites it carries that assumption in its closure.
         if matches!(law.proof, LawProof::Assumed) {
             continue;

@@ -58,7 +58,7 @@ wire_record! {
         machine: Id,
         origin: Origin,
         refinement_obligations: Ids,
-        refinement_evidence: List<crate::certificates::Certificate>,
+        refinement_evidence: List<crate::proof_evidence::ProofEvidence>,
     }
     Origin: TerminalMachineDescriptorOrigin {
         application: Index,

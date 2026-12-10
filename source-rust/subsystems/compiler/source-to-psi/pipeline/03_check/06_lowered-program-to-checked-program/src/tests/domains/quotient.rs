@@ -1324,12 +1324,12 @@ pub(in crate::tests) fn verify_with_grants(
     mut granted: std::collections::BTreeSet<u32>,
     withhold: u32,
 ) {
-    let trusted = terminal_codec::decode_mathematical_certificate(&row.certificate).unwrap();
+    let trusted = terminal_codec::decode_mathematical_proof_evidence(&row.proof_evidence).unwrap();
     let expected =
-        terminal_codec::mathematical_carrier_key(&trusted.arena, &trusted.certificate).unwrap();
+        terminal_codec::mathematical_carrier_key(&trusted.arena, &trusted.proof_evidence).unwrap();
     let actual = semantic_vocabulary::ProofTerm::Mathematical {
         type_identity: row.machine.clone(),
-        certificate: row.certificate.clone(),
+        proof_evidence: row.proof_evidence.clone(),
     };
     let receive = |grants| {
         terminal_codec::verify_mathematical_proof_actual(
@@ -1536,8 +1536,8 @@ fn a_lifted_operation_may_respect_the_relation_at_every_index() {
 #[test]
 fn a_quotient_of_dependently_typed_states_keeps_its_universe() {
     use proof_admission::{
-        Budget, Context, Declaration, Level, MathematicalCertificate, QuotientFamily, Sort, Term,
-        TermArena, check_signature, check_type, quotient_scheme, verify_mathematical_certificate,
+        Budget, Context, Declaration, Level, MathematicalProofEvidence, QuotientFamily, Sort, Term,
+        TermArena, check_signature, check_type, quotient_scheme, verify_mathematical_proof_evidence,
     };
 
     let mut arena = TermArena::new();
@@ -1655,10 +1655,10 @@ fn a_quotient_of_dependently_typed_states_keeps_its_universe() {
         left,
         right,
     });
-    let proof = MathematicalCertificate::with_signature(declarations, Vec::new(), term, expected);
-    verify_mathematical_certificate(&mut arena, &proof, &mut budget).unwrap();
+    let proof = MathematicalProofEvidence::with_signature(declarations, Vec::new(), term, expected);
+    verify_mathematical_proof_evidence(&mut arena, &proof, &mut budget).unwrap();
     assert_eq!(
-        proof_admission::certificate_assumption_closure(&arena, &proof),
+        proof_admission::proof_evidence_assumption_closure(&arena, &proof),
         [
             proof_admission::QUOTIENT,
             proof_admission::QUOTIENT_PROJECT,

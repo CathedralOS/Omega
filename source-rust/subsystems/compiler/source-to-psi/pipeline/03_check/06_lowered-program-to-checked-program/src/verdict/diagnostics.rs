@@ -391,7 +391,7 @@ pub(super) fn exceeded_reach(
 
 /// A borrow that conflicts with another active borrow or access rule (e.g.
 /// aliasing mutable arguments, or mutably reborrowing shared storage). Checked
-/// as a resource error with no proof certificate (`places::loans`).
+/// as a resource error with no proof evidence (`places::loans`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictingUse {
     pub machine: MachineId,

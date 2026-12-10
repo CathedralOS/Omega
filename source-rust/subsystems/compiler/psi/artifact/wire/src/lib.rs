@@ -107,8 +107,8 @@ pub use sections::semantic_module::provider_candidate_wire::{
 pub use codec_error::CodecError;
 pub use obligation_evidence::{
     EncodedOperationEvidence, EvidenceSealList, EvidenceSealValidationError, EvidenceSealValidator,
-    EvidenceSeals, ObligationEvidenceSeal, canonical_certificate_bytes, decode_operation_evidence,
-    encode_operation_evidence,
+    EvidenceSeals, ObligationEvidenceSeal, canonical_proof_evidence_bytes,
+    decode_operation_evidence, encode_operation_evidence,
 };
 pub use observation_profile::{
     OBSERVATION_PROFILE_DOMAIN, OBSERVATION_PROFILE_SCHEMA_VERSION, ObservationBoundaryCrashSite,
@@ -142,9 +142,9 @@ pub use sections::optimization_execution::{
 pub use sections::semantic_module::canonical_order::{
     canonical_proposition_order_key, canonical_scalar_term_order_key,
 };
-pub use sections::semantic_module::mathematical_certificate_wire::{
-    DecodedMathematicalCertificate, decode_mathematical_certificate,
-    encode_mathematical_certificate,
+pub use sections::semantic_module::mathematical_proof_evidence_wire::{
+    DecodedMathematicalProofEvidence, decode_mathematical_proof_evidence,
+    encode_mathematical_proof_evidence,
 };
 pub use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity};
 

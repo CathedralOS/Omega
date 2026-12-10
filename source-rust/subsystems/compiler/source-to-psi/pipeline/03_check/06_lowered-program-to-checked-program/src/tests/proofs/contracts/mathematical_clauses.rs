@@ -106,7 +106,7 @@ fn a_mathematical_requirement_over_constants_is_evaluated() {
         unsigned(9),
     ));
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    let evidence = certificate(verdict);
+    let evidence = proof_evidence(verdict);
     let Proposition::IntegerMathLessOrEqual(IntegerMathTerm::Add(rest, tens), limit) =
         &evidence.goal
     else {
@@ -150,7 +150,7 @@ fn a_mathematical_sum_of_two_values_is_bounded_from_their_ranges() {
         count,
     ));
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     let (rest, count) = formals();
     let (elaboration, result) = requirement_of(calling(
         vec![at_most(1, 100), at_most(2, 201)],
@@ -172,7 +172,7 @@ fn a_caller_that_requires_the_same_clause_passes_it_on() {
     let (elaboration, result) =
         requirement_of(calling(vec![packed_clause()], packed_clause(), rest, count));
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    let evidence = certificate(verdict);
+    let evidence = proof_evidence(verdict);
     assert_eq!(evidence.goal, packed_clause());
     assert_eq!(evidence.assumptions.len(), 1);
     assert_kernel_accepted(&elaboration, 1, obligation, evidence);
@@ -191,7 +191,7 @@ fn a_sum_of_bounded_terms_proves_the_packed_call_requirement() {
     };
     let (elaboration, result) = requirement_of(machines(9));
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    let evidence = certificate(verdict);
+    let evidence = proof_evidence(verdict);
     assert_eq!(evidence.goal, packed_clause());
     assert_kernel_accepted(&elaboration, 1, obligation, evidence);
 
@@ -232,7 +232,7 @@ fn a_mathematical_guarantee_is_proved_at_the_return_and_known_after_a_call() {
     for machine in [1, 2] {
         let proved = verdicts(&elaboration, &result, machine, guarantee);
         assert_eq!(proved.len(), 1);
-        let evidence = certificate(proved[0].1);
+        let evidence = proof_evidence(proved[0].1);
         // The callee returns its formal, value 1, where `result` stood.
         if machine == 2 {
             assert_eq!(evidence.goal, within(sum(embedded(1), integer(1)), 11));
@@ -278,7 +278,7 @@ fn a_mathematical_update_guarantee_supplies_the_callers_scalar_bound() {
     for machine in [1, 2] {
         let proved = verdicts(&elaboration, &result, machine, guarantee);
         assert_eq!(proved.len(), 1);
-        let evidence = certificate(proved[0].1);
+        let evidence = proof_evidence(proved[0].1);
         assert_kernel_accepted(&elaboration, machine, proved[0].0, evidence);
         if machine == 1 {
             let tables = elaboration.tables.machines.get(id(machine)).unwrap();
@@ -297,12 +297,12 @@ fn a_mathematical_update_guarantee_supplies_the_callers_scalar_bound() {
     assert_eq!(caller.len(), 1);
     assert_eq!(cause_of(caller[0].1), UnprovedCause::NoDerivation);
     let helper = verdicts(&elaboration, &result, 2, guarantee);
-    assert_kernel_accepted(&elaboration, 2, helper[0].0, certificate(helper[0].1));
+    assert_kernel_accepted(&elaboration, 2, helper[0].0, proof_evidence(helper[0].1));
 }
 
 #[test]
 fn rule_coverage_of_a_mathematical_goal_is_read_from_its_form() {
-    // The failure category depends on the goal's form. A certificate can
+    // The failure category depends on the goal's form. A proof evidence record can
     // still establish a compound goal using bounds from the caller.
     let closed = sum(integer(9), integer(90));
     assert!(crate::has_rules_for(&within(closed.clone(), 99)));
@@ -397,9 +397,9 @@ fn exact_result_equations_prove_open_mathematical_equalities_by_reflexivity() {
         let [(obligation, verdict)] = guarantees[..] else {
             panic!("one actual return guarantee: {guarantees:?}");
         };
-        let evidence = certificate(verdict);
+        let evidence = proof_evidence(verdict);
         assert!(matches!(
-            evidence.certificate.proof.rule,
+            evidence.proof_evidence.proof.rule,
             ProofRule::ValueEqualityTransport { .. }
         ));
         assert_kernel_accepted(&elaboration, 1, obligation, evidence);
@@ -436,7 +436,7 @@ fn a_callees_scalar_equality_preserves_the_enclosing_mathematical_input_relation
     };
     let (elaboration, result) = run(vec![caller(sum(embedded(1), embedded(2))), callee()]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, guarantee)[0];
-    assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     let (elaboration, result) = run(vec![caller(sum(embedded(1), integer(99))), callee()]);
     assert_unproved(verdicts(&elaboration, &result, 1, guarantee)[0].1);
 }

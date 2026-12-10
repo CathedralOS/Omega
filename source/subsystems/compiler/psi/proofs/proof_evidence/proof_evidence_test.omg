@@ -1,7 +1,7 @@
-use certificates.omg as cert;
+use proof_evidence.omg as evidence;
 use node_ops.omg as ops;
 
-public trait PsiProofsCertificatesTests {
+public trait PsiProofEvidenceTests {
     machine run()
         crashes? Trap
         terminates?;
@@ -23,22 +23,22 @@ machine require_true(
 }
 
 machine marker_and_admission_test()
-    satisfies PsiProofsCertificatesTests::run
+    satisfies PsiProofEvidenceTests::run
     crashes? Trap
     terminates?
 {
-    let env: |cert|::CertificateEnvelope = |cert|::CertificateEnvelope {
+    let env: |evidence|::ProofEvidenceEnvelope = |evidence|::ProofEvidenceEnvelope {
         identity: 42u64,
-        proof_system_marker: |cert|::PROOF_SYSTEM_MARKER_CURRENT,
+        proof_system_marker: |evidence|::PROOF_SYSTEM_MARKER_CURRENT,
         root_node: 0u64
     };
-    require_true(|cert|::proof_system_marker_valid(env.proof_system_marker) && !|cert|::proof_system_marker_valid(10u16) && !|cert|::proof_system_marker_valid(12u16)
-        && |cert|::is_leaf_rule(|cert|::RULE_PRIMITIVE) && |cert|::is_leaf_rule(|cert|::RULE_INT_FLOAT_EXACT) && |cert|::is_leaf_rule(|cert|::RULE_INT_CORRELATED_FORBIDDEN_ROOTS)
-        && !|cert|::is_leaf_rule(|cert|::RULE_INT_ORDER_WEAKENING) && !|cert|::is_leaf_rule(|cert|::RULE_EQ_TRANSITIVITY));
+    require_true(|evidence|::proof_system_marker_valid(env.proof_system_marker) && !|evidence|::proof_system_marker_valid(10u16) && !|evidence|::proof_system_marker_valid(12u16)
+        && |evidence|::is_leaf_rule(|evidence|::RULE_PRIMITIVE) && |evidence|::is_leaf_rule(|evidence|::RULE_INT_FLOAT_EXACT) && |evidence|::is_leaf_rule(|evidence|::RULE_INT_CORRELATED_FORBIDDEN_ROOTS)
+        && !|evidence|::is_leaf_rule(|evidence|::RULE_INT_ORDER_WEAKENING) && !|evidence|::is_leaf_rule(|evidence|::RULE_EQ_TRANSITIVITY));
 }
 
 machine build_unary_chain(
-    nodes: @mutable [|cert|::ProofNode],
+    nodes: @mutable [|evidence|::ProofNode],
     base_offset: u64,
     step: u64,
     depth: u64,
@@ -57,7 +57,7 @@ machine build_unary_chain(
                 false -> {
                     let prev_idx: u64 = base_offset + (step - 1u64);
                     let cur_idx: u64 = base_offset + step;
-                    nodes[cur_idx] = |cert|::make_unary_node(1u64, rule_kind, step, prev_idx);
+                    nodes[cur_idx] = |evidence|::make_unary_node(1u64, rule_kind, step, prev_idx);
                     build_unary_chain(nodes, base_offset, step + 1u64, depth, rule_kind)
                 }
             }
@@ -66,7 +66,7 @@ machine build_unary_chain(
 }
 
 machine build_diamond_dag(
-    nodes: @mutable [|cert|::ProofNode],
+    nodes: @mutable [|evidence|::ProofNode],
     base_offset: u64,
     step: u64,
     depth: u64
@@ -84,7 +84,7 @@ machine build_diamond_dag(
                 false -> {
                     let prev_idx: u64 = base_offset + (step - 1u64);
                     let cur_idx: u64 = base_offset + step;
-                    nodes[cur_idx] = |cert|::make_binary_node(1u64, |cert|::RULE_EQ_TRANSITIVITY, 0u64, prev_idx, prev_idx);
+                    nodes[cur_idx] = |evidence|::make_binary_node(1u64, |evidence|::RULE_EQ_TRANSITIVITY, 0u64, prev_idx, prev_idx);
                     build_diamond_dag(nodes, base_offset, step + 1u64, depth)
                 }
             }
@@ -94,30 +94,30 @@ machine build_diamond_dag(
 
 // Mirrors `node_ops.rs` deep chain & diamond DAG equality tests.
 machine deep_chain_and_diamond_dag_equality_test()
-    satisfies PsiProofsCertificatesTests::run
+    satisfies PsiProofEvidenceTests::run
     crashes? Trap
     terminates?
 {
-    mutable nodes: [|cert|::ProofNode; 128];
+    mutable nodes: [|evidence|::ProofNode; 128];
     mutable children: [u64; 4];
 
     // Chain A [0..32]: Truth leaf + 31 ConjunctionElimination nodes
-    nodes[0u64] = |cert|::make_leaf_node(1u64, |cert|::RULE_PRIMITIVE, |cert|::PRIM_TRUTH as u64);
-    _ = build_unary_chain(@mutable nodes[..], 0u64, 0u64, 32u64, |cert|::RULE_CONJ_ELIM);
+    nodes[0u64] = |evidence|::make_leaf_node(1u64, |evidence|::RULE_PRIMITIVE, |evidence|::PRIM_TRUTH as u64);
+    _ = build_unary_chain(@mutable nodes[..], 0u64, 0u64, 32u64, |evidence|::RULE_CONJ_ELIM);
 
     // Chain B [32..64]: identical structure to Chain A
-    nodes[32u64] = |cert|::make_leaf_node(1u64, |cert|::RULE_PRIMITIVE, |cert|::PRIM_TRUTH as u64);
-    _ = build_unary_chain(@mutable nodes[..], 32u64, 0u64, 32u64, |cert|::RULE_CONJ_ELIM);
+    nodes[32u64] = |evidence|::make_leaf_node(1u64, |evidence|::RULE_PRIMITIVE, |evidence|::PRIM_TRUTH as u64);
+    _ = build_unary_chain(@mutable nodes[..], 32u64, 0u64, 32u64, |evidence|::RULE_CONJ_ELIM);
 
     // Chain C [64..96]: different leaf (ReflexiveEquality)
-    nodes[64u64] = |cert|::make_leaf_node(1u64, |cert|::RULE_PRIMITIVE, |cert|::PRIM_REFLEXIVE_EQUALITY as u64);
-    _ = build_unary_chain(@mutable nodes[..], 64u64, 0u64, 32u64, |cert|::RULE_CONJ_ELIM);
+    nodes[64u64] = |evidence|::make_leaf_node(1u64, |evidence|::RULE_PRIMITIVE, |evidence|::PRIM_REFLEXIVE_EQUALITY as u64);
+    _ = build_unary_chain(@mutable nodes[..], 64u64, 0u64, 32u64, |evidence|::RULE_CONJ_ELIM);
 
     // Diamond DAG D [96..120]: 24-level diamond where both children share prev_idx (2^23 paths!)
-    nodes[96u64] = |cert|::make_leaf_node(1u64, |cert|::RULE_PRIMITIVE, |cert|::PRIM_TRUTH as u64);
+    nodes[96u64] = |evidence|::make_leaf_node(1u64, |evidence|::RULE_PRIMITIVE, |evidence|::PRIM_TRUTH as u64);
     _ = build_diamond_dag(@mutable nodes[..], 96u64, 0u64, 24u64);
     // Shallow clone of diamond root at index 120 sharing the same child 118
-    nodes[120u64] = |cert|::make_binary_node(1u64, |cert|::RULE_EQ_TRANSITIVITY, 0u64, 118u64, 118u64);
+    nodes[120u64] = |evidence|::make_binary_node(1u64, |evidence|::RULE_EQ_TRANSITIVITY, 0u64, 118u64, 118u64);
 
     require_true(|ops|::proof_nodes_equal(@nodes[..], 121u64, @children[..], 31u64, 63u64) && !|ops|::proof_nodes_equal(
         @nodes[..],
@@ -135,47 +135,47 @@ machine deep_chain_and_diamond_dag_equality_test()
 }
 
 machine multi_child_rules_equality_test()
-    satisfies PsiProofsCertificatesTests::run
+    satisfies PsiProofEvidenceTests::run
     crashes? Trap
     terminates?
 {
-    mutable nodes: [|cert|::ProofNode; 8];
+    mutable nodes: [|evidence|::ProofNode; 8];
     mutable children: [u64; 6];
 
-    nodes[0u64] = |cert|::make_leaf_node(10u64, |cert|::RULE_ASSUMPTION, 0u64);
-    nodes[1u64] = |cert|::make_leaf_node(20u64, |cert|::RULE_ASSUMPTION, 1u64);
-    nodes[2u64] = |cert|::make_leaf_node(20u64, |cert|::RULE_ASSUMPTION, 1u64);
+    nodes[0u64] = |evidence|::make_leaf_node(10u64, |evidence|::RULE_ASSUMPTION, 0u64);
+    nodes[1u64] = |evidence|::make_leaf_node(20u64, |evidence|::RULE_ASSUMPTION, 1u64);
+    nodes[2u64] = |evidence|::make_leaf_node(20u64, |evidence|::RULE_ASSUMPTION, 1u64);
 
     // ValueEqualityTransport with premise=0 and equalities=[1] vs [2]
     children[0u64] = 1u64;
     children[1u64] = 2u64;
     children[2u64] = 0u64;
 
-    nodes[3u64] = |cert|::ProofNode {
+    nodes[3u64] = |evidence|::ProofNode {
         conclusion_id: 30u64,
-        rule_kind: |cert|::RULE_VALUE_EQUALITY_TRANSPORT,
+        rule_kind: |evidence|::RULE_VALUE_EQUALITY_TRANSPORT,
         aux0: 0u64,
         aux1: 0u64,
         child0: 0u64,
-        child1: |cert|::NO_CHILD,
-        child2: |cert|::NO_CHILD,
+        child1: |evidence|::NO_CHILD,
+        child2: |evidence|::NO_CHILD,
         children_start: 0u64,
         children_len: 1u64
     };
-    nodes[4u64] = |cert|::ProofNode {
+    nodes[4u64] = |evidence|::ProofNode {
         conclusion_id: 30u64,
-        rule_kind: |cert|::RULE_VALUE_EQUALITY_TRANSPORT,
+        rule_kind: |evidence|::RULE_VALUE_EQUALITY_TRANSPORT,
         aux0: 0u64,
         aux1: 0u64,
         child0: 0u64,
-        child1: |cert|::NO_CHILD,
-        child2: |cert|::NO_CHILD,
+        child1: |evidence|::NO_CHILD,
+        child2: |evidence|::NO_CHILD,
         children_start: 1u64,
         children_len: 1u64
     };
     // FloatIntegerConversion with vs without optional computed child1
-    nodes[5u64] = |cert|::make_unary_node(40u64, |cert|::RULE_FLOAT_INT_CONVERSION, 0u64, 0u64);
-    nodes[6u64] = |cert|::make_binary_node(40u64, |cert|::RULE_FLOAT_INT_CONVERSION, 0u64, 0u64, 1u64);
+    nodes[5u64] = |evidence|::make_unary_node(40u64, |evidence|::RULE_FLOAT_INT_CONVERSION, 0u64, 0u64);
+    nodes[6u64] = |evidence|::make_binary_node(40u64, |evidence|::RULE_FLOAT_INT_CONVERSION, 0u64, 0u64, 1u64);
     // Different children length
     nodes[7u64] = nodes[3u64];
     nodes[7u64].children_len = 2u64;

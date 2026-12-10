@@ -11,10 +11,10 @@
 //! 3. `IntegerOrderSubstitution` with a reflexive equality restates the
 //!    mathematical order as the carrier-typed `product <= literal`.
 //!
-//! Every test goes through `verify_obligation` on the certificate route.
+//! Every test goes through `verify_obligation` on the proof evidence route.
 
 use proof_admission::{
-    AcceptedFactRoute, CertificateEnvelope, EvidenceError, EvidenceRoute, IntegerAffineWitness,
+    AcceptedFactRoute, ProofEvidenceEnvelope, EvidenceError, EvidenceRoute, IntegerAffineWitness,
     MathematicalCoreDecision, Obligation, ObligationClass, PrimitiveJudgment, ProofNode, ProofRule,
     ProofSystemMarker, verify_obligation,
 };
@@ -199,7 +199,7 @@ fn onto_value(
     }
 }
 
-/// The whole certificate for `product >= endpoint` or `product <= endpoint`.
+/// The whole proof evidence for `product >= endpoint` or `product <= endpoint`.
 fn result_bound(
     integer: IntegerType,
     assumptions: &[Proposition],
@@ -231,14 +231,14 @@ fn verdict(
         },
         assumptions,
         axioms,
-        EvidenceRoute::CertificateDerived(CertificateEnvelope {
+        EvidenceRoute::ProofEvidenceDerived(ProofEvidenceEnvelope {
             identity: EvidenceIdentity::new(1).expect("identity"),
             proof_system_marker: ProofSystemMarker::CURRENT,
             proof,
         }),
     )?;
-    let AcceptedFactRoute::CertificateDerived { acceptance, .. } = fact.route else {
-        panic!("a certificate is accepted on the certificate route");
+    let AcceptedFactRoute::ProofEvidenceDerived { acceptance, .. } = fact.route else {
+        panic!("a proof evidence record is accepted on the proof evidence route");
     };
     Ok(acceptance.mathematical_core)
 }

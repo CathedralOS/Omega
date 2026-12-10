@@ -7,9 +7,9 @@ use super::{
     ProofNode, Proposition, PropositionContext, ScalarTerm, ScalarType, Term, ValueId,
 };
 use mathematical_kernel::{
-    CertificateAbstractionError, Declaration, DeclarationKind, MathematicalJudgmentType,
-    StrictAndAbstractError, StrictCertificateError, TermArena, TermHandle, abstract_judgment_type,
-    strict_and_abstract_certificate,
+    ProofEvidenceAbstractionError, Declaration, DeclarationKind, MathematicalJudgmentType,
+    StrictAndAbstractError, StrictProofEvidenceError, TermArena, TermHandle, abstract_judgment_type,
+    strict_and_abstract_proof_evidence,
 };
 
 pub struct BoundedImplicationType {
@@ -29,8 +29,8 @@ pub struct BoundedTheorem {
 #[derive(Debug)]
 pub enum BoundedTheoremError {
     Denotation(BoundedDenotationError),
-    Strict(StrictCertificateError),
-    Abstraction(CertificateAbstractionError),
+    Strict(StrictProofEvidenceError),
+    Abstraction(ProofEvidenceAbstractionError),
     DuplicateSubject(ValueId),
     UnsupportedSubject(ScalarType),
     UnboundSubject,
@@ -64,7 +64,7 @@ fn subject_context(
     });
     PropositionContext::from_value_types_and_places(subjects.iter().copied(), places).map_err(
         |error| {
-            BoundedDenotationError::Certificate(super::ProofError::MalformedProposition(error))
+            BoundedDenotationError::ProofEvidence(super::ProofError::MalformedProposition(error))
                 .into()
         },
     )
@@ -303,7 +303,7 @@ fn copy_term(
 
 /// Form the complete expected implication independently of a supplied proof.
 /// Even an uninhabited conclusion has a type; accepting its evidence remains
-/// the certificate checker's separate job.
+/// the proof evidence checker's separate job.
 ///
 /// Each of `hypotheses` is a closed implication the theorem receives before
 /// its premises, such as the proof `Inner` given to a contract declared as
@@ -324,7 +324,7 @@ pub fn denote_bounded_implication_type(
     let context = subject_context(subjects, data_subjects)?;
     for proposition in premises.iter().chain(std::iter::once(conclusion)) {
         context.validate(proposition).map_err(|error| {
-            BoundedDenotationError::Certificate(super::ProofError::MalformedProposition(error))
+            BoundedDenotationError::ProofEvidence(super::ProofError::MalformedProposition(error))
         })?;
     }
     let mut denotation = Denotation::new();
@@ -415,8 +415,8 @@ pub fn verify_bounded_theorem(
     )?;
     let term = elaboration.theorem_node(proof, &selected, budget)?;
     if proof.conclusion != *goal {
-        return Err(BoundedDenotationError::Certificate(
-            super::ProofError::CertificateConclusionMismatch(crate::StatementMismatch::between(
+        return Err(BoundedDenotationError::ProofEvidence(
+            super::ProofError::ProofEvidenceConclusionMismatch(crate::StatementMismatch::between(
                 goal,
                 &proof.conclusion,
             )),
@@ -441,9 +441,9 @@ pub fn verify_bounded_theorem(
     let mut denotation = elaboration.finish(term);
     // The hypotheses bind outside the premises, so the proof's own references
     // to its premises keep their indices.
-    let abstracted = strict_and_abstract_certificate(
+    let abstracted = strict_and_abstract_proof_evidence(
         &mut denotation.arena,
-        &denotation.certificate,
+        &denotation.proof_evidence,
         &hypotheses,
         &selected,
         budget,
@@ -452,7 +452,7 @@ pub fn verify_bounded_theorem(
         StrictAndAbstractError::Strict(error) => BoundedTheoremError::Strict(error),
         StrictAndAbstractError::Abstraction(error) => BoundedTheoremError::Abstraction(error),
     })?;
-    denotation.certificate = abstracted.certificate;
+    denotation.proof_evidence = abstracted.proof_evidence;
     // The proof's premise/rule provenance remains the original bounded
     // derivation, including the difference between ambient and semantic facts.
     Ok(BoundedTheorem {

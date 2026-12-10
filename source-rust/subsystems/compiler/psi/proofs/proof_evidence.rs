@@ -29,16 +29,16 @@ pub(crate) mod admission {
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct CertificateEnvelope<Proof = ProofNode> {
+    pub struct ProofEvidenceEnvelope<Proof = ProofNode> {
         pub identity: EvidenceIdentity,
         pub proof_system_marker: ProofSystemMarker,
         pub proof: Proof,
     }
 
-    impl<Proof> CertificateEnvelope<Proof> {
+    impl<Proof> ProofEvidenceEnvelope<Proof> {
         /// Verification reads the proof; the stored envelope keeps owning it.
-        pub const fn as_ref(&self) -> CertificateEnvelope<&Proof> {
-            CertificateEnvelope {
+        pub const fn as_ref(&self) -> ProofEvidenceEnvelope<&Proof> {
+            ProofEvidenceEnvelope {
                 identity: self.identity,
                 proof_system_marker: self.proof_system_marker,
                 proof: &self.proof,
@@ -58,7 +58,7 @@ pub(crate) mod admission {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum EvidenceRoute<Proof = ProofNode> {
         KernelDerived(PrimitiveJudgment),
-        CertificateDerived(CertificateEnvelope<Proof>),
+        ProofEvidenceDerived(ProofEvidenceEnvelope<Proof>),
         Admitted(AdmissionEvidence),
         SourceChecked,
     }
@@ -67,8 +67,8 @@ pub(crate) mod admission {
         pub const fn as_ref(&self) -> EvidenceRoute<&Proof> {
             match self {
                 Self::KernelDerived(judgment) => EvidenceRoute::KernelDerived(*judgment),
-                Self::CertificateDerived(certificate) => {
-                    EvidenceRoute::CertificateDerived(certificate.as_ref())
+                Self::ProofEvidenceDerived(proof_evidence) => {
+                    EvidenceRoute::ProofEvidenceDerived(proof_evidence.as_ref())
                 }
                 Self::Admitted(evidence) => EvidenceRoute::Admitted(*evidence),
                 Self::SourceChecked => EvidenceRoute::SourceChecked,
@@ -278,7 +278,7 @@ pub(crate) mod witnesses {
 mod node_ops;
 
 pub use admission::{
-    AdmissionEvidence, AdmissionKind, CertificateEnvelope, EvidenceRoute, ProofSystemMarker,
+    AdmissionEvidence, AdmissionKind, ProofEvidenceEnvelope, EvidenceRoute, ProofSystemMarker,
 };
 pub use nodes::{PrimitiveJudgment, ProofNode, ProofRule};
 use semantic_vocabulary::{EvidenceIdentity, Proposition};

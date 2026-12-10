@@ -19,7 +19,7 @@ This draft plans the implementation; it is not specification.
 - **Denotation is scalar.** `proof_admission::denote_bounded_implication_type`
   binds each subject as a scalar value and denotes `Proposition`s over
   `ScalarTerm`s.
-- **Proofs are scalar.** The bounded prover builds `ProofNode` certificates for
+- **Proofs are scalar.** The bounded prover builds `ProofNode` proof evidence records for
   scalar and propositional logic, with no rule to eliminate an inductive value.
 - **Mathematical data already elaborates.** Stage 05's mathematical signature
   (`read/signature.rs`) elaborates source sums into the kernel's `PlainData`,

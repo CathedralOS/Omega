@@ -4,7 +4,7 @@ This crate is the lowered-form checker: it decides whether a program's
 proof obligations hold, and its verdict is the compiler's only verdict.
 [Structure-only elaboration](../05_prepared-typed-trees-to-lowered-program/README.md)
 (stage 05) writes each machine’s local obligations into the lowered form (Terminal Psi), and
-this crate accepts one only when the proof kernel accepted a certificate for
+this crate accepts one only when the proof kernel accepted a proof evidence record for
 it. It is the third piece of
 [check on the lowered form](../../../../../../wiki/drafts/designs/check_on_lowered_form.md):
 every other outcome is a `Refusal` with reason `Unproved`. There is no
@@ -45,7 +45,7 @@ Start at [`judge_compilation`](src/verdict/verdict.rs) to follow the checks in o
 - [Storage](src/storage/) checks initialized places, borrows, and cleanup.
 - [Calls](src/calls/) checks inputs and results against contracts, including selected providers and generic machines.
 - [Effects](src/effects/) checks what can crash, wait, or reach a service.
-- [Proofs](src/proofs/) derives and reuses evidence and judges laws. The kernel decides the certificates submitted to it.
+- [Proofs](src/proofs/) derives and reuses evidence and judges laws. The kernel decides the proof evidence records submitted to it.
 - [Reports](src/reports/) explains refusals and unreachable branches.
 
 The law checker applies the root Build’s `index_expansion_terms` allowance to automatic distributive product expansion in standalone mathematical laws as well as record-index compatibility proofs, reporting exhaustion under [proof-work policy](../../../../../../wiki/spec/build/configuration.md#proof-work-policy) as [code 38 (`proof_index_expansion_terms`)](../../../../../../wiki/spec/build/compiler_request.md#outcomes).
@@ -76,7 +76,7 @@ and not to `-0.0f64`. A float computed by arithmetic stays opaque, and IEEE
 ([float equality and source identity](../../../../../../wiki/spec/terminal-psi/mathematical_values.md#float-equality-and-source-identity)).
 Builtin `==` of two operands of one integer type is the kernel operation
 `IntegerEquality` at that type, and the
-[same-type integer identity](../../../../../../wiki/spec/terminal-psi/integer_certificates.md#same-type-integer-identity)
+[same-type integer identity](../../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md#same-type-integer-identity)
 bridge is two signature declarations over it: a proof that `x == y` is true
 gives `Id T x y`, and `x == x` is true for every `x`. Before the goal is
 searched, each comparison a premise or the goal names is tried for a true
@@ -92,7 +92,7 @@ and an Identity is known (`Discharged::Identities`). An equality of two
 pairs gives the equality of each component (`paired`), so a record's
 identity gives each field's.
 
-When arithmetic needs a typed integer identity, the certificate cites that
+When arithmetic needs a typed integer identity, the proof evidence cites that
 identity to prove the builtin comparison true. Conversely, a proof that the
 comparison is true can establish the typed identity. Both steps retain the
 original operands, so a receiver can replay an operation's safety proof from
@@ -194,7 +194,7 @@ crate (`SourceIntegerTheory`) finds a proof of each case, and also shows that
 what the case's step requires follows from what the data requires. The search
 states a goal about named unknowns, so each case declares its indices and
 payload values as unknown integers, proves the goal about them, and the
-kernel's `abstract_certificate_assumptions` turns them into the binders of the
+kernel's `abstract_proof_evidence_assumptions` turns them into the binders of the
 case's lemma. The kernel's indexed-data builder assembles the lemmas into the
 induction and the kernel checks the result once, within the law's budget of
 conversion steps. The receipt counts the integer vocabulary and the integer
@@ -274,12 +274,12 @@ under the signature's licenses, the associativity and commutativity laws the
 program's conformance declares and that were stated before the law being
 proved. It brings both sides of the goal to one arrangement (nested to the
 right, operands in a fixed order where commutativity allows) and puts each
-law it used into the proof term, so the certificate's assumptions name it.
+law it used into the proof term, so the proof evidence's assumptions name it.
 Distributivity of Peano multiplication is the customer. From the right, its
 successor case is the cited law at `pred` and one regrouping. From the left
 it is four addends in another order, which needs commutativity too, and
 commutativity needs `plus(a, Zero) = a`, a law that returns its own argument.
-The kernel checks each law's proof once, as its certificate: 2,176
+The kernel checks each law's proof once, as its proof evidence: 2,176
 conversion steps of a 65,536 budget for associativity, 1,660 and 1,659 for the
 two distributivity laws, 1,105 for commutativity. The largest law of
 `core/nat.omg` takes 5,628.
@@ -289,7 +289,7 @@ constructor case under its payload binders. A recursive citation on a
 constructor field supplies the induction hypothesis at that exact field. A function binder
 in a goal introduces an arbitrary function of its declared type. The kernel
 checks the resulting case analysis and function abstractions at the theorem's
-declared universe levels. Its producer certificate retains those levels for
+declared universe levels. Its producer proof evidence retains those levels for
 independent verification inside the checker.
 
 When that finds no proof, the search tries again with products expanded over
@@ -308,10 +308,10 @@ When every part is accepted, publication writes one Psi mathematical carrier
 row per data declaration into the root module
 ([publication/mathematics.rs](src/publication/mathematics.rs)). The row names
 the data by its source type identity, and its key is the data's type (its
-canonical trees) under the declarations up to its own. The laws' certificates
+canonical trees) under the declarations up to its own. The laws' proof evidence records
 stay in the judgment and are not published, by the owner's decision of
 2026-11-23: a receiver trusts the producer and does not replay carried
-certificates
+proof evidence records
 ([publication and separate consumption](../../../../../../wiki/spec/terminal-psi/product.md#publication-and-separate-consumption)).
 Neither existing table fits one in any case. An indexed theorem root row names
 an erased evidence formal, and an Id formation row names an erased formal's
@@ -372,7 +372,7 @@ adds no runtime operation and no saved evidence table.
 
 `prepare_replay` runs formation and returns an exclusive borrow of the
 elaboration. Replay borrows that formed module and checks the existing
-certificates without searching for proofs. A declaration changes only through
+proof evidence records without searching for proofs. A declaration changes only through
 a function that forms the new contract first, and no caller can change the
 module while replay holds it.
 
@@ -523,7 +523,7 @@ helper body and its checked field writes.
 
 ## The rows are checked against the lowered form
 
-A certificate for every row proves nothing about a row that is missing, that
+A proof evidence record for every row proves nothing about a row that is missing, that
 names the wrong subject or that sits at the wrong point. So before anything
 is decided, `follow_the_lowered_form` ([minted.rs](src/obligations/minted.rs)) recomputes
 what each machine owes from the lowered form alone and refuses tables that
@@ -768,7 +768,7 @@ type is refused by the reader as `type constrained`, so a scalar home owes
 no domain clause and no gated scalar occurs in this subset.
 
 Initialization is a structural judgment over the stores and the graph, not
-a proposition: it has no obligation row, no certificate and no part in the
+a proposition: it has no obligation row, no proof evidence and no part in the
 prover.
 
 ### Data `requires`
@@ -1103,7 +1103,7 @@ services, a call contributes the row its callee publishes, and
 
 Only the written ceiling comes from elaboration; the rows and the calls are
 read from the module. It is a judgment over finite sets and has no
-certificate, like a loan conflict. Tests: `tests/service_reach.rs`, each of
+proof evidence, like a loan conflict. Tests: `tests/service_reach.rs`, each of
 which changes rows only and leaves the lowered calls alone.
 
 Limits. The only contributions are written ceilings,
@@ -1164,7 +1164,7 @@ Whether a loan may be formed is a resource judgment, not a proposition
 ([loans](../../../../../../wiki/spec/terminal-psi/loans.md): "Loan descent,
 access attenuation, temporal containment and restoration are resource
 judgments. Logical facts cannot create, amplify, transfer, extend, return,
-consume or duplicate authority."), so it has no certificate. A loan that may
+consume or duplicate authority."), so it has no proof evidence. A loan that may
 be formed is `Discharged::Lent`; one that may not is refused with
 `RefusalReason::Conflict`, a compile error of the program:
 
@@ -1260,7 +1260,7 @@ goes through the ordinary prover and kernel: strict edges owe lexicographic
 carrier cannot substitute for a missing comparison proof. A transfer can change
 the rank expression while preserving its value, for example from a slice length
 to a bounded cursor distance. If its strict comparison fails, the checker can
-prove the nonstrict comparison instead. It publishes that certificate and the
+prove the nonstrict comparison instead. It publishes that proof evidence and the
 revised edge only after checking that the remaining strict edges still intersect
 every cycle. Replaying the result checks the comparison on the published edge.
 
@@ -1347,7 +1347,7 @@ its machine publishes no route for its cause. When an order fact known at the
 point contradicts the bounds of its own endpoints (`requires count >= 10`
 under the guard `count < 5`), chaining the two gives a closed false relation
 between literals, whose denotation is `Falsehood`, and the goal follows
-([integer certificates](../../../../../../wiki/spec/terminal-psi/integer_certificates.md#elementary-certificate-rules):
+([integer proof evidence records](../../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md#elementary-proof-evidence-rules):
 "closes an impossible arrival without pruning that arrival").
 
 Two orders between values with no literal contradict through the guard's own
@@ -1361,7 +1361,7 @@ equation, and that is known. So `c == false` is proved
 `Falsehood`. The negated guard's denotation may be any goal the direct search
 proves, not only a known fact: `requires low < high` rules out `high < low`
 by weakening. No kernel rule was added for this, and the mathematical core
-judges the whole certificate.
+judges the whole proof evidence.
 
 An exact remainder by a divisor that is not a literal takes a bound from its
 dividend: it lies between zero and the dividend, so `-7 <= value <= 7` gives
@@ -1384,9 +1384,9 @@ exact cast into a polynomial where every term either has a coefficient
 divisible by that divisor or carries an independently checked zero-remainder
 premise for that same carrier and divisor (`multiple_remainder_bound`), resting
 on the provisional kernel rule `IntegerMultipleRemainder`
-([integer certificates](../../../../../../wiki/spec/terminal-psi/integer_certificates.md#integeraffinebound)).
+([integer proof evidence records](../../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md#integeraffinebound)).
 Under the [arithmetic rule freeze and retirement policy](../../../../../../wiki/spec/proofs/foundation.md#admitting-an-arithmetic-rule),
-no new provisional integer certificate rules may be added; wiring checked
+no new provisional integer proof evidence rules may be added; wiring checked
 zero-remainder premises into `IntegerMultipleRemainder` and retiring all
 provisional and unmarked `rule_instance` fallbacks into checked core derivations
 are tracked under `RETIRE-PROVISIONAL-ARITHMETIC-RULES` in `TASKS.md`.
@@ -1397,14 +1397,14 @@ nonnegative literals share their high bits and the operation keeps them, so
 `112 <= raw <= 127` gives `48 <= raw & 63 <= 63`. This rests on the
 provisional kernel rule `IntegerBitwiseLiteralWithinPrefix`.
 
-`verify_obligation` then decides the whole certificate against the reconstructed
-goal, assumptions and axioms. Search alone supplies no acceptance: a certificate
+`verify_obligation` then decides the whole proof evidence against the reconstructed
+goal, assumptions and axioms. Search alone supplies no acceptance: a proof evidence record
 the kernel refuses remains an unproved obligation.
 
 ### What the integer rules do not reach
 
 Each of these is true in the programs that need it and has no derivation in
-the rules of [integer certificates](../../../../../../wiki/spec/terminal-psi/integer_certificates.md),
+the rules of [integer proof evidence records](../../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md),
 so the obligation is `Unproved`. None is worked around here. The programs
 named below were in the deleted `tests/omega/` corpus.
 
@@ -1467,7 +1467,7 @@ are the tightest literal bounds order reasoning gives it"), and transport
 uses it as one. When transport through a goal's definitions fails,
 `landed_transport` walks the same definitions and stops at each value whose
 bounds meet, replacing its definition by `value == k`, which is the
-`IntegerOrderAntisymmetry` of its two bound certificates. In
+`IntegerOrderAntisymmetry` of its two bound proof evidence records. In
 `(prefix - 496) + a32` with each of `prefix`'s 31 summands fixed by a
 requirement, `prefix - 496` lands on 0, so `result <= a32` denotes
 `0 + a32 <= a32`. Unfolding `prefix` instead exceeds the kernel's predicate
@@ -1478,8 +1478,8 @@ operand.
 ## Why this route and not the arithmetic engine
 
 The code compared here belonged to the checked-tree stages, removed on
-2026-11-12. Their certificate
-builders (`proof/src/checker.rs`, module `certificate`) took typed-tree
+2026-11-12. Their proof evidence
+builders (`proof/src/checker.rs`, module `proof_evidence`) took typed-tree
 expression handles and a `ProofPlan`, so Terminal values could not drive
 them; only the kernel interface (`ProofNode`, `verify_obligation`) could. The
 arithmetic engine (`validation/src/contract_entailment.rs`,
@@ -1512,7 +1512,7 @@ directly.
    kernel as a semantic axiom, like every operation equation, and the
    existing equality steps carry it: a bound on `v` bounds the read, and two
    reads of one leaf are related through the value they share. An unsigned
-   `p.x - p.x` over a formal discharges with a `Judged` certificate.
+   `p.x - p.x` over a formal discharges with a `Judged` proof evidence.
 6. **No store is on an edge.** Every store is derived from an operation and
    takes effect at its normal continuation, and the backward walk moves
    between blocks. A write row at `ProgramPoint::Edge` or at a block entry
@@ -1591,7 +1591,7 @@ directly.
 
 `Discharge::operation_seals` turns each discharged `OperationSafety`
 obligation into a `terminal_codec::ObligationEvidenceSeal`: the obligation's
-machine and identity, its goal, the hypotheses and the certificate, and a
+machine and identity, its goal, the hypotheses and the proof evidence, and a
 BLAKE3 fingerprint over their canonical encoding. Only that kind becomes an
 accepted fact in Omega 00. The caller hands the seals to Omega 00 with
 `lower_module_with_evidence`, the only way to attach them.
@@ -1601,13 +1601,13 @@ Omega 00 checks each seal before it fills the fact's
 operation is in the module and owns the obligation, and the goal Terminal
 semantics states for that operation equals the sealed goal. A seal that fails
 a check, or names no accepted fact, refuses the unit. Omega 00 does not re-run
-the kernel: that the kernel accepted the certificate under those hypotheses,
+the kernel: that the kernel accepted the proof evidence under those hypotheses,
 and that the hypotheses held where the obligation sits, it takes on faith.
 
 A saved Psi artifact keeps its seals. Publication writes them, with each
-complete certificate, into the artifact's publication section as an
+complete proof evidence, into the artifact's publication section as an
 operation-evidence record (`PSIOEVD`); reopening the artifact decodes every
-certificate and checks each seal's fingerprint and goal against its module.
+proof evidence and checks each seal's fingerprint and goal against its module.
 
 ## The route's verdict
 
@@ -1618,7 +1618,7 @@ never a slower guarded form
 decision from. It discharges an elaborated closure and returns:
 
 - `Accepted`: every obligation of every machine was discharged by a
-  certificate the kernel accepted and every use of storage is established,
+  proof evidence the kernel accepted and every use of storage is established,
   with the operation seals for Omega 00.
 - `Rejected`, for a loan: one `ConflictingUse` per loan that may not be
   formed ([Loans](#loans)), with the call's site.
@@ -1771,7 +1771,7 @@ each do one part, and the fact travels in the module:
   what the callee publishes lies inside what the caller publishes. The
   callee's published row is the only thing read of it. A call outside is a
   rejection of the program at that call (`RouteVerdict::Rejected::exceeded`,
-  with its axis), with no certificate, like a loan conflict; a row that is
+  with its axis), with no proof evidence, like a loan conflict; a row that is
   not canonical, a reach row that omits a boundary parent or disagrees with
   the written ceiling or the root reach, is a table fault. The same
   containment judges the ordinary call in each prepared conformance witness
@@ -1807,17 +1807,17 @@ measurement code is available in Git history.
 
 [reuse.rs](src/proofs/reuse.rs) is an experiment the owner asked to see before
 anything is built on it; no production path calls it. `reverify` takes a saved
-certificate for one obligation and has the kernel decide it for the goal and
+proof evidence for one obligation and has the kernel decide it for the goal and
 hypotheses the consumer computes from its own lowered program, through the same
 `verify` as `discharge`. It runs no search and cannot reach the prover. A stale
 proof, a missing assumption, or a proof attached to another obligation or
-machine fails because the kernel checks the certificate's conclusion against
+machine fails because the kernel checks the proof evidence's conclusion against
 the consumer's goal and each citation against the consumer's own hypotheses.
 `reverify_at_call` moves a guarantee proved over a callee's formals to one
 call by substituting the actuals into the guarantee, the `requires` and the
-certificate; the call's own requirements must already be discharged there.
+proof evidence; the call's own requirements must already be discharged there.
 That is substitution of actuals for formals, not type-parameter
-instantiation. Certificates have no byte form yet, so a saved proof lives in
+instantiation. Proof evidence records have no byte form yet, so a saved proof lives in
 memory.
 
 ## Generic bodies (experiment)
@@ -1908,13 +1908,13 @@ reach the prover, and the tests count prover starts.
 
 | Test | Shows |
 | --- | --- |
-| `the_generic_body_is_checked_against_the_requirement_alone` | three certificates for `advance` from `Step::apply`'s contract; the requirement has no block; `judge` falls back on a generic form |
-| `its_certificates_reverify_in_two_different_implementations` | the same three proofs accepted in `advance<Double>` and `advance<Shift>`, no prover started, although the two specializations assume different things after the call |
+| `the_generic_body_is_checked_against_the_requirement_alone` | three proof evidence records for `advance` from `Step::apply`'s contract; the requirement has no block; `judge` falls back on a generic form |
+| `its_proof_evidence_reverify_in_two_different_implementations` | the same three proofs accepted in `advance<Double>` and `advance<Shift>`, no prover started, although the two specializations assume different things after the call |
 | `a_body_that_only_holds_for_the_implementation_in_use_is_rejected` | `advance` promising `result <= 18` is proved for `advance<Shift>` alone and refused as a generic body; the specialization then has nothing to carry and is refused without a search |
 | `an_implementation_that_does_not_refine_the_requirement_is_refused` | `Wide` (`ensures result <= 25`) has no refinement proof, so the proofs that rest on the guarantee are refused |
 | `a_refinement_proof_for_another_implementation_is_refused_by_the_kernel` | `Shift`'s witness offered for a specialization that calls `Wide` is refused by the kernel, three times |
 
-`compiler`'s example `generic_certificate_carry` runs the same three steps
+`compiler`'s example `generic_proof_evidence_carry` runs the same three steps
 from source, on the typed trees of
 `tests/fixtures/generics/run/implementation_parameter_contract` and its fail
 twin. The twin differs only in the bound `advance` promises, `result <= 18`:
@@ -1957,14 +1957,14 @@ When no literals do that, the machine is not that body's contract at any
 value of its parameters and nothing is carried into it. A parameter neither
 contract mentions stays unbound, and a proof that names it cannot be moved.
 
-**Carrying.** `reverify_specialization` moves each certificate with the
+**Carrying.** `reverify_specialization` moves each proof evidence with the
 values renamed: the specialization's formals keep their identities, each
 value parameter becomes its literal (in scalar terms, and as the integer a
 literal embeds as in mathematical terms), and every later value is the
 specialization's value that many identities earlier. A cited entry
 requirement is found by what it says once moved, not by its position. The
 kernel decides the result against the specialization's own goal and
-hypotheses; a literal that did not fit would yield a certificate it refuses.
+hypotheses; a literal that did not fit would yield a proof evidence record it refuses.
 
 A record assignment can use an index equality already proved in its generic
 body even when its concrete indices take fewer calls to compute. The checker
@@ -2098,7 +2098,7 @@ separate-form judgment cannot provide.
 **Carrying.** `reverify_specialization` checks that the specialization has
 the generic body's values and calls, where each value of a rigid type is a
 value of one concrete type, the same at every value of that parameter
-(`Instantiation::types`, read off the two value tables). The certificates
+(`Instantiation::types`, read off the two value tables). The proof evidence records
 are moved as they are: none names a rigid value, so none changes. The
 kernel decides each against the specialization's own goal and hypotheses.
 
@@ -2145,10 +2145,10 @@ treated as false there; a clause that type equations decide false outright
 is refused.
 
 A machine stage 04 generated for one alternative is that alternative's
-body. Its certificates are carried by `reverify_specialization` from the
+body. Its proof evidence records are carried by `reverify_specialization` from the
 alternative it corresponds to; which one is decided by `Carry::corresponds`
 on the two lowered bodies, never by the type's spelling, and the kernel
-decides each carried certificate against the generated machine's own goals.
+decides each carried proof evidence against the generated machine's own goals.
 An obligation an alternative's check refuses rejects the body whether or not
 any caller uses that alternative.
 
@@ -2187,9 +2187,9 @@ Found by reading the types; not built:
 - **An operation on it.** Terminal operations are selected per type
   (`ExactIntegerAdd` holds its `IntegerType`), and the safety goal of each
   comes from that type's range. One generic body has no single operation.
-- **A certificate that holds for every type.** `PropositionContext` takes a
+- **A proof evidence record that holds for every type.** `PropositionContext` takes a
   concrete type per value, terms and rules name `ScalarType`, and the
-  integer rules depend on the width. Moving a certificate to another type
+  integer rules depend on the width. Moving a proof evidence record to another type
   would have to rebuild it, and the correspondence of values and calls this
   experiment relies on would no longer hold.
 - **A rigid value parameter** (`const N: u64`) is served as a formal with

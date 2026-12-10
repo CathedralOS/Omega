@@ -1,11 +1,11 @@
 /*
 Evidence seals: the canonical bytes and fingerprint of one obligation's
 accepted evidence, so a later stage can check that a fact it uses came with a
-certificate the proof kernel accepted (`wiki/drafts/designs/stage_trust.md`,
+proof evidence the proof kernel accepted (`wiki/drafts/designs/stage_trust.md`,
 rule 2).
 
 A seal holds the obligation's identity, its goal, the hypotheses passed to
-the kernel and the certificate, and a SHA-256 fingerprint over their canonical
+the kernel and the proof evidence, and a SHA-256 fingerprint over their canonical
 encoding. Anyone holding the seal can recompute the fingerprint; a seal whose
 parts were changed after sealing no longer matches it.
 
@@ -21,7 +21,7 @@ use semantic_vocabulary::OperationId;
 use semantic_vocabulary::{
     MachineId, ObligationId, PlaceId, Proposition, StructuralPlaceKind, StructuralTypeId,
 };
-use terminal_psi::{CertificateEnvelope, ExecutionSite};
+use terminal_psi::{ProofEvidenceEnvelope, ExecutionSite};
 
 use crate::CodecError;
 use crate::semantic_module::{Reader, Writer, decode_proposition, encode_proposition};
@@ -39,11 +39,11 @@ pub struct ObligationEvidenceSeal {
     pub machine: MachineId,
     pub obligation: ObligationId,
     pub goal: Proposition,
-    /// The kernel's assumptions, in the order the certificate cites them.
+    /// The kernel's assumptions, in the order the proof evidence cites them.
     pub assumptions: Vec<Proposition>,
-    /// The kernel's semantic axioms, in the order the certificate cites them.
+    /// The kernel's semantic axioms, in the order the proof evidence cites them.
     pub axioms: Vec<Proposition>,
-    pub certificate: CertificateEnvelope,
+    pub proof_evidence: ProofEvidenceEnvelope,
     pub fingerprint: [u8; 32],
 }
 
@@ -55,7 +55,7 @@ impl ObligationEvidenceSeal {
         goal: Proposition,
         assumptions: Vec<Proposition>,
         axioms: Vec<Proposition>,
-        certificate: CertificateEnvelope,
+        proof_evidence: ProofEvidenceEnvelope,
     ) -> Result<Self, CodecError> {
         let mut seal = Self {
             machine,
@@ -63,7 +63,7 @@ impl ObligationEvidenceSeal {
             goal,
             assumptions,
             axioms,
-            certificate,
+            proof_evidence,
             fingerprint: [0; 32],
         };
         seal.fingerprint = seal.recompute()?;
@@ -220,7 +220,7 @@ fn write_operation_evidence_seal_parts(
             encode_proposition(writer, proposition)?;
         }
     }
-    Certificate::write(writer, &seal.certificate)
+    ProofEvidence::write(writer, &seal.proof_evidence)
 }
 
 /// Encodes operation evidence as a separate companion to the semantic module.
@@ -290,7 +290,7 @@ fn encode_operation_evidence_into(
                 digest.raw(&length.to_le_bytes());
                 digest.raw(bytes);
                 if digest.finish() != seal.fingerprint {
-                    return Err(CodecError::MalformedMathematicalCertificate(
+                    return Err(CodecError::MalformedMathematicalProofEvidence(
                         "operation evidence seal fingerprint mismatch",
                     ));
                 }
@@ -351,7 +351,7 @@ pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecErr
                 program_fingerprint: crate::SemanticFingerprint::from_bytes(reader.array()?),
             };
             // Each row has two u64 identities and a 32-byte fingerprint, before
-            // any goal, hypotheses or certificate bytes. Bound allocation by
+            // any goal, hypotheses or proof evidence bytes. Bound allocation by
             // that minimum, just as the shared term-table decoder does.
             let count = bounded_count(reader, 8 + 8 + 32)?;
             let mut seals = Vec::with_capacity(count);
@@ -362,7 +362,7 @@ pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecErr
                     goal: decode_proposition(reader)?,
                     assumptions: read_operation_evidence_hypotheses(reader)?,
                     axioms: read_operation_evidence_hypotheses(reader)?,
-                    certificate: Certificate::read(reader)?,
+                    proof_evidence: ProofEvidence::read(reader)?,
                     fingerprint: reader.array()?,
                 });
             }
@@ -1302,8 +1302,8 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
     }
 }
 
-pub(crate) use psi_callable_encoding::certificates::Certificate;
-pub use psi_callable_encoding::certificates::canonical_certificate_bytes;
+pub(crate) use psi_callable_encoding::proof_evidence::ProofEvidence;
+pub use psi_callable_encoding::proof_evidence::canonical_proof_evidence_bytes;
 
 #[cfg(test)]
 mod tests;
@@ -1393,7 +1393,7 @@ mod precheck_tests {
                     goal.clone(),
                     vec![goal.clone()],
                     Vec::new(),
-                    CertificateEnvelope {
+                    ProofEvidenceEnvelope {
                         identity: EvidenceIdentity::new(ob.get()).unwrap(),
                         proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                         proof: ProofNode {
@@ -1515,7 +1515,7 @@ mod precheck_tests {
                     goal.clone(),
                     vec![goal.clone()],
                     Vec::new(),
-                    CertificateEnvelope {
+                    ProofEvidenceEnvelope {
                         identity: EvidenceIdentity::new(ob.get()).unwrap(),
                         proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                         proof: ProofNode {
@@ -1606,7 +1606,7 @@ mod precheck_tests {
                 goal.clone(),
                 assumptions,
                 Vec::new(),
-                CertificateEnvelope {
+                ProofEvidenceEnvelope {
                     identity: EvidenceIdentity::new(idx + 1).unwrap(),
                     proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                     proof: ProofNode {

@@ -33,7 +33,7 @@ native hosts are not claimed.
 
 ## Requirements established
 
-- Establishment: an actual bounded assignment certificate proves the literal
+- Establishment: an actual bounded assignment proof evidence proves the literal
   lies inside the complete domain; the goal is not installed as an assumption.
 - Identity and lifetime: each immutable transported value retains the bound
   established by the completed assignment. No intervening write changes it.

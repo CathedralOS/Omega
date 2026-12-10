@@ -1,7 +1,7 @@
 use mathematical_kernel::{
-    Budget, CertificateAbstractionError, Context, Declaration, Level, MathematicalCertificate,
-    MathematicalJudgmentType, Sort, Term, TermArena, TermHandle, abstract_certificate_assumptions,
-    abstract_judgment_type, certificate_assumption_closure, check_type,
+    Budget, ProofEvidenceAbstractionError, Context, Declaration, Level, MathematicalProofEvidence,
+    MathematicalJudgmentType, Sort, Term, TermArena, TermHandle, abstract_proof_evidence_assumptions,
+    abstract_judgment_type, proof_evidence_assumption_closure, check_type,
 };
 
 fn constant(arena: &mut TermArena, declaration: u32) -> TermHandle {
@@ -70,7 +70,7 @@ fn arbitrary_subjects_and_their_premise_become_explicit_binders() {
     let right = constant(&mut arena, 1);
     let relation = equality(&mut arena, two, left, right);
     let proof = arena.insert(Term::Variable(0));
-    let input = MathematicalCertificate::with_signature(
+    let input = MathematicalProofEvidence::with_signature(
         vec![
             Declaration::assumption(0, two),
             Declaration::assumption(0, two),
@@ -80,12 +80,12 @@ fn arbitrary_subjects_and_their_premise_become_explicit_binders() {
         relation,
     );
     let output =
-        abstract_certificate_assumptions(&mut arena, &input, &[0, 1], &mut Budget::default())
+        abstract_proof_evidence_assumptions(&mut arena, &input, &[0, 1], &mut Budget::default())
             .unwrap();
-    assert!(output.certificate.signature.is_empty());
-    assert!(output.certificate.context.is_empty());
+    assert!(output.proof_evidence.signature.is_empty());
+    assert!(output.proof_evidence.context.is_empty());
     assert_eq!(output.retained_declarations, [None, None]);
-    let Term::Pi { domain, codomain } = arena.get(output.certificate.expected) else {
+    let Term::Pi { domain, codomain } = arena.get(output.proof_evidence.expected) else {
         panic!("first subject")
     };
     assert!(matches!(arena.get(domain), Term::Two));
@@ -110,7 +110,7 @@ fn independent_theory_keeps_its_assumption_identity() {
         ty: carrier,
         value: subject,
     });
-    let input = MathematicalCertificate::with_signature(
+    let input = MathematicalProofEvidence::with_signature(
         vec![
             Declaration::assumption(0, universe),
             Declaration::assumption(0, carrier),
@@ -120,10 +120,10 @@ fn independent_theory_keeps_its_assumption_identity() {
         relation,
     );
     let output =
-        abstract_certificate_assumptions(&mut arena, &input, &[1], &mut Budget::default()).unwrap();
+        abstract_proof_evidence_assumptions(&mut arena, &input, &[1], &mut Budget::default()).unwrap();
     assert_eq!(output.retained_declarations, [Some(0), None]);
     assert_eq!(
-        certificate_assumption_closure(&arena, &output.certificate)
+        proof_evidence_assumption_closure(&arena, &output.proof_evidence)
             .into_iter()
             .collect::<Vec<_>>(),
         [0]
@@ -141,7 +141,7 @@ fn a_dependent_definition_follows_its_subject_without_a_new_grant() {
         ty: two,
         value: copied,
     });
-    let input = MathematicalCertificate::with_signature(
+    let input = MathematicalProofEvidence::with_signature(
         vec![
             Declaration::assumption(0, two),
             Declaration::definition(0, two, subject),
@@ -151,9 +151,9 @@ fn a_dependent_definition_follows_its_subject_without_a_new_grant() {
         relation,
     );
     let output =
-        abstract_certificate_assumptions(&mut arena, &input, &[0], &mut Budget::default()).unwrap();
-    assert!(output.certificate.signature.is_empty());
-    assert!(certificate_assumption_closure(&arena, &output.certificate).is_empty());
+        abstract_proof_evidence_assumptions(&mut arena, &input, &[0], &mut Budget::default()).unwrap();
+    assert!(output.proof_evidence.signature.is_empty());
+    assert!(proof_evidence_assumption_closure(&arena, &output.proof_evidence).is_empty());
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn a_dependent_assumption_cannot_stay_global_after_its_subject_is_bound() {
     let subject = constant(&mut arena, 0);
     let relation = equality(&mut arena, two, subject, subject);
     let claim = constant(&mut arena, 1);
-    let input = MathematicalCertificate::with_signature(
+    let input = MathematicalProofEvidence::with_signature(
         vec![
             Declaration::assumption(0, two),
             Declaration::assumption(0, relation),
@@ -173,17 +173,17 @@ fn a_dependent_assumption_cannot_stay_global_after_its_subject_is_bound() {
         relation,
     );
     assert!(matches!(
-        abstract_certificate_assumptions(&mut arena, &input, &[0], &mut Budget::default()),
-        Err(CertificateAbstractionError::DependentAssumption(1))
+        abstract_proof_evidence_assumptions(&mut arena, &input, &[0], &mut Budget::default()),
+        Err(ProofEvidenceAbstractionError::DependentAssumption(1))
     ));
     assert!(matches!(
-        abstract_certificate_assumptions(&mut arena, &input, &[1, 0], &mut Budget::default()),
-        Err(CertificateAbstractionError::LaterBinder(0))
+        abstract_proof_evidence_assumptions(&mut arena, &input, &[1, 0], &mut Budget::default()),
+        Err(ProofEvidenceAbstractionError::LaterBinder(0))
     ));
     let explicit =
-        abstract_certificate_assumptions(&mut arena, &input, &[0, 1], &mut Budget::default())
+        abstract_proof_evidence_assumptions(&mut arena, &input, &[0, 1], &mut Budget::default())
             .unwrap();
-    assert!(explicit.certificate.signature.is_empty());
+    assert!(explicit.proof_evidence.signature.is_empty());
 }
 
 #[test]
@@ -192,15 +192,15 @@ fn a_wrong_proof_is_not_repaired_by_quantifying_its_subject() {
     let two = arena.insert(Term::Two);
     let subject = constant(&mut arena, 0);
     let relation = equality(&mut arena, two, subject, subject);
-    let input = MathematicalCertificate::with_signature(
+    let input = MathematicalProofEvidence::with_signature(
         vec![Declaration::assumption(0, two)],
         Vec::new(),
         subject,
         relation,
     );
     assert!(matches!(
-        abstract_certificate_assumptions(&mut arena, &input, &[0], &mut Budget::default()),
-        Err(CertificateAbstractionError::Kernel(_))
+        abstract_proof_evidence_assumptions(&mut arena, &input, &[0], &mut Budget::default()),
+        Err(ProofEvidenceAbstractionError::Kernel(_))
     ));
 }
 
@@ -264,7 +264,7 @@ fn a_definition_can_abstract_its_carrier_through_a_type_alias() {
             2,
             &mut Budget::default()
         ),
-        Err(CertificateAbstractionError::DependentAssumption(1))
+        Err(ProofEvidenceAbstractionError::DependentAssumption(1))
     ));
 }
 
@@ -345,7 +345,7 @@ fn abstracting_a_carrier_preserves_a_nested_definitions_universe_arguments() {
             2,
             &mut Budget::default()
         ),
-        Err(CertificateAbstractionError::Kernel(
+        Err(ProofEvidenceAbstractionError::Kernel(
             mathematical_kernel::CoreError::DeclarationArityMismatch { .. }
         ))
     ));

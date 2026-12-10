@@ -4,7 +4,7 @@ cyclic-component carriers that make up a `PsiOptimizationFunction`. Every block
 and node retains its exact source provenance (`PsiProvenance`), logical work
 settlements (`WorkSettlement`), and ownership events (`OwnershipEvent`) alongside
 the canonical identity encoding for `ValueDefinitionSite` and the unsigned
-countdown ranking certificates used by loop analyses.
+countdown ranking proof evidence used by loop analyses.
 */
 
 use super::MachineId;

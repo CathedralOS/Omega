@@ -7,7 +7,7 @@ imply support for every rule, phase, or program shape.
 
 Optimizations may rely on producer-established facts only for trusted inputs
 under [Psi admission](../terminal-psi/product.md#publication-and-separate-consumption).
-Neither a certificate nor canonical encoding grants that trust. Interpreter
+Neither a proof evidence record nor canonical encoding grants that trust. Interpreter
 containment never authorizes optimizing untrusted guest claims into omitted
 checks or lowering them to native code.
 

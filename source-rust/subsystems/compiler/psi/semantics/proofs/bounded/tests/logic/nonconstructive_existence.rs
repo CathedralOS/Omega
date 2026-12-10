@@ -26,10 +26,10 @@
 //!   on a squash is `NotAPair`, and the derivable projection lands only
 //!   in `Squash U32` — squashed relations yield only squashed evidence.
 //!
-//! Everything is re-decided as `MathematicalCertificate` judgments with
+//! Everything is re-decided as `MathematicalProofEvidence` judgments with
 //! exact closures; the canonical wire already carries the strict layer
 //! and assumption-bearing signatures (terminal-codec's
-//! `mathematical_certificate`/`theorem_certificate` tests), so no wire test
+//! `mathematical_proof_evidence`/`theorem_proof_evidence` tests), so no wire test
 //! is added here.
 
 use std::collections::BTreeSet;

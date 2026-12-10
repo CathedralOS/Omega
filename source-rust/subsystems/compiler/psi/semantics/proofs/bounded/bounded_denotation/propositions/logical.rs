@@ -153,12 +153,12 @@ pub(super) fn denote(
         } else {
             match node.prop {
                 Proposition::Conjunction(cs) if cs.len() < 2 => {
-                    return Err(BoundedDenotationError::Certificate(
+                    return Err(BoundedDenotationError::ProofEvidence(
                         ProofError::RuleConclusionMismatch("conjunction arity"),
                     ));
                 }
                 Proposition::Disjunction(cs) if cs.len() < 2 => {
-                    return Err(BoundedDenotationError::Certificate(
+                    return Err(BoundedDenotationError::ProofEvidence(
                         ProofError::RuleConclusionMismatch("disjunction arity"),
                     ));
                 }

@@ -9,7 +9,7 @@ use term.omg as tm;
 use subst.omg as sub;
 
 // An authored declaration uses the declaring file's imports. Raw kernel
-// certificate inputs already name kernel terms directly.
+// proof evidence inputs already name kernel terms directly.
 // The declaration index resolves the alias. The kernel can interpret the
 // sealed foundation, or look up an ordinary binding in its actual source file.
 // Project file numbers are one-based (at most 256); zero is unresolved.

@@ -1,6 +1,6 @@
 use crate::{
     IntegerAffineBoundConversionError, IntegerAffineWitness, PrimitiveJudgment, ProofNode,
-    ProofRule, affine_witness, check_certificate, check_integer_affine_witness,
+    ProofRule, affine_witness, check_proof_evidence, check_integer_affine_witness,
     integer_affine_wrapping_evidence, map_integer_affine_bound, proof_node, value_context,
 };
 use semantic_vocabulary::{
@@ -72,7 +72,7 @@ fn reflexive(root: &ScalarTerm) -> ProofNode {
         },
     }
 }
-fn certificate(
+fn proof_evidence(
     witness: IntegerAffineWitness,
     guards: &[Proposition],
     goal: Proposition,
@@ -140,11 +140,11 @@ fn relative_additive_translation_certifies_signed_and_unsigned_progress() {
                     Proposition::LessThan(witness.root.clone(), witness.target.clone())
                 };
                 assert_eq!(goal, expected);
-                let proof = certificate(witness, &guards, goal);
-                check_certificate(&context, &proof.conclusion, &guards, &axioms, &proof).unwrap();
+                let proof = proof_evidence(witness, &guards, goal);
+                check_proof_evidence(&context, &proof.conclusion, &guards, &axioms, &proof).unwrap();
                 if wrapping {
                     assert!(
-                        check_certificate(&context, &proof.conclusion, &[], &axioms, &proof)
+                        check_proof_evidence(&context, &proof.conclusion, &[], &axioms, &proof)
                             .is_err()
                     );
                 }
@@ -171,18 +171,18 @@ fn relative_additive_translation_requires_each_intermediate_wrapping_guard() {
         Proposition::LessOrEqual(literal(carrier, 3), value(carrier, 2))
     );
     let goal = map_integer_affine_bound(&form, &bounded_root(&witness.root, &guards)).unwrap();
-    let proof = certificate(witness.clone(), &guards, goal.clone());
-    check_certificate(&context, &goal, &guards, &axioms, &proof).unwrap();
+    let proof = proof_evidence(witness.clone(), &guards, goal.clone());
+    check_proof_evidence(&context, &goal, &guards, &axioms, &proof).unwrap();
     for dropped in 0..2 {
         let mut incomplete = guards.clone();
         incomplete.remove(dropped);
-        let forged = certificate(witness.clone(), &incomplete, goal.clone());
-        assert!(check_certificate(&context, &goal, &incomplete, &axioms, &forged).is_err());
+        let forged = proof_evidence(witness.clone(), &incomplete, goal.clone());
+        assert!(check_proof_evidence(&context, &goal, &incomplete, &axioms, &forged).is_err());
     }
     let mut wrong = guards.clone();
     wrong[1] = Proposition::LessOrEqual(literal(carrier, 3), value(carrier, 1));
-    let forged = certificate(witness, &wrong, goal.clone());
-    assert!(check_certificate(&context, &goal, &wrong, &axioms, &forged).is_err());
+    let forged = proof_evidence(witness, &wrong, goal.clone());
+    assert!(check_proof_evidence(&context, &goal, &wrong, &axioms, &forged).is_err());
 }
 
 #[test]
@@ -203,8 +203,8 @@ fn relative_additive_translation_inverse_keeps_the_original_operand_guard() {
         goal,
         Proposition::LessThan(value(carrier, 1), value(carrier, 2))
     );
-    let proof = certificate(witness, &guards, goal);
-    check_certificate(&context, &proof.conclusion, &guards, &axioms, &proof).unwrap();
+    let proof = proof_evidence(witness, &guards, goal);
+    check_proof_evidence(&context, &proof.conclusion, &guards, &axioms, &proof).unwrap();
 }
 
 #[test]

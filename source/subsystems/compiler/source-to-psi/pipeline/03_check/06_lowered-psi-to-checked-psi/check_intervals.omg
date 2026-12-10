@@ -289,7 +289,7 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
         true -> {
             cs.proof_step_budget = 0;
             cs.proof_steps_used = 0;
-            cs.cert_assumption_mask = 0;
+            cs.proof_assumption_mask = 0;
             cs.classicality_ok = 0;
             cs.m19_dirty = 0;
         },

@@ -73,7 +73,7 @@ reference paper (not part of sections 3.1–3.6); the
 [inductive profile](inductive_profile.md#primitive-rules) states its rules. The
 core has no equality reflection, automatic UIP/K, or rule making proof-relevant
 equality proofs irrelevant. Systems type identity, IEEE comparisons, and
-mathematical identity keep distinct meanings. An arithmetic certificate must
+mathematical identity keep distinct meanings. An arithmetic proof evidence record must
 interpret an operation's actual meaning and cannot replace floating-point
 comparison with reflexive mathematical equality.
 
@@ -211,7 +211,7 @@ bootstrap checker.
 An arithmetic fact belongs in the kernel as a theorem whose proof the
 mathematical core checks; that adds nothing to the trusted computing base.
 
-Any primitive arithmetic rule trusted directly by the certificate kernel rather
+Any primitive arithmetic rule trusted directly by the proof evidence kernel rather
 than derived from the mathematical core must satisfy these normative
 requirements:
 
@@ -225,10 +225,10 @@ requirements:
    derived theorem.
 
 **Freeze and retirement policy (owner ruling, 2026-12-05).** Do not add new
-provisional trusted integer certificate rules beyond the existing admitted set;
+provisional trusted integer proof evidence rules beyond the existing admitted set;
 new integer arithmetic capabilities enter as theorems checked by the
 mathematical core or as proved-sound reflected decision procedures. Every
-trusted rule-instance fallback in the certificate-to-core bridge—both rules
+trusted rule-instance fallback in the bridge from proof evidence to core terms—both rules
 explicitly marked provisional and older unmarked fallbacks—is temporary
 scaffolding that must be replaced by a checked core derivation or a
 proved-sound decision procedure before the kernel is claimed verified.

@@ -1481,7 +1481,7 @@ machine g10_quotients(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::F
 
 machine g11_classicality_and_kernel(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
-    // Exhaustive audit of all 32 certificate rules:
+    // Exhaustive audit of all 32 proof evidence rules:
     let ok_audit: bool = |chk|::audit_all_proof_rules_constructive()
         && |chk|::classify_proof_rule(2) == |fir|::PROOF_FOUND_TRUSTED
         && |chk|::classify_proof_rule(99) == |fir|::PROOF_FOUND_CLASSICAL;
@@ -1495,7 +1495,7 @@ machine g11_classicality_and_kernel(prog: @mutable |pops|::ProgramArena, ir: @mu
         && finish_m19_ir(ir)
         && |chk|::check_machine(prog, ir, cs)
         && cs.classicality_ok == 1
-        && cs.cert_assumption_mask == 1
+        && cs.proof_assumption_mask == 1
         && cs.proof_steps_used == 50;
 
     // Negative 1: forbidden classical rule tag 99:

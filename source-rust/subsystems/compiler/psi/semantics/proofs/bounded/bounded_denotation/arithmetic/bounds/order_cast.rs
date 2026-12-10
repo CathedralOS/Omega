@@ -772,7 +772,7 @@ impl Denotation {
             ),
         ) = (nonnegative, relation, goal)
         else {
-            return Err(BoundedDenotationError::Certificate(
+            return Err(BoundedDenotationError::ProofEvidence(
                 ProofError::RulePremiseMismatch("mathematical integer multiply order"),
             ));
         };
@@ -843,12 +843,12 @@ impl Denotation {
             Proposition::IntegerMathLessOrEqual(..) => Some(order),
             _ => lifted.as_ref(),
         }) else {
-            return Err(BoundedDenotationError::Certificate(
+            return Err(BoundedDenotationError::ProofEvidence(
                 ProofError::RulePremiseMismatch("power-of-two order"),
             ));
         };
         let IntegerMathTerm::IntegerLiteral(lit) = low else {
-            return Err(BoundedDenotationError::Certificate(
+            return Err(BoundedDenotationError::ProofEvidence(
                 ProofError::RulePremiseMismatch("power-of-two order from a literal exponent"),
             ));
         };
@@ -924,7 +924,7 @@ impl Denotation {
         ev: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let Proposition::IntegerMathLessOrEqual(l, r) = rel else {
-            return Err(BoundedDenotationError::Certificate(
+            return Err(BoundedDenotationError::ProofEvidence(
                 ProofError::RulePremiseMismatch("mathematical integer order translation"),
             ));
         };

@@ -1,7 +1,7 @@
 use super::*;
 use crate::proof::assumption_proof;
 use crate::{
-    ProofNode, ProofRule, accept_certificate, check_certificate, check_integer_affine_witness,
+    ProofNode, ProofRule, accept_proof_evidence, check_proof_evidence, check_integer_affine_witness,
     value_context,
 };
 use semantic_vocabulary::ValueId;
@@ -71,7 +71,7 @@ fn unsigned_runtime_remainder_checks_direct_and_defined_results_at_full_width() 
                         Proposition::LessOrEqual(literal(1, carrier), divisor.clone()),
                     ] {
                         let proof = proof(witness.clone(), premise.clone());
-                        let accepted = accept_certificate(
+                        let accepted = accept_proof_evidence(
                             &context,
                             &proof.conclusion,
                             &[premise],
@@ -102,7 +102,7 @@ fn unsigned_runtime_remainder_rejects_missing_or_changed_positive_premises() {
     };
     let positive = Proposition::LessThan(literal(0, carrier), divisor.clone());
     let valid = proof(witness.clone(), positive.clone());
-    assert!(check_certificate(&context, &valid.conclusion, &[], &[], &valid).is_err());
+    assert!(check_proof_evidence(&context, &valid.conclusion, &[], &[], &valid).is_err());
     for premise in [
         Proposition::Truth,
         Proposition::LessOrEqual(literal(0, carrier), divisor.clone()),
@@ -112,7 +112,7 @@ fn unsigned_runtime_remainder_rejects_missing_or_changed_positive_premises() {
     ] {
         let invalid = proof(witness.clone(), premise.clone());
         assert!(
-            check_certificate(&context, &invalid.conclusion, &[premise], &[], &invalid).is_err()
+            check_proof_evidence(&context, &invalid.conclusion, &[premise], &[], &invalid).is_err()
         );
     }
     for conclusion in [
@@ -125,7 +125,7 @@ fn unsigned_runtime_remainder_rejects_missing_or_changed_positive_premises() {
             ..valid.clone()
         };
         assert!(
-            check_certificate(
+            check_proof_evidence(
                 &context,
                 &invalid.conclusion,
                 std::slice::from_ref(&positive),

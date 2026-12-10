@@ -1,6 +1,6 @@
 /*
 Mathematical proof declarations, theorem obligations (`TheoremObligation`, `ObligationPhase`),
-callable contracts, integer certificates, and proof-term representations in `TerminalModule`.
+callable contracts, integer proof evidence, and proof-term representations in `TerminalModule`.
 */
 
 pub(crate) mod content;

@@ -239,28 +239,28 @@ pub(super) fn prove_family(
             domain: all,
             codomain: lemma_type,
         });
-        let certificate =
-            MathematicalCertificate::with_signature(local, Vec::new(), lemma, lemma_type);
+        let proof_evidence =
+            MathematicalProofEvidence::with_signature(local, Vec::new(), lemma, lemma_type);
         let selected: Vec<u32> = (first..first + total as u32).collect();
-        let abstracted = mathematical_kernel::abstract_certificate_assumptions(
+        let abstracted = mathematical_kernel::abstract_proof_evidence_assumptions(
             arena,
-            &certificate,
+            &proof_evidence,
             &selected,
             &mut Budget::default(),
         )
         .map_err(|error| refused(here, format!("case lemma: {error:?}")))?;
-        local = abstracted.certificate.signature;
-        lemmas.push(abstracted.certificate.term);
+        local = abstracted.proof_evidence.signature;
+        lemmas.push(abstracted.proof_evidence.term);
     }
     let induction = instance
         .induction(arena, &local, invariant, &lemmas)
         .map_err(|error| refused(None, format!("indexed induction: {error}")))?;
     let mut check = Budget::default();
-    let certificate =
-        MathematicalCertificate::with_signature(local, Vec::new(), induction.theorem, statement);
+    let proof_evidence =
+        MathematicalProofEvidence::with_signature(local, Vec::new(), induction.theorem, statement);
     let receipt =
-        MathematicalJudgmentReceipt::verify(arena, &certificate, &mut check).map_err(kernel)?;
-    judged(arena, law, &certificate, receipt, &check, Some(law.machine))
+        MathematicalJudgmentReceipt::verify(arena, &proof_evidence, &mut check).map_err(kernel)?;
+    judged(arena, law, &proof_evidence, receipt, &check, Some(law.machine))
 }
 
 /// A proof of `goal` from `hypotheses` by rewriting with them, as a function
@@ -326,19 +326,19 @@ pub(super) fn rewritten(
     Ok(Some(proof))
 }
 
-/// The judgment for `law` once the kernel accepted `certificate`: its
+/// The judgment for `law` once the kernel accepted `proof_evidence`: its
 /// encoded bytes and the conversion steps `check` spent finding and checking
 /// it.
 pub(super) fn judged(
     arena: &TermArena,
     law: &Law,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
     receipt: MathematicalJudgmentReceipt,
     check: &Budget,
     theorem: Option<symbols::SymbolHandle>,
 ) -> Result<LawJudgment, Failure> {
     let bytes =
-        terminal_codec::encode_mathematical_certificate(arena, certificate).map_err(|_| {
+        terminal_codec::encode_mathematical_proof_evidence(arena, proof_evidence).map_err(|_| {
             Failure {
                 case: None,
                 cause: UnprovedCause::KernelRefused,
@@ -350,7 +350,7 @@ pub(super) fn judged(
         machine: law.machine_name.clone(),
         clause: law.clause,
         decision: MathematicalCoreDecision::Judged(receipt),
-        certificate: bytes,
+        proof_evidence: bytes,
         conversion_steps: DEFAULT_CONVERSION_STEPS - check.remaining(),
         theorem,
     })
@@ -416,25 +416,25 @@ pub(super) fn prove_integers(
             codomain: proved,
         });
     }
-    let certificate = MathematicalCertificate::with_signature(local, Vec::new(), proof, proved);
+    let proof_evidence = MathematicalProofEvidence::with_signature(local, Vec::new(), proof, proved);
     let selected: Vec<u32> = (first..first + total as u32).collect();
-    let abstracted = mathematical_kernel::abstract_certificate_assumptions(
+    let abstracted = mathematical_kernel::abstract_proof_evidence_assumptions(
         arena,
-        &certificate,
+        &proof_evidence,
         &selected,
         &mut Budget::default(),
     )
     .map_err(|error| refused(format!("integer goal: {error:?}")))?;
     let mut check = Budget::default();
-    let certificate = MathematicalCertificate::with_signature(
-        abstracted.certificate.signature,
+    let proof_evidence = MathematicalProofEvidence::with_signature(
+        abstracted.proof_evidence.signature,
         Vec::new(),
-        abstracted.certificate.term,
+        abstracted.proof_evidence.term,
         statement,
     );
     let receipt =
-        MathematicalJudgmentReceipt::verify(arena, &certificate, &mut check).map_err(kernel)?;
-    judged(arena, law, &certificate, receipt, &check, None)
+        MathematicalJudgmentReceipt::verify(arena, &proof_evidence, &mut check).map_err(kernel)?;
+    judged(arena, law, &proof_evidence, receipt, &check, None)
 }
 
 pub(super) fn source_positions(

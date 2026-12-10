@@ -102,15 +102,15 @@ fn laws_about_a_record_of_mathematical_values_are_judged() {
         .iter()
         .find(|law| law.machine == "swap_twice")
         .unwrap();
-    let mut checked = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
-        &checked.certificate,
+        &checked.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();
     let arena = &checked.arena;
-    let Term::Pi { domain, codomain } = arena.get(checked.certificate.expected) else {
+    let Term::Pi { domain, codomain } = arena.get(checked.proof_evidence.expected) else {
         panic!("one formal")
     };
     let Term::Id { ty, .. } = arena.get(codomain) else {
@@ -120,7 +120,7 @@ fn laws_about_a_record_of_mathematical_values_are_judged() {
     let Term::Constant { declaration, .. } = arena.get(ty) else {
         panic!("the record is a declared constant")
     };
-    let Some(Term::Sigma { domain, codomain }) = checked.certificate.signature
+    let Some(Term::Sigma { domain, codomain }) = checked.proof_evidence.signature
         [declaration as usize]
         .body
         .map(|body| arena.get(body))

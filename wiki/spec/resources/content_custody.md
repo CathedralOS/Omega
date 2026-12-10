@@ -141,7 +141,7 @@ keep separate authority and lineage; writing this clause proves neither
 separation nor conservation.
 
 Terminal tracks entry and current revisions on structural-place terms, sharing
-revision identity with scoped facts and borrow certificates. Paths record exact
+revision identity with scoped facts and borrow proof evidence records. Paths record exact
 roots, domain and projection identities, fields, fixed indices, and cases
 without source-arena identity. An entry-claim binding independently records its
 dense claim ID, projection, algebra, and structural entry place; naming a

@@ -223,7 +223,7 @@ fn charge(remaining: &mut usize) -> Result<(), SearchError> {
 
 use crate::{call_contracts, graph::Graph, hypotheses};
 use proof_admission::{
-    Declaration, DeclarationKind, Level, MathematicalCertificate, MathematicalCoreDecision,
+    Declaration, DeclarationKind, Level, MathematicalProofEvidence, MathematicalCoreDecision,
     MathematicalJudgmentReceipt, Signature, Sort, check_signature, extend_signature,
 };
 use semantic_vocabulary::{
@@ -781,18 +781,18 @@ pub(crate) fn discharge(
         }
         Err(unproved) => return Err(refused(unproved)),
     };
-    let certificate =
-        MathematicalCertificate::with_signature(declarations.signature, premises, proof, expected);
+    let proof_evidence =
+        MathematicalProofEvidence::with_signature(declarations.signature, premises, proof, expected);
     let receipt =
-        MathematicalJudgmentReceipt::verify(&mut declarations.arena, &certificate, &mut budget)
+        MathematicalJudgmentReceipt::verify(&mut declarations.arena, &proof_evidence, &mut budget)
             .map_err(|error| kernel_error(error.into()))?;
-    let bytes = terminal_codec::encode_mathematical_certificate(&declarations.arena, &certificate)
+    let bytes = terminal_codec::encode_mathematical_proof_evidence(&declarations.arena, &proof_evidence)
         .map_err(|_| unavailable("could not encode the judged mathematical term"))?;
     Ok(Judgment {
         goal: goal.clone(),
         citations,
         decision: MathematicalCoreDecision::Judged(receipt),
-        certificate: bytes,
+        proof_evidence: bytes,
     })
 }
 

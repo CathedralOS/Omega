@@ -72,7 +72,7 @@ fn modules(
     (judged, before, program.elaboration().module.clone())
 }
 
-fn law_certificate(verdicts: &[RouteVerdict]) -> terminal_codec::DecodedMathematicalCertificate {
+fn law_proof_evidence(verdicts: &[RouteVerdict]) -> terminal_codec::DecodedMathematicalProofEvidence {
     let Some(RouteVerdict::Laws(judgment)) = verdicts
         .iter()
         .find(|verdict| matches!(verdict, RouteVerdict::Laws(_)))
@@ -82,7 +82,7 @@ fn law_certificate(verdicts: &[RouteVerdict]) -> terminal_codec::DecodedMathemat
     let [law] = judgment.laws.as_slice() else {
         panic!("one law: {judgment:?}")
     };
-    terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap()
+    terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap()
 }
 
 #[test]
@@ -107,17 +107,17 @@ fn the_root_module_publishes_the_carrier_of_the_data_its_law_is_about() {
     assert_eq!(unpublished.machines, before.machines);
     assert_eq!(unpublished.types, before.types);
 
-    // The key is the encoding's carrier form: a closed certificate whose term
+    // The key is the encoding's carrier form: a closed proof evidence record whose term
     // and expected type are the same, here Peano's native inductive block.
-    let key = terminal_codec::decode_mathematical_certificate(&carrier.carrier_key).unwrap();
-    let (term, expected) = (key.certificate.term, key.certificate.expected);
+    let key = terminal_codec::decode_mathematical_proof_evidence(&carrier.carrier_key).unwrap();
+    let (term, expected) = (key.proof_evidence.term, key.proof_evidence.expected);
     assert!(key.arena.structurally_equal(term, expected));
-    assert!(key.certificate.context.is_empty() && key.certificate.level_arity == 0);
+    assert!(key.proof_evidence.context.is_empty() && key.proof_evidence.level_arity == 0);
     let Term::Constant { declaration, .. } = key.arena.get(expected) else {
         panic!("the carrier is a declared constant")
     };
     assert!(matches!(
-        key.certificate
+        key.proof_evidence
             .signature
             .get(declaration as usize)
             .map(|declaration| &declaration.kind),
@@ -128,27 +128,27 @@ fn the_root_module_publishes_the_carrier_of_the_data_its_law_is_about() {
             num_constructors: 2,
         })
     ));
-    assert_eq!(declaration as usize + 4, key.certificate.signature.len());
+    assert_eq!(declaration as usize + 4, key.proof_evidence.signature.len());
     let mut checked = key.arena.clone();
     proof_admission::check_signature(
         &mut checked,
-        &key.certificate.signature,
+        &key.proof_evidence.signature,
         &mut Default::default(),
     )
     .expect("the key's signature is well formed");
 
     // It names the type the law quantifies over, trimmed to the
     // declarations that type depends on.
-    let law = law_certificate(&verdicts);
-    let Term::Pi { domain, .. } = law.arena.get(law.certificate.expected) else {
+    let law = law_proof_evidence(&verdicts);
+    let Term::Pi { domain, .. } = law.arena.get(law.proof_evidence.expected) else {
         panic!("the law is stated over its formals")
     };
     let formal = terminal_codec::theorem_implication_key(
         &law.arena,
-        &proof_admission::MathematicalCertificate {
+        &proof_admission::MathematicalProofEvidence {
             term: domain,
             expected: domain,
-            ..law.certificate.clone()
+            ..law.proof_evidence.clone()
         },
     )
     .unwrap();
@@ -167,15 +167,15 @@ fn a_carrier_key_that_claims_another_type_does_not_decode() {
         terminal_codec::TerminalPublication::Portable,
     );
     let carrier = &module.types.mathematical_carriers[0];
-    let mut key = terminal_codec::decode_mathematical_certificate(&carrier.carrier_key).unwrap();
+    let mut key = terminal_codec::decode_mathematical_proof_evidence(&carrier.carrier_key).unwrap();
     // The same signature and term, with the data's universe as the claimed
     // type: a typing judgment, not a carrier.
-    key.certificate.expected = key.arena.insert(Term::Sort(proof_admission::Sort::Type(
+    key.proof_evidence.expected = key.arena.insert(Term::Sort(proof_admission::Sort::Type(
         proof_admission::Level::Constant(0),
     )));
     let mut forged = module.clone();
     forged.types.mathematical_carriers[0].carrier_key =
-        terminal_codec::encode_mathematical_certificate(&key.arena, &key.certificate).unwrap();
+        terminal_codec::encode_mathematical_proof_evidence(&key.arena, &key.proof_evidence).unwrap();
     let refused = terminal_codec::encode_module(&forged)
         .and_then(|bytes| terminal_codec::decode_module(&bytes))
         .expect_err("a carrier key must claim the type it names");

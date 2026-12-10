@@ -8,10 +8,10 @@ use psi_declaration_encoding::terms::{
     table::{ChildSink, TableChildren, TermEncoding, decode_term_table, encode_term_table},
 };
 use terminal_psi::{
-    CertificateEnvelope, CorrelatedAffineBranchWitness, PrimitiveJudgment, ProofNode, ProofRule,
+    ProofEvidenceEnvelope, CorrelatedAffineBranchWitness, PrimitiveJudgment, ProofNode, ProofRule,
 };
-/// The canonical bytes of one certificate.
-pub fn canonical_certificate_bytes(proof: &ProofNode) -> Result<Vec<u8>, CodecError> {
+/// The canonical bytes of one proof evidence.
+pub fn canonical_proof_evidence_bytes(proof: &ProofNode) -> Result<Vec<u8>, CodecError> {
     let mut writer = Writer::default();
     encode_proof_node(&mut writer, proof)?;
     Ok(writer.finish())
@@ -34,7 +34,7 @@ fn optional_index(writer: &mut Writer, value: Option<usize>) -> Result<(), Codec
 }
 
 fn indices(writer: &mut Writer, values: &[usize]) -> Result<(), CodecError> {
-    writer.len("certificate indices", values.len())?;
+    writer.len("proof evidence indices", values.len())?;
     for value in values {
         index(writer, *value)?;
     }
@@ -52,19 +52,19 @@ fn branch(writer: &mut Writer, branch: &CorrelatedAffineBranchWitness) -> Result
     Ok(())
 }
 
-/// A certificate is one postorder table : each row is the
+/// A proof evidence record is one postorder table : each row is the
 /// rule tag, the rule's non-premise fields in declaration order and the
 /// conclusion, then one handle per premise. The match is exhaustive: a new
 /// rule changes this encoding deliberately.
 fn encode_proof_node(writer: &mut Writer, node: &ProofNode) -> Result<(), CodecError> {
-    encode_term_table::<CertificateTable>(writer, node)
+    encode_term_table::<ProofEvidenceTable>(writer, node)
 }
 
-struct CertificateTable;
+struct ProofEvidenceTable;
 
-impl TermEncoding for CertificateTable {
+impl TermEncoding for ProofEvidenceTable {
     type Term = ProofNode;
-    const LABEL: &'static str = "certificate node";
+    const LABEL: &'static str = "proof evidence node";
 
     fn children<'term>(term: &'term Self::Term, premises: &mut ChildSink<'term, Self::Term>) {
         match &term.rule {
@@ -234,7 +234,7 @@ fn write_proof_row(writer: &mut Writer, node: &ProofNode) -> Result<(), CodecErr
         }
         ProofRule::ValueEqualityTransport { equalities, .. } => {
             writer.u8(0);
-            writer.len("certificate children", equalities.len())?;
+            writer.len("proof evidence children", equalities.len())?;
         }
         ProofRule::PredicateDenotation { .. } => {
             writer.u8(1);
@@ -260,7 +260,7 @@ fn write_proof_row(writer: &mut Writer, node: &ProofNode) -> Result<(), CodecErr
         }
         ProofRule::ConjunctionIntroduction(children) => {
             writer.u8(5);
-            writer.len("certificate children", children.len())?;
+            writer.len("proof evidence children", children.len())?;
         }
         ProofRule::ConjunctionElimination { conjunct, .. } => {
             writer.u8(6);
@@ -274,7 +274,7 @@ fn write_proof_row(writer: &mut Writer, node: &ProofNode) -> Result<(), CodecErr
         }
         ProofRule::DisjunctionElimination { branches, .. } => {
             writer.u8(8);
-            writer.len("certificate children", branches.len())?;
+            writer.len("proof evidence children", branches.len())?;
         }
         ProofRule::ImplicationIntroduction { .. } => {
             writer.u8(9);
@@ -362,33 +362,33 @@ fn write_proof_row(writer: &mut Writer, node: &ProofNode) -> Result<(), CodecErr
         }
         ProofRule::IeeeFloatOrderChain(premises) => {
             writer.u8(29);
-            writer.len("certificate children", premises.len())?;
+            writer.len("proof evidence children", premises.len())?;
         }
         ProofRule::FloatMeaningNormalization(premises) => {
             writer.u8(30);
-            writer.len("certificate children", premises.len())?;
+            writer.len("proof evidence children", premises.len())?;
         }
     }
     encode_proposition(writer, &node.conclusion)
 }
 
-/// A complete ordinary certificate, including its current proof-system marker.
-pub struct Certificate;
-impl crate::fields::Field<CertificateEnvelope> for Certificate {
-    fn write(writer: &mut Writer, certificate: &CertificateEnvelope) -> Result<(), CodecError> {
-        writer.id(certificate.identity);
-        writer.u16(certificate.proof_system_marker.get());
-        encode_proof_node(writer, &certificate.proof)
+/// A complete ordinary proof evidence, including its current proof-system marker.
+pub struct ProofEvidence;
+impl crate::fields::Field<ProofEvidenceEnvelope> for ProofEvidence {
+    fn write(writer: &mut Writer, proof_evidence: &ProofEvidenceEnvelope) -> Result<(), CodecError> {
+        writer.id(proof_evidence.identity);
+        writer.u16(proof_evidence.proof_system_marker.get());
+        encode_proof_node(writer, &proof_evidence.proof)
     }
-    fn read(reader: &mut Reader<'_>) -> Result<CertificateEnvelope, CodecError> {
-        let identity = reader.id("certificate identity")?;
+    fn read(reader: &mut Reader<'_>) -> Result<ProofEvidenceEnvelope, CodecError> {
+        let identity = reader.id("proof evidence identity")?;
         let proof_system_marker = terminal_psi::ProofSystemMarker::new(reader.u16()?).ok_or(
             CodecError::MalformedStructuralFoundation("unsupported proof-system marker"),
         )?;
-        Ok(CertificateEnvelope {
+        Ok(ProofEvidenceEnvelope {
             identity,
             proof_system_marker,
-            proof: decode_term_table::<CertificateTable>(reader)?,
+            proof: decode_term_table::<ProofEvidenceTable>(reader)?,
         })
     }
 }
@@ -732,7 +732,7 @@ fn read_proof_row(
 
 #[cfg(test)]
 mod tests {
-    use super::{CertificateTable, canonical_certificate_bytes};
+    use super::{ProofEvidenceTable, canonical_proof_evidence_bytes};
     use crate::wire::Reader;
     use psi_declaration_encoding::terms::table::decode_term_table;
     use semantic_vocabulary::Proposition;
@@ -743,7 +743,7 @@ mod tests {
     const DEEP_CHAIN: usize = 32_768;
 
     #[test]
-    fn deep_proof_node_certificate_round_trips_on_one_mib_stack() {
+    fn deep_proof_node_proof_evidence_round_trips_on_one_mib_stack() {
         std::thread::Builder::new()
             .stack_size(ONE_MIB_STACK)
             .spawn(|| {
@@ -760,21 +760,21 @@ mod tests {
                     };
                 }
                 let encoded =
-                    canonical_certificate_bytes(&proof).expect("encode deep proof certificate");
+                    canonical_proof_evidence_bytes(&proof).expect("encode deep proof evidence");
                 let mut reader = Reader::new(&encoded);
-                let decoded = decode_term_table::<CertificateTable>(&mut reader)
-                    .expect("decode deep proof certificate");
+                let decoded = decode_term_table::<ProofEvidenceTable>(&mut reader)
+                    .expect("decode deep proof evidence");
                 assert_eq!(reader.remaining(), 0);
                 assert_eq!(decoded, proof);
                 assert_eq!(
-                    canonical_certificate_bytes(&decoded).expect("re-encode deep proof"),
+                    canonical_proof_evidence_bytes(&decoded).expect("re-encode deep proof"),
                     encoded
                 );
                 drop(decoded);
                 drop(proof);
             })
-            .expect("spawn 1 MiB certificate test thread")
+            .expect("spawn 1 MiB proof evidence test thread")
             .join()
-            .expect("deep proof certificate round-trip must not overflow a 1 MiB stack");
+            .expect("deep proof evidence round-trip must not overflow a 1 MiB stack");
     }
 }

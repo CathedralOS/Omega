@@ -1,7 +1,7 @@
 // Port of callable evidence lanes (`evidence.rs`), proof declarations & binder arguments
 // (`proof_declarations.rs`), lifetime dependencies (`signatures.rs`), reference-origin
-// result sources (`results.rs`), and proof-certificate rule arity & primitive judgments
-// (`certificates.rs`) from `source-rust/subsystems/compiler/psi/artifact/callable-encoding/src/`.
+// result sources (`results.rs`), and proof evidence rule arity & primitive judgments
+// (`proof_evidence.rs`) from `source-rust/subsystems/compiler/psi/artifact/callable-encoding/src/`.
 
 use {wire}/codec_bytes.omg as cb;
 use machine_declarations.omg as md;
@@ -59,7 +59,7 @@ public const ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
 public const REF_EXTENT_PROJECTED: u8 = 1u8;
 public const REF_EXTENT_WITHIN_REGION: u8 = 2u8;
 
-// --- Proof-certificate primitive judgments & rule arities (`certificates.rs`) ---
+// --- proof evidence primitive judgments & rule arities (`proof_evidence.rs`) ---
 
 public const PRIM_JUDGMENT_TRUTH: u8 = 0u8;
 public const PRIM_JUDGMENT_REFLEXIVE_EQ: u8 = 1u8;
@@ -565,7 +565,7 @@ public machine decode_scalar_predicate_prefix(
     }
 }
 
-// --- Proof-certificate rule arities & primitive judgments (`certificates.rs`) ---
+// --- proof evidence rule arities & primitive judgments (`proof_evidence.rs`) ---
 
 public machine is_valid_primitive_judgment_tag(
     tag: u8

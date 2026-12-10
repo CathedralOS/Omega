@@ -1,5 +1,5 @@
 // Propositional proof rules, scoped postorder DAG traversal, accepted rule
-// bitmask, and deduplicated premise roster for bounded proof certificates.
+// bitmask, and deduplicated premise roster for bounded proof evidence records.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/
 // {proof.rs, propositional_rules.rs, traversal.rs}` 1:1 with zero-copy slice
 // pools, zero heap allocation, and scope-safe shared-DAG memoization.

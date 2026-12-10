@@ -41,7 +41,7 @@ fn parallel_checks_preserve_inference_proofs_and_refused_obligations() {
                 for (machine, checked) in result.machines.iter() {
                     for (obligation, verdict) in checked.verdicts.iter() {
                         match verdict {
-                            Ok(Discharged::Certificate(evidence)) => {
+                            Ok(Discharged::ProofEvidence(evidence)) => {
                                 assert_kernel_accepted(
                                     &elaboration,
                                     machine.get(),

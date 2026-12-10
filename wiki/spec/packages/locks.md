@@ -94,7 +94,7 @@ graph, acceptance, and decision formats. To replace an obsolete lock, archive
 it and review current declarations as a fresh project before publication.
 Unknown formats or unrecoverable baseline meaning reject with recovery
 guidance; they never degrade into empty acceptance or an inferred migration.
-Cache paths, proof certificates, native artifacts, replay transcripts, audit
+Cache paths, proof evidence records, native artifacts, replay transcripts, audit
 receipts, and compiler-private handles do not belong in the lock. The
 lock codec owns the exact framing and resource limits.
 

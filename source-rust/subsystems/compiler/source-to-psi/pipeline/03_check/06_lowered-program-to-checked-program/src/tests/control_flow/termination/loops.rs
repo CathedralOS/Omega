@@ -47,7 +47,7 @@ fn a_loop_body_is_proved_from_what_holds_on_its_own_path() {
     // `remaining - 1` is safe under the arm's guard, which is over the
     // head's parameter: the fact is this iteration's own.
     let (elaboration, result) = run(vec![countdown(Vec::new(), less_one())]);
-    let [(obligation, Ok(Discharged::Certificate(evidence)))] =
+    let [(obligation, Ok(Discharged::ProofEvidence(evidence)))] =
         verdicts(&elaboration, &result, 1, safety)[..]
     else {
         panic!("the subtraction is discharged");
@@ -69,7 +69,7 @@ fn a_heads_invariant_is_proved_on_the_entry_and_on_the_jump_back() {
     let arrivals = verdicts(&elaboration, &result, 1, arrival);
     assert_eq!(arrivals.len(), 2);
     for (obligation, verdict) in arrivals {
-        let Ok(Discharged::Certificate(evidence)) = verdict else {
+        let Ok(Discharged::ProofEvidence(evidence)) = verdict else {
             panic!("the arrival is discharged: {verdict:?}");
         };
         assert_kernel_accepted(&elaboration, 1, obligation, evidence);
@@ -110,7 +110,7 @@ fn a_mathematical_cycle_requirement_is_checked_on_every_arrival() {
     let arrivals = verdicts(&elaboration, &result, 1, arrival);
     assert_eq!(arrivals.len(), 2);
     for (obligation, verdict) in arrivals {
-        assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     let refused = rejected(vec![countdown(vec![required], unsigned(10))]);
     assert!(refused.iter().any(|row| arrival(&row.kind)), "{refused:?}");
@@ -223,7 +223,7 @@ fn a_cycle_checks_the_entered_guarantee_at_each_members_return() {
     let returns = verdicts(&elaboration, &result, 1, guarantee);
     assert_eq!(returns.len(), 2);
     for (obligation, verdict) in returns {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     let [(_, Ok(Discharged::EveryExit(exits)))] = verdicts(&elaboration, &result, 1, published)[..]
     else {

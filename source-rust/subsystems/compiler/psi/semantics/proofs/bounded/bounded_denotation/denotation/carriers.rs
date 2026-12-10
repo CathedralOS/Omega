@@ -1301,7 +1301,7 @@ impl Denotation {
             _ => return Ok(None),
         };
         // Comparing an address compares its embedded numeric value, including when
-        // the certificate restates one endpoint in mathematical integers.
+        // the proof evidence restates one endpoint in mathematical integers.
         if l.scalar_type().as_integer().is_none() || r.scalar_type() != l.scalar_type() {
             return Ok(None);
         }
@@ -1504,7 +1504,7 @@ impl Denotation {
         ds: &[Proposition],
     ) -> Result<TermHandle, BoundedDenotationError> {
         if ds.len() < 2 {
-            return Err(BoundedDenotationError::Certificate(
+            return Err(BoundedDenotationError::ProofEvidence(
                 ProofError::RuleConclusionMismatch("disjunction arity"),
             ));
         }

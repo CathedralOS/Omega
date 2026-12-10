@@ -80,7 +80,7 @@ impl<'a> Carry<'a> {
     }
 
     /// Checks one proof requirement of the specialization by moving a generic
-    /// certificate to `point` and verifying it in the kernel without search.
+    /// proof evidence to `point` and verifying it in the kernel without search.
     pub(crate) fn certify(
         &self,
         context: &PropositionContext,
@@ -106,7 +106,7 @@ impl<'a> Carry<'a> {
             obligation,
             goal,
             hypotheses,
-            CertificateEnvelope {
+            ProofEvidenceEnvelope {
                 identity,
                 proof_system_marker: ProofSystemMarker::CURRENT,
                 proof,
@@ -302,8 +302,8 @@ impl Carry<'_> {
         })
     }
 
-    /// Returns the certificate for the unique proof check in `tables` matching `select`.
-    pub(super) fn certificate<'t>(
+    /// Returns the proof evidence for the unique proof check in `tables` matching `select`.
+    pub(super) fn proof_evidence<'t>(
         &self,
         tables: &MachineTables,
         verdicts: &'t IdTable<ObligationId, Checked<Discharged>>,
@@ -323,7 +323,7 @@ impl Carry<'_> {
             ));
         };
         match verdicts.get(obligation) {
-            Some(Ok(Discharged::Certificate(evidence))) => Ok(evidence),
+            Some(Ok(Discharged::ProofEvidence(evidence))) => Ok(evidence),
             // Nothing was proved for the generic body, so leave this unproved without searching.
             _ => Err(self.refuse(
                 RefusalReason::Unproved(UnprovedCause::NoDerivation),
@@ -367,11 +367,11 @@ impl Carry<'_> {
                 ));
             }
         };
-        let evidence = self.certificate(self.template, self.found, same, concerns)?;
+        let evidence = self.proof_evidence(self.template, self.found, same, concerns)?;
         self.carried(evidence, target, concerns)
     }
 
-    /// Moves a generic certificate into the specialization under `target`. Values keep
+    /// Moves a generic proof evidence record into the specialization under `target`. Values keep
     /// their IDs and hypotheses map to matching specialization rows; missing public
     /// call facts must come from the selected implementation's refinement proof.
     pub(super) fn carried(
@@ -440,7 +440,7 @@ impl Carry<'_> {
                 )
             },
         }
-        .certificate(&evidence.certificate.proof)
+        .proof_evidence(&evidence.proof_evidence.proof)
         .map_err(|refused| {
             refused.unwrap_or_else(|| {
                 self.refuse(
@@ -610,7 +610,7 @@ impl Carry<'_> {
             })
     }
 
-    // Finds an existing certificate matching `goal` without starting a prover.
+    // Finds an existing proof evidence matching `goal` without starting a prover.
     pub(super) fn matching_proof(
         &self,
         verdicts: &IdTable<ObligationId, Checked<Discharged>>,
@@ -622,7 +622,7 @@ impl Carry<'_> {
         let mut matched = None;
         let mut refused = None;
         for obligation in obligations {
-            let Some(Ok(Discharged::Certificate(evidence))) = verdicts.get(obligation) else {
+            let Some(Ok(Discharged::ProofEvidence(evidence))) = verdicts.get(obligation) else {
                 continue;
             };
             // A goal stated over mathematical integers is met by a proof of
@@ -648,7 +648,7 @@ impl Carry<'_> {
                         return Err(self.refuse(
                             RefusalReason::ForeignIdentity,
                             concerns,
-                            "more than one certificate matches the call judgment",
+                            "more than one proof evidence matches the call judgment",
                         ));
                     }
                 }
@@ -661,7 +661,7 @@ impl Carry<'_> {
                 self.refuse(
                     RefusalReason::Unproved(UnprovedCause::NoDerivation),
                     concerns,
-                    "no carried certificate matches the call's exact judgment",
+                    "no carried proof evidence matches the call's exact judgment",
                 )
             })
         })
@@ -767,7 +767,7 @@ impl Carry<'_> {
             // Refinement proofs contain only one call with no result equation.
             axiom: &|_| Err(foreign("the refinement proof cites an operation")),
         }
-        .certificate(&evidence.certificate.proof)
+        .proof_evidence(&evidence.proof_evidence.proof)
         .map_err(|refused| {
             refused.unwrap_or_else(|| {
                 foreign("the refinement proof names a value that is not a formal or the result")

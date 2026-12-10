@@ -8,7 +8,7 @@
 //! distributivity, so the proof may expand both sides into sums of products
 //! and then regroup and reorder them under the conformance's commutativity
 //! and associativity laws. Every expansion is an application of the law in
-//! the proof term, so the certificate's assumptions name it.
+//! the proof term, so the proof evidence's assumptions name it.
 //!
 //! Expansion doubles the terms per factor, so each product may expand to at
 //! most `MAX_SUMMANDS` summands, counted before anything is built; a larger
@@ -134,7 +134,7 @@ fn unproved(verdicts: &[RouteVerdict]) -> &UnprovedLaw {
     law
 }
 
-/// The law the kernel judged for `machine`, with its certificate decoded and
+/// The law the kernel judged for `machine`, with its proof evidence decoded and
 /// checked again, and the laws its proof assumed, read by the one reader of
 /// operand laws.
 fn assumed_laws(
@@ -151,21 +151,21 @@ fn assumed_laws(
         .find(|law| law.machine == machine)
         .unwrap_or_else(|| panic!("the law `{machine}`: {judgment:?}"));
     let MathematicalCoreDecision::Judged(receipt) = law.decision;
-    let mut checked = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
-        &checked.certificate,
+        &checked.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();
     let closure =
-        proof_admission::certificate_assumption_closure(&checked.arena, &checked.certificate);
+        proof_admission::proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
     let laws = closure
         .iter()
         .map(|&assumed| {
             operand_law(
                 &checked.arena,
-                checked.certificate.signature[assumed as usize].ty,
+                checked.proof_evidence.signature[assumed as usize].ty,
             )
             .unwrap_or_else(|| panic!("assumption {assumed} states no law of operands"))
         })
@@ -242,7 +242,7 @@ fn a_product_of_two_sums_expands_under_the_library_distributivity_law() {
         receipt.declarations, receipt.arena_slots, steps
     );
     // The body cites nothing. The proof rests on exactly four laws of the
-    // library's conformance, and the certificate names each one: left
+    // library's conformance, and the proof evidence names each one: left
     // distributivity of `mul` over `add` (`mul_distributes`), commutativity
     // of `mul` to bring the sum of `mul(add(a, b), c)` to the side that law
     // expands, and commutativity and associativity of `add` to bring the

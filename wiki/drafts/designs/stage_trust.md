@@ -10,13 +10,13 @@ lists where each check lives; this note explains what holds at each boundary.
 | Boundary | Required treatment |
 | --- | --- |
 | A stage's output within one compilation | Read its data structures and resolved IDs directly. Never re-derive selections from source text or re-run the same producer as a fake independent validator. |
-| A source proof obligation | The lowered-form checker discharges it on the module being checked, supplying certificates to the proof kernel. Unproved obligations fail to compile rather than falling back to slow runtime checks. Ownership and loan rules keep their own structural checks. |
+| A source proof obligation | The lowered-form checker discharges it on the module being checked, supplying proof evidence records to the proof kernel. Unproved obligations fail to compile rather than falling back to slow runtime checks. Ownership and loan rules keep their own structural checks. |
 | A separately received artifact | Decode its canonical format under resource limits, and reuse its judgments only when the host explicitly trusts that exact artifact and producer. A valid hash or clean decode grants no execution permission. |
 | An installed provider or external entry | Verify actual calling, storage, authority, lifetime, and resource contracts. Matching a signature or selecting a provider creates neither backing memory nor permission. |
 
 The backend trusts accepted judgments under the selected installation contracts
 and never repeats source proof search. Reusing a trusted artifact does not
-require replaying certificates just because certificate bytes exist (see
+require replaying proof evidence records just because proof evidence bytes exist (see
 [publication and separate consumption](../../spec/terminal-psi/product.md#publication-and-separate-consumption)).
 
 ## Evidence, seals and validation

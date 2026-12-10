@@ -6,12 +6,12 @@
 //! operand, `L <= operand` and `operand <= U` with `0 <= L <= U`. The first
 //! test checks every conclusion against computed arithmetic for every range
 //! and literal of `i8` and of `u8`, including the ranges the side conditions
-//! exclude. The rest check whole certificates and remove one condition at a
+//! exclude. The rest check whole proof evidence records and remove one condition at a
 //! time.
 
 use proof_admission::{
-    AcceptedProofRule, IntegerAffineWitness, ProofNode, ProofRule, accept_certificate,
-    check_certificate, check_integer_affine_bound_conversion, check_integer_affine_witness,
+    AcceptedProofRule, IntegerAffineWitness, ProofNode, ProofRule, accept_proof_evidence,
+    check_proof_evidence, check_integer_affine_bound_conversion, check_integer_affine_witness,
     map_integer_affine_bound,
 };
 use semantic_vocabulary::{
@@ -229,7 +229,7 @@ fn a_negative_lower_bound_is_refused() {
     }
 }
 
-/// `112 <= operand`, `operand <= 127`, and the certificate of
+/// `112 <= operand`, `operand <= 127`, and the proof evidence of
 /// `48 <= operand & 63`, which the one-endpoint step bounds only at zero.
 fn mask_case(integer: IntegerType) -> ([Proposition; 2], [Proposition; 1], ProofNode) {
     let facts = [
@@ -246,16 +246,16 @@ fn mask_case(integer: IntegerType) -> ([Proposition; 2], [Proposition; 1], Proof
 }
 
 #[test]
-fn whole_certificates_prove_the_sample_bounds_and_refuse_their_near_misses() {
+fn whole_proof_evidence_prove_the_sample_bounds_and_refuse_their_near_misses() {
     for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
         let integer = carrier(sign);
         let context = context(integer);
         let (facts, axioms, proof) = mask_case(integer);
-        check_certificate(&context, &proof.conclusion, &facts, &axioms, &proof).unwrap();
+        check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).unwrap();
         // One above the image's lower end.
         let mut near = proof.clone();
         near.conclusion = at_least(integer, RESULT, 49);
-        assert!(check_certificate(&context, &near.conclusion, &facts, &axioms, &near).is_err());
+        assert!(check_proof_evidence(&context, &near.conclusion, &facts, &axioms, &near).is_err());
 
         // `16 <= operand <= 31` gives `48 <= operand | 32 <= 63`.
         let facts = [
@@ -269,14 +269,14 @@ fn whole_certificates_prove_the_sample_bounds_and_refuse_their_near_misses() {
             assumption(facts[1].clone(), 1),
             assumption(facts[0].clone(), 0),
         );
-        check_certificate(&context, &upper.conclusion, &facts, &axioms, &upper).unwrap();
+        check_proof_evidence(&context, &upper.conclusion, &facts, &axioms, &upper).unwrap();
         let lower = bounded(
             integer,
             at_least(integer, RESULT, 48),
             assumption(facts[0].clone(), 0),
             assumption(facts[1].clone(), 1),
         );
-        check_certificate(&context, &lower.conclusion, &facts, &axioms, &lower).unwrap();
+        check_proof_evidence(&context, &lower.conclusion, &facts, &axioms, &lower).unwrap();
         for (near, mapped, other) in [
             (at_most(integer, RESULT, 62), 1, 0),
             (at_least(integer, RESULT, 49), 0, 1),
@@ -291,7 +291,7 @@ fn whole_certificates_prove_the_sample_bounds_and_refuse_their_near_misses() {
                 assumption(facts[other].clone(), other),
             );
             assert!(
-                check_certificate(&context, &proof.conclusion, &facts, &axioms, &proof).is_err()
+                check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).is_err()
             );
         }
     }
@@ -349,7 +349,7 @@ fn each_side_condition_is_needed() {
 
 #[test]
 fn one_bound_alone_still_takes_the_one_endpoint_step() {
-    // The older certificates are unchanged: a single bound maps as before
+    // The older proof evidence records are unchanged: a single bound maps as before
     // and is recorded as `IntegerAffineBound`.
     let integer = carrier(IntegerSign::Unsigned);
     let context = context(integer);
@@ -363,7 +363,7 @@ fn one_bound_alone_still_takes_the_one_endpoint_step() {
         },
     };
     let accepted =
-        accept_certificate(&context, &proof.conclusion, &facts, &axioms, &proof).unwrap();
+        accept_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).unwrap();
     assert!(
         accepted
             .rules
@@ -381,7 +381,7 @@ fn an_acceptance_records_the_checked_row_and_its_definition() {
     for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
         let integer = carrier(sign);
         let (facts, axioms, proof) = mask_case(integer);
-        let accepted = accept_certificate(
+        let accepted = accept_proof_evidence(
             &context(integer),
             &proof.conclusion,
             &facts,
@@ -461,7 +461,7 @@ fn the_operation_itself_can_be_the_target_with_no_definition() {
                     },
                 };
                 let accepted =
-                    accept_certificate(&context, &proof.conclusion, &facts, &[], &proof).unwrap();
+                    accept_proof_evidence(&context, &proof.conclusion, &facts, &[], &proof).unwrap();
                 assert!(
                     accepted
                         .rules

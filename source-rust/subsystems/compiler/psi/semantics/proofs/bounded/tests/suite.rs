@@ -4,8 +4,8 @@ mod common;
 
 #[path = "admission/source_checked_authority.rs"]
 mod source_checked_authority;
-#[path = "admission/theorem_certificate_admission.rs"]
-mod theorem_certificate_admission;
+#[path = "admission/theorem_proof_evidence_admission.rs"]
+mod theorem_proof_evidence_admission;
 
 #[path = "indexed_data/derivation.rs"]
 mod indexed_derivation;

@@ -15,7 +15,7 @@ Structured in **3 independently testable layers** (`BuildProduct::Package { name
 - Support native, mutual, and indexed inductives (`[I_0..I_{M-1}, C_0..C_{K-1}, I_0.rec..I_{M-1}.rec]`), strict positivity, universe predicativity (`level_leq`), recursor typing, and 1-step ι-reduction (`Nat`, `Even`/`Odd`, `Vec`, well-founded `Acc`).
 - Tested by Groups 6–8, 10 (4 twin groups).
 
-## Layer C — Quotients & Certificates (`quotient.omg`, `certificate.omg`)
+## Layer C — Quotients & Proof evidence records (`quotient.omg`, `proof_evidence.omg`)
 - Provide the 7-assumption quotient scheme and 13 checked theorems (`QUOTIENT_LIFT`, `QUOTIENT_TRANSPORT`, `QUOTIENT_COVERAGE`, etc.) with exact assumption closure.
-- Implement `MathematicalCertificate`, 3-color DAG cycle rejection, `verify_mathematical_certificate`, `strict_certificate_context` (`Squash` lifting), and `verify_mathematical_certificates` batch replay with prefix caching.
+- Implement `MathematicalProofEvidence`, 3-color DAG cycle rejection, `verify_mathematical_proof_evidence`, `strict_proof_evidence_context` (`Squash` lifting), and `verify_mathematical_proof_evidence` batch replay with prefix caching.
 - Tested by Groups 9, 12 (2 twin groups).

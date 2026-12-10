@@ -137,7 +137,7 @@ impl ProofValues for IdTable<ValueId, ValueRow> {
 #[cfg(test)]
 mod tests;
 
-/// A recipe for an ordinary certificate, owned by this preparation only.
+/// A recipe for an ordinary proof evidence, owned by this preparation only.
 /// Equations and derived facts cite fact positions instead of copying trees.
 #[derive(Debug)]
 enum Origin {

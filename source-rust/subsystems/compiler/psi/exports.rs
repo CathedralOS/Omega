@@ -84,8 +84,8 @@ pub use crate::machines::{
     TerminalRankedScc, Terminator, TrappingIntegerOperation, TrappingIntegerPrimitive,
     structural_parameter_position,
 };
-pub use crate::proofs::certificates::{
-    AdmissionEvidence, AdmissionKind, CertificateEnvelope, CorrelatedAffineBranchWitness,
+pub use crate::proofs::proof_evidence::{
+    AdmissionEvidence, AdmissionKind, ProofEvidenceEnvelope, CorrelatedAffineBranchWitness,
     CorrelatedAffineStepWitness, EvidenceRoute, IntegerAffineWitness, IntegerCastChainWitness,
     IntegerCorrelatedForbiddenRootWitness, PrimitiveJudgment, ProofNode, ProofRule,
     ProofSystemMarker,

@@ -12,7 +12,7 @@ use loading_and_sections.omg as wire;
 public const EVIDENCE_SEAL_DOMAIN_LEN: u64 = 36u64;
 
 public const VERIFY_OK: u8 = 0u8;
-public const VERIFY_ERR_EMPTY_WITH_CERT: u8 = 1u8;
+public const VERIFY_ERR_EMPTY_WITH_PROOF_EVIDENCE: u8 = 1u8;
 public const VERIFY_ERR_UNORDERED_DECLARATIONS: u8 = 2u8;
 public const VERIFY_ERR_INVALID_ORIGINS: u8 = 3u8;
 public const VERIFY_ERR_EMPTY_IDENTITY: u8 = 4u8;
@@ -126,22 +126,22 @@ public machine evidence_seal_intact(
     |wire|::bytes32_eq(actual, stored)
 }
 
-// Validate an identity-formation catalog roster: empty-certificate rule,
+// Validate an identity-formation catalog roster: empty-proof evidence rule,
 // strictly increasing declaration indices, matching origin/carrier counts,
 // non-inverted origin spans (`start <= end`), non-empty identities, and
 // in-bounds declaration indices. Mirrors `identity_formations.rs::receive_catalog`.
 public machine validate_identity_formation_rows(
     rows: @[IdentityFormationRow],
     origins: @[OriginSpan],
-    has_certificate: bool,
+    has_proof_evidence: bool,
     signature_len: u64
 ) -> u8
     terminates?
 {
     match rows.length == 0u64 {
         true ->
-            match has_certificate {
-                true -> VERIFY_ERR_EMPTY_WITH_CERT,
+            match has_proof_evidence {
+                true -> VERIFY_ERR_EMPTY_WITH_PROOF_EVIDENCE,
                 _ -> VERIFY_OK
             },
         _ -> check_row(rows, origins, signature_len, 0u64, false, 0u32)

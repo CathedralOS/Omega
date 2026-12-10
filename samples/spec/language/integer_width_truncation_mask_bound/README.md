@@ -3,7 +3,7 @@
 Fact: masking an unsigned 64-bit integer to its low byte (val & 255u64) establishes the exact byte-width upper bound (masked <= 255u64), discharging exact subtraction 255u64 - masked across all nine places.
 
 Owning Task: `integer truncation mask`
-Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer certificates](wiki/spec/terminal-psi/integer_certificates.md), and [Instruction selection](wiki/spec/resources/storage.md)
+Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
 
 This fact row demonstrates that masking an unsigned 64-bit integer to its low byte (`val & 255u64`) establishes the exact byte-width upper bound (`masked <= 255u64`) across all nine standard places. The compiler statically derives that clearing the upper 56 bits constrains the scalar to the interval `[0, 255]`, discharging exact unsigned subtraction `255u64 - masked` without underflow or overflow across both Terminal Psi and native targets.
 
@@ -26,7 +26,7 @@ differ in kind:
   therefore load-bearing, not decorative.
 - **Static refusal on a widened mask or range-admitting contract.** Widening the
   mask to `256u64`/`511u64`, or admitting a `requires`/`ensures` range up to
-  `511u64`, defeats the certificate and refuses with
+  `511u64`, defeats the proof evidence and refuses with
   `exact arithmetic in machine ... may overflow \`u64\``. All nine reject twins
   use this class.
 
@@ -76,22 +76,22 @@ Every reject twin fails closed with:
 
 - **Parent outcome:** `integer truncation mask` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation for byte-width integer truncation masking (`val & 255u64`) establishing the exact upper bound (`masked <= 255u64`), discharging exact subtraction `255u64 - masked` across all nine language transport places with differential agreement between Terminal Psi and native execution across hosted targets.
-- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#exact-subtraction), [Integer certificates](wiki/spec/terminal-psi/integer_certificates.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
+- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#exact-subtraction), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
 
 Full 8-layer specification and lowering evidence:
 
-- **Establishment:** Applying bitwise mask `val & 255u64` to any `u64` value `val` statically guarantees that the high 56 bits are cleared to zero and the result is constrained to `0 <= result <= 255u64`. The Omega arithmetic solver derives this exact range certificate directly from the bitwise AND mask without requiring manual runtime assertions or post-hoc caller equality guards (`transition x == 100`). Exact subtraction `255u64 - masked` is proved non-negative and free of underflow or overflow.
+- **Establishment:** Applying bitwise mask `val & 255u64` to any `u64` value `val` statically guarantees that the high 56 bits are cleared to zero and the result is constrained to `0 <= result <= 255u64`. The Omega arithmetic solver derives this exact range proof evidence directly from the bitwise AND mask without requiring manual runtime assertions or post-hoc caller equality guards (`transition x == 100`). Exact subtraction `255u64 - masked` is proved non-negative and free of underflow or overflow.
 - **Identity and lifetime:** The truncated scalar value `masked` maintains standard 64-bit unsigned integer value identity and carrier representation across expression evaluations, local variable assignments, parameter passing, and state transitions without loss of precision.
 - **Composition:** Byte-width mask bound preservation composes through all 9 standard places: local variable assignment (`local`), struct field wrapping (`field`), machine parameter passing (`parameter`), function call return value postcondition (`call_result`), match branch convergence join (`match_join`), named constant mask application (`const_name`), state transition arrival (`other_state`), forwarding machine delegation (`other_machine`), and target-scoped body candidates (`target_body`). Each `<place>/invalid/main.omg` differs solely in widening the mask or bound to `256u64`, causing `255u64 - masked` to fail closed.
 - **Soundness boundaries:** All nine `<place>/invalid/main.omg` reject twins fail closed at compile time with `exact arithmetic in machine ... may overflow \`u64\`` because `255u64 - 256u64` violates the unsigned range invariant for exact subtraction. The compiler soundly refuses any program where masked bounds cannot guarantee non-negative outcomes for exact subtraction.
-- **Checked-to-Terminal Psi lowering (`Psi 06–08`):** Bitwise AND expressions and exact range certificates lower cleanly into canonical Terminal Psi (`PSITERM\0`). Integer certificates retain the narrow range `[0, 255]` through intermediate optimization passes, and the Terminal Psi interpreter agrees with native execution on exit code 0.
+- **Checked-to-Terminal Psi lowering (`Psi 06–08`):** Bitwise AND expressions and exact range proof evidence records lower cleanly into canonical Terminal Psi (`PSITERM\0`). Integer proof evidence records retain the narrow range `[0, 255]` through intermediate optimization passes, and the Terminal Psi interpreter agrees with native execution on exit code 0.
 - **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):** Companion build rows bind `ProgramEntry` across all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`). Target layout planning evaluates `size_of<u64>() == 8` and `size_of<ByteCarrier>() == 8`. In `CallPlan` and `StatePlan`, 64-bit integer values pass in ABI general-purpose registers (`rcx`/`rdi`/`x0`).
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects 64-bit bitwise AND (`and reg, 255` on x86_64 / `and reg, reg, #255` on arm64 or `movzx` byte register instructions) and 64-bit exact subtraction (`sub`). Disjoint activation frames allocate standard stack slots, honoring worst-case stack usage (WCSU) and bounded activation claims (`committed <= bound`).
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Symbolic displacements resolve, basic blocks relax with offset reflow, machine-state footprint evidence validates, and direct PE/ELF/Mach-O images execute with exit code 0 across `windows_x86_64`, `linux_x86_64`, `macos_arm64`, and `linux_arm64` in full differential agreement with Terminal Psi.
 
 ## What remains open
 
-Dynamic symbolic masks with non-constant bit-widths, signed truncation sign-extension bounds, and multi-word integer mask certificates remain governed under the wider `integer truncation mask` roadmap.
+Dynamic symbolic masks with non-constant bit-widths, signed truncation sign-extension bounds, and multi-word integer mask proof evidence records remain governed under the wider `integer truncation mask` roadmap.
 
 Source checking also exercises selected contract equations whose entry premises
 project integer predicates. Exact application and premise context must survive

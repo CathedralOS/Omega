@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    AcceptedProofRule, MathematicalCoreDecision, ProofNode, ProofRule, accept_certificate,
+    AcceptedProofRule, MathematicalCoreDecision, ProofNode, ProofRule, accept_proof_evidence,
 };
 use semantic_vocabulary::{
     ContentPlaceVersion, PlaceId, PropositionContext, ScalarType, StructuralPlaceKind, ValueId,
@@ -27,7 +27,7 @@ fn goal(source: ScalarTerm, through: IeeeFloatFormat) -> Proposition {
     )
 }
 
-fn certificate(goal: &Proposition, equations: &[Proposition]) -> ProofNode {
+fn proof_evidence(goal: &Proposition, equations: &[Proposition]) -> ProofNode {
     ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::FloatMeaningNormalization(
@@ -107,7 +107,7 @@ fn meaning_identity_chains_need_only_the_assumptions_of_the_cited_equations() {
         equation(3, 4),
     ];
     let closure = |goal: &Proposition, proof: &ProofNode| {
-        let accepted = accept_certificate(&context, goal, &[], &equations, proof).unwrap();
+        let accepted = accept_proof_evidence(&context, goal, &[], &equations, proof).unwrap();
         let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
         receipt.assumption_closure
     };
@@ -124,17 +124,17 @@ fn meaning_identity_chains_need_only_the_assumptions_of_the_cited_equations() {
         equation(1, 5),
         equation(5, 1),
     ] {
-        assert_eq!(closure(&goal, &certificate(&goal, &equations)), cited);
+        assert_eq!(closure(&goal, &proof_evidence(&goal, &equations)), cited);
     }
     let goal = equation(1, 5);
     let disconnected = &equations[..5];
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &goal,
             &[],
             disconnected,
-            &certificate(&goal, disconnected)
+            &proof_evidence(&goal, disconnected)
         )
         .is_err()
     );
@@ -142,8 +142,8 @@ fn meaning_identity_chains_need_only_the_assumptions_of_the_cited_equations() {
 
 fn assert_cited_closure(context: &PropositionContext, goal: &Proposition, facts: &[Proposition]) {
     let receipt = |goal: &Proposition, facts: &[Proposition], node: &ProofNode| {
-        let certificate = accept_certificate(context, goal, &[], facts, node).unwrap();
-        let MathematicalCoreDecision::Judged(receipt) = certificate.mathematical_core;
+        let proof_evidence = accept_proof_evidence(context, goal, &[], facts, node).unwrap();
+        let MathematicalCoreDecision::Judged(receipt) = proof_evidence.mathematical_core;
         receipt.assumption_closure
     };
     let mut cited = facts.to_vec();
@@ -153,7 +153,7 @@ fn assert_cited_closure(context: &PropositionContext, goal: &Proposition, facts:
         rule: ProofRule::SemanticAxiom { index: facts.len() },
     };
     assert_eq!(
-        receipt(goal, facts, &certificate(goal, facts)),
+        receipt(goal, facts, &proof_evidence(goal, facts)),
         receipt(goal, &cited, &direct),
     );
 }
@@ -203,12 +203,12 @@ fn meaning_applications_use_only_the_cited_equalities() {
             .map(|(_, fact)| fact.clone())
             .collect();
         assert!(
-            accept_certificate(
+            accept_proof_evidence(
                 &context,
                 &goal,
                 &[],
                 &remaining,
-                &certificate(&goal, &remaining)
+                &proof_evidence(&goal, &remaining)
             )
             .is_err()
         );
@@ -304,7 +304,8 @@ fn conversion_roundtrips_use_only_the_cited_inputs_and_results() {
     );
     let closure = |goal: &Proposition, facts: &[Proposition]| {
         let accepted =
-            accept_certificate(&context, goal, &[], facts, &certificate(goal, facts)).unwrap();
+            accept_proof_evidence(&context, goal, &[], facts, &proof_evidence(goal, facts))
+                .unwrap();
         let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
         receipt.assumption_closure
     };
@@ -322,12 +323,12 @@ fn conversion_roundtrips_use_only_the_cited_inputs_and_results() {
     for premise in [widened, narrowed] {
         let one = [premise];
         assert!(
-            accept_certificate(
+            accept_proof_evidence(
                 &context,
                 &same_source,
                 &[],
                 &one,
-                &certificate(&same_source, &one)
+                &proof_evidence(&same_source, &one)
             )
             .is_err()
         );
@@ -335,14 +336,14 @@ fn conversion_roundtrips_use_only_the_cited_inputs_and_results() {
 }
 
 #[test]
-fn roundtrip_certificate_cites_only_the_live_equation_and_refuses_forged_children() {
+fn roundtrip_proof_evidence_cites_only_the_live_equation_and_refuses_forged_children() {
     let narrow = value(1, IeeeFloatFormat::Binary32);
     let wide = value(2, IeeeFloatFormat::Binary64);
     let equation = widening(narrow, wide.clone());
     let desired = goal(wide.clone(), IeeeFloatFormat::Binary32);
-    let proof = certificate(&desired, std::slice::from_ref(&equation));
+    let proof = proof_evidence(&desired, std::slice::from_ref(&equation));
     let axioms = [equation.clone(), Proposition::Truth];
-    let accepted = accept_certificate(&context(), &desired, &[], &axioms, &proof).unwrap();
+    let accepted = accept_proof_evidence(&context(), &desired, &[], &axioms, &proof).unwrap();
     assert_eq!(accepted.semantic_axioms.len(), 1);
     assert_eq!(accepted.semantic_axioms[0].index, 0);
     assert!(accepted.assumptions.is_empty());
@@ -356,30 +357,30 @@ fn roundtrip_certificate_cites_only_the_live_equation_and_refuses_forged_childre
         accepted.mathematical_core,
         MathematicalCoreDecision::Judged(_)
     ));
-    let missing = certificate(&desired, &[]);
-    assert!(accept_certificate(&context(), &desired, &[], &axioms, &missing).is_err());
+    let missing = proof_evidence(&desired, &[]);
+    assert!(accept_proof_evidence(&context(), &desired, &[], &axioms, &missing).is_err());
     let mut forged = proof.clone();
     let ProofRule::FloatMeaningNormalization(children) = &mut forged.rule else {
         unreachable!()
     };
     std::sync::Arc::make_mut(&mut children[0]).rule = ProofRule::SemanticAxiom { index: 1 };
-    assert!(accept_certificate(&context(), &desired, &[], &axioms, &forged).is_err());
+    assert!(accept_proof_evidence(&context(), &desired, &[], &axioms, &forged).is_err());
     let mut unrelated = proof.clone();
     unrelated.conclusion = goal(
         value(3, IeeeFloatFormat::Binary64),
         IeeeFloatFormat::Binary32,
     );
     assert!(
-        accept_certificate(&context(), &unrelated.conclusion, &[], &axioms, &unrelated).is_err()
+        accept_proof_evidence(&context(), &unrelated.conclusion, &[], &axioms, &unrelated).is_err()
     );
     let arbitrary_wide = widening(value(3, IeeeFloatFormat::Binary64), wide);
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context(),
             &desired,
             &[],
             std::slice::from_ref(&arbitrary_wide),
-            &certificate(&desired, std::slice::from_ref(&arbitrary_wide))
+            &proof_evidence(&desired, std::slice::from_ref(&arbitrary_wide))
         )
         .is_err()
     );
@@ -388,12 +389,12 @@ fn roundtrip_certificate_cites_only_the_live_equation_and_refuses_forged_childre
         IeeeFloatFormat::Binary64,
     );
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context(),
             &wrong_type,
             &[],
             &[],
-            &certificate(&wrong_type, &[])
+            &proof_evidence(&wrong_type, &[])
         )
         .is_err()
     );
@@ -431,23 +432,23 @@ fn meaning_normalization_keeps_storage_versions_and_ieee_relations_separate() {
     .unwrap();
     let current_goal = goal(current, IeeeFloatFormat::Binary32);
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &current_goal,
             &[],
             std::slice::from_ref(&equation),
-            &certificate(&current_goal, std::slice::from_ref(&equation))
+            &proof_evidence(&current_goal, std::slice::from_ref(&equation))
         )
         .is_ok()
     );
     let entry_goal = goal(entry, IeeeFloatFormat::Binary32);
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &entry_goal,
             &[],
             std::slice::from_ref(&equation),
-            &certificate(&entry_goal, std::slice::from_ref(&equation))
+            &proof_evidence(&entry_goal, std::slice::from_ref(&equation))
         )
         .is_err()
     );
@@ -458,12 +459,12 @@ fn meaning_normalization_keeps_storage_versions_and_ieee_relations_separate() {
         IeeeFloatFormat::Binary32,
     );
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &PropositionContext::default(),
             &lossy,
             &[],
             &[],
-            &certificate(&lossy, &[])
+            &proof_evidence(&lossy, &[])
         )
         .is_err()
     );
@@ -472,12 +473,12 @@ fn meaning_normalization_keeps_storage_versions_and_ieee_relations_separate() {
         IeeeFloatFormat::Binary32,
     );
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &PropositionContext::default(),
             &exact,
             &[],
             &[],
-            &certificate(&exact, &[])
+            &proof_evidence(&exact, &[])
         )
         .is_ok()
     );
@@ -498,12 +499,12 @@ fn meaning_normalization_keeps_storage_versions_and_ieee_relations_separate() {
         IeeeFloatValue::Binary64(1 << 63),
     );
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &PropositionContext::default(),
             &different_zeros,
             &[],
             &[],
-            &certificate(&different_zeros, &[])
+            &proof_evidence(&different_zeros, &[])
         )
         .is_err()
     );
@@ -518,12 +519,12 @@ fn meaning_normalization_keeps_storage_versions_and_ieee_relations_separate() {
         ),
     ] {
         let nan_meanings = literal_equality(left, right);
-        let accepted = accept_certificate(
+        let accepted = accept_proof_evidence(
             &PropositionContext::default(),
             &nan_meanings,
             &[],
             &[],
-            &certificate(&nan_meanings, &[]),
+            &proof_evidence(&nan_meanings, &[]),
         )
         .unwrap();
         let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
@@ -536,12 +537,12 @@ fn meaning_normalization_keeps_storage_versions_and_ieee_relations_separate() {
         right: ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0x7ff8_0000_0000_0001)),
     };
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &PropositionContext::default(),
             &nan_equal,
             &[],
             &[],
-            &certificate(&nan_equal, &[])
+            &proof_evidence(&nan_equal, &[])
         )
         .is_err()
     );
@@ -660,12 +661,12 @@ fn closed_float_conversions_compute_without_an_assumed_rule() {
         };
         let goal = equation(expected);
         let accepted =
-            accept_certificate(&context, &goal, &[], &[], &certificate(&goal, &[])).unwrap();
+            accept_proof_evidence(&context, &goal, &[], &[], &proof_evidence(&goal, &[])).unwrap();
         let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
         assert_eq!(receipt.assumption_closure, 0);
         let changed = equation(wrong);
         assert!(matches!(
-            accept_certificate(&context, &changed, &[], &[], &certificate(&changed, &[])),
+            accept_proof_evidence(&context, &changed, &[], &[], &proof_evidence(&changed, &[])),
             Err(crate::ProofError::FloatMeaningNormalization(_))
         ));
     }
@@ -765,12 +766,12 @@ fn normalization_matches_independent_exhaustive_miniature_arithmetic() {
         let wide_value = value(2, IeeeFloatFormat::Binary64);
         let equation = widening(source, wide_value.clone());
         let desired = goal(wide_value, IeeeFloatFormat::Binary32);
-        accept_certificate(
+        accept_proof_evidence(
             &context(),
             &desired,
             &[],
             std::slice::from_ref(&equation),
-            &certificate(&desired, std::slice::from_ref(&equation)),
+            &proof_evidence(&desired, std::slice::from_ref(&equation)),
         )
         .unwrap();
         count += 1;
@@ -874,12 +875,12 @@ fn multiply_then_add_matches_separate_multiply_and_add_but_not_fused_multiply_ad
         )
         .unwrap();
         let facts = [eq_mul, eq_add];
-        let accepted = accept_certificate(
+        let accepted = accept_proof_evidence(
             &ctx,
             &goal_mta,
             &[],
             &facts,
-            &certificate(&goal_mta, &facts),
+            &proof_evidence(&goal_mta, &facts),
         )
         .unwrap();
         let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
@@ -887,12 +888,12 @@ fn multiply_then_add_matches_separate_multiply_and_add_but_not_fused_multiply_ad
         assert_eq!(receipt.assumption_closure, 5);
         assert!(!AcceptedProofRule::FloatMeaningNormalization.is_provisional());
         assert!(
-            accept_certificate(
+            accept_proof_evidence(
                 &ctx,
                 &goal_fma,
                 &[],
                 &facts,
-                &certificate(&goal_fma, &facts)
+                &proof_evidence(&goal_fma, &facts)
             )
             .is_err()
         );
@@ -932,7 +933,7 @@ fn closed_float_operations_across_catalog_derive_with_zero_assumptions() {
             )
         };
         let good = eq(expected);
-        let accepted = accept_certificate(&ctx, &good, &[], &[], &certificate(&good, &[]))
+        let accepted = accept_proof_evidence(&ctx, &good, &[], &[], &proof_evidence(&good, &[]))
             .unwrap_or_else(|e| panic!("{label}: expected kernel acceptance, got {e:?}"));
         let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
         assert_eq!(
@@ -941,7 +942,7 @@ fn closed_float_operations_across_catalog_derive_with_zero_assumptions() {
         );
         let bad = eq(wrong);
         assert!(
-            accept_certificate(&ctx, &bad, &[], &[], &certificate(&bad, &[])).is_err(),
+            accept_proof_evidence(&ctx, &bad, &[], &[], &proof_evidence(&bad, &[])).is_err(),
             "{label}: wrong result must be rejected"
         );
     };
@@ -1264,7 +1265,7 @@ fn combined_congruence_roundtrip_and_closed_eval_derive_without_rule_axioms() {
     use FloatSemanticValueKind::{Format, Meaning};
     use IeeeFloatFormat::{Binary32, Binary64};
     use IeeeFloatValue::Binary64 as F64;
-    use mathematical_kernel::{Term, certificate_assumption_closure};
+    use mathematical_kernel::{Term, proof_evidence_assumption_closure};
     use numerics::float_projection::FloatProjectionOperation;
     use semantic_vocabulary::FloatMeaningSlot;
 
@@ -1309,12 +1310,12 @@ fn combined_congruence_roundtrip_and_closed_eval_derive_without_rule_axioms() {
         .unwrap(),
     );
     let facts = [eq_x.clone(), eq_y];
-    let proof = certificate(&add_goal, &facts);
-    let accepted = accept_certificate(&ctx64, &add_goal, &[], &facts, &proof).unwrap();
+    let proof = proof_evidence(&add_goal, &facts);
+    let accepted = accept_proof_evidence(&ctx64, &add_goal, &[], &facts, &proof).unwrap();
     let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
     assert_eq!(receipt.assumption_closure, 2);
     // Verify zero Pi-typed rule_instance / CoreLaw assumptions in the kernel closure.
-    let denoted = crate::verify_bounded_certificate(
+    let denoted = crate::verify_bounded_proof_evidence(
         &ctx64,
         &add_goal,
         &[],
@@ -1323,12 +1324,12 @@ fn combined_congruence_roundtrip_and_closed_eval_derive_without_rule_axioms() {
         &mut crate::Budget::new(crate::DEFAULT_CONVERSION_STEPS),
     )
     .unwrap();
-    for decl_idx in certificate_assumption_closure(&denoted.arena, &denoted.certificate) {
+    for decl_idx in proof_evidence_assumption_closure(&denoted.arena, &denoted.proof_evidence) {
         assert!(
             !matches!(
                 denoted
                     .arena
-                    .get(denoted.certificate.signature[decl_idx as usize].ty),
+                    .get(denoted.proof_evidence.signature[decl_idx as usize].ty),
                 Term::Pi { .. }
             ),
             "unexpected Pi-typed rule assumption at decl {decl_idx}"
@@ -1336,12 +1337,12 @@ fn combined_congruence_roundtrip_and_closed_eval_derive_without_rule_axioms() {
     }
     // Missing second premise must reject.
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &ctx64,
             &add_goal,
             &[],
             std::slice::from_ref(&eq_x),
-            &certificate(&add_goal, std::slice::from_ref(&eq_x))
+            &proof_evidence(&add_goal, std::slice::from_ref(&eq_x))
         )
         .is_err()
     );
@@ -1401,8 +1402,8 @@ fn combined_congruence_roundtrip_and_closed_eval_derive_without_rule_axioms() {
         4,
         5,
     ));
-    let nested_proof = certificate(&nested_goal, std::slice::from_ref(&eq_widen));
-    let accepted = accept_certificate(
+    let nested_proof = proof_evidence(&nested_goal, std::slice::from_ref(&eq_widen));
+    let accepted = accept_proof_evidence(
         &ctx_mix,
         &nested_goal,
         &[],
@@ -1414,12 +1415,12 @@ fn combined_congruence_roundtrip_and_closed_eval_derive_without_rule_axioms() {
     assert_eq!(receipt.assumption_closure, 2);
     // Without the widening premise, narrowing an arbitrary f64 does not cancel.
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &ctx_mix,
             &nested_goal,
             &[],
             &[],
-            &certificate(&nested_goal, &[])
+            &proof_evidence(&nested_goal, &[])
         )
         .is_err()
     );
@@ -1484,19 +1485,25 @@ fn ieee_comparisons_transport_proved_meanings_without_equating_raw_values() {
             let goal = comparison(kind, x.clone());
             let proof = make_proof(goal.clone());
             let axioms = std::slice::from_ref(&equation);
-            let accepted = accept_certificate(&context, &goal, &[], axioms, &proof).unwrap();
+            let accepted = accept_proof_evidence(&context, &goal, &[], axioms, &proof).unwrap();
             assert!(matches!(
                 accepted.mathematical_core,
                 MathematicalCoreDecision::Judged(_)
             ));
-            assert!(accept_certificate(&context, &goal, &[], &[], &proof).is_err());
+            assert!(accept_proof_evidence(&context, &goal, &[], &[], &proof).is_err());
             for wrong in [
                 comparison(kind.negated(), x.clone()),
                 Proposition::Equal(x.clone(), source.clone()),
             ] {
                 assert!(
-                    accept_certificate(&context, &wrong, &[], axioms, &make_proof(wrong.clone()))
-                        .is_err()
+                    accept_proof_evidence(
+                        &context,
+                        &wrong,
+                        &[],
+                        axioms,
+                        &make_proof(wrong.clone())
+                    )
+                    .is_err()
                 );
             }
         }

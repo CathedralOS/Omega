@@ -191,7 +191,7 @@ pub struct CallableResultRefinementError {
 }
 
 /// Validate the declared runtime account and each selected body's actual
-/// result. Logical certificates cannot stand in for returned-storage proof.
+/// result. Logical proof evidence records cannot stand in for returned-storage proof.
 pub fn validate_callable_result_refinements(
     module: &TerminalModule,
 ) -> Result<(), CallableResultRefinementError> {
@@ -803,7 +803,7 @@ pub fn descriptor_refinement_goals(
 }
 
 /// Receiving admission reconstructs every goal from the current catalog and
-/// checks its certificate in the ordinary kernel, with no ambient assumptions.
+/// checks its proof evidence in the ordinary kernel, with no ambient assumptions.
 pub fn validate_descriptor_refinement_evidence(
     module: &TerminalModule,
 ) -> Result<Vec<proof_admission::AcceptedFact>, &'static str> {
@@ -819,18 +819,18 @@ pub fn validate_descriptor_refinement_evidence(
     for descriptor in &module.execution.callables.descriptors {
         let goals = descriptor_refinement_goals(module, descriptor.id)?;
         if goals.len() != descriptor.refinement_evidence.len() {
-            return Err("descriptor refinement has missing or extra proof certificates");
+            return Err("descriptor refinement has missing or extra proof evidence records");
         }
         let context = callable_refinement_context(module, descriptor.contract)?;
-        for ((id, goal), certificate) in goals.into_iter().zip(&descriptor.refinement_evidence) {
+        for ((id, goal), proof_evidence) in goals.into_iter().zip(&descriptor.refinement_evidence) {
             let Err(position) = retained_ids.binary_search(&id) else {
                 return Err("descriptor refinements alias an obligation identity");
             };
             retained_ids.insert(position, id);
             accepted.push(proof_admission::verify_obligation(&context,
                 &proof_admission::Obligation { id, proposition: goal.proposition, class: proof_admission::ObligationClass::Derivable },
-                &[], &[], proof_admission::EvidenceRoute::CertificateDerived(certificate.as_ref()))
-                .map_err(|_| "descriptor contract refinement certificate does not establish its reconstructed goal")?);
+                &[], &[], proof_admission::EvidenceRoute::ProofEvidenceDerived(proof_evidence.as_ref()))
+                .map_err(|_| "descriptor contract refinement proof evidence does not establish its reconstructed goal")?);
         }
     }
     Ok(accepted)

@@ -539,7 +539,7 @@ pub(super) fn eval_closed_math(
     ClosedIntegerEvaluator::default()
         .evaluate_closed(term)
         .map_err(|e| {
-            BoundedDenotationError::Certificate(ProofError::PrimitiveJudgment(
+            BoundedDenotationError::ProofEvidence(ProofError::PrimitiveJudgment(
                 KernelError::ClosedIntegerEvaluation(e),
             ))
         })

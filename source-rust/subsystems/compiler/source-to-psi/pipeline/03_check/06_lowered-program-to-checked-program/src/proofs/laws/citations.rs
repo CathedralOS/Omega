@@ -67,7 +67,7 @@ pub(crate) fn projected_representatives(
 /// products under: the licenses stated before the law. That keeps a law out
 /// of its own proof and keeps two laws from resting on each other. The search
 /// puts each law it uses into the proof term, so a wrong license fails the
-/// kernel's check and the certificate names every law the proof relied on.
+/// kernel's check and the proof evidence names every law the proof relied on.
 pub(super) fn licenses(
     arena: &mut TermArena,
     declarations: &[Declaration],

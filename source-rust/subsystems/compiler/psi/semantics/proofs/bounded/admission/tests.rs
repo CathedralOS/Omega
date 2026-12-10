@@ -5,10 +5,10 @@ use super::{
 };
 use semantic_vocabulary::{ProfileDecisionId, PropositionId};
 #[test]
-fn borrowed_certificates_keep_identity_and_check_the_actual_premises() {
+fn borrowed_proof_evidence_keep_identity_and_check_the_actual_premises() {
     let context = PropositionContext::default();
     let goal = Proposition::Atom(PropositionId::new(6).unwrap());
-    let owned = EvidenceRoute::CertificateDerived(super::CertificateEnvelope {
+    let owned = EvidenceRoute::ProofEvidenceDerived(super::ProofEvidenceEnvelope {
         identity: EvidenceIdentity::new(7).unwrap(),
         proof_system_marker: ProofSystemMarker::CURRENT,
         proof: crate::ProofNode {
@@ -16,7 +16,7 @@ fn borrowed_certificates_keep_identity_and_check_the_actual_premises() {
             rule: crate::ProofRule::Assumption { index: 0 },
         },
     });
-    let EvidenceRoute::CertificateDerived(stored) = &owned else {
+    let EvidenceRoute::ProofEvidenceDerived(stored) = &owned else {
         unreachable!()
     };
     let borrowed = stored.as_ref();
@@ -32,11 +32,11 @@ fn borrowed_certificates_keep_identity_and_check_the_actual_premises() {
         &query,
         assumptions,
         &[],
-        EvidenceRoute::CertificateDerived(borrowed),
+        EvidenceRoute::ProofEvidenceDerived(borrowed),
     )
     .unwrap();
     assert_eq!(through_route, through_envelope);
-    let super::AcceptedFactRoute::CertificateDerived { acceptance, .. } = &through_route.route
+    let super::AcceptedFactRoute::ProofEvidenceDerived { acceptance, .. } = &through_route.route
     else {
         unreachable!()
     };
@@ -47,7 +47,7 @@ fn borrowed_certificates_keep_identity_and_check_the_actual_premises() {
     let wrong = [Proposition::Atom(PropositionId::new(8).unwrap())];
     assert!(matches!(
         verify_obligation(&context, &query, &wrong, &[], owned.as_ref()),
-        Err(EvidenceError::Certificate(
+        Err(EvidenceError::ProofEvidence(
             crate::ProofError::AssumptionConclusionMismatch(0, _)
         ))
     ));

@@ -10,7 +10,7 @@ The witness exercises the applicable requirement layers:
 - Identity and lifetime: immutable erased evidence keeps its exact source carrier, current binder and capture tuple; changed captures and indices reject.
 - Composition: constructor evidence crosses local construction, a generic call/result, an erased parameter, case dispatch, recursive theorem citation and the executing consumer. The alpha-renamed and two-node positive controls challenge identity and recursive substitution. These are mechanism-based witnesses; duplicating identical proof-only transports adds no distinct layout or ABI obligation.
 - Soundness boundaries: the transport retains checked terms, source associations, keys, exact assumption closures and receiving grants for independent verification. Source negatives separately challenge payloads, indices, capture, false invariants, missing bounds, preconditions, termination and forbidden runtime elimination. Higher-order negative recursion is covered at the existing kernel boundary; source function-field syntax is not invented as a positivity test.
-- Psi 06–08: erased values supply no executable read, field, cleanup or runtime control; the serialized artifact preserves mathematical certificates and cited roots for canonical decode and independent receiving. The consumer executes through the Terminal interpreter.
+- Psi 06–08: erased values supply no executable read, field, cleanup or runtime control; the serialized artifact preserves mathematical proof evidence records and cited roots for canonical decode and independent receiving. The consumer executes through the Terminal interpreter.
 - Omega 00–02: the ordinary hosted Build/ProgramEntry and existing scalar call/layout paths settle the consumer. Erased evidence introduces no new physical argument lane or provider.
 - Omega 03–06: ordinary scalar instruction selection, register homes and bounded activation realize the consumer; proof-only recursion is erased after its separate totality check. This change makes no new physical recursive-frame claim.
 - Omega 07–09 and emission: the normal Linux x86_64 ELF emission and Terminal execution agree on the authored result. The source retains all four hosted ProgramEntry bindings; only Linux x86_64 execution was measured here.
@@ -19,7 +19,7 @@ Measured on Linux x86_64 with integrated producer 11 and receiver runner 14 (for
 
 The affected ordinary constant-recursion canary also ran with native/interpreter exit 70 in 31.908s. Integration exposed a genuine ordinary-ranking phase gap: body completion reset pending default evidence. The compiler now rebuilds that evidence at body completion using exact resolved source builtin identities. The strict canary gate still reports a performance slowdown against its historical 9.085s row; semantic agreement does not erase that timing observation. The six-program capture completed in 162.875s wall time and retained twelve artifact files (4,519,223 bytes).
 
-The canonical artifact is 740,824 bytes (740,695 semantic bytes) and contains 81 mathematical declarations, two cited roots, two carriers and one actual argument. Root certificates are 12,522 and 12,575 bytes; their decoded arenas contain 1,206 and 1,211 slots, with exact assumption closures of 17 and 14. Root verification used 45,042 steps in 321.987ms; actual-argument verification used 45,109 steps in 231.921ms, under the unchanged default 65,536-step budget. Decode took 5.495ms. The producer source arena retained 6,839,578 slots, including scratch terms; this is not a compact syntax count and is separate from serialized certificate size. These are measurements of this witness, not a general performance claim.
+The canonical artifact is 740,824 bytes (740,695 semantic bytes) and contains 81 mathematical declarations, two cited roots, two carriers and one actual argument. Root proof evidence records are 12,522 and 12,575 bytes; their decoded arenas contain 1,206 and 1,211 slots, with exact assumption closures of 17 and 14. Root verification used 45,042 steps in 321.987ms; actual-argument verification used 45,109 steps in 231.921ms, under the unchanged default 65,536-step budget. Decode took 5.495ms. The producer source arena retained 6,839,578 slots, including scratch terms; this is not a compact syntax count and is separate from serialized proof evidence size. These are measurements of this witness, not a general performance claim.
 
 That historical evidence establishes closed construction in the direct all-Value, zero/one-child fragment. The open-constructor row below adds its own source and receiving evidence. Stronger existing Rust-built schemes remain separate from source delivery.
 
@@ -60,10 +60,10 @@ still retire changed addressable storage. Runtime result contracts remain ordina
 exit obligations, separately from terminating Unit-valued induction citations.
 
 Closed instantiated carrier applications retain an ordinary checked function
-certificate and exact proof-formal positions. Invocation inputs and edge-bound
+proof evidence and exact proof-formal positions. Invocation inputs and edge-bound
 block inputs use distinct namespaces. The independent receiver checks each
 function domain and result against source-formed carrier keys, checks the exact
-caller/callee contracts and rosters, requires empty certificate context and grants
+caller/callee contracts and rosters, requires empty proof evidence context and grants
 only existing source assumptions. The source fixture additionally compares the
 portable invocation roster directly with checked-source callable entries and
 requires their mathematical carrier rows. No structural fallback supplies missing
@@ -160,7 +160,7 @@ Applicable requirement obligations for this row:
   functions applied to exact erased formals. Invocation inputs remain distinct
   from edge-bound block inputs. Preserve theorem roots and source associations
   in canonical Terminal Psi; runtime transports contain only the scalar result.
-  Open certificate contexts remain refused. Current Terminal execution and
+  Open proof evidence contexts remain refused. Current Terminal execution and
   independently source-bound receiving pass on Linux x86_64.
 - **Omega 00–02:** all positive Build files bind the four hosted ProgramEntry
   requirements. The scalar result uses the existing u64 layout and call plan;

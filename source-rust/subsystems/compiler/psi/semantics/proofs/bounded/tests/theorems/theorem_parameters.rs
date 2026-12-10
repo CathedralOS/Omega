@@ -60,13 +60,13 @@ fn fixed_subjects_carrier_bounds_and_even_unused_premises_are_bound() {
         &mut Budget::default(),
     )
     .expect("the exact carrier supplies nonnegativity for arbitrary u8 inputs");
-    let certificate = &theorem.denotation.certificate;
-    assert!(certificate.context.is_empty());
+    let proof_evidence = &theorem.denotation.proof_evidence;
+    assert!(proof_evidence.context.is_empty());
     assert!(
         theorem.denotation.assumptions.is_empty(),
         "the derivation did not use the authored premise"
     );
-    let mut body = certificate.expected;
+    let mut body = proof_evidence.expected;
     let mut domains = Vec::new();
     while let Term::Pi { domain, codomain } = theorem.denotation.arena.get(body) {
         domains.push(domain);
@@ -86,12 +86,12 @@ fn fixed_subjects_carrier_bounds_and_even_unused_premises_are_bound() {
         Term::Squash { .. }
     ));
     let context = Context::empty()
-        .with_signature(Signature::from_declarations(certificate.signature.clone()));
+        .with_signature(Signature::from_declarations(proof_evidence.signature.clone()));
     assert!(
         infer_sort(
             &mut theorem.denotation.arena,
             &context,
-            certificate.expected,
+            proof_evidence.expected,
             &mut Budget::default()
         )
         .unwrap()
@@ -225,19 +225,19 @@ fn a_hypothesis_binds_between_the_subjects_and_the_premises() {
         &mut Budget::default(),
     )
     .expect("the proof need not use its hypothesis");
-    let certificate = &theorem.denotation.certificate;
-    let proved = domains(&theorem.denotation.arena, certificate.expected);
+    let proof_evidence = &theorem.denotation.proof_evidence;
+    let proved = domains(&theorem.denotation.arena, proof_evidence.expected);
     assert_eq!(proved.len(), 4, "the proof binds the same hypothesis");
     assert!(matches!(
         theorem.denotation.arena.get(proved[3]),
         Term::Pi { .. }
     ));
     let context = Context::empty()
-        .with_signature(Signature::from_declarations(certificate.signature.clone()));
+        .with_signature(Signature::from_declarations(proof_evidence.signature.clone()));
     infer_sort(
         &mut theorem.denotation.arena,
         &context,
-        certificate.expected,
+        proof_evidence.expected,
         &mut Budget::default(),
     )
     .expect("the hypothesis's declarations arrive with it");

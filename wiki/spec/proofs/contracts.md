@@ -110,7 +110,7 @@ For operands `x` and `y` of the same builtin computational integer type `T`
 proves `|proof|::Identity::<T>(x, y)`, and conversely. The comparison still
 returns a Boolean. Cross-type comparisons such as `7i == 7u` are true, but
 operands of different types cannot form one identity. See
-[integer equality certificates](../terminal-psi/integer_certificates.md#same-type-integer-identity).
+[integer equality proof evidence records](../terminal-psi/integer_proof_evidence.md#same-type-integer-identity).
 
 Synthesized structural equality is proof-transparent through its checked body: a
 true record comparison implies each selected field comparison, and a true sum
@@ -822,9 +822,9 @@ switching between `a < b` and `a + 1 <= b`, and contradicting unreachable paths.
 **Range propagation.** Each integer defined by add, subtract, multiply, divide,
 remainder, shift, or cast receives bounds from its operands' tightest
 order-reasoning literal bounds, once in definition order, via
-[`IntegerAffineBound`](../terminal-psi/integer_certificates.md#integeraffinebound).
+[`IntegerAffineBound`](../terminal-psi/integer_proof_evidence.md#integeraffinebound).
 Those bounds feed back into order reasoning. Any
-[canonical scalar goal](../terminal-psi/integer_certificates.md#canonical-scalar-goals)
+[canonical scalar goal](../terminal-psi/integer_proof_evidence.md#canonical-scalar-goals)
 (such as exact-operation representability or a nonzero divisor) established by
 these bounds is in the floor.
 
@@ -845,8 +845,8 @@ machine body size, so the floor has no search allowance and ignores the
 [proof-work policy](../build/configuration.md#proof-work-policy) while still
 counting as compiler work.
 
-**Evidence.** Floor discharges emit the same kernel-checked certificates from
-the [elementary rules](../terminal-psi/integer_certificates.md#elementary-certificate-rules)
+**Evidence.** Floor discharges emit the same kernel-checked proof evidence records from
+the [elementary rules](../terminal-psi/integer_proof_evidence.md#elementary-proof-evidence-rules)
 as any other proof; the floor specifies what must be proved, not how it is
 represented.
 
@@ -867,16 +867,16 @@ provenance-bearing dependencies stay explicit in source even when unique.
 
 The checker may replay a specified total procedure, whereas partial or heuristic
 search must emit evidence checked without repeating the search. Any replayed
-normalizer is trusted checker code unless it produces a lower-level certificate
+normalizer is trusted checker code unless it produces a lower-level proof evidence
 (totality alone never proves soundness). Normalization cites its exact
 conformance and laws and inherits their full assumption closure.
 
-Local checking may emit a kernel certificate verified against the exact
+Local checking may emit a kernel proof evidence record verified against the exact
 question; artifact encodings may carry it, though receipt grants no authority
-and requires no replay. Build review synopses from that checked certificate and
+and requires no replay. Build review synopses from that checked proof evidence and
 its source-attribution metadata—never from a separate reconstruction—reporting
-certificate identity, recursive components, implicit closure rules, cited laws,
-and trust closure. The synopsis explains; the complete certificate and checked
+proof evidence identity, recursive components, implicit closure rules, cited laws,
+and trust closure. The synopsis explains; the complete proof evidence and checked
 question stay authoritative.
 
 [Quotients](quotients.md) governs representative independence, selected theorem

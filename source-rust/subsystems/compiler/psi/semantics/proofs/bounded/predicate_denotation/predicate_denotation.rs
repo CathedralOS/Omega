@@ -11,7 +11,7 @@ use semantic_vocabulary::{
     Proposition, PropositionContext, PropositionError, ScalarTerm, ScalarType,
 };
 
-use crate::{ProofError, ProofNode, check_certificate};
+use crate::{ProofError, ProofNode, check_proof_evidence};
 use closed_predicates::PredicateBudget as Budget;
 
 pub(crate) use semantic_vocabulary::{scalar_term_binary_operands, scalar_term_unary_operand};
@@ -78,7 +78,7 @@ impl CheckedPredicateDenotations<'_> {
         &self.semantic_axioms
     }
 
-    pub fn check_certificate(
+    pub fn check_proof_evidence(
         &self,
         context: &PropositionContext,
         proof: &ProofNode,
@@ -91,7 +91,7 @@ impl CheckedPredicateDenotations<'_> {
                 .validate(proposition)
                 .map_err(PredicateDenotationError::Malformed)?;
         }
-        check_certificate(
+        check_proof_evidence(
             context,
             &self.goal,
             &self.requirements,

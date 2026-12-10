@@ -166,7 +166,7 @@ pub enum RefusalReason {
     /// (`wiki/spec/language/dependent_values.md`: "If zero satisfies the
     /// default domain, the value is zero-constructible. Otherwise the type is
     /// gated: construction or checked qualification must establish the domain
-    /// before observation."). Structural check with no certificate.
+    /// before observation."). Structural check with no proof evidence.
     ///
     /// Also covers two sum checks: reading a case payload without proving that
     /// case on every path (structural_access.md: "Each `Case` step requires
@@ -224,7 +224,7 @@ pub enum UnprovedCause {
     /// The prover has no rule for this goal form (such as non-integer orders or
     /// unsupported propositions) and cannot decide it.
     NoRuleForGoalForm,
-    /// The proof kernel refused the certificate ("an invalid certificate is `Reject`").
+    /// The proof kernel refused the proof evidence ("an invalid proof evidence record is `Reject`").
     KernelRefused,
     /// A normal return failed to prove a published `ensures` clause.
     ReturnDoesNotEstablish,
@@ -241,7 +241,7 @@ impl UnprovedCause {
             Self::GoalStepsExhausted { .. } => "proof search step budget exhausted",
             Self::NoDerivation => "no proof found from the facts available here",
             Self::NoRuleForGoalForm => "the prover has no rule for this form of goal",
-            Self::KernelRefused => "invalid proof: the proof kernel refused the certificate",
+            Self::KernelRefused => "invalid proof: the proof kernel refused the proof evidence",
             Self::ReturnDoesNotEstablish => "not shown to hold on every normal return",
         }
     }

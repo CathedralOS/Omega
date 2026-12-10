@@ -72,7 +72,7 @@ fn an_assigned_scalar_formal_is_judged_by_the_value_it_was_assigned() {
     let safeties = verdicts(&elaboration, &result, 1, safety);
     assert_eq!(safeties.len(), 2);
     for (obligation, verdict) in safeties {
-        assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     // The entry bound is no longer the formal's: the addend that fits a
     // value of at most 10 does not fit the assigned one.
@@ -175,7 +175,7 @@ fn an_assigned_local_fixed_by_a_closed_term_meets_a_callee_bound() {
     let requirements = verdicts(&elaboration, &result, 1, requirement);
     assert_eq!(requirements.len(), 2);
     for (obligation, verdict) in requirements {
-        assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     // One below the value the argument holds is not met.
     let (elaboration, result) = run(vec![main(), scaled(), check(92)]);

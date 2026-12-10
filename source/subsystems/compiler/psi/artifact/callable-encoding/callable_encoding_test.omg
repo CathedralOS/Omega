@@ -2,7 +2,7 @@
 
 use machine_declarations.omg as md;
 use contracts.omg as ct;
-use evidence_and_certificates.omg as ec;
+use result_and_proof_evidence.omg as ec;
 
 public trait PsiCallableEncodingTests {
     machine run()

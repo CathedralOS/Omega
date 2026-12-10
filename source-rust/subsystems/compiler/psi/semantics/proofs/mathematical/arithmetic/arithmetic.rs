@@ -4,7 +4,7 @@
 //! `negate`, `<=`, `<`, `pow2`), and theorems are built directly from native
 //! inductive declarations and checked definitions with zero assumptions.
 //!
-//! Layers are emitted lazily on demand so small certificates only include the
+//! Layers are emitted lazily on demand so small proof evidence records only include the
 //! declarations they cite:
 //! - [`IntegerCore`]: `Nat`, `Int`, arithmetic operations, numerals, and order relations.
 //! - [`IntegerOrderLaws`]: additive group, subtraction, order, discreteness, numeral order, and divisor case split.
@@ -949,7 +949,7 @@ pub enum IntegerTheoryTier {
     Div,
     /// `Standard` plus bitwise operator and law theorems.
     Bitwise,
-    /// `Div` plus bitwise operator and law theorems for certificates using both.
+    /// `Div` plus bitwise operator and law theorems for proof evidence records using both.
     DivBitwise,
     /// `Core` plus the binary integer bridge, checked IEEE-754 arithmetic, and
     /// the widening-narrowing roundtrip theorem.
@@ -964,10 +964,10 @@ pub enum IntegerTheoryTier {
 ///
 /// Only this module can construct a `CheckedIntegerPrefix`, and every
 /// declaration in it is verified by `check_signature` or `extend_signature`
-/// with zero assumptions. Callers start a certificate from [`Self::instantiate`]
-/// and verify the completed certificate with [`Self::verify_certificate`],
+/// with zero assumptions. Callers start a proof evidence record from [`Self::instantiate`]
+/// and verify the completed proof evidence with [`Self::verify_proof_evidence`],
 /// which checks only the declarations after the verified prefix plus the
-/// certificate's own judgment (falling back to full verification if the arena
+/// proof evidence's own judgment (falling back to full verification if the arena
 /// or prefix signature differs in any way).
 pub struct CheckedIntegerPrefix {
     frozen: std::sync::Arc<crate::term::FrozenTermPrefix>,
@@ -1006,44 +1006,44 @@ impl CheckedIntegerPrefix {
         )
     }
 
-    /// Verifies `certificate` in `arena`, skipping re-verification of the
+    /// Verifies `proof_evidence` in `arena`, skipping re-verification of the
     /// already-checked prefix declarations when `arena` still carries this
-    /// prefix's append-only identity and `certificate.signature` begins with
+    /// prefix's append-only identity and `proof_evidence.signature` begins with
     /// the exact verified prefix declarations. Any mismatch falls back to full
-    /// `verify_mathematical_certificate`.
-    pub fn verify_certificate(
+    /// `verify_mathematical_proof_evidence`.
+    pub fn verify_proof_evidence(
         &self,
         arena: &mut TermArena,
-        certificate: &crate::MathematicalCertificate,
+        proof_evidence: &crate::MathematicalProofEvidence,
         budget: &mut crate::Budget,
     ) -> Result<(), crate::CoreError> {
-        self.verify_certificate_with_assumption_count(arena, certificate, budget)
+        self.verify_proof_evidence_with_assumption_count(arena, proof_evidence, budget)
             .map(|_| ())
     }
 
-    /// Like [`Self::verify_certificate`], returning the exact count of
-    /// assumption declarations reachable from the certificate's roots without
+    /// Like [`Self::verify_proof_evidence`], returning the exact count of
+    /// assumption declarations reachable from the proof evidence's roots without
     /// re-walking the assumption-free frozen prefix.
-    pub fn verify_certificate_with_assumption_count(
+    pub fn verify_proof_evidence_with_assumption_count(
         &self,
         arena: &mut TermArena,
-        certificate: &crate::MathematicalCertificate,
+        proof_evidence: &crate::MathematicalProofEvidence,
         budget: &mut crate::Budget,
     ) -> Result<usize, crate::CoreError> {
         let prefix_len = self.signature.len();
         if self.prefix_id == 0
             || arena.prefix_id() != self.prefix_id
             || !arena.is_all_valid_and_interned()
-            || certificate.signature.len() < prefix_len
-            || certificate.signature[..prefix_len] != *self.signature.declarations()
+            || proof_evidence.signature.len() < prefix_len
+            || proof_evidence.signature[..prefix_len] != *self.signature.declarations()
         {
-            crate::verify_mathematical_certificate(arena, certificate, budget)?;
-            return Ok(crate::certificate_assumption_closure_count(
+            crate::verify_mathematical_proof_evidence(arena, proof_evidence, budget)?;
+            return Ok(crate::proof_evidence_assumption_closure_count(
                 arena,
-                certificate,
+                proof_evidence,
             ));
         }
-        for declaration in &certificate.signature[prefix_len..] {
+        for declaration in &proof_evidence.signature[prefix_len..] {
             arena
                 .try_node(declaration.ty)
                 .ok_or(crate::CoreError::DummyTerm)?;
@@ -1052,81 +1052,81 @@ impl CheckedIntegerPrefix {
             }
         }
         let mut inferred = crate::typing::InferredTypes::for_arena(arena);
-        if certificate.signature.len() == prefix_len {
-            crate::certificate::verify_certificate_judgment_with_signature(
+        if proof_evidence.signature.len() == prefix_len {
+            crate::proof_evidence::verify_proof_evidence_judgment_with_signature(
                 arena,
                 &self.signature,
                 &mut inferred,
-                certificate.level_arity,
-                &certificate.context,
-                certificate.term,
-                certificate.expected,
+                proof_evidence.level_arity,
+                &proof_evidence.context,
+                proof_evidence.term,
+                proof_evidence.expected,
                 budget,
             )?;
         } else {
             let delta_signature = self
                 .signature
-                .fork_delta(certificate.signature.len() - prefix_len);
+                .fork_delta(proof_evidence.signature.len() - prefix_len);
             let signature = crate::signature::check_signature_extension_with_cache(
                 arena,
                 delta_signature,
-                &certificate.signature,
+                &proof_evidence.signature,
                 prefix_len,
                 budget,
                 &mut inferred,
             )
             .map_err(|failure| failure.error)?;
-            crate::certificate::verify_certificate_judgment_with_signature(
+            crate::proof_evidence::verify_proof_evidence_judgment_with_signature(
                 arena,
                 &signature,
                 &mut inferred,
-                certificate.level_arity,
-                &certificate.context,
-                certificate.term,
-                certificate.expected,
+                proof_evidence.level_arity,
+                &proof_evidence.context,
+                proof_evidence.term,
+                proof_evidence.expected,
                 budget,
             )?;
         }
-        Ok(self.assumption_closure_count_checked(arena, certificate))
+        Ok(self.assumption_closure_count_checked(arena, proof_evidence))
     }
 
-    /// Counts reachable assumption declarations in `certificate`, skipping the
-    /// verified assumption-free frozen prefix when `arena` and `certificate`
+    /// Counts reachable assumption declarations in `proof_evidence`, skipping the
+    /// verified assumption-free frozen prefix when `arena` and `proof_evidence`
     /// still match this prefix.
-    pub fn certificate_assumption_closure_count(
+    pub fn proof_evidence_assumption_closure_count(
         &self,
         arena: &TermArena,
-        certificate: &crate::MathematicalCertificate,
+        proof_evidence: &crate::MathematicalProofEvidence,
     ) -> usize {
         let prefix_len = self.signature.len();
         if self.assumption_free_closed
             && self.prefix_id != 0
             && arena.prefix_id() == self.prefix_id
             && arena.is_all_valid_and_interned()
-            && certificate.signature.len() >= prefix_len
-            && certificate.signature[..prefix_len] == *self.signature.declarations()
+            && proof_evidence.signature.len() >= prefix_len
+            && proof_evidence.signature[..prefix_len] == *self.signature.declarations()
         {
-            return self.assumption_closure_count_checked(arena, certificate);
+            return self.assumption_closure_count_checked(arena, proof_evidence);
         }
-        crate::certificate_assumption_closure_count(arena, certificate)
+        crate::proof_evidence_assumption_closure_count(arena, proof_evidence)
     }
 
     fn assumption_closure_count_checked(
         &self,
         arena: &TermArena,
-        certificate: &crate::MathematicalCertificate,
+        proof_evidence: &crate::MathematicalProofEvidence,
     ) -> usize {
         if !self.assumption_free_closed {
-            return crate::certificate_assumption_closure_count(arena, certificate);
+            return crate::proof_evidence_assumption_closure_count(arena, proof_evidence);
         }
-        let roots = certificate
+        let roots = proof_evidence
             .context
             .iter()
             .copied()
-            .chain([certificate.term, certificate.expected]);
+            .chain([proof_evidence.term, proof_evidence.expected]);
         crate::signature::declaration_assumption_closure_count_beyond_prefix(
             arena,
-            &certificate.signature,
+            &proof_evidence.signature,
             roots,
             self.frozen.len(),
             self.signature.len(),

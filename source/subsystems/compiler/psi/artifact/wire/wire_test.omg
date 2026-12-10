@@ -328,7 +328,7 @@ public machine test_wire_verification_seals_citations_and_identity_rows()
     let no_rows: [|ver|::IdentityFormationRow; 0] = [];
     let no_spans: [|ver|::OriginSpan; 0] = [];
     require_true(|ver|::validate_identity_formation_rows(@no_rows[..], @no_spans[..], false, 0u64) == |ver|::VERIFY_OK);
-    require_true(|ver|::validate_identity_formation_rows(@no_rows[..], @no_spans[..], true, 0u64) == |ver|::VERIFY_ERR_EMPTY_WITH_CERT);
+    require_true(|ver|::validate_identity_formation_rows(@no_rows[..], @no_spans[..], true, 0u64) == |ver|::VERIFY_ERR_EMPTY_WITH_PROOF_EVIDENCE);
 
     let spans_ok: [|ver|::OriginSpan; 2] = [
         |ver|::OriginSpan { start: 10u32, end: 20u32 },

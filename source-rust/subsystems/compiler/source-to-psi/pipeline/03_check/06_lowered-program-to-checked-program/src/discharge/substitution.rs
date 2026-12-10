@@ -18,7 +18,7 @@ use terminal_check_tables::{
 use terminal_psi::{TerminalMachine, TerminalModule};
 
 /// A published `ensures` clause holds when every `Destination::Return` edge
-/// has a certificate-discharged `NormalGuarantee` for it naming this
+/// has a proved `NormalGuarantee` for it naming this
 /// published identity; vacuously when there is no return edge.
 /// control_flow.md: "All normal returns, including returns after a cycle,
 /// must establish the published guarantees."
@@ -51,7 +51,7 @@ pub(crate) fn published(
         let position = usize::try_from(obligation.get() - 1).unwrap_or(usize::MAX);
         match decided.get(position) {
             Some(Some(Ok(
-                Discharged::Certificate(_)
+                Discharged::ProofEvidence(_)
                 | Discharged::Verified
                 | Discharged::Identity(_)
                 | Discharged::Identities(_)

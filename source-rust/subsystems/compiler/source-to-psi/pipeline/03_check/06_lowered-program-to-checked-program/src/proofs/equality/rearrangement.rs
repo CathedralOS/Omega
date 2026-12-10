@@ -1,7 +1,7 @@
 use super::*;
 
 /// Binary operation with proved associativity/commutativity laws used for automatic
-/// operand rearrangement. Using a law records it in the proof certificate.
+/// operand rearrangement. Using a law records it in the proof evidence.
 #[derive(Clone, Copy)]
 pub(crate) struct License {
     pub operation: TermHandle,

@@ -127,7 +127,7 @@ impl Format {
         self.decode(self.round(target.decode(target.round(self.decode(bits)))))
     }
 
-    /// Exact embedding into a permanent binary format for certificate tests.
+    /// Exact embedding into a permanent binary format for proof evidence tests.
     /// Only integer bit construction is used; NaN sign, quiet bit and payload
     /// are retained here even though Meaning equality erases their distinction.
     pub fn binary_bits(self, bits: u32, fraction_bits: u32, exponent_bits: u32, bias: i32) -> u64 {

@@ -22,7 +22,7 @@ pub enum FloatIntegerError {
     NotEstablished,
 }
 
-/// A closed leaf decision, shared by the explicit certificate primitive and
+/// A closed leaf decision, shared by the explicit proof evidence primitive and
 /// guard consumers. Unknown inputs remain unknown; only semantic conversion
 /// failure makes a graph false. Resource/internal failures retain their error.
 pub fn closed_float_integer_relation(
@@ -90,7 +90,7 @@ fn finite_literal_equality(equality: &Proposition) -> Option<(&ScalarTerm, IeeeF
 }
 
 /// Inventory a usable equality once. This does not prove its truth; the
-/// conversion rule still checks the actual cited certificate and both goals.
+/// conversion rule still checks the actual cited proof evidence and both goals.
 pub fn float_integer_equality_subject(equality: &Proposition) -> Option<&ScalarTerm> {
     finite_literal_equality(equality).map(|(subject, _)| subject)
 }
@@ -120,7 +120,7 @@ pub fn float_integer_conversion_substitution(
         ))?;
     // A finite nonzero IEEE value has a unique encoding in its permanent
     // format. Reuse exact scalar substitution inside this checked semantic
-    // rule, without adding an unproved raw-equality node to its certificate.
+    // rule, without adding an unproved raw-equality node to its proof evidence.
     let equation = Proposition::Equal(subject.clone(), ScalarTerm::IeeeFloatLiteral(literal));
     let substituted = crate::check_value_equality_substitution(context, goal, [&equation])
         .map_err(FloatIntegerError::Transport)?;

@@ -1,6 +1,6 @@
 //! Search only positive IEEE order edges and kernel-decided literal bridges.
 //! Parent links retain the actual premise recipes; only the selected path is
-//! expanded into a certificate. Ordered and NaN-inclusive complements remain
+//! expanded into a proof evidence record. Ordered and NaN-inclusive complements remain
 //! different predicates throughout this search.
 
 use super::super::{

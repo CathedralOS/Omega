@@ -180,7 +180,7 @@ Check identity/reserved bytes, high bits, and exact end before checking any capa
 | 2 | `Incomplete` | Named private provision exceeded; no verdict on unexamined source. |
 | 3 | `InternalFailure` | Compiler bug or invariant violation after input admission; no artifact authority. |
 
-Failures publish only their closed OCOUT frame, never a partial artifact. Search exhaustion is `Incomplete`, an invalid certificate is `Reject`, and deriving a contradiction from admitted premises is not by itself `InternalFailure`.
+Failures publish only their closed OCOUT frame, never a partial artifact. Search exhaustion is `Incomplete`, an invalid proof evidence record is `Reject`, and deriving a contradiction from admitted premises is not by itself `InternalFailure`.
 
 The failure frame starts with `FF 4F 43 4F 55 54 01 00`, has a 40-byte common header, and matches the halt tag:
 
@@ -396,9 +396,9 @@ Codes 27–35 are optional proof-search provisions in lowering:
 - `proof_search_candidate_work` bounds the shared candidate-transport pool drawn on by field-bound and join producers.
 - `proof_search_cyclic_guarantee_work` bounds the cyclic-guarantee strengthening pass's separate transport pool.
 - `proof_search_result_guarantee_work` bounds candidate discovery and equation transport for optional scalar result relations.
-- The three `proof_search_divisor_*` codes bound one integer certificate search's direct-add conjunction derivation: shared definition visits, nested operand depth, and add-of-adds certificate joins (each nesting one bound certificate).
+- The three `proof_search_divisor_*` codes bound one integer proof evidence search's direct-add conjunction derivation: shared definition visits, nested operand depth, and add-of-adds proof evidence joins (each nesting one bound proof evidence).
 - `proof_obligation_identities` bounds fresh obligation IDs minted above the module's registered IDs for proposals' arrivals and guarantees; exhausting nonzero ID space declines the same resource.
-- `proof_search_integer_certificate_work` bounds modeled scope-row work across one canonical or relaxed integer certificate search, including nested implication and endpoint queries. Each uncached search charges the count of assumptions and axioms in scope (minimum 1). Recursive searches share that allowance, and proof memos partition by invocation so worker history neither grants extra work nor carries over an exhausted refusal.
+- `proof_search_integer_certificate_work` bounds modeled scope-row work across one canonical or relaxed integer proof evidence search, including nested implication and endpoint queries. Each uncached search charges the count of assumptions and axioms in scope (minimum 1). Recursive searches share that allowance, and proof memos partition by invocation so worker history neither grants extra work nor carries over an exhausted refusal.
 
 A refusal sets its coordinate to the internal row identity of the unproved obligation and sets `requested` to the declined draw (one past the limit for a unit draw, or the refused amount for a bulk check). Declining is a search bound, never a disproof: the unproved obligation yields `Incomplete`, and no artifact carrying the request may publish `checked`.
 

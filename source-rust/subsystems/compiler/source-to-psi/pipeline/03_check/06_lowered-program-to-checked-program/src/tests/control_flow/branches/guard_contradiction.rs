@@ -188,7 +188,7 @@ fn a_literal_argument_disproves_an_equality_crash_guard() {
     let [(obligation, verdict)] = verdicts(&elaboration, &result, 1, coverage)[..] else {
         panic!("one call site")
     };
-    assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     // The twin passes zero: the guard holds and nothing covers the crash.
     let (elaboration, result) = calls_with(0);
     assert_unproved(verdicts(&elaboration, &result, 1, coverage)[0].1);
@@ -198,7 +198,7 @@ fn a_literal_argument_disproves_an_equality_crash_guard() {
 /// `diff` is `63 - (100 & 63)`, which has a value, but no literal. The
 /// refutation must reach the kernel stated between plain literals, which is
 /// the only form its denotation calls `Falsehood`; stated over the closed
-/// term itself the kernel refused the certificate
+/// term itself the kernel refused the proof evidence
 /// (`RuleConclusionMismatch("predicate denotation")`) and the program, which
 /// is correct, could not be checked.
 #[test]
@@ -212,7 +212,7 @@ fn a_contradiction_through_a_closed_term_reaches_the_kernel_at_literals() {
 }
 
 /// Closed arithmetic is not a literal in bounded predicate denotation. The
-/// contradiction certificate must retain checked conversions at both ends.
+/// contradiction proof evidence must retain checked conversions at both ends.
 #[test]
 fn a_closed_arithmetic_disequality_has_a_kernel_checked_contradiction() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
@@ -235,7 +235,7 @@ fn a_closed_arithmetic_disequality_has_a_kernel_checked_contradiction() {
         let proof = crate::prove::Prover::new(&context, &assumptions, &[], &values, &mut activity)
             .prove(&goal);
         if endpoint == 15 {
-            proof_admission::check_certificate(&context, &goal, &assumptions, &[], &proof.unwrap())
+            proof_admission::check_proof_evidence(&context, &goal, &assumptions, &[], &proof.unwrap())
                 .unwrap();
         } else {
             assert!(

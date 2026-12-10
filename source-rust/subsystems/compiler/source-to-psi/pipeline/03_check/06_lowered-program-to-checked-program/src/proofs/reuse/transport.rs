@@ -1,13 +1,13 @@
 use super::*;
 
 /// Re-verifies saved evidence for `obligation` of `machine`: the goal and
-/// hypotheses are this consumer's own, the certificate is the saved one.
+/// hypotheses are this consumer's own, the proof evidence is the saved one.
 #[cfg(any(test, feature = "test-support"))]
 pub fn reverify(
     scope: &mut crate::ReplayScope<'_>,
     machine: MachineId,
     obligation: ObligationId,
-    saved: &CertificateEnvelope,
+    saved: &ProofEvidenceEnvelope,
     _activity: &mut crate::ProofSearchActivity,
 ) -> Checked<Evidence> {
     crate::minted::width_questions_are_minted(scope.source())?;
@@ -93,14 +93,14 @@ pub fn reverify(
 ///
 /// The consumer forms the instance itself from its own module: the callee's
 /// `ensures` clause and every `requires` clause with each formal replaced by
-/// this call's actual, and the saved certificate with the same replacement.
+/// this call's actual, and the saved proof evidence with the same replacement.
 /// The kernel decides that instance; no search runs. The instance holds only
 /// under the callee's `requires`, so the call's own requirement obligations
 /// must already be discharged at this site (`discharge`); otherwise the call
 /// is refused here.
 ///
 /// This is substitution of actuals for formals, not type-parameter
-/// instantiation: the subset has no generics. A certificate that names any
+/// instantiation: the subset has no generics. A proof evidence record that names any
 /// callee value other than a formal (a local, a constant's result) cannot be
 /// moved to the caller and is refused.
 #[cfg(any(test, feature = "test-support"))]
@@ -110,7 +110,7 @@ pub fn reverify_at_call(
     caller: MachineId,
     invocation: InvocationId,
     clause: u32,
-    saved: &CertificateEnvelope,
+    saved: &ProofEvidenceEnvelope,
     _activity: &mut crate::ProofSearchActivity,
 ) -> Checked<AcceptedFact> {
     let elaboration = scope.source();
@@ -169,7 +169,7 @@ pub fn reverify_at_call(
         .iter()
         .map(instance)
         .collect::<Checked<Vec<_>>>()?;
-    // Formals become this call's actuals; the hypotheses the certificate
+    // Formals become this call's actuals; the hypotheses the proof evidence
     // cites keep their positions, because the assumptions given to the
     // kernel below are the callee's `requires` in clause order.
     let proof = Transport {
@@ -180,10 +180,10 @@ pub fn reverify_at_call(
         assumption: &|index, _| Ok(Cited::Index(index)),
         axiom: &|index| Ok(index),
     }
-    .certificate(&saved.proof)
+    .proof_evidence(&saved.proof)
     .map_err(|refused| {
         refused
-            .unwrap_or_else(|| foreign("the certificate names a callee value that is not a formal"))
+            .unwrap_or_else(|| foreign("the proof evidence names a callee value that is not a formal"))
     })?;
     let context = PropositionContext::from_value_types(
         tables
@@ -202,7 +202,7 @@ pub fn reverify_at_call(
         },
         &assumptions,
         &[],
-        EvidenceRoute::CertificateDerived(CertificateEnvelope {
+        EvidenceRoute::ProofEvidenceDerived(ProofEvidenceEnvelope {
             identity: saved.identity,
             proof_system_marker: saved.proof_system_marker,
             proof: &proof,
@@ -231,7 +231,7 @@ pub(super) fn formal_actual(
     (tables.values.get(actual)?.scalar_type == scalar_type).then_some(actual)
 }
 
-/// What a value a certificate names becomes where the certificate is moved
+/// What a value a proof evidence record names becomes where the proof evidence is moved
 /// to: the destination's value, or, for a value parameter the destination
 /// has bound, the literal it is bound to.
 pub(super) enum Moved {
@@ -239,7 +239,7 @@ pub(super) enum Moved {
     Literal(semantic_vocabulary::IntegerValue),
 }
 
-/// What a hypothesis a certificate cites becomes where the certificate is
+/// What a hypothesis a proof evidence record cites becomes where the proof evidence is
 /// moved to: the position of the same hypothesis there, or, where the
 /// destination does not assume it, a proof of it from what the destination
 /// does assume.
@@ -248,12 +248,12 @@ pub(super) enum Cited {
     Proof(ProofNode),
 }
 
-/// Moves a certificate into another program: every value it names becomes
+/// Moves a proof evidence record into another program: every value it names becomes
 /// the destination's value, and every hypothesis it cites the destination's.
 /// The result is only a candidate; the kernel decides it against the
 /// destination's own goal and hypotheses. A value with no counterpart, or a
 /// term or rule form this does not list, makes the whole move fail: a
-/// partial rename would leave the certificate naming the source's values.
+/// partial rename would leave the proof evidence naming the source's values.
 pub(super) struct Transport<'a> {
     pub(super) scalar_type: &'a dyn Fn(ScalarType) -> Option<ScalarType>,
     pub(super) value: &'a dyn Fn(ValueId, ScalarType) -> Option<Moved>,
@@ -264,9 +264,9 @@ pub(super) struct Transport<'a> {
 }
 
 impl Transport<'_> {
-    /// The moved certificate, or the refusal of a hypothesis it cites;
+    /// The moved proof evidence, or the refusal of a hypothesis it cites;
     /// `None` when a value, term or rule form has no counterpart.
-    pub(super) fn certificate(&self, node: &ProofNode) -> Result<ProofNode, Option<Refusal>> {
+    pub(super) fn proof_evidence(&self, node: &ProofNode) -> Result<ProofNode, Option<Refusal>> {
         let mut shared = arena::HandleKeyMap::default();
         self.node(node, &mut shared)
     }

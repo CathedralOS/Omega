@@ -2,7 +2,7 @@
 //!
 //! `IntegerAffineBound` replays a bitwise step only when the other operand
 //! is a literal, either written in place or fixed by a cited landing axiom
-//! `y == literal` (`wiki/spec/terminal-psi/integer_certificates.md`,
+//! `y == literal` (`wiki/spec/terminal-psi/integer_proof_evidence.md`,
 //! "IntegerAffineBound"). The kernel once also searched earlier axioms for
 //! `y <= U` and used it without citing it, so the mathematical core assumed
 //! `z == x & y ⊢ z <= 3` alone, which `x = y = 255` falsifies. Each positive
@@ -10,7 +10,7 @@
 //! rather than fixed, and the kernel must refuse it.
 
 use proof_admission::{
-    IntegerAffineWitness, PrimitiveJudgment, ProofNode, ProofRule, check_certificate,
+    IntegerAffineWitness, PrimitiveJudgment, ProofNode, ProofRule, check_proof_evidence,
 };
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
@@ -66,9 +66,9 @@ fn definition(operation: Operation) -> Proposition {
     Proposition::Equal(value(Z), expression)
 }
 
-/// The certificate of `conclusion` from `root_bound` on `x` through the
+/// The proof evidence of `conclusion` from `root_bound` on `x` through the
 /// definition at axiom 1, landing `y` on axiom 0 when `landing` says so.
-fn certificate(
+fn proof_evidence(
     root_bound: ProofNode,
     landing: Option<usize>,
     conclusion: Proposition,
@@ -95,7 +95,7 @@ fn truth() -> ProofNode {
 }
 
 fn admitted(facts: &[Proposition], axioms: &[Proposition], proof: &ProofNode) -> bool {
-    check_certificate(&context(), &proof.conclusion, facts, axioms, proof).is_ok()
+    check_proof_evidence(&context(), &proof.conclusion, facts, axioms, proof).is_ok()
 }
 
 /// `z <= 3` from `z == x & y` when `y == 3` is cited; refused when the only
@@ -110,7 +110,7 @@ fn bitwise_and_mask_must_be_a_cited_literal() {
     assert!(admitted(
         &[],
         &fixed,
-        &certificate(truth(), Some(0), conclusion.clone())
+        &proof_evidence(truth(), Some(0), conclusion.clone())
     ));
 
     let bounded = [
@@ -122,7 +122,7 @@ fn bitwise_and_mask_must_be_a_cited_literal() {
             !admitted(
                 &[],
                 &bounded,
-                &certificate(truth(), landing, conclusion.clone())
+                &proof_evidence(truth(), landing, conclusion.clone())
             ),
             "landing {landing:?}"
         );
@@ -146,7 +146,7 @@ fn bitwise_or_sibling_must_be_a_cited_literal() {
     assert!(admitted(
         std::slice::from_ref(&root),
         &fixed,
-        &certificate(root_bound.clone(), Some(0), conclusion.clone())
+        &proof_evidence(root_bound.clone(), Some(0), conclusion.clone())
     ));
 
     let bounded = [
@@ -158,7 +158,7 @@ fn bitwise_or_sibling_must_be_a_cited_literal() {
             !admitted(
                 std::slice::from_ref(&root),
                 &bounded,
-                &certificate(root_bound.clone(), landing, conclusion.clone())
+                &proof_evidence(root_bound.clone(), landing, conclusion.clone())
             ),
             "landing {landing:?}"
         );

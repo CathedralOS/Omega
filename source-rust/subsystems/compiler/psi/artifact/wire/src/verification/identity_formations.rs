@@ -2,21 +2,21 @@
 //!
 //! The catalog abstracts checked source subjects into ordinary mathematical
 //! lambdas. Decoding checks only the catalog's canonical shape: like every
-//! other carried mathematical certificate, it does not re-decide the encoded
-//! judgment (`source-rust/subsystems/compiler/psi/artifact/wire/encoding.md`, mathematical certificates).
+//! other carried mathematical proof evidence, it does not re-decide the encoded
+//! judgment (`source-rust/subsystems/compiler/psi/artifact/wire/encoding.md`, mathematical proof evidence records).
 //! Source-bound receiving rechecks the signature in the kernel and requires
 //! real `Id` bodies; neither an opaque structural-equality row nor a Boolean
 //! comparison can stand in for this kernel type constructor.
 
-use crate::{CodecError, decode_mathematical_certificate};
+use crate::{CodecError, decode_mathematical_proof_evidence};
 use mathematical_kernel::{
-    Budget, Signature, Term, verify_mathematical_certificate, weak_head_normalize,
+    Budget, Signature, Term, verify_mathematical_proof_evidence, weak_head_normalize,
 };
 use terminal_psi::TerminalModule;
 
-/// Decode-time check: canonical certificate bytes and catalog structure only.
+/// Decode-time check: canonical proof evidence bytes and catalog structure only.
 /// Inspection of untrusted bytes runs no kernel, so a large but valid
-/// certificate is not refused by a fixed decode budget.
+/// proof evidence is not refused by a fixed decode budget.
 pub(crate) fn validate_identity_formations(module: &TerminalModule) -> Result<(), CodecError> {
     receive_catalog(module, None).map(|_| ())
 }
@@ -26,21 +26,27 @@ pub(crate) fn validate_identity_formations(module: &TerminalModule) -> Result<()
 fn receive_catalog(
     module: &TerminalModule,
     mut kernel: Option<&mut Budget>,
-) -> Result<Option<crate::DecodedMathematicalCertificate>, CodecError> {
+) -> Result<Option<crate::DecodedMathematicalProofEvidence>, CodecError> {
     let catalog = &module.types.identity_formations;
     let fail = |reason: &str| CodecError::InvalidIdentityFormation(reason.to_owned());
     if catalog.rows.is_empty() {
-        return if catalog.certificate.is_empty() {
+        return if catalog.proof_evidence.is_empty() {
             Ok(None)
         } else {
-            Err(fail("empty Id roster carries a certificate"))
+            Err(fail("empty Id roster carries a proof evidence"))
         };
     }
-    let mut decoded = decode_mathematical_certificate(&catalog.certificate)?;
-    if decoded.certificate.level_arity != 0
-        || !decoded.certificate.context.is_empty()
-        || !matches!(decoded.arena.get(decoded.certificate.term), Term::TwoZero)
-        || !matches!(decoded.arena.get(decoded.certificate.expected), Term::Two)
+    let mut decoded = decode_mathematical_proof_evidence(&catalog.proof_evidence)?;
+    if decoded.proof_evidence.level_arity != 0
+        || !decoded.proof_evidence.context.is_empty()
+        || !matches!(
+            decoded.arena.get(decoded.proof_evidence.term),
+            Term::TwoZero
+        )
+        || !matches!(
+            decoded.arena.get(decoded.proof_evidence.expected),
+            Term::Two
+        )
     {
         return Err(fail(
             "Id formation catalog is not a closed signature judgment",
@@ -48,10 +54,10 @@ fn receive_catalog(
     }
     let signature = match kernel.as_deref_mut() {
         Some(budget) => {
-            verify_mathematical_certificate(&mut decoded.arena, &decoded.certificate, budget)
+            verify_mathematical_proof_evidence(&mut decoded.arena, &decoded.proof_evidence, budget)
                 .map_err(|error| fail(&format!("Id formation fails kernel checking: {error:?}")))?;
             Some(Signature::from_declarations(
-                decoded.certificate.signature.clone(),
+                decoded.proof_evidence.signature.clone(),
             ))
         }
         None => None,
@@ -76,7 +82,7 @@ fn receive_catalog(
             }
         }
         let declaration = decoded
-            .certificate
+            .proof_evidence
             .signature
             .get(row.declaration as usize)
             .ok_or_else(|| fail("Id formation declaration is absent"))?;
@@ -141,17 +147,17 @@ pub fn verify_identity_formations(
     };
     let rows = &module.types.identity_formations.rows;
     let prefix = rows[0].declaration as usize;
-    if prefix.checked_add(rows.len()) != Some(decoded.certificate.signature.len()) {
+    if prefix.checked_add(rows.len()) != Some(decoded.proof_evidence.signature.len()) {
         return Err(fail("Id formation signature has unassociated declarations"));
     }
-    let shared = crate::encode_mathematical_certificate(
+    let shared = crate::encode_mathematical_proof_evidence(
         &decoded.arena,
-        &mathematical_kernel::MathematicalCertificate {
-            signature: decoded.certificate.signature[..prefix].to_vec(),
+        &mathematical_kernel::MathematicalProofEvidence {
+            signature: decoded.proof_evidence.signature[..prefix].to_vec(),
             level_arity: 0,
             context: Vec::new(),
-            term: decoded.certificate.term,
-            expected: decoded.certificate.expected,
+            term: decoded.proof_evidence.term,
+            expected: decoded.proof_evidence.expected,
         },
     )?;
     if shared != expected.signature {
@@ -177,7 +183,7 @@ pub fn verify_identity_formations(
                 "Id formation source carrier or subject association differs from the receiver",
             ));
         }
-        let declaration = &decoded.certificate.signature[row.declaration as usize];
+        let declaration = &decoded.proof_evidence.signature[row.declaration as usize];
         let mut term = declaration
             .body
             .ok_or_else(|| fail("Id formation has no checked body"))?;
@@ -201,9 +207,9 @@ pub fn verify_identity_formations(
             term = body;
             ty = codomain;
         }
-        let actual = crate::encode_mathematical_certificate(
+        let actual = crate::encode_mathematical_proof_evidence(
             &decoded.arena,
-            &mathematical_kernel::MathematicalCertificate {
+            &mathematical_kernel::MathematicalProofEvidence {
                 signature: Vec::new(),
                 level_arity: declaration.level_arity,
                 context,
@@ -223,8 +229,8 @@ pub fn verify_identity_formations(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{decode_module, encode_mathematical_certificate, encode_module};
-    use mathematical_kernel::{Declaration, Level, MathematicalCertificate, Sort, TermArena};
+    use crate::{decode_module, encode_mathematical_proof_evidence, encode_module};
+    use mathematical_kernel::{Declaration, Level, MathematicalProofEvidence, Sort, TermArena};
     use terminal_psi::{
         TerminalIdentityFormation, TerminalIdentityFormations, TerminalIdentityTableBuilder,
     };
@@ -247,9 +253,9 @@ mod tests {
         } else {
             zero
         };
-        let certificate = encode_mathematical_certificate(
+        let proof_evidence = encode_mathematical_proof_evidence(
             &arena,
-            &MathematicalCertificate {
+            &MathematicalProofEvidence {
                 signature: vec![Declaration::definition(0, universe, body)],
                 level_arity: 0,
                 context: Vec::new(),
@@ -258,9 +264,9 @@ mod tests {
             },
         )
         .unwrap();
-        let signature = encode_mathematical_certificate(
+        let signature = encode_mathematical_proof_evidence(
             &arena,
-            &MathematicalCertificate {
+            &MathematicalProofEvidence {
                 signature: Vec::new(),
                 level_arity: 0,
                 context: Vec::new(),
@@ -269,9 +275,9 @@ mod tests {
             },
         )
         .unwrap();
-        let judgment = encode_mathematical_certificate(
+        let judgment = encode_mathematical_proof_evidence(
             &arena,
-            &MathematicalCertificate {
+            &MathematicalProofEvidence {
                 signature: Vec::new(),
                 level_arity: 0,
                 context: Vec::new(),
@@ -293,7 +299,7 @@ mod tests {
                 subject_origins: Vec::new(),
                 declaration: 0,
             }],
-            certificate,
+            proof_evidence,
         };
         let expected = ExpectedIdentityFormations {
             signature,

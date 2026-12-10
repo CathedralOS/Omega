@@ -183,7 +183,7 @@ the bootstrap compiler, compile the shared Omega product compiler outside this
 directory, and reproduce its self-rebuild. Sizes, runtime/memory costs, and
 failures must stay tied to exact source bundles. Intermediate self-hosting and
 small tests do not finish this goal. New features must serve that compiler;
-second parsers, prebuilt compiler binaries, and proof-certificate systems are
+second parsers, prebuilt compiler binaries, and proof evidence systems are
 out of scope.
 
 ## Construction evidence

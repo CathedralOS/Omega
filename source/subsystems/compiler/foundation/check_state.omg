@@ -567,7 +567,7 @@ public data CheckState {
     // M19 per-machine scalar counters (<= 32 bytes; 0 bytes added to CfgStates!):
     proof_step_budget: u64;
     proof_steps_used: u64;
-    cert_assumption_mask: u32;
+    proof_assumption_mask: u32;
     classicality_ok: u8;
     m19_dirty: u8;
 

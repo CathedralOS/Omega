@@ -1,7 +1,7 @@
 //! Laws the mathematical kernel judges, through the `omega` command.
 //!
 //! Stage 06's own tests read the kernel's judgment and re-verify its
-//! certificate. These run the same fixtures through every later stage, so an
+//! proof evidence. These run the same fixtures through every later stage, so an
 //! accepted law also survives publication and a refused one reaches the user
 //! as a diagnostic at its source position.
 //!
@@ -91,10 +91,10 @@ fn peano_addition_associativity_compiles_and_its_saved_program_names_the_kernel_
     };
     let identity = module.identities.text(carrier.type_identity).unwrap();
     assert!(identity.contains("Peano"), "{identity}");
-    let key = terminal_codec::decode_mathematical_certificate(&carrier.carrier_key).unwrap();
+    let key = terminal_codec::decode_mathematical_proof_evidence(&carrier.carrier_key).unwrap();
     assert!(
         key.arena
-            .structurally_equal(key.certificate.term, key.certificate.expected)
+            .structurally_equal(key.proof_evidence.term, key.proof_evidence.expected)
     );
 }
 

@@ -19,7 +19,7 @@ fn seal(proof: ProofNode) -> ObligationEvidenceSeal {
         Proposition::Truth,
         Vec::new(),
         Vec::new(),
-        CertificateEnvelope {
+        ProofEvidenceEnvelope {
             identity: EvidenceIdentity::new(2).unwrap(),
             proof_system_marker: ProofSystemMarker::CURRENT,
             proof,
@@ -42,19 +42,19 @@ fn a_changed_part_no_longer_matches_its_fingerprint() {
     let mut obligation = sealed.clone();
     obligation.obligation = ObligationId::new(3).unwrap();
     assert!(!obligation.intact().unwrap());
-    let mut certificate = sealed;
-    certificate.certificate.proof = ProofNode {
+    let mut proof_evidence = sealed;
+    proof_evidence.proof_evidence.proof = ProofNode {
         conclusion: Proposition::Truth,
         rule: ProofRule::ConjunctionIntroduction(vec![
             std::sync::Arc::new(truth()),
             std::sync::Arc::new(truth()),
         ]),
     };
-    assert!(!certificate.intact().unwrap());
+    assert!(!proof_evidence.intact().unwrap());
 }
 
 #[test]
-fn equal_certificates_encode_equally_and_distinct_rules_do_not() {
+fn equal_proof_evidence_encode_equally_and_distinct_rules_do_not() {
     let assumption = |index| ProofNode {
         conclusion: Proposition::Truth,
         rule: ProofRule::Assumption { index },
@@ -64,16 +64,16 @@ fn equal_certificates_encode_equally_and_distinct_rules_do_not() {
         rule: ProofRule::SemanticAxiom { index: 0 },
     };
     assert_eq!(
-        canonical_certificate_bytes(&assumption(0)).unwrap(),
-        canonical_certificate_bytes(&assumption(0)).unwrap()
+        canonical_proof_evidence_bytes(&assumption(0)).unwrap(),
+        canonical_proof_evidence_bytes(&assumption(0)).unwrap()
     );
     assert_ne!(
-        canonical_certificate_bytes(&assumption(0)).unwrap(),
-        canonical_certificate_bytes(&assumption(1)).unwrap()
+        canonical_proof_evidence_bytes(&assumption(0)).unwrap(),
+        canonical_proof_evidence_bytes(&assumption(1)).unwrap()
     );
     assert_ne!(
-        canonical_certificate_bytes(&assumption(0)).unwrap(),
-        canonical_certificate_bytes(&axiom).unwrap()
+        canonical_proof_evidence_bytes(&assumption(0)).unwrap(),
+        canonical_proof_evidence_bytes(&axiom).unwrap()
     );
 }
 
@@ -94,7 +94,7 @@ fn ordered_rule_fingerprints_cover_each_child_order_and_family() {
                 ProofRule::IeeeFloatOrderChain(children)
             },
         };
-        let original = canonical_certificate_bytes(&proof).unwrap();
+        let original = canonical_proof_evidence_bytes(&proof).unwrap();
         encodings.push(original.clone());
         for position in 0..2 {
             let mut changed = proof.clone();
@@ -105,7 +105,7 @@ fn ordered_rule_fingerprints_cover_each_child_order_and_family() {
             };
             std::sync::Arc::make_mut(&mut children[position]).rule =
                 ProofRule::Assumption { index: 7 };
-            assert_ne!(canonical_certificate_bytes(&changed).unwrap(), original);
+            assert_ne!(canonical_proof_evidence_bytes(&changed).unwrap(), original);
         }
         let mut reversed = proof.clone();
         let (ProofRule::IeeeFloatOrderChain(children)
@@ -114,7 +114,7 @@ fn ordered_rule_fingerprints_cover_each_child_order_and_family() {
             unreachable!()
         };
         children.reverse();
-        assert_ne!(canonical_certificate_bytes(&reversed).unwrap(), original);
+        assert_ne!(canonical_proof_evidence_bytes(&reversed).unwrap(), original);
         let mut shorter = proof;
         let (ProofRule::IeeeFloatOrderChain(children)
         | ProofRule::FloatMeaningNormalization(children)) = &mut shorter.rule
@@ -122,14 +122,14 @@ fn ordered_rule_fingerprints_cover_each_child_order_and_family() {
             unreachable!()
         };
         children.pop();
-        assert_ne!(canonical_certificate_bytes(&shorter).unwrap(), original);
+        assert_ne!(canonical_proof_evidence_bytes(&shorter).unwrap(), original);
     }
     assert_ne!(encodings[0], encodings[1]);
     let mut closed = leaf(0);
     closed.rule = ProofRule::Primitive(PrimitiveJudgment::ClosedIeeeFloatRelation);
-    let encoded = canonical_certificate_bytes(&closed).unwrap();
+    let encoded = canonical_proof_evidence_bytes(&closed).unwrap();
     closed.rule = ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation);
-    assert_ne!(canonical_certificate_bytes(&closed).unwrap(), encoded);
+    assert_ne!(canonical_proof_evidence_bytes(&closed).unwrap(), encoded);
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn integer_float_exact_fingerprint_keeps_source_target_and_rule() {
         target,
     };
     let proof = |conclusion, rule| ProofNode { conclusion, rule };
-    let original = canonical_certificate_bytes(&proof(
+    let original = canonical_proof_evidence_bytes(&proof(
         goal(1, IeeeFloatFormat::Binary64),
         ProofRule::IntegerFloatExact,
     ))
@@ -164,7 +164,7 @@ fn integer_float_exact_fingerprint_keeps_source_target_and_rule() {
             ProofRule::Primitive(PrimitiveJudgment::Truth),
         ),
     ] {
-        assert_ne!(canonical_certificate_bytes(&changed).unwrap(), original);
+        assert_ne!(canonical_proof_evidence_bytes(&changed).unwrap(), original);
     }
 }
 
@@ -183,24 +183,24 @@ fn integer_conversion_fingerprint_keeps_each_premise_and_form() {
             computed: second.map(leaf),
         },
     };
-    let original = canonical_certificate_bytes(&proof(0, Some(1))).unwrap();
+    let original = canonical_proof_evidence_bytes(&proof(0, Some(1))).unwrap();
     for changed in [
         proof(7, Some(1)),
         proof(0, Some(7)),
         proof(1, Some(0)),
         proof(0, None),
     ] {
-        assert_ne!(canonical_certificate_bytes(&changed).unwrap(), original);
+        assert_ne!(canonical_proof_evidence_bytes(&changed).unwrap(), original);
     }
     let mut closed = proof(0, None);
     closed.rule = ProofRule::Primitive(PrimitiveJudgment::ClosedFloatIntegerRelation);
-    let integer = canonical_certificate_bytes(&closed).unwrap();
+    let integer = canonical_proof_evidence_bytes(&closed).unwrap();
     closed.rule = ProofRule::Primitive(PrimitiveJudgment::ClosedIeeeFloatRelation);
-    assert_ne!(canonical_certificate_bytes(&closed).unwrap(), integer);
+    assert_ne!(canonical_proof_evidence_bytes(&closed).unwrap(), integer);
 }
 
 #[test]
-fn a_deep_certificate_encodes_without_host_stack_recursion() {
+fn a_deep_proof_evidence_encodes_without_host_stack_recursion() {
     std::thread::spawn(|| {
         let mut proof = truth();
         for _ in 0..4096 {
@@ -211,12 +211,12 @@ fn a_deep_certificate_encodes_without_host_stack_recursion() {
                 },
             };
         }
-        let bytes = canonical_certificate_bytes(&proof).unwrap();
+        let bytes = canonical_proof_evidence_bytes(&proof).unwrap();
         assert_eq!(&bytes[..4], &4097_u32.to_le_bytes());
-        assert_eq!(canonical_certificate_bytes(&proof).unwrap(), bytes);
+        assert_eq!(canonical_proof_evidence_bytes(&proof).unwrap(), bytes);
     })
     .join()
-    .expect("certificate encoding uses an explicit stack");
+    .expect("proof evidence encoding uses an explicit stack");
 }
 
 #[test]
@@ -243,23 +243,23 @@ fn shared_conjunctions_publish_every_citation_of_the_whole_premise() {
         conclusion: premise.conclusion.clone(),
         rule: ProofRule::ConjunctionIntroduction(projections),
     };
-    let bytes = canonical_certificate_bytes(&proof).unwrap();
+    let bytes = canonical_proof_evidence_bytes(&proof).unwrap();
     // The root, both selections and both uses of the premise each get a row.
     assert_eq!(&bytes[..4], &5_u32.to_le_bytes());
 }
 
-fn envelope(proof: ProofNode) -> CertificateEnvelope {
-    CertificateEnvelope {
+fn envelope(proof: ProofNode) -> ProofEvidenceEnvelope {
+    ProofEvidenceEnvelope {
         identity: EvidenceIdentity::new(7).unwrap(),
         proof_system_marker: ProofSystemMarker::CURRENT,
         proof,
     }
 }
 
-fn encoded_envelope(certificate: &CertificateEnvelope) -> Vec<u8> {
+fn encoded_envelope(proof_evidence: &ProofEvidenceEnvelope) -> Vec<u8> {
     use crate::wire_fields::Field;
     let mut writer = Writer::default();
-    Certificate::write(&mut writer, certificate).unwrap();
+    ProofEvidence::write(&mut writer, proof_evidence).unwrap();
     writer.finish()
 }
 
@@ -340,7 +340,7 @@ fn assert_every_rule_and_judgment_is_listed(rules: &[ProofRule]) {
 }
 
 #[test]
-fn complete_certificate_rules_and_witness_fields_round_trip() {
+fn complete_proof_evidence_rules_and_witness_fields_round_trip() {
     use crate::wire_fields::Field;
     use terminal_psi::{
         CorrelatedAffineStepWitness, IntegerAffineWitness, IntegerCastChainWitness,
@@ -505,7 +505,7 @@ fn complete_certificate_rules_and_witness_fields_round_trip() {
         });
         let bytes = encoded_envelope(&original);
         let mut reader = Reader::new(&bytes);
-        let recovered = Certificate::read(&mut reader).unwrap();
+        let recovered = ProofEvidence::read(&mut reader).unwrap();
         assert_eq!(reader.remaining(), 0);
         assert_eq!(recovered, original);
         assert_eq!(encoded_envelope(&recovered), bytes);
@@ -513,7 +513,7 @@ fn complete_certificate_rules_and_witness_fields_round_trip() {
 }
 
 #[test]
-fn certificate_decoder_rejects_marker_and_noncanonical_child_references() {
+fn proof_evidence_decoder_rejects_marker_and_noncanonical_child_references() {
     use crate::wire_fields::Field;
     let mut bytes = encoded_envelope(&envelope(ProofNode {
         conclusion: Proposition::Truth,
@@ -522,7 +522,7 @@ fn certificate_decoder_rejects_marker_and_noncanonical_child_references() {
         },
     }));
     bytes[8..10].copy_from_slice(&0_u16.to_le_bytes());
-    assert!(Certificate::read(&mut Reader::new(&bytes)).is_err());
+    assert!(ProofEvidence::read(&mut Reader::new(&bytes)).is_err());
     let mut bytes = encoded_envelope(&envelope(ProofNode {
         conclusion: Proposition::Truth,
         rule: ProofRule::ImplicationIntroduction {
@@ -532,7 +532,7 @@ fn certificate_decoder_rejects_marker_and_noncanonical_child_references() {
     let last = bytes.len() - 4;
     bytes[last..].copy_from_slice(&1_u32.to_le_bytes());
     assert!(matches!(
-        Certificate::read(&mut Reader::new(&bytes)),
+        ProofEvidence::read(&mut Reader::new(&bytes)),
         Err(CodecError::TermTableForwardReference(_))
     ));
     let mut bytes = encoded_envelope(&envelope(ProofNode {
@@ -545,7 +545,7 @@ fn certificate_decoder_rejects_marker_and_noncanonical_child_references() {
     let last = bytes.len() - 4;
     bytes[last..].copy_from_slice(&0_u32.to_le_bytes());
     assert!(matches!(
-        Certificate::read(&mut Reader::new(&bytes)),
+        ProofEvidence::read(&mut Reader::new(&bytes)),
         Err(CodecError::NonCanonicalTermTable(_))
     ));
 }

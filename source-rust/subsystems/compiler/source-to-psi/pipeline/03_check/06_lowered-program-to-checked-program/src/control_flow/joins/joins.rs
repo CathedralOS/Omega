@@ -101,7 +101,7 @@ pub(crate) struct JoinPlan {
     pub(super) checked: std::sync::Mutex<Option<CheckedJoinFacts>>,
     /// Per-obligation kernel-verified arrival evidence that survives
     /// `discard_checked()`. When a caller is re-checked after a callee
-    /// contract change, unchanged arrivals reuse their verified certificate.
+    /// contract change, unchanged arrivals reuse their verified proof evidence.
     pub(super) verified_arrivals: std::sync::Mutex<Vec<Option<crate::VerifiedArrivalEvidence>>>,
     pub(super) candidates: Vec<Candidate>,
     pub(super) incoming: Vec<(EdgeId, usize)>,
@@ -127,9 +127,9 @@ pub(super) struct CheckedJoinFacts {
     /// Blocks whose inferred join predicates were weakened to reach the cached
     /// fixed point, returned directly when `restore` succeeds.
     pub(super) weakened: Vec<BlockId>,
-    /// Kernel-verified `Discharged::Certificate` verdicts from the inference
-    /// pass when every arrival was discharged by a bounded certificate (none
-    /// depended on `law_instances`). Non-trivial certificates stay in
+    /// Kernel-verified `Discharged::ProofEvidence` verdicts from the inference
+    /// pass when every arrival was discharged by a bounded proof evidence record (none
+    /// depended on `law_instances`). Non-trivial proof evidence records stay in
     /// `JoinPlan::verified_arrivals` rather than being duplicated here.
     pub(super) verdicts: Option<Vec<(usize, SavedJoinVerdict)>>,
 }
@@ -303,7 +303,7 @@ impl JoinPlan {
 
     /// Drop inference caches once final discharge has taken its verdicts so
     /// deferred diagnostics keeping `Arc<MachineStructure>` do not retain
-    /// per-obligation certificates.
+    /// per-obligation proof evidence records.
     pub(crate) fn release_caches(&self) {
         self.checked.lock().expect("join facts").take();
         let mut arrivals = self.verified_arrivals.lock().expect("verified arrivals");

@@ -46,7 +46,7 @@ fn order(proposition: &Proposition) -> Option<Order<'_>> {
     })
 }
 
-/// Every premise is independently checked by the certificate traversal first.
+/// Every premise is independently checked by the proof evidence traversal first.
 /// Positive IEEE order is transitive, including infinities and equal signed
 /// zeros; IEEE equality supplies a non-strict edge in either direction because
 /// `a == b` implies both `a <= b` and `b <= a` for every IEEE value (false for

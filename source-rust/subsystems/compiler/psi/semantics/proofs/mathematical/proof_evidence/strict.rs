@@ -1,18 +1,18 @@
-//! Scalar proof certificates use ordinary identity types internally. Their
+//! Scalar proof evidence records use ordinary identity types internally. Their
 //! logical use must expose only Strict conclusions, without extracting a
 //! relevant value from a Strict premise.
 
-use crate::certificate::{
-    verify_certificate_judgment_with_signature, verify_mathematical_certificate_returning_signature,
+use crate::proof_evidence::{
+    verify_proof_evidence_judgment_with_signature, verify_mathematical_proof_evidence_returning_signature,
 };
 use crate::typing::InferredTypes;
 use crate::{
-    AbstractedCertificate, Budget, CertificateAbstractionError, CoreError, MathematicalCertificate,
-    Signature, Term, TermArena, TermHandle, verify_mathematical_certificate,
+    AbstractedProofEvidence, Budget, ProofEvidenceAbstractionError, CoreError, MathematicalProofEvidence,
+    Signature, Term, TermArena, TermHandle, verify_mathematical_proof_evidence,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StrictCertificateError {
+pub enum StrictProofEvidenceError {
     Kernel(CoreError),
     DependentPremise(usize),
     DependentConclusion,
@@ -21,8 +21,8 @@ pub enum StrictCertificateError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StrictAndAbstractError {
-    Strict(StrictCertificateError),
-    Abstraction(CertificateAbstractionError),
+    Strict(StrictProofEvidenceError),
+    Abstraction(ProofEvidenceAbstractionError),
 }
 
 impl std::fmt::Display for StrictAndAbstractError {
@@ -33,19 +33,19 @@ impl std::fmt::Display for StrictAndAbstractError {
 
 impl std::error::Error for StrictAndAbstractError {}
 
-impl From<CoreError> for StrictCertificateError {
+impl From<CoreError> for StrictProofEvidenceError {
     fn from(error: CoreError) -> Self {
         Self::Kernel(error)
     }
 }
 
-impl std::fmt::Display for StrictCertificateError {
+impl std::fmt::Display for StrictProofEvidenceError {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(output, "{self:?}")
     }
 }
 
-impl std::error::Error for StrictCertificateError {}
+impl std::error::Error for StrictProofEvidenceError {}
 
 const UNVISITED_EXTENT: u32 = u32::MAX;
 
@@ -54,7 +54,7 @@ fn context_independent(
     root: TermHandle,
     free_variables: &mut [u32],
     budget: &mut Budget,
-) -> Result<bool, StrictCertificateError> {
+) -> Result<bool, StrictProofEvidenceError> {
     let mut pending = vec![(root, false)];
     while let Some((handle, finish)) = pending.pop() {
         budget.consume()?;
@@ -72,9 +72,9 @@ fn context_independent(
             Term::Variable(index) => {
                 let next = index
                     .checked_add(1)
-                    .ok_or(StrictCertificateError::ContextOverflow)?;
+                    .ok_or(StrictProofEvidenceError::ContextOverflow)?;
                 if next == UNVISITED_EXTENT {
-                    return Err(StrictCertificateError::ContextOverflow);
+                    return Err(StrictProofEvidenceError::ContextOverflow);
                 }
                 next
             }
@@ -102,64 +102,64 @@ fn context_independent(
 /// the Strict conclusion; the relevant witnesses remain inside its function.
 /// Premise and conclusion types must not depend on the proof witnesses.
 /// Signature assumptions and definitions retain their original identities.
-pub fn strict_certificate_context(
+pub fn strict_proof_evidence_context(
     arena: &mut TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
     budget: &mut Budget,
-) -> Result<MathematicalCertificate, StrictCertificateError> {
-    let (strict, _) = strict_certificate_context_checked(arena, certificate, budget)?;
+) -> Result<MathematicalProofEvidence, StrictProofEvidenceError> {
+    let (strict, _) = strict_proof_evidence_context_checked(arena, proof_evidence, budget)?;
     Ok(strict)
 }
 
-/// Lift `certificate` to Strict premises and conclusion, prepend closed
+/// Lift `proof_evidence` to Strict premises and conclusion, prepend closed
 /// `hypotheses` to the Strict context, and abstract `selected` assumptions
 /// without re-checking the unchanged source signature between stages.
-pub fn strict_and_abstract_certificate(
+pub fn strict_and_abstract_proof_evidence(
     arena: &mut TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
     hypotheses: &[TermHandle],
     selected: &[u32],
     budget: &mut Budget,
-) -> Result<AbstractedCertificate, StrictAndAbstractError> {
-    let (mut strict, checked) = strict_certificate_context_checked(arena, certificate, budget)
+) -> Result<AbstractedProofEvidence, StrictAndAbstractError> {
+    let (mut strict, checked) = strict_proof_evidence_context_checked(arena, proof_evidence, budget)
         .map_err(StrictAndAbstractError::Strict)?;
     strict.context.splice(0..0, hypotheses.iter().copied());
-    crate::certificate_abstraction::abstract_certificate_assumptions_with_signature(
+    crate::proof_evidence_abstraction::abstract_proof_evidence_assumptions_with_signature(
         arena, &strict, checked, selected, budget,
     )
     .map_err(StrictAndAbstractError::Abstraction)
 }
 
-fn strict_certificate_context_checked(
+fn strict_proof_evidence_context_checked(
     arena: &mut TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
     budget: &mut Budget,
-) -> Result<(MathematicalCertificate, Option<(Signature, InferredTypes)>), StrictCertificateError> {
+) -> Result<(MathematicalProofEvidence, Option<(Signature, InferredTypes)>), StrictProofEvidenceError> {
     let mut checked =
-        verify_mathematical_certificate_returning_signature(arena, certificate, budget)?;
+        verify_mathematical_proof_evidence_returning_signature(arena, proof_evidence, budget)?;
     let mut free_variables = vec![UNVISITED_EXTENT; arena.len() + 1];
-    for (index, premise) in certificate.context.iter().copied().enumerate() {
+    for (index, premise) in proof_evidence.context.iter().copied().enumerate() {
         if !context_independent(arena, premise, &mut free_variables, budget)? {
-            return Err(StrictCertificateError::DependentPremise(index));
+            return Err(StrictProofEvidenceError::DependentPremise(index));
         }
     }
-    if !context_independent(arena, certificate.expected, &mut free_variables, budget)? {
-        return Err(StrictCertificateError::DependentConclusion);
+    if !context_independent(arena, proof_evidence.expected, &mut free_variables, budget)? {
+        return Err(StrictProofEvidenceError::DependentConclusion);
     }
-    let count = u32::try_from(certificate.context.len())
-        .map_err(|_| StrictCertificateError::ContextOverflow)?;
+    let count = u32::try_from(proof_evidence.context.len())
+        .map_err(|_| StrictProofEvidenceError::ContextOverflow)?;
     let expected = arena.insert(Term::Squash {
-        ty: certificate.expected,
+        ty: proof_evidence.expected,
     });
     let mut term = arena.insert(Term::SquashIntro {
-        ty: certificate.expected,
-        value: certificate.term,
+        ty: proof_evidence.expected,
+        value: proof_evidence.term,
     });
     if let Some(last_binder) = count.checked_sub(1) {
         // At this point the original witness prefix follows all new Strict
         // binders. That prefix offsets the selected binder to the same index.
         let scrutinee = arena.insert(Term::Variable(last_binder));
-        for premise in certificate.context.iter().copied().rev() {
+        for premise in proof_evidence.context.iter().copied().rev() {
             let function = arena.insert(Term::Lambda {
                 domain: premise,
                 body: term,
@@ -171,10 +171,10 @@ fn strict_certificate_context_checked(
             });
         }
     }
-    let strict = MathematicalCertificate {
-        signature: certificate.signature.clone(),
-        level_arity: certificate.level_arity,
-        context: certificate
+    let strict = MathematicalProofEvidence {
+        signature: proof_evidence.signature.clone(),
+        level_arity: proof_evidence.level_arity,
+        context: proof_evidence
             .context
             .iter()
             .map(|premise| arena.insert(Term::Squash { ty: *premise }))
@@ -185,7 +185,7 @@ fn strict_certificate_context_checked(
     if let Some((signature, inferred)) = checked.as_mut()
         && arena.is_all_valid_and_interned()
     {
-        verify_certificate_judgment_with_signature(
+        verify_proof_evidence_judgment_with_signature(
             arena,
             signature,
             inferred,
@@ -196,7 +196,7 @@ fn strict_certificate_context_checked(
             budget,
         )?;
     } else {
-        verify_mathematical_certificate(arena, &strict, budget)?;
+        verify_mathematical_proof_evidence(arena, &strict, budget)?;
     }
     Ok((strict, checked))
 }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     AcceptedProofRule, MathematicalCoreDecision, PrimitiveJudgment, ProofNode, ProofRule,
-    accept_certificate, decide_primitive,
+    accept_proof_evidence, decide_primitive,
 };
 use semantic_vocabulary::IeeeFloatValue;
 use semantic_vocabulary::{
@@ -175,7 +175,7 @@ fn ordered_chains_match_all_small_model_triples_in_both_formats() {
                 check_chain(&goal, &premises).unwrap();
                 // Pair judgments above independently check every closed
                 // premise. Keep the exhaustive triple loop to cheap composition;
-                // actual certificate traversal is checked by the controls below.
+                // actual proof evidence traversal is checked by the controls below.
             }
         }
         assert_eq!(triples, model::TRIPLES_PER_FORMAT);
@@ -189,7 +189,7 @@ fn assume(conclusion: Proposition, index: usize) -> ProofNode {
     }
 }
 
-fn certificate(goal: Proposition, premises: &[Proposition]) -> ProofNode {
+fn proof_evidence(goal: Proposition, premises: &[Proposition]) -> ProofNode {
     ProofNode {
         conclusion: goal,
         rule: ProofRule::IeeeFloatOrderChain(
@@ -204,7 +204,7 @@ fn certificate(goal: Proposition, premises: &[Proposition]) -> ProofNode {
 }
 
 #[test]
-fn ordered_certificates_keep_actual_premises_and_reject_changed_subjects() {
+fn ordered_proof_evidence_keep_actual_premises_and_reject_changed_subjects() {
     let scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
     let [a, middle, c, other] =
         [1, 2, 3, 4].map(|id| ScalarTerm::value(ValueId::new(id).unwrap(), scalar));
@@ -221,12 +221,12 @@ fn ordered_certificates_keep_actual_premises_and_reject_changed_subjects() {
     };
     let goal = eq(a.clone(), c.clone());
     let reverse = [eq(c.clone(), middle.clone()), eq(middle.clone(), a.clone())];
-    let proof = certificate(goal.clone(), &reverse);
-    let accepted = accept_certificate(&context, &goal, &reverse, &[], &proof).unwrap();
+    let proof = proof_evidence(goal.clone(), &reverse);
+    let accepted = accept_proof_evidence(&context, &goal, &reverse, &[], &proof).unwrap();
     assert_eq!(accepted.assumptions.len(), 2);
     let disconnected = [reverse[0].clone(), eq(other.clone(), a.clone())];
-    let proof = certificate(goal.clone(), &disconnected);
-    assert!(accept_certificate(&context, &goal, &disconnected, &[], &proof).is_err());
+    let proof = proof_evidence(goal.clone(), &disconnected);
+    assert!(accept_proof_evidence(&context, &goal, &disconnected, &[], &proof).is_err());
 
     let le = |left, right| {
         relation(
@@ -238,8 +238,8 @@ fn ordered_certificates_keep_actual_premises_and_reject_changed_subjects() {
     };
     let premises = [le(a.clone(), middle.clone()), le(middle.clone(), c.clone())];
     let goal = le(a.clone(), c.clone());
-    let proof = certificate(goal.clone(), &premises);
-    let accepted = accept_certificate(&context, &goal, &premises, &[], &proof).unwrap();
+    let proof = proof_evidence(goal.clone(), &premises);
+    let accepted = accept_proof_evidence(&context, &goal, &premises, &[], &proof).unwrap();
     assert_eq!(
         accepted
             .assumptions
@@ -263,7 +263,7 @@ fn ordered_certificates_keep_actual_premises_and_reject_changed_subjects() {
         unreachable!()
     };
     std::sync::Arc::make_mut(&mut children[1]).rule = ProofRule::SemanticAxiom { index: 0 };
-    let accepted = accept_certificate(
+    let accepted = accept_proof_evidence(
         &context,
         &goal,
         &premises[..1],
@@ -294,41 +294,41 @@ fn ordered_certificates_keep_actual_premises_and_reject_changed_subjects() {
         };
         std::sync::Arc::make_mut(&mut children[changed]).rule = ProofRule::Assumption { index: 99 };
         assert!(
-            accept_certificate(&context, &goal, &premises, &[], &forged).is_err(),
+            accept_proof_evidence(&context, &goal, &premises, &[], &forged).is_err(),
             "every child must be independently checked"
         );
     }
     let disconnected = [premises[0].clone(), le(other, c.clone())];
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &goal,
             &disconnected,
             &[],
-            &certificate(goal.clone(), &disconnected)
+            &proof_evidence(goal.clone(), &disconnected)
         )
         .is_err()
     );
     for missing in [Vec::new(), vec![premises[0].clone()]] {
         assert!(
-            accept_certificate(
+            accept_proof_evidence(
                 &context,
                 &goal,
                 &premises,
                 &[],
-                &certificate(goal.clone(), &missing)
+                &proof_evidence(goal.clone(), &missing)
             )
             .is_err()
         );
     }
     let self_order = le(a.clone(), a.clone());
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &self_order,
             &[],
             &[],
-            &certificate(self_order.clone(), &[])
+            &proof_evidence(self_order.clone(), &[])
         )
         .is_err()
     );
@@ -347,12 +347,12 @@ fn ordered_certificates_keep_actual_premises_and_reject_changed_subjects() {
         c,
     );
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &strict,
             &premises,
             &[],
-            &certificate(strict.clone(), &premises)
+            &proof_evidence(strict.clone(), &premises)
         )
         .is_err()
     );
@@ -420,12 +420,12 @@ fn unordered_formats_and_storage_versions_cannot_supply_order_edges() {
         relation(IeeeFloatComparisonKind::LessOrEqual, f, entry, zero),
     ];
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &goal,
             &premises,
             &[],
-            &certificate(goal.clone(), &premises)
+            &proof_evidence(goal.clone(), &premises)
         )
         .is_err()
     );

@@ -90,7 +90,7 @@ public machine accepted_rule_cites_semantic_axioms(
     rule == RULE_SEMANTIC_AXIOM || (rule >= RULE_INTEGER_AFFINE_BOUND && rule <= RULE_INTEGER_CORRELATED_FORBIDDEN_ROOTS)
 }
 
-public machine certificate_worst_foundation(
+public machine proof_evidence_worst_foundation(
     rules: @[u8]
 ) -> u8
     terminates?
@@ -122,7 +122,7 @@ public machine certificate_worst_foundation(
 // ---- Admission Route Policy (`admission/admission.rs`) ----
 
 public const ROUTE_KERNEL_DERIVED: u8 = 0u8;
-public const ROUTE_CERTIFICATE_DERIVED: u8 = 1u8;
+public const ROUTE_PROOF_EVIDENCE_DERIVED: u8 = 1u8;
 public const ROUTE_ADMITTED: u8 = 2u8;
 public const ROUTE_SOURCE_CHECKED: u8 = 3u8;
 

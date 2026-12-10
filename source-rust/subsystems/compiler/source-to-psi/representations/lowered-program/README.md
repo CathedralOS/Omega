@@ -122,10 +122,10 @@ Stage 06 checks each declaration once with the kernel and checks each law
 ([`laws.rs`](../../pipeline/06_lowered-program-to-checked-program/src/proofs/laws/laws.rs)).
 On acceptance, stage 06 writes each data declaration (including quotients) into
 the root module's Psi mathematical carrier table under stage 05's type identity
-text. Law certificates are not published (owner decision, 2026-11-23): a Psi
-receiver trusts its producer and does not replay certificates
+text. Law proof evidence records are not published (owner decision, 2026-11-23): a Psi
+receiver trusts its producer and does not replay proof evidence records
 ([publication and separate consumption](../../../../../../wiki/spec/terminal-psi/product.md#publication-and-separate-consumption)),
-so published law certificates would go unchecked. Psi theorem root and Id
+so published law proof evidence records would go unchecked. Psi theorem root and Id
 formation rows also have no field for plain-data laws; add one when a consumer
 needs it. Other names and source positions in the table serve diagnostics only.
 
@@ -195,7 +195,7 @@ Four refusal reasons judge the program; the rest describe the checker:
   ([dependent values](../../../../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
   "Otherwise the type is gated: construction or checked qualification must
   establish the domain before observation."). This structural check reads the
-  write log and CFG without creating a table row or certificate. Two sum checks
+  write log and CFG without creating a table row or proof evidence. Two sum checks
   share this reason: naming a case payload where the case is not proved on every
   path (structural_access.md: "Each `Case` step requires source admission to
   establish the selected case for the same root and prefix at the read's
@@ -205,7 +205,7 @@ Four refusal reasons judge the program; the rest describe the checker:
   fallthrough").
 - `Conflict`: two live loans collide (overlapping places with exclusive access,
   or an exclusive reborrow of shared storage)—a resource check with no
-  certificate.
+  proof evidence.
 - `Unsupported`: the checker does not handle the construct yet; this makes no
   claim about the program.
 

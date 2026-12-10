@@ -1,6 +1,6 @@
 /*
 Canonical wire encoders and decoders for propositions, scalar terms, integer math terms, content
-transformations, callable contracts, proof declarations, proof terms, mathematical certificates,
+transformations, callable contracts, proof declarations, proof terms, mathematical proof evidence,
 and scalar qualifications.
 */
 
@@ -36,11 +36,11 @@ pub(crate) mod contract_wire {
 #[cfg(test)]
 pub(crate) use psi_declaration_encoding::terms::integer as integer_math_term_wire;
 
-pub(crate) mod mathematical_certificate_wire {
+pub(crate) mod mathematical_proof_evidence_wire {
     use std::collections::HashMap;
 
     use mathematical_kernel::{
-        Declaration, DeclarationKind, Level, MathematicalCertificate, Sort, Term, TermArena,
+        Declaration, DeclarationKind, Level, MathematicalProofEvidence, Sort, Term, TermArena,
         TermHandle,
     };
 
@@ -51,9 +51,9 @@ pub(crate) mod mathematical_certificate_wire {
     const MAGIC: &[u8; 8] = b"PSICORE\0";
     const FORMAT_MARKER: u16 = 5;
 
-    pub struct DecodedMathematicalCertificate {
+    pub struct DecodedMathematicalProofEvidence {
         pub arena: TermArena,
-        pub certificate: MathematicalCertificate,
+        pub proof_evidence: MathematicalProofEvidence,
     }
 
     wire_enum! {
@@ -86,7 +86,7 @@ pub(crate) mod mathematical_certificate_wire {
             ) -> Result<(), CodecError> {
                 match term {
                     Term::Dummy => {
-                        return Err(CodecError::MalformedMathematicalCertificate(
+                        return Err(CodecError::MalformedMathematicalProofEvidence(
                             "dummy term cannot be certified",
                         ));
                     }
@@ -121,10 +121,10 @@ pub(crate) mod mathematical_certificate_wire {
             ) -> Result<Term, CodecError> {
                 let child = |reader: &mut Reader<'_>| -> Result<TermHandle, CodecError> {
                     let index = usize::try_from(reader.u32()?).map_err(|_| {
-                        CodecError::MalformedMathematicalCertificate("term child index too large")
+                        CodecError::MalformedMathematicalProofEvidence("term child index too large")
                     })?;
                     handles.get(index).copied().ok_or(
-                        CodecError::MalformedMathematicalCertificate(
+                        CodecError::MalformedMathematicalProofEvidence(
                             "term child does not precede its parent",
                         ),
                     )
@@ -171,23 +171,23 @@ pub(crate) mod mathematical_certificate_wire {
         ],
     }
 
-    pub fn encode_mathematical_certificate(
+    pub fn encode_mathematical_proof_evidence(
         arena: &TermArena,
-        certificate: &MathematicalCertificate,
+        proof_evidence: &MathematicalProofEvidence,
     ) -> Result<Vec<u8>, CodecError> {
         let mut writer = Writer::default();
         let mut term_writer = MathematicalTermWriter::new(arena, writer.nested());
-        for declaration in &certificate.signature {
+        for declaration in &proof_evidence.signature {
             term_writer.encode_term(declaration.ty)?;
             if let Some(body) = declaration.body {
                 term_writer.encode_term(body)?;
             }
         }
-        for &binding in &certificate.context {
+        for &binding in &proof_evidence.context {
             term_writer.encode_term(binding)?;
         }
-        term_writer.encode_term(certificate.term)?;
-        term_writer.encode_term(certificate.expected)?;
+        term_writer.encode_term(proof_evidence.term)?;
+        term_writer.encode_term(proof_evidence.expected)?;
 
         let MathematicalTermWriter {
             nodes,
@@ -205,14 +205,14 @@ pub(crate) mod mathematical_certificate_wire {
 
         writer.bytes(MAGIC);
         writer.u16(FORMAT_MARKER);
-        writer.u32(certificate.level_arity);
+        writer.u32(proof_evidence.level_arity);
         writer.u32(count);
         writer.bytes(&nodes.finish());
         writer.len(
-            "mathematical certificate signature",
-            certificate.signature.len(),
+            "mathematical proof evidence signature",
+            proof_evidence.signature.len(),
         )?;
-        for declaration in &certificate.signature {
+        for declaration in &proof_evidence.signature {
             writer.u32(declaration.level_arity);
             writer.u32(row(declaration.ty));
             writer.boolean(declaration.body.is_some());
@@ -222,20 +222,20 @@ pub(crate) mod mathematical_certificate_wire {
             DeclKind::write(&mut writer, &declaration.kind)?;
         }
         writer.len(
-            "mathematical certificate context",
-            certificate.context.len(),
+            "mathematical proof evidence context",
+            proof_evidence.context.len(),
         )?;
-        for &binding in &certificate.context {
+        for &binding in &proof_evidence.context {
             writer.u32(row(binding));
         }
-        writer.u32(row(certificate.term));
-        writer.u32(row(certificate.expected));
+        writer.u32(row(proof_evidence.term));
+        writer.u32(row(proof_evidence.expected));
         Ok(writer.finish())
     }
 
-    pub fn decode_mathematical_certificate(
+    pub fn decode_mathematical_proof_evidence(
         bytes: &[u8],
-    ) -> Result<DecodedMathematicalCertificate, CodecError> {
+    ) -> Result<DecodedMathematicalProofEvidence, CodecError> {
         decode_canonical(
             bytes,
             |reader| {
@@ -275,9 +275,9 @@ pub(crate) mod mathematical_certificate_wire {
                 }
                 let term = decode_root(reader, &handles)?;
                 let expected = decode_root(reader, &handles)?;
-                Ok(DecodedMathematicalCertificate {
+                Ok(DecodedMathematicalProofEvidence {
                     arena,
-                    certificate: MathematicalCertificate {
+                    proof_evidence: MathematicalProofEvidence {
                         signature,
                         level_arity,
                         context,
@@ -286,7 +286,7 @@ pub(crate) mod mathematical_certificate_wire {
                     },
                 })
             },
-            |decoded| encode_mathematical_certificate(&decoded.arena, &decoded.certificate),
+            |decoded| encode_mathematical_proof_evidence(&decoded.arena, &decoded.proof_evidence),
         )
     }
 
@@ -340,7 +340,7 @@ pub(crate) mod mathematical_certificate_wire {
                         }
                         let term = self.arena.get(handle);
                         if matches!(term, Term::Dummy) {
-                            return Err(CodecError::MalformedMathematicalCertificate(
+                            return Err(CodecError::MalformedMathematicalProofEvidence(
                                 "dummy term cannot be certified",
                             ));
                         }
@@ -466,11 +466,11 @@ pub(crate) mod mathematical_certificate_wire {
         handles: &[TermHandle],
     ) -> Result<TermHandle, CodecError> {
         let index = usize::try_from(reader.u32()?)
-            .map_err(|_| CodecError::MalformedMathematicalCertificate("root index too large"))?;
+            .map_err(|_| CodecError::MalformedMathematicalProofEvidence("root index too large"))?;
         handles
             .get(index)
             .copied()
-            .ok_or(CodecError::MalformedMathematicalCertificate(
+            .ok_or(CodecError::MalformedMathematicalProofEvidence(
                 "root index outside the term table",
             ))
     }
@@ -597,16 +597,16 @@ pub(crate) mod proof_term_wire {
         match term {
             ProofTerm::Mathematical {
                 type_identity,
-                certificate,
+                proof_evidence,
             } => {
                 writer.u8(PROOF_TERM_MATHEMATICAL);
                 writer.string("proof term type identity", type_identity)?;
-                writer.len("mathematical proof certificate", certificate.len())?;
-                writer.bytes(certificate);
+                writer.len("mathematical proof evidence", proof_evidence.len())?;
+                writer.bytes(proof_evidence);
             }
             ProofTerm::MathematicalApplication {
                 type_identity,
-                certificate,
+                proof_evidence,
                 arguments,
                 formal_scope,
             } => {
@@ -619,8 +619,8 @@ pub(crate) mod proof_term_wire {
                     PROOF_TERM_MATHEMATICAL_APPLICATION
                 });
                 writer.string("proof term type identity", type_identity)?;
-                writer.len("mathematical function certificate", certificate.len())?;
-                writer.bytes(certificate);
+                writer.len("mathematical function proof evidence", proof_evidence.len())?;
+                writer.bytes(proof_evidence);
                 FormalScope::write(writer, formal_scope)?;
                 writer.len("mathematical function arguments", arguments.len())?;
                 for argument in arguments {
@@ -696,21 +696,21 @@ pub(crate) mod proof_term_wire {
         Ok(match reader.u8()? {
             PROOF_TERM_MATHEMATICAL => {
                 let type_identity = reader.string("proof term type identity")?;
-                let certificate = decode_bytes(reader)?;
-                super::mathematical_certificate_wire::decode_mathematical_certificate(
-                    &certificate,
+                let proof_evidence = decode_bytes(reader)?;
+                super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
+                    &proof_evidence,
                 )?;
                 ProofTerm::Mathematical {
                     type_identity,
-                    certificate,
+                    proof_evidence,
                 }
             }
             tag @ (PROOF_TERM_MATHEMATICAL_APPLICATION
             | PROOF_TERM_MIXED_MATHEMATICAL_APPLICATION) => {
                 let type_identity = reader.string("proof term type identity")?;
-                let certificate = decode_bytes(reader)?;
-                super::mathematical_certificate_wire::decode_mathematical_certificate(
-                    &certificate,
+                let proof_evidence = decode_bytes(reader)?;
+                super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
+                    &proof_evidence,
                 )?;
                 let formal_scope = FormalScope::read(reader)?;
                 let mixed = tag == PROOF_TERM_MIXED_MATHEMATICAL_APPLICATION;
@@ -733,7 +733,7 @@ pub(crate) mod proof_term_wire {
                 }
                 ProofTerm::MathematicalApplication {
                     type_identity,
-                    certificate,
+                    proof_evidence,
                     arguments,
                     formal_scope,
                 }
@@ -783,19 +783,19 @@ pub(crate) mod proof_term_wire {
 
     #[cfg(test)]
     mod mathematical_tests {
-        use super::super::mathematical_certificate_wire::encode_mathematical_certificate;
+        use super::super::mathematical_proof_evidence_wire::encode_mathematical_proof_evidence;
 
         use super::*;
-        use mathematical_kernel::{Declaration, MathematicalCertificate, Term, TermArena};
+        use mathematical_kernel::{Declaration, MathematicalProofEvidence, Term, TermArena};
 
         #[test]
         fn mixed_application_wire_tags_and_argument_roster_are_explicit() {
             let mut arena = TermArena::new();
             let two = arena.insert(Term::Two);
             let zero = arena.insert(Term::TwoZero);
-            let certificate = encode_mathematical_certificate(
+            let proof_evidence = encode_mathematical_proof_evidence(
                 &arena,
-                &MathematicalCertificate {
+                &MathematicalProofEvidence {
                     signature: vec![],
                     level_arity: 0,
                     context: vec![],
@@ -806,7 +806,7 @@ pub(crate) mod proof_term_wire {
             .unwrap();
             let term = ProofTerm::MathematicalApplication {
                 type_identity: "Example".into(),
-                certificate,
+                proof_evidence,
                 arguments: vec![
                     MathematicalArgument::Scalar {
                         type_identity: "Primitive".into(),
@@ -883,16 +883,16 @@ pub(crate) mod proof_term_wire {
                 declaration: 0,
                 levels: vec![],
             });
-            let certificate = MathematicalCertificate {
+            let proof_evidence = MathematicalProofEvidence {
                 signature: vec![declaration],
                 level_arity: 0,
                 context: vec![],
                 term: subject,
                 expected: two,
             };
-            let bytes = encode_mathematical_certificate(&arena, &certificate).unwrap();
+            let bytes = encode_mathematical_proof_evidence(&arena, &proof_evidence).unwrap();
             let marker = u16::from_le_bytes([bytes[8], bytes[9]]);
-            let row = format!(r"| mathematical certificate | `PSICORE\0` | {marker} | no |");
+            let row = format!(r"| mathematical proof evidence | `PSICORE\0` | {marker} | no |");
             assert!(
                 include_str!("../../encoding.md")
                     .lines()
@@ -900,7 +900,7 @@ pub(crate) mod proof_term_wire {
             );
             let term = ProofTerm::Mathematical {
                 type_identity: "Example<0>".into(),
-                certificate: bytes,
+                proof_evidence: bytes,
             };
             let mut writer = Writer::default();
             encode_proof_terms(&mut writer, std::slice::from_ref(&term)).unwrap();
@@ -914,11 +914,11 @@ pub(crate) mod proof_term_wire {
             assert!(decode_proof_terms(&mut Reader::new(&changed)).is_err());
             let empty = ProofTerm::Mathematical {
                 type_identity: String::new(),
-                certificate: encode_mathematical_certificate(
+                proof_evidence: encode_mathematical_proof_evidence(
                     &arena,
-                    &MathematicalCertificate {
+                    &MathematicalProofEvidence {
                         term: zero,
-                        ..certificate
+                        ..proof_evidence
                     },
                 )
                 .unwrap(),

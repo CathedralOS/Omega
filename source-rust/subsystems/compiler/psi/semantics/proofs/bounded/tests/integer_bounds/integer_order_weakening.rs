@@ -1,4 +1,4 @@
-use proof_admission::{ProofNode, ProofRule, check_certificate};
+use proof_admission::{ProofNode, ProofRule, check_proof_evidence};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId,
 };
@@ -47,7 +47,7 @@ fn boolean_and_mixed_carrier_equalities_do_not_establish_integer_order() {
         let premise = Proposition::Equal(value(1, left), value(2, right));
         let proof = proof(premise.clone());
         assert!(
-            check_certificate(
+            check_proof_evidence(
                 &context(left, right),
                 &proof.conclusion,
                 &[premise],
@@ -97,7 +97,8 @@ fn mathematical_strict_order_weakens_across_carriers_only_at_its_own_endpoints()
             },
         };
         assert_eq!(
-            check_certificate(&ctx, &expected, std::slice::from_ref(&premise), &[], &proof).is_ok(),
+            check_proof_evidence(&ctx, &expected, std::slice::from_ref(&premise), &[], &proof)
+                .is_ok(),
             accepted
         );
     }
@@ -105,7 +106,7 @@ fn mathematical_strict_order_weakens_across_carriers_only_at_its_own_endpoints()
 
 #[test]
 fn cast_bound_with_exact_cast_uses_checked_theorem() {
-    use proof_admission::{IntegerCastChainWitness, Term, denote_bounded_certificate};
+    use proof_admission::{IntegerCastChainWitness, Term, denote_bounded_proof_evidence};
     use semantic_vocabulary::IntegerValue;
 
     let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
@@ -144,7 +145,7 @@ fn cast_bound_with_exact_cast_uses_checked_theorem() {
             witness: witness.clone(),
         },
     };
-    let denoted = denote_bounded_certificate(
+    let denoted = denote_bounded_proof_evidence(
         &ctx,
         &valid_goal,
         &[],
@@ -152,7 +153,7 @@ fn cast_bound_with_exact_cast_uses_checked_theorem() {
         &valid_proof,
     )
     .expect("i8 -> u64 exact cast bound must elaborate");
-    let mut head = denoted.certificate.term;
+    let mut head = denoted.proof_evidence.term;
     while let Term::Apply { function, .. } = denoted.arena.get(head) {
         head = function;
     }
@@ -160,7 +161,7 @@ fn cast_bound_with_exact_cast_uses_checked_theorem() {
         panic!("expected a checked order theorem application");
     };
     assert!(
-        !denoted.certificate.signature[declaration as usize].is_assumption(),
+        !denoted.proof_evidence.signature[declaration as usize].is_assumption(),
         "cast bound must not fall back to an assumed rule instance"
     );
 
@@ -180,7 +181,7 @@ fn cast_bound_with_exact_cast_uses_checked_theorem() {
         },
     };
     assert!(
-        denote_bounded_certificate(
+        denote_bounded_proof_evidence(
             &ctx,
             &invalid_goal,
             &[],

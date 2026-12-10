@@ -653,7 +653,7 @@ pub(crate) fn settle_comparisons(
                     TerminalNaturalRankComparison::Preserving;
             }
             for (obligation, _, evidence) in weak.into_values() {
-                decided[slot(obligation)] = Some(Ok(Discharged::Certificate(evidence)));
+                decided[slot(obligation)] = Some(Ok(Discharged::ProofEvidence(evidence)));
             }
             continue;
         }

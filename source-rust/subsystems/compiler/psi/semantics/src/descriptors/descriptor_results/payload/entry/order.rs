@@ -21,7 +21,7 @@ pub(crate) fn derive(
                 }),
             },
         };
-        if proof_admission::check_certificate(
+        if proof_admission::check_proof_evidence(
             context,
             goal,
             std::slice::from_ref(&premise.conclusion),

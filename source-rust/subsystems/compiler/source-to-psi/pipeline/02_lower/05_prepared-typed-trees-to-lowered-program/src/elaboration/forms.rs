@@ -193,7 +193,7 @@ pub fn elaborate_generic(typed: &TypedTrees, template: SymbolHandle) -> Checked<
 /// Each is an ordinary closed check of the body: a branch on `T == u32` is
 /// decided there and the other arm is never read. A machine stage 04
 /// generated for one alternative is that alternative's body, so its
-/// certificates carry into it (`crate::checking::reverify_specialization`).
+/// proof evidence records carry into it (`crate::checking::reverify_specialization`).
 /// Refused unless `template` lists a finite family (`family_alternatives`).
 #[cfg(any(test, feature = "test-support"))]
 pub fn elaborate_alternatives(

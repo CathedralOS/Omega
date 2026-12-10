@@ -932,8 +932,8 @@ impl Denotation {
 
 #[cfg(test)]
 mod tests {
-    use crate::bounded_denotation::verify_bounded_certificate;
-    use mathematical_kernel::{Budget, certificate_assumption_closure};
+    use crate::bounded_denotation::verify_bounded_proof_evidence;
+    use mathematical_kernel::{Budget, proof_evidence_assumption_closure};
     use semantic_vocabulary::{
         IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
         ScalarType, ValueId,
@@ -1037,7 +1037,7 @@ mod tests {
                 ],
             },
         };
-        let verified = verify_bounded_certificate(
+        let verified = verify_bounded_proof_evidence(
             &ctx,
             &goal,
             &assumptions,
@@ -1047,7 +1047,7 @@ mod tests {
         )
         .expect("boolean equality of integer comparisons derives compound relation");
         assert_eq!(
-            certificate_assumption_closure(&verified.arena, &verified.certificate).len(),
+            proof_evidence_assumption_closure(&verified.arena, &verified.proof_evidence).len(),
             5,
             "only the 5 program values appear in the assumption closure"
         );
@@ -1081,7 +1081,7 @@ mod tests {
             },
         };
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ctx,
                 &bad_goal,
                 &assumptions,

@@ -491,7 +491,7 @@ fn a_body_over_a_type_parameter_is_checked_once_and_carried_to_two_types() {
     let proved = verdicts(&form, &found, 1, |kind| !published(kind));
     assert_eq!(proved.len(), 3);
     for (obligation, verdict) in proved {
-        assert_kernel_checked(&form, 1, obligation, certificate(verdict));
+        assert_kernel_checked(&form, 1, obligation, proof_evidence(verdict));
     }
     for item_type in [ValueType::plain(i32_type()), ValueType::plain(bool_type())] {
         let mut consumer = specialized(item_type, 11);

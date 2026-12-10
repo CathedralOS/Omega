@@ -1,4 +1,4 @@
-//! Short descriptions of the two statements at a failed certificate check.
+//! Short descriptions of the two statements at a failed proof evidence record check.
 use std::fmt::{self, Write};
 
 use semantic_vocabulary::{IntegerMathTerm, IntegerSign, IntegerValue, Proposition, ScalarTerm};

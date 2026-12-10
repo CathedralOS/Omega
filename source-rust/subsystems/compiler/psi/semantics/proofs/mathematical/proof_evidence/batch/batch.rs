@@ -1,4 +1,4 @@
-use super::MathematicalCertificate;
+use super::MathematicalProofEvidence;
 use crate::substitution::FastHashMap;
 use crate::term::MAX_SUBTERMS;
 use crate::{
@@ -7,59 +7,59 @@ use crate::{
 };
 
 #[derive(Debug)]
-pub struct MathematicalCertificateBatchError {
+pub struct MathematicalProofEvidenceBatchError {
     pub ordinal: usize,
     pub error: CoreError,
 }
 
-pub fn verify_mathematical_certificates(
-    certificates: &[(&TermArena, &MathematicalCertificate)],
+pub fn verify_mathematical_proof_evidence_batch(
+    proof_evidence: &[(&TermArena, &MathematicalProofEvidence)],
     budget: &mut Budget,
-) -> Result<(), MathematicalCertificateBatchError> {
+) -> Result<(), MathematicalProofEvidenceBatchError> {
     let mut destination = TermArena::new();
     let mut imported = ImportedTerms::new(&mut destination);
     let mut signatures: Vec<(Vec<Declaration>, Signature)> = Vec::new();
-    for (ordinal, (source, certificate)) in certificates.iter().enumerate() {
-        let certificate = imported
-            .certificate(source, certificate)
-            .map_err(|error| MathematicalCertificateBatchError { ordinal, error })?;
+    for (ordinal, (source, proof_evidence)) in proof_evidence.iter().enumerate() {
+        let proof_evidence = imported
+            .proof_evidence(source, proof_evidence)
+            .map_err(|error| MathematicalProofEvidenceBatchError { ordinal, error })?;
         let result = (|| {
             let signature = if let Some((_, signature)) = signatures
                 .iter()
-                .find(|(declarations, _)| *declarations == certificate.signature)
+                .find(|(declarations, _)| *declarations == proof_evidence.signature)
             {
                 signature.clone()
             } else {
-                let signature = check_signature(imported.arena, &certificate.signature, budget)?;
-                signatures.push((certificate.signature.clone(), signature.clone()));
+                let signature = check_signature(imported.arena, &proof_evidence.signature, budget)?;
+                signatures.push((proof_evidence.signature.clone(), signature.clone()));
                 signature
             };
-            crate::typing::check_certificate_context(
+            crate::typing::check_proof_evidence_context(
                 imported.arena,
-                Context::with_level_arity(certificate.level_arity).with_signature(signature),
-                &certificate.context,
-                certificate.term,
-                certificate.expected,
+                Context::with_level_arity(proof_evidence.level_arity).with_signature(signature),
+                &proof_evidence.context,
+                proof_evidence.term,
+                proof_evidence.expected,
                 budget,
             )
         })();
-        result.map_err(|error| MathematicalCertificateBatchError { ordinal, error })?;
+        result.map_err(|error| MathematicalProofEvidenceBatchError { ordinal, error })?;
     }
     Ok(())
 }
 
-pub(super) fn share_certificate_in_place(
+pub(super) fn share_proof_evidence_in_place(
     arena: &mut TermArena,
-    certificate: &MathematicalCertificate,
-) -> Result<MathematicalCertificate, CoreError> {
+    proof_evidence: &MathematicalProofEvidence,
+) -> Result<MathematicalProofEvidence, CoreError> {
     // Validate every original edge before allocation can fill a vacant slot.
     // The postorder then lets parents reuse the canonical handles of their children.
-    let mut pending: Vec<_> = certificate
+    let mut pending: Vec<_> = proof_evidence
         .signature
         .iter()
         .flat_map(|declaration| std::iter::once(declaration.ty).chain(declaration.body))
-        .chain(certificate.context.iter().copied())
-        .chain([certificate.term, certificate.expected])
+        .chain(proof_evidence.context.iter().copied())
+        .chain([proof_evidence.term, proof_evidence.expected])
         .map(|root| (root, false))
         .collect();
     let mut visited = Vec::new();
@@ -114,17 +114,17 @@ pub(super) fn share_certificate_in_place(
         canonical[handle.arena_index() as usize] = shared;
     }
     let shared = |handle: TermHandle| canonical[handle.arena_index() as usize];
-    let mut certificate = certificate.clone();
-    for declaration in &mut certificate.signature {
+    let mut proof_evidence = proof_evidence.clone();
+    for declaration in &mut proof_evidence.signature {
         declaration.ty = shared(declaration.ty);
         declaration.body = declaration.body.map(shared);
     }
-    for binding in &mut certificate.context {
+    for binding in &mut proof_evidence.context {
         *binding = shared(*binding);
     }
-    certificate.term = shared(certificate.term);
-    certificate.expected = shared(certificate.expected);
-    Ok(certificate)
+    proof_evidence.term = shared(proof_evidence.term);
+    proof_evidence.expected = shared(proof_evidence.expected);
+    Ok(proof_evidence)
 }
 
 struct ImportedTerms<'arena> {
@@ -145,19 +145,19 @@ impl<'arena> ImportedTerms<'arena> {
         }
     }
 
-    fn certificate(
+    fn proof_evidence(
         &mut self,
         source: &TermArena,
-        certificate: &MathematicalCertificate,
-    ) -> Result<MathematicalCertificate, CoreError> {
+        proof_evidence: &MathematicalProofEvidence,
+    ) -> Result<MathematicalProofEvidence, CoreError> {
         let slots = source.len() + 1;
         self.visited.clear();
         self.visited.resize(slots, 0);
         if self.mapped.len() < slots {
             self.mapped.resize(slots, TermHandle::invalid());
         }
-        Ok(MathematicalCertificate {
-            signature: certificate
+        Ok(MathematicalProofEvidence {
+            signature: proof_evidence
                 .signature
                 .iter()
                 .map(|declaration| {
@@ -172,14 +172,14 @@ impl<'arena> ImportedTerms<'arena> {
                     })
                 })
                 .collect::<Result<_, CoreError>>()?,
-            level_arity: certificate.level_arity,
-            context: certificate
+            level_arity: proof_evidence.level_arity,
+            context: proof_evidence
                 .context
                 .iter()
                 .map(|&term| self.term(source, term))
                 .collect::<Result<_, CoreError>>()?,
-            term: self.term(source, certificate.term)?,
-            expected: self.term(source, certificate.expected)?,
+            term: self.term(source, proof_evidence.term)?,
+            expected: self.term(source, proof_evidence.expected)?,
         })
     }
 

@@ -1,5 +1,5 @@
 use crate::common::*;
-use proof_admission::{PrimitiveJudgment, ProofNode, ProofRule, accept_certificate};
+use proof_admission::{PrimitiveJudgment, ProofNode, ProofRule, accept_proof_evidence};
 use semantic_vocabulary::{Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId};
 use std::iter::repeat;
 
@@ -45,15 +45,15 @@ fn byte_content_equations_require_the_exact_observation_and_evidence() {
     let goal = Proposition::Equal(observation(roots[0]), ScalarTerm::Boolean(true));
     let equations = vec![goal.clone()];
     let proof = transport(goal.clone(), axiom_proofs(&equations));
-    assert!(accept_certificate(&context, &goal, &[], &equations, &proof).is_ok());
-    assert!(accept_certificate(&context, &goal, &[], &[], &proof).is_err());
+    assert!(accept_proof_evidence(&context, &goal, &[], &equations, &proof).is_ok());
+    assert!(accept_proof_evidence(&context, &goal, &[], &[], &proof).is_err());
     for equation in [
         Proposition::Equal(observation(roots[1]), ScalarTerm::Boolean(true)),
         Proposition::Equal(observation(roots[0]), ScalarTerm::Boolean(false)),
     ] {
         let equations = vec![equation];
         let proof = transport(goal.clone(), axiom_proofs(&equations));
-        assert!(accept_certificate(&context, &goal, &[], &equations, &proof).is_err());
+        assert!(accept_proof_evidence(&context, &goal, &[], &equations, &proof).is_err());
     }
 }
 
@@ -125,13 +125,13 @@ fn ambient_equations_cannot_replace_missing_or_unproved_children() {
             _ => unreachable!(),
         }
         assert!(
-            accept_certificate(&context(), &goal, &[], &equations, &proof).is_err(),
+            accept_proof_evidence(&context(), &goal, &[], &equations, &proof).is_err(),
             "mutation {mutation}"
         );
     }
     let mut changed = equations.clone();
     changed[1] = Proposition::Equal(value(3), equal(value(1), value(4)));
-    assert!(accept_certificate(&context(), &goal, &[], &changed, &original).is_err());
+    assert!(accept_proof_evidence(&context(), &goal, &[], &changed, &original).is_err());
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn guarded_or_unoriented_equations_are_not_definitions() {
                 rule: ProofRule::Assumption { index: 0 },
             }],
         );
-        assert!(accept_certificate(&context(), &goal, &[original], &[], &proof).is_err());
+        assert!(accept_proof_evidence(&context(), &goal, &[original], &[], &proof).is_err());
     }
     let reversed = Proposition::Equal(right.clone(), left.clone());
     let proof = transport(
@@ -173,7 +173,7 @@ fn guarded_or_unoriented_equations_are_not_definitions() {
             },
         }],
     );
-    assert!(accept_certificate(&context(), &goal, &[reversed], &[], &proof).is_ok());
+    assert!(accept_proof_evidence(&context(), &goal, &[reversed], &[], &proof).is_ok());
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn cyclic_and_expanding_equations_fail_with_bounded_work() {
     ] {
         let goal = Proposition::Equal(value(1), value(1));
         let proof = transport(goal.clone(), axiom_proofs(&equations));
-        assert!(accept_certificate(&context(), &goal, &[], &equations, &proof).is_err());
+        assert!(accept_proof_evidence(&context(), &goal, &[], &equations, &proof).is_err());
     }
 }
 
@@ -222,7 +222,7 @@ fn borrowed_equations_are_bounded_before_cloning_or_traversing_the_whole_roster(
 }
 
 mod float_fields {
-    use super::{ProofNode, ProofRule, accept_certificate, axiom_proofs, transport};
+    use super::{ProofNode, ProofRule, accept_proof_evidence, axiom_proofs, transport};
     use semantic_vocabulary::{
         CanonicalStructuralPathSegment, IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue,
         PlaceId, Proposition, PropositionContext, ScalarTerm, ScalarType, StructuralFieldId,
@@ -302,7 +302,7 @@ mod float_fields {
             ];
             for subject in [field(1, 1, format), value(2, format)] {
                 let goal = Proposition::Equal(subject, literal.clone());
-                let accepted = accept_certificate(
+                let accepted = accept_proof_evidence(
                     &context(format),
                     &goal,
                     &[],
@@ -322,7 +322,7 @@ mod float_fields {
             };
             equalities.remove(1);
             assert!(
-                accept_certificate(&context(format), &goal, &[], &equations, &missing).is_err()
+                accept_proof_evidence(&context(format), &goal, &[], &equations, &missing).is_err()
             );
         }
     }
@@ -346,7 +346,7 @@ mod float_fields {
         ] {
             let equations = [equation];
             assert!(
-                accept_certificate(
+                accept_proof_evidence(
                     &context(format),
                     &goal,
                     &[],
@@ -372,7 +372,7 @@ mod float_fields {
             Err(PredicateDenotationError::CyclicValueEquality)
         );
         assert!(
-            accept_certificate(
+            accept_proof_evidence(
                 &context(format),
                 &goal,
                 &[],
@@ -413,7 +413,7 @@ mod float_fields {
             ] {
                 let goal = Proposition::Equal(subject.clone(), right);
                 assert_eq!(
-                    accept_certificate(
+                    accept_proof_evidence(
                         &context(format),
                         &goal,
                         &[],
@@ -435,7 +435,7 @@ mod float_fields {
                     right: subject.clone(),
                 };
                 assert!(
-                    accept_certificate(
+                    accept_proof_evidence(
                         &context(format),
                         &goal,
                         &[],
@@ -499,8 +499,8 @@ fn application_reads_use_only_the_exact_proved_application_equality() {
             });
         }
         let proof = transport(goal.clone(), equalities);
-        let result = accept_certificate(&context, &goal, &assumptions, &axioms, &proof);
-        let missing = accept_certificate(&context, &goal, &[], &axioms, &proof);
+        let result = accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof);
+        let missing = accept_proof_evidence(&context, &goal, &[], &axioms, &proof);
         eprintln!("{name}: {result:?}; missing requirement: {missing:?}");
         (name, result.is_ok(), missing.is_err(), accepted)
     });
@@ -652,7 +652,7 @@ fn float_meaning_applications_transport_across_float_and_integer_equalities() {
             })],
         },
     };
-    accept_certificate(
+    accept_proof_evidence(
         &context,
         &abs_goal,
         std::slice::from_ref(&eq_zero_cmp),
@@ -685,7 +685,7 @@ fn float_meaning_applications_transport_across_float_and_integer_equalities() {
             })],
         },
     };
-    accept_certificate(
+    accept_proof_evidence(
         &context,
         &abs_goal,
         &[],
@@ -719,7 +719,7 @@ fn float_meaning_applications_transport_across_float_and_integer_equalities() {
                 .collect(),
         },
     };
-    accept_certificate(
+    accept_proof_evidence(
         &context,
         &from_int_goal,
         std::slice::from_ref(&from_int_premise),
@@ -747,7 +747,7 @@ fn float_meaning_applications_transport_across_float_and_integer_equalities() {
         },
     };
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &from_int_goal,
             std::slice::from_ref(&from_int_premise),
@@ -776,7 +776,7 @@ fn float_meaning_applications_transport_across_float_and_integer_equalities() {
         },
     };
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &from_int_goal,
             std::slice::from_ref(&from_int_premise),
@@ -809,7 +809,7 @@ fn float_meaning_applications_transport_across_float_and_integer_equalities() {
         },
     };
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &sqrt_goal,
             std::slice::from_ref(&neg_premise),
@@ -878,7 +878,7 @@ fn symmetric_ieee_float_equality_transports_across_reordered_operands() {
                     })],
                 },
             };
-            accept_certificate(
+            accept_proof_evidence(
                 &context,
                 &goal,
                 std::slice::from_ref(&premise),
@@ -902,7 +902,7 @@ fn symmetric_ieee_float_equality_transports_across_reordered_operands() {
                 },
             };
             assert!(
-                accept_certificate(
+                accept_proof_evidence(
                     &context,
                     &goal,
                     std::slice::from_ref(&premise),
@@ -954,7 +954,7 @@ fn symmetric_ieee_float_equality_transports_across_reordered_operands() {
                     })],
                 },
             };
-            accept_certificate(
+            accept_proof_evidence(
                 &context,
                 &goal,
                 std::slice::from_ref(&neg_premise),
@@ -995,7 +995,7 @@ fn symmetric_ieee_float_equality_transports_across_reordered_operands() {
                 },
             };
             assert!(
-                accept_certificate(
+                accept_proof_evidence(
                     &context,
                     &swapped_goal,
                     std::slice::from_ref(&premise),
@@ -1095,7 +1095,7 @@ fn declaration_identity_scalar_operands_transport_with_negative_twins() {
             ],
         },
     };
-    accept_certificate(
+    accept_proof_evidence(
         &context,
         &goal,
         &[premise.clone(), eq_bool.clone(), eq_int.clone()],
@@ -1126,7 +1126,7 @@ fn declaration_identity_scalar_operands_transport_with_negative_twins() {
         },
     };
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &goal,
             &[premise.clone(), wrong_eq, eq_int.clone()],
@@ -1159,7 +1159,7 @@ fn declaration_identity_scalar_operands_transport_with_negative_twins() {
         },
     };
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &other_decl_goal,
             &[premise, eq_bool, eq_int],

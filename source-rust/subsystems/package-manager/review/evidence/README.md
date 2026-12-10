@@ -173,7 +173,7 @@ baseline with no nested envelopes or resets. Recovery checks package/target
 agreement, scopes, ordering, cross-component links, and exact re-encoding
 without an old checkout. This is not a lock or decision: the
 [lock format](../../lockfile/README.md) joins it with source pins, the graph,
-and past decisions. Source spans, proof certificates, waiver/proof records, and
+and past decisions. Source spans, proof evidence records, waiver/proof records, and
 replay receipts are omitted.
 
 `PackagePolicyBaseline::canonical_text()` writes the same traversal as named

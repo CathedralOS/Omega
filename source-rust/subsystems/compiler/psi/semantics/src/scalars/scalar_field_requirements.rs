@@ -148,7 +148,7 @@ pub(crate) fn scalar_field_entails(
         checked.requirements(),
         0,
     )
-    .is_some_and(|proof| checked.check_certificate(&context, &proof).is_ok())
+    .is_some_and(|proof| checked.check_proof_evidence(&context, &proof).is_ok())
 }
 
 /// Whether a scalar domain holds of its carrier's zero. Every atomic cell

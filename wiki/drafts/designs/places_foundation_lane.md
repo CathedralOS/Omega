@@ -151,7 +151,7 @@ place — or writes to every leaf beneath it — must dominate every read, whole
 copy, call argument, or return of that root on every path. That check runs over
 the write log and dominance graph
 (`06_terminal-psi-to-terminal-psi/src/graph.rs`); because it is structural, it
-produces no certificate. Violations return a new closed refusal reason,
+produces no proof evidence. Violations return a new closed refusal reason,
 `RefusalReason::Unestablished`, reported as a compile error (neither unsupported
 nor unproved). Report this addition to `terminal-check-tables` as a refusal
 reason, not a new table.
@@ -162,8 +162,8 @@ This lane adds one obligation kind and reuses one existing kind.
 
 | Kind | Family | Where | Goal | Discharged by |
 | --- | --- | --- | --- | --- |
-| `OperationSafety` (existing) | question | each `range_obligation` on `EstablishRecord`, `Establish*Case`, `StructuralScalarFieldStore`, `EstablishPrimitiveLocal`, `WriteOnlyPrimitiveStore` | the field's or local's declared integer range, on the operand value. Terminal semantics states the goal for the operation, as it does for exact arithmetic. | the route-one prover, one certificate, `verify_obligation` |
-| `DataDomain { operation, clause }` (new) | question | each clause of the owning data type's `requires`, at each construction and each field or whole store into a place of that type, and at each enclosing type on the path for a nested store | the clause with `self` replaced by the constructed or post-write field values. For a field store, the values of the other fields come from the write log at the store point. The goal never names the old value of the written field. | the same prover and certificate route |
+| `OperationSafety` (existing) | question | each `range_obligation` on `EstablishRecord`, `Establish*Case`, `StructuralScalarFieldStore`, `EstablishPrimitiveLocal`, `WriteOnlyPrimitiveStore` | the field's or local's declared integer range, on the operand value. Terminal semantics states the goal for the operation, as it does for exact arithmetic. | the route-one prover, one proof evidence, `verify_obligation` |
+| `DataDomain { operation, clause }` (new) | question | each clause of the owning data type's `requires`, at each construction and each field or whole store into a place of that type, and at each enclosing type on the path for a nested store | the clause with `self` replaced by the constructed or post-write field values. For a field store, the values of the other fields come from the write log at the store point. The goal never names the old value of the written field. | the same prover and proof evidence route |
 
 `DataDomain`'s doc comment quotes [data and literals](../../spec/language/data_and_literals.md)
 ("Construction and every restoring write prove the owning default-domain
@@ -232,7 +232,7 @@ AGENTS.md stop rule 6 applies to every row above:
 
 This lane finishes when all five criteria hold:
 
-1. **Kernel-checked evidence.** `verify_obligation` accepts a certificate for
+1. **Kernel-checked evidence.** `verify_obligation` accepts a proof evidence record for
    every discharged `OperationSafety` and `DataDomain` obligation. Report counts
    per kind with denominators and the core's `Judged` / `Refused` split.
 2. **Decisions keyed on text: 0.** Field and case identities come strictly from

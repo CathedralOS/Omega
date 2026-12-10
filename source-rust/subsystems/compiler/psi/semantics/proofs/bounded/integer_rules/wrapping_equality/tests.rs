@@ -1,5 +1,5 @@
 use crate::bounded_denotation::test_utilities::{assert_refused, verify_and_assert_forged};
-use crate::{PrimitiveJudgment, ProofNode, ProofRule, check_certificate};
+use crate::{PrimitiveJudgment, ProofNode, ProofRule, check_proof_evidence};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
     ScalarType, ValueId,
@@ -48,7 +48,7 @@ fn context(carrier: IntegerType, count: u64) -> PropositionContext {
     }))
     .unwrap()
 }
-fn certificate(conclusion: Proposition) -> ProofNode {
+fn proof_evidence(conclusion: Proposition) -> ProofNode {
     ProofNode {
         conclusion,
         rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
@@ -95,9 +95,9 @@ fn wrapping_equality_implications_preserve_modular_zero_without_division() {
         )
         .unwrap()
         .denotation;
-        mathematical_kernel::verify_mathematical_certificate(
+        mathematical_kernel::verify_mathematical_proof_evidence(
             &mut proof.arena,
-            &proof.certificate,
+            &proof.proof_evidence,
             &mut mathematical_kernel::Budget::default(),
         )
         .unwrap();
@@ -140,11 +140,11 @@ fn wrapping_polynomial_gauss_preservation_is_independently_certified() {
     for sign in [IntegerSign::Unsigned, IntegerSign::Signed] {
         for bits in [8, 64, 128] {
             let carrier = carrier(sign, bits);
-            let proof = certificate(gauss(carrier, false));
+            let proof = proof_evidence(gauss(carrier, false));
             let context = context(carrier, 2);
-            check_certificate(&context, &proof.conclusion, &[], &[], &proof).unwrap();
-            let wrong = certificate(gauss(carrier, true));
-            assert!(check_certificate(&context, &wrong.conclusion, &[], &[], &wrong).is_err());
+            check_proof_evidence(&context, &proof.conclusion, &[], &[], &proof).unwrap();
+            let wrong = proof_evidence(gauss(carrier, true));
+            assert!(check_proof_evidence(&context, &wrong.conclusion, &[], &[], &wrong).is_err());
         }
     }
 }
@@ -159,19 +159,19 @@ fn wrapping_polynomial_reduces_coefficients_without_cancelling_nonunits() {
             multiply(carrier, subject.clone(), literal(carrier, 16)),
             literal(carrier, 16),
         );
-        let proof = certificate(Proposition::Equal(
+        let proof = proof_evidence(Proposition::Equal(
             add(carrier, subject.clone(), zero_multiple),
             subject.clone(),
         ));
-        check_certificate(&context(carrier, 2), &proof.conclusion, &[], &[], &proof).unwrap();
+        check_proof_evidence(&context(carrier, 2), &proof.conclusion, &[], &[], &proof).unwrap();
         let other = value(carrier, 2);
         let doubled = Proposition::Equal(
             multiply(carrier, subject.clone(), literal(carrier, 2)),
             multiply(carrier, other.clone(), literal(carrier, 2)),
         );
-        let cancelled = certificate(Proposition::Equal(subject, other));
+        let cancelled = proof_evidence(Proposition::Equal(subject, other));
         assert!(
-            check_certificate(
+            check_proof_evidence(
                 &context(carrier, 2),
                 &cancelled.conclusion,
                 &[doubled],
@@ -202,9 +202,10 @@ fn wrapping_polynomial_does_not_supply_order_or_disequality() {
             conclusion: Box::new(Proposition::Falsehood),
         },
     ] {
-        let proof = certificate(goal);
+        let proof = proof_evidence(goal);
         assert!(
-            check_certificate(&context(carrier, 1), &proof.conclusion, &[], &[], &proof).is_err()
+            check_proof_evidence(&context(carrier, 1), &proof.conclusion, &[], &[], &proof)
+                .is_err()
         );
     }
 }
@@ -237,26 +238,29 @@ fn wrapping_polynomial_retains_policy_carrier_and_subject_identity() {
             literal(carrier, 1),
         ),
     ] {
-        let proof = certificate(Proposition::Equal(wrapped.clone(), changed));
+        let proof = proof_evidence(Proposition::Equal(wrapped.clone(), changed));
         assert!(
-            check_certificate(&context(carrier, 1), &proof.conclusion, &[], &[], &proof).is_err()
+            check_proof_evidence(&context(carrier, 1), &proof.conclusion, &[], &[], &proof)
+                .is_err()
         );
     }
     let address = IntegerType::address(64).unwrap();
-    let proof = certificate(Proposition::Equal(
+    let proof = proof_evidence(Proposition::Equal(
         add(address, value(address, 1), literal(address, 0)),
         value(address, 1),
     ));
-    assert!(check_certificate(&context(address, 1), &proof.conclusion, &[], &[], &proof).is_err());
+    assert!(
+        check_proof_evidence(&context(address, 1), &proof.conclusion, &[], &[], &proof).is_err()
+    );
 }
 
 #[test]
 fn wrapping_polynomial_core_rechecks_the_primitive_and_rejects_forged_evidence() {
     let carrier = carrier(IntegerSign::Unsigned, 64);
     let context = context(carrier, 2);
-    let proof = certificate(gauss(carrier, false));
+    let proof = proof_evidence(gauss(carrier, false));
     verify_and_assert_forged(&context, &proof.conclusion, &[], &[], &proof);
-    let wrong = certificate(gauss(carrier, true));
+    let wrong = proof_evidence(gauss(carrier, true));
     assert_refused(&context, &wrong.conclusion, &[], &[], &wrong);
 }
 

@@ -18,9 +18,9 @@ Under the [Psi product contract](../../../../../../wiki/spec/terminal-psi/produc
 a host may reuse checker verdicts when it trusts the producer of those exact
 bytes. Canonical decoding confirms only valid encoding and structure—not true
 claims or permission to run—so the receiver does not rediscover theorems or
-replay certificates.
+replay proof evidence records.
 
-The codec carries certificate bytes inside mathematical proof terms and indexed
+The codec carries proof evidence bytes inside mathematical proof terms and indexed
 theorem roots, including `PSICORE` framing. Keep those encodings canonical;
 they grant no permission on load. The local proof kernel and the interpreter's
 closed evaluation stay separate from wire transport.
@@ -92,7 +92,7 @@ The module decoder accepts only the current semantic format and vocabulary
 markers and rejects any other marker or mismatched pair
 before reading the module body. Every current list is required; the decoder
 never fills in missing rows or migrates older files. Proof, envelope and
-installation markers version independently. Current certificate-bearing
+installation markers version independently. Current evidence-bearing
 forms remain carried and canonically decoded.
 
 Decoding checks only canonical form and structure, which suffices for inspection.

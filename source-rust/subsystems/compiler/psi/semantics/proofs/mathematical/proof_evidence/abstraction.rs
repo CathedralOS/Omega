@@ -2,16 +2,16 @@
 //! constants. Turn explicitly selected assumptions into ordinary Pi/Lambda
 //! binders, retaining every independent assumption and checking both judgments.
 
-use crate::certificate::verify_certificate_judgment_with_signature;
+use crate::proof_evidence::verify_proof_evidence_judgment_with_signature;
 use crate::typing::InferredTypes;
 use crate::{
-    Budget, Context, CoreError, Declaration, MathematicalCertificate, Signature, Term, TermArena,
-    TermHandle, infer_sort, verify_mathematical_certificate,
+    Budget, Context, CoreError, Declaration, MathematicalProofEvidence, Signature, Term, TermArena,
+    TermHandle, infer_sort, verify_mathematical_proof_evidence,
 };
 
 #[derive(Debug)]
-pub struct AbstractedCertificate {
-    pub certificate: MathematicalCertificate,
+pub struct AbstractedProofEvidence {
+    pub proof_evidence: MathematicalProofEvidence,
     /// Original declaration positions map only to their retained global rows.
     /// Abstracted inputs and inlined definitions no longer need global grants.
     pub retained_declarations: Vec<Option<u32>>,
@@ -34,7 +34,7 @@ pub struct AbstractedType {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CertificateAbstractionError {
+pub enum ProofEvidenceAbstractionError {
     Kernel(CoreError),
     UnknownAssumption(u32),
     DuplicateAssumption(u32),
@@ -46,19 +46,19 @@ pub enum CertificateAbstractionError {
     DepthOverflow,
 }
 
-impl From<CoreError> for CertificateAbstractionError {
+impl From<CoreError> for ProofEvidenceAbstractionError {
     fn from(error: CoreError) -> Self {
         Self::Kernel(error)
     }
 }
 
-impl std::fmt::Display for CertificateAbstractionError {
+impl std::fmt::Display for ProofEvidenceAbstractionError {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(output, "{self:?}")
     }
 }
 
-impl std::error::Error for CertificateAbstractionError {}
+impl std::error::Error for ProofEvidenceAbstractionError {}
 
 #[derive(Clone, Copy)]
 enum Binding {
@@ -75,12 +75,12 @@ struct Scope {
 }
 
 impl Scope {
-    fn nested(self, binders: u32) -> Result<Self, CertificateAbstractionError> {
+    fn nested(self, binders: u32) -> Result<Self, ProofEvidenceAbstractionError> {
         Ok(Self {
             depth: self
                 .depth
                 .checked_add(binders)
-                .ok_or(CertificateAbstractionError::DepthOverflow)?,
+                .ok_or(ProofEvidenceAbstractionError::DepthOverflow)?,
             ..self
         })
     }
@@ -122,7 +122,7 @@ fn depends_on_selected(
     memo: &mut [Option<bool>],
     pending: &mut Vec<(TermHandle, bool)>,
     budget: &mut Budget,
-) -> Result<bool, CertificateAbstractionError> {
+) -> Result<bool, ProofEvidenceAbstractionError> {
     pending.clear();
     pending.push((root, false));
     while let Some((handle, finish)) = pending.pop() {
@@ -204,7 +204,7 @@ impl<'a> Rewriter<'a> {
         &mut self,
         root: TermHandle,
         scope: Scope,
-    ) -> Result<TermHandle, CertificateAbstractionError> {
+    ) -> Result<TermHandle, ProofEvidenceAbstractionError> {
         self.pending.clear();
         self.values.clear();
         self.pending.push(RewriteWork::Visit(root, scope));
@@ -245,13 +245,13 @@ impl<'a> Rewriter<'a> {
                                 let relative = scope
                                     .available
                                     .checked_sub(ordinal + 1)
-                                    .ok_or(CertificateAbstractionError::LaterBinder(declaration))?;
+                                    .ok_or(ProofEvidenceAbstractionError::LaterBinder(declaration))?;
                                 Term::Variable(
                                     scope
                                         .depth
                                         .checked_add(scope.context)
                                         .and_then(|depth| depth.checked_add(relative))
-                                        .ok_or(CertificateAbstractionError::DepthOverflow)?,
+                                        .ok_or(ProofEvidenceAbstractionError::DepthOverflow)?,
                                 )
                             }
                             Binding::Definition(body, level_arity) => {
@@ -337,27 +337,27 @@ impl<'a> Rewriter<'a> {
 fn parameter_bindings(
     declarations: &[Declaration],
     selected: &[u32],
-) -> Result<Vec<Binding>, CertificateAbstractionError> {
+) -> Result<Vec<Binding>, ProofEvidenceAbstractionError> {
     let mut bindings = (0..u32::try_from(declarations.len())
-        .map_err(|_| CertificateAbstractionError::DepthOverflow)?)
+        .map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?)
         .map(Binding::Global)
         .collect::<Vec<_>>();
     for (ordinal, &index) in selected.iter().enumerate() {
         let declaration = declarations
             .get(index as usize)
-            .ok_or(CertificateAbstractionError::UnknownAssumption(index))?;
+            .ok_or(ProofEvidenceAbstractionError::UnknownAssumption(index))?;
         if declaration.body.is_some() {
-            return Err(CertificateAbstractionError::NotAnAssumption(index));
+            return Err(ProofEvidenceAbstractionError::NotAnAssumption(index));
         }
         if declaration.level_arity != 0 {
-            return Err(CertificateAbstractionError::PolymorphicAssumption(index));
+            return Err(ProofEvidenceAbstractionError::PolymorphicAssumption(index));
         }
         let binding = &mut bindings[index as usize];
         if matches!(binding, Binding::Bound(_)) {
-            return Err(CertificateAbstractionError::DuplicateAssumption(index));
+            return Err(ProofEvidenceAbstractionError::DuplicateAssumption(index));
         }
         *binding = Binding::Bound(
-            u32::try_from(ordinal).map_err(|_| CertificateAbstractionError::DepthOverflow)?,
+            u32::try_from(ordinal).map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?,
         );
     }
     Ok(bindings)
@@ -372,9 +372,9 @@ pub fn quantify_declaration_parameters(
     selected: &[u32],
     conclusion: TermHandle,
     budget: &mut Budget,
-) -> Result<TermHandle, CertificateAbstractionError> {
+) -> Result<TermHandle, ProofEvidenceAbstractionError> {
     let count =
-        u32::try_from(selected.len()).map_err(|_| CertificateAbstractionError::DepthOverflow)?;
+        u32::try_from(selected.len()).map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?;
     let bindings = parameter_bindings(declarations, selected)?;
     let slots = arena.len() + 1;
     let mut rewrite = Rewriter::new(arena, &bindings, budget, slots, 0);
@@ -410,15 +410,15 @@ pub fn abstract_definition_parameters(
     selected: &[u32],
     definition: u32,
     budget: &mut Budget,
-) -> Result<Declaration, CertificateAbstractionError> {
+) -> Result<Declaration, ProofEvidenceAbstractionError> {
     let source = declarations
         .get(definition as usize)
-        .ok_or(CertificateAbstractionError::NotADefinition(definition))?;
+        .ok_or(ProofEvidenceAbstractionError::NotADefinition(definition))?;
     let body = source
         .body
-        .ok_or(CertificateAbstractionError::NotADefinition(definition))?;
+        .ok_or(ProofEvidenceAbstractionError::NotADefinition(definition))?;
     let count =
-        u32::try_from(selected.len()).map_err(|_| CertificateAbstractionError::DepthOverflow)?;
+        u32::try_from(selected.len()).map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?;
     let mut bindings = parameter_bindings(declarations, selected)?;
     let slots = arena.len() + 1;
     let mut dependent = Vec::with_capacity(declarations.len());
@@ -440,7 +440,7 @@ pub fn abstract_definition_parameters(
         if depends && !matches!(bindings[index], Binding::Bound(_)) {
             let body = declaration
                 .body
-                .ok_or(CertificateAbstractionError::DependentAssumption(
+                .ok_or(ProofEvidenceAbstractionError::DependentAssumption(
                     index as u32,
                 ))?;
             bindings[index] = Binding::Definition(body, declaration.level_arity);
@@ -476,50 +476,50 @@ pub fn abstract_definition_parameters(
 /// include that premise too. Definitions may follow their subjects by inlining.
 /// The original proof context closes after those new inputs, in its own order.
 /// Neither a successful source query nor an equal declaration number is proof.
-pub fn abstract_certificate_assumptions(
+pub fn abstract_proof_evidence_assumptions(
     arena: &mut TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
     selected: &[u32],
     budget: &mut Budget,
-) -> Result<AbstractedCertificate, CertificateAbstractionError> {
-    abstract_certificate_assumptions_with_signature(arena, certificate, None, selected, budget)
+) -> Result<AbstractedProofEvidence, ProofEvidenceAbstractionError> {
+    abstract_proof_evidence_assumptions_with_signature(arena, proof_evidence, None, selected, budget)
 }
 
-pub(crate) fn abstract_certificate_assumptions_with_signature(
+pub(crate) fn abstract_proof_evidence_assumptions_with_signature(
     arena: &mut TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
     checked: Option<(Signature, InferredTypes)>,
     selected: &[u32],
     budget: &mut Budget,
-) -> Result<AbstractedCertificate, CertificateAbstractionError> {
+) -> Result<AbstractedProofEvidence, ProofEvidenceAbstractionError> {
     let source_slots = arena
         .len()
         .checked_add(1)
-        .ok_or(CertificateAbstractionError::DepthOverflow)?;
+        .ok_or(ProofEvidenceAbstractionError::DepthOverflow)?;
     if let Some((signature, mut inferred)) = checked
         && arena.is_all_valid_and_interned()
     {
-        verify_certificate_judgment_with_signature(
+        verify_proof_evidence_judgment_with_signature(
             arena,
             &signature,
             &mut inferred,
-            certificate.level_arity,
-            &certificate.context,
-            certificate.term,
-            certificate.expected,
+            proof_evidence.level_arity,
+            &proof_evidence.context,
+            proof_evidence.term,
+            proof_evidence.expected,
             budget,
         )?;
     } else {
-        verify_mathematical_certificate(arena, certificate, budget)?;
+        verify_mathematical_proof_evidence(arena, proof_evidence, budget)?;
     }
-    let selection = parameter_bindings(&certificate.signature, selected)?;
-    let mut dependent = Vec::with_capacity(certificate.signature.len());
-    let mut bindings = Vec::with_capacity(certificate.signature.len());
-    let mut retained_declarations = Vec::with_capacity(certificate.signature.len());
+    let selection = parameter_bindings(&proof_evidence.signature, selected)?;
+    let mut dependent = Vec::with_capacity(proof_evidence.signature.len());
+    let mut bindings = Vec::with_capacity(proof_evidence.signature.len());
+    let mut retained_declarations = Vec::with_capacity(proof_evidence.signature.len());
     let mut global_count = 0u32;
     let mut dependencies = vec![None; source_slots];
     let mut dep_pending = Vec::new();
-    for (index, declaration) in certificate.signature.iter().enumerate() {
+    for (index, declaration) in proof_evidence.signature.iter().enumerate() {
         let mut depends = matches!(selection[index], Binding::Bound(_));
         for root in std::iter::once(declaration.ty).chain(declaration.body) {
             depends |= depends_on_selected(
@@ -538,12 +538,12 @@ pub(crate) fn abstract_certificate_assumptions_with_signature(
         } else if depends {
             let body = declaration
                 .body
-                .ok_or(CertificateAbstractionError::DependentAssumption(
-                    u32::try_from(index).map_err(|_| CertificateAbstractionError::DepthOverflow)?,
+                .ok_or(ProofEvidenceAbstractionError::DependentAssumption(
+                    u32::try_from(index).map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?,
                 ))?;
             if declaration.level_arity != 0 {
-                return Err(CertificateAbstractionError::PolymorphicAssumption(
-                    u32::try_from(index).map_err(|_| CertificateAbstractionError::DepthOverflow)?,
+                return Err(ProofEvidenceAbstractionError::PolymorphicAssumption(
+                    u32::try_from(index).map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?,
                 ));
             }
             bindings.push(Binding::Definition(body, declaration.level_arity));
@@ -553,7 +553,7 @@ pub(crate) fn abstract_certificate_assumptions_with_signature(
             retained_declarations.push(Some(global_count));
             global_count = global_count
                 .checked_add(1)
-                .ok_or(CertificateAbstractionError::DepthOverflow)?;
+                .ok_or(ProofEvidenceAbstractionError::DepthOverflow)?;
         }
     }
     let mut rewrite = Rewriter::new(arena, &bindings, budget, source_slots, source_slots);
@@ -563,7 +563,7 @@ pub(crate) fn abstract_certificate_assumptions_with_signature(
         depth: 0,
     };
     let mut signature = Vec::with_capacity(global_count as usize);
-    for (index, declaration) in certificate.signature.iter().enumerate() {
+    for (index, declaration) in proof_evidence.signature.iter().enumerate() {
         if retained_declarations[index].is_some() {
             let kind = match declaration.kind {
                 crate::DeclarationKind::Ordinary => crate::DeclarationKind::Ordinary,
@@ -585,7 +585,7 @@ pub(crate) fn abstract_certificate_assumptions_with_signature(
                     inductive: retained_declarations
                         .get(inductive as usize)
                         .and_then(|slot| *slot)
-                        .ok_or(CertificateAbstractionError::Kernel(
+                        .ok_or(ProofEvidenceAbstractionError::Kernel(
                             CoreError::InvalidInductiveDeclaration,
                         ))?,
                     constructor_index,
@@ -595,7 +595,7 @@ pub(crate) fn abstract_certificate_assumptions_with_signature(
                         inductive: retained_declarations
                             .get(inductive as usize)
                             .and_then(|slot| *slot)
-                            .ok_or(CertificateAbstractionError::Kernel(
+                            .ok_or(ProofEvidenceAbstractionError::Kernel(
                                 CoreError::InvalidInductiveDeclaration,
                             ))?,
                     }
@@ -613,28 +613,28 @@ pub(crate) fn abstract_certificate_assumptions_with_signature(
         }
     }
     let count =
-        u32::try_from(selected.len()).map_err(|_| CertificateAbstractionError::DepthOverflow)?;
-    let mut context = Vec::with_capacity(selected.len() + certificate.context.len());
+        u32::try_from(selected.len()).map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?;
+    let mut context = Vec::with_capacity(selected.len() + proof_evidence.context.len());
     for (ordinal, index) in selected.iter().copied().enumerate() {
         context.push(
             rewrite.term(
-                certificate.signature[index as usize].ty,
+                proof_evidence.signature[index as usize].ty,
                 Scope {
                     available: u32::try_from(ordinal)
-                        .map_err(|_| CertificateAbstractionError::DepthOverflow)?,
+                        .map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?,
                     ..empty
                 },
             )?,
         );
     }
-    for (position, binding) in certificate.context.iter().copied().enumerate() {
+    for (position, binding) in proof_evidence.context.iter().copied().enumerate() {
         context.push(
             rewrite.term(
                 binding,
                 Scope {
                     available: count,
                     context: u32::try_from(position)
-                        .map_err(|_| CertificateAbstractionError::DepthOverflow)?,
+                        .map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?,
                     depth: 0,
                 },
             )?,
@@ -642,12 +642,12 @@ pub(crate) fn abstract_certificate_assumptions_with_signature(
     }
     let scope = Scope {
         available: count,
-        context: u32::try_from(certificate.context.len())
-            .map_err(|_| CertificateAbstractionError::DepthOverflow)?,
+        context: u32::try_from(proof_evidence.context.len())
+            .map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?,
         depth: 0,
     };
-    let mut term = rewrite.term(certificate.term, scope)?;
-    let mut expected = rewrite.term(certificate.expected, scope)?;
+    let mut term = rewrite.term(proof_evidence.term, scope)?;
+    let mut expected = rewrite.term(proof_evidence.expected, scope)?;
     for domain in context.into_iter().rev() {
         term = rewrite.arena.insert(Term::Lambda { domain, body: term });
         expected = rewrite.arena.insert(Term::Pi {
@@ -655,16 +655,16 @@ pub(crate) fn abstract_certificate_assumptions_with_signature(
             codomain: expected,
         });
     }
-    let certificate = MathematicalCertificate {
+    let proof_evidence = MathematicalProofEvidence {
         signature,
-        level_arity: certificate.level_arity,
+        level_arity: proof_evidence.level_arity,
         context: Vec::new(),
         term,
         expected,
     };
-    verify_mathematical_certificate(rewrite.arena, &certificate, rewrite.budget)?;
-    Ok(AbstractedCertificate {
-        certificate,
+    verify_mathematical_proof_evidence(rewrite.arena, &proof_evidence, rewrite.budget)?;
+    Ok(AbstractedProofEvidence {
+        proof_evidence,
         retained_declarations,
     })
 }
@@ -678,7 +678,7 @@ pub fn abstract_judgment_type(
     source: MathematicalJudgmentType<'_>,
     selected: &[u32],
     budget: &mut Budget,
-) -> Result<AbstractedType, CertificateAbstractionError> {
+) -> Result<AbstractedType, ProofEvidenceAbstractionError> {
     let mut inferred = InferredTypes::for_arena(arena);
     let signature = crate::signature::check_signature_with_cache(
         arena,
@@ -698,9 +698,9 @@ pub fn abstract_judgment_type(
     let checked = arena
         .is_all_valid_and_interned()
         .then_some((signature, inferred));
-    let abstracted = abstract_certificate_assumptions_with_signature(
+    let abstracted = abstract_proof_evidence_assumptions_with_signature(
         arena,
-        &MathematicalCertificate {
+        &MathematicalProofEvidence {
             signature: source.signature.to_vec(),
             level_arity: source.level_arity,
             context: source.context.to_vec(),
@@ -714,12 +714,12 @@ pub fn abstract_judgment_type(
     let count = selected
         .len()
         .checked_add(source.context.len())
-        .ok_or(CertificateAbstractionError::DepthOverflow)?;
-    let mut ty = abstracted.certificate.term;
+        .ok_or(ProofEvidenceAbstractionError::DepthOverflow)?;
+    let mut ty = abstracted.proof_evidence.term;
     let mut domains = Vec::with_capacity(count);
     for _ in 0..count {
         let Term::Lambda { domain, body } = *arena.node(ty) else {
-            return Err(CertificateAbstractionError::Kernel(CoreError::DummyTerm));
+            return Err(ProofEvidenceAbstractionError::Kernel(CoreError::DummyTerm));
         };
         domains.push(domain);
         ty = body;
@@ -731,11 +731,11 @@ pub fn abstract_judgment_type(
         });
     }
     let context = Context::with_level_arity(source.level_arity).with_signature(
-        Signature::from_declarations(abstracted.certificate.signature.clone()),
+        Signature::from_declarations(abstracted.proof_evidence.signature.clone()),
     );
     infer_sort(arena, &context, ty, budget)?;
     Ok(AbstractedType {
-        signature: abstracted.certificate.signature,
+        signature: abstracted.proof_evidence.signature,
         level_arity: source.level_arity,
         ty,
         retained_declarations: abstracted.retained_declarations,

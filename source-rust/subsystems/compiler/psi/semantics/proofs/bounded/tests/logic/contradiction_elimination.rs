@@ -9,7 +9,7 @@
 //! and conjunction elimination yields the goal. Each negative removes one
 //! condition the ratified text imposes.
 
-use proof_admission::{ProofError, ProofNode, ProofRule, accept_certificate, check_certificate};
+use proof_admission::{ProofError, ProofNode, ProofRule, accept_proof_evidence, check_proof_evidence};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
     ScalarType, ValueId,
@@ -95,7 +95,7 @@ fn eliminate(goal: Proposition, bound: u64, lower: usize, upper: usize) -> Proof
 fn contradictory_premises_close_an_unrelated_goal_and_retain_both_citations() {
     let premises = [lower_bound(), upper_bound(3)];
     let proof = eliminate(goal(), 3, 0, 1);
-    let accepted = accept_certificate(&context(), &goal(), &premises, &[], &proof).unwrap();
+    let accepted = accept_proof_evidence(&context(), &goal(), &premises, &[], &proof).unwrap();
     let cited: Vec<usize> = accepted
         .assumptions
         .iter()
@@ -110,7 +110,7 @@ fn consistent_premises_do_not_prove_falsehood() {
     // relation `3 < 4`, which cannot denote `Falsehood AND goal`.
     let premises = [lower_bound(), upper_bound(4)];
     let proof = eliminate(goal(), 4, 0, 1);
-    assert!(check_certificate(&context(), &goal(), &premises, &[], &proof).is_err());
+    assert!(check_proof_evidence(&context(), &goal(), &premises, &[], &proof).is_err());
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn a_missing_premise_is_not_a_contradiction() {
     // Only the entry fact is available; the branch fact was never supplied.
     let premises = [lower_bound()];
     let proof = eliminate(goal(), 3, 0, 1);
-    assert!(check_certificate(&context(), &goal(), &premises, &[], &proof).is_err());
+    assert!(check_proof_evidence(&context(), &goal(), &premises, &[], &proof).is_err());
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn a_cited_premise_must_be_the_supplied_one() {
     let premises = [upper_bound(3), lower_bound()];
     let proof = eliminate(goal(), 3, 0, 1);
     assert!(matches!(
-        check_certificate(&context(), &goal(), &premises, &[], &proof),
+        check_proof_evidence(&context(), &goal(), &premises, &[], &proof),
         Err(ProofError::AssumptionConclusionMismatch(..))
     ));
 }
@@ -148,7 +148,7 @@ fn a_branch_assumption_closes_only_its_own_implication() {
         },
     };
     let premises = [lower_bound()];
-    let accepted = accept_certificate(&context(), &scoped, &premises, &[], &proof).unwrap();
+    let accepted = accept_proof_evidence(&context(), &scoped, &premises, &[], &proof).unwrap();
     let cited: Vec<usize> = accepted
         .assumptions
         .iter()
@@ -162,7 +162,7 @@ fn a_branch_assumption_closes_only_its_own_implication() {
 
     // The same body cannot justify the bare goal outside that scope.
     let escaped = eliminate(goal(), 3, 0, 1);
-    assert!(check_certificate(&context(), &goal(), &premises, &[], &escaped).is_err());
+    assert!(check_proof_evidence(&context(), &goal(), &premises, &[], &escaped).is_err());
 }
 
 #[test]
@@ -171,5 +171,5 @@ fn contradiction_does_not_waive_goal_well_formedness() {
     let malformed = Proposition::LessOrEqual(literal(200), value(9));
     let premises = [lower_bound(), upper_bound(3)];
     let proof = eliminate(malformed.clone(), 3, 0, 1);
-    assert!(check_certificate(&context(), &malformed, &premises, &[], &proof).is_err());
+    assert!(check_proof_evidence(&context(), &malformed, &premises, &[], &proof).is_err());
 }

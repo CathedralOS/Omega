@@ -1,6 +1,6 @@
 /*
 We bind mathematical proof arguments to the source carriers and invocation
-slots expected by the receiver. We then replay the decoded certificates and
+slots expected by the receiver. We then replay the decoded proof evidence and
 check their used assumptions against the receiver's grants.
 */
 
@@ -10,13 +10,13 @@ pub(crate) mod slots;
 use std::collections::BTreeSet;
 
 use mathematical_kernel::{
-    Budget, CoreError, MathematicalCertificate, MathematicalCertificateBatchError, TermArena,
-    certificate_assumption_closure, verify_mathematical_certificate,
-    verify_mathematical_certificates,
+    Budget, CoreError, MathematicalProofEvidence, MathematicalProofEvidenceBatchError, TermArena,
+    proof_evidence_assumption_closure, verify_mathematical_proof_evidence,
+    verify_mathematical_proof_evidence_batch,
 };
 use semantic_vocabulary::ProofTerm;
 
-use crate::{CodecError, decode_mathematical_certificate, encode_mathematical_certificate};
+use crate::{CodecError, decode_mathematical_proof_evidence, encode_mathematical_proof_evidence};
 
 #[derive(Debug)]
 pub enum MathematicalProofActualError {
@@ -27,19 +27,19 @@ pub enum MathematicalProofActualError {
     UngrantedAssumptions(BTreeSet<u32>),
     Wire(CodecError),
     Kernel(CoreError),
-    KernelBatch(MathematicalCertificateBatchError),
+    KernelBatch(MathematicalProofEvidenceBatchError),
 }
 
 /// An ordinal grant refers to one declaration in this complete signature.
 pub fn mathematical_carrier_key(
     arena: &TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
 ) -> Result<Vec<u8>, CodecError> {
-    encode_mathematical_certificate(
+    encode_mathematical_proof_evidence(
         arena,
-        &MathematicalCertificate {
-            term: certificate.expected,
-            ..certificate.clone()
+        &MathematicalProofEvidence {
+            term: proof_evidence.expected,
+            ..proof_evidence.clone()
         },
     )
 }
@@ -48,20 +48,20 @@ pub fn mathematical_carrier_key(
 /// derivation. Comparing this key alone cannot authorize signature assumptions.
 pub fn theorem_implication_key(
     arena: &TermArena,
-    certificate: &MathematicalCertificate,
+    proof_evidence: &MathematicalProofEvidence,
 ) -> Result<Vec<u8>, CodecError> {
-    let prefix = mathematical_kernel::certificate_type_signature_prefix(arena, certificate)
+    let prefix = mathematical_kernel::proof_evidence_type_signature_prefix(arena, proof_evidence)
         .map_err(|_| {
-            CodecError::MalformedMathematicalCertificate(
+            CodecError::MalformedMathematicalProofEvidence(
                 "mathematical type has an invalid dependency",
             )
         })?;
-    encode_mathematical_certificate(
+    encode_mathematical_proof_evidence(
         arena,
-        &MathematicalCertificate {
-            signature: certificate.signature[..prefix].to_vec(),
-            term: certificate.expected,
-            ..certificate.clone()
+        &MathematicalProofEvidence {
+            signature: proof_evidence.signature[..prefix].to_vec(),
+            term: proof_evidence.expected,
+            ..proof_evidence.clone()
         },
     )
 }
@@ -78,7 +78,7 @@ pub fn verify_mathematical_proof_actual(
 ) -> Result<(), MathematicalProofActualError> {
     let mut decoded =
         prepare_mathematical_proof_actual(actual, expected_source_identity, expected_carrier_key)?;
-    verify_mathematical_certificate(&mut decoded.arena, &decoded.certificate, budget)
+    verify_mathematical_proof_evidence(&mut decoded.arena, &decoded.proof_evidence, budget)
         .map_err(MathematicalProofActualError::Kernel)?;
     check_grants(&decoded, granted_assumptions)
 }
@@ -87,10 +87,10 @@ fn prepare_mathematical_proof_actual(
     actual: &ProofTerm,
     expected_source_identity: &str,
     expected_carrier_key: &[u8],
-) -> Result<crate::DecodedMathematicalCertificate, MathematicalProofActualError> {
+) -> Result<crate::DecodedMathematicalProofEvidence, MathematicalProofActualError> {
     let ProofTerm::Mathematical {
         type_identity,
-        certificate,
+        proof_evidence,
     } = actual
     else {
         return Err(MathematicalProofActualError::NotMathematical);
@@ -99,11 +99,11 @@ fn prepare_mathematical_proof_actual(
         return Err(MathematicalProofActualError::SourceCarrierMismatch);
     }
     let decoded =
-        decode_mathematical_certificate(certificate).map_err(MathematicalProofActualError::Wire)?;
-    if !decoded.certificate.context.is_empty() || decoded.certificate.level_arity != 0 {
+        decode_mathematical_proof_evidence(proof_evidence).map_err(MathematicalProofActualError::Wire)?;
+    if !decoded.proof_evidence.context.is_empty() || decoded.proof_evidence.level_arity != 0 {
         return Err(MathematicalProofActualError::OpenContext);
     }
-    if mathematical_carrier_key(&decoded.arena, &decoded.certificate)
+    if mathematical_carrier_key(&decoded.arena, &decoded.proof_evidence)
         .map_err(MathematicalProofActualError::Wire)?
         != expected_carrier_key
     {
@@ -113,10 +113,10 @@ fn prepare_mathematical_proof_actual(
 }
 
 fn check_grants(
-    decoded: &crate::DecodedMathematicalCertificate,
+    decoded: &crate::DecodedMathematicalProofEvidence,
     granted_assumptions: &BTreeSet<u32>,
 ) -> Result<(), MathematicalProofActualError> {
-    let closure = certificate_assumption_closure(&decoded.arena, &decoded.certificate);
+    let closure = proof_evidence_assumption_closure(&decoded.arena, &decoded.proof_evidence);
     let ungranted = closure
         .difference(granted_assumptions)
         .copied()
@@ -140,7 +140,7 @@ fn theorem_grant_carrier(
     use MathematicalProofActualError as Error;
     let ProofTerm::Mathematical {
         type_identity,
-        certificate,
+        proof_evidence,
     } = source
     else {
         return Err(Error::SourceCarrierMismatch);
@@ -148,15 +148,15 @@ fn theorem_grant_carrier(
     if type_identity != identity {
         return Err(Error::SourceCarrierMismatch);
     }
-    let trusted = decode_mathematical_certificate(certificate).map_err(Error::Wire)?;
-    if theorem_implication_key(&trusted.arena, &trusted.certificate).map_err(Error::Wire)?
+    let trusted = decode_mathematical_proof_evidence(proof_evidence).map_err(Error::Wire)?;
+    if theorem_implication_key(&trusted.arena, &trusted.proof_evidence).map_err(Error::Wire)?
         != expected.carrier_key
     {
         return Err(Error::KernelCarrierMismatch);
     }
     Ok(terminal_psi::TerminalMathematicalCarrier {
         type_identity: expected.type_identity,
-        carrier_key: mathematical_carrier_key(&trusted.arena, &trusted.certificate)
+        carrier_key: mathematical_carrier_key(&trusted.arena, &trusted.proof_evidence)
             .map_err(Error::Wire)?,
     })
 }
@@ -268,7 +268,7 @@ pub fn verify_module_mathematical_actuals(
                 (
                     ProofTerm::MathematicalApplication {
                         type_identity,
-                        certificate,
+                        proof_evidence,
                         arguments,
                         formal_scope,
                     },
@@ -316,7 +316,7 @@ pub fn verify_module_mathematical_actuals(
                         caller,
                         expected,
                         trusted_caller,
-                        certificate,
+                        proof_evidence,
                         arguments,
                         &carrier.carrier_key,
                         actual,
@@ -357,9 +357,9 @@ pub fn verify_module_mathematical_actuals(
     }
     let judgments = pending
         .iter()
-        .map(|(decoded, _)| (&decoded.arena, &decoded.certificate))
+        .map(|(decoded, _)| (&decoded.arena, &decoded.proof_evidence))
         .collect::<Vec<_>>();
-    verify_mathematical_certificates(&judgments, budget).map_err(Error::KernelBatch)?;
+    verify_mathematical_proof_evidence_batch(&judgments, budget).map_err(Error::KernelBatch)?;
     for (decoded, granted) in &pending {
         check_grants(decoded, granted)?;
     }

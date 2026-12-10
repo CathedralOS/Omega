@@ -330,7 +330,7 @@ fn declared_refinement_module() -> TerminalModule {
 
 fn derive_refinements(
     module: &TerminalModule,
-) -> Result<Vec<terminal_psi::CertificateEnvelope>, String> {
+) -> Result<Vec<terminal_psi::ProofEvidenceEnvelope>, String> {
     let context = callable_refinement_context(module, id(1))?;
     let required = &module.execution.callables.contracts[0];
     let mut declarations = required
@@ -408,7 +408,7 @@ fn callable_refinement_proves_input_weakening_and_remaps_result_formals() {
 }
 
 #[test]
-fn checker_finalizes_descriptors_and_refuses_mutated_retained_certificates() {
+fn checker_finalizes_descriptors_and_refuses_mutated_retained_proof_evidence() {
     let mut module = declared_refinement_module();
     crate::finalize_callable_refinements(&mut module, &mut Default::default()).unwrap();
     assert!(

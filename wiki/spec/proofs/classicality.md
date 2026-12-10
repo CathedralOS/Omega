@@ -1,10 +1,10 @@
 # Classicality of the proof rules
 
-Every proof rule an accepted certificate can cite must respect the boundary
+Every proof rule an accepted proof evidence record can cite must respect the boundary
 between constructive and classical reasoning: classical reasoning must never
 enter the foundation silently or disguised as a translation.
 
-Each certificate rule is classified into one foundation category. No admitted
+Each proof evidence rule is classified into one foundation category. No admitted
 rule may map to **Classical**, and only `SemanticAxiom` maps to **Trusted
 admission**. Classification is a boundary requirement, not a soundness proof;
 each rule's conversion algorithm, premise handling, and trusted admission
@@ -26,11 +26,11 @@ requires its own soundness justification.
   proof by contradiction, choice, or deciding an undecidable relation. No
   admitted rule maps here.
 
-## Certificate rules
+## Proof evidence rules
 
 | Rule | Foundation | Note |
 | ---- | ---------- | ---- |
-| `Primitive` | Constructive-decidable | Re-decides Truth, reflexive equality, integer relations, IEEE float literal relations, float-to-integer conversion eligibility, and carrier bounds. `ClosedIntegerRelation` evaluates closed relations, accepts open fixed-integer or mathematical relations whose sides differ by a constant after ring normalization (such as `x < x + 1`), and accepts fixed-integer equalities whose sides agree modulo `2^width` after wrapping normalization. It checks [pointwise bitwise equalities and order comparisons](../terminal-psi/integer_certificates.md#bounded-bitwise-comparisons) over all possible bits of same-carrier operands, and [guarded wrapping comparisons](../terminal-psi/integer_certificates.md#guarded-comparisons-of-wrapping-sums-and-differences) by enumerating reachable carry, borrow, and order states. Exact add, subtract, multiply, shift-left, and total widening read as their mathematical results: under [total arithmetic](contracts.md#total-arithmetic), such a term exists only after discharging representability, so `x < x +! 1` over `u8` holds wherever `x +! 1` can be formed. Closed IEEE float relations decide exact same-format literal leaves under IEEE semantics without inferring reflexivity for unknown values, and closed float-to-integer conversion checks distinguish undefined conversions from evaluation failure. [Integer certificates](../terminal-psi/integer_certificates.md#elementary-certificate-rules) lists `IntegerCarrierBound`. The mathematical core derives closed relations and records open ones as assumed decisions of this judgment. |
+| `Primitive` | Constructive-decidable | Re-decides Truth, reflexive equality, integer relations, IEEE float literal relations, float-to-integer conversion eligibility, and carrier bounds. `ClosedIntegerRelation` evaluates closed relations, accepts open fixed-integer or mathematical relations whose sides differ by a constant after ring normalization (such as `x < x + 1`), and accepts fixed-integer equalities whose sides agree modulo `2^width` after wrapping normalization. It checks [pointwise bitwise equalities and order comparisons](../terminal-psi/integer_proof_evidence.md#bounded-bitwise-comparisons) over all possible bits of same-carrier operands, and [guarded wrapping comparisons](../terminal-psi/integer_proof_evidence.md#guarded-comparisons-of-wrapping-sums-and-differences) by enumerating reachable carry, borrow, and order states. Exact add, subtract, multiply, shift-left, and total widening read as their mathematical results: under [total arithmetic](contracts.md#total-arithmetic), such a term exists only after discharging representability, so `x < x +! 1` over `u8` holds wherever `x +! 1` can be formed. Closed IEEE float relations decide exact same-format literal leaves under IEEE semantics without inferring reflexivity for unknown values, and closed float-to-integer conversion checks distinguish undefined conversions from evaluation failure. [Integer proof evidence records](../terminal-psi/integer_proof_evidence.md#elementary-proof-evidence-rules) lists `IntegerCarrierBound`. The mathematical core derives closed relations and records open ones as assumed decisions of this judgment. |
 | `SemanticAxiom` | Trusted admission | Cites one verifier-reconstructed axiom proposition; recorded on the acceptance. |
 | `Assumption` | Constructive | Cites a scoped premise from the ambient or discharged-local premise roster. |
 | `ConjunctionIntroduction`, `ConjunctionElimination` | Constructive | Standard ∧-I and ∧-E over checked conjunct children. |
@@ -75,7 +75,7 @@ requires its own soundness justification.
   [contradiction elimination](#contradiction-elimination).
 - **Recursion admission.** Constructive well-founded induction: a named ranking
   relation, a proved well-foundedness obligation, and a per-edge decrease
-  certificate.
+  proof evidence.
 - **Mathematical core.** Predicative Π/Σ calculus with stratified relevant and
   strict universes—no cumulativity, no self-typing universe, predicative formation
   only. Its checked theorems (such as identity transport via `J`) are re-decided
@@ -150,7 +150,7 @@ still require the explicit admissions listed above.
 
 Every reconstructed fact that `SemanticAxiom` may cite falls into one of the
 following exhaustive categories, distinguishing explicitly trusted
-reconstructions from certificate-gated derivations:
+reconstructions from proof-gated derivations:
 
 | Inventory member(s) | Foundation | Note |
 | ------------------- | ---------- | ---- |
@@ -159,11 +159,11 @@ reconstructions from certificate-gated derivations:
 | `fact:semantic-axiom-roster` | Trusted admission | Ordered, deduplicated proposition set cited by `SemanticAxiom` indices; dominance-order traversal decides membership, not equality. |
 | `fact:goal-free-scalar-result`, `fact:scalar-carrier-bounds`, `fact:integer-structural-field-read-range`, `fact:field-store-leaf-equation`, `fact:structural-case-arm` | Trusted admission | Emits result-equality, carrier-bound, and establishment propositions into the axiom roster. |
 | `fact:call-{parameter-instantiation, requires-instantiation, ensures-import}`, `fact:content-partition-composition`, `fact:successor-parameter-binding` | Trusted admission | Call-frame premise transport: adds parameter-binding equations and rewritten ensures/requires to the axiom set by reconstruction authority. |
-| `fact:boolean-polarity-implications`, `fact:successor-path-transport`, `fact:branch-condition-transport`, `fact:header-invariant-members` | Constructive (certificate-gated) | Every emitted fact must carry its own canonical certificate accepted by the proof checker before joining a premise roster—a re-decided derivation, not a trusted premise. |
+| `fact:boolean-polarity-implications`, `fact:successor-path-transport`, `fact:branch-condition-transport`, `fact:header-invariant-members` | Constructive (proof-gated) | Every emitted fact must carry its own canonical proof evidence accepted by the proof checker before joining a premise roster—a re-decided derivation, not a trusted premise. |
 | Licensed premise introductions inside `successor-path-transport` and `branch-condition` | Trusted admission | Explicitly enumerated residues admitted on the row: unrejected fixed-shape restatement, literal-adjacency disequality strengthening, equal-terms unsatisfiable arm falsehood, and backward-only boundary truth. |
 | `fact:borrowed-storage-restoration-debt`, `fact:crash-site-retention`, `fact:proof-bearing-scalar-goal`, `fact:record-establishment`, `fact:scalar-case-establishment`, `fact:byte-extent-length`, `fact:structural-effect-observation`, `fact:return-result-binding` | Trusted admission | Reconstructed debt, retention, goal, and establishment propositions; the canonical-goal row fixes which proposition a producer may choose. |
 
-Certificate-gated rows require checked derivations from the classified rules and
+Proof-gated rows require checked derivations from the classified rules and
 keep their premise dependencies. Trusted rows record their admissions. Listing
 these routes exposes the trust boundary for review, but exhaustiveness alone
 does not prove that reconstruction or rule implementations honor the boundary.

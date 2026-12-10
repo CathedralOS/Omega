@@ -191,7 +191,7 @@ fn missing_definitions_or_changed_literal_policy_and_order_cannot_prove_the_guar
         for index in [3, 4] {
             assert!(
                 checked
-                    .check_certificate(&context, &citation(&checked, index))
+                    .check_proof_evidence(&context, &citation(&checked, index))
                     .is_err(),
                 "{mutation}"
             );
@@ -230,7 +230,7 @@ fn requirements_and_conditional_equalities_never_supply_global_definitions() {
         .unwrap();
         assert!(
             checked
-                .check_certificate(&context, &citation(&checked, 3))
+                .check_proof_evidence(&context, &citation(&checked, 3))
                 .is_err(),
             "{location}"
         );
@@ -241,7 +241,7 @@ fn requirements_and_conditional_equalities_never_supply_global_definitions() {
         check_predicate_denotations_with_value_equalities(&context, &goal, &[], &[]).unwrap();
     assert!(
     checked
-        .check_certificate(
+        .check_proof_evidence(
             &context,
             &proof_node!(checked.goal().clone() => ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality))
         )
@@ -270,7 +270,7 @@ fn wrong_carrier_and_changed_replay_context_reject() {
     )
     .unwrap();
     assert!(matches!(
-        checked.check_certificate(&changed, &citation(&checked, 3)),
+        checked.check_proof_evidence(&changed, &citation(&checked, 3)),
         Err(PredicateDenotationError::Malformed(_))
     ));
 }
@@ -292,7 +292,7 @@ fn cyclic_definitions_reject_but_shared_acyclic_aliases_preserve_identity() {
     let checked =
         check_predicate_denotations_with_value_equalities(&context, &goal, &[], &axioms).unwrap();
     checked
-    .check_certificate(
+    .check_proof_evidence(
         &context,
         &proof_node!(checked.goal().clone() => ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality)),
     )
@@ -373,7 +373,7 @@ fn mixed_integer_predicate_denotation_keeps_exact_value_carriers() {
     let proof = assumption_proof(denotation.goal().clone(), 0);
     let premises = [goal.clone()];
     let denotation = super::check_predicate_denotations(&context, &goal, &premises, &[]).unwrap();
-    denotation.check_certificate(&context, &proof).unwrap();
+    denotation.check_proof_evidence(&context, &proof).unwrap();
 }
 
 #[test]
@@ -536,7 +536,7 @@ fn mathematical_equality_keeps_canonical_order_after_exact_value_substitution() 
             ))],
         },
     };
-    crate::accept_certificate(
+    crate::accept_proof_evidence(
         &context,
         &expected,
         std::slice::from_ref(&original),
@@ -552,7 +552,7 @@ fn mathematical_equality_keeps_canonical_order_after_exact_value_substitution() 
         ),
     ] {
         assert!(
-            crate::accept_certificate(
+            crate::accept_proof_evidence(
                 &context,
                 &expected,
                 std::slice::from_ref(&original),
@@ -607,7 +607,7 @@ fn mathematical_leaf_order_expands_only_cited_exact_scalar_definitions() {
             ))],
         },
     };
-    crate::accept_certificate(
+    crate::accept_proof_evidence(
         &context,
         &expected,
         std::slice::from_ref(&original),
@@ -635,7 +635,7 @@ fn mathematical_leaf_order_expands_only_cited_exact_scalar_definitions() {
             expected,
         );
         assert!(
-            crate::accept_certificate(
+            crate::accept_proof_evidence(
                 &context,
                 &expected,
                 std::slice::from_ref(&original),
@@ -646,7 +646,7 @@ fn mathematical_leaf_order_expands_only_cited_exact_scalar_definitions() {
         );
     }
     assert!(
-        crate::accept_certificate(
+        crate::accept_proof_evidence(
             &context,
             &expected,
             std::slice::from_ref(&original),
@@ -751,13 +751,13 @@ fn literal_ieee_comparison_keeps_its_predicate_without_deciding_truth() {
                 premise: std::sync::Arc::new(assumption_proof(complement.clone(), 0)),
             },
         };
-        crate::accept_certificate(&context, &negation, &[complement], &[], &proof).unwrap();
+        crate::accept_proof_evidence(&context, &negation, &[complement], &[], &proof).unwrap();
         let truth = ProofNode {
             conclusion: Proposition::Truth,
             rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
         };
         assert!(
-            converted.check_certificate(&context, &truth).is_err(),
+            converted.check_proof_evidence(&context, &truth).is_err(),
             "a proof of Truth must not discharge {format:?} {kind:?}"
         );
     }

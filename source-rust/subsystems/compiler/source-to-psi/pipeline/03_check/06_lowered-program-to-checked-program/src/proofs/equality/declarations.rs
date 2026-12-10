@@ -5,7 +5,7 @@ pub struct Judgment {
     pub goal: ClauseIdentity,
     pub citations: Vec<KnowledgeId>,
     pub decision: MathematicalCoreDecision,
-    pub certificate: Vec<u8>,
+    pub proof_evidence: Vec<u8>,
 }
 
 /// Returns true if the same-type integer identity bridge applies to builtin
@@ -44,7 +44,7 @@ pub(super) enum Named {
     Soundness(usize),
     /// Builtin `==` of one computational integer type, `T -> T -> bool`.
     IntegerEquality(IntegerType),
-    /// [Same-type integer identity](wiki/spec/terminal-psi/integer_certificates.md#same-type-integer-identity)
+    /// [Same-type integer identity](wiki/spec/terminal-psi/integer_proof_evidence.md#same-type-integer-identity)
     /// bridge: `Π x y : T. Id bool (x == y) true -> Id T x y`.
     IntegerIdentity(IntegerType),
     /// Converse at one subject: `Π x : T. Id bool (x == x) true`. Rewriting
@@ -992,7 +992,7 @@ impl<'a> Declarations<'a> {
 
     /// Evidence of each same-type identity and true comparison the bridge
     /// gives from what `context` and `citations` already prove
-    /// ([same-type integer identity](wiki/spec/terminal-psi/integer_certificates.md#same-type-integer-identity)):
+    /// ([same-type integer identity](wiki/spec/terminal-psi/integer_proof_evidence.md#same-type-integer-identity)):
     /// for every comparison a premise or the goal names, its true outcome
     /// at the same subject twice, and, where the premises prove it true at
     /// two subjects, their typed identity.

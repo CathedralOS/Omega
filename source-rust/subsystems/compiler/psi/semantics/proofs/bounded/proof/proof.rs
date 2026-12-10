@@ -1,12 +1,12 @@
 /*
-    Explicit `ProofNode` certificate traversal, local rule verification,
-    trust-closure recording (`CertificateAcceptance`), and mathematical-core
+    Explicit `ProofNode` proof evidence traversal, local rule verification,
+    trust-closure recording (`ProofEvidenceAcceptance`), and mathematical-core
     re-decision.
 
-    We walk bounded certificates in scoped postorder on an explicit work stack,
+    We walk bounded proof evidence in scoped postorder on an explicit work stack,
     verify propositional, equality, integer-order, and integer-bound rules
     against their cited premises, and require agreement from the common
-    mathematical core on every covered certificate.
+    mathematical core on every covered proof_evidence.
 */
 
 pub use terminal_psi::{ProofNode, ProofRule};
@@ -17,8 +17,8 @@ use semantic_vocabulary::{
 };
 
 use crate::bounded_denotation::{
-    BoundedDenotationError, DataSubject, verify_bounded_certificate_over_data,
-    verify_bounded_certificate_with_receipt,
+    BoundedDenotationError, DataSubject, verify_bounded_proof_evidence_over_data,
+    verify_bounded_proof_evidence_with_receipt,
 };
 use crate::{
     IntegerAffineBoundConversionError, IntegerAffineWitnessError, IntegerCastBoundConversionError,
@@ -97,7 +97,7 @@ pub struct AcceptedPremise {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CertificateAcceptance {
+pub struct ProofEvidenceAcceptance {
     pub rules: Vec<AcceptedProofRule>,
     pub assumptions: Vec<AcceptedPremise>,
     pub semantic_axioms: Vec<AcceptedPremise>,
@@ -246,8 +246,8 @@ impl AcceptanceBuilder {
         self.semantic_axioms.record(index, proposition);
     }
 
-    fn finish(self, mathematical_core: MathematicalCoreDecision) -> CertificateAcceptance {
-        CertificateAcceptance {
+    fn finish(self, mathematical_core: MathematicalCoreDecision) -> ProofEvidenceAcceptance {
+        ProofEvidenceAcceptance {
             rules: self.rules.into_vec(),
             assumptions: self.assumptions.premises,
             semantic_axioms: self.semantic_axioms.premises,
@@ -312,24 +312,24 @@ impl PremiseRoster {
     }
 }
 
-pub fn check_certificate(
+pub fn check_proof_evidence(
     context: &PropositionContext,
     goal: &Proposition,
     assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
     proof: &ProofNode,
 ) -> Result<(), ProofError> {
-    accept_certificate(context, goal, assumptions, semantic_axioms, proof).map(|_| ())
+    accept_proof_evidence(context, goal, assumptions, semantic_axioms, proof).map(|_| ())
 }
 
-pub fn accept_certificate(
+pub fn accept_proof_evidence(
     context: &PropositionContext,
     goal: &Proposition,
     assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
     proof: &ProofNode,
-) -> Result<CertificateAcceptance, ProofError> {
-    accept_certificate_with_machine_parameters(
+) -> Result<ProofEvidenceAcceptance, ProofError> {
+    accept_proof_evidence_with_machine_parameters(
         context,
         goal,
         assumptions,
@@ -341,12 +341,12 @@ pub fn accept_certificate(
 
 /// A closed derivation over a theorem's subjects, its sum inputs bound to
 /// their declarations: a case exhaustion is checked only here.
-pub fn accept_certificate_over_data(
+pub fn accept_proof_evidence_over_data(
     context: &PropositionContext,
     goal: &Proposition,
     data_subjects: &[DataSubject],
     proof: &ProofNode,
-) -> Result<CertificateAcceptance, ProofError> {
+) -> Result<ProofEvidenceAcceptance, ProofError> {
     #[cfg(test)]
     crate::bounded_observations::record_admission();
     context
@@ -355,11 +355,11 @@ pub fn accept_certificate_over_data(
     let mut acceptance = AcceptanceBuilder::default();
     check_node(context, &[], &[], &[], proof, &mut acceptance)?;
     if &proof.conclusion != goal {
-        return Err(ProofError::CertificateConclusionMismatch(
+        return Err(ProofError::ProofEvidenceConclusionMismatch(
             crate::StatementMismatch::between(goal, &proof.conclusion),
         ));
     }
-    let denoted = verify_bounded_certificate_over_data(
+    let denoted = verify_bounded_proof_evidence_over_data(
         context,
         goal,
         data_subjects,
@@ -370,14 +370,14 @@ pub fn accept_certificate_over_data(
     Ok(acceptance.finish(MathematicalCoreDecision::Judged(denoted.receipt())))
 }
 
-pub fn accept_certificate_with_machine_parameters(
+pub fn accept_proof_evidence_with_machine_parameters(
     context: &PropositionContext,
     goal: &Proposition,
     assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
     machine_parameter_values: &[ValueId],
     proof: &ProofNode,
-) -> Result<CertificateAcceptance, ProofError> {
+) -> Result<ProofEvidenceAcceptance, ProofError> {
     #[cfg(test)]
     crate::bounded_observations::record_admission();
     context
@@ -406,7 +406,7 @@ pub fn accept_certificate_with_machine_parameters(
         &mut acceptance,
     )?;
     if &proof.conclusion != goal {
-        return Err(ProofError::CertificateConclusionMismatch(
+        return Err(ProofError::ProofEvidenceConclusionMismatch(
             crate::StatementMismatch::between(goal, &proof.conclusion),
         ));
     }
@@ -429,7 +429,7 @@ fn re_decide_in_mathematical_core(
     machine_parameter_values: &[ValueId],
     proof: &ProofNode,
 ) -> Result<MathematicalCoreDecision, ProofError> {
-    verify_bounded_certificate_with_receipt(
+    verify_bounded_proof_evidence_with_receipt(
         context,
         goal,
         assumptions,
@@ -775,7 +775,7 @@ pub enum ProofError {
     IntegerCorrelatedForbiddenRootRequirementBoundary,
     IntegerCorrelatedForbiddenRootWitness(IntegerCorrelatedForbiddenRootWitnessError),
     IntegerCorrelatedForbiddenRootConversion(IntegerCorrelatedForbiddenRootConversionError),
-    CertificateConclusionMismatch(Box<crate::StatementMismatch>),
+    ProofEvidenceConclusionMismatch(Box<crate::StatementMismatch>),
     RuleConclusionMismatch(&'static str),
     RulePremiseMismatch(&'static str),
     MathematicalCore(Box<BoundedDenotationError>),
@@ -784,9 +784,9 @@ pub enum ProofError {
 impl std::fmt::Display for ProofError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::CertificateConclusionMismatch(detail) => write!(
+            Self::ProofEvidenceConclusionMismatch(detail) => write!(
                 f,
-                "requested {}; certificate proves {}",
+                "requested {}; proof evidence proves {}",
                 detail.required, detail.supplied
             ),
             Self::AssumptionConclusionMismatch(index, detail) => write!(

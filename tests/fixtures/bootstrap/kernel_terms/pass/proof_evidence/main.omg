@@ -1,0 +1,17 @@
+use {kernel}/proof_evidence.omg as evidence;
+use {kernel}/term.omg as term;
+use {kernel}/levels.omg as levels;
+machine main() -> u8 terminates? {
+    mutable kernel: |evidence|::MathKernelState;
+    |evidence|::math_kernel_reset(@mutable kernel);
+    let two: u32 = |term|::term_two(@mutable kernel.ta);
+    let zero: u32 = |term|::term_two_zero(@mutable kernel.ta);
+    mutable input: |evidence|::MathematicalProofEvidence = |evidence|::closed_proof_evidence(zero, two);
+    mutable steps: |levels|::Budget = |levels|::budget_new(10000);
+    let checked: u8 = |evidence|::verify_mathematical_proof_evidence(@mutable kernel, @mutable input, @mutable steps);
+    mutable invalid: |evidence|::MathematicalProofEvidence = |evidence|::closed_proof_evidence(two, two);
+    let rejected: u8 = |evidence|::verify_mathematical_proof_evidence(@mutable kernel, @mutable invalid, @mutable steps);
+    match checked == |levels|::ERR_OK && rejected == |levels|::ERR_TYPE_MISMATCH {
+        true -> 42, _ -> 7
+    }
+}
