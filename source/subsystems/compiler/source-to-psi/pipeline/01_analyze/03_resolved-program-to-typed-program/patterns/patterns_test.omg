@@ -1,0 +1,303 @@
+use data_patterns.omg as dp;
+use equality_and_propositions.omg as eqp;
+
+public trait Stage03PatternsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_record_and_case_pattern_resolution_and_head_checks()
+    satisfies Stage03PatternsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. `check_defined_record`: unique record, duplicate symbol refusal, sum detection.
+    let members: [|dp|::DeclaredField; 4] = [
+        |dp|::DeclaredField {
+            symbol: 10u32,
+            name_id: 1u32,
+            exact_owner: true,
+            is_variant: false
+        },
+        |dp|::DeclaredField {
+            symbol: 11u32,
+            name_id: 2u32,
+            exact_owner: true,
+            is_variant: false
+        },
+        |dp|::DeclaredField {
+            symbol: 12u32,
+            name_id: 3u32,
+            exact_owner: true,
+            is_variant: false
+        },
+        |dp|::DeclaredField {
+            symbol: 20u32,
+            name_id: 4u32,
+            exact_owner: true,
+            is_variant: true
+        }
+    ];
+    let defs_ok: [|dp|::DataDefSummary; 2] = [
+        |dp|::DataDefSummary { symbol: 100u32, member_start: 0u32, member_len: 3u32 },
+        |dp|::DataDefSummary { symbol: 200u32, member_start: 3u32, member_len: 1u32 }
+    ];
+    let c_rec: |dp|::DefinedRecordCheck = |dp|::check_defined_record(@defs_ok[..], @members[..], 100u32, 0u32, 3u32);
+    require_true(c_rec.subject_kind == |dp|::SUBJECT_RECORD && c_rec.field_count == 3u64);
+    let c_sum: |dp|::DefinedRecordCheck = |dp|::check_defined_record(@defs_ok[..], @members[..], 200u32, 3u32, 1u32);
+    require_true(c_sum.subject_kind == |dp|::SUBJECT_SUM);
+
+    let defs_dup: [|dp|::DataDefSummary; 2] = [
+        |dp|::DataDefSummary { symbol: 100u32, member_start: 0u32, member_len: 3u32 },
+        |dp|::DataDefSummary { symbol: 100u32, member_start: 0u32, member_len: 3u32 }
+    ];
+    let c_dup: |dp|::DefinedRecordCheck = |dp|::check_defined_record(@defs_dup[..], @members[..], 100u32, 0u32, 3u32);
+    require_true(c_dup.subject_kind == |dp|::SUBJECT_UNKNOWN);
+
+    // 2. `resolve_record_field_rows`: positional + rest waiving remaining fields.
+    let rec_fields: [|dp|::DeclaredField; 3] = [members[0], members[1], members[2]];
+    let rows_pos_rest: [|dp|::PatternRowInput; 2] = [
+        |dp|::PatternRowInput {
+            selector: |dp|::SEL_POSITION,
+            position: 0u32,
+            member_name_id: 0u32,
+            action: |dp|::ACTION_BIND
+        },
+        |dp|::PatternRowInput {
+            selector: |dp|::SEL_REST,
+            position: 0u32,
+            member_name_id: 0u32,
+            action: |dp|::ACTION_WAIVE
+        }
+    ];
+    let zrow: |dp|::ResolvedFieldRow = |dp|::ResolvedFieldRow { field_symbol: 0u32, action: 0u8, written: false };
+    mutable out_rows: [|dp|::ResolvedFieldRow; 4] = [zrow, zrow, zrow, zrow];
+    let r1: |dp|::FieldRowsResult = |dp|::resolve_record_field_rows(|dp|::SUBJECT_RECORD, 100u32, @rec_fields[..], @rows_pos_rest[..], @mutable out_rows[..]);
+    require_true(r1.status == |dp|::PAT_OK && r1.record_symbol == 100u32 && r1.row_count == 3u64);
+    require_true(out_rows[0].field_symbol == 10u32 && out_rows[0].written);
+    require_true(out_rows[1].field_symbol == 11u32 && !out_rows[1].written && out_rows[1].action == |dp|::ACTION_WAIVE);
+    require_true(out_rows[2].field_symbol == 12u32 && !out_rows[2].written && out_rows[2].action == |dp|::ACTION_WAIVE);
+
+    // Positional arity mismatch without `..`.
+    let rows_short: [|dp|::PatternRowInput; 1] = [rows_pos_rest[0]];
+    let r_short: |dp|::FieldRowsResult = |dp|::resolve_record_field_rows(|dp|::SUBJECT_RECORD, 100u32, @rec_fields[..], @rows_short[..], @mutable out_rows[..]);
+    require_true(r_short.status == |dp|::PAT_ERR_ARITY_MISMATCH);
+
+    // Names-only over unknown subject returns PAT_UNRESOLVED_NAMES_ONLY; positional over sum returns PAT_ERR_NO_POSITIONAL.
+    let rows_name: [|dp|::PatternRowInput; 1] = [|dp|::PatternRowInput { selector: |dp|::SEL_NAME, position: 0u32, member_name_id: 2u32, action: |dp|::ACTION_BIND }];
+    require_true(|dp|::resolve_record_field_rows(|dp|::SUBJECT_UNKNOWN, 0u32, @rec_fields[..], @rows_name[..], @mutable out_rows[..]).status == |dp|::PAT_UNRESOLVED_NAMES_ONLY);
+    require_true(|dp|::resolve_record_field_rows(|dp|::SUBJECT_SUM, 0u32, @rec_fields[..], @rows_short[..], @mutable out_rows[..]).status == |dp|::PAT_ERR_NO_POSITIONAL);
+
+    // 3. `resolve_case_field_rows`: named + rest waives remaining payload fields; positional disallowed.
+    let case_rows: [|dp|::PatternRowInput; 2] = [
+        |dp|::PatternRowInput {
+            selector: |dp|::SEL_NAME,
+            position: 0u32,
+            member_name_id: 2u32,
+            action: |dp|::ACTION_BIND
+        },
+        |dp|::PatternRowInput {
+            selector: |dp|::SEL_REST,
+            position: 0u32,
+            member_name_id: 0u32,
+            action: |dp|::ACTION_WAIVE
+        }
+    ];
+    let rc_ok: |dp|::FieldRowsResult = |dp|::resolve_case_field_rows(20u32, @rec_fields[..], @case_rows[..], @mutable out_rows[..]);
+    require_true(rc_ok.status == |dp|::PAT_OK && rc_ok.record_symbol == 20u32 && rc_ok.row_count == 3u64);
+    require_true(out_rows[0].field_symbol == 11u32 && out_rows[0].written);
+    require_true(out_rows[1].field_symbol == 10u32 && !out_rows[1].written);
+    require_true(out_rows[2].field_symbol == 12u32 && !out_rows[2].written);
+    require_true(|dp|::resolve_case_field_rows(20u32, @rec_fields[..], @rows_short[..], @mutable out_rows[..]).status == |dp|::PAT_ERR_CASE_POSITIONAL_DISALLOWED);
+
+    // 4. `check_pattern_head_agreement`: case vs sum, record vs record, mismatches.
+    let h_case_ok: |dp|::HeadCheckResult = |dp|::check_pattern_head_agreement(true, 20u32, 200u32, |dp|::SUBJECT_SUM, |dp|::SUBJECT_SUM, 200u32);
+    require_true(h_case_ok.status == |dp|::HEAD_OK_CASE && h_case_ok.resolved_symbol == 20u32);
+    let h_case_bad: |dp|::HeadCheckResult = |dp|::check_pattern_head_agreement(true, 20u32, 200u32, |dp|::SUBJECT_SUM, |dp|::SUBJECT_SUM, 201u32);
+    require_true(h_case_bad.status == |dp|::HEAD_ERR_RECORD_MISMATCH);
+    let h_rec_ok: |dp|::HeadCheckResult = |dp|::check_pattern_head_agreement(false, 100u32, 0u32, |dp|::SUBJECT_RECORD, |dp|::SUBJECT_RECORD, 100u32);
+    require_true(h_rec_ok.status == |dp|::HEAD_OK_RECORD && h_rec_ok.resolved_symbol == 100u32);
+    let h_sum_head: |dp|::HeadCheckResult = |dp|::check_pattern_head_agreement(false, 200u32, 0u32, |dp|::SUBJECT_SUM, |dp|::SUBJECT_SUM, 200u32);
+    require_true(h_sum_head.status == |dp|::HEAD_ERR_SUM_AS_RECORD);
+}
+
+public machine test_equality_operands_match_dedup_and_proposition_validation()
+    satisfies Stage03PatternsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Equality operands: bare payload variant rejected; constructed StructLiteral & unit variant allowed.
+    let syms: [|eqp|::VariantPayloadRow; 4] = [
+        |eqp|::VariantPayloadRow { symbol_kind: |eqp|::EQ_SYM_OTHER, payload_count: 0u32 },
+        |eqp|::VariantPayloadRow { symbol_kind: |eqp|::EQ_SYM_VARIANT, payload_count: 0u32 },
+        |eqp|::VariantPayloadRow { symbol_kind: |eqp|::EQ_SYM_VARIANT, payload_count: 2u32 },
+        |eqp|::VariantPayloadRow { symbol_kind: |eqp|::EQ_SYM_DATA, payload_count: 0u32 }
+    ];
+    let ops: [|eqp|::EqOperandNode; 4] = [
+        // 0: bare unit variant (OK)
+        |eqp|::EqOperandNode { kind: |eqp|::EQ_EXPR_NAME, symbol: 1u32, symbol_valid: true },
+        // 1: bare payload variant (ERR)
+        |eqp|::EqOperandNode { kind: |eqp|::EQ_EXPR_NAME, symbol: 2u32, symbol_valid: true },
+        // 2: constructed StructLiteral of payload variant (OK)
+        |eqp|::EqOperandNode {
+            kind: |eqp|::EQ_EXPR_STRUCT_LITERAL,
+            symbol: 2u32,
+            symbol_valid: true
+        },
+        // 3: ordinary value
+        |eqp|::EqOperandNode {
+            kind: |eqp|::EQ_EXPR_OTHER,
+            symbol: 0u32,
+            symbol_valid: false
+        }
+    ];
+    require_true(|eqp|::check_equality_operand(ops[0], @syms[..]) == |eqp|::EQ_OK);
+    require_true(|eqp|::check_equality_operand(ops[1], @syms[..]) == |eqp|::EQ_ERR_PAYLOAD_CASE_AS_VALUE);
+    require_true(|eqp|::check_equality_operand(ops[2], @syms[..]) == |eqp|::EQ_OK);
+
+    // 2. Match value arms deduplicate subject checks per column across multiple arms.
+    let arms_ok: [|eqp|::MatchValueArmRow; 3] = [
+        |eqp|::MatchValueArmRow {
+            column: 0u32,
+            subject_operand_idx: 3u32,
+            pattern_operand_idx: 0u32,
+            is_value_pattern: true
+        },
+        |eqp|::MatchValueArmRow {
+            column: 0u32,
+            subject_operand_idx: 3u32,
+            pattern_operand_idx: 2u32,
+            is_value_pattern: true
+        },
+        |eqp|::MatchValueArmRow {
+            column: 1u32,
+            subject_operand_idx: 0u32,
+            pattern_operand_idx: 2u32,
+            is_value_pattern: true
+        }
+    ];
+    let mr_ok: |eqp|::MatchCheckResult = |eqp|::validate_match_value_arms(@arms_ok[..], @ops[..], @syms[..]);
+    require_true(mr_ok.status == |eqp|::EQ_OK && mr_ok.subject_checks_performed == 2u32 && mr_ok.pattern_checks_performed == 3u32);
+
+    let arms_bad: [|eqp|::MatchValueArmRow; 1] = [|eqp|::MatchValueArmRow { column: 0u32, subject_operand_idx: 3u32, pattern_operand_idx: 1u32, is_value_pattern: true }];
+    require_true(|eqp|::validate_match_value_arms(@arms_bad[..], @ops[..], @syms[..]).status == |eqp|::EQ_ERR_PAYLOAD_CASE_AS_VALUE);
+
+    // 3. Proposition call target & application binder/const/machine validation.
+    let sinfo: [|eqp|::StaticSymInfo; 6] = [
+        |eqp|::StaticSymInfo {
+            symbol_kind: |eqp|::EQ_SYM_PROPOSITION,
+            type_param_arg_kind: |eqp|::PROP_ARG_NONE,
+            const_type_id: 0u32
+        },
+        |eqp|::StaticSymInfo {
+            symbol_kind: |eqp|::EQ_SYM_DATA,
+            type_param_arg_kind: |eqp|::PROP_ARG_NONE,
+            const_type_id: 0u32
+        },
+        |eqp|::StaticSymInfo {
+            symbol_kind: |eqp|::EQ_SYM_TYPE_PARAM,
+            type_param_arg_kind: |eqp|::PROP_ARG_CONST,
+            const_type_id: 77u32
+        },
+        |eqp|::StaticSymInfo {
+            symbol_kind: |eqp|::EQ_SYM_TYPE_PARAM,
+            type_param_arg_kind: |eqp|::PROP_ARG_CONST,
+            const_type_id: 88u32
+        },
+        |eqp|::StaticSymInfo {
+            symbol_kind: |eqp|::EQ_SYM_STATE,
+            type_param_arg_kind: |eqp|::PROP_ARG_NONE,
+            const_type_id: 0u32
+        },
+        |eqp|::StaticSymInfo {
+            symbol_kind: |eqp|::EQ_SYM_TYPE_PARAM,
+            type_param_arg_kind: |eqp|::PROP_ARG_TYPE,
+            const_type_id: 0u32
+        }
+    ];
+    require_true(|eqp|::is_proposition_call_target(@sinfo[..], 0u32, true));
+    require_true(!|eqp|::is_proposition_call_target(@sinfo[..], 1u32, true));
+
+    let binders: [|eqp|::PropBinderDecl; 3] = [
+        |eqp|::PropBinderDecl { kind: |eqp|::PROP_BINDER_TYPE, expected_const_type_id: 0u32 },
+        |eqp|::PropBinderDecl {
+            kind: |eqp|::PROP_BINDER_CONST,
+            expected_const_type_id: 77u32
+        },
+        |eqp|::PropBinderDecl {
+            kind: |eqp|::PROP_BINDER_MACHINE,
+            expected_const_type_id: 0u32
+        }
+    ];
+    let args_ok: [|eqp|::PropStaticArg; 3] = [
+        |eqp|::PropStaticArg {
+            symbol: 1u32,
+            symbol_valid: true,
+            has_const_literal: false,
+            literal_fits_expected: false,
+            has_evidence_projection: false
+        },
+        |eqp|::PropStaticArg {
+            symbol: 2u32,
+            symbol_valid: true,
+            has_const_literal: false,
+            literal_fits_expected: false,
+            has_evidence_projection: false
+        },
+        |eqp|::PropStaticArg {
+            symbol: 4u32,
+            symbol_valid: true,
+            has_const_literal: false,
+            literal_fits_expected: false,
+            has_evidence_projection: false
+        }
+    ];
+    require_true(|eqp|::validate_proposition_application(true, @binders[..], @args_ok[..], @sinfo[..], 2u64, 2u64) == |eqp|::PROP_OK);
+
+    // Const binder with wrong declared type (88 != 77) rejected with PROP_ERR_CONST_TYPE_MISMATCH.
+    let args_bad_const_ty: [|eqp|::PropStaticArg; 3] = [
+        args_ok[0],
+        |eqp|::PropStaticArg {
+            symbol: 3u32,
+            symbol_valid: true,
+            has_const_literal: false,
+            literal_fits_expected: false,
+            has_evidence_projection: false
+        },
+        args_ok[2]
+    ];
+    require_true(|eqp|::validate_proposition_application(true, @binders[..], @args_bad_const_ty[..], @sinfo[..], 2u64, 2u64) == |eqp|::PROP_ERR_CONST_TYPE_MISMATCH);
+
+    // Const binder given a Type parameter (sym 5) rejected with PROP_ERR_CONST_NOT_CONST.
+    let args_non_const: [|eqp|::PropStaticArg; 3] = [
+        args_ok[0],
+        |eqp|::PropStaticArg {
+            symbol: 5u32,
+            symbol_valid: true,
+            has_const_literal: false,
+            literal_fits_expected: false,
+            has_evidence_projection: false
+        },
+        args_ok[2]
+    ];
+    require_true(|eqp|::validate_proposition_application(true, @binders[..], @args_non_const[..], @sinfo[..], 2u64, 2u64) == |eqp|::PROP_ERR_CONST_NOT_CONST);
+
+    // Value arity mismatch rejected with PROP_ERR_VALUE_ARITY.
+    require_true(|eqp|::validate_proposition_application(true, @binders[..], @args_ok[..], @sinfo[..], 2u64, 1u64) == |eqp|::PROP_ERR_VALUE_ARITY);
+}

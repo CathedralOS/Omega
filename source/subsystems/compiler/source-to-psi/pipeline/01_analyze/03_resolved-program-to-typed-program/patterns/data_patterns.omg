@@ -1,0 +1,626 @@
+// Stage 03 record and case pattern resolution over flat zero-allocation tables.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/
+// 03_symbol-resolved-trees-to-typed-trees/src/patterns/data_patterns.rs` 1:1.
+
+public const SEL_NAME: u8 = 0u8;
+public const SEL_POSITION: u8 = 1u8;
+public const SEL_REST: u8 = 2u8;
+
+public const SUBJECT_RECORD: u8 = 0u8;
+public const SUBJECT_SUM: u8 = 1u8;
+public const SUBJECT_NOT_DATA: u8 = 2u8;
+public const SUBJECT_UNKNOWN: u8 = 3u8;
+
+public const ACTION_BIND: u8 = 0u8;
+public const ACTION_MATCH: u8 = 1u8;
+public const ACTION_WAIVE: u8 = 2u8;
+
+public const PAT_OK: u8 = 0u8;
+public const PAT_UNRESOLVED_NAMES_ONLY: u8 = 1u8;
+public const PAT_ERR_NO_POSITIONAL: u8 = 2u8;
+public const PAT_ERR_NO_REST: u8 = 3u8;
+public const PAT_ERR_TOO_MANY_COMPONENTS: u8 = 4u8;
+public const PAT_ERR_ARITY_MISMATCH: u8 = 5u8;
+public const PAT_ERR_FIELD_NOT_FOUND: u8 = 6u8;
+public const PAT_ERR_FIELD_AMBIGUOUS: u8 = 7u8;
+public const PAT_ERR_CASE_POSITIONAL_DISALLOWED: u8 = 8u8;
+
+public const HEAD_OK_RECORD: u8 = 0u8;
+public const HEAD_OK_CASE: u8 = 1u8;
+public const HEAD_ERR_NOT_DATA_OR_CASE: u8 = 2u8;
+public const HEAD_ERR_AMBIGUOUS_CASE: u8 = 3u8;
+public const HEAD_ERR_SUM_AS_RECORD: u8 = 4u8;
+public const HEAD_ERR_RECORD_MISMATCH: u8 = 5u8;
+public const HEAD_ERR_SUBJECT_NOT_RECORD: u8 = 6u8;
+public const HEAD_ERR_SUBJECT_NOT_SUM: u8 = 7u8;
+
+public data DeclaredField [copy] {
+    symbol: u32;
+    name_id: u32;
+    exact_owner: bool;
+    is_variant: bool;
+}
+
+public data DataDefSummary [copy] {
+    symbol: u32;
+    member_start: u32;
+    member_len: u32;
+}
+
+public data PatternRowInput [copy] {
+    selector: u8;
+    position: u32;
+    member_name_id: u32;
+    action: u8;
+}
+
+public data ResolvedFieldRow [copy] {
+    field_symbol: u32;
+    action: u8;
+    written: bool;
+}
+
+public data DefinedRecordCheck [copy] {
+    subject_kind: u8;
+    field_count: u64;
+}
+
+public data FieldRowsResult [copy] {
+    status: u8;
+    record_symbol: u32;
+    row_count: u64;
+    selected_mask: u64;
+}
+
+public data HeadCheckResult [copy] {
+    status: u8;
+    resolved_symbol: u32;
+}
+
+machine bit_is_set(
+    mask: u64,
+    pos: u64
+) -> bool {
+    match pos < 64u64 {
+        true -> ((mask >> pos) & 1u64) != 0u64,
+        _ -> false
+    }
+}
+
+machine bit_u64(
+    pos: u64
+) -> u64 {
+    match pos < 64u64 {
+        false -> 0u64,
+        _ -> {
+            let b: u64 = match pos & 7u64 {
+                0u64 -> 1u64,
+                1u64 -> 2u64,
+                2u64 -> 4u64,
+                3u64 -> 8u64,
+                4u64 -> 16u64,
+                5u64 -> 32u64,
+                6u64 -> 64u64,
+                _ -> 128u64
+            };
+            let lane: u64 = pos >> 3u64;
+            match lane {
+                0u64 -> b,
+                1u64 -> b * 256u64,
+                2u64 -> b * 65536u64,
+                3u64 -> b * 16777216u64,
+                4u64 -> b * 4294967296u64,
+                5u64 -> b * 1099511627776u64,
+                6u64 -> b * 281474976710656u64,
+                _ -> b * 72057594037927936u64
+            }
+        }
+    }
+}
+
+machine bit_set_pos(
+    mask: u64,
+    pos: u64
+) -> u64 {
+    mask | bit_u64(pos)
+}
+
+// Checks uniqueness of `target_symbol` in `defs` with early exit on duplicate (`defined_record`).
+public machine check_defined_record(
+    defs: @[DataDefSummary],
+    members: @[DeclaredField],
+    target_symbol: u32,
+    member_start: u32,
+    member_len: u32
+) -> DefinedRecordCheck
+    terminates?
+{
+    let count: u8 = count_matching_defs(defs, target_symbol, 0u64, 0u8);
+    match count != 1u8 {
+        true -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 },
+        _ -> scan_members(members, member_start as u64, member_len as u64, 0u64)
+    }
+
+    machine count_matching_defs(
+        defs: @[DataDefSummary],
+        target_symbol: u32,
+        idx: u64,
+        found: u8
+    ) -> u8
+        requires idx <= defs.length
+        terminates?
+    {
+        transition idx < defs.length {
+            true ->
+                match defs[idx].symbol == target_symbol {
+                    true ->
+                        match found >= 1u8 {
+                            true -> 2u8,
+                            _ -> count_matching_defs(defs, target_symbol, idx + 1u64, 1u8)
+                        },
+                    _ -> count_matching_defs(defs, target_symbol, idx + 1u64, found)
+                },
+            _ -> found
+        }
+    }
+
+    machine scan_members(
+        members: @[DeclaredField],
+        start: u64,
+        len: u64,
+        idx: u64
+    ) -> DefinedRecordCheck
+        requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len
+        terminates?
+    {
+        transition idx < len {
+            true -> {
+                let pos: u64 = start + idx;
+                match pos < members.length {
+                    true -> {
+                        let m: DeclaredField = members[pos];
+                        match m.is_variant {
+                            true -> DefinedRecordCheck { subject_kind: SUBJECT_SUM, field_count: 0u64 },
+                            _ ->
+                                match m.exact_owner {
+                                    true -> scan_members(members, start, len, idx + 1u64),
+                                    _ -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 }
+                                }
+                        }
+                    },
+                    _ -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 }
+                }
+            },
+            _ -> DefinedRecordCheck { subject_kind: SUBJECT_RECORD, field_count: len }
+        }
+    }
+}
+
+data NameLookup [copy] {
+    match_count: u8;
+    position: u64;
+    symbol: u32;
+}
+
+machine find_named_field(
+    fields: @[DeclaredField],
+    name_id: u32
+) -> NameLookup
+    terminates?
+{
+    scan(fields, name_id, 0u64, 0u8, 0u64, 0u32)
+
+    machine scan(
+        fields: @[DeclaredField],
+        name_id: u32,
+        idx: u64,
+        count: u8,
+        first_pos: u64,
+        first_sym: u32
+    ) -> NameLookup
+        requires idx <= fields.length
+        terminates?
+    {
+        transition idx < fields.length {
+            true ->
+                match fields[idx].name_id == name_id {
+                    true ->
+                        match count >= 1u8 {
+                            true -> NameLookup { match_count: 2u8, position: first_pos, symbol: first_sym },
+                            _ -> scan(fields, name_id, idx + 1u64, 1u8, idx, fields[idx].symbol)
+                        },
+                    _ -> scan(fields, name_id, idx + 1u64, count, first_pos, first_sym)
+                },
+            _ -> NameLookup { match_count: count, position: first_pos, symbol: first_sym }
+        }
+    }
+}
+
+data RowShape [copy] {
+    names_only: bool;
+    positional: bool;
+}
+
+machine classify_rows_shape(
+    rows: @[PatternRowInput]
+) -> RowShape
+    terminates?
+{
+    scan(rows, 0u64, true, false)
+
+    machine scan(
+        rows: @[PatternRowInput],
+        idx: u64,
+        names_only: bool,
+        positional: bool
+    ) -> RowShape
+        requires idx <= rows.length
+        terminates?
+    {
+        transition idx < rows.length {
+            true -> {
+                let sel: u8 = rows[idx].selector;
+                let n_only: bool = names_only && sel == SEL_NAME;
+                let pos: bool = positional || sel == SEL_POSITION;
+                scan(rows, idx + 1u64, n_only, pos)
+            },
+            _ -> RowShape { names_only: names_only, positional: positional }
+        }
+    }
+}
+
+machine append_waived_fields(
+    fields: @[DeclaredField],
+    selected_mask: u64,
+    out: @mutable [ResolvedFieldRow],
+    out_len: u64
+) -> u64
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    walk(fields, selected_mask, 0u64, out, out_len)
+
+    machine walk(
+        fields: @[DeclaredField],
+        selected_mask: u64,
+        idx: u64,
+        out: @mutable [ResolvedFieldRow],
+        out_len: u64
+    ) -> u64
+        requires idx <= fields.length && out_len <= out.length
+        ensures result <= out.length
+        terminates?
+    {
+        transition idx < fields.length {
+            true -> {
+                let next_len: u64 = match !bit_is_set(selected_mask, idx) && out_len < out.length {
+                    true -> {
+                        out[out_len] = ResolvedFieldRow {
+                            field_symbol: fields[idx].symbol,
+                            action: ACTION_WAIVE,
+                            written: false
+                        };
+                        out_len + 1u64
+                    },
+                    _ -> out_len
+                };
+                walk(fields, selected_mask, idx + 1u64, out, next_len)
+            },
+            _ -> out_len
+        }
+    }
+}
+
+// Resolves record pattern rows using a stack `u64` selected-field bitmask and
+// single-pass row-shape classification (mirrors `data_patterns::field_rows`).
+public machine resolve_record_field_rows(
+    subject_kind: u8,
+    record_symbol: u32,
+    fields: @[DeclaredField],
+    rows: @[PatternRowInput],
+    out: @mutable [ResolvedFieldRow]
+) -> FieldRowsResult
+    ensures result.row_count <= out.length
+    terminates?
+{
+    let shape: RowShape = classify_rows_shape(rows);
+    match subject_kind != SUBJECT_RECORD {
+        true ->
+            match shape.names_only {
+                true -> FieldRowsResult {
+                        status: PAT_UNRESOLVED_NAMES_ONLY,
+                        record_symbol: 0u32,
+                        row_count: 0u64,
+                        selected_mask: 0u64
+                    },
+                _ ->
+                    match shape.positional {
+                        true -> FieldRowsResult {
+                                status: PAT_ERR_NO_POSITIONAL,
+                                record_symbol: 0u32,
+                                row_count: 0u64,
+                                selected_mask: 0u64
+                            },
+                        _ -> FieldRowsResult {
+                                status: PAT_ERR_NO_REST,
+                                record_symbol: 0u32,
+                                row_count: 0u64,
+                                selected_mask: 0u64
+                            }
+                    }
+            },
+        _ -> walk(record_symbol, fields, rows, 0u64, 0u64, 0u64, false, shape.positional, out, 0u64)
+    }
+
+    machine walk(
+        record_symbol: u32,
+        fields: @[DeclaredField],
+        rows: @[PatternRowInput],
+        idx: u64,
+        selected_mask: u64,
+        components: u64,
+        has_rest: bool,
+        positional: bool,
+        out: @mutable [ResolvedFieldRow],
+        out_len: u64
+    ) -> FieldRowsResult
+        requires idx <= rows.length && out_len <= out.length
+        ensures result.row_count <= out.length
+        terminates?
+    {
+        transition idx < rows.length {
+            true -> {
+                let row: PatternRowInput = rows[idx];
+                match row.selector == SEL_POSITION {
+                    true -> {
+                        let p: u64 = row.position as u64;
+                        match p >= fields.length {
+                            true ->
+                                FieldRowsResult {
+                                    status: PAT_ERR_TOO_MANY_COMPONENTS,
+                                    record_symbol: record_symbol,
+                                    row_count: 0u64,
+                                    selected_mask: selected_mask
+                                },
+                            _ -> {
+                                let nmask: u64 = bit_set_pos(selected_mask, p);
+                                let nlen: u64 = match out_len < out.length {
+                                    true -> {
+                                        out[out_len] = ResolvedFieldRow {
+                                            field_symbol: fields[p].symbol,
+                                            action: row.action,
+                                            written: true
+                                        };
+                                        out_len + 1u64
+                                    },
+                                    _ -> out_len
+                                };
+                                let ncomp: u64 = match components < 4294967295u64 {
+                                    true -> components + 1u64,
+                                    _ -> components
+                                };
+                                walk(record_symbol, fields, rows, idx + 1u64, nmask, ncomp, has_rest, positional, out, nlen)
+                            }
+                        }
+                    },
+                    _ ->
+                        match row.selector == SEL_NAME {
+                            true -> {
+                                let hit: NameLookup = find_named_field(fields, row.member_name_id);
+                                match hit.match_count == 0u8 {
+                                    true ->
+                                        FieldRowsResult {
+                                            status: PAT_ERR_FIELD_NOT_FOUND,
+                                            record_symbol: record_symbol,
+                                            row_count: 0u64,
+                                            selected_mask: selected_mask
+                                        },
+                                    _ ->
+                                        match hit.match_count > 1u8 {
+                                            true ->
+                                                FieldRowsResult {
+                                                    status: PAT_ERR_FIELD_AMBIGUOUS,
+                                                    record_symbol: record_symbol,
+                                                    row_count: 0u64,
+                                                    selected_mask: selected_mask
+                                                },
+                                            _ -> {
+                                                let nmask: u64 = bit_set_pos(selected_mask, hit.position);
+                                                let nlen: u64 = match out_len < out.length {
+                                                    true -> {
+                                                        out[out_len] = ResolvedFieldRow { field_symbol: hit.symbol, action: row.action, written: true };
+                                                        out_len + 1u64
+                                                    },
+                                                    _ -> out_len
+                                                };
+                                                walk(record_symbol, fields, rows, idx + 1u64, nmask, components, has_rest, positional, out, nlen)
+                                            }
+                                        }
+                                }
+                            },
+                            _ -> walk(record_symbol, fields, rows, idx + 1u64, selected_mask, components, true, positional, out, out_len)
+                        }
+                }
+            },
+            _ ->
+                match has_rest {
+                    true -> {
+                        let final_len: u64 = append_waived_fields(fields, selected_mask, out, out_len);
+                        FieldRowsResult {
+                            status: PAT_OK,
+                            record_symbol: record_symbol,
+                            row_count: final_len,
+                            selected_mask: selected_mask
+                        }
+                    },
+                    _ ->
+                        match positional && components != fields.length {
+                            true ->
+                                FieldRowsResult {
+                                    status: PAT_ERR_ARITY_MISMATCH,
+                                    record_symbol: record_symbol,
+                                    row_count: 0u64,
+                                    selected_mask: selected_mask
+                                },
+                            _ -> FieldRowsResult {
+                                    status: PAT_OK,
+                                    record_symbol: record_symbol,
+                                    row_count: out_len,
+                                    selected_mask: selected_mask
+                                }
+                        }
+                }
+        }
+    }
+}
+
+// Resolves case-headed `let` pattern payload rows (mirrors `data_patterns::case_field_rows`).
+public machine resolve_case_field_rows(
+    variant_symbol: u32,
+    payload_fields: @[DeclaredField],
+    rows: @[PatternRowInput],
+    out: @mutable [ResolvedFieldRow]
+) -> FieldRowsResult
+    ensures result.row_count <= out.length
+    terminates?
+{
+    walk(variant_symbol, payload_fields, rows, 0u64, 0u64, false, out, 0u64)
+
+    machine walk(
+        variant_symbol: u32,
+        payload_fields: @[DeclaredField],
+        rows: @[PatternRowInput],
+        idx: u64,
+        selected_mask: u64,
+        has_rest: bool,
+        out: @mutable [ResolvedFieldRow],
+        out_len: u64
+    ) -> FieldRowsResult
+        requires idx <= rows.length && out_len <= out.length
+        ensures result.row_count <= out.length
+        terminates?
+    {
+        transition idx < rows.length {
+            true -> {
+                let row: PatternRowInput = rows[idx];
+                match row.selector == SEL_POSITION {
+                    true ->
+                        FieldRowsResult {
+                            status: PAT_ERR_CASE_POSITIONAL_DISALLOWED,
+                            record_symbol: variant_symbol,
+                            row_count: 0u64,
+                            selected_mask: selected_mask
+                        },
+                    _ ->
+                        match row.selector == SEL_NAME {
+                            true -> {
+                                let hit: NameLookup = find_named_field(payload_fields, row.member_name_id);
+                                match hit.match_count == 0u8 {
+                                    true ->
+                                        FieldRowsResult {
+                                            status: PAT_ERR_FIELD_NOT_FOUND,
+                                            record_symbol: variant_symbol,
+                                            row_count: 0u64,
+                                            selected_mask: selected_mask
+                                        },
+                                    _ ->
+                                        match hit.match_count > 1u8 {
+                                            true ->
+                                                FieldRowsResult {
+                                                    status: PAT_ERR_FIELD_AMBIGUOUS,
+                                                    record_symbol: variant_symbol,
+                                                    row_count: 0u64,
+                                                    selected_mask: selected_mask
+                                                },
+                                            _ -> {
+                                                let nmask: u64 = bit_set_pos(selected_mask, hit.position);
+                                                let nlen: u64 = match out_len < out.length {
+                                                    true -> {
+                                                        out[out_len] = ResolvedFieldRow { field_symbol: hit.symbol, action: row.action, written: true };
+                                                        out_len + 1u64
+                                                    },
+                                                    _ -> out_len
+                                                };
+                                                walk(variant_symbol, payload_fields, rows, idx + 1u64, nmask, has_rest, out, nlen)
+                                            }
+                                        }
+                                }
+                            },
+                            _ -> walk(variant_symbol, payload_fields, rows, idx + 1u64, selected_mask, true, out, out_len)
+                        }
+                }
+            },
+            _ ->
+                match has_rest {
+                    true -> {
+                        let final_len: u64 = append_waived_fields(payload_fields, selected_mask, out, out_len);
+                        FieldRowsResult {
+                            status: PAT_OK,
+                            record_symbol: variant_symbol,
+                            row_count: final_len,
+                            selected_mask: selected_mask
+                        }
+                    },
+                    _ -> FieldRowsResult {
+                            status: PAT_OK,
+                            record_symbol: variant_symbol,
+                            row_count: out_len,
+                            selected_mask: selected_mask
+                        }
+                }
+        }
+    }
+}
+
+// Validates `let Head { .. } = subject;` agreement between nominal head and subject
+// (mirrors `data_patterns::check_head`).
+public machine check_pattern_head_agreement(
+    head_is_variant: bool,
+    head_symbol: u32,
+    head_owner_sum_symbol: u32,
+    head_kind: u8,
+    subject_kind: u8,
+    subject_data_symbol: u32
+) -> HeadCheckResult {
+    match head_is_variant {
+        true ->
+            match subject_kind == SUBJECT_SUM {
+                true ->
+                    match subject_data_symbol == head_owner_sum_symbol {
+                        true -> HeadCheckResult { status: HEAD_OK_CASE, resolved_symbol: head_symbol },
+                        _ -> HeadCheckResult { status: HEAD_ERR_RECORD_MISMATCH, resolved_symbol: 0u32 }
+                    },
+                _ ->
+                    match subject_kind == SUBJECT_RECORD {
+                        true -> HeadCheckResult { status: HEAD_ERR_RECORD_MISMATCH, resolved_symbol: 0u32 },
+                        _ ->
+                            match subject_kind == SUBJECT_NOT_DATA {
+                                true -> HeadCheckResult { status: HEAD_ERR_SUBJECT_NOT_SUM, resolved_symbol: 0u32 },
+                                _ -> HeadCheckResult { status: HEAD_OK_CASE, resolved_symbol: head_symbol }
+                            }
+                    }
+            },
+        _ ->
+            match head_kind == SUBJECT_SUM {
+                true -> HeadCheckResult { status: HEAD_ERR_SUM_AS_RECORD, resolved_symbol: 0u32 },
+                _ ->
+                    match head_kind != SUBJECT_RECORD {
+                        true -> HeadCheckResult { status: HEAD_ERR_NOT_DATA_OR_CASE, resolved_symbol: 0u32 },
+                        _ ->
+                            match subject_kind == SUBJECT_RECORD {
+                                true ->
+                                    match subject_data_symbol == head_symbol {
+                                        true -> HeadCheckResult { status: HEAD_OK_RECORD, resolved_symbol: head_symbol },
+                                        _ -> HeadCheckResult { status: HEAD_ERR_RECORD_MISMATCH, resolved_symbol: 0u32 }
+                                    },
+                                _ ->
+                                    match subject_kind == SUBJECT_SUM || subject_kind == SUBJECT_NOT_DATA {
+                                        true -> HeadCheckResult { status: HEAD_ERR_SUBJECT_NOT_RECORD, resolved_symbol: 0u32 },
+                                        _ -> HeadCheckResult { status: HEAD_OK_RECORD, resolved_symbol: head_symbol }
+                                    }
+                            }
+                    }
+            }
+    }
+}

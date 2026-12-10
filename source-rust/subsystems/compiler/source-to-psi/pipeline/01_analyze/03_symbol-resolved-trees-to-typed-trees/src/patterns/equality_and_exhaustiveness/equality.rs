@@ -181,13 +181,21 @@ fn scan_expression(
             for subject in expressions.match_subject_values(*dispatch) {
                 scan_expression(program, subject)?;
             }
+            let mut checked_subjects = 0u64;
             for arm in expressions.match_arms(dispatch.arms) {
-                for (subject, pattern) in expressions
+                for (column, (subject, pattern)) in expressions
                     .match_subject_values(*dispatch)
                     .zip(expressions.match_patterns(arm.patterns))
+                    .enumerate()
                 {
                     if let resolved::expression::MatchPattern::Value(pattern) = *pattern {
-                        check_equality_operand(program, subject)?;
+                        let bit = (column < 64).then(|| 1u64 << column);
+                        if bit.is_none_or(|mask| checked_subjects & mask == 0) {
+                            check_equality_operand(program, subject)?;
+                            if let Some(mask) = bit {
+                                checked_subjects |= mask;
+                            }
+                        }
                         check_equality_operand(program, pattern)?;
                     }
                 }
@@ -261,11 +269,12 @@ fn check_equality_operand(
     program: &SymbolResolvedTrees,
     operand: ExpressionHandle,
 ) -> Result<(), Diagnostic> {
-    let (case, constructed) = match program.tables.bodies.expressions.expression(operand) {
-        ExpressionNode::Name(path) => (path.symbol, false),
-        ExpressionNode::StructLiteral(literal) => (literal.case_symbol.unwrap_or_default(), true),
-        _ => return Ok(()),
+    // Only a bare case name can denote a payload-bearing case without constructing
+    // a value; brace-constructed `StructLiteral` cases are already valid values.
+    let ExpressionNode::Name(path) = program.tables.bodies.expressions.expression(operand) else {
+        return Ok(());
     };
+    let case = path.symbol;
     if !case.is_valid() || program.symbols.get(case).kind != symbols::SymbolKind::Variant {
         return Ok(());
     }
@@ -287,11 +296,8 @@ fn check_equality_operand(
     }
     let data_name = data.name.as_str();
     let case_name = case.name.as_str();
-    if !constructed {
-        return Err(Diagnostic::error(format!(
-            "`{data_name}::{case_name}` has a payload; use `value in {data_name}::{case_name}` or a constructed value"
-        ))
-        .with_refusal_kind(diagnostics::TypingRefusalKind::PayloadCaseUsedAsValue));
-    }
-    Ok(())
+    Err(Diagnostic::error(format!(
+        "`{data_name}::{case_name}` has a payload; use `value in {data_name}::{case_name}` or a constructed value"
+    ))
+    .with_refusal_kind(diagnostics::TypingRefusalKind::PayloadCaseUsedAsValue))
 }

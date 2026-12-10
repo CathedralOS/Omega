@@ -1,0 +1,8 @@
+use patterns_test.omg as ptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_patterns" };
+    _ = builder.tests.group::<|ptest|::Stage03PatternsTests::run>();
+}

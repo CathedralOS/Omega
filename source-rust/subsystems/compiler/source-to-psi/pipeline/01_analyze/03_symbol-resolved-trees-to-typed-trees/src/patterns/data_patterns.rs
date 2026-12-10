@@ -105,23 +105,57 @@ pub(crate) fn declared_record<'program>(
     defined_record(program, definition)
 }
 
+struct SelectedFields {
+    inline_mask: u64,
+    overflow: Option<Vec<bool>>,
+}
+
+impl SelectedFields {
+    fn new(len: usize) -> Self {
+        Self {
+            inline_mask: 0,
+            overflow: (len > 64).then(|| vec![false; len]),
+        }
+    }
+
+    fn mark(&mut self, position: usize) {
+        if let Some(vec) = &mut self.overflow {
+            vec[position] = true;
+        } else {
+            self.inline_mask |= 1u64 << position;
+        }
+    }
+
+    fn is_marked(&self, position: usize) -> bool {
+        if let Some(vec) = &self.overflow {
+            vec[position]
+        } else {
+            (self.inline_mask & (1u64 << position)) != 0
+        }
+    }
+}
+
 /// The fields of one data definition, when it declares fields and no case.
 pub(crate) fn defined_record<'program>(
     program: &'program resolved::SymbolResolvedTrees,
     definition: &'program DataDefinition,
 ) -> Result<Record<'program>, NoRecord<'program>> {
     // Two definitions under one symbol give a place no single field.
-    if program
-        .data_definitions
-        .iter()
-        .filter(|other| other.symbol == definition.symbol)
-        .count()
-        != 1
-    {
+    let mut matches = 0usize;
+    for other in &program.data_definitions {
+        if other.symbol == definition.symbol {
+            matches += 1;
+            if matches > 1 {
+                return Err(NoRecord::UnknownType);
+            }
+        }
+    }
+    if matches != 1 {
         return Err(NoRecord::UnknownType);
     }
-    let mut fields = Vec::new();
-    for member in program.data_members(definition.members) {
+    let members = program.data_members(definition.members);
+    let mut fields = Vec::with_capacity(members.len());
+    for member in members {
         match member {
             DataMember::Field(field) if exact_field_symbol(program, definition.symbol, field) => {
                 fields.push(field);
@@ -176,15 +210,25 @@ pub(crate) fn field_rows<'program>(
     rows: &[TableMatchField],
     record: Result<Record<'program>, NoRecord<'program>>,
 ) -> Result<Option<FieldRows<'program>>, Diagnostic> {
-    let names_only = rows.iter().all(|row| row.selector == PatternSelector::Name);
-    let whole = written_span(rows, expressions.source_span(subject));
-    let positional = rows
-        .iter()
-        .any(|row| matches!(row.selector, PatternSelector::Position(_)));
+    let mut names_only = true;
+    let mut positional = false;
+    for row in rows {
+        match row.selector {
+            PatternSelector::Name => {}
+            PatternSelector::Position(_) => {
+                names_only = false;
+                positional = true;
+            }
+            PatternSelector::Rest => {
+                names_only = false;
+            }
+        }
+    }
     let record = match record {
         Ok(record) => record,
         Err(_) if names_only => return Ok(None),
         Err(reason) => {
+            let whole = written_span(rows, expressions.source_span(subject));
             return Err(if positional {
                 no_positional_decomposition(expressions, subject, reason, whole)
             } else {
@@ -192,7 +236,7 @@ pub(crate) fn field_rows<'program>(
             });
         }
     };
-    let mut selected = vec![false; record.fields.len()];
+    let mut selected = SelectedFields::new(record.fields.len());
     let mut resolved = Vec::with_capacity(record.fields.len());
     let mut components = 0usize;
     let mut rest = None;
@@ -211,7 +255,7 @@ pub(crate) fn field_rows<'program>(
                         row.member.source_span(),
                     ));
                 };
-                selected[position as usize] = true;
+                selected.mark(position as usize);
                 resolved.push(FieldRow {
                     field,
                     action: row.action.clone(),
@@ -242,7 +286,7 @@ pub(crate) fn field_rows<'program>(
                     .with_refusal_kind(TypingRefusalKind::PatternFieldAmbiguous)
                     .with_source_span(row.member.source_span()));
                 }
-                selected[position] = true;
+                selected.mark(position);
                 resolved.push(FieldRow {
                     field,
                     action: row.action.clone(),
@@ -255,8 +299,8 @@ pub(crate) fn field_rows<'program>(
     match rest {
         // `..` is the last row: it waives every field no earlier row took.
         Some(_) => {
-            for (field, taken) in record.fields.iter().zip(&selected) {
-                if !taken {
+            for (position, field) in record.fields.iter().enumerate() {
+                if !selected.is_marked(position) {
                     resolved.push(FieldRow {
                         field,
                         action: MatchFieldAction::Waive,
@@ -266,6 +310,7 @@ pub(crate) fn field_rows<'program>(
             }
         }
         None if positional && components != record.fields.len() => {
+            let whole = written_span(rows, expressions.source_span(subject));
             return Err(Diagnostic::error(format!(
                 "this pattern has {}, but `{}` has {}: give every field a place in declaration \
                  order, or end the pattern with `..` to waive the rest",
@@ -405,13 +450,13 @@ pub(crate) fn case_field_rows<'program>(
     rows: &[TableMatchField],
     case: &CasePattern<'program>,
 ) -> Result<FieldRows<'program>, Diagnostic> {
-    let whole = written_span(rows, expressions.source_span(subject));
-    let mut selected = vec![false; case.fields.len()];
+    let mut selected = SelectedFields::new(case.fields.len());
     let mut resolved = Vec::with_capacity(case.fields.len());
     let mut rest = None;
     for row in rows {
         match row.selector {
             PatternSelector::Position(_) => {
+                let whole = written_span(rows, expressions.source_span(subject));
                 return Err(Diagnostic::error(format!(
                     "a case pattern names payload fields of `{}::{}` in braces, not by position",
                     case.sum.name.as_str(),
@@ -446,7 +491,7 @@ pub(crate) fn case_field_rows<'program>(
                     .with_refusal_kind(TypingRefusalKind::PatternFieldAmbiguous)
                     .with_source_span(row.member.source_span()));
                 }
-                selected[position] = true;
+                selected.mark(position);
                 resolved.push(FieldRow {
                     field,
                     action: row.action.clone(),
@@ -457,8 +502,8 @@ pub(crate) fn case_field_rows<'program>(
         }
     }
     if rest.is_some() {
-        for (field, taken) in case.fields.iter().zip(&selected) {
-            if !taken {
+        for (position, field) in case.fields.iter().enumerate() {
+            if !selected.is_marked(position) {
                 resolved.push(FieldRow {
                     field,
                     action: MatchFieldAction::Waive,
@@ -532,7 +577,6 @@ pub(crate) fn check_head<'program>(
             .data_payload_fields(variant.payload)
             .iter()
             .collect();
-        let shown = shown(expressions, subject);
         return match subject_record(program, expressions, subject) {
             Err(NoRecord::Sum(actual)) if actual.symbol == sum.symbol => {
                 Ok(PatternHead::Case(CasePattern {
@@ -541,30 +585,39 @@ pub(crate) fn check_head<'program>(
                     fields,
                 }))
             }
-            Err(NoRecord::Sum(actual)) => refused(
-                TypingRefusalKind::PatternRecordMismatch,
-                format!(
-                    "this pattern names `{name}`, which is a case of `{}`, but {shown} is a `{}`",
-                    sum.name.as_str(),
-                    actual.name.as_str()
-                ),
-            ),
-            Ok(actual) => refused(
-                TypingRefusalKind::PatternRecordMismatch,
-                format!(
-                    "this pattern names `{name}`, which is a case of the sum `{}`, but {shown} is \
-                     the record `{}`",
-                    sum.name.as_str(),
-                    actual.definition.name.as_str()
-                ),
-            ),
-            Err(NoRecord::NotData) => refused(
-                TypingRefusalKind::PatternSubjectNotRecord,
-                format!(
-                    "this pattern names `{name}`, which is a case of `{}`, but {shown} is not a sum",
-                    sum.name.as_str()
-                ),
-            ),
+            Err(NoRecord::Sum(actual)) => {
+                let shown = shown(expressions, subject);
+                refused(
+                    TypingRefusalKind::PatternRecordMismatch,
+                    format!(
+                        "this pattern names `{name}`, which is a case of `{}`, but {shown} is a `{}`",
+                        sum.name.as_str(),
+                        actual.name.as_str()
+                    ),
+                )
+            }
+            Ok(actual) => {
+                let shown = shown(expressions, subject);
+                refused(
+                    TypingRefusalKind::PatternRecordMismatch,
+                    format!(
+                        "this pattern names `{name}`, which is a case of the sum `{}`, but {shown} is \
+                         the record `{}`",
+                        sum.name.as_str(),
+                        actual.definition.name.as_str()
+                    ),
+                )
+            }
+            Err(NoRecord::NotData) => {
+                let shown = shown(expressions, subject);
+                refused(
+                    TypingRefusalKind::PatternSubjectNotRecord,
+                    format!(
+                        "this pattern names `{name}`, which is a case of `{}`, but {shown} is not a sum",
+                        sum.name.as_str()
+                    ),
+                )
+            }
             Err(NoRecord::UnknownType) => Ok(PatternHead::Case(CasePattern {
                 sum,
                 variant,
@@ -601,30 +654,38 @@ pub(crate) fn check_head<'program>(
             );
         }
     };
-    let shown = shown(expressions, subject);
     match subject_record(program, expressions, subject) {
         Ok(actual) if actual.definition.symbol == named.definition.symbol => {
             Ok(PatternHead::Record(named))
         }
-        Ok(actual) => refused(
-            TypingRefusalKind::PatternRecordMismatch,
-            format!(
-                "this pattern names `{name}`, but {shown} is a `{}`",
-                actual.definition.name.as_str()
-            ),
-        ),
-        Err(NoRecord::Sum(sum)) => refused(
-            TypingRefusalKind::PatternSubjectNotRecord,
-            format!(
-                "this pattern names the record `{name}`, but {shown} is the sum `{}`: match its \
-                 cases instead",
-                sum.name.as_str()
-            ),
-        ),
-        Err(NoRecord::NotData) => refused(
-            TypingRefusalKind::PatternSubjectNotRecord,
-            format!("this pattern names the record `{name}`, but {shown} is not a record"),
-        ),
+        Ok(actual) => {
+            let shown = shown(expressions, subject);
+            refused(
+                TypingRefusalKind::PatternRecordMismatch,
+                format!(
+                    "this pattern names `{name}`, but {shown} is a `{}`",
+                    actual.definition.name.as_str()
+                ),
+            )
+        }
+        Err(NoRecord::Sum(sum)) => {
+            let shown = shown(expressions, subject);
+            refused(
+                TypingRefusalKind::PatternSubjectNotRecord,
+                format!(
+                    "this pattern names the record `{name}`, but {shown} is the sum `{}`: match its \
+                     cases instead",
+                    sum.name.as_str()
+                ),
+            )
+        }
+        Err(NoRecord::NotData) => {
+            let shown = shown(expressions, subject);
+            refused(
+                TypingRefusalKind::PatternSubjectNotRecord,
+                format!("this pattern names the record `{name}`, but {shown} is not a record"),
+            )
+        }
         Err(NoRecord::UnknownType) => Ok(PatternHead::Record(named)),
     }
 }

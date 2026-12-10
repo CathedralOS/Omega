@@ -1,0 +1,378 @@
+// Stage 03 equality operand validation and proposition application checking
+// over flat zero-allocation tables.
+// Mirrors:
+// - `patterns/equality_and_exhaustiveness/equality.rs`
+// - `patterns/equality_and_exhaustiveness/proposition.rs`
+// --- Equality operand validation (frozen decision 11) ---
+
+public const EQ_EXPR_OTHER: u8 = 0u8;
+public const EQ_EXPR_NAME: u8 = 1u8;
+public const EQ_EXPR_STRUCT_LITERAL: u8 = 2u8;
+
+public const EQ_SYM_OTHER: u8 = 0u8;
+public const EQ_SYM_VARIANT: u8 = 1u8;
+public const EQ_SYM_PROPOSITION: u8 = 2u8;
+public const EQ_SYM_PROPOSITION_PARAM: u8 = 3u8;
+public const EQ_SYM_BUILTIN_TYPE: u8 = 4u8;
+public const EQ_SYM_DATA: u8 = 5u8;
+public const EQ_SYM_STATE: u8 = 6u8;
+public const EQ_SYM_MACHINE_PARAM: u8 = 7u8;
+public const EQ_SYM_TYPE_PARAM: u8 = 8u8;
+
+public const EQ_OK: u8 = 0u8;
+public const EQ_ERR_PAYLOAD_CASE_AS_VALUE: u8 = 1u8;
+
+public data EqOperandNode [copy] {
+    kind: u8;
+    symbol: u32;
+    symbol_valid: bool;
+}
+
+public data VariantPayloadRow [copy] {
+    symbol_kind: u8;
+    payload_count: u32;
+}
+
+// Fast-path check: only a bare `EQ_EXPR_NAME` naming a payload-bearing variant
+// is rejected (`EQ_ERR_PAYLOAD_CASE_AS_VALUE`); constructed `StructLiteral` cases
+// and payload-less variants are valid values.
+public machine check_equality_operand(
+    operand: EqOperandNode,
+    symbols: @[VariantPayloadRow]
+) -> u8 {
+    match operand.kind != EQ_EXPR_NAME || !operand.symbol_valid {
+        true -> EQ_OK,
+        _ -> {
+            let idx: u64 = operand.symbol as u64;
+            match idx < symbols.length {
+                true -> {
+                    let row: VariantPayloadRow = symbols[idx];
+                    match row.symbol_kind == EQ_SYM_VARIANT && row.payload_count > 0u32 {
+                        true -> EQ_ERR_PAYLOAD_CASE_AS_VALUE,
+                        _ -> EQ_OK
+                    }
+                },
+                _ -> EQ_OK
+            }
+        }
+    }
+}
+
+public data MatchValueArmRow [copy] {
+    column: u32;
+    subject_operand_idx: u32;
+    pattern_operand_idx: u32;
+    is_value_pattern: bool;
+}
+
+public data MatchCheckResult [copy] {
+    status: u8;
+    subject_checks_performed: u32;
+    pattern_checks_performed: u32;
+}
+
+machine bit_u64(
+    pos: u64
+) -> u64 {
+    match pos < 64u64 {
+        false -> 0u64,
+        _ -> {
+            let b: u64 = match pos & 7u64 {
+                0u64 -> 1u64,
+                1u64 -> 2u64,
+                2u64 -> 4u64,
+                3u64 -> 8u64,
+                4u64 -> 16u64,
+                5u64 -> 32u64,
+                6u64 -> 64u64,
+                _ -> 128u64
+            };
+            let lane: u64 = pos >> 3u64;
+            match lane {
+                0u64 -> b,
+                1u64 -> b * 256u64,
+                2u64 -> b * 65536u64,
+                3u64 -> b * 16777216u64,
+                4u64 -> b * 4294967296u64,
+                5u64 -> b * 1099511627776u64,
+                6u64 -> b * 281474976710656u64,
+                _ -> b * 72057594037927936u64
+            }
+        }
+    }
+}
+
+// Validates match value arms while deduplicating per-column subject checks via
+// a 64-bit stack mask (mirrors `equality.rs` Match arm scan).
+public machine validate_match_value_arms(
+    arms: @[MatchValueArmRow],
+    operands: @[EqOperandNode],
+    symbols: @[VariantPayloadRow]
+) -> MatchCheckResult
+    terminates?
+{
+    walk(arms, operands, symbols, 0u64, 0u64, 0u32, 0u32)
+
+    machine walk(
+        arms: @[MatchValueArmRow],
+        operands: @[EqOperandNode],
+        symbols: @[VariantPayloadRow],
+        idx: u64,
+        checked_mask: u64,
+        subj_checks: u32,
+        pat_checks: u32
+    ) -> MatchCheckResult
+        requires idx <= arms.length
+        terminates?
+    {
+        transition idx < arms.length {
+            true -> {
+                let arm: MatchValueArmRow = arms[idx];
+                match !arm.is_value_pattern {
+                    true -> walk(arms, operands, symbols, idx + 1u64, checked_mask, subj_checks, pat_checks),
+                    _ -> {
+                        let col: u64 = arm.column as u64;
+                        let already_checked: bool = match col < 64u64 {
+                            true -> ((checked_mask >> col) & 1u64) != 0u64,
+                            _ -> false
+                        };
+                        let subj_status: u8 = match already_checked {
+                            true -> EQ_OK,
+                            _ -> {
+                                let sidx: u64 = arm.subject_operand_idx as u64;
+                                match sidx < operands.length {
+                                    true -> check_equality_operand(operands[sidx], symbols),
+                                    _ -> EQ_OK
+                                }
+                            }
+                        };
+                        match subj_status != EQ_OK {
+                            true -> MatchCheckResult {
+                                    status: subj_status,
+                                    subject_checks_performed: subj_checks,
+                                    pattern_checks_performed: pat_checks
+                                },
+                            _ -> {
+                                let next_mask: u64 = match !already_checked {
+                                    true -> checked_mask | bit_u64(col),
+                                    _ -> checked_mask
+                                };
+                                let next_subj: u32 = match !already_checked && subj_checks < 4294967295u32 {
+                                    true -> subj_checks + 1u32,
+                                    _ -> subj_checks
+                                };
+                                let pidx: u64 = arm.pattern_operand_idx as u64;
+                                let pat_status: u8 = match pidx < operands.length {
+                                    true -> check_equality_operand(operands[pidx], symbols),
+                                    _ -> EQ_OK
+                                };
+                                let next_pat: u32 = match pat_checks < 4294967295u32 {
+                                    true -> pat_checks + 1u32,
+                                    _ -> pat_checks
+                                };
+                                match pat_status != EQ_OK {
+                                    true -> MatchCheckResult {
+                                            status: pat_status,
+                                            subject_checks_performed: next_subj,
+                                            pattern_checks_performed: next_pat
+                                        },
+                                    _ -> walk(arms, operands, symbols, idx + 1u64, next_mask, next_subj, next_pat)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> MatchCheckResult {
+                    status: EQ_OK,
+                    subject_checks_performed: subj_checks,
+                    pattern_checks_performed: pat_checks
+                }
+        }
+    }
+}
+
+// --- Proposition application validation (`proposition.rs`) ---
+
+public const PROP_BINDER_TYPE: u8 = 0u8;
+public const PROP_BINDER_CONST: u8 = 1u8;
+public const PROP_BINDER_MACHINE: u8 = 2u8;
+
+public const PROP_ARG_NONE: u8 = 0u8;
+public const PROP_ARG_TYPE: u8 = 1u8;
+public const PROP_ARG_CONST: u8 = 2u8;
+public const PROP_ARG_MACHINE: u8 = 3u8;
+
+public const PROP_OK: u8 = 0u8;
+public const PROP_ERR_NO_DECLARATION: u8 = 1u8;
+public const PROP_ERR_BINDER_ARITY: u8 = 2u8;
+public const PROP_ERR_TYPE_GOT_LITERAL: u8 = 3u8;
+public const PROP_ERR_TYPE_MISMATCH: u8 = 4u8;
+public const PROP_ERR_CONST_LITERAL_FIT: u8 = 5u8;
+public const PROP_ERR_CONST_NOT_CONST: u8 = 6u8;
+public const PROP_ERR_CONST_TYPE_MISMATCH: u8 = 7u8;
+public const PROP_ERR_MACHINE_MISMATCH: u8 = 8u8;
+public const PROP_ERR_VALUE_ARITY: u8 = 9u8;
+
+public data PropBinderDecl [copy] {
+    kind: u8;
+    expected_const_type_id: u32;
+}
+
+public data PropStaticArg [copy] {
+    symbol: u32;
+    symbol_valid: bool;
+    has_const_literal: bool;
+    literal_fits_expected: bool;
+    has_evidence_projection: bool;
+}
+
+public data StaticSymInfo [copy] {
+    symbol_kind: u8;
+    type_param_arg_kind: u8;
+    const_type_id: u32;
+}
+
+public machine is_proposition_call_target(
+    symbols: @[StaticSymInfo],
+    target_symbol: u32,
+    target_valid: bool
+) -> bool {
+    let idx: u64 = target_symbol as u64;
+    match target_valid && idx < symbols.length {
+        true -> {
+            let k: u8 = symbols[idx].symbol_kind;
+            k == EQ_SYM_PROPOSITION || k == EQ_SYM_PROPOSITION_PARAM
+        },
+        _ -> false
+    }
+}
+
+public machine classify_proposition_static_symbol(
+    symbols: @[StaticSymInfo],
+    symbol: u32,
+    symbol_valid: bool
+) -> u8 {
+    let idx: u64 = symbol as u64;
+    match !symbol_valid || idx >= symbols.length {
+        true -> PROP_ARG_NONE,
+        _ -> {
+            let s: StaticSymInfo = symbols[idx];
+            match s.symbol_kind == EQ_SYM_BUILTIN_TYPE || s.symbol_kind == EQ_SYM_DATA {
+                true -> PROP_ARG_TYPE,
+                _ ->
+                    match s.symbol_kind == EQ_SYM_STATE || s.symbol_kind == EQ_SYM_MACHINE_PARAM {
+                        true -> PROP_ARG_MACHINE,
+                        _ ->
+                            match s.symbol_kind == EQ_SYM_TYPE_PARAM {
+                                true -> s.type_param_arg_kind,
+                                _ -> PROP_ARG_NONE
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Single-pass validation of proposition binder arity, binder argument kinds,
+// fused const-type checks, and value argument arity (mirrors `proposition.rs`).
+public machine validate_proposition_application(
+    has_declaration_or_param: bool,
+    binders: @[PropBinderDecl],
+    static_args: @[PropStaticArg],
+    symbols: @[StaticSymInfo],
+    expected_value_arity: u64,
+    actual_value_arity: u64
+) -> u8
+    terminates?
+{
+    match !has_declaration_or_param {
+        true -> PROP_ERR_NO_DECLARATION,
+        _ ->
+            match binders.length != static_args.length {
+                true -> PROP_ERR_BINDER_ARITY,
+                _ -> check_binders(binders, static_args, symbols, 0u64, expected_value_arity, actual_value_arity)
+            }
+    }
+
+    machine check_binders(
+        binders: @[PropBinderDecl],
+        static_args: @[PropStaticArg],
+        symbols: @[StaticSymInfo],
+        idx: u64,
+        expected_value_arity: u64,
+        actual_value_arity: u64
+    ) -> u8
+        requires binders.length == static_args.length && idx <= binders.length
+        terminates?
+    {
+        transition idx < binders.length {
+            true -> {
+                let b: PropBinderDecl = binders[idx];
+                let a: PropStaticArg = static_args[idx];
+                let step_err: u8 = match b.kind == PROP_BINDER_TYPE {
+                    true ->
+                        match a.has_const_literal {
+                            true -> PROP_ERR_TYPE_GOT_LITERAL,
+                            _ ->
+                                match classify_proposition_static_symbol(symbols, a.symbol, a.symbol_valid) == PROP_ARG_TYPE {
+                                    true -> PROP_OK,
+                                    _ -> PROP_ERR_TYPE_MISMATCH
+                                }
+                        },
+                    _ ->
+                        match b.kind == PROP_BINDER_CONST {
+                            true ->
+                                match a.has_const_literal {
+                                    true ->
+                                        match a.literal_fits_expected {
+                                            true -> PROP_OK,
+                                            _ -> PROP_ERR_CONST_LITERAL_FIT
+                                        },
+                                    _ -> {
+                                        // Single lookup: must be TypeParameter with PROP_ARG_CONST and matching type.
+                                        let sidx: u64 = a.symbol as u64;
+                                        match a.symbol_valid && sidx < symbols.length {
+                                            true -> {
+                                                let s: StaticSymInfo = symbols[sidx];
+                                                match s.symbol_kind == EQ_SYM_TYPE_PARAM && s.type_param_arg_kind == PROP_ARG_CONST {
+                                                    true ->
+                                                        match s.const_type_id == b.expected_const_type_id {
+                                                            true -> PROP_OK,
+                                                            _ -> PROP_ERR_CONST_TYPE_MISMATCH
+                                                        },
+                                                    _ -> PROP_ERR_CONST_NOT_CONST
+                                                }
+                                            },
+                                            _ -> PROP_ERR_CONST_NOT_CONST
+                                        }
+                                    }
+                                },
+                            _ ->
+                                match a.has_evidence_projection {
+                                    true -> PROP_OK,
+                                    _ ->
+                                        match a.has_const_literal {
+                                            true -> PROP_ERR_MACHINE_MISMATCH,
+                                            _ ->
+                                                match classify_proposition_static_symbol(symbols, a.symbol, a.symbol_valid) == PROP_ARG_MACHINE {
+                                                    true -> PROP_OK,
+                                                    _ -> PROP_ERR_MACHINE_MISMATCH
+                                                }
+                                        }
+                                }
+                        }
+                };
+                match step_err != PROP_OK {
+                    true -> step_err,
+                    _ -> check_binders(binders, static_args, symbols, idx + 1u64, expected_value_arity, actual_value_arity)
+                }
+            },
+            _ ->
+                match expected_value_arity != actual_value_arity {
+                    true -> PROP_ERR_VALUE_ARITY,
+                    _ -> PROP_OK
+                }
+        }
+    }
+}
