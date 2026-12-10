@@ -12,28 +12,24 @@ pub(crate) fn count_function(
     };
     let mut point_count = 0usize;
     let mut candidate_count = 0usize;
-    for span in function
-        .virtual_registers
-        .iter()
-        .flat_map(|register| &register.spans)
-    {
-        let width = usize::try_from(span.end.0 - span.start.0).map_err(|_| overflow())?;
-        point_count = point_count.checked_add(width).ok_or_else(overflow)?;
-        let candidates = width
-            .checked_mul(span.candidates.len())
-            .ok_or_else(overflow)?;
-        candidate_count = candidate_count
-            .checked_add(candidates)
-            .ok_or_else(overflow)?;
+    let mut entry_transition_count = 0usize;
+    for register in &function.virtual_registers {
+        entry_transition_count += register.entry_transitions.len();
+        for span in &register.spans {
+            let width = usize::try_from(span.end.0 - span.start.0).map_err(|_| overflow())?;
+            point_count = point_count.checked_add(width).ok_or_else(overflow)?;
+            let candidates = width
+                .checked_mul(span.candidates.len())
+                .ok_or_else(overflow)?;
+            candidate_count = candidate_count
+                .checked_add(candidates)
+                .ok_or_else(overflow)?;
+        }
     }
     Ok(FunctionCounts {
         virtual_register_count: function.virtual_registers.len(),
         point_count,
         candidate_count,
-        entry_transition_count: function
-            .virtual_registers
-            .iter()
-            .map(|register| register.entry_transitions.len())
-            .sum(),
+        entry_transition_count,
     })
 }

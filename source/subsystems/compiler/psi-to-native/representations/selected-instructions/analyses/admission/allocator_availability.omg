@@ -1,0 +1,589 @@
+// Explicit allocator physical-view availability policy materialization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/admission/allocator_availability/{allocator_availability.rs,compute.rs}` 1:1.
+
+public const POLICY_ALL_ENVIRONMENT_ALLOCATABLE_VIEWS_V1: u8 = 0u8;
+public const POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1: u8 = 1u8;
+
+public const AVAIL_OK: u8 = 0u8;
+public const AVAIL_ERR_ROOT_MISMATCH: u8 = 1u8;
+public const AVAIL_ERR_NON_CANONICAL_ALLOWLIST: u8 = 2u8;
+public const AVAIL_ERR_UNKNOWN_VIEW: u8 = 3u8;
+public const AVAIL_ERR_VIEW_NOT_ENVIRONMENT_ALLOCATABLE: u8 = 4u8;
+public const AVAIL_ERR_NON_CANONICAL_PLAN: u8 = 5u8;
+public const AVAIL_ERR_PLAN_MISMATCH: u8 = 6u8;
+public const AVAIL_ERR_CAPACITY: u8 = 7u8;
+
+public data RegisterViewDesc [copy] {
+    id: u16;
+    class_id: u16;
+    allocatable: bool;
+    units_start: u64;
+    units_len: u64;
+    write_units_start: u64;
+    write_units_len: u64;
+}
+
+public data RegisterClassDesc [copy] {
+    id: u16;
+    views_start: u64;
+    views_len: u64;
+}
+
+public data ClassAvailabilityRow [copy] {
+    class_id: u16;
+    views_start: u64;
+    views_len: u64;
+}
+
+public data AvailabilityResult [copy] {
+    status: u8;
+    error_view: u16;
+    class_count: u64;
+    out_views_len: u64;
+}
+
+public data LookupRange [copy] {
+    found: bool;
+    start: u64;
+    len: u64;
+}
+
+public machine binary_search_u16(
+    sorted: @[u16],
+    len: u64,
+    needle: u16
+) -> bool
+    terminates?
+{
+    transition (len == 0u64 || len > sorted.length) {
+        true -> false,
+        false -> binary_search_u16_loop(sorted, 0u64, len, needle)
+    }
+}
+
+machine binary_search_u16_loop(
+    sorted: @[u16],
+    lo: u64,
+    hi: u64,
+    needle: u16
+) -> bool
+    terminates?
+{
+    transition (lo >= hi || hi > sorted.length) {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let val: u16 = sorted[mid];
+            transition (val == needle) {
+                true -> true,
+                false -> {
+                    transition (val < needle) {
+                        true -> binary_search_u16_loop(sorted, mid + 1u64, hi, needle),
+                        false -> binary_search_u16_loop(sorted, lo, mid, needle)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_view_index(
+    views: @[RegisterViewDesc],
+    view_len: u64,
+    view_id: u16
+) -> u64
+    terminates?
+{
+    let direct: u64 = view_id as u64;
+    transition (direct < view_len && direct < views.length) {
+        true -> {
+            transition (views[direct].id == view_id) {
+                true -> direct,
+                false -> lookup_view_linear(views, view_len, view_id, 0u64)
+            }
+        },
+        false -> lookup_view_linear(views, view_len, view_id, 0u64)
+    }
+}
+
+machine lookup_view_linear(
+    views: @[RegisterViewDesc],
+    view_len: u64,
+    view_id: u16,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= view_len || idx >= views.length) {
+        true -> view_len,
+        false -> {
+            transition (views[idx].id == view_id) {
+                true -> idx,
+                false -> lookup_view_linear(views, view_len, view_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine slice_units_unreserved(
+    all_units: @[u16],
+    start: u64,
+    len: u64,
+    offset: u64,
+    reserved: @[u16],
+    reserved_len: u64
+) -> bool
+    terminates?
+{
+    transition (offset >= len) {
+        true -> true,
+        false -> {
+            transition (start > all_units.length || offset >= all_units.length - start) {
+                true -> false,
+                false -> {
+                    let unit: u16 = all_units[start + offset];
+                    transition (binary_search_u16(reserved, reserved_len, unit)) {
+                        true -> false,
+                        false -> slice_units_unreserved(all_units, start, len, offset + 1u64, reserved, reserved_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_view_environment_allocatable(
+    view: RegisterViewDesc,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64
+) -> bool
+    terminates?
+{
+    transition (!view.allocatable) {
+        true -> false,
+        false -> {
+            transition (!slice_units_unreserved(all_units, view.units_start, view.units_len, 0u64, reserved, reserved_len)) {
+                true -> false,
+                false -> slice_units_unreserved(all_units, view.write_units_start, view.write_units_len, 0u64, reserved, reserved_len)
+            }
+        }
+    }
+}
+
+machine is_strictly_ascending_u16(
+    items: @[u16],
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (len < 2u64 || idx >= len - 1u64 || items.length < 2u64 || idx >= items.length - 1u64) {
+        true -> true,
+        false -> {
+            transition (items[idx] >= items[idx + 1u64]) {
+                true -> false,
+                false -> is_strictly_ascending_u16(items, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_allowlist_views_loop(
+    allowlist: @[u16],
+    allowlist_len: u64,
+    idx: u64,
+    views: @[RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64
+) -> AvailabilityResult
+    terminates?
+{
+    transition (idx >= allowlist_len || idx >= allowlist.length) {
+        true -> AvailabilityResult {
+                status: AVAIL_OK,
+                error_view: 0u16,
+                class_count: 0u64,
+                out_views_len: 0u64
+            },
+        false -> {
+            let vid: u16 = allowlist[idx];
+            let vidx: u64 = lookup_view_index(views, view_len, vid);
+            transition (vidx >= view_len || vidx >= views.length) {
+                true -> AvailabilityResult {
+                        status: AVAIL_ERR_UNKNOWN_VIEW,
+                        error_view: vid,
+                        class_count: 0u64,
+                        out_views_len: 0u64
+                    },
+                false -> {
+                    let v: RegisterViewDesc = views[vidx];
+                    transition (!is_view_environment_allocatable(v, all_units, reserved, reserved_len)) {
+                        true ->
+                            AvailabilityResult {
+                                status: AVAIL_ERR_VIEW_NOT_ENVIRONMENT_ALLOCATABLE,
+                                error_view: vid,
+                                class_count: 0u64,
+                                out_views_len: 0u64
+                            },
+                        false -> validate_allowlist_views_loop(allowlist, allowlist_len, idx + 1u64, views, view_len, all_units, reserved, reserved_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_view_admitted(
+    policy: u8,
+    allowlist: @[u16],
+    allowlist_len: u64,
+    views: @[RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    vid: u16
+) -> bool
+    terminates?
+{
+    transition (policy == POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1) {
+        true -> binary_search_u16(allowlist, allowlist_len, vid),
+        false -> {
+            let vidx: u64 = lookup_view_index(views, view_len, vid);
+            transition (vidx >= view_len || vidx >= views.length) {
+                true -> false,
+                false -> is_view_environment_allocatable(views[vidx], all_units, reserved, reserved_len)
+            }
+        }
+    }
+}
+
+machine sat_sub_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a >= b) {
+        true -> {
+            a - b
+        },
+        false -> 0u64
+    }
+}
+
+machine project_class_views_loop(
+    class_view_ids: @[u16],
+    start: u64,
+    len: u64,
+    offset: u64,
+    policy: u8,
+    allowlist: @[u16],
+    allowlist_len: u64,
+    views: @[RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    out_views: @mutable [u16],
+    out_pos: u64
+) -> AvailabilityResult
+    terminates?
+{
+    transition (offset >= len) {
+        true -> AvailabilityResult {
+                status: AVAIL_OK,
+                error_view: 0u16,
+                class_count: 0u64,
+                out_views_len: out_pos
+            },
+        false -> {
+            transition (start > class_view_ids.length || offset >= class_view_ids.length - start) {
+                true -> AvailabilityResult {
+                        status: AVAIL_ERR_CAPACITY,
+                        error_view: 0u16,
+                        class_count: 0u64,
+                        out_views_len: out_pos
+                    },
+                false -> {
+                    let vid: u16 = class_view_ids[start + offset];
+                    let admitted: bool = is_view_admitted(policy, allowlist, allowlist_len, views, view_len, all_units, reserved, reserved_len, vid);
+                    transition (admitted) {
+                        true -> {
+                            transition (out_pos >= out_views.length) {
+                                true -> AvailabilityResult {
+                                        status: AVAIL_ERR_CAPACITY,
+                                        error_view: 0u16,
+                                        class_count: 0u64,
+                                        out_views_len: out_pos
+                                    },
+                                false -> {
+                                    out_views[out_pos] = vid;
+                                    project_class_views_loop(
+                                        class_view_ids,
+                                        start,
+                                        len,
+                                        offset + 1u64,
+                                        policy,
+                                        allowlist,
+                                        allowlist_len,
+                                        views,
+                                        view_len,
+                                        all_units,
+                                        reserved,
+                                        reserved_len,
+                                        out_views,
+                                        out_pos + 1u64
+                                    )
+                                }
+                            }
+                        },
+                        false ->
+                            project_class_views_loop(
+                                class_view_ids,
+                                start,
+                                len,
+                                offset + 1u64,
+                                policy,
+                                allowlist,
+                                allowlist_len,
+                                views,
+                                view_len,
+                                all_units,
+                                reserved,
+                                reserved_len,
+                                out_views,
+                                out_pos
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine project_classes_loop(
+    classes: @[RegisterClassDesc],
+    class_len: u64,
+    idx: u64,
+    class_view_ids: @[u16],
+    policy: u8,
+    allowlist: @[u16],
+    allowlist_len: u64,
+    views: @[RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    out_rows: @mutable [ClassAvailabilityRow],
+    out_views: @mutable [u16],
+    out_views_pos: u64
+) -> AvailabilityResult
+    terminates?
+{
+    transition (idx >= class_len || idx >= classes.length) {
+        true -> AvailabilityResult {
+                status: AVAIL_OK,
+                error_view: 0u16,
+                class_count: idx,
+                out_views_len: out_views_pos
+            },
+        false -> {
+            transition (idx >= out_rows.length) {
+                true -> AvailabilityResult {
+                        status: AVAIL_ERR_CAPACITY,
+                        error_view: 0u16,
+                        class_count: idx,
+                        out_views_len: out_views_pos
+                    },
+                false -> {
+                    let cls: RegisterClassDesc = classes[idx];
+                    let res: AvailabilityResult = project_class_views_loop(
+                        class_view_ids,
+                        cls.views_start,
+                        cls.views_len,
+                        0u64,
+                        policy,
+                        allowlist,
+                        allowlist_len,
+                        views,
+                        view_len,
+                        all_units,
+                        reserved,
+                        reserved_len,
+                        out_views,
+                        out_views_pos
+                    );
+                    transition (res.status != AVAIL_OK) {
+                        true -> res,
+                        false -> {
+                            let written: u64 = sat_sub_u64(res.out_views_len, out_views_pos);
+                            out_rows[idx] = ClassAvailabilityRow {
+                                class_id: cls.id,
+                                views_start: out_views_pos,
+                                views_len: written
+                            };
+                            project_classes_loop(
+                                classes,
+                                class_len,
+                                idx + 1u64,
+                                class_view_ids,
+                                policy,
+                                allowlist,
+                                allowlist_len,
+                                views,
+                                view_len,
+                                all_units,
+                                reserved,
+                                reserved_len,
+                                out_rows,
+                                out_views,
+                                res.out_views_len
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_terminal_allocator_availability(
+    roots_match: bool,
+    policy: u8,
+    allowlist: @[u16],
+    allowlist_len: u64,
+    classes: @[RegisterClassDesc],
+    class_len: u64,
+    class_view_ids: @[u16],
+    views: @[RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    out_rows: @mutable [ClassAvailabilityRow],
+    out_views: @mutable [u16]
+) -> AvailabilityResult
+    terminates?
+{
+    transition (!roots_match) {
+        true -> AvailabilityResult {
+                status: AVAIL_ERR_ROOT_MISMATCH,
+                error_view: 0u16,
+                class_count: 0u64,
+                out_views_len: 0u64
+            },
+        false -> {
+            transition (policy == POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1) {
+                true -> {
+                    transition (allowlist_len > allowlist.length || !is_strictly_ascending_u16(allowlist, allowlist_len, 0u64)) {
+                        true -> AvailabilityResult {
+                                status: AVAIL_ERR_NON_CANONICAL_ALLOWLIST,
+                                error_view: 0u16,
+                                class_count: 0u64,
+                                out_views_len: 0u64
+                            },
+                        false -> {
+                            let val: AvailabilityResult = validate_allowlist_views_loop(
+                                allowlist,
+                                allowlist_len,
+                                0u64,
+                                views,
+                                view_len,
+                                all_units,
+                                reserved,
+                                reserved_len
+                            );
+                            transition (val.status != AVAIL_OK) {
+                                true -> val,
+                                false ->
+                                    project_classes_loop(
+                                        classes,
+                                        class_len,
+                                        0u64,
+                                        class_view_ids,
+                                        policy,
+                                        allowlist,
+                                        allowlist_len,
+                                        views,
+                                        view_len,
+                                        all_units,
+                                        reserved,
+                                        reserved_len,
+                                        out_rows,
+                                        out_views,
+                                        0u64
+                                    )
+                            }
+                        }
+                    }
+                },
+                false ->
+                    project_classes_loop(
+                        classes,
+                        class_len,
+                        0u64,
+                        class_view_ids,
+                        policy,
+                        allowlist,
+                        allowlist_len,
+                        views,
+                        view_len,
+                        all_units,
+                        reserved,
+                        reserved_len,
+                        out_rows,
+                        out_views,
+                        0u64
+                    )
+            }
+        }
+    }
+}
+
+public machine unconstrained_views_range(
+    rows: @[ClassAvailabilityRow],
+    row_len: u64,
+    class_id: u16
+) -> LookupRange
+    terminates?
+{
+    let direct: u64 = class_id as u64;
+    transition (direct < row_len && direct < rows.length) {
+        true -> {
+            transition (rows[direct].class_id == class_id) {
+                true -> LookupRange {
+                        found: true,
+                        start: rows[direct].views_start,
+                        len: rows[direct].views_len
+                    },
+                false -> unconstrained_views_linear(rows, row_len, class_id, 0u64)
+            }
+        },
+        false -> unconstrained_views_linear(rows, row_len, class_id, 0u64)
+    }
+}
+
+machine unconstrained_views_linear(
+    rows: @[ClassAvailabilityRow],
+    row_len: u64,
+    class_id: u16,
+    idx: u64
+) -> LookupRange
+    terminates?
+{
+    transition (idx >= row_len || idx >= rows.length) {
+        true -> LookupRange { found: false, start: 0u64, len: 0u64 },
+        false -> {
+            transition (rows[idx].class_id == class_id) {
+                true -> LookupRange {
+                        found: true,
+                        start: rows[idx].views_start,
+                        len: rows[idx].views_len
+                    },
+                false -> unconstrained_views_linear(rows, row_len, class_id, idx + 1u64)
+            }
+        }
+    }
+}

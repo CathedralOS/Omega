@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::SelectedBlockId;
 
@@ -8,6 +6,42 @@ use register_homes::EntryFixedViewTransition;
 use selected_instructions::{
     EarlyClobberConstraint, LiveRangePoint, VirtualFixedConstraintSite, VirtualLiveRange,
 };
+
+#[derive(Default, Clone, Copy)]
+struct FixedViewAccumulator {
+    first: Option<RegisterViewId>,
+    ambiguous_max: Option<RegisterViewId>,
+}
+
+impl FixedViewAccumulator {
+    #[inline]
+    fn record(&mut self, view: RegisterViewId) {
+        match self.first {
+            None => self.first = Some(view),
+            Some(existing) if existing == view => {}
+            Some(existing) => {
+                let current_max = self.ambiguous_max.unwrap_or(existing);
+                self.ambiguous_max = Some(current_max.max(view));
+            }
+        }
+    }
+
+    #[inline]
+    fn finish(
+        self,
+        function_index: usize,
+        register: &VirtualLiveRange,
+    ) -> Result<Option<RegisterViewId>, AllocationLegalityError> {
+        if let Some(max_view) = self.ambiguous_max {
+            return Err(AllocationLegalityError::IllegalFixedView {
+                function: function_index,
+                register: register.virtual_register.0,
+                view: max_view.0,
+            });
+        }
+        Ok(self.first)
+    }
+}
 
 /// When the fixed-activation owner register (`r12` on x86-64, `x19` on AArch64)
 /// is withheld from unconstrained allocation, the worker's `ActivationOwner`
@@ -37,10 +71,10 @@ pub(super) fn for_early_clobber(
     register: &VirtualLiveRange,
     early: &EarlyClobberConstraint,
 ) -> Result<Option<RegisterViewId>, AllocationLegalityError> {
-    let fixed = register
-        .fixed_constraints
-        .iter()
-        .filter_map(|constraint| match constraint.site {
+    let mut fixed = FixedViewAccumulator::default();
+    for constraint in &register.fixed_constraints {
+        if matches!(
+            constraint.site,
             VirtualFixedConstraintSite::Operand {
                 position,
                 instruction,
@@ -49,14 +83,12 @@ pub(super) fn for_early_clobber(
                 ..
             } if position == early.position
                 && instruction == early.instruction
-                && operand == early.def_operand =>
-            {
-                Some(constraint.view)
-            }
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
-    reject_ambiguous(function_index, register, fixed)
+                && operand == early.def_operand
+        ) {
+            fixed.record(constraint.view);
+        }
+    }
+    fixed.finish(function_index, register)
 }
 
 pub(super) fn at_live_point(
@@ -69,7 +101,7 @@ pub(super) fn at_live_point(
     if register.fixed_constraints.is_empty() {
         return Ok(None);
     }
-    let mut fixed = BTreeSet::new();
+    let mut fixed = FixedViewAccumulator::default();
     for constraint in &register.fixed_constraints {
         let applies = match constraint.site {
             VirtualFixedConstraintSite::Entry => entry_point == Some((block, point)),
@@ -79,24 +111,29 @@ pub(super) fn at_live_point(
             } => constraint_point == point,
         };
         if applies {
-            fixed.insert(constraint.view);
+            fixed.record(constraint.view);
         }
     }
-    reject_ambiguous(function_index, register, fixed)
+    fixed.finish(function_index, register)
 }
 
 pub(super) fn entry_transitions(register: &VirtualLiveRange) -> Vec<EntryFixedViewTransition> {
     if register.fixed_constraints.len() < 2 {
         return Vec::new();
     }
-    let pinned = register
-        .fixed_constraints
+    let first_view = register.fixed_constraints[0].view;
+    if register.fixed_constraints[1..]
         .iter()
-        .map(|constraint| constraint.view)
-        .collect::<BTreeSet<_>>();
-    if pinned.len() < 2 {
+        .all(|constraint| constraint.view == first_view)
+    {
         return Vec::new();
     }
+    let mut pinned = Vec::with_capacity(register.fixed_constraints.len());
+    for constraint in &register.fixed_constraints {
+        pinned.push(constraint.view);
+    }
+    pinned.sort_unstable();
+    pinned.dedup();
     let mut transitions = Vec::new();
     for constraint in &register.fixed_constraints {
         let site @ VirtualFixedConstraintSite::Operand {
@@ -119,19 +156,4 @@ pub(super) fn entry_transitions(register: &VirtualLiveRange) -> Vec<EntryFixedVi
         );
     }
     transitions
-}
-
-fn reject_ambiguous(
-    function_index: usize,
-    register: &VirtualLiveRange,
-    fixed: BTreeSet<RegisterViewId>,
-) -> Result<Option<RegisterViewId>, AllocationLegalityError> {
-    if fixed.len() > 1 {
-        return Err(AllocationLegalityError::IllegalFixedView {
-            function: function_index,
-            register: register.virtual_register.0,
-            view: fixed.last().expect("two fixed views exist").0,
-        });
-    }
-    Ok(fixed.into_iter().next())
 }

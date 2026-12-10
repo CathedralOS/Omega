@@ -1,7 +1,5 @@
-use std::collections::BTreeSet;
-
 use register_model::{
-    PreparedRegisterConstraintCatalog, TargetRegisterEnvironmentConstraintKeys,
+    PreparedRegisterConstraintCatalog, RegisterViewId, TargetRegisterEnvironmentConstraintKeys,
     TargetRegisterEnvironmentIdentity, ValidatedPhysicalRegisterModel,
     ValidatedRegisterReservationProfile, target_register_environment_identity,
 };
@@ -11,6 +9,21 @@ use crate::AllocatorAvailabilityError;
 use register_homes::{
     AllocatorAvailabilityPlan, AllocatorAvailabilityPolicy, RegisterClassAvailability,
 };
+
+enum AdmittedViews<'a> {
+    DenseFlags(Vec<bool>),
+    SortedAllowlist(&'a [RegisterViewId]),
+}
+
+impl AdmittedViews<'_> {
+    #[inline]
+    fn contains(&self, view: RegisterViewId) -> bool {
+        match self {
+            Self::DenseFlags(flags) => flags.get(usize::from(view.0)).copied().unwrap_or(false),
+            Self::SortedAllowlist(views) => views.binary_search(&view).is_ok(),
+        }
+    }
+}
 
 pub(crate) fn compute_terminal_allocator_availability(
     register_environment: TargetRegisterEnvironmentIdentity,
@@ -47,7 +60,7 @@ pub(crate) fn compute_terminal_allocator_availability(
                 .views
                 .iter()
                 .copied()
-                .filter(|view| admitted.contains(view))
+                .filter(|view| admitted.contains(*view))
                 .collect(),
         })
         .collect();
@@ -59,27 +72,36 @@ pub(crate) fn compute_terminal_allocator_availability(
     })
 }
 
-fn admitted_views(
+fn admitted_views<'a>(
     physical: &ValidatedPhysicalRegisterModel,
     reservations: &ValidatedRegisterReservationProfile,
-    policy: &AllocatorAvailabilityPolicy,
-) -> Result<BTreeSet<register_model::RegisterViewId>, AllocatorAvailabilityError> {
+    policy: &'a AllocatorAvailabilityPolicy,
+) -> Result<AdmittedViews<'a>, AllocatorAvailabilityError> {
+    let reserved = reservations.reserved_units();
     let is_environment_allocatable = |view: &register_model::RegisterView| {
         view.allocatable
             && view
                 .units
                 .iter()
                 .chain(&view.write_units)
-                .all(|unit| !reservations.reserved_units().contains(unit))
+                .all(|unit| reserved.binary_search(unit).is_err())
     };
     match policy {
-        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1 => Ok(physical
-            .model()
-            .views
-            .iter()
-            .filter(|view| is_environment_allocatable(view))
-            .map(|view| view.id)
-            .collect()),
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1 => {
+            let views = &physical.model().views;
+            let max_id = views
+                .iter()
+                .map(|view| usize::from(view.id.0))
+                .max()
+                .unwrap_or(0);
+            let mut flags = vec![false; max_id + 1];
+            for view in views {
+                if is_environment_allocatable(view) {
+                    flags[usize::from(view.id.0)] = true;
+                }
+            }
+            Ok(AdmittedViews::DenseFlags(flags))
+        }
         AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 { views } => {
             if views.windows(2).any(|pair| pair[0] >= pair[1]) {
                 return Err(AllocatorAvailabilityError::NonCanonicalAllowlist);
@@ -94,7 +116,7 @@ fn admitted_views(
                     });
                 }
             }
-            Ok(views.iter().copied().collect())
+            Ok(AdmittedViews::SortedAllowlist(views.as_slice()))
         }
     }
 }

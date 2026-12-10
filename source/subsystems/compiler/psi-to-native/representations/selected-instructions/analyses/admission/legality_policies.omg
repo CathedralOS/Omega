@@ -1,0 +1,340 @@
+// Allocation-legality availability policies and staged custody verification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/admission/legality/{policies.rs,legality.rs,custody.rs}` 1:1.
+
+use allocator_availability.omg as avail;
+
+public const REQ_ALL_ENVIRONMENT_ALLOCATABLE_VIEWS: u8 = 0u8;
+public const REQ_FRAMELESS_LEAF_CALLER_SAVED_VIEWS: u8 = 1u8;
+public const REQ_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMAT: u8 = 2u8;
+
+public const CUSTODY_OK: u8 = 0u8;
+public const CUSTODY_ERR_ANALYSIS_MISMATCH: u8 = 1u8;
+public const CUSTODY_ERR_UNSUPPORTED_FRAMELESS_LEAF: u8 = 2u8;
+public const CUSTODY_ERR_MISSING_OWNER: u8 = 3u8;
+
+public data UnitBitset128 [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+public data CustodyReceipt [copy] {
+    selected_id: u64;
+    register_environment_id: u64;
+    allocator_availability_id: u64;
+}
+
+public machine build_unit_bitset128(
+    units: @[u16],
+    len: u64
+) -> UnitBitset128
+    terminates?
+{
+    build_unit_bitset128_loop(units, len, 0u64, UnitBitset128 { lo: 0u64, hi: 0u64 })
+}
+
+machine bit_u64(
+    bit: u16
+) -> u64 {
+    transition (bit >= 64u16) {
+        true -> 0u64,
+        false -> {
+            1u64 << (bit as u64)
+        }
+    }
+}
+
+machine add_unit_to_bitset128(
+    acc: UnitBitset128,
+    unit: u16
+) -> UnitBitset128 {
+    transition (unit < 64u16) {
+        true -> UnitBitset128 { lo: acc.lo | bit_u64(unit), hi: acc.hi },
+        false -> {
+            transition (unit < 128u16) {
+                true -> UnitBitset128 { lo: acc.lo, hi: acc.hi | bit_u64(unit - 64u16) },
+                false -> acc
+            }
+        }
+    }
+}
+
+machine build_unit_bitset128_loop(
+    units: @[u16],
+    len: u64,
+    idx: u64,
+    acc: UnitBitset128
+) -> UnitBitset128
+    terminates?
+{
+    transition (idx >= len || idx >= units.length) {
+        true -> acc,
+        false -> {
+            build_unit_bitset128_loop(units, len, idx + 1u64, add_unit_to_bitset128(acc, units[idx]))
+        }
+    }
+}
+
+public machine unit_in_bitset128(
+    bits: UnitBitset128,
+    units: @[u16],
+    len: u64,
+    unit: u16
+) -> bool
+    terminates?
+{
+    transition (unit < 64u16) {
+        true -> {
+            (bits.lo & bit_u64(unit)) != 0u64
+        },
+        false -> {
+            transition (unit < 128u16) {
+                true -> {
+                    (bits.hi & bit_u64(unit - 64u16)) != 0u64
+                },
+                false -> |avail|::binary_search_u16(units, len, unit)
+            }
+        }
+    }
+}
+
+machine all_units_in_caller_saved(
+    all_units: @[u16],
+    start: u64,
+    len: u64,
+    offset: u64,
+    bits: UnitBitset128,
+    sorted_caller_saved: @[u16],
+    cs_len: u64
+) -> bool
+    terminates?
+{
+    transition (offset >= len) {
+        true -> true,
+        false -> {
+            transition (start > all_units.length || offset >= all_units.length - start) {
+                true -> false,
+                false -> {
+                    transition (!unit_in_bitset128(bits, sorted_caller_saved, cs_len, all_units[start + offset])) {
+                        true -> false,
+                        false -> all_units_in_caller_saved(all_units, start, len, offset + 1u64, bits, sorted_caller_saved, cs_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_frameless_leaf_caller_saved_views(
+    views: @[|avail|::RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    sorted_caller_saved: @[u16],
+    cs_len: u64,
+    out_views: @mutable [u16]
+) -> u64
+    terminates?
+{
+    let bits: UnitBitset128 = build_unit_bitset128(sorted_caller_saved, cs_len);
+    select_caller_saved_loop(views, view_len, 0u64, all_units, bits, sorted_caller_saved, cs_len, out_views, 0u64)
+}
+
+machine select_caller_saved_loop(
+    views: @[|avail|::RegisterViewDesc],
+    view_len: u64,
+    idx: u64,
+    all_units: @[u16],
+    bits: UnitBitset128,
+    sorted_caller_saved: @[u16],
+    cs_len: u64,
+    out_views: @mutable [u16],
+    out_len: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= view_len || idx >= views.length) {
+        true -> out_len,
+        false -> {
+            let v: |avail|::RegisterViewDesc = views[idx];
+            let keep: bool = v.allocatable && all_units_in_caller_saved(all_units, v.units_start, v.units_len, 0u64, bits, sorted_caller_saved, cs_len)
+                && all_units_in_caller_saved(all_units, v.write_units_start, v.write_units_len, 0u64, bits, sorted_caller_saved, cs_len);
+            transition (keep && out_len < out_views.length) {
+                true -> {
+                    out_views[out_len] = v.id;
+                    select_caller_saved_loop(views, view_len, idx + 1u64, all_units, bits, sorted_caller_saved, cs_len, out_views, out_len + 1u64)
+                },
+                false -> select_caller_saved_loop(views, view_len, idx + 1u64, all_units, bits, sorted_caller_saved, cs_len, out_views, out_len)
+            }
+        }
+    }
+}
+
+machine slice_contains_u16(
+    buf: @[u16],
+    start: u64,
+    len: u64,
+    offset: u64,
+    needle: u16
+) -> bool
+    terminates?
+{
+    transition (offset >= len || start > buf.length || offset >= buf.length - start) {
+        true -> false,
+        false -> {
+            transition (buf[start + offset] == needle) {
+                true -> true,
+                false -> slice_contains_u16(buf, start, len, offset + 1u64, needle)
+            }
+        }
+    }
+}
+
+machine units_disjoint_from_reserved_and_owner(
+    all_units: @[u16],
+    start: u64,
+    len: u64,
+    offset: u64,
+    reserved: @[u16],
+    reserved_len: u64,
+    owner_units: @[u16],
+    owner_u_start: u64,
+    owner_u_len: u64
+) -> bool
+    terminates?
+{
+    transition (offset >= len) {
+        true -> true,
+        false -> {
+            transition (start > all_units.length || offset >= all_units.length - start) {
+                true -> false,
+                false -> {
+                    let u: u16 = all_units[start + offset];
+                    transition (|avail|::binary_search_u16(reserved, reserved_len, u) || slice_contains_u16(owner_units, owner_u_start, owner_u_len, 0u64, u)) {
+                        true -> false,
+                        false ->
+                            units_disjoint_from_reserved_and_owner(
+                                all_units,
+                                start,
+                                len,
+                                offset + 1u64,
+                                reserved,
+                                reserved_len,
+                                owner_units,
+                                owner_u_start,
+                                owner_u_len
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_views_withholding_owner(
+    views: @[|avail|::RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    owner_u_start: u64,
+    owner_u_len: u64,
+    out_views: @mutable [u16]
+) -> u64
+    terminates?
+{
+    select_withholding_owner_loop(views, view_len, 0u64, all_units, reserved, reserved_len, owner_u_start, owner_u_len, out_views, 0u64)
+}
+
+machine select_withholding_owner_loop(
+    views: @[|avail|::RegisterViewDesc],
+    view_len: u64,
+    idx: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    owner_u_start: u64,
+    owner_u_len: u64,
+    out_views: @mutable [u16],
+    out_len: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= view_len || idx >= views.length) {
+        true -> out_len,
+        false -> {
+            let v: |avail|::RegisterViewDesc = views[idx];
+            let keep: bool = v.allocatable && units_disjoint_from_reserved_and_owner(
+                all_units,
+                v.units_start,
+                v.units_len,
+                0u64,
+                reserved,
+                reserved_len,
+                all_units,
+                owner_u_start,
+                owner_u_len
+            ) && units_disjoint_from_reserved_and_owner(
+                all_units,
+                v.write_units_start,
+                v.write_units_len,
+                0u64,
+                reserved,
+                reserved_len,
+                all_units,
+                owner_u_start,
+                owner_u_len
+            );
+            transition (keep && out_len < out_views.length) {
+                true -> {
+                    out_views[out_len] = v.id;
+                    select_withholding_owner_loop(
+                        views,
+                        view_len,
+                        idx + 1u64,
+                        all_units,
+                        reserved,
+                        reserved_len,
+                        owner_u_start,
+                        owner_u_len,
+                        out_views,
+                        out_len + 1u64
+                    )
+                },
+                false ->
+                    select_withholding_owner_loop(
+                        views,
+                        view_len,
+                        idx + 1u64,
+                        all_units,
+                        reserved,
+                        reserved_len,
+                        owner_u_start,
+                        owner_u_len,
+                        out_views,
+                        out_len
+                    )
+            }
+        }
+    }
+}
+
+public machine admit_optimized_allocation_legality_check(
+    legality_selected_id: u64,
+    ranges_selected_id: u64,
+    legality_env_id: u64,
+    ranges_env_id: u64,
+    legality_avail_id: u64,
+    avail_id: u64,
+    avail_env_id: u64
+) -> u8 {
+    transition (legality_env_id != ranges_env_id || legality_avail_id != avail_id || avail_env_id != ranges_env_id || legality_selected_id != ranges_selected_id) {
+        true -> CUSTODY_ERR_ANALYSIS_MISMATCH,
+        false -> CUSTODY_OK
+    }
+}
+
+public machine for_availability_reusable(
+    required_avail_id: u64,
+    current_avail_id: u64
+) -> bool {
+    required_avail_id == current_avail_id
+}

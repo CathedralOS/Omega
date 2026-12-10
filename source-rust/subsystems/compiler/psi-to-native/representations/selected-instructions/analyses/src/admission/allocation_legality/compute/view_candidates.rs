@@ -79,9 +79,7 @@ impl<'a> CandidateViews<'a> {
                     }
                     for &unit in view.units.iter().chain(&view.write_units) {
                         if reserved.binary_search(&unit).is_err() {
-                            if !class_units.contains(&unit) {
-                                class_units.push(unit);
-                            }
+                            class_units.push(unit);
                         } else {
                             has_reserved = true;
                         }
@@ -91,7 +89,10 @@ impl<'a> CandidateViews<'a> {
                     }
                 }
             }
-            class_units.sort_unstable();
+            if class_units.len() > 1 {
+                class_units.sort_unstable();
+                class_units.dedup();
+            }
             let mut arch_units = Vec::new();
             let mut boundaries = Vec::new();
             for (unit_idx, unit) in function.architectural_units.iter().enumerate() {
@@ -109,8 +110,10 @@ impl<'a> CandidateViews<'a> {
                     }
                 }
             }
-            boundaries.sort_unstable();
-            boundaries.dedup();
+            if boundaries.len() > 1 {
+                boundaries.sort_unstable();
+                boundaries.dedup();
+            }
             if arch_units.len() <= 64 {
                 let mut masks = Vec::with_capacity(base_views.len());
                 for &view_id in &base_views {

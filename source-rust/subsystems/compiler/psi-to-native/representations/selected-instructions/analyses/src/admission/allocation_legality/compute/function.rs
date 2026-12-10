@@ -148,14 +148,14 @@ pub(crate) fn compute_reusing(
         let limit = unchanged_point_limit(prev_ranges, function);
         (limit > LiveRangePoint(0)).then_some((prev_ranges, prev_legality, limit))
     });
-    let mut candidates = CandidateViews::new(function, availability, physical, reservations);
+    let mut candidates: Option<CandidateViews<'_>> = None;
     let max_early_reg = function
         .early_clobbers
         .iter()
         .map(|early| early.def_virtual_register.0 as usize)
         .max()
         .unwrap_or(0);
-    let mut early_by_register: Vec<Vec<&selected_instructions::EarlyClobberConstraint>> =
+    let early_by_register: Vec<Vec<&selected_instructions::EarlyClobberConstraint>> =
         if function.early_clobbers.is_empty() {
             Vec::new()
         } else {
@@ -204,13 +204,16 @@ pub(crate) fn compute_reusing(
                 .fragments
                 .first()
                 .map(|fragment| (fragment.block, fragment.start));
+            let candidates = candidates.get_or_insert_with(|| {
+                CandidateViews::new(function, availability, physical, reservations)
+            });
             let spans = live_points::compute(
                 function_index,
                 register,
                 class,
                 available,
                 entry_point,
-                &mut candidates,
+                candidates,
             )?;
             let early_slice = early_by_register
                 .get(register.virtual_register.0 as usize)
@@ -221,7 +224,7 @@ pub(crate) fn compute_reusing(
                 register,
                 class,
                 available,
-                &mut candidates,
+                candidates,
             )?;
             let entry_transitions = fixed_views::entry_transitions(register);
             Ok(VirtualRegisterAllocationLegality {
@@ -233,7 +236,6 @@ pub(crate) fn compute_reusing(
             })
         })
         .collect::<Result<Vec<_>, AllocationLegalityError>>()?;
-    let _ = &mut early_by_register;
     Ok(FunctionAllocationLegality {
         machine: function.machine,
         virtual_registers,
