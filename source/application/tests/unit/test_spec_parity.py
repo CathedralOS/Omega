@@ -88,7 +88,6 @@ class RejectionReasonTests(unittest.TestCase):
                 self.assertEqual(row["rust"]["status"], rust_status)
                 self.assertEqual(row["omega"]["status"], omega_status)
                 self.assertEqual(row["parity_status"], parity_status)
-
                 if omega_status == "native_reject_semantic":
                     self.assertIn(pin, row["omega"]["oracle_mismatch"])
                 rows.append(row)
@@ -98,6 +97,21 @@ class RejectionReasonTests(unittest.TestCase):
         self.assertEqual(report["summary"]["parity_agree"], 2)
         self.assertEqual(report["summary"]["oracle_agree"], 1)
         self.assertEqual(report["summary"]["by_category"][project.category]["oracle_agree"], 1)
+
+    def test_check_agreement_and_runtime_without_oracle_have_distinct_counts(self):
+        project = spec_parity.load_sample_project(
+            spec_parity.REPO / "samples/spec/language/generic_callback_termination/valid", spec_parity.REPO
+        )
+        rust, omega = Path("rust"), Path("omega")
+        with patch.object(spec_parity, "run_cmd", return_value=(0, b"", b"", False)):
+            checked = spec_parity.evaluate_sample(project, rust, omega, "linux_x86_64", "check", False, 60)
+        summary = spec_parity.build_report([checked], 0, "linux_x86_64", "check", rust, omega, [])["summary"]
+        self.assertEqual((summary["parity_agree"], summary["oracle_agree"]), (1, 1))
+
+        checked["rust"]["status"] = checked["omega"]["status"] = "no-oracle"
+        unchecked = spec_parity.finalize_positive_verdict(checked)
+        summary = spec_parity.build_report([unchecked], 0, "linux_x86_64", "full", rust, omega, [])["summary"]
+        self.assertEqual((summary["parity_agree"], summary["oracle_agree"]), (1, 0))
 
     def test_echoed_path_cannot_supply_a_stage_record(self):
         path = "samples/a.omg (err=99, stage=load, pos=1): old/main.omg"
