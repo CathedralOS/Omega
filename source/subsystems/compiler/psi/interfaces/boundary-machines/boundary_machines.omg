@@ -1,0 +1,883 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/boundary_machines.rs`.
+
+public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
+public const FNV1A_PRIME: u64 = 1099511628211u64;
+
+public const INTERRUPT_OP_NONE: u8 = 0u8;
+public const INTERRUPT_OP_INSTALL: u8 = 1u8;
+public const INTERRUPT_OP_CONTEXT: u8 = 2u8;
+public const INTERRUPT_OP_BEGIN_COMPLETION: u8 = 3u8;
+public const INTERRUPT_OP_FINISH_COMPLETION: u8 = 4u8;
+public const INTERRUPT_OP_ARRIVAL_FRAME: u8 = 5u8;
+
+public const PLACEMENT_OP_NONE: u8 = 0u8;
+public const PLACEMENT_OP_INITIALIZE: u8 = 1u8;
+public const PLACEMENT_OP_MOVE_OUT: u8 = 2u8;
+public const PLACEMENT_OP_RELOCATE: u8 = 3u8;
+public const PLACEMENT_OP_VIEW: u8 = 4u8;
+
+public const ALGEBRA_INTERVAL_SET: u8 = 1u8;
+public const ALGEBRA_COUNTED_QUANTITY: u8 = 2u8;
+
+public const CAPACITY_INTERVAL_SET: u8 = 1u8;
+public const CAPACITY_COUNTED_QUANTITY: u8 = 2u8;
+
+public data BoundaryParameterKind [copy] {
+    case Scalar;
+    case Structural;
+}
+
+public data BoundaryDeclarationRole [copy] {
+    case Callable;
+    case ContractEvidence;
+}
+
+public data StructuralResultDescriptor [copy] {
+    structural_type: u64;
+    multiplicity: u8;
+    quals_start: u64;
+    quals_len: u64;
+    proj_start: u64;
+    proj_len: u64;
+}
+
+public data BoundaryMachineResult [copy] {
+    case Unit;
+    case Scalar(scalar_type: u32, domain_id: u64);
+    case Structural(desc: StructuralResultDescriptor);
+}
+
+public data CheckedBoundaryExecution [copy] {
+    case Provider;
+    case NumericPrimitive;
+    case LayoutTargetFacts;
+    case OwnedActivation(op: u8);
+    case HostedPrimitive(operation: u8, requirement: u64);
+    case AccessInitialize;
+    case AccessMoveOut;
+    case AccessRelocate;
+    case AccessView;
+    case EmptyRunRelease;
+    case RunPartition(op: u8);
+    case RunSlice(op: u8);
+    case ByteRun(op: u8);
+    case ZeroedRun(element: u64);
+    case StaticInterruptInstall;
+    case StaticInterruptContext;
+    case StaticInterruptBeginCompletion;
+    case StaticInterruptFinishCompletion;
+    case StaticInterruptArrivalFrame;
+}
+
+public data BoundaryMachineDeclaration [copy] {
+    id: u64;
+    has_declaration: bool;
+    execution: CheckedBoundaryExecution;
+    role: BoundaryDeclarationRole;
+    unconditional_termination: bool;
+    identity: u64;
+    param_order_start: u64;
+    param_order_len: u64;
+    scalar_param_len: u64;
+    structural_param_len: u64;
+    result: BoundaryMachineResult;
+    fixed_reach_start: u64;
+    fixed_reach_len: u64;
+    service_reach_is_installation_bound: bool;
+    has_owning_service: bool;
+    owning_service: u64;
+    published_ceiling_start: u64;
+    published_ceiling_len: u64;
+}
+
+public machine result_is_unit(
+    result: BoundaryMachineResult
+) -> bool {
+    match result {
+        BoundaryMachineResult::Unit -> true,
+        BoundaryMachineResult::Scalar { scalar_type as _s, domain_id as _d } -> false,
+        BoundaryMachineResult::Structural { desc as _desc } -> false
+    }
+}
+
+public machine result_has_scalar(
+    result: BoundaryMachineResult
+) -> bool {
+    match result {
+        BoundaryMachineResult::Scalar { scalar_type as _s, domain_id as _d } -> true,
+        BoundaryMachineResult::Unit -> false,
+        BoundaryMachineResult::Structural { desc as _desc } -> false
+    }
+}
+
+public machine result_scalar_type(
+    result: BoundaryMachineResult
+) -> u32 {
+    match result {
+        BoundaryMachineResult::Scalar { scalar_type as s, domain_id as _d } -> s,
+        BoundaryMachineResult::Unit -> 0u32,
+        BoundaryMachineResult::Structural { desc as _desc } -> 0u32
+    }
+}
+
+public machine result_has_structural(
+    result: BoundaryMachineResult
+) -> bool {
+    match result {
+        BoundaryMachineResult::Structural { desc as _desc } -> true,
+        BoundaryMachineResult::Unit -> false,
+        BoundaryMachineResult::Scalar { scalar_type as _s, domain_id as _d } -> false
+    }
+}
+
+public machine result_structural_type(
+    result: BoundaryMachineResult
+) -> u64 {
+    match result {
+        BoundaryMachineResult::Structural { desc as d } -> d.structural_type,
+        BoundaryMachineResult::Unit -> 0u64,
+        BoundaryMachineResult::Scalar { scalar_type as _s, domain_id as _d } -> 0u64
+    }
+}
+
+machine u64_slices_equal_step(
+    a: @[u64],
+    a_start: u64,
+    b: @[u64],
+    b_start: u64,
+    idx: u64,
+    len: u64
+) -> bool
+    requires a_start <= a.length
+    requires b_start <= b.length
+    requires len <= a.length - a_start
+    requires len <= b.length - b_start
+    requires idx <= len
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            transition a[a_start + idx] != b[b_start + idx] {
+                true -> false,
+                false -> u64_slices_equal_step(a, a_start, b, b_start, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+machine result_structural_desc(
+    result: BoundaryMachineResult
+) -> StructuralResultDescriptor {
+    match result {
+        BoundaryMachineResult::Structural { desc as d } -> d,
+        BoundaryMachineResult::Unit ->
+            StructuralResultDescriptor {
+                structural_type: 0u64,
+                multiplicity: 0u8,
+                quals_start: 0u64,
+                quals_len: 0u64,
+                proj_start: 0u64,
+                proj_len: 0u64
+            },
+        BoundaryMachineResult::Scalar { scalar_type as _s, domain_id as _d } ->
+            StructuralResultDescriptor {
+                structural_type: 0u64,
+                multiplicity: 0u8,
+                quals_start: 0u64,
+                quals_len: 0u64,
+                proj_start: 0u64,
+                proj_len: 0u64
+            }
+    }
+}
+
+public machine result_matches_structural(
+    expected: BoundaryMachineResult,
+    actual: StructuralResultDescriptor,
+    quals: @[u64],
+    proj_quals: @[u64]
+) -> bool
+    terminates?
+{
+    transition result_has_structural(expected) {
+        false -> false,
+        true -> {
+            let exp: StructuralResultDescriptor = result_structural_desc(expected);
+            transition exp.structural_type != actual.structural_type || exp.multiplicity != actual.multiplicity || exp.quals_len != actual.quals_len
+                    || exp.proj_len != actual.proj_len {
+                true -> false,
+                false -> {
+                    transition exp.quals_start <= quals.length && actual.quals_start <= quals.length && exp.proj_start <= proj_quals.length && actual.proj_start <= proj_quals.length {
+                        false -> false,
+                        true -> {
+                            transition exp.quals_len <= quals.length - exp.quals_start && actual.quals_len <= quals.length - actual.quals_start
+                                    && exp.proj_len <= proj_quals.length - exp.proj_start && actual.proj_len <= proj_quals.length - actual.proj_start {
+                                false -> false,
+                                true -> {
+                                    let q_ok: bool = u64_slices_equal_step(quals, exp.quals_start, quals, actual.quals_start, 0u64, exp.quals_len);
+                                    transition q_ok {
+                                        false -> false,
+                                        true -> u64_slices_equal_step(proj_quals, exp.proj_start, proj_quals, actual.proj_start, 0u64, exp.proj_len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine static_interrupt_operation(
+    exec: CheckedBoundaryExecution
+) -> u8 {
+    match exec {
+        CheckedBoundaryExecution::StaticInterruptInstall -> INTERRUPT_OP_INSTALL,
+        CheckedBoundaryExecution::StaticInterruptContext -> INTERRUPT_OP_CONTEXT,
+        CheckedBoundaryExecution::StaticInterruptBeginCompletion -> INTERRUPT_OP_BEGIN_COMPLETION,
+        CheckedBoundaryExecution::StaticInterruptFinishCompletion -> INTERRUPT_OP_FINISH_COMPLETION,
+        CheckedBoundaryExecution::StaticInterruptArrivalFrame -> INTERRUPT_OP_ARRIVAL_FRAME,
+        CheckedBoundaryExecution::Provider -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::NumericPrimitive -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::LayoutTargetFacts -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::OwnedActivation { op as _op } -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as _req } -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::AccessInitialize -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::AccessMoveOut -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::AccessRelocate -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::AccessView -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::EmptyRunRelease -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::RunPartition { op as _op } -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::RunSlice { op as _op } -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::ByteRun { op as _op } -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::ZeroedRun { element as _el } -> INTERRUPT_OP_NONE
+    }
+}
+
+public machine execution_compiler_owned(
+    exec: CheckedBoundaryExecution
+) -> bool {
+    match exec {
+        CheckedBoundaryExecution::Provider -> false,
+        CheckedBoundaryExecution::NumericPrimitive -> true,
+        CheckedBoundaryExecution::LayoutTargetFacts -> true,
+        CheckedBoundaryExecution::OwnedActivation { op as _op } -> true,
+        CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as _req } -> true,
+        CheckedBoundaryExecution::AccessInitialize -> true,
+        CheckedBoundaryExecution::AccessMoveOut -> true,
+        CheckedBoundaryExecution::AccessRelocate -> true,
+        CheckedBoundaryExecution::AccessView -> true,
+        CheckedBoundaryExecution::EmptyRunRelease -> true,
+        CheckedBoundaryExecution::RunPartition { op as _op } -> true,
+        CheckedBoundaryExecution::RunSlice { op as _op } -> true,
+        CheckedBoundaryExecution::ByteRun { op as _op } -> true,
+        CheckedBoundaryExecution::ZeroedRun { element as _el } -> true,
+        CheckedBoundaryExecution::StaticInterruptInstall -> true,
+        CheckedBoundaryExecution::StaticInterruptContext -> true,
+        CheckedBoundaryExecution::StaticInterruptBeginCompletion -> true,
+        CheckedBoundaryExecution::StaticInterruptFinishCompletion -> true,
+        CheckedBoundaryExecution::StaticInterruptArrivalFrame -> true
+    }
+}
+
+public machine execution_placement_operation(
+    exec: CheckedBoundaryExecution
+) -> u8 {
+    match exec {
+        CheckedBoundaryExecution::AccessInitialize -> PLACEMENT_OP_INITIALIZE,
+        CheckedBoundaryExecution::AccessMoveOut -> PLACEMENT_OP_MOVE_OUT,
+        CheckedBoundaryExecution::AccessRelocate -> PLACEMENT_OP_RELOCATE,
+        CheckedBoundaryExecution::AccessView -> PLACEMENT_OP_VIEW,
+        CheckedBoundaryExecution::Provider -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::NumericPrimitive -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::LayoutTargetFacts -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::OwnedActivation { op as _op } -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as _req } -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::EmptyRunRelease -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::RunPartition { op as _op } -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::RunSlice { op as _op } -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::ByteRun { op as _op } -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::ZeroedRun { element as _el } -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::StaticInterruptInstall -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::StaticInterruptContext -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::StaticInterruptBeginCompletion -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::StaticInterruptFinishCompletion -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::StaticInterruptArrivalFrame -> PLACEMENT_OP_NONE
+    }
+}
+
+machine execution_hosted_requirement(
+    exec: CheckedBoundaryExecution,
+    fallback: u64
+) -> u64 {
+    match exec {
+        CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as req } -> req,
+        CheckedBoundaryExecution::Provider -> fallback,
+        CheckedBoundaryExecution::NumericPrimitive -> fallback,
+        CheckedBoundaryExecution::LayoutTargetFacts -> fallback,
+        CheckedBoundaryExecution::OwnedActivation { op as _op } -> fallback,
+        CheckedBoundaryExecution::AccessInitialize -> fallback,
+        CheckedBoundaryExecution::AccessMoveOut -> fallback,
+        CheckedBoundaryExecution::AccessRelocate -> fallback,
+        CheckedBoundaryExecution::AccessView -> fallback,
+        CheckedBoundaryExecution::EmptyRunRelease -> fallback,
+        CheckedBoundaryExecution::RunPartition { op as _op } -> fallback,
+        CheckedBoundaryExecution::RunSlice { op as _op } -> fallback,
+        CheckedBoundaryExecution::ByteRun { op as _op } -> fallback,
+        CheckedBoundaryExecution::ZeroedRun { element as _el } -> fallback,
+        CheckedBoundaryExecution::StaticInterruptInstall -> fallback,
+        CheckedBoundaryExecution::StaticInterruptContext -> fallback,
+        CheckedBoundaryExecution::StaticInterruptBeginCompletion -> fallback,
+        CheckedBoundaryExecution::StaticInterruptFinishCompletion -> fallback,
+        CheckedBoundaryExecution::StaticInterruptArrivalFrame -> fallback
+    }
+}
+
+// Mirrors `BoundaryMachineDeclaration::external_completion_requirement`.
+public machine external_completion_requirement(
+    decl: BoundaryMachineDeclaration
+) -> u64 {
+    transition decl.has_declaration {
+        false -> decl.id,
+        true -> execution_hosted_requirement(decl.execution, decl.id)
+    }
+}
+
+machine is_scalar_param(
+    kind: BoundaryParameterKind
+) -> bool {
+    match kind {
+        BoundaryParameterKind::Scalar -> true,
+        BoundaryParameterKind::Structural -> false
+    }
+}
+
+machine count_scalar_params_step(
+    order: @[BoundaryParameterKind],
+    idx: u64,
+    end: u64,
+    acc: u64
+) -> u64
+    requires idx <= end
+    requires end <= order.length
+    requires acc <= idx
+    terminates?
+{
+    transition idx == end {
+        true -> acc,
+        false -> {
+            let is_scalar: bool = is_scalar_param(order[idx]);
+            transition is_scalar {
+                true -> {
+                    transition acc < end {
+                        true -> count_scalar_params_step(order, idx + 1u64, end, acc + 1u64),
+                        false -> acc
+                    }
+                },
+                false -> count_scalar_params_step(order, idx + 1u64, end, acc)
+            }
+        }
+    }
+}
+
+// Mirrors `BoundaryMachineDeclaration::has_valid_parameter_order`.
+public machine has_valid_parameter_order(
+    decl: BoundaryMachineDeclaration,
+    order: @[BoundaryParameterKind]
+) -> bool
+    requires decl.param_order_start <= order.length
+    requires decl.param_order_len <= order.length - decl.param_order_start
+    requires decl.scalar_param_len <= 1000000u64
+    requires decl.structural_param_len <= 1000000u64
+    terminates?
+{
+    let expected_total: u64 = decl.scalar_param_len + decl.structural_param_len;
+    transition decl.param_order_len != expected_total {
+        true -> false,
+        false -> {
+            let count: u64 = count_scalar_params_step(order, decl.param_order_start, decl.param_order_start + decl.param_order_len, 0u64);
+            count == decl.scalar_param_len
+        }
+    }
+}
+
+// Mirrors `BoundaryMachineDeclaration::structural_contract_result` (returns 0 if absent).
+public machine structural_contract_result_place(
+    decl: BoundaryMachineDeclaration
+) -> u64
+    requires decl.structural_param_len < 1000000u64
+{
+    transition result_has_structural(decl.result) {
+        false -> 0u64,
+        true -> {
+            decl.structural_param_len + 1u64
+        }
+    }
+}
+
+// Mirrors `BoundaryMachineDeclaration::scalar_contract_result` (returns 0 if absent).
+public machine scalar_contract_result_value(
+    decl: BoundaryMachineDeclaration
+) -> u64
+    requires decl.scalar_param_len < 1000000u64
+{
+    transition result_has_scalar(decl.result) {
+        false -> 0u64,
+        true -> {
+            decl.scalar_param_len + 1u64
+        }
+    }
+}
+
+machine collect_reach_slice_step(
+    services: @[u64],
+    idx: u64,
+    end: u64,
+    has_owner: bool,
+    owner: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= end
+    requires end <= services.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition idx == end {
+        true -> out_len,
+        false -> {
+            let svc: u64 = services[idx];
+            let skip: bool = has_owner && svc == owner;
+            transition skip {
+                true -> collect_reach_slice_step(services, idx + 1u64, end, has_owner, owner, out, out_len),
+                false -> {
+                    transition out_len < out.length {
+                        false -> out_len,
+                        true -> {
+                            out[out_len] = svc;
+                            collect_reach_slice_step(services, idx + 1u64, end, has_owner, owner, out, out_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `BoundaryMachineDeclaration::reach_beyond_owning_supply`.
+public machine collect_reach_beyond_owning_supply(
+    decl: BoundaryMachineDeclaration,
+    reach_services: @[u64],
+    out: @mutable [u64]
+) -> u64
+    requires decl.fixed_reach_start <= reach_services.length
+    requires decl.fixed_reach_len <= reach_services.length - decl.fixed_reach_start
+    requires decl.published_ceiling_start <= reach_services.length
+    requires decl.published_ceiling_len <= reach_services.length - decl.published_ceiling_start
+    terminates?
+{
+    let n1: u64 = collect_reach_slice_step(
+        reach_services,
+        decl.fixed_reach_start,
+        decl.fixed_reach_start + decl.fixed_reach_len,
+        decl.has_owning_service,
+        decl.owning_service,
+        out,
+        0u64
+    );
+    transition n1 <= out.length {
+        false -> n1,
+        true ->
+            collect_reach_slice_step(
+                reach_services,
+                decl.published_ceiling_start,
+                decl.published_ceiling_start + decl.published_ceiling_len,
+                decl.has_owning_service,
+                decl.owning_service,
+                out,
+                n1
+            )
+    }
+}
+
+machine find_boundary_step(
+    decls: @[BoundaryMachineDeclaration],
+    idx: u64,
+    len: u64,
+    target_id: u64
+) -> u64
+    requires idx <= len
+    requires len <= decls.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition decls[idx].id == target_id {
+                true -> idx,
+                false -> find_boundary_step(decls, idx + 1u64, len, target_id)
+            }
+        }
+    }
+}
+
+// Mirrors `find_boundary_machine` (returns `len` when not found).
+public machine find_boundary_machine(
+    decls: @[BoundaryMachineDeclaration],
+    len: u64,
+    target_id: u64
+) -> u64
+    requires len <= decls.length
+    terminates?
+{
+    find_boundary_step(decls, 0u64, len, target_id)
+}
+
+// --- FNV-1a streaming helpers mirroring `wire::fnv1a::Fnv1a` ---
+
+public machine fnv1a_byte(
+    hash: u64,
+    b: u8
+) -> u64 {
+    let x: u64 = hash ^ (b as u64);
+    x *% FNV1A_PRIME
+}
+
+public machine fnv1a_u32_le(
+    hash: u64,
+    v: u32
+) -> u64 {
+    let h0: u64 = fnv1a_byte(hash, (v & 255u32) as u8);
+    let h1: u64 = fnv1a_byte(h0, ((v / 256u32) & 255u32) as u8);
+    let h2: u64 = fnv1a_byte(h1, ((v / 65536u32) & 255u32) as u8);
+    fnv1a_byte(h2, ((v / 16777216u32) & 255u32) as u8)
+}
+
+public machine fnv1a_u64_le(
+    hash: u64,
+    v: u64
+) -> u64 {
+    let h0: u64 = fnv1a_byte(hash, (v & 255u64) as u8);
+    let h1: u64 = fnv1a_byte(h0, ((v / 256u64) & 255u64) as u8);
+    let h2: u64 = fnv1a_byte(h1, ((v / 65536u64) & 255u64) as u8);
+    let h3: u64 = fnv1a_byte(h2, ((v / 16777216u64) & 255u64) as u8);
+    let h4: u64 = fnv1a_byte(h3, ((v / 4294967296u64) & 255u64) as u8);
+    let h5: u64 = fnv1a_byte(h4, ((v / 1099511627776u64) & 255u64) as u8);
+    let h6: u64 = fnv1a_byte(h5, ((v / 281474976710656u64) & 255u64) as u8);
+    fnv1a_byte(h6, ((v / 72057594037927936u64) & 255u64) as u8)
+}
+
+machine fnv1a_bytes_step(
+    hash: u64,
+    bytes: @[u8],
+    idx: u64,
+    end: u64
+) -> u64
+    requires idx <= end
+    requires end <= bytes.length
+    terminates?
+{
+    transition idx == end {
+        true -> hash,
+        false -> fnv1a_bytes_step(fnv1a_byte(hash, bytes[idx]), bytes, idx + 1u64, end)
+    }
+}
+
+public machine fnv1a_string_framed(
+    hash: u64,
+    bytes: @[u8],
+    start: u64,
+    len: u64
+) -> u64
+    requires start <= bytes.length
+    requires len <= bytes.length - start
+    terminates?
+{
+    let h1: u64 = fnv1a_u64_le(hash, len);
+    fnv1a_bytes_step(h1, bytes, start, start + len)
+}
+
+public data TextSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ScalarNodeKind [copy] {
+    case SubjectField(seg_start: u64, seg_len: u64);
+    case RuntimeScalarEmbedding(seg_start: u64, seg_len: u64);
+    case Natural(text: TextSpan);
+    case Successor(inner: u64);
+    case Add(left: u64, right: u64);
+    case Subtract(left: u64, right: u64);
+    case Multiply(left: u64, right: u64);
+}
+
+public data IntervalMember [copy] {
+    start_node: u64;
+    end_node: u64;
+}
+
+public data RootIntroductionSchema [copy] {
+    argument_index: u32;
+    source_parameter_position: u32;
+    projection_report_fingerprint: u64;
+    algebra_kind: u8;
+    algebra_parameter: TextSpan;
+    capacity_kind: u8;
+    interval_start: u64;
+    interval_len: u64;
+    magnitude_node: u64;
+}
+
+machine hash_text_span(
+    hash: u64,
+    text_buf: @[u8],
+    span: TextSpan
+) -> u64
+    terminates?
+{
+    transition span.start <= text_buf.length {
+        false -> hash,
+        true -> {
+            transition span.len <= text_buf.length - span.start {
+                false -> hash,
+                true -> fnv1a_string_framed(hash, text_buf, span.start, span.len)
+            }
+        }
+    }
+}
+
+machine hash_segments_step(
+    hash: u64,
+    text_buf: @[u8],
+    segments: @[TextSpan],
+    idx: u64,
+    end: u64
+) -> u64
+    requires idx <= end
+    requires end <= segments.length
+    terminates?
+{
+    transition idx == end {
+        true -> hash,
+        false -> {
+            let next_h: u64 = hash_text_span(hash, text_buf, segments[idx]);
+            hash_segments_step(next_h, text_buf, segments, idx + 1u64, end)
+        }
+    }
+}
+
+machine hash_segment_slice(
+    hash: u64,
+    text_buf: @[u8],
+    segments: @[TextSpan],
+    ss: u64,
+    sl: u64
+) -> u64
+    terminates?
+{
+    transition ss <= segments.length {
+        false -> hash,
+        true -> {
+            transition sl <= segments.length - ss {
+                false -> hash,
+                true -> hash_segments_step(hash, text_buf, segments, ss, ss + sl)
+            }
+        }
+    }
+}
+
+data DecodedScalarNode [copy] {
+    tag: u8;
+    a: u64;
+    b: u64;
+}
+
+machine decode_scalar_node(
+    node: ScalarNodeKind
+) -> DecodedScalarNode {
+    match node {
+        ScalarNodeKind::SubjectField { seg_start as ss, seg_len as sl } -> DecodedScalarNode { tag: 1u8, a: ss, b: sl },
+        ScalarNodeKind::RuntimeScalarEmbedding { seg_start as ss, seg_len as sl } -> DecodedScalarNode { tag: 2u8, a: ss, b: sl },
+        ScalarNodeKind::Natural { text as span } -> DecodedScalarNode { tag: 3u8, a: span.start, b: span.len },
+        ScalarNodeKind::Successor { inner as child } -> DecodedScalarNode { tag: 4u8, a: child, b: 0u64 },
+        ScalarNodeKind::Add { left as l, right as r } -> DecodedScalarNode { tag: 5u8, a: l, b: r },
+        ScalarNodeKind::Subtract { left as l, right as r } -> DecodedScalarNode { tag: 6u8, a: l, b: r },
+        ScalarNodeKind::Multiply { left as l, right as r } -> DecodedScalarNode { tag: 7u8, a: l, b: r }
+    }
+}
+
+machine hash_scalar_leaf_hash(
+    hash: u64,
+    text_buf: @[u8],
+    segments: @[TextSpan],
+    dec: DecodedScalarNode
+) -> u64
+    terminates?
+{
+    transition dec.tag == 3u8 {
+        true -> hash_text_span(fnv1a_byte(hash, 3u8), text_buf, TextSpan { start: dec.a, len: dec.b }),
+        false -> {
+            let h1: u64 = fnv1a_u64_le(fnv1a_byte(hash, dec.tag), dec.b);
+            hash_segment_slice(h1, text_buf, segments, dec.a, dec.b)
+        }
+    }
+}
+
+machine hash_scalar_loop(
+    hash: u64,
+    text_buf: @[u8],
+    segments: @[TextSpan],
+    nodes: @[ScalarNodeKind],
+    current: u64,
+    pending: @mutable [u64],
+    sp: u64,
+    budget: u64
+) -> u64
+    requires sp <= pending.length
+    terminates?
+{
+    transition budget == 0u64 || current >= nodes.length {
+        true -> hash,
+        false -> {
+            let next_budget: u64 = budget - 1u64;
+            let dec: DecodedScalarNode = decode_scalar_node(nodes[current]);
+            transition dec.tag <= 3u8 {
+                true -> {
+                    let h2: u64 = hash_scalar_leaf_hash(hash, text_buf, segments, dec);
+                    transition sp == 0u64 {
+                        true -> h2,
+                        false -> {
+                            let next_sp: u64 = sp - 1u64;
+                            let next_cur: u64 = pending[next_sp];
+                            hash_scalar_loop(h2, text_buf, segments, nodes, next_cur, pending, next_sp, next_budget)
+                        }
+                    }
+                },
+                false -> {
+                    transition dec.tag == 4u8 {
+                        true -> hash_scalar_loop(fnv1a_byte(hash, 4u8), text_buf, segments, nodes, dec.a, pending, sp, next_budget),
+                        false -> {
+                            let h1: u64 = fnv1a_byte(hash, dec.tag);
+                            transition sp < pending.length {
+                                false -> h1,
+                                true -> {
+                                    pending[sp] = dec.b;
+                                    hash_scalar_loop(h1, text_buf, segments, nodes, dec.a, pending, sp + 1u64, next_budget)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hash_scalar_node(
+    hash: u64,
+    text_buf: @[u8],
+    segments: @[TextSpan],
+    nodes: @[ScalarNodeKind],
+    node_idx: u64,
+    pending: @mutable [u64]
+) -> u64
+    terminates?
+{
+    hash_scalar_loop(hash, text_buf, segments, nodes, node_idx, pending, 0u64, 64u64)
+}
+
+machine hash_intervals_step(
+    hash: u64,
+    text_buf: @[u8],
+    segments: @[TextSpan],
+    nodes: @[ScalarNodeKind],
+    intervals: @[IntervalMember],
+    idx: u64,
+    end: u64,
+    pending: @mutable [u64]
+) -> u64
+    requires idx <= end
+    requires end <= intervals.length
+    terminates?
+{
+    transition idx == end {
+        true -> hash,
+        false -> {
+            let member: IntervalMember = intervals[idx];
+            let h1: u64 = hash_scalar_node(hash, text_buf, segments, nodes, member.start_node, pending);
+            let h2: u64 = hash_scalar_node(h1, text_buf, segments, nodes, member.end_node, pending);
+            hash_intervals_step(h2, text_buf, segments, nodes, intervals, idx + 1u64, end, pending)
+        }
+    }
+}
+
+machine hash_capacity_body(
+    h8: u64,
+    text_buf: @[u8],
+    schema: RootIntroductionSchema,
+    segments: @[TextSpan],
+    nodes: @[ScalarNodeKind],
+    intervals: @[IntervalMember]
+) -> u64
+    terminates?
+{
+    mutable pending: [u64; 32];
+    transition schema.capacity_kind == CAPACITY_INTERVAL_SET {
+        true -> {
+            let hi: u64 = fnv1a_u64_le(fnv1a_byte(h8, 1u8), schema.interval_len);
+            transition schema.interval_start <= intervals.length {
+                false -> hi,
+                true -> {
+                    transition schema.interval_len <= intervals.length - schema.interval_start {
+                        false -> hi,
+                        true ->
+                            hash_intervals_step(
+                                hi,
+                                text_buf,
+                                segments,
+                                nodes,
+                                intervals,
+                                schema.interval_start,
+                                schema.interval_start + schema.interval_len,
+                                @mutable pending[..]
+                            )
+                    }
+                }
+            }
+        },
+        false -> hash_scalar_node(fnv1a_byte(h8, 2u8), text_buf, segments, nodes, schema.magnitude_node, @mutable pending[..])
+    }
+}
+
+// Mirrors `program_local_root_introduction_compatibility_report_identity`.
+public machine root_introduction_compatibility_report_identity(
+    domain_tag: @[u8],
+    text_buf: @[u8],
+    requirement_identity: TextSpan,
+    qualification_identity: TextSpan,
+    carrier_identity: TextSpan,
+    schema: RootIntroductionSchema,
+    segments: @[TextSpan],
+    nodes: @[ScalarNodeKind],
+    intervals: @[IntervalMember]
+) -> u64
+    terminates?
+{
+    let h0: u64 = fnv1a_bytes_step(FNV1A_OFFSET_BASIS, domain_tag, 0u64, domain_tag.length);
+    let h1: u64 = hash_text_span(h0, text_buf, requirement_identity);
+    let h2: u64 = hash_text_span(h1, text_buf, qualification_identity);
+    let h3: u64 = hash_text_span(h2, text_buf, carrier_identity);
+    let h4: u64 = fnv1a_u32_le(h3, schema.argument_index);
+    let h5: u64 = fnv1a_u32_le(h4, schema.source_parameter_position);
+    let h6: u64 = fnv1a_u64_le(h5, schema.projection_report_fingerprint);
+    let h7: u64 = fnv1a_byte(h6, schema.algebra_kind);
+    let h8: u64 = hash_text_span(h7, text_buf, schema.algebra_parameter);
+    let h9: u64 = hash_capacity_body(h8, text_buf, schema, segments, nodes, intervals);
+    transition h9 == 0u64 {
+        true -> 1u64,
+        false -> h9
+    }
+}
