@@ -83,8 +83,44 @@ impl CaseSet {
     }
 
     pub(super) fn union(&self, other: &Self) -> Self {
-        if self == other {
-            return self.clone();
+        match (self, other) {
+            (Self::Single(a), Self::Single(b)) => {
+                return match a.cmp(b) {
+                    std::cmp::Ordering::Equal => Self::Single(*a),
+                    std::cmp::Ordering::Less => Self::Many(Arc::from([*a, *b])),
+                    std::cmp::Ordering::Greater => Self::Many(Arc::from([*b, *a])),
+                };
+            }
+            (Self::Single(x), Self::Many(slice)) => {
+                return match slice.binary_search(x) {
+                    Ok(_) => other.clone(),
+                    Err(pos) => {
+                        let mut merged = Vec::with_capacity(slice.len() + 1);
+                        merged.extend_from_slice(&slice[..pos]);
+                        merged.push(*x);
+                        merged.extend_from_slice(&slice[pos..]);
+                        Self::from_sorted_unique(merged)
+                    }
+                };
+            }
+            (Self::Many(slice), Self::Single(x)) => {
+                return match slice.binary_search(x) {
+                    Ok(_) => self.clone(),
+                    Err(pos) => {
+                        let mut merged = Vec::with_capacity(slice.len() + 1);
+                        merged.extend_from_slice(&slice[..pos]);
+                        merged.push(*x);
+                        merged.extend_from_slice(&slice[pos..]);
+                        Self::from_sorted_unique(merged)
+                    }
+                };
+            }
+            (Self::Many(left), Self::Many(right))
+                if Arc::ptr_eq(left, right) || *left == *right =>
+            {
+                return self.clone();
+            }
+            _ => {}
         }
         let left = self.as_slice();
         let right = other.as_slice();
@@ -181,6 +217,19 @@ impl CurrentCases {
         {
             return false;
         }
+        if self.zeroed.is_empty() {
+            for (idx, segment) in location.path.iter().enumerate() {
+                if let DescriptorPathSegment::Case(case) = segment
+                    && self
+                        .facts
+                        .get_by_parts(location.root, &location.path[..idx])
+                        .is_some_and(|active| !active.is_empty() && !active.contains(case))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
         let mut prefix = DescriptorLocation::whole(location.root);
         for segment in &location.path {
             if let DescriptorPathSegment::Case(case) = segment
@@ -261,22 +310,26 @@ fn valid_subject(
         }
         DescriptorFlowSource::Contents(query) => {
             let root = *machine.place_types.get(&query.root)?;
-            query.selected_type_using(replay.types, root, |carrier, path, original| {
-                if original {
-                    Some(machine.location_type_indexed(
-                        &replay.type_index,
-                        &DescriptorLocation {
-                            root: query.root,
-                            path: path.to_vec(),
-                        },
-                        None,
-                    ))
-                } else {
-                    replay
-                        .type_index
-                        .resolved_tip(carrier, path, |_, _, _| None)
-                }
-            })??
+            query.selected_type_using_indexed(
+                &replay.type_index,
+                root,
+                |carrier, path, original| {
+                    if original {
+                        Some(machine.location_type_indexed(
+                            &replay.type_index,
+                            &DescriptorLocation {
+                                root: query.root,
+                                path: path.to_vec(),
+                            },
+                            None,
+                        ))
+                    } else {
+                        replay
+                            .type_index
+                            .resolved_tip(carrier, path, |_, _, _| None)
+                    }
+                },
+            )??
         }
         DescriptorFlowSource::Unavailable(_) => return None,
     };
@@ -314,7 +367,7 @@ pub(crate) fn establish_zeroed(
         if !facts_clear {
             cases
                 .facts
-                .retain(|existing, _| !storage.contains(existing));
+                .retain_for_roots(&[storage.root], |existing, _| !storage.contains(existing));
         }
         retire_zeroed_location(&mut cases.zeroed, &storage);
         cases.zeroed.insert(storage, subtree);
@@ -341,7 +394,7 @@ pub(crate) fn establish_zeroed(
         if cases.facts.descendants(&subject).next().is_some() {
             cases
                 .facts
-                .retain(|existing, _| !subject.contains(existing));
+                .retain_for_roots(&[subject.root], |existing, _| !subject.contains(existing));
         }
         retire_zeroed_location(&mut cases.zeroed, &subject);
         cases.zeroed.insert(subject, subtree.clone());
@@ -447,17 +500,23 @@ pub(crate) fn establish_batch_validated(
         }
     }
     // Stable sort + last-write-wins matches sequential `establish_validated`.
-    entries.sort_by(|(a, _), (b, _)| a.cmp(b));
-    let mut deduped: Vec<(DescriptorLocation, CaseSet)> = Vec::with_capacity(entries.len());
-    for entry in entries {
-        if let Some(last) = deduped.last_mut()
-            && last.0 == entry.0
-        {
-            *last = entry;
-        } else {
-            deduped.push(entry);
+    let deduped: Vec<(DescriptorLocation, CaseSet)> = if entries.windows(2).all(|w| w[0].0 < w[1].0)
+    {
+        entries
+    } else {
+        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let mut deduped: Vec<(DescriptorLocation, CaseSet)> = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if let Some(last) = deduped.last_mut()
+                && last.0 == entry.0
+            {
+                *last = entry;
+            } else {
+                deduped.push(entry);
+            }
         }
-    }
+        deduped
+    };
     if deduped
         .iter()
         .any(|(target, set)| state.cases.facts.get(target) != Some(set))
@@ -546,8 +605,10 @@ fn selection(
         .map(|case| case.id)
         .filter(|case| *case != predicate.case)
         .collect::<Vec<_>>();
-    possible.sort_unstable();
-    possible.dedup();
+    if possible.len() > 1 {
+        possible.sort_unstable();
+        possible.dedup();
+    }
     if state.cases.copies.is_empty() {
         if let Some(known) = state.cases.lookup_case(&*replay.type_index, &storage) {
             possible.retain(|case| known.contains(case));
@@ -584,7 +645,12 @@ pub(crate) fn select(
                 return Some(false);
             }
             let possible = CaseSet::from_sorted_unique(possible);
-            if state.cases.lookup_case(&*replay.type_index, &subject) != Some(possible.clone()) {
+            if state
+                .cases
+                .lookup_case(&*replay.type_index, &subject)
+                .as_ref()
+                != Some(&possible)
+            {
                 let cases = Arc::make_mut(&mut state.cases);
                 if !cases.may_have_unowned_facts && !case_storage.owns_location(&subject) {
                     cases.may_have_unowned_facts = true;
@@ -599,7 +665,11 @@ pub(crate) fn select(
             }
             let possible = CaseSet::from_sorted_unique(possible);
             if !subjects.iter().all(|subject| {
-                state.cases.lookup_case(&*replay.type_index, subject) == Some(possible.clone())
+                state
+                    .cases
+                    .lookup_case(&*replay.type_index, subject)
+                    .as_ref()
+                    == Some(&possible)
             }) {
                 let cases = Arc::make_mut(&mut state.cases);
                 for subject in subjects {
@@ -644,8 +714,10 @@ pub(crate) fn assume(
             .map(|case| case.id)
             .filter(|case| *case != predicate.case)
             .collect::<Vec<_>>();
-        possible.sort_unstable();
-        possible.dedup();
+        if possible.len() > 1 {
+            possible.sort_unstable();
+            possible.dedup();
+        }
         (!possible.is_empty()).then(|| CaseSet::from_sorted_unique(possible))
     };
     if state.cases.copies.is_empty() {
@@ -1664,7 +1736,10 @@ pub(crate) fn transport<'locations>(
             }
         }
         if !assigned.is_empty() {
-            if derivations.len() > 1 {
+            if derivations.len() > 1
+                && assigned.len() > 1
+                && !assigned.windows(2).all(|w| w[0].0 < w[1].0)
+            {
                 assigned.sort_by(|(a, _), (b, _)| a.cmp(b));
                 let mut merged: Vec<(DescriptorLocation, CaseSet)> =
                     Vec::with_capacity(assigned.len());
@@ -1759,7 +1834,9 @@ pub(crate) fn retire_location(state: &mut State, written: &DescriptorLocation) {
     }
     let cases = Arc::make_mut(&mut state.cases);
     if facts_drop {
-        cases.facts.retain(|subject, _| !written.contains(subject));
+        cases
+            .facts
+            .retain_for_roots(&[written.root], |subject, _| !written.contains(subject));
     }
     if zeroed_changes {
         retire_zeroed_location(&mut cases.zeroed, written);
