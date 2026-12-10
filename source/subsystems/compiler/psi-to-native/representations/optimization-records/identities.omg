@@ -1,0 +1,191 @@
+// Domain-separated 32-byte canonical optimization identities.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/optimization-records/src/identities.rs` 1:1.
+
+use {wire}/digest_encoder.omg as de;
+
+public const IDENTITY_WIDTH: u64 = 32u64;
+
+public const DOMAIN_OPTIMIZATION_UNIT: u8 = 1u8;
+public const DOMAIN_OPTIMIZATION_VALIDATOR: u8 = 2u8;
+public const DOMAIN_ACCEPTED_OBLIGATION_FACT: u8 = 3u8;
+public const DOMAIN_OPTIMIZED_BOUNDARY_OCCURRENCE: u8 = 4u8;
+public const DOMAIN_OPTIMIZED_OPERATOR_OCCURRENCE: u8 = 5u8;
+public const DOMAIN_NATIVE_OPTIMIZATION_PROJECTION: u8 = 6u8;
+
+public data CanonicalIdentity [copy] {
+    bytes: [u8; 32];
+}
+
+public data CanonicalIdentityEncoder {
+    digest: |de|::DomainDigestEncoder;
+    remaining: u64;
+    overflowed: bool;
+}
+
+public data StreamDigestResult [copy] {
+    ok: bool;
+    identity: CanonicalIdentity;
+}
+
+machine init_domain(
+    enc: @mutable |de|::DomainDigestEncoder,
+    domain_kind: u8
+)
+    terminates?
+{
+    let d_unit: [u8; 36] = "omega.optimization-unit-identity.v1\0";
+    let d_val: [u8; 41] = "omega.optimization-validator-identity.v1\0";
+    let d_fact: [u8; 43] = "omega.accepted-obligation-fact-identity.v1\0";
+    let d_bnd: [u8; 48] = "omega.optimized-boundary-occurrence-identity.v2\0";
+    let d_op: [u8; 48] = "omega.optimized-operator-occurrence-identity.v2\0";
+    let d_proj: [u8; 49] = "omega.native-optimization-projection-identity.v3\0";
+    match {
+        domain_kind == DOMAIN_OPTIMIZATION_UNIT -> |de|::dde_init(enc, @d_unit[..]),
+        domain_kind == DOMAIN_OPTIMIZATION_VALIDATOR -> |de|::dde_init(enc, @d_val[..]),
+        domain_kind == DOMAIN_ACCEPTED_OBLIGATION_FACT -> |de|::dde_init(enc, @d_fact[..]),
+        domain_kind == DOMAIN_OPTIMIZED_BOUNDARY_OCCURRENCE -> |de|::dde_init(enc, @d_bnd[..]),
+        domain_kind == DOMAIN_OPTIMIZED_OPERATOR_OCCURRENCE -> |de|::dde_init(enc, @d_op[..]),
+        _ -> |de|::dde_init(enc, @d_proj[..])
+    };
+}
+
+public machine canonical_identity_from_bytes(
+    bytes: [u8; 32]
+) -> CanonicalIdentity {
+    CanonicalIdentity { bytes: bytes }
+}
+
+public machine identity_eq(
+    a: @CanonicalIdentity,
+    b: @CanonicalIdentity
+) -> bool
+    terminates?
+{
+    walk(a, b, 0u64)
+
+    machine walk(
+        a: @CanonicalIdentity,
+        b: @CanonicalIdentity,
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a.bytes[i] == b.bytes[i] {
+                    true -> walk(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine domain_identity_from_canonical(
+    enc: @mutable |de|::DomainDigestEncoder,
+    domain_kind: u8,
+    canonical: @[u8]
+) -> CanonicalIdentity
+    terminates?
+{
+    init_domain(enc, domain_kind);
+    |de|::dde_bytes(enc, canonical);
+    CanonicalIdentity { bytes: |de|::dde_finish(enc) }
+}
+
+public machine canonical_encoder_init(
+    stream: @mutable CanonicalIdentityEncoder,
+    domain_kind: u8,
+    canonical_len: u64
+)
+    terminates?
+{
+    init_domain(@mutable stream.digest, domain_kind);
+    |de|::dde_u64(@mutable stream.digest, canonical_len);
+    stream.remaining = canonical_len;
+    stream.overflowed = false;
+}
+
+public machine canonical_encoder_update(
+    stream: @mutable CanonicalIdentityEncoder,
+    bytes: @[u8]
+)
+    terminates?
+{
+    |de|::dde_raw(@mutable stream.digest, bytes);
+    match bytes.length <= stream.remaining {
+        true -> {
+            stream.remaining = stream.remaining - bytes.length;
+        },
+        _ -> {
+            stream.remaining = 0u64;
+            stream.overflowed = true;
+        }
+    };
+}
+
+public machine canonical_encoder_finish(
+    stream: @CanonicalIdentityEncoder
+) -> StreamDigestResult
+    terminates?
+{
+    StreamDigestResult {
+        ok: !stream.overflowed && stream.remaining == 0u64,
+        identity: CanonicalIdentity { bytes: |de|::dde_finish(@stream.digest) }
+    }
+}
+
+public machine optimization_unit_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    canonical: @[u8]
+) -> CanonicalIdentity
+    terminates?
+{
+    domain_identity_from_canonical(enc, DOMAIN_OPTIMIZATION_UNIT, canonical)
+}
+
+public machine optimization_validator_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    canonical: @[u8]
+) -> CanonicalIdentity
+    terminates?
+{
+    domain_identity_from_canonical(enc, DOMAIN_OPTIMIZATION_VALIDATOR, canonical)
+}
+
+public machine accepted_obligation_fact_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    canonical: @[u8]
+) -> CanonicalIdentity
+    terminates?
+{
+    domain_identity_from_canonical(enc, DOMAIN_ACCEPTED_OBLIGATION_FACT, canonical)
+}
+
+public machine optimized_boundary_occurrence_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    canonical: @[u8]
+) -> CanonicalIdentity
+    terminates?
+{
+    domain_identity_from_canonical(enc, DOMAIN_OPTIMIZED_BOUNDARY_OCCURRENCE, canonical)
+}
+
+public machine optimized_operator_occurrence_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    canonical: @[u8]
+) -> CanonicalIdentity
+    terminates?
+{
+    domain_identity_from_canonical(enc, DOMAIN_OPTIMIZED_OPERATOR_OCCURRENCE, canonical)
+}
+
+public machine native_optimization_projection_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    canonical: @[u8]
+) -> CanonicalIdentity
+    terminates?
+{
+    domain_identity_from_canonical(enc, DOMAIN_NATIVE_OPTIMIZATION_PROJECTION, canonical)
+}

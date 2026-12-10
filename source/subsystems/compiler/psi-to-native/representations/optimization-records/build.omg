@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use optimization_records_test.omg as ortest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_optimization_records" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|ortest|::OptimizationRecordsTests::run, |ortest|::with_opt_rec_bufs>();
+}

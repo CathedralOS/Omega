@@ -9,27 +9,51 @@
 
 const IDENTITY_WIDTH: usize = 32;
 
+#[inline]
 fn domain_digest(domain: &[u8], canonical: &[u8]) -> [u8; IDENTITY_WIDTH] {
     let mut digest = ::wire::digest_encoder::DomainDigestEncoder::new(domain);
     digest.bytes(canonical);
     digest.finish()
 }
 
-pub struct CanonicalIdentityEncoder(::wire::digest_encoder::DomainDigestEncoder);
+pub struct CanonicalIdentityEncoder {
+    digest: ::wire::digest_encoder::DomainDigestEncoder,
+    #[cfg(debug_assertions)]
+    remaining: u64,
+}
 
 impl CanonicalIdentityEncoder {
+    #[inline]
     fn new(domain: &[u8], canonical_len: u64) -> Self {
         let mut digest = ::wire::digest_encoder::DomainDigestEncoder::new(domain);
         digest.u64(canonical_len);
-        Self(digest)
+        Self {
+            digest,
+            #[cfg(debug_assertions)]
+            remaining: canonical_len,
+        }
     }
 
+    #[inline]
     pub fn update(&mut self, bytes: &[u8]) {
-        self.0.raw(bytes);
+        #[cfg(debug_assertions)]
+        {
+            self.remaining = self
+                .remaining
+                .checked_sub(bytes.len() as u64)
+                .expect("CanonicalIdentityEncoder received more bytes than declared canonical_len");
+        }
+        self.digest.raw(bytes);
     }
 
+    #[inline]
     fn finish(self) -> [u8; IDENTITY_WIDTH] {
-        self.0.finish()
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            self.remaining, 0,
+            "CanonicalIdentityEncoder finished with unconsumed declared canonical_len bytes"
+        );
+        self.digest.finish()
     }
 }
 
@@ -39,27 +63,33 @@ macro_rules! canonical_identity {
         pub struct $name([u8; IDENTITY_WIDTH]);
 
         impl $name {
+            #[inline]
             pub fn from_canonical_bytes(canonical: &[u8]) -> Self {
                 Self(domain_digest($domain, canonical))
             }
 
+            #[inline]
             pub fn canonical_encoder(canonical_len: u64) -> CanonicalIdentityEncoder {
                 CanonicalIdentityEncoder::new($domain, canonical_len)
             }
 
+            #[inline]
             pub fn from_canonical_encoder(encoder: CanonicalIdentityEncoder) -> Self {
                 Self(encoder.finish())
             }
 
+            #[inline]
             pub const fn from_bytes(bytes: [u8; IDENTITY_WIDTH]) -> Self {
                 Self(bytes)
             }
 
+            #[inline]
             pub const fn bytes(self) -> [u8; IDENTITY_WIDTH] {
                 self.0
             }
 
-            pub fn encode(self) -> [u8; IDENTITY_WIDTH] {
+            #[inline]
+            pub const fn encode(self) -> [u8; IDENTITY_WIDTH] {
                 self.0
             }
         }
@@ -110,5 +140,14 @@ mod tests {
             OptimizationUnitIdentity::from_canonical_encoder(encoder),
             OptimizationUnitIdentity::from_canonical_bytes(b"abcdef")
         );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "CanonicalIdentityEncoder")]
+    fn streamed_encoder_catches_length_mismatch_in_debug() {
+        let mut encoder = OptimizationUnitIdentity::canonical_encoder(5);
+        encoder.update(b"abcdef");
+        let _ = OptimizationUnitIdentity::from_canonical_encoder(encoder);
     }
 }

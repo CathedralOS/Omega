@@ -1,0 +1,223 @@
+// Unit tests for `source/subsystems/compiler/psi-to-native/representations/optimization-records/`.
+// Ports every test from `budget.rs` and `identities.rs`, plus byte-exact
+// little-endian encoding, u64::MAX boundary scaling, and streaming length accounting.
+
+use {wire}/digest_encoder.omg as de;
+use budget.omg as bgt;
+use identities.omg as ids;
+
+public data OptRecTestBufs {
+    enc: |de|::DomainDigestEncoder;
+    stream: |ids|::CanonicalIdentityEncoder;
+}
+
+public trait OptimizationRecordsTests {
+    machine run(
+        bufs: @mutable OptRecTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data OptRecTestFn = machine(bufs: @mutable OptRecTestBufs) crashes? Trap terminates?;
+
+public machine with_opt_rec_bufs<const Test: OptRecTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: OptRecTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_budgets_refuse_zero_axes(
+    bufs: @mutable OptRecTestBufs
+)
+    satisfies OptimizationRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    let _u: u64 = bufs.stream.remaining;
+    let r0: |bgt|::BudgetBuildResult = |bgt|::budget_new(0u64, 1u64, 1u64, 1u64, 1u64);
+    let r1: |bgt|::BudgetBuildResult = |bgt|::budget_new(1u64, 0u64, 1u64, 1u64, 1u64);
+    let r2: |bgt|::BudgetBuildResult = |bgt|::budget_new(1u64, 1u64, 0u64, 1u64, 1u64);
+    let r3: |bgt|::BudgetBuildResult = |bgt|::budget_new(1u64, 1u64, 1u64, 0u64, 1u64);
+    let r4: |bgt|::BudgetBuildResult = |bgt|::budget_new(1u64, 1u64, 1u64, 1u64, 0u64);
+    let ok: |bgt|::BudgetBuildResult = |bgt|::budget_new(1u64, 2u64, 3u64, 4u64, 5u64);
+    require_true(!r0.ok && !r1.ok && !r2.ok && !r3.ok && !r4.ok && ok.ok);
+}
+
+public machine test_extent_scaled_ceilings(
+    bufs: @mutable OptRecTestBufs
+)
+    satisfies OptimizationRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    let _u: u64 = bufs.stream.remaining;
+    let ref_ext: u64 = |bgt|::OPTIMIZATION_REFERENCE_EXTENT;
+    let b0: |bgt|::BudgetBuildResult = |bgt|::budget_new(10u64, 20u64, 30u64, 4u64, 5u64);
+    let b20: |bgt|::BudgetBuildResult = |bgt|::budget_new(20u64, 40u64, 60u64, 8u64, 10u64);
+    let b30: |bgt|::BudgetBuildResult = |bgt|::budget_new(30u64, 60u64, 90u64, 12u64, 15u64);
+    let lin: |bgt|::BudgetBuildResult = |bgt|::budget_new(1u64, 1u64, 2u64 * ref_ext, 1u64, 1u64);
+    let wide: |bgt|::BudgetBuildResult = |bgt|::budget_new(1u64, 1u64, 9223372036854775807u64, 1u64, 1u64);
+
+    let s0: |bgt|::OptimizationWorkBudget = |bgt|::budget_for_extent(b0.budget, 0u64);
+    let s1: |bgt|::OptimizationWorkBudget = |bgt|::budget_for_extent(b0.budget, ref_ext);
+    let s2: |bgt|::OptimizationWorkBudget = |bgt|::budget_for_extent(b0.budget, ref_ext + 1u64);
+    let s3: |bgt|::OptimizationWorkBudget = |bgt|::budget_for_extent(b0.budget, 3u64 * ref_ext);
+
+    let e_a: u64 = 1u64;
+    let e_b: u64 = ref_ext;
+    let e_c: u64 = 7u64 * ref_ext + 5u64;
+    let e_quad: u64 = 64u64 * ref_ext;
+    let linear_ok: bool = (2u64 * e_a) <= |bgt|::budget_for_extent(lin.budget, e_a).validation_steps && (2u64 * e_b) <= |bgt|::budget_for_extent(
+        lin.budget,
+        e_b
+    ).validation_steps && (2u64 * e_c) <= |bgt|::budget_for_extent(lin.budget, e_c).validation_steps && (e_quad * e_quad) > |bgt|::budget_for_extent(
+        lin.budget,
+        e_quad
+    ).validation_steps;
+
+    let sat_ok: bool = |bgt|::budget_for_extent(wide.budget, 3u64 * ref_ext).validation_steps == 18446744073709551615u64;
+    let max_ext_mult: u64 = |bgt|::extent_multiple(18446744073709551615u64);
+    let max_ext_ok: bool = max_ext_mult == 281474976710656u64;
+
+    require_true(b0.ok && b20.ok && b30.ok && lin.ok && wide.ok && |bgt|::budget_eq(s0, b0.budget) && |bgt|::budget_eq(s1, b0.budget) && |bgt|::budget_eq(
+        s2,
+        b20.budget
+    ) && |bgt|::budget_eq(s3, b30.budget) && linear_ok && sat_ok && max_ext_ok);
+}
+
+public machine test_usage_within_and_encoding(
+    bufs: @mutable OptRecTestBufs
+)
+    satisfies OptimizationRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    let _u: u64 = bufs.stream.remaining;
+    let br: |bgt|::BudgetBuildResult = |bgt|::budget_new(1u64, 2u64, 3u64, 4u64, 5u64);
+    let b: |bgt|::OptimizationWorkBudget = br.budget;
+    let def_ok: bool = |bgt|::usage_within(|bgt|::usage_default(), b);
+    let exact: |bgt|::OptimizationWorkUsage = |bgt|::OptimizationWorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 2u64,
+        validation_steps: 3u64,
+        commits: 4u64,
+        iterations: 5u64
+    };
+    let ex0: |bgt|::OptimizationWorkUsage = |bgt|::OptimizationWorkUsage {
+        rule_evaluations: 2u64,
+        candidates: 2u64,
+        validation_steps: 3u64,
+        commits: 4u64,
+        iterations: 5u64
+    };
+    let ex1: |bgt|::OptimizationWorkUsage = |bgt|::OptimizationWorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 3u64,
+        validation_steps: 3u64,
+        commits: 4u64,
+        iterations: 5u64
+    };
+    let ex2: |bgt|::OptimizationWorkUsage = |bgt|::OptimizationWorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 2u64,
+        validation_steps: 4u64,
+        commits: 4u64,
+        iterations: 5u64
+    };
+    let ex3: |bgt|::OptimizationWorkUsage = |bgt|::OptimizationWorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 2u64,
+        validation_steps: 3u64,
+        commits: 5u64,
+        iterations: 5u64
+    };
+    let ex4: |bgt|::OptimizationWorkUsage = |bgt|::OptimizationWorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 2u64,
+        validation_steps: 3u64,
+        commits: 4u64,
+        iterations: 6u64
+    };
+
+    let b_enc: [u8; 40] = |bgt|::budget_encode(b);
+    let u_enc: [u8; 40] = |bgt|::usage_encode(exact);
+    let enc_ok: bool = b_enc[0u64] == 1u8 && b_enc[1u64] == 0u8 && b_enc[8u64] == 2u8 && b_enc[16u64] == 3u8 && b_enc[24u64] == 4u8 && b_enc[32u64] == 5u8
+        && u_enc[0u64] == 1u8 && u_enc[8u64] == 2u8 && u_enc[16u64] == 3u8 && u_enc[24u64] == 4u8 && u_enc[32u64] == 5u8 && u_enc[39u64] == 0u8;
+
+    require_true(br.ok && def_ok && |bgt|::usage_within(exact, b) && !|bgt|::usage_within(ex0, b) && !|bgt|::usage_within(ex1, b) && !|bgt|::usage_within(
+        ex2,
+        b
+    ) && !|bgt|::usage_within(ex3, b) && !|bgt|::usage_within(ex4, b) && enc_ok);
+}
+
+public machine test_identity_domains_are_distinct(
+    bufs: @mutable OptRecTestBufs
+)
+    satisfies OptimizationRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    let same: [u8; 4] = "same";
+    let d0: |ids|::CanonicalIdentity = |ids|::optimization_unit_identity(@mutable bufs.enc, @same[..]);
+    let d1: |ids|::CanonicalIdentity = |ids|::optimization_validator_identity(@mutable bufs.enc, @same[..]);
+    let d2: |ids|::CanonicalIdentity = |ids|::accepted_obligation_fact_identity(@mutable bufs.enc, @same[..]);
+    let d3: |ids|::CanonicalIdentity = |ids|::optimized_boundary_occurrence_identity(@mutable bufs.enc, @same[..]);
+    let d4: |ids|::CanonicalIdentity = |ids|::optimized_operator_occurrence_identity(@mutable bufs.enc, @same[..]);
+    let d5: |ids|::CanonicalIdentity = |ids|::native_optimization_projection_identity(@mutable bufs.enc, @same[..]);
+
+    let distinct: bool = !|ids|::identity_eq(@d0, @d1) && !|ids|::identity_eq(@d0, @d2) && !|ids|::identity_eq(@d0, @d3) && !|ids|::identity_eq(@d0, @d4)
+        && !|ids|::identity_eq(@d0, @d5) && !|ids|::identity_eq(@d1, @d2) && !|ids|::identity_eq(@d1, @d3) && !|ids|::identity_eq(@d1, @d4) && !|ids|::identity_eq(
+        @d1,
+        @d5
+    ) && !|ids|::identity_eq(@d2, @d3) && !|ids|::identity_eq(@d2, @d4) && !|ids|::identity_eq(@d2, @d5) && !|ids|::identity_eq(@d3, @d4) && !|ids|::identity_eq(
+        @d3,
+        @d5
+    ) && !|ids|::identity_eq(@d4, @d5);
+    require_true(distinct);
+}
+
+public machine test_streamed_and_contiguous_digests_agree(
+    bufs: @mutable OptRecTestBufs
+)
+    satisfies OptimizationRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    let p1: [u8; 3] = "abc";
+    let p2: [u8; 3] = "def";
+    let full: [u8; 6] = "abcdef";
+
+    |ids|::canonical_encoder_init(@mutable bufs.stream, |ids|::DOMAIN_OPTIMIZATION_UNIT, 6u64);
+    |ids|::canonical_encoder_update(@mutable bufs.stream, @p1[..]);
+    |ids|::canonical_encoder_update(@mutable bufs.stream, @p2[..]);
+    let streamed: |ids|::StreamDigestResult = |ids|::canonical_encoder_finish(@bufs.stream);
+    let contig: |ids|::CanonicalIdentity = |ids|::optimization_unit_identity(@mutable bufs.enc, @full[..]);
+
+    // Mismatched declared length must report ok == false.
+    |ids|::canonical_encoder_init(@mutable bufs.stream, |ids|::DOMAIN_OPTIMIZATION_UNIT, 5u64);
+    |ids|::canonical_encoder_update(@mutable bufs.stream, @full[..]);
+    let bad_len: |ids|::StreamDigestResult = |ids|::canonical_encoder_finish(@bufs.stream);
+
+    require_true(streamed.ok && |ids|::identity_eq(@streamed.identity, @contig) && !bad_len.ok);
+}

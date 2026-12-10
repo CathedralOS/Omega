@@ -1,0 +1,159 @@
+// Native optimization work budgets and usage accounting.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/optimization-records/src/budget.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const OPTIMIZATION_REFERENCE_EXTENT: u64 = 65536u64;
+public const WORK_COUNTERS_ENCODED_LEN: u64 = 40u64;
+
+public data OptimizationWorkBudget [copy] {
+    rule_evaluations: u64;
+    candidates: u64;
+    validation_steps: u64;
+    commits: u64;
+    iterations: u64;
+}
+
+public data BudgetBuildResult [copy] {
+    ok: bool;
+    budget: OptimizationWorkBudget;
+}
+
+public data OptimizationWorkUsage [copy] {
+    rule_evaluations: u64;
+    candidates: u64;
+    validation_steps: u64;
+    commits: u64;
+    iterations: u64;
+}
+
+public machine budget_zero(
+) -> OptimizationWorkBudget {
+    OptimizationWorkBudget {
+        rule_evaluations: 0u64,
+        candidates: 0u64,
+        validation_steps: 0u64,
+        commits: 0u64,
+        iterations: 0u64
+    }
+}
+
+public machine budget_new(
+    rule_evaluations: u64,
+    candidates: u64,
+    validation_steps: u64,
+    commits: u64,
+    iterations: u64
+) -> BudgetBuildResult {
+    let any_zero: bool = rule_evaluations == 0u64 || candidates == 0u64 || validation_steps == 0u64 || commits == 0u64 || iterations == 0u64;
+    match any_zero {
+        true -> BudgetBuildResult { ok: false, budget: budget_zero() },
+        _ ->
+            BudgetBuildResult {
+                ok: true,
+                budget: OptimizationWorkBudget {
+                    rule_evaluations: rule_evaluations,
+                    candidates: candidates,
+                    validation_steps: validation_steps,
+                    commits: commits,
+                    iterations: iterations
+                }
+            }
+    }
+}
+
+public machine extent_multiple(
+    extent: u64
+) -> u64 {
+    match extent == 0u64 {
+        true -> 1u64,
+        _ -> ((extent - 1u64) >> 16u64) +| 1u64
+    }
+}
+
+public machine budget_for_extent(
+    budget: OptimizationWorkBudget,
+    extent: u64
+) -> OptimizationWorkBudget {
+    let multiple: u64 = extent_multiple(extent);
+    OptimizationWorkBudget {
+        rule_evaluations: budget.rule_evaluations *| multiple,
+        candidates: budget.candidates *| multiple,
+        validation_steps: budget.validation_steps *| multiple,
+        commits: budget.commits *| multiple,
+        iterations: budget.iterations *| multiple
+    }
+}
+
+public machine budget_eq(
+    a: OptimizationWorkBudget,
+    b: OptimizationWorkBudget
+) -> bool {
+    a.rule_evaluations == b.rule_evaluations && a.candidates == b.candidates && a.validation_steps == b.validation_steps && a.commits == b.commits
+        && a.iterations == b.iterations
+}
+
+public machine usage_default(
+) -> OptimizationWorkUsage {
+    OptimizationWorkUsage {
+        rule_evaluations: 0u64,
+        candidates: 0u64,
+        validation_steps: 0u64,
+        commits: 0u64,
+        iterations: 0u64
+    }
+}
+
+public machine usage_within(
+    usage: OptimizationWorkUsage,
+    budget: OptimizationWorkBudget
+) -> bool {
+    usage.rule_evaluations <= budget.rule_evaluations && usage.candidates <= budget.candidates && usage.validation_steps <= budget.validation_steps
+        && usage.commits <= budget.commits && usage.iterations <= budget.iterations
+}
+
+machine write_le_u64_at(
+    out: @mutable [u8; 40],
+    offset: u64,
+    value: u64
+)
+    requires offset <= 32u64
+{
+    let le: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    out[offset] = le[0u64];
+    out[offset + 1u64] = le[1u64];
+    out[offset + 2u64] = le[2u64];
+    out[offset + 3u64] = le[3u64];
+    out[offset + 4u64] = le[4u64];
+    out[offset + 5u64] = le[5u64];
+    out[offset + 6u64] = le[6u64];
+    out[offset + 7u64] = le[7u64];
+}
+
+machine encode_work_counters(
+    f0: u64,
+    f1: u64,
+    f2: u64,
+    f3: u64,
+    f4: u64
+) -> [u8; 40] {
+    mutable out: [u8; 40];
+    write_le_u64_at(@mutable out, 0u64, f0);
+    write_le_u64_at(@mutable out, 8u64, f1);
+    write_le_u64_at(@mutable out, 16u64, f2);
+    write_le_u64_at(@mutable out, 24u64, f3);
+    write_le_u64_at(@mutable out, 32u64, f4);
+    out
+}
+
+public machine budget_encode(
+    budget: OptimizationWorkBudget
+) -> [u8; 40] {
+    encode_work_counters(budget.rule_evaluations, budget.candidates, budget.validation_steps, budget.commits, budget.iterations)
+}
+
+public machine usage_encode(
+    usage: OptimizationWorkUsage
+) -> [u8; 40] {
+    encode_work_counters(usage.rule_evaluations, usage.candidates, usage.validation_steps, usage.commits, usage.iterations)
+}
