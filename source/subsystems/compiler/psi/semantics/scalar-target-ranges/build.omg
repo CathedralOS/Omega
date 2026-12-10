@@ -1,0 +1,8 @@
+use scalar_target_ranges_test.omg as strtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_scalar_target_ranges" };
+    _ = builder.tests.group::<|strtest|::PsiSemanticsScalarTargetRangesTests::run>();
+}

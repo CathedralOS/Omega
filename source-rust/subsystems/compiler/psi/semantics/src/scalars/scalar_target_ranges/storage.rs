@@ -114,8 +114,10 @@ impl<'r> StorageValues<'r> {
                 }
             }
         }
-        values.sort_unstable();
-        values.dedup();
+        if values.len() > 1 {
+            values.sort_unstable();
+            values.dedup();
+        }
         (!values.is_empty()).then_some(values)
     }
 }

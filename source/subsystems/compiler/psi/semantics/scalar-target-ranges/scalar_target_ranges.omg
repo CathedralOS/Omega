@@ -1,0 +1,246 @@
+// Target scalar range requirement classification and unsigned RPN interval
+// evaluation for ground arithmetic proofs.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_target_ranges/scalar_target_ranges.rs`.
+
+use guards.omg as gd;
+
+public const GOAL_EXACT_ARITH: u8 = 0u8;
+public const GOAL_EXACT_CAST: u8 = 1u8;
+public const GOAL_UNSIGNED_DIVISOR: u8 = 2u8;
+public const GOAL_SHIFT_COUNT: u8 = 3u8;
+
+public data RangeRequirement [copy] {
+    applicable: bool;
+    is_address_model: bool;
+    min_val: u64;
+    max_val: u64;
+    zero_admitted: bool;
+}
+
+public data Interval [copy] {
+    low: u64;
+    high: u64;
+}
+
+public data EvalIntervalResult [copy] {
+    ok: bool;
+    interval: Interval;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a >= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+// Mirrors the canonical goal -> `ScalarRangeRequirement` + `zero_admitted` dispatch
+// in `target_scalar_ranges_from`.
+public machine classify_unsigned_goal_requirement(
+    goal_kind: u8,
+    is_address: bool,
+    carrier_bits: u64,
+    carrier_max: u64
+) -> RangeRequirement {
+    transition (goal_kind == GOAL_EXACT_ARITH || goal_kind == GOAL_EXACT_CAST) {
+        true -> {
+            transition (is_address) {
+                true -> RangeRequirement {
+                        applicable: true,
+                        is_address_model: true,
+                        min_val: 0u64,
+                        max_val: 0u64,
+                        zero_admitted: true
+                    },
+                false -> RangeRequirement {
+                        applicable: true,
+                        is_address_model: false,
+                        min_val: 0u64,
+                        max_val: carrier_max,
+                        zero_admitted: true
+                    }
+            }
+        },
+        false -> {
+            transition (goal_kind == GOAL_UNSIGNED_DIVISOR) {
+                true -> {
+                    transition (is_address || carrier_max == 0u64) {
+                        true -> RangeRequirement {
+                                applicable: false,
+                                is_address_model: false,
+                                min_val: 0u64,
+                                max_val: 0u64,
+                                zero_admitted: false
+                            },
+                        false -> RangeRequirement {
+                                applicable: true,
+                                is_address_model: false,
+                                min_val: 1u64,
+                                max_val: carrier_max,
+                                zero_admitted: false
+                            }
+                    }
+                },
+                false -> {
+                    transition (goal_kind == GOAL_SHIFT_COUNT && carrier_bits > 0u64) {
+                        true -> RangeRequirement {
+                                applicable: true,
+                                is_address_model: false,
+                                min_val: 0u64,
+                                max_val: carrier_bits - 1u64,
+                                zero_admitted: true
+                            },
+                        false -> RangeRequirement {
+                                applicable: false,
+                                is_address_model: false,
+                                min_val: 0u64,
+                                max_val: 0u64,
+                                zero_admitted: false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Evaluates unsigned RPN interval steps (`Literal`, `Add`, `Subtract`,
+// `Interval`, `Intersect`, `Union`) used by `proves_fixed_range`.
+machine eval_rpn_loop(
+    steps: @[|gd|::StepRow],
+    step_len: u64,
+    idx: u64,
+    stack: @mutable [Interval],
+    sp: u64
+) -> EvalIntervalResult
+    requires step_len <= steps.length && sp <= stack.length
+    terminates?
+{
+    transition (idx >= step_len) {
+        true -> {
+            transition (sp == 1u64) {
+                true -> EvalIntervalResult { ok: true, interval: stack[0u64] },
+                false -> EvalIntervalResult { ok: false, interval: Interval { low: 0u64, high: 0u64 } }
+            }
+        },
+        false -> {
+            let st: |gd|::StepRow = steps[idx];
+            transition (st.kind == |gd|::STEP_LITERAL) {
+                true -> {
+                    transition (sp >= stack.length) {
+                        true -> EvalIntervalResult { ok: false, interval: Interval { low: 0u64, high: 0u64 } },
+                        false -> {
+                            stack[sp] = Interval { low: st.value, high: st.value };
+                            eval_rpn_loop(steps, step_len, idx + 1u64, stack, sp + 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    transition (sp < 2u64) {
+                        true -> EvalIntervalResult { ok: false, interval: Interval { low: 0u64, high: 0u64 } },
+                        false -> {
+                            let a: Interval = stack[sp - 2u64];
+                            let b: Interval = stack[sp - 1u64];
+                            let res: EvalIntervalResult = apply_binary_interval_step(st.kind, a, b);
+                            transition (!res.ok) {
+                                true -> res,
+                                false -> {
+                                    stack[sp - 2u64] = res.interval;
+                                    eval_rpn_loop(steps, step_len, idx + 1u64, stack, sp - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_binary_interval_step(
+    kind: u8,
+    a: Interval,
+    b: Interval
+) -> EvalIntervalResult {
+    let umax: u64 = 18446744073709551615u64;
+    let al: u64 = a.low;
+    let ah: u64 = a.high;
+    let bl: u64 = b.low;
+    let bh: u64 = b.high;
+    transition (kind == |gd|::STEP_ADD) {
+        true -> {
+            transition (al > umax - bl || ah > umax - bh) {
+                true -> EvalIntervalResult { ok: false, interval: Interval { low: 0u64, high: 0u64 } },
+                false -> EvalIntervalResult { ok: true, interval: Interval { low: al + bl, high: ah + bh } }
+            }
+        },
+        false -> {
+            transition (kind == |gd|::STEP_SUBTRACT) {
+                true -> {
+                    transition (al < bh || ah < bl) {
+                        true -> EvalIntervalResult { ok: false, interval: Interval { low: 0u64, high: 0u64 } },
+                        false -> EvalIntervalResult { ok: true, interval: Interval { low: al - bh, high: ah - bl } }
+                    }
+                },
+                false -> {
+                    transition (kind == |gd|::STEP_INTERVAL) {
+                        true -> {
+                            transition (al > bh) {
+                                true -> EvalIntervalResult { ok: false, interval: Interval { low: 0u64, high: 0u64 } },
+                                false -> EvalIntervalResult { ok: true, interval: Interval { low: al, high: bh } }
+                            }
+                        },
+                        false -> {
+                            transition (kind == |gd|::STEP_INTERSECT) {
+                                true -> {
+                                    let lo: u64 = max_u64(al, bl);
+                                    let hi: u64 = min_u64(ah, bh);
+                                    transition (lo > hi) {
+                                        true -> EvalIntervalResult { ok: false, interval: Interval { low: 0u64, high: 0u64 } },
+                                        false -> EvalIntervalResult { ok: true, interval: Interval { low: lo, high: hi } }
+                                    }
+                                },
+                                false -> {
+                                    transition (kind == |gd|::STEP_UNION) {
+                                        true -> EvalIntervalResult {
+                                                ok: true,
+                                                interval: Interval { low: min_u64(al, bl), high: max_u64(ah, bh) }
+                                            },
+                                        false -> EvalIntervalResult { ok: false, interval: Interval { low: 0u64, high: 0u64 } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine proves_fixed_unsigned_range(
+    steps: @[|gd|::StepRow],
+    step_len: u64,
+    stack: @mutable [Interval],
+    min_req: u64,
+    max_req: u64
+) -> bool
+    requires step_len <= steps.length
+    terminates?
+{
+    let res: EvalIntervalResult = eval_rpn_loop(steps, step_len, 0u64, stack, 0u64);
+    res.ok && res.interval.low >= min_req && res.interval.high <= max_req
+}

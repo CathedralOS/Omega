@@ -125,11 +125,14 @@ fn layout_call_conditions_from(
                 } else {
                     Vec::new()
                 };
-            let substitution_refs: Vec<(ValueId, &ScalarTerm)> =
-                substitutions.iter().map(|(id, term)| (*id, term)).collect();
             for (clause, obligation) in clauses.iter().zip(obligations) {
-                let substituted = if !substitution_refs.is_empty() {
-                    substitute_scalar_values(clause, &substitution_refs)
+                let substituted = if !substitutions.is_empty() {
+                    substitute_scalar_values(clause, &|id| {
+                        substitutions
+                            .iter()
+                            .find(|(target, _)| *target == id)
+                            .map(|(_, term)| term)
+                    })
                 } else {
                     None
                 };
@@ -180,9 +183,11 @@ fn layout_call_conditions_from(
             }
         }
     }
-    conditions.sort_unstable_by_key(|(obligation, _)| *obligation);
-    if conditions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err("layout call requirements reuse an obligation identity");
+    if conditions.len() > 1 {
+        conditions.sort_unstable_by_key(|(obligation, _)| *obligation);
+        if conditions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("layout call requirements reuse an obligation identity");
+        }
     }
     Ok(conditions)
 }
@@ -323,61 +328,57 @@ fn substitute_scalar_value(
     target: ValueId,
     replacement: &ScalarTerm,
 ) -> Option<Proposition> {
-    substitute_scalar_values(proposition, &[(target, replacement)])
+    substitute_scalar_values(proposition, &|id| (id == target).then_some(replacement))
 }
 
-fn substitute_scalar_values(
+fn substitute_scalar_values<'a>(
     proposition: &Proposition,
-    substitutions: &[(ValueId, &ScalarTerm)],
+    lookup: &impl Fn(ValueId) -> Option<&'a ScalarTerm>,
 ) -> Option<Proposition> {
     Some(match proposition {
         Proposition::Truth => Proposition::Truth,
         Proposition::Falsehood => Proposition::Falsehood,
         Proposition::Equal(left, right) => Proposition::Equal(
-            substitute_scalar_term(left, substitutions)?,
-            substitute_scalar_term(right, substitutions)?,
+            substitute_scalar_term(left, lookup)?,
+            substitute_scalar_term(right, lookup)?,
         ),
         Proposition::LessThan(left, right) => Proposition::LessThan(
-            substitute_scalar_term(left, substitutions)?,
-            substitute_scalar_term(right, substitutions)?,
+            substitute_scalar_term(left, lookup)?,
+            substitute_scalar_term(right, lookup)?,
         ),
         Proposition::LessOrEqual(left, right) => Proposition::LessOrEqual(
-            substitute_scalar_term(left, substitutions)?,
-            substitute_scalar_term(right, substitutions)?,
+            substitute_scalar_term(left, lookup)?,
+            substitute_scalar_term(right, lookup)?,
         ),
         Proposition::Conjunction(parts) => Proposition::Conjunction(
             parts
                 .iter()
-                .map(|part| substitute_scalar_values(part, substitutions))
+                .map(|part| substitute_scalar_values(part, lookup))
                 .collect::<Option<Vec<_>>>()?,
         ),
         Proposition::Disjunction(parts) => Proposition::Disjunction(
             parts
                 .iter()
-                .map(|part| substitute_scalar_values(part, substitutions))
+                .map(|part| substitute_scalar_values(part, lookup))
                 .collect::<Option<Vec<_>>>()?,
         ),
         Proposition::Implication {
             premise,
             conclusion,
         } => Proposition::Implication {
-            premise: Box::new(substitute_scalar_values(premise, substitutions)?),
-            conclusion: Box::new(substitute_scalar_values(conclusion, substitutions)?),
+            premise: Box::new(substitute_scalar_values(premise, lookup)?),
+            conclusion: Box::new(substitute_scalar_values(conclusion, lookup)?),
         },
         _ => return None,
     })
 }
 
-fn substitute_scalar_term(
+fn substitute_scalar_term<'a>(
     term: &ScalarTerm,
-    substitutions: &[(ValueId, &ScalarTerm)],
+    lookup: &impl Fn(ValueId) -> Option<&'a ScalarTerm>,
 ) -> Option<ScalarTerm> {
     Some(match term {
-        ScalarTerm::Value { id, .. } => substitutions
-            .iter()
-            .find(|(target, _)| target == id)?
-            .1
-            .clone(),
+        ScalarTerm::Value { id, .. } => lookup(*id)?.clone(),
         ScalarTerm::Integer { .. } | ScalarTerm::Boolean(_) | ScalarTerm::Application { .. } => {
             term.clone()
         }
