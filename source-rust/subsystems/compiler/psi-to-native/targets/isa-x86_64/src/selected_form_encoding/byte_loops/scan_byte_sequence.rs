@@ -35,11 +35,17 @@ enum Op {
 
 fn encode_bytes(predicate: ByteSequencePredicate, regs: [u8; 5]) -> Result<Vec<u8>, Error> {
     let [base, count, cur, byte, res] = regs;
-    let mut s: Vec<(Option<Label>, Op)> = vec![
+    let cap = match predicate {
+        ByteSequencePredicate::NonEmpty => 5,
+        ByteSequencePredicate::ValidUtf8 => 160,
+        _ => 16,
+    };
+    let mut s: Vec<(Option<Label>, Op)> = Vec::with_capacity(cap);
+    s.extend([
         (None, Op::Zero(cur)),
         (None, Op::Zero(byte)),
         (None, Op::Zero(res)),
-    ];
+    ]);
     let cmp_br = |s: &mut Vec<(Option<Label>, Op)>, lbl, r, imm, cc, tgt| {
         s.push((lbl, Op::CmpImm8(r, imm)));
         s.push((None, Op::Jcc(cc, tgt)));

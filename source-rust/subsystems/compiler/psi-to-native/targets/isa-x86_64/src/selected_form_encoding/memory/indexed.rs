@@ -86,35 +86,52 @@ fn request(
     })
 }
 
-fn encode_bytes(req: IndexedRequest) -> Vec<u8> {
+fn encode_bytes(req: IndexedRequest) -> ([u8; 11], usize) {
     let [base, index, reg] = req.regs;
-    let mut bytes = Vec::with_capacity(10);
+    let mut buf = [0u8; 11];
+    let mut len = 0usize;
+    let mut push = |b: u8| {
+        buf[len] = b;
+        len += 1;
+    };
     if req.is_store {
         if req.width == 2 {
-            bytes.push(0x66);
+            push(0x66);
         }
         let rex_b = rex(req.width == 8, reg, index, base);
         if rex_b != 0x40 || (req.width == 1 && reg >= 4) {
-            bytes.push(rex_b);
+            push(rex_b);
         }
-        bytes.push(if req.width == 1 { 0x88 } else { 0x89 });
+        push(if req.width == 1 { 0x88 } else { 0x89 });
     } else if req.signed {
-        bytes.push(rex(true, reg, index, base));
+        push(rex(true, reg, index, base));
         match req.width {
-            1 => bytes.extend([0x0f, 0xbe]),
-            2 => bytes.extend([0x0f, 0xbf]),
-            4 => bytes.push(0x63),
+            1 => {
+                push(0x0f);
+                push(0xbe);
+            }
+            2 => {
+                push(0x0f);
+                push(0xbf);
+            }
+            4 => push(0x63),
             _ => unreachable!("validated non-8 signed width"),
         }
     } else {
         let rex_b = rex(req.width == 8, reg, index, base);
         if rex_b != 0x40 {
-            bytes.push(rex_b);
+            push(rex_b);
         }
         match req.width {
-            1 => bytes.extend([0x0f, 0xb6]),
-            2 => bytes.extend([0x0f, 0xb7]),
-            _ => bytes.push(0x8b),
+            1 => {
+                push(0x0f);
+                push(0xb6);
+            }
+            2 => {
+                push(0x0f);
+                push(0xb7);
+            }
+            _ => push(0x8b),
         }
     }
     let mode = if req.disp == 0 && base & 7 != 5 {
@@ -124,14 +141,18 @@ fn encode_bytes(req: IndexedRequest) -> Vec<u8> {
     } else {
         2
     };
-    bytes.push(modrm(mode, reg, 4));
-    bytes.push(((req.scale.trailing_zeros() as u8) << 6) | ((index & 7) << 3) | (base & 7));
+    push(modrm(mode, reg, 4));
+    push(((req.scale.trailing_zeros() as u8) << 6) | ((index & 7) << 3) | (base & 7));
     match mode {
         0 => {}
-        1 => bytes.push(req.disp as u8),
-        _ => bytes.extend(req.disp.to_le_bytes()),
+        1 => push(req.disp as u8),
+        _ => {
+            for b in req.disp.to_le_bytes() {
+                push(b);
+            }
+        }
     }
-    bytes
+    (buf, len)
 }
 
 fn finish(
@@ -200,7 +221,8 @@ pub(super) fn encode(
     displacement: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let req = request(physical, kind, alternative, operands, displacement)?;
-    Ok(finish(req, operands, encode_bytes(req)))
+    let (buf, len) = encode_bytes(req);
+    Ok(finish(req, operands, buf[..len].to_vec()))
 }
 
 pub(super) fn validate(
@@ -215,7 +237,8 @@ pub(super) fn validate(
     if bytes.is_empty() {
         return Err(Error::MalformedEncoding);
     }
-    if bytes != encode_bytes(req) {
+    let (buf, len) = encode_bytes(req);
+    if bytes != &buf[..len] {
         return Err(Error::EncodedFormMismatch);
     }
     Ok(finish(req, operands, bytes.to_vec()))

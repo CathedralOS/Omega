@@ -90,7 +90,7 @@ fn assemble_with_fast_path(
 ) -> Result<Vec<u8>, Error> {
     let slow_bytes = assemble(slow_plan)?;
     let mut bytes = Vec::with_capacity(96 + slow_bytes.len());
-    let mut done_patches = Vec::new();
+    let mut done_patches = Vec::with_capacity(5);
     let emit_branch_done = |bytes: &mut Vec<u8>, done_patches: &mut Vec<usize>| {
         bytes.push(0xe9);
         done_patches.push(bytes.len());
@@ -103,23 +103,19 @@ fn assemble_with_fast_path(
         bytes.extend([rex64(0, 0, scratch), 0x81, modrm(3, 4, scratch)]);
         bytes.extend((-0x101_i32).to_le_bytes());
         cmp_imm32(&mut bytes, scratch, 8);
-        let mut hit = Vec::with_capacity(16);
-        append_load_fast(&mut hit, address, result, 8);
-        hit.extend([0xe9, 0, 0, 0, 0]);
-        bytes.extend([0x75, hit.len() as u8]);
-        let patch_offset = bytes.len() + hit.len() - 4;
-        bytes.extend_from_slice(&hit);
-        done_patches.push(patch_offset);
+        let jnz_pos = bytes.len();
+        bytes.extend([0x75, 0]);
+        append_load_fast(&mut bytes, address, result, 8);
+        emit_branch_done(&mut bytes, &mut done_patches);
+        bytes[jnz_pos + 1] = (bytes.len() - (jnz_pos + 2)) as u8;
 
         for kind in [4_u16, 260, 2, 1] {
             cmp_imm32(&mut bytes, codec, i32::from(kind));
-            let mut hit = Vec::with_capacity(16);
-            append_load_fast(&mut hit, address, result, kind);
-            hit.extend([0xe9, 0, 0, 0, 0]);
-            bytes.extend([0x75, hit.len() as u8]);
-            let patch_offset = bytes.len() + hit.len() - 4;
-            bytes.extend_from_slice(&hit);
-            done_patches.push(patch_offset);
+            let jnz_pos = bytes.len();
+            bytes.extend([0x75, 0]);
+            append_load_fast(&mut bytes, address, result, kind);
+            emit_branch_done(&mut bytes, &mut done_patches);
+            bytes[jnz_pos + 1] = (bytes.len() - (jnz_pos + 2)) as u8;
         }
     } else {
         let [address, codec, value, scratch, _, _] = regs;
@@ -129,21 +125,11 @@ fn assemble_with_fast_path(
         bytes.extend((-0x101_i32).to_le_bytes());
         for width in [8_u8, 4, 2, 1] {
             cmp_imm32(&mut bytes, scratch, i32::from(width));
-            let mut hit = Vec::with_capacity(16);
-            append_store_fast(&mut hit, address, value, width);
-            if width != 1 {
-                hit.extend([0xe9, 0, 0, 0, 0]);
-                bytes.extend([0x75, hit.len() as u8]);
-                let patch_offset = bytes.len() + hit.len() - 4;
-                bytes.extend_from_slice(&hit);
-                done_patches.push(patch_offset);
-            } else {
-                // On width == 1, if not equal fall through straight into slow_bytes;
-                // if equal, jump over slow_bytes after the store.
-                bytes.extend([0x75, (hit.len() + 5) as u8]);
-                bytes.extend_from_slice(&hit);
-                emit_branch_done(&mut bytes, &mut done_patches);
-            }
+            let jnz_pos = bytes.len();
+            bytes.extend([0x75, 0]);
+            append_store_fast(&mut bytes, address, value, width);
+            emit_branch_done(&mut bytes, &mut done_patches);
+            bytes[jnz_pos + 1] = (bytes.len() - (jnz_pos + 2)) as u8;
         }
     }
     let done_pos = bytes.len() + slow_bytes.len();
@@ -158,7 +144,7 @@ fn assemble_with_fast_path(
 
 fn assemble(plan: &[Step]) -> Result<Vec<u8>, Error> {
     let mut offsets = Vec::with_capacity(plan.len());
-    let mut patches: Vec<(usize, usize)> = Vec::new();
+    let mut patches: Vec<(usize, usize)> = Vec::with_capacity(plan.len().min(8));
     let mut bytes = Vec::with_capacity(plan.len() * 8);
     let push_jmp =
         |bytes: &mut Vec<u8>, patches: &mut Vec<(usize, usize)>, prefix: &[u8], target: usize| {

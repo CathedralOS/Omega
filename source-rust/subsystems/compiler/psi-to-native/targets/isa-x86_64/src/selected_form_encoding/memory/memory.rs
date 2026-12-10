@@ -447,7 +447,7 @@ pub fn validate_x86_64_selected_memory_form(
             return Err(Error::EncodedFormMismatch);
         }
         return Ok(ValidatedX86_64SelectedFormEncoding {
-            bytes: bytes.to_vec(),
+            bytes: expected,
             footprint,
         });
     }
@@ -460,7 +460,7 @@ pub fn validate_x86_64_selected_memory_form(
         return Err(Error::EncodedFormMismatch);
     }
     Ok(ValidatedX86_64SelectedFormEncoding {
-        bytes: bytes.to_vec(),
+        bytes: expected,
         footprint,
     })
 }
