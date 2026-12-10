@@ -1,0 +1,242 @@
+// 1:1 Omega port of `unknown_owned_claims`, `intrinsic_claim_required`,
+// `ClaimRoster` 3-color cycle-detecting reachability, and
+// `zero_establishes_linear_claim` from `structural/owned_structure/`.
+// Multiplicity tags: 0 = Unrestricted (copyable), 1 = Affine, 2 = Linear
+// Shape tags:
+// 0 = Record, 1 = Sum, 2 = Mixed, 3 = TargetSum, 4 = Opaque, 5 = BorrowingOpaque,
+// 6 = MutableBorrowedByteView, 7 = TypeParameter, 8 = FixedArray, 9 = Reference, 10 = Other
+public machine unknown_owned_claims(
+    shape_kind: u64,
+    multiplicity: u64
+) -> bool {
+    shape_kind == 7u64 && multiplicity != 0u64
+}
+
+public machine intrinsic_claim_required(
+    multiplicity: u64,
+    shape_kind: u64,
+    contains_owned_claim: bool
+) -> bool {
+    let nominal_carrier: bool = shape_kind <= 6u64;
+    multiplicity == 2u64 && (!contains_owned_claim) && nominal_carrier
+}
+
+// Compact 8-node structural type graph for ClaimRoster & zero-init checks.
+// Each node has up to 2 child edges (`c0`, `c1`; 8 = none).
+// For Sum nodes, `c0` is the zero-initialized first case child and `c1` is
+// the inactive second case child.
+public data TypeNode [copy] {
+    owns_linear_claim: bool;
+    unknown_owned: bool;
+    is_sum: bool;
+    c0: u64;
+    c1: u64;
+}
+
+public machine empty_node(
+) -> TypeNode {
+    TypeNode {
+        owns_linear_claim: false,
+        unknown_owned: false,
+        is_sum: false,
+        c0: 8u64,
+        c1: 8u64
+    }
+}
+
+public data RosterOutcome [copy] {
+    ok: bool;
+    has_claim: bool;
+}
+
+data WorkStack [copy] {
+    items: [u64; 8];
+    sp: u64;
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    slot: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(slot == 0u64, val, arr[0u64]),
+        pick_u64(slot == 1u64, val, arr[1u64]),
+        pick_u64(slot == 2u64, val, arr[2u64]),
+        pick_u64(slot == 3u64, val, arr[3u64]),
+        pick_u64(slot == 4u64, val, arr[4u64]),
+        pick_u64(slot == 5u64, val, arr[5u64]),
+        pick_u64(slot == 6u64, val, arr[6u64]),
+        pick_u64(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+machine push_if(
+    st: WorkStack,
+    cond: bool,
+    val: u64
+) -> WorkStack
+    requires st.sp <= 8u64
+    ensures result.sp <= 8u64
+{
+    transition (cond && st.sp < 8u64) {
+        true -> WorkStack { items: set_u64_8(st.items, st.sp, val), sp: st.sp + 1u64 },
+        false -> st
+    }
+}
+
+// Explicit-stack 3-color cycle-checked DFS (tail-recursive).
+// Stack frame encoding: `node_idx` (entering) or `node_idx + 16` (exiting).
+// Colors tracked via two bitmasks: `active_mask` (grey) and `done_mask` (black).
+machine contains_claim_loop(
+    nodes: [TypeNode; 8],
+    count: u64,
+    st: WorkStack,
+    active_mask: u64,
+    done_mask: u64,
+    found_claim: bool,
+    fuel: u64
+) -> RosterOutcome
+    requires count <= 8u64
+    requires st.sp <= 8u64
+    terminates by fuel
+{
+    transition (st.sp == 0u64) {
+        true -> RosterOutcome { ok: true, has_claim: found_claim },
+        false -> {
+            transition (fuel == 0u64) {
+                true -> RosterOutcome { ok: false, has_claim: false },
+                false -> {
+                    let popped_sp: u64 = st.sp - 1u64;
+                    let top: u64 = st.items[popped_sp];
+                    let popped: WorkStack = WorkStack { items: st.items, sp: popped_sp };
+                    transition (top >= 16u64) {
+                        true -> {
+                            let exit_idx: u64 = top - 16u64;
+                            transition (exit_idx < 8u64) {
+                                false -> RosterOutcome { ok: false, has_claim: false },
+                                true -> {
+                                    let bit: u64 = 1u64 << exit_idx;
+                                    let cleared_active: u64 = active_mask & (18446744073709551615u64 ^ bit);
+                                    contains_claim_loop(nodes, count, popped, cleared_active, done_mask | bit, found_claim, fuel - 1u64)
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (top < count) {
+                                false -> RosterOutcome { ok: false, has_claim: false },
+                                true -> {
+                                    let bit: u64 = 1u64 << top;
+                                    let n: TypeNode = nodes[top];
+                                    transition (n.owns_linear_claim || n.unknown_owned) {
+                                        true -> contains_claim_loop(nodes, count, popped, active_mask, done_mask | bit, true, fuel - 1u64),
+                                        false -> {
+                                            transition ((active_mask & bit) != 0u64) {
+                                                true -> RosterOutcome { ok: false, has_claim: false },
+                                                false -> {
+                                                    transition ((done_mask & bit) != 0u64) {
+                                                        true -> contains_claim_loop(nodes, count, popped, active_mask, done_mask, found_claim, fuel - 1u64),
+                                                        false -> {
+                                                            let st1: WorkStack = push_if(popped, true, top + 16u64);
+                                                            let st2: WorkStack = push_if(st1, n.c0 < count, n.c0);
+                                                            let st3: WorkStack = push_if(st2, n.c1 < count, n.c1);
+                                                            contains_claim_loop(nodes, count, st3, active_mask | bit, done_mask, found_claim, fuel - 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine type_contains_claim(
+    nodes: [TypeNode; 8],
+    count: u64,
+    root: u64
+) -> RosterOutcome
+    requires count <= 8u64
+    requires root < count
+{
+    let st: WorkStack = WorkStack {
+        items: [root, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        sp: 1u64
+    };
+    contains_claim_loop(nodes, count, st, 0u64, 0u64, false, 32u64)
+}
+
+// Iterative worklist port of `zero_establishes_linear_claim`: for Sum nodes,
+// inspects ONLY `c0` (zero-initialized first case) and ignores inactive `c1`.
+machine zero_linear_loop(
+    nodes: [TypeNode; 8],
+    count: u64,
+    st: WorkStack,
+    visited_mask: u64,
+    fuel: u64
+) -> bool
+    requires count <= 8u64
+    requires st.sp <= 8u64
+    terminates by fuel
+{
+    transition (st.sp == 0u64 || fuel == 0u64) {
+        true -> false,
+        false -> {
+            let popped_sp: u64 = st.sp - 1u64;
+            let cur: u64 = st.items[popped_sp];
+            let popped: WorkStack = WorkStack { items: st.items, sp: popped_sp };
+            transition (cur < count) {
+                false -> false,
+                true -> {
+                    let bit: u64 = 1u64 << cur;
+                    transition ((visited_mask & bit) != 0u64) {
+                        true -> zero_linear_loop(nodes, count, popped, visited_mask, fuel - 1u64),
+                        false -> {
+                            let n: TypeNode = nodes[cur];
+                            transition (n.owns_linear_claim || n.unknown_owned) {
+                                true -> true,
+                                false -> {
+                                    let st1: WorkStack = push_if(popped, n.c0 < count, n.c0);
+                                    let st2: WorkStack = push_if(st1, (!n.is_sum) && (n.c1 < count), n.c1);
+                                    zero_linear_loop(nodes, count, st2, visited_mask | bit, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine zero_establishes_linear(
+    nodes: [TypeNode; 8],
+    count: u64,
+    root: u64
+) -> bool
+    requires count <= 8u64
+    requires root < count
+{
+    let st: WorkStack = WorkStack {
+        items: [root, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        sp: 1u64
+    };
+    zero_linear_loop(nodes, count, st, 0u64, 16u64)
+}

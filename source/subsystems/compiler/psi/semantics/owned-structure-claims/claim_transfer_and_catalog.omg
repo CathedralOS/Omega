@@ -1,0 +1,230 @@
+// 1:1 Omega port of `structural_claim_paths_may_overlap`, `matches_paths`
+// (result claim catalog validation), and `validate_claim_transfers` prefix
+// matching from `structural/structural_claims.rs` and
+// `structural/owned_structure/owned_structure.rs`.
+
+public data ClaimPath4 [copy] {
+    len: u64;
+    segs: [u64; 4];
+    has_case: bool;
+}
+
+public machine path_empty(
+) -> ClaimPath4
+    ensures result.len == 0u64
+{
+    ClaimPath4 { len: 0u64, segs: [0u64, 0u64, 0u64, 0u64], has_case: false }
+}
+
+public machine path_1(
+    s0: u64,
+    has_case: bool
+) -> ClaimPath4
+    ensures result.len == 1u64
+{
+    ClaimPath4 { len: 1u64, segs: [s0, 0u64, 0u64, 0u64], has_case: has_case }
+}
+
+public machine path_2(
+    s0: u64,
+    s1: u64,
+    has_case: bool
+) -> ClaimPath4
+    ensures result.len == 2u64
+{
+    ClaimPath4 { len: 2u64, segs: [s0, s1, 0u64, 0u64], has_case: has_case }
+}
+
+machine prefix_eq_loop(
+    a: [u64; 4],
+    b: [u64; 4],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 4u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> true,
+        true -> {
+            transition (a[idx] == b[idx]) {
+                false -> false,
+                true -> prefix_eq_loop(a, b, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine path_starts_with(
+    full: ClaimPath4,
+    prefix: ClaimPath4
+) -> bool
+    requires full.len <= 4u64
+    requires prefix.len <= 4u64
+{
+    transition (prefix.len <= full.len) {
+        false -> false,
+        true -> prefix_eq_loop(full.segs, prefix.segs, prefix.len, 0u64)
+    }
+}
+
+public machine claim_paths_may_overlap(
+    a: ClaimPath4,
+    b: ClaimPath4
+) -> bool
+    requires a.len <= 4u64
+    requires b.len <= 4u64
+{
+    path_starts_with(a, b) || path_starts_with(b, a)
+}
+
+// Result claim catalog matching (`matches_paths` in `structural_claims.rs`):
+// Each catalog entry is identified by its path ID and whether it is unconditional
+// (no Case segment). A returning edge supplies `(claim_id, path_id)` pairs that
+// must have strictly increasing `claim_id`, unique `path_id`s all in the catalog,
+// and cover every unconditional catalog entry.
+public data CatalogEntry [copy] {
+    path_id: u64;
+    unconditional: bool;
+}
+
+public data ReturnBinding [copy] {
+    claim_id: u64;
+    path_id: u64;
+}
+
+machine count_unconditional_loop(
+    cat: [CatalogEntry; 8],
+    cat_len: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires cat_len <= 8u64
+    requires idx <= cat_len
+    requires acc <= idx
+    ensures result <= cat_len
+    terminates by cat_len - idx
+{
+    transition (idx < cat_len) {
+        false -> acc,
+        true -> {
+            transition (cat[idx].unconditional) {
+                true -> count_unconditional_loop(cat, cat_len, idx + 1u64, acc + 1u64),
+                false -> count_unconditional_loop(cat, cat_len, idx + 1u64, acc)
+            }
+        }
+    }
+}
+
+machine find_in_catalog_loop(
+    cat: [CatalogEntry; 8],
+    cat_len: u64,
+    target_path: u64,
+    idx: u64
+) -> u64
+    requires cat_len <= 8u64
+    requires idx <= cat_len
+    ensures result <= cat_len
+    terminates by cat_len - idx
+{
+    transition (idx < cat_len) {
+        false -> cat_len,
+        true -> {
+            transition (cat[idx].path_id == target_path) {
+                true -> idx,
+                false -> find_in_catalog_loop(cat, cat_len, target_path, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_return_bindings_loop(
+    cat: [CatalogEntry; 8],
+    cat_len: u64,
+    uncond_total: u64,
+    ret: [ReturnBinding; 8],
+    ret_len: u64,
+    idx: u64,
+    seen_mask: u64,
+    uncond_seen: u64,
+    has_prev_claim: bool,
+    prev_claim: u64
+) -> bool
+    requires cat_len <= 8u64
+    requires ret_len <= 8u64
+    requires idx <= ret_len
+    requires uncond_seen <= idx
+    terminates by ret_len - idx
+{
+    transition (idx < ret_len) {
+        false -> {
+            uncond_seen == uncond_total
+        },
+        true -> {
+            let b: ReturnBinding = ret[idx];
+            let bad_order: bool = has_prev_claim && (prev_claim >= b.claim_id);
+            transition (bad_order) {
+                true -> false,
+                false -> {
+                    let pos: u64 = find_in_catalog_loop(cat, cat_len, b.path_id, 0u64);
+                    transition (pos < cat_len) {
+                        false -> false,
+                        true -> {
+                            let bit: u64 = 1u64 << pos;
+                            transition ((seen_mask & bit) != 0u64) {
+                                true -> false,
+                                false -> {
+                                    transition (cat[pos].unconditional) {
+                                        true ->
+                                            validate_return_bindings_loop(
+                                                cat,
+                                                cat_len,
+                                                uncond_total,
+                                                ret,
+                                                ret_len,
+                                                idx + 1u64,
+                                                seen_mask | bit,
+                                                uncond_seen + 1u64,
+                                                true,
+                                                b.claim_id
+                                            ),
+                                        false ->
+                                            validate_return_bindings_loop(
+                                                cat,
+                                                cat_len,
+                                                uncond_total,
+                                                ret,
+                                                ret_len,
+                                                idx + 1u64,
+                                                seen_mask | bit,
+                                                uncond_seen,
+                                                true,
+                                                b.claim_id
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine return_matches_catalog(
+    cat: [CatalogEntry; 8],
+    cat_len: u64,
+    ret: [ReturnBinding; 8],
+    ret_len: u64
+) -> bool
+    requires cat_len <= 8u64
+    requires ret_len <= 8u64
+{
+    let uncond_total: u64 = count_unconditional_loop(cat, cat_len, 0u64, 0u64);
+    transition (ret_len < uncond_total || ret_len > cat_len) {
+        true -> false,
+        false -> validate_return_bindings_loop(cat, cat_len, uncond_total, ret, ret_len, 0u64, 0u64, 0u64, false, 0u64)
+    }
+}

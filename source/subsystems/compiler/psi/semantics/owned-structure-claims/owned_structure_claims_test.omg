@@ -1,0 +1,178 @@
+use claim_roster_and_intrinsic.omg as cri;
+use claim_transfer_and_catalog.omg as ctc;
+
+public trait PsiSemanticsOwnedStructureClaimsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_intrinsic_claim_and_zero_init_sum()
+    satisfies PsiSemanticsOwnedStructureClaimsTests::run
+    crashes? Trap
+    terminates?
+{
+    // TypeParameter(7) is unknown_owned iff not copyable (multiplicity != 0)
+    assert_true(!|cri|::unknown_owned_claims(7u64, 0u64));
+    assert_true(|cri|::unknown_owned_claims(7u64, 1u64));
+    assert_true(|cri|::unknown_owned_claims(7u64, 2u64));
+    assert_true(!|cri|::unknown_owned_claims(0u64, 2u64));
+
+    // Intrinsic claim required only for Linear(2) nominal shapes without owned child claim
+    assert_true(|cri|::intrinsic_claim_required(2u64, 0u64, false));
+    assert_true(|cri|::intrinsic_claim_required(2u64, 6u64, false));
+    assert_true(!|cri|::intrinsic_claim_required(2u64, 0u64, true));
+    assert_true(!|cri|::intrinsic_claim_required(1u64, 0u64, false));
+    assert_true(!|cri|::intrinsic_claim_required(2u64, 8u64, false));
+
+    // Graph: 0 = linear leaf, 1 = plain empty, 2 = Sum(first=1 empty, second=0 linear)
+    let e: |cri|::TypeNode = |cri|::empty_node();
+    let linear_leaf: |cri|::TypeNode = |cri|::TypeNode {
+        owns_linear_claim: true,
+        unknown_owned: false,
+        is_sum: false,
+        c0: 8u64,
+        c1: 8u64
+    };
+    let sum_inactive_first: |cri|::TypeNode = |cri|::TypeNode {
+        owns_linear_claim: false,
+        unknown_owned: false,
+        is_sum: true,
+        c0: 1u64,
+        c1: 0u64
+    };
+    let g_inactive: [|cri|::TypeNode; 8] = [linear_leaf, e, sum_inactive_first, e, e, e, e, e];
+    let r_inact: |cri|::RosterOutcome = |cri|::type_contains_claim(g_inactive, 3u64, 2u64);
+    assert_true(r_inact.ok && r_inact.has_claim);
+    // Zero-init activates only first variant (empty) => does NOT establish linear claim
+    assert_true(!|cri|::zero_establishes_linear(g_inactive, 3u64, 2u64));
+
+    // Putting linear_leaf as first variant makes zero-init establish linear claim
+    let sum_active_first: |cri|::TypeNode = |cri|::TypeNode {
+        owns_linear_claim: false,
+        unknown_owned: false,
+        is_sum: true,
+        c0: 0u64,
+        c1: 1u64
+    };
+    let g_active: [|cri|::TypeNode; 8] = [linear_leaf, e, sum_active_first, e, e, e, e, e];
+    assert_true(|cri|::zero_establishes_linear(g_active, 3u64, 2u64));
+}
+
+public machine test_claim_roster_cycle_detection()
+    satisfies PsiSemanticsOwnedStructureClaimsTests::run
+    crashes? Trap
+    terminates?
+{
+    let e: |cri|::TypeNode = |cri|::empty_node();
+    // 0 -> 1 -> 0 cycle with no owns_linear_claim is refused
+    let n0: |cri|::TypeNode = |cri|::TypeNode {
+        owns_linear_claim: false,
+        unknown_owned: false,
+        is_sum: false,
+        c0: 1u64,
+        c1: 8u64
+    };
+    let n1: |cri|::TypeNode = |cri|::TypeNode {
+        owns_linear_claim: false,
+        unknown_owned: false,
+        is_sum: false,
+        c0: 0u64,
+        c1: 8u64
+    };
+    let cyclic: [|cri|::TypeNode; 8] = [n0, n1, e, e, e, e, e, e];
+    let out_cyc: |cri|::RosterOutcome = |cri|::type_contains_claim(cyclic, 2u64, 0u64);
+    assert_true(!out_cyc.ok);
+
+    // Plain acyclic graph with no linear leaves succeeds with has_claim = false
+    let acyc0: |cri|::TypeNode = |cri|::TypeNode {
+        owns_linear_claim: false,
+        unknown_owned: false,
+        is_sum: false,
+        c0: 1u64,
+        c1: 8u64
+    };
+    let acyclic: [|cri|::TypeNode; 8] = [acyc0, e, e, e, e, e, e, e];
+    let out_acyc: |cri|::RosterOutcome = |cri|::type_contains_claim(acyclic, 2u64, 0u64);
+    assert_true(out_acyc.ok && !out_acyc.has_claim);
+}
+
+public machine test_claim_path_overlap_and_return_catalog()
+    satisfies PsiSemanticsOwnedStructureClaimsTests::run
+    crashes? Trap
+    terminates?
+{
+    let p_root: |ctc|::ClaimPath4 = |ctc|::path_1(1u64, false);
+    let p_child: |ctc|::ClaimPath4 = |ctc|::path_2(1u64, 2u64, false);
+    let p_sib: |ctc|::ClaimPath4 = |ctc|::path_1(2u64, false);
+
+    assert_true(|ctc|::claim_paths_may_overlap(p_root, p_child));
+    assert_true(|ctc|::claim_paths_may_overlap(p_child, p_root));
+    assert_true(!|ctc|::claim_paths_may_overlap(p_root, p_sib));
+
+    let ce_pad: |ctc|::CatalogEntry = |ctc|::CatalogEntry { path_id: 0u64, unconditional: false };
+    let cat: [|ctc|::CatalogEntry; 8] = [
+        |ctc|::CatalogEntry { path_id: 10u64, unconditional: true },
+        |ctc|::CatalogEntry { path_id: 20u64, unconditional: false },
+        |ctc|::CatalogEntry { path_id: 30u64, unconditional: true },
+        ce_pad,
+        ce_pad,
+        ce_pad,
+        ce_pad,
+        ce_pad
+    ];
+
+    let rb_pad: |ctc|::ReturnBinding = |ctc|::ReturnBinding { claim_id: 0u64, path_id: 0u64 };
+    // Valid: covers both unconditional paths (10, 30) with strictly increasing claim IDs
+    let ret_ok: [|ctc|::ReturnBinding; 8] = [
+        |ctc|::ReturnBinding { claim_id: 1u64, path_id: 10u64 },
+        |ctc|::ReturnBinding { claim_id: 4u64, path_id: 30u64 },
+        rb_pad,
+        rb_pad,
+        rb_pad,
+        rb_pad,
+        rb_pad,
+        rb_pad
+    ];
+    assert_true(|ctc|::return_matches_catalog(cat, 3u64, ret_ok, 2u64));
+
+    // Invalid: missing unconditional path 30 (only covers 10 and optional 20)
+    let ret_missing_uncond: [|ctc|::ReturnBinding; 8] = [
+        |ctc|::ReturnBinding { claim_id: 1u64, path_id: 10u64 },
+        |ctc|::ReturnBinding { claim_id: 2u64, path_id: 20u64 },
+        rb_pad,
+        rb_pad,
+        rb_pad,
+        rb_pad,
+        rb_pad,
+        rb_pad
+    ];
+    assert_true(!|ctc|::return_matches_catalog(cat, 3u64, ret_missing_uncond, 2u64));
+
+    // Invalid: non-increasing claim IDs
+    let ret_bad_order: [|ctc|::ReturnBinding; 8] = [
+        |ctc|::ReturnBinding { claim_id: 5u64, path_id: 10u64 },
+        |ctc|::ReturnBinding { claim_id: 5u64, path_id: 30u64 },
+        rb_pad,
+        rb_pad,
+        rb_pad,
+        rb_pad,
+        rb_pad,
+        rb_pad
+    ];
+    assert_true(!|ctc|::return_matches_catalog(cat, 3u64, ret_bad_order, 2u64));
+}
