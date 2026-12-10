@@ -1,0 +1,14 @@
+trait RightValue {
+    machine value(
+    ) -> u64;
+}
+Choice satisfies RightValue {
+    machine value(
+    ) -> u64 {
+        23u64
+    }
+}
+public machine read(
+) -> u64 {
+    Choice::value()
+}
