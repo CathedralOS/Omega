@@ -8,6 +8,7 @@ use pipeline/03_check/06_lowered-psi-to-checked-psi/check_relations.omg as crel;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as cown;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_arith.omg as cari;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_calls.omg as ccal;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_memory_ops.omg as cmem;
 
 machine is_empty_record(
     prog: @|pops|::ProgramArena,
@@ -1307,8 +1308,7 @@ public machine check_store_inst(
                         cs.loan_byte_lo[vlid as u64] = cs.val_recast_lo[vid];
                         cs.loan_byte_hi[vlid as u64] = cs.val_recast_hi[vid];
                     },
-                    _ -> {
-                    }
+                    _ -> remember_full_slice_extent(prog, ir, sdi, vlid as u64, cs)
                 };
             },
             _ -> {
@@ -1442,6 +1442,102 @@ public machine check_store_inst(
             }
         }
     }
+    // MAKE_SLICE covers the whole fixed array. Preserve the byte origin of
+    // the checked projection so its child windows use root-relative ranges.
+    machine remember_full_slice_extent(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        def: u64,
+        lid: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires lid < 32
+        terminates?
+    {
+        match def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_MAKE_SLICE && cs.loan_byte_hi[lid] == 0 {
+            true -> remember_array_view(prog, ir, ir.insts[def], def, lid, cs),
+            _ -> {
+            }
+        };
+    }
+
+    machine remember_array_view(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        make: |fir|::Inst,
+        def: u64,
+        lid: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires lid < 32
+        terminates?
+    {
+        let source: u64 = make.arg0;
+        let root: u64 = cs.loan_root[lid] as u64;
+        let parent: u64 = cs.loan_parent[lid] as u64;
+        match source > 0 && source < |fir|::MAX_PLACES && root > 0 && root < |fir|::MAX_PLACES && make.imm > 0 && make.imm <= 1000000000 && make.imm == ir.places[source].field_count {
+            true -> {
+                let elem: u16 = ir.places[source].elem_type;
+                let layout: |cmem|::LayoutTypeInfo = |cmem|::type_layout_info(prog, elem, 0, 1);
+                let base: u64 = match parent == 0 && root == source && |fir|::strip_domains(prog, ir.places[source].type_id) == |fir|::TY_ARRAY {
+                    true -> 0,
+                    _ -> projected_array_base(ir, cs, def, source, root, parent)
+                };
+                match layout.ok && layout.byte_size > 0 && layout.byte_size <= 1000000 && base <= 4194304 {
+                    true -> {
+                        cs.loan_byte_lo[lid] = base;
+                        cs.loan_byte_hi[lid] = base + make.imm * layout.byte_size;
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
+    }
+
+    machine projected_array_base(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        def: u64,
+        source: u64,
+        root: u64,
+        parent: u64
+    ) -> u64
+        terminates?
+    {
+        // Lowering binds the field reference directly before making its whole view.
+        transition def > 1 && def < |fir|::MAX_INSTS && parent > 0 && parent < 32 && cs.loan_root_is_recast[parent] == 0 {
+            true -> {
+                let bind: |fir|::Inst = ir.insts[def - 1];
+                let projection: u64 = |fir|::defining_inst(ir, bind.arg0, def - 1);
+                match bind.op == |fir|::OP_STORE && bind.dst == source && bind.arg0 > 0 && bind.arg0 < |fir|::MAX_VALS && cs.val_loan_id[bind.arg0] == (parent as u8)
+                        && projection > 0 && projection < |fir|::MAX_INSTS {
+                    true -> direct_field_base(cs, ir.insts[projection], root, cs.loan_parent[parent] as u64),
+                    _ -> |cint|::U64_MAX
+                }
+            },
+            _ -> |cint|::U64_MAX
+        }
+    }
+
+    machine direct_field_base(
+        cs: @|cst|::CheckState,
+        projection: |fir|::Inst,
+        root: u64,
+        parent: u64
+    ) -> u64
+        terminates?
+    {
+        let anchored: bool = (projection.op == |fir|::OP_BORROW_FIELD && parent == 0) || (projection.op == |fir|::OP_REBORROW && parent > 0 && parent < 32
+            && cs.loan_parent[parent] == 0 && cs.loan_root[parent] as u64 == root && cs.loan_carrier[parent] as u64 == root && cs.loan_root_is_recast[parent] == 0);
+        match anchored && projection.arg0 == root && projection.arg1 != |fir|::FIELD_WHOLE {
+            true -> (projection.imm & 4294967295),
+            _ -> |cint|::U64_MAX
+        }
+    }
+
     machine bind_loan(
         pid: u64,
         lid: u64,
