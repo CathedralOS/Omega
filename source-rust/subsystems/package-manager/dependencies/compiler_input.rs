@@ -18,12 +18,11 @@ use package_compilation::{
     PackageCompilationInputError, PackageCompilationInputs, PackageDependencyAcquisition,
     PackageDependencyBinding, PackageSourceBinding,
 };
-use std::collections::BTreeSet;
 
 pub(crate) struct PackageCompilationScope<'closure> {
     closure: &'closure ResolvedPackageSourceClosure,
     root: &'closure crate::declarations::PackageKey,
-    reachable: BTreeSet<crate::declarations::PackageKey>,
+    reachable: Vec<crate::declarations::PackageKey>,
 }
 
 impl<'closure> PackageCompilationScope<'closure> {
@@ -50,7 +49,7 @@ impl<'closure> PackageCompilationScope<'closure> {
         self.root
     }
 
-    pub(crate) fn packages(&self) -> &BTreeSet<crate::declarations::PackageKey> {
+    pub(crate) fn packages(&self) -> &[crate::declarations::PackageKey] {
         &self.reachable
     }
 
@@ -64,7 +63,7 @@ impl<'closure> PackageCompilationScope<'closure> {
         let packages = closure
             .custodies()
             .iter()
-            .filter(|custody| reachable.contains(custody.key()))
+            .filter(|custody| reachable.binary_search(custody.key()).is_ok())
             .map(|custody| {
                 let binding = PackageSourceBinding::new(
                     custody.key().identity(),
@@ -74,9 +73,10 @@ impl<'closure> PackageCompilationScope<'closure> {
                 .with_resolution(custody.resolution())
                 .with_preparing_source(custody.preparing_source().cloned());
                 let binding = match (custody.preparing_source(), custody.key().source_lineage()) {
-                    (None, build_consent::source_acquisition::SourceLineage::ExternalLocal(lineage)) => {
-                        binding.with_local_lineage(lineage)
-                    }
+                    (
+                        None,
+                        build_consent::source_acquisition::SourceLineage::ExternalLocal(lineage),
+                    ) => binding.with_local_lineage(lineage),
                     _ => binding,
                 };
                 if custody.key() == root {
@@ -116,7 +116,7 @@ impl<'closure> PackageCompilationScope<'closure> {
             .graph()
             .packages()
             .iter()
-            .filter(|package| reachable.contains(package.source().key()))
+            .filter(|package| reachable.binary_search(package.source().key()).is_ok())
         {
             let requester = package.source().key().identity();
             let custody = closure.custody(package.source().key()).ok_or_else(|| {

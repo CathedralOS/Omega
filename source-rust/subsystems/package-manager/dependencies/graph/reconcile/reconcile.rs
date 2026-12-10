@@ -30,7 +30,7 @@ use crate::declarations::{AliasName, PackageKey};
 use crate::resolution::source::PackageSourceCustody;
 
 use crate::resolution::source::PackageSourceNavigation;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 #[cfg(test)]
 mod tests;
@@ -39,6 +39,7 @@ mod tests;
 enum CustodyOrigin {
     Root,
     Dependency {
+        requester_index: usize,
         requester: PackageKey,
         purpose: DependencyPurpose,
         dependency_index: usize,
@@ -52,6 +53,19 @@ struct ObservedCustody {
     origins: Vec<CustodyOrigin>,
 }
 
+struct AcceptedPackage {
+    key: PackageKey,
+    custody: PackageSourceCustody,
+    depth: usize,
+    dependencies: Vec<ResolvedDependency>,
+    observed: Vec<ObservedCustody>,
+}
+
+type AcquiredKey = (
+    build_consent::source_acquisition::SourceLineage,
+    PackageSourceNavigation,
+);
+
 pub(crate) enum SourceClosureStep {
     Request(PendingSourceResolution),
     Complete(ResolvedPackageSourceClosure),
@@ -59,19 +73,15 @@ pub(crate) enum SourceClosureStep {
 
 struct SourceClosureTraversal {
     root_request: PackageRootSourceRequest,
+    root_index: usize,
     root_key: PackageKey,
     root_role: BuildDeclarationKind,
     limits: PackageSourceClosureLimits,
-    accepted: BTreeMap<PackageKey, PackageSourceCustody>,
-    acquired: BTreeMap<
-        (build_consent::source_acquisition::SourceLineage, PackageSourceNavigation),
-        PackageSourceCustody,
-    >,
-    observed: BTreeMap<PackageKey, Vec<ObservedCustody>>,
-    dependencies: BTreeMap<PackageKey, Vec<ResolvedDependency>>,
-    depths: BTreeMap<PackageKey, usize>,
+    packages: Vec<AcceptedPackage>,
+    package_index: Vec<(PackageKey, usize)>,
+    acquired: Vec<(AcquiredKey, PackageSourceCustody)>,
     dependency_request_count: usize,
-    pending: VecDeque<PackageKey>,
+    pending: VecDeque<usize>,
 }
 
 struct SelectedDependency {
@@ -84,6 +94,7 @@ struct SelectedDependency {
 
 struct RequesterResolution {
     traversal: SourceClosureTraversal,
+    requester_index: usize,
     requester: PackageSourceCustody,
     depth: usize,
     selected: Vec<SelectedDependency>,
@@ -109,32 +120,41 @@ pub(crate) fn begin_source_closure<E>(
     }
     let root_key = root.key().clone();
     let root_role = root.role();
-    let accepted = BTreeMap::from([(root_key.clone(), root.clone())]);
-    let acquired = BTreeMap::from([(
+    let acquired = vec![(
         (root_key.source_lineage().clone(), root.navigation().clone()),
         root.clone(),
-    )]);
-    let observed = BTreeMap::from([(
-        root_key.clone(),
-        vec![ObservedCustody {
+    )];
+    let packages = vec![AcceptedPackage {
+        key: root_key.clone(),
+        custody: root.clone(),
+        depth: 0,
+        dependencies: Vec::new(),
+        observed: vec![ObservedCustody {
             custody: root,
             origins: vec![CustodyOrigin::Root],
         }],
-    )]);
+    }];
+    let package_index = vec![(root_key.clone(), 0)];
     SourceClosureTraversal {
         root_request,
-        root_key: root_key.clone(),
+        root_index: 0,
+        root_key,
         root_role,
         limits,
-        accepted,
+        packages,
+        package_index,
         acquired,
-        observed,
-        dependencies: BTreeMap::new(),
-        depths: BTreeMap::from([(root_key.clone(), 0)]),
         dependency_request_count: 0,
-        pending: VecDeque::from([root_key]),
+        pending: VecDeque::from([0]),
     }
     .advance()
+}
+
+fn lookup_package_index(package_index: &[(PackageKey, usize)], key: &PackageKey) -> Option<usize> {
+    package_index
+        .binary_search_by(|(candidate, _)| candidate.cmp(key))
+        .ok()
+        .map(|position| package_index[position].1)
 }
 
 impl PendingSourceResolution {
@@ -150,7 +170,13 @@ impl PendingSourceResolution {
         self.owner
             .traversal
             .acquired
-            .get(&(lineage.clone(), navigation.clone()))
+            .binary_search_by(|((candidate_lineage, candidate_navigation), _)| {
+                candidate_lineage
+                    .cmp(lineage)
+                    .then_with(|| candidate_navigation.cmp(navigation))
+            })
+            .ok()
+            .map(|position| &self.owner.traversal.acquired[position].1)
     }
 
     pub(crate) const fn purpose(&self) -> DependencyPurpose {
@@ -194,14 +220,20 @@ impl PendingSourceResolution {
             });
         }
         let alias = self.source().resolved_alias(dependency.key().name());
-        self.owner
-            .traversal
-            .acquired
-            .entry((
-                dependency.key().source_lineage().clone(),
-                dependency.navigation().clone(),
-            ))
-            .or_insert_with(|| dependency.clone());
+        let lineage = dependency.key().source_lineage();
+        let navigation = dependency.navigation();
+        if let Err(position) = self.owner.traversal.acquired.binary_search_by(
+            |((candidate_lineage, candidate_navigation), _)| {
+                candidate_lineage
+                    .cmp(lineage)
+                    .then_with(|| candidate_navigation.cmp(navigation))
+            },
+        ) {
+            self.owner.traversal.acquired.insert(
+                position,
+                ((lineage.clone(), navigation.clone()), dependency.clone()),
+            );
+        }
         self.owner.selected.push(SelectedDependency {
             purpose: self.purpose,
             dependency_index: self.dependency_index,
@@ -215,12 +247,13 @@ impl PendingSourceResolution {
 
 impl SourceClosureTraversal {
     fn advance<E>(mut self) -> Result<SourceClosureStep, PackageSourceClosureResolutionError<E>> {
-        while let Some(requester_key) = self.pending.pop_front() {
-            let requester = self.accepted[&requester_key].clone();
-            let depth = self.depths[&requester_key];
+        while let Some(requester_index) = self.pending.pop_front() {
+            let requester = self.packages[requester_index].custody.clone();
+            let depth = self.packages[requester_index].depth;
             let count = requester.dependency_projections().authored_request_count();
             let requester = RequesterResolution {
                 traversal: self,
+                requester_index,
                 requester,
                 depth,
                 selected: Vec::with_capacity(count),
@@ -237,43 +270,48 @@ impl SourceClosureTraversal {
         self,
     ) -> Result<ResolvedPackageSourceClosure, PackageSourceClosureResolutionError<E>> {
         let conflicts = collect_conflicts(
+            self.root_index,
             &self.root_key,
-            &self.observed,
-            &self.dependencies,
-            &self.accepted,
+            &self.packages,
+            &self.package_index,
         );
         if !conflicts.is_empty() {
             return Err(PackageSourceClosureResolutionError::ConflictingCustody { conflicts });
         }
         let nodes = self
-            .accepted
-            .values()
-            .map(|custody| {
+            .package_index
+            .iter()
+            .map(|&(_, package_idx)| {
+                let package = &self.packages[package_idx];
                 ResolvedPackageNode::new(
                     ResolvedSourceIdentity::from_validated_parts(
-                        custody.key().clone(),
-                        custody.resolution().clone(),
+                        package.key.clone(),
+                        package.custody.resolution().clone(),
                     ),
-                    self.dependencies
-                        .get(custody.key())
-                        .cloned()
-                        .unwrap_or_default(),
+                    package.dependencies.clone(),
                 )
             })
             .collect();
         let graph = ResolvedPackageClosure::new(self.root_key, self.root_role, nodes)
             .map_err(|errors| PackageSourceClosureResolutionError::InvalidClosure { errors })?;
-        let custodies: Vec<_> = self.accepted.into_values().collect();
-        let custody_indices = custodies
-            .iter()
-            .enumerate()
-            .map(|(position, custody)| (custody.key().clone(), position))
+        let mut custody_slots: Vec<Option<PackageSourceCustody>> = self
+            .packages
+            .into_iter()
+            .map(|package| Some(package.custody))
+            .collect();
+        let custodies: Vec<_> = self
+            .package_index
+            .into_iter()
+            .map(|(_, package_idx)| {
+                custody_slots[package_idx]
+                    .take()
+                    .expect("package_index references each accepted package once")
+            })
             .collect();
         Ok(ResolvedPackageSourceClosure {
             root_request: self.root_request,
             graph,
             custodies,
-            custody_indices,
         })
     }
 }
@@ -343,76 +381,108 @@ impl RequesterResolution {
                 target.clone(),
             ));
             let origin = CustodyOrigin::Dependency {
+                requester_index: self.requester_index,
                 requester: requester_key.clone(),
                 purpose: selected.purpose,
                 dependency_index: selected.dependency_index,
                 alias: selected.alias,
             };
-            let candidates = self.traversal.observed.entry(target.clone()).or_default();
-            if let Some(candidate) = candidates
-                .iter_mut()
-                .find(|candidate| candidate.custody.semantically_equivalent(&selected.custody))
+            match self
+                .traversal
+                .package_index
+                .binary_search_by(|(candidate, _)| candidate.cmp(&target))
             {
-                candidate.origins.push(origin);
-            } else {
-                candidates.push(ObservedCustody {
-                    custody: selected.custody.clone(),
-                    origins: vec![origin],
-                });
-            }
-            if !self.traversal.accepted.contains_key(&target) {
-                if self.traversal.accepted.len() >= self.traversal.limits.max_packages {
-                    return Err(PackageSourceClosureResolutionError::LimitExceeded {
-                        kind: PackageSourceClosureLimitKind::Packages,
-                        limit: self.traversal.limits.max_packages,
-                    });
+                Ok(position) => {
+                    let target_index = self.traversal.package_index[position].1;
+                    let candidates = &mut self.traversal.packages[target_index].observed;
+                    if let Some(candidate) = candidates.iter_mut().find(|candidate| {
+                        candidate.custody.semantically_equivalent(&selected.custody)
+                    }) {
+                        candidate.origins.push(origin);
+                    } else {
+                        candidates.push(ObservedCustody {
+                            custody: selected.custody,
+                            origins: vec![origin],
+                        });
+                    }
                 }
-                self.traversal
-                    .accepted
-                    .insert(target.clone(), selected.custody);
-                self.traversal.depths.insert(target.clone(), selected.depth);
-                self.traversal.pending.push_back(target);
+                Err(position) => {
+                    if self.traversal.packages.len() >= self.traversal.limits.max_packages {
+                        return Err(PackageSourceClosureResolutionError::LimitExceeded {
+                            kind: PackageSourceClosureLimitKind::Packages,
+                            limit: self.traversal.limits.max_packages,
+                        });
+                    }
+                    let target_index = self.traversal.packages.len();
+                    self.traversal.packages.push(AcceptedPackage {
+                        key: target.clone(),
+                        custody: selected.custody.clone(),
+                        depth: selected.depth,
+                        dependencies: Vec::new(),
+                        observed: vec![ObservedCustody {
+                            custody: selected.custody,
+                            origins: vec![origin],
+                        }],
+                    });
+                    self.traversal
+                        .package_index
+                        .insert(position, (target, target_index));
+                    self.traversal.pending.push_back(target_index);
+                }
             }
         }
-        self.traversal.dependencies.insert(requester_key, resolved);
+        self.traversal.packages[self.requester_index].dependencies = resolved;
         Ok(self.traversal)
     }
 }
 
 fn collect_conflicts(
+    root_index: usize,
     root: &PackageKey,
-    observed: &BTreeMap<PackageKey, Vec<ObservedCustody>>,
-    dependencies: &BTreeMap<PackageKey, Vec<ResolvedDependency>>,
-    custodies: &BTreeMap<PackageKey, PackageSourceCustody>,
+    packages: &[AcceptedPackage],
+    package_index: &[(PackageKey, usize)],
 ) -> Vec<PackageSourceClosureConflict> {
-    observed
+    package_index
         .iter()
-        .filter(|(_, candidates)| candidates.len() > 1)
-        .map(|(key, candidates)| PackageSourceClosureConflict {
-            key: key.clone(),
-            candidates: candidates
-                .iter()
-                .map(|candidate| PackageSourceClosureConflictCandidate {
-                    custody: candidate.custody.clone(),
-                    requesting_paths: candidate
-                        .origins
-                        .iter()
-                        .flat_map(|origin| {
-                            paths_for_origin(root, origin, key, dependencies, custodies)
-                        })
-                        .collect(),
-                })
-                .collect(),
+        .filter_map(|(key, pkg_idx)| {
+            let candidates = &packages[*pkg_idx].observed;
+            if candidates.len() <= 1 {
+                return None;
+            }
+            Some(PackageSourceClosureConflict {
+                key: key.clone(),
+                candidates: candidates
+                    .iter()
+                    .map(|candidate| PackageSourceClosureConflictCandidate {
+                        custody: candidate.custody.clone(),
+                        requesting_paths: candidate
+                            .origins
+                            .iter()
+                            .flat_map(|origin| {
+                                paths_for_origin(
+                                    root_index,
+                                    root,
+                                    origin,
+                                    key,
+                                    packages,
+                                    package_index,
+                                )
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
         })
         .collect()
 }
 
 fn paths_for_origin(
+    root_index: usize,
     root: &PackageKey,
     origin: &CustodyOrigin,
     target: &PackageKey,
-    dependencies: &BTreeMap<PackageKey, Vec<ResolvedDependency>>,
-    custodies: &BTreeMap<PackageKey, PackageSourceCustody>,
+    packages: &[AcceptedPackage],
+    package_index: &[(PackageKey, usize)],
 ) -> Vec<DependencyRequestPath> {
     match origin {
         CustodyOrigin::Root => vec![DependencyRequestPath {
@@ -420,12 +490,14 @@ fn paths_for_origin(
             steps: Vec::new(),
         }],
         CustodyOrigin::Dependency {
+            requester_index,
             requester,
             purpose,
             dependency_index,
             alias,
         } => {
-            let mut requester_paths = paths_to_package(root, requester, dependencies, custodies);
+            let mut requester_paths =
+                paths_to_package(root_index, root, *requester_index, packages, package_index);
             for path in &mut requester_paths {
                 path.steps.push(DependencyRequestPathStep {
                     requester: requester.clone(),
@@ -441,20 +513,21 @@ fn paths_for_origin(
 }
 
 fn paths_to_package(
+    root_index: usize,
     root: &PackageKey,
-    target: &PackageKey,
-    dependencies: &BTreeMap<PackageKey, Vec<ResolvedDependency>>,
-    custodies: &BTreeMap<PackageKey, PackageSourceCustody>,
+    target_index: usize,
+    packages: &[AcceptedPackage],
+    package_index: &[(PackageKey, usize)],
 ) -> Vec<DependencyRequestPath> {
     let mut paths = Vec::new();
     let mut steps = Vec::new();
-    let mut active = BTreeSet::new();
+    let mut active = vec![false; packages.len()];
     collect_paths(
         root,
-        root,
-        target,
-        dependencies,
-        custodies,
+        root_index,
+        target_index,
+        packages,
+        package_index,
         &mut active,
         &mut steps,
         &mut paths,
@@ -465,56 +538,60 @@ fn paths_to_package(
 #[allow(clippy::too_many_arguments)]
 fn collect_paths(
     root: &PackageKey,
-    current: &PackageKey,
-    target: &PackageKey,
-    dependencies: &BTreeMap<PackageKey, Vec<ResolvedDependency>>,
-    custodies: &BTreeMap<PackageKey, PackageSourceCustody>,
-    active: &mut BTreeSet<PackageKey>,
+    current_index: usize,
+    target_index: usize,
+    packages: &[AcceptedPackage],
+    package_index: &[(PackageKey, usize)],
+    active: &mut [bool],
     steps: &mut Vec<DependencyRequestPathStep>,
     paths: &mut Vec<DependencyRequestPath>,
 ) {
-    if current == target {
+    if current_index == target_index {
         paths.push(DependencyRequestPath {
             root: root.clone(),
             steps: steps.clone(),
         });
         return;
     }
-    if !active.insert(current.clone()) {
+    if active[current_index] {
         return;
     }
+    active[current_index] = true;
 
-    if let Some(outgoing) = dependencies.get(current) {
-        debug_assert_eq!(
-            custodies[current]
-                .dependency_projections()
-                .authored_request_count(),
-            outgoing.len()
-        );
-        for dependency in outgoing {
-            if active.contains(dependency.target()) {
-                continue;
-            }
-            steps.push(DependencyRequestPathStep {
-                requester: current.clone(),
-                purpose: dependency.purpose(),
-                dependency_index: dependency.dependency_index(),
-                alias: dependency.alias().clone(),
-                target: dependency.target().clone(),
-            });
-            collect_paths(
-                root,
-                dependency.target(),
-                target,
-                dependencies,
-                custodies,
-                active,
-                steps,
-                paths,
-            );
-            steps.pop();
+    let current = &packages[current_index];
+    debug_assert_eq!(
+        current
+            .custody
+            .dependency_projections()
+            .authored_request_count(),
+        current.dependencies.len()
+    );
+    for dependency in &current.dependencies {
+        let Some(next_index) = lookup_package_index(package_index, dependency.target()) else {
+            continue;
+        };
+        if active[next_index] {
+            continue;
         }
+        steps.push(DependencyRequestPathStep {
+            requester: current.key.clone(),
+            purpose: dependency.purpose(),
+            dependency_index: dependency.dependency_index(),
+            alias: dependency.alias().clone(),
+            target: dependency.target().clone(),
+        });
+        collect_paths(
+            root,
+            next_index,
+            target_index,
+            packages,
+            package_index,
+            active,
+            steps,
+            paths,
+        );
+        steps.pop();
     }
 
-    active.remove(current);
+    active[current_index] = false;
 }
