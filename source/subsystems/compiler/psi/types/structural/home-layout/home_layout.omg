@@ -1,0 +1,901 @@
+// Home-layout zero-sentinel sum eligibility and totality analysis.
+// 1:1 port of source-rust/subsystems/compiler/psi/types/structural/home_layout.rs.
+
+public const MAX_WRAPPER_DEPTH: u64 = 8u64;
+
+public const SHAPE_RECORD: u8 = 0u8;
+public const SHAPE_SUM: u8 = 1u8;
+public const SHAPE_OTHER: u8 = 2u8;
+
+public const STORAGE_PACKED: u8 = 0u8;
+public const STORAGE_FIXED_LAYOUT: u8 = 1u8;
+
+public const FIELD_SCALAR_INT: u8 = 0u8;
+public const FIELD_BOUNDED_INT: u8 = 1u8;
+public const FIELD_REFINED_INT: u8 = 2u8;
+public const FIELD_STRUCTURAL: u8 = 3u8;
+public const FIELD_OTHER: u8 = 4u8;
+
+public const PROP_FALSEHOOD: u8 = 0u8;
+public const PROP_CONJUNCTION: u8 = 1u8;
+public const PROP_DISJUNCTION: u8 = 2u8;
+public const PROP_IMPLICATION: u8 = 3u8;
+public const PROP_LESS_THAN: u8 = 4u8;
+public const PROP_LESS_OR_EQUAL: u8 = 5u8;
+public const PROP_EQUAL: u8 = 6u8;
+public const PROP_CASE_MEMBERSHIP: u8 = 7u8;
+
+public const TERM_TARGET_SUBJECT: u8 = 0u8;
+public const TERM_TARGET_PATH: u8 = 1u8;
+public const TERM_CONST: u8 = 2u8;
+public const TERM_OTHER: u8 = 3u8;
+
+public const SIGNUM_NEG: u8 = 0u8;
+public const SIGNUM_ZERO: u8 = 1u8;
+public const SIGNUM_POS: u8 = 2u8;
+
+public data ZeroSentinelSumInfo [copy] {
+    eligible: bool;
+    integer_bits: u8;
+    is_signed: bool;
+    total: bool;
+}
+
+public data PropNode [copy] {
+    kind: u8;
+    // For binary relations (LT, LE, EQ): lhs/rhs term kind, path hash, const signum & is_unsigned_one.
+    lhs_kind: u8;
+    lhs_path_hash: u64;
+    lhs_signum: u8;
+    lhs_is_u1: bool;
+    rhs_kind: u8;
+    rhs_path_hash: u64;
+    rhs_signum: u8;
+    rhs_is_u1: bool;
+    // For Conjunction / Disjunction: [child0, child1] indices (len = child_len in 0..=2).
+    // For Implication: child0 = premise, child1 = conclusion.
+    child0: u64;
+    child1: u64;
+    child_len: u64;
+    // For CaseMembership:
+    case_id: u32;
+}
+
+public data FieldDecl [copy] {
+    id: u32;
+    erased: bool;
+    has_explicit_storage: bool;
+    kind: u8;
+    // Integer carrier info:
+    is_fixed: bool;
+    is_address: bool;
+    is_signed: bool;
+    bits: u8;
+    // BoundedInteger range:
+    bounded_contains_zero: bool;
+    bounded_min: u64;
+    bounded_max: u64;
+    // RefinedScalar predicate prop index:
+    refinement_prop: u64;
+    // Structural child type id:
+    child_type_id: u32;
+}
+
+public data CaseDecl [copy] {
+    id: u32;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data StructuralTypeDecl [copy] {
+    id: u32;
+    shape_kind: u8;
+    record_storage: u8;
+    // For Record: fields[fields_start..+fields_len]; for Sum: cases[cases_start..+cases_len]
+    fields_start: u64;
+    fields_len: u64;
+    cases_start: u64;
+    cases_len: u64;
+    owns_linear_claim: bool;
+    has_scalar_restriction: bool;
+    requires_start: u64;
+    requires_len: u64;
+}
+
+public machine is_fixed_native_integer(
+    is_fixed: bool,
+    is_address: bool,
+    bits: u8
+) -> bool {
+    is_fixed && !is_address && (bits == 8u8 || bits == 16u8 || bits == 32u8 || bits == 64u8)
+}
+
+public machine bounded_covers_all_nonzero(
+    is_signed: bool,
+    bits: u8,
+    min_val: u64,
+    max_val: u64
+) -> bool {
+    transition is_signed || min_val != 1u64 {
+        true -> false,
+        false -> {
+            transition bits == 8u8 {
+                true -> {
+                    max_val == 255u64
+                },
+                false -> {
+                    transition bits == 16u8 {
+                        true -> {
+                            max_val == 65535u64
+                        },
+                        false -> {
+                            transition bits == 32u8 {
+                                true -> {
+                                    max_val == 4294967295u64
+                                },
+                                false -> {
+                                    bits == 64u8 && max_val == 18446744073709551615u64
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine term_matches_target(
+    term_kind: u8,
+    term_path_hash: u64,
+    target_is_subject: bool,
+    target_path_hash: u64
+) -> bool {
+    transition target_is_subject {
+        true -> {
+            term_kind == TERM_TARGET_SUBJECT
+        },
+        false -> {
+            term_kind == TERM_TARGET_PATH && term_path_hash == target_path_hash
+        }
+    }
+}
+
+machine is_equality_to_zero(
+    props: @[PropNode],
+    prop_idx: u64,
+    target_is_subject: bool,
+    target_path_hash: u64
+) -> bool {
+    transition prop_idx < props.length {
+        false -> false,
+        true -> {
+            let p: PropNode = props[prop_idx];
+            transition p.kind == PROP_EQUAL {
+                false -> false,
+                true -> {
+                    let l_eq: bool = term_matches_target(p.lhs_kind, p.lhs_path_hash, target_is_subject, target_path_hash) && p.rhs_kind == TERM_CONST
+                        && p.rhs_signum == SIGNUM_ZERO;
+                    let r_eq: bool = term_matches_target(p.rhs_kind, p.rhs_path_hash, target_is_subject, target_path_hash) && p.lhs_kind == TERM_CONST
+                        && p.lhs_signum == SIGNUM_ZERO;
+                    l_eq || r_eq
+                }
+            }
+        }
+    }
+}
+
+machine is_case_membership(
+    props: @[PropNode],
+    prop_idx: u64,
+    case_id: u32
+) -> bool {
+    transition prop_idx < props.length {
+        false -> false,
+        true -> {
+            let p: PropNode = props[prop_idx];
+            p.kind == PROP_CASE_MEMBERSHIP && p.case_id == case_id
+        }
+    }
+}
+
+machine is_falsehood(
+    props: @[PropNode],
+    prop_idx: u64
+) -> bool {
+    transition prop_idx < props.length {
+        false -> false,
+        true -> {
+            props[prop_idx].kind == PROP_FALSEHOOD
+        }
+    }
+}
+
+machine atomic_proves_nonzero(
+    props: @[PropNode],
+    prop_idx: u64,
+    target_is_subject: bool,
+    target_path_hash: u64
+) -> bool {
+    transition prop_idx >= props.length {
+        true -> false,
+        false -> {
+            let p: PropNode = props[prop_idx];
+            transition p.kind == PROP_IMPLICATION {
+                true -> {
+                    is_falsehood(props, p.child1) && is_equality_to_zero(props, p.child0, target_is_subject, target_path_hash)
+                },
+                false -> {
+                    let lm: bool = term_matches_target(p.lhs_kind, p.lhs_path_hash, target_is_subject, target_path_hash);
+                    let rm: bool = term_matches_target(p.rhs_kind, p.rhs_path_hash, target_is_subject, target_path_hash);
+                    transition p.kind == PROP_LESS_THAN {
+                        true -> {
+                            (lm && p.rhs_kind == TERM_CONST && (p.rhs_signum == SIGNUM_NEG || p.rhs_signum == SIGNUM_ZERO)) || (rm && p.lhs_kind == TERM_CONST
+                                && (p.lhs_signum == SIGNUM_ZERO || p.lhs_signum == SIGNUM_POS))
+                        },
+                        false -> {
+                            transition p.kind == PROP_LESS_OR_EQUAL {
+                                true -> {
+                                    (lm && p.rhs_kind == TERM_CONST && p.rhs_signum == SIGNUM_NEG) || (rm && p.lhs_kind == TERM_CONST && p.lhs_signum == SIGNUM_POS)
+                                },
+                                false -> {
+                                    transition p.kind == PROP_EQUAL {
+                                        true -> {
+                                            (lm && p.rhs_kind == TERM_CONST && p.rhs_signum != SIGNUM_ZERO) || (rm && p.lhs_kind == TERM_CONST
+                                                && p.lhs_signum != SIGNUM_ZERO)
+                                        },
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine proposition_proves_nonzero(
+    props: @[PropNode],
+    prop_idx: u64,
+    target_is_subject: bool,
+    target_path_hash: u64,
+    has_case_guard: bool,
+    case_guard: u32,
+    fuel: u64
+) -> bool
+    terminates?
+{
+    transition fuel == 0u64 || prop_idx >= props.length {
+        true -> false,
+        false -> {
+            let p: PropNode = props[prop_idx];
+            transition p.kind == PROP_IMPLICATION && has_case_guard && is_case_membership(props, p.child0, case_guard) {
+                true -> proposition_proves_nonzero(props, p.child1, target_is_subject, target_path_hash, false, 0u32, fuel - 1u64),
+                false -> {
+                    transition p.kind == PROP_CONJUNCTION {
+                        true -> {
+                            let c0: bool = p.child_len >= 1u64 && atomic_proves_nonzero(props, p.child0, target_is_subject, target_path_hash);
+                            let c1: bool = p.child_len >= 2u64 && atomic_proves_nonzero(props, p.child1, target_is_subject, target_path_hash);
+                            c0 || c1
+                        },
+                        false -> {
+                            transition p.kind == PROP_DISJUNCTION {
+                                true -> {
+                                    transition p.child_len == 1u64 {
+                                        true -> atomic_proves_nonzero(props, p.child0, target_is_subject, target_path_hash),
+                                        false -> {
+                                            p.child_len == 2u64 && atomic_proves_nonzero(props, p.child0, target_is_subject, target_path_hash)
+                                                && atomic_proves_nonzero(props, p.child1, target_is_subject, target_path_hash)
+                                        }
+                                    }
+                                },
+                                false -> atomic_proves_nonzero(props, prop_idx, target_is_subject, target_path_hash)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_lt_zero(
+    props: @[PropNode],
+    prop_idx: u64,
+    target_is_subject: bool,
+    target_path_hash: u64
+) -> bool {
+    transition prop_idx < props.length {
+        false -> false,
+        true -> {
+            let p: PropNode = props[prop_idx];
+            p.kind == PROP_LESS_THAN && term_matches_target(p.lhs_kind, p.lhs_path_hash, target_is_subject, target_path_hash) && p.rhs_kind == TERM_CONST
+                && p.rhs_signum == SIGNUM_ZERO
+        }
+    }
+}
+
+machine is_gt_zero(
+    props: @[PropNode],
+    prop_idx: u64,
+    target_is_subject: bool,
+    target_path_hash: u64
+) -> bool {
+    transition prop_idx < props.length {
+        false -> false,
+        true -> {
+            let p: PropNode = props[prop_idx];
+            p.kind == PROP_LESS_THAN && term_matches_target(p.rhs_kind, p.rhs_path_hash, target_is_subject, target_path_hash) && p.lhs_kind == TERM_CONST
+                && p.lhs_signum == SIGNUM_ZERO
+        }
+    }
+}
+
+public machine proposition_is_exact_nonzero(
+    props: @[PropNode],
+    prop_idx: u64,
+    target_is_subject: bool,
+    target_path_hash: u64,
+    is_signed: bool,
+    has_case_guard: bool,
+    case_guard: u32,
+    fuel: u64
+) -> bool
+    terminates?
+{
+    transition fuel == 0u64 || prop_idx >= props.length {
+        true -> false,
+        false -> {
+            let p: PropNode = props[prop_idx];
+            transition p.kind == PROP_IMPLICATION {
+                true -> {
+                    transition has_case_guard && is_case_membership(props, p.child0, case_guard) {
+                        true -> proposition_is_exact_nonzero(props, p.child1, target_is_subject, target_path_hash, is_signed, false, 0u32, fuel - 1u64),
+                        false -> {
+                            is_falsehood(props, p.child1) && is_equality_to_zero(props, p.child0, target_is_subject, target_path_hash)
+                        }
+                    }
+                },
+                false -> {
+                    transition p.kind == PROP_DISJUNCTION && p.child_len == 2u64 {
+                        true -> {
+                            (is_lt_zero(props, p.child0, target_is_subject, target_path_hash) && is_gt_zero(
+                                props,
+                                p.child1,
+                                target_is_subject,
+                                target_path_hash
+                            )) || (is_gt_zero(props, p.child0, target_is_subject, target_path_hash) && is_lt_zero(
+                                props,
+                                p.child1,
+                                target_is_subject,
+                                target_path_hash
+                            ))
+                        },
+                        false -> {
+                            transition !is_signed && p.kind == PROP_LESS_THAN {
+                                true -> {
+                                    term_matches_target(p.rhs_kind, p.rhs_path_hash, target_is_subject, target_path_hash) && p.lhs_kind == TERM_CONST
+                                        && p.lhs_signum == SIGNUM_ZERO
+                                },
+                                false -> {
+                                    !is_signed && p.kind == PROP_LESS_OR_EQUAL && term_matches_target(
+                                        p.rhs_kind,
+                                        p.rhs_path_hash,
+                                        target_is_subject,
+                                        target_path_hash
+                                    ) && p.lhs_kind == TERM_CONST && p.lhs_is_u1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_requires_proves_step(
+    props: @[PropNode],
+    req_start: u64,
+    idx: u64,
+    req_len: u64,
+    target_path_hash: u64,
+    has_case_guard: bool,
+    case_guard: u32
+) -> bool
+    requires idx <= req_len
+    requires req_start <= props.length
+    requires req_len <= props.length - req_start
+    terminates?
+{
+    transition idx == req_len {
+        true -> false,
+        false -> {
+            transition proposition_proves_nonzero(props, req_start + idx, false, target_path_hash, has_case_guard, case_guard, 8u64) {
+                true -> true,
+                false -> any_requires_proves_step(props, req_start, idx + 1u64, req_len, target_path_hash, has_case_guard, case_guard)
+            }
+        }
+    }
+}
+
+machine any_requires_proves(
+    props: @[PropNode],
+    req_start: u64,
+    req_len: u64,
+    target_path_hash: u64,
+    has_case_guard: bool,
+    case_guard: u32
+) -> bool
+    terminates?
+{
+    transition req_start <= props.length && req_len <= props.length - req_start {
+        true -> any_requires_proves_step(props, req_start, 0u64, req_len, target_path_hash, has_case_guard, case_guard),
+        false -> false
+    }
+}
+
+machine exact_single_require(
+    props: @[PropNode],
+    req_start: u64,
+    req_len: u64,
+    target_path_hash: u64,
+    is_signed: bool,
+    has_case_guard: bool,
+    case_guard: u32
+) -> bool
+    terminates?
+{
+    transition req_len == 1u64 && req_start < props.length {
+        true -> proposition_is_exact_nonzero(props, req_start, false, target_path_hash, is_signed, has_case_guard, case_guard, 8u64),
+        false -> false
+    }
+}
+
+public machine hash_path_step(
+    acc: u64,
+    tag: u64,
+    id: u32
+) -> u64 {
+    let t: u64 = tag & 255u64;
+    acc ^ ((t * 4294967296u64) | (id as u64))
+}
+
+machine has_live_field_step(
+    fields: @[FieldDecl],
+    start: u64,
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires start <= fields.length
+    requires len <= fields.length - start
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition !fields[start + idx].erased {
+                true -> true,
+                false -> has_live_field_step(fields, start, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+// Returns index of unique live field, or fields.length if 0 or >= 2 live fields.
+machine unique_live_field_step(
+    fields: @[FieldDecl],
+    start: u64,
+    idx: u64,
+    len: u64,
+    found: bool,
+    found_idx: u64
+) -> u64
+    requires idx <= len
+    requires start <= fields.length
+    requires len <= fields.length - start
+    terminates?
+{
+    transition idx == len {
+        true -> {
+            transition found {
+                true -> found_idx,
+                false -> fields.length
+            }
+        },
+        false -> {
+            let fidx: u64 = start + idx;
+            transition !fields[fidx].erased {
+                true -> {
+                    transition found {
+                        true -> fields.length,
+                        false -> unique_live_field_step(fields, start, idx + 1u64, len, true, fidx)
+                    }
+                },
+                false -> unique_live_field_step(fields, start, idx + 1u64, len, found, found_idx)
+            }
+        }
+    }
+}
+
+machine find_type_step(
+    types: @[StructuralTypeDecl],
+    idx: u64,
+    len: u64,
+    id: u32
+) -> u64
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition types[idx].id == id {
+                true -> idx,
+                false -> find_type_step(types, idx + 1u64, len, id)
+            }
+        }
+    }
+}
+
+machine visited_contains_step(
+    visited: [u32; 10],
+    idx: u64,
+    len: u64,
+    id: u32
+) -> bool
+    requires idx <= len
+    requires len <= 10u64
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition visited[idx] == id {
+                true -> true,
+                false -> visited_contains_step(visited, idx + 1u64, len, id)
+            }
+        }
+    }
+}
+
+machine not_eligible(
+) -> ZeroSentinelSumInfo {
+    ZeroSentinelSumInfo {
+        eligible: false,
+        integer_bits: 0u8,
+        is_signed: false,
+        total: false
+    }
+}
+
+machine field_nonzero_info(
+    types: @[StructuralTypeDecl],
+    types_len: u64,
+    fields: @[FieldDecl],
+    props: @[PropNode],
+    field: FieldDecl,
+    sum_req_start: u64,
+    sum_req_len: u64,
+    payload_case: u32,
+    sum_path_hash: u64,
+    visited: [u32; 10],
+    visited_len: u64,
+    total_allowed: bool
+) -> ZeroSentinelSumInfo
+    requires types_len <= types.length
+    requires visited_len <= 10u64
+    terminates?
+{
+    transition field.has_explicit_storage {
+        true -> not_eligible(),
+        false -> {
+            transition field.kind == FIELD_BOUNDED_INT {
+                true -> {
+                    transition !is_fixed_native_integer(field.is_fixed, field.is_address, field.bits) || field.bounded_contains_zero {
+                        true -> not_eligible(),
+                        false -> {
+                            let tot: bool = total_allowed && sum_req_len == 0u64 && bounded_covers_all_nonzero(
+                                field.is_signed,
+                                field.bits,
+                                field.bounded_min,
+                                field.bounded_max
+                            );
+                            ZeroSentinelSumInfo {
+                                eligible: true,
+                                integer_bits: field.bits,
+                                is_signed: field.is_signed,
+                                total: tot
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition field.kind == FIELD_REFINED_INT {
+                        true -> {
+                            transition !is_fixed_native_integer(field.is_fixed, field.is_address, field.bits) {
+                                true -> not_eligible(),
+                                false -> {
+                                    transition !proposition_proves_nonzero(props, field.refinement_prop, true, 0u64, false, 0u32, 8u64) {
+                                        true -> not_eligible(),
+                                        false -> {
+                                            let tot: bool = total_allowed && sum_req_len == 0u64 && proposition_is_exact_nonzero(
+                                                props,
+                                                field.refinement_prop,
+                                                true,
+                                                0u64,
+                                                field.is_signed,
+                                                false,
+                                                0u32,
+                                                8u64
+                                            );
+                                            ZeroSentinelSumInfo {
+                                                eligible: true,
+                                                integer_bits: field.bits,
+                                                is_signed: field.is_signed,
+                                                total: tot
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition field.kind == FIELD_SCALAR_INT {
+                                true -> {
+                                    transition !is_fixed_native_integer(field.is_fixed, field.is_address, field.bits) {
+                                        true -> not_eligible(),
+                                        false -> {
+                                            transition !any_requires_proves(props, sum_req_start, sum_req_len, sum_path_hash, true, payload_case) {
+                                                true -> not_eligible(),
+                                                false -> {
+                                                    let tot: bool = total_allowed && exact_single_require(
+                                                        props,
+                                                        sum_req_start,
+                                                        sum_req_len,
+                                                        sum_path_hash,
+                                                        field.is_signed,
+                                                        true,
+                                                        payload_case
+                                                    );
+                                                    ZeroSentinelSumInfo {
+                                                        eligible: true,
+                                                        integer_bits: field.bits,
+                                                        is_signed: field.is_signed,
+                                                        total: tot
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition field.kind == FIELD_STRUCTURAL {
+                                        false -> not_eligible(),
+                                        true -> {
+                                            transition visited_len > MAX_WRAPPER_DEPTH || visited_contains_step(visited, 0u64, visited_len, field.child_type_id) {
+                                                true -> not_eligible(),
+                                                false -> {
+                                                    let cidx: u64 = find_type_step(types, 0u64, types_len, field.child_type_id);
+                                                    transition cidx < types_len {
+                                                        false -> not_eligible(),
+                                                        true -> {
+                                                            let child: StructuralTypeDecl = types[cidx];
+                                                            transition child.shape_kind != SHAPE_RECORD || child.record_storage != STORAGE_PACKED {
+                                                                true -> not_eligible(),
+                                                                false -> {
+                                                                    let cf_s: u64 = child.fields_start;
+                                                                    let cf_l: u64 = child.fields_len;
+                                                                    transition cf_s <= fields.length {
+                                                                        false -> not_eligible(),
+                                                                        true -> {
+                                                                            transition cf_l <= fields.length - cf_s {
+                                                                                false -> not_eligible(),
+                                                                                true -> {
+                                                                                    let inner_idx: u64 = unique_live_field_step(
+                                                                                        fields,
+                                                                                        cf_s,
+                                                                                        0u64,
+                                                                                        cf_l,
+                                                                                        false,
+                                                                                        0u64
+                                                                                    );
+                                                                                    transition inner_idx < fields.length {
+                                                                                        false -> not_eligible(),
+                                                                                        true -> {
+                                                                                            let inner: FieldDecl = fields[inner_idx];
+                                                                                            transition inner.has_explicit_storage {
+                                                                                                true -> not_eligible(),
+                                                                                                false -> {
+                                                                                                    let next_sum_hash: u64 = hash_path_step(
+                                                                                                        sum_path_hash,
+                                                                                                        2u64,
+                                                                                                        inner.id
+                                                                                                    );
+                                                                                                    let inner_hash: u64 = hash_path_step(0u64, 2u64, inner.id);
+                                                                                                    transition inner.kind == FIELD_SCALAR_INT
+                                                                                                            && is_fixed_native_integer(
+                                                                                                            inner.is_fixed,
+                                                                                                            inner.is_address,
+                                                                                                            inner.bits
+                                                                                                        ) {
+                                                                                                        true -> {
+                                                                                                            let proved: bool = any_requires_proves(
+                                                                                                                props,
+                                                                                                                child.requires_start,
+                                                                                                                child.requires_len,
+                                                                                                                inner_hash,
+                                                                                                                false,
+                                                                                                                0u32
+                                                                                                            ) || any_requires_proves(
+                                                                                                                props,
+                                                                                                                sum_req_start,
+                                                                                                                sum_req_len,
+                                                                                                                next_sum_hash,
+                                                                                                                true,
+                                                                                                                payload_case
+                                                                                                            );
+                                                                                                            transition !proved {
+                                                                                                                true -> not_eligible(),
+                                                                                                                false -> {
+                                                                                                                    let exact_child: bool = sum_req_len == 0u64
+                                                                                                                        && exact_single_require(
+                                                                                                                        props,
+                                                                                                                        child.requires_start,
+                                                                                                                        child.requires_len,
+                                                                                                                        inner_hash,
+                                                                                                                        inner.is_signed,
+                                                                                                                        false,
+                                                                                                                        0u32
+                                                                                                                    );
+                                                                                                                    let exact_sum: bool = child.requires_len == 0u64
+                                                                                                                        && exact_single_require(
+                                                                                                                        props,
+                                                                                                                        sum_req_start,
+                                                                                                                        sum_req_len,
+                                                                                                                        next_sum_hash,
+                                                                                                                        inner.is_signed,
+                                                                                                                        true,
+                                                                                                                        payload_case
+                                                                                                                    );
+                                                                                                                    let tot: bool = total_allowed
+                                                                                                                        && !child.owns_linear_claim
+                                                                                                                        && !child.has_scalar_restriction
+                                                                                                                        && (exact_child || exact_sum);
+                                                                                                                    ZeroSentinelSumInfo {
+                                                                                                                        eligible: true,
+                                                                                                                        integer_bits: inner.bits,
+                                                                                                                        is_signed: inner.is_signed,
+                                                                                                                        total: tot
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        },
+                                                                                                        false -> {
+                                                                                                            mutable next_visited: [u32; 10] = visited;
+                                                                                                            next_visited[visited_len] = field.child_type_id;
+                                                                                                            let next_total_allowed: bool = total_allowed
+                                                                                                                && !child.owns_linear_claim && !child.has_scalar_restriction
+                                                                                                                && child.requires_len == 0u64;
+                                                                                                            field_nonzero_info(
+                                                                                                                types,
+                                                                                                                types_len,
+                                                                                                                fields,
+                                                                                                                props,
+                                                                                                                inner,
+                                                                                                                sum_req_start,
+                                                                                                                sum_req_len,
+                                                                                                                payload_case,
+                                                                                                                next_sum_hash,
+                                                                                                                next_visited,
+                                                                                                                visited_len + 1u64,
+                                                                                                                next_total_allowed
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sum_zero_sentinel_info(
+    types: @[StructuralTypeDecl],
+    types_len: u64,
+    cases: @[CaseDecl],
+    fields: @[FieldDecl],
+    props: @[PropNode],
+    decl: StructuralTypeDecl
+) -> ZeroSentinelSumInfo
+    requires types_len <= types.length
+    terminates?
+{
+    transition decl.shape_kind != SHAPE_SUM || decl.cases_len != 2u64 {
+        true -> not_eligible(),
+        false -> {
+            let cs0: u64 = decl.cases_start;
+            transition cs0 < cases.length && cs0 <= 1000000u64 {
+                false -> not_eligible(),
+                true -> {
+                    let cs1: u64 = cs0 + 1u64;
+                    transition cs1 < cases.length {
+                        false -> not_eligible(),
+                        true -> {
+                            let c0: CaseDecl = cases[cs0];
+                            let c1: CaseDecl = cases[cs1];
+                            let c0_s: u64 = c0.fields_start;
+                            let c0_l: u64 = c0.fields_len;
+                            let c1_s: u64 = c1.fields_start;
+                            let c1_l: u64 = c1.fields_len;
+                            transition c0_s <= fields.length && c1_s <= fields.length {
+                                false -> not_eligible(),
+                                true -> {
+                                    transition c0_l <= fields.length - c0_s && c1_l <= fields.length - c1_s {
+                                        false -> not_eligible(),
+                                        true -> {
+                                            transition has_live_field_step(fields, c0_s, 0u64, c0_l) {
+                                                true -> not_eligible(),
+                                                false -> {
+                                                    let pf_idx: u64 = unique_live_field_step(fields, c1_s, 0u64, c1_l, false, 0u64);
+                                                    transition pf_idx < fields.length {
+                                                        false -> not_eligible(),
+                                                        true -> {
+                                                            let pf: FieldDecl = fields[pf_idx];
+                                                            let path_h0: u64 = hash_path_step(0u64, 1u64, c1.id);
+                                                            let path_h1: u64 = hash_path_step(path_h0, 2u64, pf.id);
+                                                            mutable visited: [u32; 10];
+                                                            visited[0u64] = decl.id;
+                                                            let sum_total_allowed: bool = !decl.owns_linear_claim && !decl.has_scalar_restriction;
+                                                            field_nonzero_info(
+                                                                types,
+                                                                types_len,
+                                                                fields,
+                                                                props,
+                                                                pf,
+                                                                decl.requires_start,
+                                                                decl.requires_len,
+                                                                c1.id,
+                                                                path_h1,
+                                                                visited,
+                                                                1u64,
+                                                                sum_total_allowed
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -75,6 +75,64 @@ pub fn sum_zero_sentinel_info<'types>(
     sum_zero_sentinel_info_by(&|id| types.clone().find(|decl| decl.id == id), declaration)
 }
 
+struct WrapperSegments {
+    segments: [CanonicalStructuralPathSegment; MAX_WRAPPER_DEPTH + 2],
+    len: usize,
+}
+
+impl WrapperSegments {
+    const fn new(case: StructuralCaseId, field: semantic_vocabulary::StructuralFieldId) -> Self {
+        let mut segments = [CanonicalStructuralPathSegment::Referent; MAX_WRAPPER_DEPTH + 2];
+        segments[0] = CanonicalStructuralPathSegment::Case(case);
+        segments[1] = CanonicalStructuralPathSegment::Field(field);
+        Self { segments, len: 2 }
+    }
+
+    fn as_slice(&self) -> &[CanonicalStructuralPathSegment] {
+        &self.segments[..self.len]
+    }
+
+    fn push(&mut self, segment: CanonicalStructuralPathSegment) {
+        self.segments[self.len] = segment;
+        self.len += 1;
+    }
+
+    fn pop(&mut self) {
+        self.len -= 1;
+    }
+}
+
+struct WrapperVisitedBuf {
+    ids: [StructuralTypeId; MAX_WRAPPER_DEPTH + 1],
+    len: usize,
+}
+
+impl WrapperVisitedBuf {
+    const fn new(root: StructuralTypeId) -> Self {
+        Self {
+            ids: [root; MAX_WRAPPER_DEPTH + 1],
+            len: 1,
+        }
+    }
+
+    const fn len(&self) -> usize {
+        self.len
+    }
+
+    fn contains(&self, id: &StructuralTypeId) -> bool {
+        self.ids[..self.len].contains(id)
+    }
+
+    fn push(&mut self, id: StructuralTypeId) {
+        self.ids[self.len] = id;
+        self.len += 1;
+    }
+
+    fn pop(&mut self) {
+        self.len -= 1;
+    }
+}
+
 pub fn sum_zero_sentinel_info_by<'types>(
     find: &impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
     declaration: &StructuralTypeDeclaration,
@@ -100,17 +158,14 @@ pub fn sum_zero_sentinel_info_by<'types>(
     if live_payload_fields.next().is_some() {
         return None;
     }
-    let mut sum_path = vec![
-        CanonicalStructuralPathSegment::Case(payload_case.id),
-        CanonicalStructuralPathSegment::Field(payload_field.id),
-    ];
-    let mut visited = vec![declaration.id];
+    let mut sum_segments = WrapperSegments::new(payload_case.id, payload_field.id);
+    let mut visited = WrapperVisitedBuf::new(declaration.id);
     let mut info = field_nonzero_info(
         find,
         payload_field,
         &declaration.requires,
         payload_case.id,
-        &mut sum_path,
+        &mut sum_segments,
         &mut visited,
     )?;
     if declaration.owns_linear_claim || declaration.scalar_restriction.is_some() {
@@ -124,8 +179,8 @@ fn field_nonzero_info<'types>(
     field: &StructuralFieldDeclaration,
     sum_requires: &[Proposition],
     payload_case: StructuralCaseId,
-    sum_path: &mut Vec<CanonicalStructuralPathSegment>,
-    visited: &mut Vec<StructuralTypeId>,
+    sum_path: &mut WrapperSegments,
+    visited: &mut WrapperVisitedBuf,
 ) -> Option<ZeroSentinelSumInfo> {
     if field.storage.is_some() {
         return None;
@@ -219,14 +274,14 @@ fn field_nonzero_info<'types>(
                     let inner_path = [CanonicalStructuralPathSegment::Field(inner.id)];
                     let inner_target = Target::Path(&inner_path);
                     let sum_target = Target::Path(sum_path.as_slice());
-                    let proved_by_child = child
+                    let proved = child
                         .requires
                         .iter()
-                        .any(|clause| proposition_proves_nonzero(clause, &inner_target, None));
-                    let proved_by_sum = sum_requires.iter().any(|clause| {
-                        proposition_proves_nonzero(clause, &sum_target, Some(payload_case))
-                    });
-                    if !proved_by_child && !proved_by_sum {
+                        .any(|clause| proposition_proves_nonzero(clause, &inner_target, None))
+                        || sum_requires.iter().any(|clause| {
+                            proposition_proves_nonzero(clause, &sum_target, Some(payload_case))
+                        });
+                    if !proved {
                         None
                     } else {
                         let exact_child = child.requires.len() == 1
@@ -280,34 +335,34 @@ fn field_nonzero_info<'types>(
     }
 }
 
-fn is_fixed_native_integer(integer_type: IntegerType) -> bool {
-    integer_type.carrier() == IntegerCarrier::Fixed
+const fn is_fixed_native_integer(integer_type: IntegerType) -> bool {
+    matches!(integer_type.carrier(), IntegerCarrier::Fixed)
         && !integer_type.is_address()
         && matches!(integer_type.bits(), Some(8 | 16 | 32 | 64))
 }
 
-fn zero_value(integer_type: IntegerType) -> IntegerValue {
+const fn zero_value(integer_type: IntegerType) -> IntegerValue {
     match integer_type.sign() {
         IntegerSign::Unsigned => IntegerValue::Unsigned(0),
         IntegerSign::Signed => IntegerValue::Signed(0),
     }
 }
 
-fn bounded_covers_all_nonzero(bounded: &semantic_vocabulary::BoundedIntegerType) -> bool {
+const fn bounded_covers_all_nonzero(bounded: &semantic_vocabulary::BoundedIntegerType) -> bool {
     let integer_type = bounded.integer_type();
-    if integer_type.sign() != IntegerSign::Unsigned {
+    if !matches!(integer_type.sign(), IntegerSign::Unsigned) {
         return false;
     }
     let Some(bits) = integer_type.bits() else {
         return false;
     };
     let max = if bits == 64 {
-        u128::from(u64::MAX)
+        u64::MAX as u128
     } else {
         (1_u128 << bits) - 1
     };
-    bounded.minimum() == IntegerValue::Unsigned(1)
-        && bounded.maximum() == IntegerValue::Unsigned(max)
+    matches!(bounded.minimum(), IntegerValue::Unsigned(1))
+        && matches!(bounded.maximum(), IntegerValue::Unsigned(v) if v == max)
 }
 
 enum Target<'a> {

@@ -1,0 +1,270 @@
+// Functional tests for zero-sentinel sum home-layout eligibility and totality.
+
+use home_layout.omg as hl;
+
+public data TestBufs {
+    types: [|hl|::StructuralTypeDecl; 8];
+    cases: [|hl|::CaseDecl; 8];
+    fields: [|hl|::FieldDecl; 8];
+    props: [|hl|::PropNode; 8];
+}
+
+public trait HomeLayoutTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine u32_scalar_field(
+    id: u32
+) -> |hl|::FieldDecl {
+    mutable f: |hl|::FieldDecl;
+    f.id = id;
+    f.kind = |hl|::FIELD_SCALAR_INT;
+    f.is_fixed = true;
+    f.is_signed = false;
+    f.bits = 32u8;
+    f
+}
+
+machine struct_field(
+    id: u32,
+    child_type_id: u32
+) -> |hl|::FieldDecl {
+    mutable f: |hl|::FieldDecl;
+    f.id = id;
+    f.kind = |hl|::FIELD_STRUCTURAL;
+    f.child_type_id = child_type_id;
+    f
+}
+
+// Test 1: Nonzero wrapper (x < 0 || 0 < x) is eligible & total; restricted wrapper (5 <= x) is eligible, NOT total.
+public machine nonzero_wrapper_and_restricted_test(
+    bufs: @mutable TestBufs
+)
+    satisfies HomeLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    let f1_hash: u64 = |hl|::hash_path_step(0u64, 2u64, 1u32);
+
+    // Props[0]: field(1) < 0; Props[1]: 0 < field(1); Props[2]: Disjunction(0, 1).
+    mutable p_lt0: |hl|::PropNode;
+    p_lt0.kind = |hl|::PROP_LESS_THAN;
+    p_lt0.lhs_kind = |hl|::TERM_TARGET_PATH;
+    p_lt0.lhs_path_hash = f1_hash;
+    p_lt0.rhs_kind = |hl|::TERM_CONST;
+    p_lt0.rhs_signum = |hl|::SIGNUM_ZERO;
+
+    mutable p_gt0: |hl|::PropNode;
+    p_gt0.kind = |hl|::PROP_LESS_THAN;
+    p_gt0.lhs_kind = |hl|::TERM_CONST;
+    p_gt0.lhs_signum = |hl|::SIGNUM_ZERO;
+    p_gt0.rhs_kind = |hl|::TERM_TARGET_PATH;
+    p_gt0.rhs_path_hash = f1_hash;
+
+    mutable p_disj: |hl|::PropNode;
+    p_disj.kind = |hl|::PROP_DISJUNCTION;
+    p_disj.child0 = 0u64;
+    p_disj.child1 = 1u64;
+    p_disj.child_len = 2u64;
+
+    // Props[3]: 5 <= field(1) (signum POS, NOT u1 -> eligible, NOT total).
+    mutable p_ge5: |hl|::PropNode;
+    p_ge5.kind = |hl|::PROP_LESS_OR_EQUAL;
+    p_ge5.lhs_kind = |hl|::TERM_CONST;
+    p_ge5.lhs_signum = |hl|::SIGNUM_POS;
+    p_ge5.lhs_is_u1 = false;
+    p_ge5.rhs_kind = |hl|::TERM_TARGET_PATH;
+    p_ge5.rhs_path_hash = f1_hash;
+
+    bufs.props[0u64] = p_lt0;
+    bufs.props[1u64] = p_gt0;
+    bufs.props[2u64] = p_disj;
+    bufs.props[3u64] = p_ge5;
+
+    bufs.fields[0u64] = u32_scalar_field(1u32);
+    bufs.fields[1u64] = struct_field(2u32, 1u32);
+
+    bufs.cases[0u64] = |hl|::CaseDecl { id: 1u32, fields_start: 0u64, fields_len: 0u64 };
+    bufs.cases[1u64] = |hl|::CaseDecl { id: 2u32, fields_start: 1u64, fields_len: 1u64 };
+
+    mutable wrap: |hl|::StructuralTypeDecl;
+    wrap.id = 1u32;
+    wrap.shape_kind = |hl|::SHAPE_RECORD;
+    wrap.record_storage = |hl|::STORAGE_PACKED;
+    wrap.fields_start = 0u64;
+    wrap.fields_len = 1u64;
+    wrap.requires_start = 2u64;
+    wrap.requires_len = 1u64;
+
+    mutable opt: |hl|::StructuralTypeDecl;
+    opt.id = 2u32;
+    opt.shape_kind = |hl|::SHAPE_SUM;
+    opt.cases_start = 0u64;
+    opt.cases_len = 2u64;
+
+    bufs.types[0u64] = wrap;
+    bufs.types[1u64] = opt;
+
+    let r1: |hl|::ZeroSentinelSumInfo = |hl|::sum_zero_sentinel_info(@bufs.types[..], 2u64, @bufs.cases[..], @bufs.fields[..], @bufs.props[..], opt);
+    require_true(r1.eligible && r1.integer_bits == 32u8 && !r1.is_signed && r1.total);
+
+    // Switch wrapper require to 5 <= x -> still eligible, but total becomes false.
+    bufs.types[0u64].requires_start = 3u64;
+    let r2: |hl|::ZeroSentinelSumInfo = |hl|::sum_zero_sentinel_info(@bufs.types[..], 2u64, @bufs.cases[..], @bufs.fields[..], @bufs.props[..], opt);
+    require_true(r2.eligible && r2.integer_bits == 32u8 && !r2.total);
+
+    // Non-packed wrapper storage refuses zero-sentinel eligibility.
+    bufs.types[0u64].record_storage = |hl|::STORAGE_FIXED_LAYOUT;
+    let r3: |hl|::ZeroSentinelSumInfo = |hl|::sum_zero_sentinel_info(@bufs.types[..], 2u64, @bufs.cases[..], @bufs.fields[..], @bufs.props[..], opt);
+    require_true(!r3.eligible);
+}
+
+// Test 2: Zero-valid and unproved payloads rejected; BoundedInteger total vs partial ranges.
+public machine zero_valid_and_bounded_test(
+    bufs: @mutable TestBufs
+)
+    satisfies HomeLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.cases[0u64] = |hl|::CaseDecl { id: 1u32, fields_start: 0u64, fields_len: 0u64 };
+    bufs.cases[1u64] = |hl|::CaseDecl { id: 2u32, fields_start: 0u64, fields_len: 1u64 };
+
+    mutable opt: |hl|::StructuralTypeDecl;
+    opt.id = 1u32;
+    opt.shape_kind = |hl|::SHAPE_SUM;
+    opt.cases_start = 0u64;
+    opt.cases_len = 2u64;
+    bufs.types[0u64] = opt;
+
+    // Plain unproved u32 -> not eligible.
+    bufs.fields[0u64] = u32_scalar_field(1u32);
+    require_true(!|hl|::sum_zero_sentinel_info(@bufs.types[..], 1u64, @bufs.cases[..], @bufs.fields[..], @bufs.props[..], opt).eligible);
+
+    // BoundedInteger [1..=u32::MAX] -> eligible + total.
+    mutable bf: |hl|::FieldDecl;
+    bf.id = 1u32;
+    bf.kind = |hl|::FIELD_BOUNDED_INT;
+    bf.is_fixed = true;
+    bf.is_signed = false;
+    bf.bits = 32u8;
+    bf.bounded_contains_zero = false;
+    bf.bounded_min = 1u64;
+    bf.bounded_max = 4294967295u64;
+    bufs.fields[0u64] = bf;
+    let b_tot: |hl|::ZeroSentinelSumInfo = |hl|::sum_zero_sentinel_info(@bufs.types[..], 1u64, @bufs.cases[..], @bufs.fields[..], @bufs.props[..], opt);
+    require_true(b_tot.eligible && b_tot.total && b_tot.integer_bits == 32u8);
+
+    // BoundedInteger [2..=100] -> eligible, NOT total.
+    bufs.fields[0u64].bounded_min = 2u64;
+    bufs.fields[0u64].bounded_max = 100u64;
+    let b_part: |hl|::ZeroSentinelSumInfo = |hl|::sum_zero_sentinel_info(@bufs.types[..], 1u64, @bufs.cases[..], @bufs.fields[..], @bufs.props[..], opt);
+    require_true(b_part.eligible && !b_part.total);
+
+    // BoundedInteger containing zero -> not eligible.
+    bufs.fields[0u64].bounded_contains_zero = true;
+    require_true(!|hl|::sum_zero_sentinel_info(@bufs.types[..], 1u64, @bufs.cases[..], @bufs.fields[..], @bufs.props[..], opt).eligible);
+}
+
+// Test 3: Sum-level CaseMembership implication guard, linear claim totality downgrade, and cycle rejection.
+public machine implication_case_guard_and_cycle_test(
+    bufs: @mutable TestBufs
+)
+    satisfies HomeLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    let sum_path_h: u64 = |hl|::hash_path_step(|hl|::hash_path_step(0u64, 1u64, 2u32), 2u64, 1u32);
+
+    // Props[0]: CaseMembership(2); Props[1]: path == 0; Props[2]: Falsehood; Props[3]: (path == 0 -> Falsehood); Props[4]: CaseMembership(2) -> Props[3].
+    mutable p_cm: |hl|::PropNode;
+    p_cm.kind = |hl|::PROP_CASE_MEMBERSHIP;
+    p_cm.case_id = 2u32;
+
+    mutable p_eq0: |hl|::PropNode;
+    p_eq0.kind = |hl|::PROP_EQUAL;
+    p_eq0.lhs_kind = |hl|::TERM_TARGET_PATH;
+    p_eq0.lhs_path_hash = sum_path_h;
+    p_eq0.rhs_kind = |hl|::TERM_CONST;
+    p_eq0.rhs_signum = |hl|::SIGNUM_ZERO;
+
+    mutable p_false: |hl|::PropNode;
+    p_false.kind = |hl|::PROP_FALSEHOOD;
+
+    mutable p_neq0: |hl|::PropNode;
+    p_neq0.kind = |hl|::PROP_IMPLICATION;
+    p_neq0.child0 = 1u64;
+    p_neq0.child1 = 2u64;
+
+    mutable p_guarded: |hl|::PropNode;
+    p_guarded.kind = |hl|::PROP_IMPLICATION;
+    p_guarded.child0 = 0u64;
+    p_guarded.child1 = 3u64;
+
+    bufs.props[0u64] = p_cm;
+    bufs.props[1u64] = p_eq0;
+    bufs.props[2u64] = p_false;
+    bufs.props[3u64] = p_neq0;
+    bufs.props[4u64] = p_guarded;
+
+    bufs.fields[0u64] = u32_scalar_field(1u32);
+    bufs.cases[0u64] = |hl|::CaseDecl { id: 1u32, fields_start: 0u64, fields_len: 0u64 };
+    bufs.cases[1u64] = |hl|::CaseDecl { id: 2u32, fields_start: 0u64, fields_len: 1u64 };
+
+    mutable opt: |hl|::StructuralTypeDecl;
+    opt.id = 1u32;
+    opt.shape_kind = |hl|::SHAPE_SUM;
+    opt.cases_start = 0u64;
+    opt.cases_len = 2u64;
+    opt.requires_start = 4u64;
+    opt.requires_len = 1u64;
+    bufs.types[0u64] = opt;
+
+    let g_ok: |hl|::ZeroSentinelSumInfo = |hl|::sum_zero_sentinel_info(@bufs.types[..], 1u64, @bufs.cases[..], @bufs.fields[..], @bufs.props[..], opt);
+    require_true(g_ok.eligible && g_ok.total);
+
+    // Linear claim downgrades total to false while preserving eligibility.
+    opt.owns_linear_claim = true;
+    let g_lin: |hl|::ZeroSentinelSumInfo = |hl|::sum_zero_sentinel_info(@bufs.types[..], 1u64, @bufs.cases[..], @bufs.fields[..], @bufs.props[..], opt);
+    require_true(g_lin.eligible && !g_lin.total);
+
+    // Self-referential structural wrapper cycle is rejected cleanly.
+    bufs.fields[1u64] = struct_field(9u32, 2u32);
+    mutable cyc: |hl|::StructuralTypeDecl;
+    cyc.id = 2u32;
+    cyc.shape_kind = |hl|::SHAPE_RECORD;
+    cyc.record_storage = |hl|::STORAGE_PACKED;
+    cyc.fields_start = 1u64;
+    cyc.fields_len = 1u64;
+    bufs.types[1u64] = cyc;
+    bufs.cases[1u64].fields_start = 1u64;
+    require_true(!|hl|::sum_zero_sentinel_info(@bufs.types[..], 2u64, @bufs.cases[..], @bufs.fields[..], @bufs.props[..], opt).eligible);
+}
