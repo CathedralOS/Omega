@@ -12,8 +12,8 @@
   - Builds a flat-arena acyclic e-graph (`egraph.rs`), seeds Stage-03
     `ProvedValueRanges` intervals for 64-bit single-def entry parameters and
     single-def constant definitions, runs target-aware algebraic and
-    strength-reduction saturation (`rewrites.rs`), and extracts the globally
-    minimum-cost schedule via bottom-up Sethi-Ullman register-pressure-aware DP
+    strength-reduction saturation (`rewrites.rs`), and compares multi-root
+    schedules using sharing-aware, register-pressure-aware extraction
     (`dp_extract.rs`).
   - Re-emits a pure region only when the extracted plan strictly lowers total
     cost (cycles + spill penalty), instruction count, or peak register pressure,
@@ -1650,12 +1650,12 @@ fn optimize_pure_region(
     let caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);
     rewrites::saturate(&mut eg, caps, MAX_SATURATION_ITERS);
 
-    let dp = DpExtraction::solve(&eg, model);
     scratch.root_classes.extend(
         scratch.live_out_vregs.iter().map(|&(v, _)| {
             eg.find_const(scratch.vreg_to_class[v.0 as usize].expect("root defined"))
         }),
     );
+    let dp = DpExtraction::solve_roots(&eg, model, &scratch.root_classes);
     let schedule = dp.schedule_roots(&eg, &scratch.root_classes);
 
     // Check whether the extracted schedule is strictly better than the original
@@ -3494,6 +3494,56 @@ mod tests {
             VirtualRegisterId(3)
         );
         selected_instructions::verify_selected_function_invariants(&func).unwrap();
+    }
+
+    #[test]
+    fn sibling_multiply_adds_share_one_product() {
+        let mut eg = AeGraph::with_capacity(16);
+        let lhs = eg.add(ENode::External(VirtualRegisterId(0)));
+        let rhs = eg.add(ENode::External(VirtualRegisterId(1)));
+        let product = eg.add(ENode::Mul(lhs, rhs));
+        let mut roots = Vec::new();
+        for reg in 2..5 {
+            let addend = eg.add(ENode::External(VirtualRegisterId(reg)));
+            let root = eg.add(ENode::Add(product, addend));
+            assert!(eg.add_equivalent(root, ENode::Madd { lhs, rhs, addend }));
+            roots.push(root);
+        }
+        // The product cannot depend on one of its own consumers.
+        assert!(!eg.add_equivalent(product, ENode::Add(roots[0], lhs)));
+        let model = TargetCostModel::for_architecture(Architecture::Aarch64);
+        let tree = DpExtraction::solve(&eg, &model);
+        let dag = DpExtraction::solve_roots(&eg, &model, &roots);
+        let selected = |plan: &DpExtraction| {
+            plan.schedule_roots(&eg, &roots)
+                .into_iter()
+                .map(|c| eg.node(plan.class_cost(&eg, c).unwrap().best_node))
+                .filter(|n| !matches!(n, ENode::External(_)))
+                .collect::<Vec<_>>()
+        };
+        let before = selected(&tree);
+        let after = selected(&dag);
+        assert_eq!(before.len(), 3);
+        assert!(before.iter().all(|n| matches!(n, ENode::Madd { .. })));
+        assert_eq!(after.len(), 4);
+        assert_eq!(after[0], ENode::Mul(lhs, rhs));
+        assert!(
+            after[1..]
+                .iter()
+                .all(|n| matches!(n, ENode::Add(p, _) if *p == product))
+        );
+        let cycles = |nodes: &[ENode]| nodes.iter().map(|&n| model.node_latency(n)).sum::<u32>();
+        assert_eq!((cycles(&before), cycles(&after)), (9, 6));
+        assert_eq!(
+            after,
+            selected(&DpExtraction::solve_roots(&eg, &model, &roots))
+        );
+
+        // Speculative reuse must pay for the producer in the final comparison.
+        let mut expensive_product = model;
+        expensive_product.table.mul.latency = 9;
+        let rejected = DpExtraction::solve_roots(&eg, &expensive_product, &roots);
+        assert_eq!(before, selected(&rejected));
     }
 
     #[test]
