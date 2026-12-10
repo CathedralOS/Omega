@@ -1,0 +1,315 @@
+// Float-to-integer semantic conversion validation, precondition/failure bound inversion,
+// and closed scalar refinement checks.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/float_integer_conversions/float_integer_conversions.rs`
+// and `src/scalars/scalar_refinement/scalar_refinement.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use numerics/integer_carrier.omg as ic;
+use numerics/float_projection.omg as fp;
+use numerics/float_semantics.omg as fs;
+use semantic-records/scalars.omg as sc;
+
+// FloatIntegerConversion validation status codes.
+public const FIC_OK: u8 = 0u8;
+public const FIC_ERR_INVALID_SOURCE: u8 = 1u8;
+public const FIC_ERR_INVALID_RESULT: u8 = 2u8;
+public const FIC_ERR_SOURCE_NOT_FLOAT: u8 = 3u8;
+public const FIC_ERR_PROJECTION_MISMATCH: u8 = 4u8;
+public const FIC_ERR_RESULT_NOT_INTEGER: u8 = 5u8;
+public const FIC_ERR_ADDRESS_CARRIER: u8 = 6u8;
+public const FIC_ERR_UNBOUNDED_INTEGER: u8 = 7u8;
+public const FIC_ERR_CONTRACT_MISMATCH: u8 = 8u8;
+public const FIC_ERR_SIGNATURE_MISMATCH: u8 = 9u8;
+
+// IEEE comparison kinds matching `IeeeFloatComparisonKind` (0..=5).
+public const IEEE_KIND_EQUAL: u8 = 0u8;
+public const IEEE_KIND_NOT_EQUAL: u8 = 1u8;
+public const IEEE_KIND_LESS_THAN: u8 = 2u8;
+public const IEEE_KIND_LESS_OR_EQUAL: u8 = 3u8;
+public const IEEE_KIND_NOT_LESS_THAN: u8 = 4u8;
+public const IEEE_KIND_NOT_LESS_OR_EQUAL: u8 = 5u8;
+
+public data FixedIntegerResult [copy] {
+    status: u8;
+    carrier: |ic|::FixedInteger;
+}
+
+public data OptFloatProjectionOp [copy] {
+    some: bool;
+    op: u8;
+}
+
+public data FloatIntegerConversionRecord [copy] {
+    source_valid: bool;
+    source_scalar: |sc|::ScalarTypeDesc;
+    result_valid: bool;
+    result_scalar: |sc|::ScalarTypeDesc;
+    projection: |fp|::FloatProjectionContractIdentity;
+    operation: |fs|::FloatSemanticContractIdentity;
+}
+
+public data ConversionFailureRow [copy] {
+    ok: bool;
+    kind: u8;
+    swapped: bool;
+}
+
+machine digest_eq_32(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    loop_eq(a, b, 0u64)
+
+    machine loop_eq(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `fixed_integer_type(target)`: rejects address and unbounded carriers, preserving exact width & sign.
+public machine fixed_integer_type(
+    scalar: |sc|::ScalarTypeDesc
+) -> FixedIntegerResult {
+    let fallback: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 8u64 };
+    match scalar.kind != |sc|::SCALAR_TYPE_INTEGER {
+        true -> FixedIntegerResult { status: FIC_ERR_RESULT_NOT_INTEGER, carrier: fallback },
+        _ ->
+            match scalar.int_carrier == |sc|::INT_CARRIER_ADDRESS {
+                true -> FixedIntegerResult { status: FIC_ERR_ADDRESS_CARRIER, carrier: fallback },
+                _ ->
+                    match scalar.int_carrier != |sc|::INT_CARRIER_FIXED || scalar.int_bits == 0u16 {
+                        true -> FixedIntegerResult { status: FIC_ERR_UNBOUNDED_INTEGER, carrier: fallback },
+                        _ -> FixedIntegerResult {
+                                status: FIC_OK,
+                                carrier: |ic|::FixedInteger { sign: scalar.int_sign, width: scalar.int_bits as u64 }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `projection_contract` operation selection from an IEEE float scalar.
+public machine projection_op_for_scalar(
+    scalar: |sc|::ScalarTypeDesc
+) -> OptFloatProjectionOp {
+    match scalar.kind != |sc|::SCALAR_TYPE_IEEE_FLOAT {
+        true -> OptFloatProjectionOp { some: false, op: |fp|::FLOAT_PROJ_NONE },
+        _ ->
+            match scalar.float_format {
+                1u8 -> OptFloatProjectionOp { some: true, op: |fp|::FLOAT_PROJ_MEANING32 },
+                2u8 -> OptFloatProjectionOp { some: true, op: |fp|::FLOAT_PROJ_MEANING64 },
+                _ -> OptFloatProjectionOp { some: false, op: |fp|::FLOAT_PROJ_NONE }
+            }
+    }
+}
+
+machine projection_contract_eq(
+    a: @|fp|::FloatProjectionContractIdentity,
+    b: @|fp|::FloatProjectionContractIdentity
+) -> bool
+    terminates?
+{
+    match a.format == b.format && a.operation == b.operation && a.declaration == b.declaration && a.catalog_version == b.catalog_version {
+        true -> digest_eq_32(@a.commitment, @b.commitment),
+        _ -> false
+    }
+}
+
+machine semantic_contract_eq(
+    a: @|fs|::FloatSemanticContractIdentity,
+    b: @|fs|::FloatSemanticContractIdentity
+) -> bool
+    terminates?
+{
+    match a.catalog_version == b.catalog_version && a.operation.tag == b.operation.tag && a.operation.fixed_row == b.operation.fixed_row && a.operation.carrier.sign == b.operation.carrier.sign
+            && a.operation.carrier.width == b.operation.carrier.width {
+        true -> digest_eq_32(@a.commitment, @b.commitment),
+        _ -> false
+    }
+}
+
+// Mirrors `FloatIntegerConversion::validate`: verifies source/result validity, exact projection
+// contract commitment, closed fixed integer result, exact semantic catalog contract commitment,
+// and `[FloatMeaning] -> Integer(carrier)` signature.
+public machine validate_float_integer_conversion(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    conv: @FloatIntegerConversionRecord
+) -> u8
+    terminates?
+{
+    match !conv.source_valid {
+        true -> FIC_ERR_INVALID_SOURCE,
+        _ ->
+            match !conv.result_valid {
+                true -> FIC_ERR_INVALID_RESULT,
+                _ -> {
+                    let proj_op: OptFloatProjectionOp = projection_op_for_scalar(conv.source_scalar);
+                    match !proj_op.some {
+                        true -> FIC_ERR_SOURCE_NOT_FLOAT,
+                        _ -> {
+                            let expected_proj: |fp|::FloatProjectionContractIdentity = |fp|::float_proj_contract_identity(enc, proj_op.op);
+                            match !projection_contract_eq(@conv.projection, @expected_proj) {
+                                true -> FIC_ERR_PROJECTION_MISMATCH,
+                                _ -> {
+                                    let target: FixedIntegerResult = fixed_integer_type(conv.result_scalar);
+                                    match target.status != FIC_OK {
+                                        true -> target.status,
+                                        _ -> {
+                                            let expected_sem: |fs|::FloatSemanticContractIdentity = |fs|::float_semantic_contract_identity(
+                                                enc,
+                                                conv.operation.operation
+                                            );
+                                            match !semantic_contract_eq(@conv.operation, @expected_sem) {
+                                                true -> FIC_ERR_CONTRACT_MISMATCH,
+                                                _ -> {
+                                                    let sig: |fs|::FloatSemanticSignature = |fs|::operation_signature(conv.operation.operation);
+                                                    let want_param: |fs|::FloatSemanticValueKind = |fs|::value_kind_simple(|fs|::VALUE_KIND_MEANING);
+                                                    let want_res: |fs|::FloatSemanticValueKind = |fs|::value_kind_integer(target.carrier);
+                                                    match sig.param_count == 1u8 && |fs|::value_kind_eq(sig.p0, want_param) && |fs|::value_kind_eq(
+                                                            sig.result,
+                                                            want_res
+                                                        ) {
+                                                        true -> FIC_OK,
+                                                        _ -> FIC_ERR_SIGNATURE_MISMATCH
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors the bound inversion rule in `float_integer_failure_condition`:
+// Equal(x, x) -> NotEqual(x, x) [not swapped];
+// LessThan(l, r) -> LessOrEqual(r, l) [swapped];
+// LessOrEqual(l, r) -> LessThan(r, l) [swapped].
+public machine invert_conversion_normal_bound(
+    kind: u8
+) -> ConversionFailureRow {
+    match kind {
+        0u8 -> ConversionFailureRow { ok: true, kind: IEEE_KIND_NOT_EQUAL, swapped: false },
+        2u8 -> ConversionFailureRow { ok: true, kind: IEEE_KIND_LESS_OR_EQUAL, swapped: true },
+        3u8 -> ConversionFailureRow { ok: true, kind: IEEE_KIND_LESS_THAN, swapped: true },
+        _ -> ConversionFailureRow { ok: false, kind: kind, swapped: false }
+    }
+}
+
+// Mirrors `IeeeFloatComparisonKind::negated` and `is_symmetric`.
+public machine ieee_comparison_negated(
+    kind: u8
+) -> u8 {
+    match kind {
+        0u8 -> IEEE_KIND_NOT_EQUAL,
+        1u8 -> IEEE_KIND_EQUAL,
+        2u8 -> IEEE_KIND_NOT_LESS_THAN,
+        3u8 -> IEEE_KIND_NOT_LESS_OR_EQUAL,
+        4u8 -> IEEE_KIND_LESS_THAN,
+        5u8 -> IEEE_KIND_LESS_OR_EQUAL,
+        _ -> kind
+    }
+}
+
+public machine ieee_comparison_is_symmetric(
+    kind: u8
+) -> bool {
+    kind == IEEE_KIND_EQUAL || kind == IEEE_KIND_NOT_EQUAL
+}
+
+// ScalarRefinement constants and validation matching `scalars/scalar_refinement/scalar_refinement.rs`.
+public const SCALAR_REFINEMENT_SUBJECT: u64 = 1u64;
+public const SCALAR_REFINEMENT_NODE_BUDGET: u64 = 4096u64;
+
+public const REFINEMENT_OK: u8 = 0u8;
+public const REFINEMENT_ERR_NOT_CLOSED: u8 = 1u8;
+public const REFINEMENT_ERR_INVALID_PREDICATE: u8 = 2u8;
+
+// Validates that a scalar refinement visits `visited_nodes <= 4096`, has no opaque nodes,
+// only references `SCALAR_REFINEMENT_SUBJECT`, and passes predicate validation.
+public machine validate_scalar_refinement(
+    visited_nodes: u64,
+    complete: bool,
+    predicate_valid: bool,
+    referenced_values: @[u64]
+) -> u8
+    terminates?
+{
+    match !complete || visited_nodes > SCALAR_REFINEMENT_NODE_BUDGET {
+        true -> REFINEMENT_ERR_NOT_CLOSED,
+        _ ->
+            match all_subject(referenced_values, 0u64) {
+                false -> REFINEMENT_ERR_NOT_CLOSED,
+                true ->
+                    match predicate_valid {
+                        true -> REFINEMENT_OK,
+                        _ -> REFINEMENT_ERR_INVALID_PREDICATE
+                    }
+            }
+    }
+
+    machine all_subject(
+        vals: @[u64],
+        i: u64
+    ) -> bool
+        requires i <= vals.length
+        terminates?
+    {
+        transition i < vals.length {
+            true ->
+                match vals[i] == SCALAR_REFINEMENT_SUBJECT {
+                    true -> all_subject(vals, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Instantiates every subject occurrence in `values` with `target_value`.
+public machine instantiate_scalar_refinement_values(
+    values: @mutable [u64],
+    target_value: u64
+)
+    terminates?
+{
+    remap_loop(values, target_value, 0u64)
+
+    machine remap_loop(
+        vals: @mutable [u64],
+        target: u64,
+        i: u64
+    )
+        requires i <= vals.length
+        terminates?
+    {
+        transition i < vals.length {
+            true -> {
+                vals[i] = target;
+                remap_loop(vals, target, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}

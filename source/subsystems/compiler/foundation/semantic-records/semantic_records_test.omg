@@ -18,7 +18,10 @@ use semantic-records/proof_terms.omg as pt;
 use semantic-records/clause_identity.omg as ci;
 use semantic-records/storage_records.omg as str;
 use semantic-records/source_records.omg as src;
+use semantic-records/float_integer_conversions.omg as fic;
 use numerics/integer_carrier.omg as ic;
+use numerics/float_projection.omg as fp;
+use numerics/float_semantics.omg as fs;
 
 public data SemanticRecordsTestBufs {
     buf: [u8; 128];
@@ -1113,4 +1116,128 @@ public machine test_storage_and_source_records(
     check_storage_records();
     check_source_custody();
     check_binding_digest_and_review(bufs);
+}
+
+machine check_fic_validation(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    crashes? Trap
+    terminates?
+{
+    let f64_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_IEEE_FLOAT,
+        int_carrier: 0u8,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        float_format: |sc|::IEEE_FMT_BINARY64,
+        callable_contract_id: 0u64
+    };
+    let i32_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_SIGNED,
+        int_bits: 32u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    let addr_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_ADDRESS,
+        int_sign: |ic|::SIGN_UNSIGNED,
+        int_bits: 64u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    let i32_carrier: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_SIGNED, width: 32u64 };
+    let u16_carrier: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 16u64 };
+
+    let proj64: |fp|::FloatProjectionContractIdentity = |fp|::float_proj_contract_identity(@mutable bufs.dde, |fp|::FLOAT_PROJ_MEANING64);
+    let proj32: |fp|::FloatProjectionContractIdentity = |fp|::float_proj_contract_identity(@mutable bufs.dde, |fp|::FLOAT_PROJ_MEANING32);
+    let op_i32: |fs|::FloatSemanticOpIdentity = |fs|::FloatSemanticOpIdentity {
+        tag: |fs|::OP_ID_TO_INTEGER_EXACT,
+        fixed_row: |fs|::NO_FIXED_OP,
+        carrier: i32_carrier
+    };
+    let op_u16: |fs|::FloatSemanticOpIdentity = |fs|::FloatSemanticOpIdentity {
+        tag: |fs|::OP_ID_TO_INTEGER_EXACT,
+        fixed_row: |fs|::NO_FIXED_OP,
+        carrier: u16_carrier
+    };
+    let contract_i32: |fs|::FloatSemanticContractIdentity = |fs|::float_semantic_contract_identity(@mutable bufs.dde, op_i32);
+    let contract_u16: |fs|::FloatSemanticContractIdentity = |fs|::float_semantic_contract_identity(@mutable bufs.dde, op_u16);
+
+    let ok_rec: |fic|::FloatIntegerConversionRecord = |fic|::FloatIntegerConversionRecord {
+        source_valid: true,
+        source_scalar: f64_scalar,
+        result_valid: true,
+        result_scalar: i32_scalar,
+        projection: proj64,
+        operation: contract_i32
+    };
+    let wrong_proj: |fic|::FloatIntegerConversionRecord = |fic|::FloatIntegerConversionRecord {
+        source_valid: true,
+        source_scalar: f64_scalar,
+        result_valid: true,
+        result_scalar: i32_scalar,
+        projection: proj32,
+        operation: contract_i32
+    };
+    let wrong_sig: |fic|::FloatIntegerConversionRecord = |fic|::FloatIntegerConversionRecord {
+        source_valid: true,
+        source_scalar: f64_scalar,
+        result_valid: true,
+        result_scalar: i32_scalar,
+        projection: proj64,
+        operation: contract_u16
+    };
+    let addr_res: |fic|::FloatIntegerConversionRecord = |fic|::FloatIntegerConversionRecord {
+        source_valid: true,
+        source_scalar: f64_scalar,
+        result_valid: true,
+        result_scalar: addr_scalar,
+        projection: proj64,
+        operation: contract_i32
+    };
+    require_true(|fic|::validate_float_integer_conversion(@mutable bufs.dde, @ok_rec) == |fic|::FIC_OK);
+    require_true(|fic|::validate_float_integer_conversion(@mutable bufs.dde, @wrong_proj) == |fic|::FIC_ERR_PROJECTION_MISMATCH);
+    require_true(|fic|::validate_float_integer_conversion(@mutable bufs.dde, @wrong_sig) == |fic|::FIC_ERR_SIGNATURE_MISMATCH);
+    require_true(|fic|::validate_float_integer_conversion(@mutable bufs.dde, @addr_res) == |fic|::FIC_ERR_ADDRESS_CARRIER);
+}
+
+machine check_fic_bounds_and_refinement()
+    crashes? Trap
+    terminates?
+{
+    let inv_eq: |fic|::ConversionFailureRow = |fic|::invert_conversion_normal_bound(|fic|::IEEE_KIND_EQUAL);
+    let inv_lt: |fic|::ConversionFailureRow = |fic|::invert_conversion_normal_bound(|fic|::IEEE_KIND_LESS_THAN);
+    let inv_le: |fic|::ConversionFailureRow = |fic|::invert_conversion_normal_bound(|fic|::IEEE_KIND_LESS_OR_EQUAL);
+    let inv_bad: |fic|::ConversionFailureRow = |fic|::invert_conversion_normal_bound(|fic|::IEEE_KIND_NOT_EQUAL);
+    require_true(inv_eq.ok && inv_eq.kind == |fic|::IEEE_KIND_NOT_EQUAL && !inv_eq.swapped);
+    require_true(inv_lt.ok && inv_lt.kind == |fic|::IEEE_KIND_LESS_OR_EQUAL && inv_lt.swapped);
+    require_true(inv_le.ok && inv_le.kind == |fic|::IEEE_KIND_LESS_THAN && inv_le.swapped);
+    require_true(!inv_bad.ok);
+    require_true(|fic|::ieee_comparison_negated(|fic|::IEEE_KIND_LESS_THAN) == |fic|::IEEE_KIND_NOT_LESS_THAN);
+    require_true(|fic|::ieee_comparison_is_symmetric(|fic|::IEEE_KIND_EQUAL));
+    require_true(!|fic|::ieee_comparison_is_symmetric(|fic|::IEEE_KIND_LESS_THAN));
+
+    mutable refs_ok: [u64; 3] = [1u64, 1u64, 1u64];
+    let refs_foreign: [u64; 2] = [1u64, 2u64];
+    require_true(|fic|::validate_scalar_refinement(12u64, true, true, @refs_ok[..]) == |fic|::REFINEMENT_OK);
+    require_true(|fic|::validate_scalar_refinement(12u64, true, true, @refs_foreign[..]) == |fic|::REFINEMENT_ERR_NOT_CLOSED);
+    require_true(|fic|::validate_scalar_refinement(12u64, false, true, @refs_ok[..]) == |fic|::REFINEMENT_ERR_NOT_CLOSED);
+    require_true(|fic|::validate_scalar_refinement(4097u64, true, true, @refs_ok[..]) == |fic|::REFINEMENT_ERR_NOT_CLOSED);
+    require_true(|fic|::validate_scalar_refinement(12u64, true, false, @refs_ok[..]) == |fic|::REFINEMENT_ERR_INVALID_PREDICATE);
+    |fic|::instantiate_scalar_refinement_values(@mutable refs_ok[..], 99u64);
+    require_true(refs_ok[0u64] == 99u64 && refs_ok[1u64] == 99u64 && refs_ok[2u64] == 99u64);
+}
+
+public machine test_float_integer_conversions_and_refinements(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    check_fic_validation(bufs);
+    check_fic_bounds_and_refinement();
 }
