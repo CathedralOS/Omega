@@ -14,7 +14,7 @@ data OmegaGuardGoal {
     case PlaceOrder(left: i32, left_offset: i32, left_field: i32, right: i32, right_offset: i32, right_field: i32, strictness: i32);
     case SumWithinCarrier(left: i32, right: i32, width: i32);
     case IndexAtLength(index: i32, slice: i32, strength: i32);
-    case U64BelowMax(state: i32, before: i32, expression: i32);
+    case U64BelowMax(state: i32, before: i32, expression: i32, amount: i32);
     case PlaceNotEqual(root: i32, offset: i32, target: i32);
     case CellsNotEqual(left: i32, left_offset: i32, right: i32, right_offset: i32);
     case SignedRange(root: i32, offset: i32, has_min: i32, minimum: i32, has_max: i32, maximum: i32);
@@ -242,7 +242,9 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
         OmegaGuardGoal::SliceTerm{state, term, slice, slice_offset, bindings, width, strength} ->
             return ((strict >= strength) && (self.guard_slice_term(state, term, slice, slice_offset, bindings, width, subject, other) == 1)) ||
                 ((depth > 0) && (self.guard_slice_term_subject(state, term, bindings, width, subject) == 1) &&
-                    (self.transitive_guard_ordered(other, slice, slice_offset, strength, strict, scope, scope_truth, use_active, stable_only) == 1))
+                    (self.transitive_guard_ordered(other, slice, slice_offset, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
+                ((depth > 0) && (self.guard_slice_term_from_diff(state, term, slice, slice_offset, bindings, width, strength,
+                    subject, other, strict, scope, scope_truth, use_active, stable_only) == 1))
         OmegaGuardGoal::VariableSum{state, a, b, limit, reverse, strength} ->
             return (strict >= strength) && (self.guard_variable_sum(state, a, b, limit, reverse, subject, other) == 1)
         OmegaGuardGoal::OrderedCells{left, left_offset, right, right_offset, strength} ->
@@ -262,8 +264,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 ((self.slice_length_operand(other, slice) == 1) && (self.same_unsigned_value(subject, index) == 1)) ||
                 (self.guard_sum_at_length(index, slice, subject, other) == 1))) ||
                 (self.guard_offset_at_length(index, slice, subject, other, strength, strict) == 1)
-        OmegaGuardGoal::U64BelowMax{state, before, expression} ->
-            return self.guard_u64_below_max(state, before, expression, subject, other, strict)
+        OmegaGuardGoal::U64BelowMax{state, before, expression, amount} ->
+            return self.guard_u64_below_max(state, before, expression, amount, subject, other, strict)
         OmegaGuardGoal::PlaceNotEqual{root, offset, target} -> return 0
         OmegaGuardGoal::CellsNotEqual{left, left_offset, right, right_offset} -> return 0
         OmegaGuardGoal::SignedRange{root, offset, has_min, minimum, has_max, maximum} ->
@@ -663,11 +665,11 @@ machine OmegaScalarCompiler::entry_place_floor(
 }
 
 machine OmegaScalarCompiler::guard_u64_below_max(
-    @mutable self, state: i32, before: i32, expression: i32, subject: i32, other: i32, strict: i32
+    @mutable self, state: i32, before: i32, expression: i32, amount: i32, subject: i32, other: i32, strict: i32
 ) -> i32 {
-    transition self.same_scalar_place(expression, subject) {
-        1 -> upper()
-        _ -> return 0
+    transition (amount == 1) && (self.same_scalar_place(expression, subject) == 1) {
+        true -> upper()
+        _ -> offset_headroom()
     }
     machine upper() {
         transition (strict == 1) && (omega_unsigned_width(self.cell_types[49152 + other]) > 0) {
@@ -678,27 +680,116 @@ machine OmegaScalarCompiler::guard_u64_below_max(
     machine sub_upper() {
         transition self.value_kinds[other] {
             OmegaCheckedValueKind::ExactSubtraction -> positive_subtrahend(self.parser.binary_expressions[self.value_payloads[other]])
-            _ -> return 0
+            _ -> offset_headroom()
         }
     }
     machine positive_subtrahend(row: OmegaBinaryExpressionSyntax) {
         transition omega_unsigned_width(self.cell_types[49152 + row.left]) > 0 {
             true -> subtrahend_kind(row.right)
-            _ -> return 0
+            _ -> offset_headroom()
         }
     }
     machine subtrahend_kind(value: i32) {
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::Literal -> return self.value_payloads[value] >= 1
             OmegaCheckedValueKind::Place -> subtrahend_place(value)
-            _ -> return 0
+            _ -> offset_headroom()
         }
     }
     machine subtrahend_place(value: i32) {
-        return (self.entry_place_floor(state, before, self.place_roots[value], self.place_offsets[value], self.place_fields[value], 1) == 1) ||
+        transition (self.entry_place_floor(state, before, self.place_roots[value], self.place_offsets[value], self.place_fields[value], 1) == 1) ||
             ((self.place_fields[value] < 0) && (self.guard_implies_direct(
                 OmegaGuardGoal::Interval(self.place_roots[value], self.place_offsets[value], 1, -1),
-                self.value_guard.condition, self.value_guard.truth) == 1));
+                self.value_guard.condition, self.value_guard.truth) == 1)) {
+            true -> return 1
+            _ -> offset_headroom()
+        }
+    }
+    // A checked unsigned sum `expr + m` bounded by any unsigned value (`< other` or `<= other`)
+    // guarantees `expr + amount <= u64::MAX` whenever `m + strict >= amount`.
+    machine offset_headroom() {
+        let sub: i32 = self.immutable_value_source(subject);
+        transition (amount >= 1) && (omega_unsigned_width(self.cell_types[49152 + other]) > 0) &&
+            (omega_unsigned_width(self.cell_types[49152 + sub]) > 0) {
+            true -> headroom_kind(sub)
+            _ -> return 0
+        }
+    }
+    machine headroom_kind(sub: i32) {
+        transition self.value_kinds[sub] {
+            OmegaCheckedValueKind::ExactAddition -> headroom_add(self.parser.binary_expressions[self.value_payloads[sub]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> headroom_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> headroom_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
+            _ -> return 0
+        }
+    }
+    machine headroom_word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> headroom_add(row)
+            _ -> return 0
+        }
+    }
+    machine headroom_add(row: OmegaBinaryExpressionSyntax) {
+        let mr: i32 = self.interval_literal(row.right);
+        let ml: i32 = self.interval_literal(row.left);
+        return ((self.same_unsigned_value(expression, row.left) == 1) && (mr >= 0) && (mr >= amount - strict)) ||
+            ((self.same_unsigned_value(expression, row.right) == 1) && (ml >= 0) && (ml >= amount - strict));
+    }
+}
+
+// A guard `hi - lo >= k` (or `> k - 1`) on a checked exact unsigned subtraction
+// proves `lo + k <= hi`, so `lo + k <=/< slice` whenever `hi <=/< slice`.
+machine OmegaScalarCompiler::guard_slice_term_from_diff(
+    @mutable self, state: i32, term: i32, slice: i32, slice_offset: i32, bindings: OmegaEquationBindings,
+    width: i32, strength: i32, subject: i32, other: i32, strict: i32,
+    scope: i32, scope_truth: i32, use_active: i32, stable_only: i32
+) -> i32 {
+    let v: i32 = self.interval_literal(subject);
+    let diff: i32 = self.immutable_value_source(other);
+    transition (width == 64) && (v >= 0) {
+        true -> diff_kind(v, diff)
+        _ -> return 0
+    }
+    machine diff_kind(v: i32, diff: i32) {
+        transition self.value_kinds[diff] {
+            OmegaCheckedValueKind::ExactSubtraction -> term_add(v, self.parser.binary_expressions[self.value_payloads[diff]])
+            _ -> return 0
+        }
+    }
+    machine term_add(v: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.equation_terms[term] {
+            OmegaEquationTerm::Addition{a, b} -> try_right(v, row, a, b)
+            _ -> return 0
+        }
+    }
+    machine try_right(v: i32, row: OmegaBinaryExpressionSyntax, a: i32, b: i32) {
+        transition self.equation_terms[b] {
+            OmegaEquationTerm::Constant{k} -> check_side(v, row, a, k, b, 1)
+            _ -> try_left(v, row, a, b)
+        }
+    }
+    machine try_left(v: i32, row: OmegaBinaryExpressionSyntax, a: i32, b: i32) {
+        transition self.equation_terms[a] {
+            OmegaEquationTerm::Constant{k} -> check_side(v, row, b, k, a, 0)
+            _ -> return 0
+        }
+    }
+    machine check_side(v: i32, row: OmegaBinaryExpressionSyntax, base_term: i32, k: i32, other_term: i32, retry_left: i32) {
+        transition (k >= 0) && ((v >= k) || ((strict == 1) && (k > 0) && (v == k - 1))) &&
+            (self.match_equation_term(state, base_term, OmegaEquationValue::Checked(row.right), bindings) == 1) {
+            true -> check_upper(v, row.left, k, (v > k) || ((strict == 1) && (v == k)))
+            _ -> fallback(v, row, base_term, other_term, retry_left)
+        }
+    }
+    machine fallback(v: i32, row: OmegaBinaryExpressionSyntax, a: i32, b: i32, retry_left: i32) {
+        transition retry_left {
+            1 -> try_left(v, row, a, b)
+            _ -> return 0
+        }
+    }
+    machine check_upper(v: i32, hi: i32, k: i32, gap_strict: i32) {
+        return ((gap_strict >= strength) && (self.extent_endpoint_operand(hi, slice, slice_offset) == 1)) ||
+            (self.transitive_guard_ordered(hi, slice, slice_offset, strength, gap_strict, scope, scope_truth, use_active, stable_only) == 1);
     }
 }
 
