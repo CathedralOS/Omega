@@ -4,8 +4,7 @@ use machine_code::{
     EncodedControlIndex, ResolvedBranchEvidence, ResolvedMachineLayout, ResolvedSelectedFormRow,
 };
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
-use selected_instructions::{MachineAlternativeFamily, SelectedBlockId};
-use std::collections::BTreeMap;
+use selected_instructions::MachineAlternativeFamily;
 
 pub fn validate(
     before: &ResolvedMachineLayout,
@@ -50,7 +49,7 @@ pub fn validate(
 pub(super) fn preserves_jump(
     source: &ResolvedSelectedFormRow,
     row: &ResolvedSelectedFormRow,
-    offsets: &BTreeMap<SelectedBlockId, u64>,
+    offsets: &super::relaxation::BlockOffsets,
     forms: &EncodedControlIndex,
 ) -> bool {
     let (Some(ResolvedBranchEvidence::Jump(before)), Some(ResolvedBranchEvidence::Jump(after))) =
@@ -67,7 +66,7 @@ pub(super) fn preserves_jump(
         && before.decoded_effects == after.decoded_effects
         && after.byte_displacement == 0
         && after.target_offset == row.offset
-        && offsets.get(&after.target_block) == Some(&row.offset)
+        && offsets.get(after.target_block) == Some(row.offset)
         && source.offset.checked_add(source.bytes.len() as u64) == Some(before.target_offset)
         && before.byte_displacement == 0
         && forms

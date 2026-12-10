@@ -6,38 +6,101 @@ use machine_code::{
 };
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use selected_instructions::SelectedBlockId;
-use std::collections::BTreeMap;
 use target::Architecture;
 
-/// Walk backwards from blocks containing work. This identifies the terminal
-/// destination without trusting any intermediate branch in the rewritten layout.
+/// Resolve terminal destinations across trampoline chains via O(B) path
+/// compression without trusting any rewritten intermediate branch.
 /// Cycles and their predecessors have no terminal destination.
-fn exits(
-    function: &ResolvedSelectedFunctionLayout,
-) -> BTreeMap<SelectedBlockId, (SelectedBlockId, u64)> {
-    let mut incoming = BTreeMap::<_, Vec<_>>::new();
-    let mut pending = Vec::new();
-    for block in &function.blocks {
-        if let [row] = block.instructions.as_slice()
-            && let Some(ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref()
-            && matches!(row.bytes.as_slice(), [0xe9, _, _, _, _])
-        {
-            incoming
-                .entry(jump.target_block)
-                .or_default()
-                .push(block.block);
-        } else {
-            pending.push((block.block, (block.block, block.offset)));
+struct TrampolineExits {
+    positions: Vec<(SelectedBlockId, usize)>,
+    destinations: Vec<Option<(SelectedBlockId, u64)>>,
+}
+
+impl TrampolineExits {
+    fn from_function(function: &ResolvedSelectedFunctionLayout) -> Self {
+        let count = function.blocks.len();
+        let mut positions: Vec<(SelectedBlockId, usize)> = function
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(idx, block)| (block.block, idx))
+            .collect();
+        if !positions.is_sorted_by_key(|(id, _)| *id) {
+            positions.sort_unstable_by_key(|(id, _)| *id);
+        }
+        let pos_of = |id: SelectedBlockId| -> Option<usize> {
+            positions
+                .binary_search_by_key(&id, |(block_id, _)| *block_id)
+                .ok()
+                .map(|pos| positions[pos].1)
+        };
+
+        #[derive(Clone, Copy)]
+        enum State {
+            Forward(usize),
+            Visiting,
+            Cycle,
+            End(SelectedBlockId, u64),
+        }
+
+        let mut states: Vec<State> = function
+            .blocks
+            .iter()
+            .map(|block| {
+                if let [row] = block.instructions.as_slice()
+                    && let Some(ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref()
+                    && matches!(row.bytes.as_slice(), [0xe9, _, _, _, _])
+                {
+                    match pos_of(jump.target_block) {
+                        Some(next) => State::Forward(next),
+                        None => State::Cycle,
+                    }
+                } else {
+                    State::End(block.block, block.offset)
+                }
+            })
+            .collect();
+
+        let mut path = Vec::new();
+        for start in 0..count {
+            let mut cur = start;
+            let exit = loop {
+                match states[cur] {
+                    State::Forward(next) => {
+                        path.push(cur);
+                        states[cur] = State::Visiting;
+                        cur = next;
+                    }
+                    State::Visiting => break State::Cycle,
+                    known => break known,
+                }
+            };
+            for node in path.drain(..) {
+                states[node] = exit;
+            }
+        }
+
+        let destinations = states
+            .into_iter()
+            .map(|state| match state {
+                State::End(block, offset) => Some((block, offset)),
+                State::Forward(_) | State::Visiting | State::Cycle => None,
+            })
+            .collect();
+
+        Self {
+            positions,
+            destinations,
         }
     }
-    let mut destinations = BTreeMap::new();
-    while let Some((block, end)) = pending.pop() {
-        destinations.insert(block, end);
-        if let Some(predecessors) = incoming.remove(&block) {
-            pending.extend(predecessors.into_iter().map(|pred| (pred, end)));
-        }
+
+    fn get(&self, id: SelectedBlockId) -> Option<(SelectedBlockId, u64)> {
+        let pos = self
+            .positions
+            .binary_search_by_key(&id, |(block_id, _)| *block_id)
+            .ok()?;
+        self.destinations[self.positions[pos].1]
     }
-    destinations
 }
 
 pub fn validate(
@@ -69,7 +132,7 @@ pub fn validate(
         {
             return Err(Error::ArtifactMismatch);
         }
-        let exits = exits(old);
+        let exits = TrampolineExits::from_function(old);
         for (original, block) in old.blocks.iter().zip(&new.blocks) {
             if original.block != block.block
                 || original.offset != block.offset
@@ -90,7 +153,7 @@ pub fn validate(
                     ResolvedBranchEvidence::Jump(jump) => jump.target_block,
                     ResolvedBranchEvidence::Conditional(branch) => branch.when_taken_block,
                 };
-                let Some(&(id, offset)) = exits.get(&old_id).filter(|(id, _)| *id != old_id) else {
+                let Some((id, offset)) = exits.get(old_id).filter(|(id, _)| *id != old_id) else {
                     if source != row {
                         return Err(Error::ArtifactMismatch);
                     }

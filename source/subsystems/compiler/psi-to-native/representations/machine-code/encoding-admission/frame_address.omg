@@ -1,0 +1,396 @@
+// Frame root layout admission, over-aligned local slot sizing, sorted
+// stable-address loan verification, red-zone signed displacements, and
+// incoming parameter frame-base arithmetic. Mirrors `encoding-admission/src/frame_address.rs`.
+
+use layout_geometry.omg as lg;
+
+public const FRAME_OK: u8 = 0u8;
+public const FRAME_ERR_BOUNDS: u8 = 1u8;
+public const FRAME_ERR_LOCAL_ALIGNMENT: u8 = 2u8;
+public const FRAME_ERR_DUPLICATE_LOCAL: u8 = 3u8;
+public const FRAME_ERR_LOAN_ORDER: u8 = 4u8;
+public const FRAME_ERR_UNKNOWN_LOAN: u8 = 5u8;
+public const FRAME_ERR_CALLEE_SAVE: u8 = 6u8;
+public const FRAME_ERR_CAPACITY: u8 = 7u8;
+
+public const MAX_LOCAL_SLOTS: u64 = 32u64;
+
+public data FrameLayoutSpec [copy] {
+    frame_size_bytes: u64;
+    red_zone_resident_bytes: u64;
+    outgoing_byte_size: u64;
+    outgoing_shadow_bytes: u32;
+    abi_stack_alignment_bytes: u16;
+    low_preservation: bool;
+    saved_link_end: u64;
+}
+
+public data LocalSlotSpec [copy] {
+    id: u32;
+    frame_offset_bytes: u64;
+    size_bytes: u32;
+    alignment_bytes: u16;
+}
+
+public data CalleeSaveSlot [copy] {
+    frame_offset_bytes: u64;
+    size_bytes: u64;
+}
+
+machine is_pow2_u16(
+    v: u16
+) -> bool {
+    match v == 0u16 {
+        true -> false,
+        _ -> (v & (v - 1u16)) == 0u16
+    }
+}
+
+public machine reserved_size_bytes(
+    size_bytes: u32,
+    alignment_bytes: u16,
+    abi_stack_alignment_bytes: u16
+) -> u64 {
+    let extra: u64 = match alignment_bytes > abi_stack_alignment_bytes {
+        true -> (alignment_bytes - abi_stack_alignment_bytes) as u64,
+        _ -> 0u64
+    };
+    (size_bytes as u64) + extra
+}
+
+public machine frame_displacement(
+    frame_offset_bytes: u64,
+    red_zone_resident_bytes: u64
+) -> |lg|::OptI64 {
+    let disp: |lg|::OptI64 = |lg|::byte_displacement(frame_offset_bytes, red_zone_resident_bytes);
+    match disp.some && disp.value >= -2147483648i64 && disp.value <= 2147483647i64 {
+        true -> disp,
+        _ -> |lg|::OptI64 { some: false, value: 0i64 }
+    }
+}
+
+public machine resolve_incoming_displacement(
+    frame_size_bytes: u64,
+    red_zone_resident_bytes: u64,
+    return_address_bytes: u64,
+    abi_stack_byte_offset: u32,
+    byte_offset: u32,
+    byte_size: u8
+) -> |lg|::OptI64 {
+    match red_zone_resident_bytes > frame_size_bytes {
+        true -> |lg|::OptI64 { some: false, value: 0i64 },
+        _ -> {
+            let committed: u64 = frame_size_bytes - red_zone_resident_bytes;
+            match return_address_bytes > 18446744073709551615u64 - committed {
+                true -> |lg|::OptI64 { some: false, value: 0i64 },
+                _ -> {
+                    let base: u64 = committed + return_address_bytes;
+                    let off_sum: u64 = (abi_stack_byte_offset as u64) + (byte_offset as u64);
+                    let total_extra: u64 = off_sum + (byte_size as u64);
+                    match base > 2147483647u64 || total_extra > 2147483647u64 - base {
+                        true -> |lg|::OptI64 { some: false, value: 0i64 },
+                        _ -> |lg|::OptI64 { some: true, value: (base + off_sum) as i64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_address_loan(
+    loans: @[u32],
+    slot_id: u32,
+    is_spill: bool
+) -> bool {
+    let found: bool = bsearch_loan(loans, 0u64, loans.length, 32u64, slot_id);
+    found != is_spill
+
+    machine bsearch_loan(
+        loans: @[u32],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        target: u32
+    ) -> bool
+        requires lo <= hi && hi <= loans.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u32 = loans[mid];
+                match v == target {
+                    true -> true,
+                    _ ->
+                        match v < target {
+                            true -> bsearch_loan(loans, mid + 1u64, hi, rem - 1u64, target),
+                            _ -> bsearch_loan(loans, lo, mid, rem - 1u64, target)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine validate_frame_layout(
+    spec: FrameLayoutSpec,
+    locals: @[LocalSlotSpec],
+    loans: @[u32],
+    callee_saves: @[CalleeSaveSlot]
+) -> u8 {
+    match spec.outgoing_byte_size > spec.frame_size_bytes || spec.red_zone_resident_bytes > spec.frame_size_bytes || (spec.outgoing_shadow_bytes as u64) > spec.outgoing_byte_size
+            || spec.abi_stack_alignment_bytes == 0u16 || !is_pow2_u16(spec.abi_stack_alignment_bytes) {
+        true -> FRAME_ERR_BOUNDS,
+        _ ->
+            match locals.length > MAX_LOCAL_SLOTS {
+                true -> FRAME_ERR_CAPACITY,
+                _ -> {
+                    let saved_end_res: SavedEndRes = compute_saved_end(callee_saves, 0u64, spec.saved_link_end);
+                    match !saved_end_res.ok {
+                        true -> FRAME_ERR_CALLEE_SAVE,
+                        _ -> {
+                            let initial_local_end: u64 = match spec.low_preservation && saved_end_res.end > spec.outgoing_byte_size {
+                                true -> saved_end_res.end,
+                                _ -> spec.outgoing_byte_size
+                            };
+                            mutable sorted_ids: [u32; 32];
+                            let loc_res: LocalWalkRes = walk_locals(spec, locals, @mutable sorted_ids, 0u64, initial_local_end);
+                            match loc_res.status != FRAME_OK {
+                                true -> loc_res.status,
+                                _ -> {
+                                    let loan_status: u8 = check_loans(loans, @sorted_ids, locals.length);
+                                    match loan_status != FRAME_OK {
+                                        true -> loan_status,
+                                        _ -> {
+                                            let save_floor: u64 = match spec.low_preservation {
+                                                true -> spec.outgoing_byte_size,
+                                                _ -> loc_res.local_end
+                                            };
+                                            check_callee_saves(callee_saves, 0u64, save_floor, spec.frame_size_bytes)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine compute_saved_end(
+        saves: @[CalleeSaveSlot],
+        i: u64,
+        acc: u64
+    ) -> SavedEndRes
+        requires i <= saves.length
+        terminates by saves.length - i
+    {
+        transition i < saves.length {
+            true -> {
+                let s: CalleeSaveSlot = saves[i];
+                match s.size_bytes > 18446744073709551615u64 - s.frame_offset_bytes {
+                    true -> SavedEndRes { ok: false, end: 0u64 },
+                    _ -> {
+                        let e: u64 = s.frame_offset_bytes + s.size_bytes;
+                        let next: u64 = match e > acc {
+                            true -> e,
+                            _ -> acc
+                        };
+                        compute_saved_end(saves, i + 1u64, next)
+                    }
+                }
+            },
+            _ -> SavedEndRes { ok: true, end: acc }
+        }
+    }
+
+    machine find_id_slot(
+        ids: @[u32; 32],
+        i: u64,
+        n: u64,
+        id: u32
+    ) -> u64
+        requires n <= MAX_LOCAL_SLOTS && i <= n
+        ensures result <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match ids[i] >= id {
+                    true -> i,
+                    _ -> find_id_slot(ids, i + 1u64, n, id)
+                },
+            _ -> n
+        }
+    }
+
+    machine shift_ids(
+        ids: @mutable [u32; 32],
+        slot: u64,
+        pos: u64
+    )
+        requires slot <= pos && pos < MAX_LOCAL_SLOTS
+        terminates by pos - slot
+    {
+        transition pos > slot {
+            true -> {
+                ids[pos] = ids[pos - 1u64];
+                shift_ids(ids, slot, pos - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine walk_locals(
+        spec: FrameLayoutSpec,
+        locals: @[LocalSlotSpec],
+        sorted_ids: @mutable [u32; 32],
+        i: u64,
+        local_end: u64
+    ) -> LocalWalkRes
+        requires locals.length <= MAX_LOCAL_SLOTS && i <= locals.length && spec.abi_stack_alignment_bytes > 0u16
+        terminates by locals.length - i
+    {
+        transition i < locals.length {
+            true -> {
+                let loc: LocalSlotSpec = locals[i];
+                match loc.size_bytes == 0u32 || loc.alignment_bytes == 0u16 || !is_pow2_u16(loc.alignment_bytes) {
+                    true -> LocalWalkRes { status: FRAME_ERR_LOCAL_ALIGNMENT, local_end: 0u64 },
+                    _ -> {
+                        let eff_align: u64 = match loc.alignment_bytes < spec.abi_stack_alignment_bytes {
+                            true -> loc.alignment_bytes as u64,
+                            _ -> spec.abi_stack_alignment_bytes as u64
+                        };
+                        match (loc.frame_offset_bytes % eff_align) != 0u64 || loc.frame_offset_bytes < local_end || (loc.frame_offset_bytes - local_end) >= eff_align {
+                            true -> LocalWalkRes { status: FRAME_ERR_LOCAL_ALIGNMENT, local_end: 0u64 },
+                            _ -> {
+                                let slot: u64 = find_id_slot(sorted_ids, 0u64, i, loc.id);
+                                match slot < i && sorted_ids[slot] == loc.id {
+                                    true -> LocalWalkRes { status: FRAME_ERR_DUPLICATE_LOCAL, local_end: 0u64 },
+                                    _ -> {
+                                        shift_ids(sorted_ids, slot, i);
+                                        sorted_ids[slot] = loc.id;
+                                        let res_sz: u64 = reserved_size_bytes(loc.size_bytes, loc.alignment_bytes, spec.abi_stack_alignment_bytes);
+                                        match res_sz > 18446744073709551615u64 - loc.frame_offset_bytes {
+                                            true -> LocalWalkRes { status: FRAME_ERR_BOUNDS, local_end: 0u64 },
+                                            _ -> {
+                                                let next_end: u64 = loc.frame_offset_bytes + res_sz;
+                                                match next_end > spec.frame_size_bytes {
+                                                    true -> LocalWalkRes { status: FRAME_ERR_BOUNDS, local_end: 0u64 },
+                                                    _ -> walk_locals(spec, locals, sorted_ids, i + 1u64, next_end)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> LocalWalkRes { status: FRAME_OK, local_end: local_end }
+        }
+    }
+
+    // Two-pointer linear merge verifying loans are strictly sorted and a subset of sorted_ids.
+    machine check_loans(
+        loans: @[u32],
+        sorted_ids: @[u32; 32],
+        id_count: u64
+    ) -> u8
+        requires id_count <= MAX_LOCAL_SLOTS
+    {
+        let ordered: bool = check_strict_order(loans, 0u64);
+        match !ordered {
+            true -> FRAME_ERR_LOAN_ORDER,
+            _ ->
+                match loans.length > id_count {
+                    true -> FRAME_ERR_UNKNOWN_LOAN,
+                    _ -> merge_subset(loans, 0u64, sorted_ids, 0u64, id_count, 64u64)
+                }
+        }
+
+        machine check_strict_order(
+            loans: @[u32],
+            i: u64
+        ) -> bool
+            requires i <= loans.length
+            terminates by loans.length - i
+        {
+            transition loans.length > 1u64 && i < loans.length - 1u64 {
+                true ->
+                    match loans[i] < loans[i + 1u64] {
+                        true -> check_strict_order(loans, i + 1u64),
+                        _ -> false
+                    },
+                _ -> true
+            }
+        }
+
+        machine merge_subset(
+            loans: @[u32],
+            li: u64,
+            ids: @[u32; 32],
+            ii: u64,
+            id_count: u64,
+            rem: u64
+        ) -> u8
+            requires li <= loans.length && ii <= id_count && id_count <= MAX_LOCAL_SLOTS
+            terminates by rem
+        {
+            transition li < loans.length && rem > 0u64 {
+                true ->
+                    match ii < id_count {
+                        false -> FRAME_ERR_UNKNOWN_LOAN,
+                        _ ->
+                            match ids[ii] < loans[li] {
+                                true -> merge_subset(loans, li, ids, ii + 1u64, id_count, rem - 1u64),
+                                _ ->
+                                    match ids[ii] == loans[li] {
+                                        true -> merge_subset(loans, li + 1u64, ids, ii + 1u64, id_count, rem - 1u64),
+                                        _ -> FRAME_ERR_UNKNOWN_LOAN
+                                    }
+                            }
+                    },
+                _ ->
+                    match li == loans.length {
+                        true -> FRAME_OK,
+                        _ -> FRAME_ERR_UNKNOWN_LOAN
+                    }
+            }
+        }
+    }
+
+    machine check_callee_saves(
+        saves: @[CalleeSaveSlot],
+        i: u64,
+        floor: u64,
+        limit: u64
+    ) -> u8
+        requires i <= saves.length
+        terminates by saves.length - i
+    {
+        transition i < saves.length {
+            true -> {
+                let s: CalleeSaveSlot = saves[i];
+                match s.frame_offset_bytes < floor || s.size_bytes > 18446744073709551615u64 - s.frame_offset_bytes || s.frame_offset_bytes + s.size_bytes > limit {
+                    true -> FRAME_ERR_CALLEE_SAVE,
+                    _ -> check_callee_saves(saves, i + 1u64, floor, limit)
+                }
+            },
+            _ -> FRAME_OK
+        }
+    }
+}
+
+data SavedEndRes [copy] {
+    ok: bool;
+    end: u64;
+}
+
+data LocalWalkRes [copy] {
+    status: u8;
+    local_end: u64;
+}

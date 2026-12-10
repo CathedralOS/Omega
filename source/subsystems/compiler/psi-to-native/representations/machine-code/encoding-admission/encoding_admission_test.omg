@@ -1,0 +1,223 @@
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+use layout_geometry.omg as lg;
+use frame_address.omg as fa;
+
+public data EaTestBufs {
+    tramps: |lg|::TrampolineTable;
+    offsets: |lg|::BlockOffsetTable;
+}
+
+public data EaTestFn = machine(bufs: @mutable EaTestBufs) crashes? Trap terminates?;
+
+public machine with_ea_bufs<const Test: EaTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: EaTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait EncodingAdmissionTests {
+    machine run(
+        bufs: @mutable EaTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_layout_geometry_and_trampolines(
+    bufs: @mutable EaTestBufs
+)
+    satisfies EncodingAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let bx: |cb|::OptU64 = |lg|::branch_size(|tp|::ARCH_X86_64);
+    let ba: |cb|::OptU64 = |lg|::branch_size(|tp|::ARCH_AARCH64);
+    let bw: |cb|::OptU64 = |lg|::branch_size(|tp|::ARCH_WASM32);
+    require_ok(bx.some && bx.value == 6u64);
+    require_ok(ba.some && ba.value == 4u64);
+    require_ok(!bw.some);
+
+    require_ok(|lg|::declared_size_matches(true, 5u32, false, 0u32, 5u64));
+    require_ok(!|lg|::declared_size_matches(true, 5u32, false, 0u32, 6u64));
+    require_ok(|lg|::declared_size_matches(false, 2u32, true, 6u32, 5u64));
+    require_ok(!|lg|::declared_size_matches(false, 2u32, true, 6u32, 7u64));
+
+    let d_pos: |lg|::OptI64 = |lg|::byte_displacement(120u64, 100u64);
+    let d_neg: |lg|::OptI64 = |lg|::byte_displacement(100u64, 120u64);
+    require_ok(d_pos.some && d_pos.value == 20i64);
+    require_ok(d_neg.some && d_neg.value == -20i64);
+    require_ok(|lg|::aarch64_cond_branch_in_range(1048572i64));
+    require_ok(!|lg|::aarch64_cond_branch_in_range(1048576i64));
+    require_ok(|lg|::aarch64_cond_branch_in_range(-1048576i64));
+    require_ok(!|lg|::aarch64_cond_branch_in_range(-1048574i64));
+
+    // Block 0 (work, jumps to 1) -> Block 1 (empty trampoline -> 2) -> Block 2 (work).
+    // Block 3 <-> Block 4 (2-cycle of empty trampolines).
+    let blocks: [|lg|::TrampolineBlock; 5] = [
+        |lg|::TrampolineBlock {
+            block_id: 10u32,
+            offset: 0u64,
+            zero_body: false,
+            has_deferred_jump: true,
+            jump_target_idx: 1u64
+        },
+        |lg|::TrampolineBlock {
+            block_id: 20u32,
+            offset: 8u64,
+            zero_body: true,
+            has_deferred_jump: true,
+            jump_target_idx: 2u64
+        },
+        |lg|::TrampolineBlock {
+            block_id: 30u32,
+            offset: 8u64,
+            zero_body: false,
+            has_deferred_jump: false,
+            jump_target_idx: |lg|::TRAMP_NONE
+        },
+        |lg|::TrampolineBlock {
+            block_id: 40u32,
+            offset: 16u64,
+            zero_body: true,
+            has_deferred_jump: true,
+            jump_target_idx: 4u64
+        },
+        |lg|::TrampolineBlock {
+            block_id: 50u32,
+            offset: 21u64,
+            zero_body: true,
+            has_deferred_jump: true,
+            jump_target_idx: 3u64
+        }
+    ];
+    require_ok(|lg|::resolve_trampolines_and_elide(@mutable bufs.tramps, @blocks[..]));
+    // Trampoline 1 resolves to block 2 (id 30, offset 8), and BOTH block 0 and block 1 elide their fallthrough jumps!
+    require_ok(bufs.tramps.exits[1u64].state == |lg|::STATE_END && bufs.tramps.exits[1u64].target_block_id == 30u32);
+    require_ok(bufs.tramps.exits[0u64].elided_jump && bufs.tramps.exits[1u64].elided_jump);
+    // Cycle blocks 3 & 4 are marked STATE_CYCLE and not elided as a resolved end.
+    require_ok(bufs.tramps.exits[3u64].state == |lg|::STATE_CYCLE && bufs.tramps.exits[4u64].state == |lg|::STATE_CYCLE);
+
+    // Flat sorted BlockOffsetTable insertion, duplicate rejection, and binary search.
+    bufs.offsets.count = 0u64;
+    require_ok(|lg|::insert_block_offset(@mutable bufs.offsets, 30u32, 64u64));
+    require_ok(|lg|::insert_block_offset(@mutable bufs.offsets, 10u32, 0u64));
+    require_ok(|lg|::insert_block_offset(@mutable bufs.offsets, 20u32, 24u64));
+    require_ok(!|lg|::insert_block_offset(@mutable bufs.offsets, 20u32, 99u64));
+    let f20: |cb|::OptU64 = |lg|::lookup_block_offset(@bufs.offsets, 20u32);
+    let f99: |cb|::OptU64 = |lg|::lookup_block_offset(@bufs.offsets, 99u32);
+    require_ok(f20.some && f20.value == 24u64 && !f99.some);
+}
+
+public machine test_frame_layout_validation(
+    bufs: @mutable EaTestBufs
+)
+    satisfies EncodingAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u64 = bufs.offsets.count;
+    // Over-aligned 32B local slot reserves size + (32 - 16) = 48 bytes.
+    require_ok(|fa|::reserved_size_bytes(32u32, 32u16, 16u16) == 48u64);
+    require_ok(|fa|::reserved_size_bytes(8u32, 8u16, 16u16) == 8u64);
+
+    // Valid SysV frame: outgoing 16B, local slot 5 @16 (8B, align 8), local slot 2 @32 (32B, align 32 -> 48B reserved -> end 80), callee save @80 (16B -> 96).
+    let spec: |fa|::FrameLayoutSpec = |fa|::FrameLayoutSpec {
+        frame_size_bytes: 96u64,
+        red_zone_resident_bytes: 0u64,
+        outgoing_byte_size: 16u64,
+        outgoing_shadow_bytes: 0u32,
+        abi_stack_alignment_bytes: 16u16,
+        low_preservation: false,
+        saved_link_end: 0u64
+    };
+    let locals: [|fa|::LocalSlotSpec; 2] = [
+        |fa|::LocalSlotSpec {
+            id: 5u32,
+            frame_offset_bytes: 16u64,
+            size_bytes: 8u32,
+            alignment_bytes: 8u16
+        },
+        |fa|::LocalSlotSpec {
+            id: 2u32,
+            frame_offset_bytes: 32u64,
+            size_bytes: 32u32,
+            alignment_bytes: 32u16
+        }
+    ];
+    let loans_ok: [u32; 2] = [2u32, 5u32];
+    let saves_ok: [|fa|::CalleeSaveSlot; 1] = [|fa|::CalleeSaveSlot { frame_offset_bytes: 80u64, size_bytes: 16u64 }];
+    require_ok(|fa|::validate_frame_layout(spec, @locals[..], @loans_ok[..], @saves_ok[..]) == |fa|::FRAME_OK);
+
+    // Unsorted loans are rejected.
+    let loans_unsorted: [u32; 2] = [5u32, 2u32];
+    require_ok(|fa|::validate_frame_layout(spec, @locals[..], @loans_unsorted[..], @saves_ok[..]) == |fa|::FRAME_ERR_LOAN_ORDER);
+
+    // Unknown loan is rejected.
+    let loans_unknown: [u32; 1] = [9u32];
+    require_ok(|fa|::validate_frame_layout(spec, @locals[..], @loans_unknown[..], @saves_ok[..]) == |fa|::FRAME_ERR_UNKNOWN_LOAN);
+
+    // Callee save overlapping locals (offset 72 < 80) is rejected.
+    let saves_overlap: [|fa|::CalleeSaveSlot; 1] = [|fa|::CalleeSaveSlot { frame_offset_bytes: 72u64, size_bytes: 16u64 }];
+    require_ok(|fa|::validate_frame_layout(spec, @locals[..], @loans_ok[..], @saves_overlap[..]) == |fa|::FRAME_ERR_CALLEE_SAVE);
+
+    // Duplicate local slot ID is rejected.
+    let dup_locals: [|fa|::LocalSlotSpec; 2] = [
+        |fa|::LocalSlotSpec {
+            id: 5u32,
+            frame_offset_bytes: 16u64,
+            size_bytes: 8u32,
+            alignment_bytes: 8u16
+        },
+        |fa|::LocalSlotSpec {
+            id: 5u32,
+            frame_offset_bytes: 24u64,
+            size_bytes: 8u32,
+            alignment_bytes: 8u16
+        }
+    ];
+    require_ok(|fa|::validate_frame_layout(spec, @dup_locals[..], @loans_ok[0u64..0u64], @saves_ok[..]) == |fa|::FRAME_ERR_DUPLICATE_LOCAL);
+}
+
+public machine test_frame_address_displacements_and_loans(
+    bufs: @mutable EaTestBufs
+)
+    satisfies EncodingAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u64 = bufs.tramps.count;
+    // Red-zone resident slot yields negative displacement below unadjusted RSP.
+    let rz: |lg|::OptI64 = |fa|::frame_displacement(16u64, 64u64);
+    require_ok(rz.some && rz.value == -48i64);
+    // Out-of-i32-range displacement is refused.
+    let huge: |lg|::OptI64 = |fa|::frame_displacement(4294967296u64, 0u64);
+    require_ok(!huge.some);
+
+    // Incoming stack parameter above committed frame (64 - 0) + 8B return address + 16B ABI offset + 4B member = 92.
+    let inc: |lg|::OptI64 = |fa|::resolve_incoming_displacement(64u64, 0u64, 8u64, 16u32, 4u32, 4u8);
+    require_ok(inc.some && inc.value == 92i64);
+
+    // Loan polarity: non-spill local requires recorded loan; spill must remain unrostered.
+    let loans: [u32; 3] = [2u32, 7u32, 15u32];
+    require_ok(|fa|::check_address_loan(@loans[..], 7u32, false));
+    require_ok(!|fa|::check_address_loan(@loans[..], 8u32, false));
+    require_ok(|fa|::check_address_loan(@loans[..], 8u32, true));
+    require_ok(!|fa|::check_address_loan(@loans[..], 7u32, true));
+}

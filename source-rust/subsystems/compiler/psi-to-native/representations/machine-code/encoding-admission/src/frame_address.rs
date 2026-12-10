@@ -117,11 +117,12 @@ pub fn validate_frame_root(
         } else {
             row.outgoing_abi_area.byte_size
         };
-        for (index, (placed, local)) in row
+        let mut local_ids: Vec<LocalStorageSlotId> =
+            Vec::with_capacity(row.local_storage_slots.len());
+        for (placed, local) in row
             .local_storage_slots
             .iter()
             .zip(&source.local_storage_slots)
-            .enumerate()
         {
             if placed.id != local.id
                 || placed.size_bytes != local.byte_size
@@ -137,28 +138,36 @@ pub fn validate_frame_root(
                     .is_none_or(|padding| {
                         padding >= u64::from(local.alignment.min(row.abi_stack_alignment_bytes))
                     })
-                || source.local_storage_slots[..index]
-                    .iter()
-                    .any(|earlier| earlier.id == local.id)
             {
                 return Err(Error::ArtifactMismatch);
             }
+            local_ids.push(local.id);
             local_end = placed
                 .frame_offset_bytes
                 .checked_add(placed.reserved_size_bytes(row.abi_stack_alignment_bytes))
                 .filter(|end| *end <= row.frame_size_bytes)
                 .ok_or(Error::ArtifactMismatch)?;
         }
-        if row
-            .stable_address_loans
-            .windows(2)
-            .any(|pair| pair[0] >= pair[1])
+        if !local_ids.is_sorted() {
+            local_ids.sort_unstable();
+        }
+        if local_ids.windows(2).any(|pair| pair[0] == pair[1])
             || row
                 .stable_address_loans
-                .iter()
-                .any(|loan| !row.local_storage_slots.iter().any(|slot| slot.id == *loan))
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
         {
             return Err(Error::ArtifactMismatch);
+        }
+        let mut id_cursor = 0usize;
+        for loan in &row.stable_address_loans {
+            while id_cursor < local_ids.len() && local_ids[id_cursor] < *loan {
+                id_cursor += 1;
+            }
+            if id_cursor >= local_ids.len() || local_ids[id_cursor] != *loan {
+                return Err(Error::ArtifactMismatch);
+            }
+            id_cursor += 1;
         }
         let save_floor = if low_preservation {
             row.outgoing_abi_area.byte_size
