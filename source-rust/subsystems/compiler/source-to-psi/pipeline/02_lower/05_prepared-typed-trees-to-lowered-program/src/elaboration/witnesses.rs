@@ -152,9 +152,20 @@ pub(crate) fn prepare_witness<'source>(
         program.witness_boundary_requirement = Some((callee, req_template));
     }
     let bodies = witness_call(&mut program, entry, callee)?;
+    let can_stub_callee = summaries.is_some_and(|summaries| {
+        program.witness_boundary_requirement.is_none()
+            && summaries
+                .get(implementation)
+                .is_some_and(|summary| summary.fixed_root_body.is_some())
+            && program.signatures.get(entry).is_some_and(|sig| {
+                sig.ensures.is_empty()
+                    && sig.membership_ensures.is_empty()
+                    && sig.content_ensures.is_empty()
+            })
+    });
     let scope = match summaries {
         Some(summaries) => BodyScope::UpTo {
-            last_body: callee,
+            last_body: if can_stub_callee { entry } else { callee },
             summaries,
         },
         None => BodyScope::All,
