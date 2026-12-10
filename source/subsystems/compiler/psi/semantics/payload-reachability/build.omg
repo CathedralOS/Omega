@@ -1,0 +1,8 @@
+use payload_reachability_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "payload_reachability" };
+    _ = builder.tests.group::<|test|::PayloadReachabilityTests::run>();
+}
