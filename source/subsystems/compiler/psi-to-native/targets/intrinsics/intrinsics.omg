@@ -1,0 +1,290 @@
+// Port of `source-rust/subsystems/compiler/psi-to-native/targets/intrinsics/intrinsics.rs`.
+//
+// Identifies the exact built-in operation selected for a native boundary so
+// receipts and lowering hash identical bytes (including numeric formats and
+// scalar accessor placements).
+
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
+
+// Published stable first-byte discriminants (note: tag 16 is retired).
+public const TAG_HOSTED_EXIT_PROCESS_I32: u8 = 0u8;
+public const TAG_BUILTIN_FUNCTION: u8 = 1u8;
+public const TAG_PRIMITIVE_FLOAT_BINARY: u8 = 2u8;
+public const TAG_NAMED_FLOAT_NEGATION: u8 = 3u8;
+public const TAG_NAMED_FLOAT_CONVERSION: u8 = 4u8;
+public const TAG_HOSTED_WRITE_BYTE_I32: u8 = 5u8;
+public const TAG_HOSTED_READ_BYTE: u8 = 6u8;
+public const TAG_PRIMITIVE_INTEGER_COMPARISON: u8 = 7u8;
+public const TAG_ACCESSOR_SCALAR_ACCESS: u8 = 8u8;
+public const TAG_PROGRAM_IMAGE_RETAINED_SUFFIX_START: u8 = 9u8;
+public const TAG_PROGRAM_STORAGE_ENTRY: u8 = 10u8;
+public const TAG_ACCESS_LIFECYCLE: u8 = 11u8;
+public const TAG_TASK_REGISTER_ACTIVATE: u8 = 12u8;
+public const TAG_TASK_REGISTER_READ: u8 = 13u8;
+public const TAG_SEGMENT_RELOAD: u8 = 14u8;
+public const TAG_SEGMENT_READ: u8 = 15u8;
+public const TAG_RETIRED_16: u8 = 16u8;
+public const TAG_STATIC_INTERRUPT: u8 = 17u8;
+public const TAG_EMPTY_RUN_RELEASE: u8 = 18u8;
+public const TAG_FIXED_ACTIVATION: u8 = 19u8;
+public const TAG_RUN_PARTITION: u8 = 20u8;
+public const TAG_RUN_SLICE: u8 = 21u8;
+public const TAG_BYTE_RUN: u8 = 22u8;
+public const TAG_ZEROED_RUN: u8 = 23u8;
+public const TAG_WASM_MEMORY_GROW: u8 = 24u8;
+public const TAG_WASM_ATOMIC_WAIT32: u8 = 25u8;
+public const TAG_WASM_ATOMIC_WAIT64: u8 = 26u8;
+public const TAG_WASM_ATOMIC_NOTIFY: u8 = 27u8;
+
+// CompilerAccessorScalarOperation codes.
+public const ACCESSOR_OP_READ: u8 = 0u8;
+public const ACCESSOR_OP_TAKE: u8 = 1u8;
+public const ACCESSOR_OP_WRITE: u8 = 2u8;
+public const ACCESSOR_OP_SWAP: u8 = 3u8;
+
+// RunPartitionOperation codes.
+public const RUN_PARTITION_SPLIT: u8 = 0u8;
+public const RUN_PARTITION_MERGE: u8 = 1u8;
+
+// RunSliceOperation codes.
+public const RUN_SLICE_SHARED: u8 = 0u8;
+public const RUN_SLICE_MUTABLE: u8 = 1u8;
+
+// ByteRunOperation codes.
+public const BYTE_RUN_INITIALIZE_ZEROED: u8 = 0u8;
+public const BYTE_RUN_RETIRE_BYTE: u8 = 1u8;
+public const BYTE_RUN_RETIRE_PLAIN: u8 = 2u8;
+
+// ActivationOperation codes (0..=12).
+public const ACTIVATION_PREPARE: u8 = 0u8;
+public const ACTIVATION_STEP_FIXED: u8 = 1u8;
+public const ACTIVATION_PARK: u8 = 2u8;
+public const ACTIVATION_RESUME: u8 = 3u8;
+public const ACTIVATION_PARK_SHARED: u8 = 4u8;
+public const ACTIVATION_PARK_MUTABLE: u8 = 5u8;
+public const ACTIVATION_OPEN_LEASE: u8 = 6u8;
+public const ACTIVATION_LEASE_GET: u8 = 7u8;
+public const ACTIVATION_LEASE_GET_MUTABLE: u8 = 8u8;
+public const ACTIVATION_RESUME_LEASE: u8 = 9u8;
+public const ACTIVATION_STEP_FIXED_PROGRESS: u8 = 10u8;
+public const ACTIVATION_STEP_SPLIT: u8 = 11u8;
+public const ACTIVATION_STEP_SPLIT_PROGRESS: u8 = 12u8;
+
+// TerminalAccessLifecycleOperation codes.
+public const ACCESS_LIFECYCLE_INITIALIZE: u8 = 0u8;
+public const ACCESS_LIFECYCLE_MOVE_OUT: u8 = 1u8;
+public const ACCESS_LIFECYCLE_VIEW: u8 = 2u8;
+public const ACCESS_LIFECYCLE_RELOCATE: u8 = 3u8;
+
+// ArithmeticDomain tags.
+public const ARITH_DOMAIN_EXACT: u8 = 0u8;
+public const ARITH_DOMAIN_WRAPPING: u8 = 1u8;
+public const ARITH_DOMAIN_SATURATING: u8 = 2u8;
+public const ARITH_DOMAIN_TRAPPING: u8 = 3u8;
+
+public data IdentityBytesResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+public machine is_numeric_tag(
+    tag: u8,
+    builtin_is_float_family: bool
+) -> bool
+    terminates?
+{
+    tag == TAG_PRIMITIVE_FLOAT_BINARY || tag == TAG_PRIMITIVE_INTEGER_COMPARISON || tag == TAG_NAMED_FLOAT_NEGATION || tag == TAG_NAMED_FLOAT_CONVERSION
+        || (tag == TAG_BUILTIN_FUNCTION && builtin_is_float_family)
+}
+
+machine write_be_u32(
+    buf: @mutable [u8],
+    v: u32
+)
+    requires 4u64 <= buf.length
+    terminates?
+{
+    buf[0u64] = ((v >> 24u32) & 255u32) as u8;
+    buf[1u64] = ((v >> 16u32) & 255u32) as u8;
+    buf[2u64] = ((v >> 8u32) & 255u32) as u8;
+    buf[3u64] = (v & 255u32) as u8;
+}
+
+machine copy_fixed(
+    dst: @mutable [u8],
+    src: @[u8],
+    i: u64
+)
+    requires src.length <= dst.length
+    requires i <= src.length
+    terminates?
+{
+    transition i < src.length {
+        true -> {
+            dst[i] = src[i];
+            copy_fixed(dst, src, i + 1u64)
+        },
+        _ -> done()
+    }
+    machine done() {
+    }
+}
+
+machine zero_8(
+    buf: @mutable [u8]
+)
+    requires 8u64 <= buf.length
+    terminates?
+{
+    buf[0u64] = 0u8;
+    buf[1u64] = 0u8;
+    buf[2u64] = 0u8;
+    buf[3u64] = 0u8;
+    buf[4u64] = 0u8;
+    buf[5u64] = 0u8;
+    buf[6u64] = 0u8;
+    buf[7u64] = 0u8;
+}
+
+// Mirrors `compiler_accessor_scalar_contract_identity` (107-byte single-chunk BLAKE3).
+public machine compiler_accessor_scalar_contract_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    schema_digest: [u8; 32],
+    placement_commitment: [u8; 32],
+    access_slot: u32,
+    operation: u8
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 38] = "omega.sealed-placed-scalar-catalog.v1\0";
+    |dde|::dde_init(enc, @domain[..]);
+    |dde|::dde_raw(enc, @schema_digest[..]);
+    |dde|::dde_raw(enc, @placement_commitment[..]);
+    mutable slot_be: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    write_be_u32(@mutable slot_be[..], access_slot);
+    |dde|::dde_raw(enc, @slot_be[..]);
+    |dde|::dde_byte(enc, operation);
+    |dde|::dde_finish(enc)
+}
+
+// Encodes fixed 8-byte execution identities (unit variants and 1-byte subcode variants).
+public machine encode_simple_identity(
+    tag: u8,
+    subcode: u8,
+    out: @mutable [u8]
+) -> IdentityBytesResult
+    terminates?
+{
+    match out.length < 8u64 || tag == TAG_RETIRED_16 {
+        true -> IdentityBytesResult { ok: false, len: 0u64 },
+        _ -> {
+            zero_8(out);
+            out[0u64] = tag;
+            out[1u64] = subcode;
+            IdentityBytesResult { ok: true, len: 8u64 }
+        }
+    }
+}
+
+public machine encode_builtin_function_identity(
+    builtin_ordinal: u32,
+    out: @mutable [u8]
+) -> IdentityBytesResult
+    terminates?
+{
+    match out.length < 8u64 {
+        true -> IdentityBytesResult { ok: false, len: 0u64 },
+        _ -> {
+            zero_8(out);
+            out[0u64] = TAG_BUILTIN_FUNCTION;
+            write_be_u32(@mutable out[1u64..5u64], builtin_ordinal);
+            IdentityBytesResult { ok: true, len: 8u64 }
+        }
+    }
+}
+
+public machine encode_primitive_float_binary_identity(
+    operation_tag: u8,
+    format_tag: u8,
+    out: @mutable [u8]
+) -> IdentityBytesResult
+    terminates?
+{
+    match out.length < 8u64 {
+        true -> IdentityBytesResult { ok: false, len: 0u64 },
+        _ -> {
+            zero_8(out);
+            out[0u64] = TAG_PRIMITIVE_FLOAT_BINARY;
+            out[1u64] = operation_tag;
+            out[2u64] = format_tag;
+            IdentityBytesResult { ok: true, len: 8u64 }
+        }
+    }
+}
+
+public machine encode_primitive_int_cmp_identity(
+    operation_tag: u8,
+    integer_type: |ni|::NumericType,
+    out: @mutable [u8]
+) -> IdentityBytesResult
+    terminates?
+{
+    match out.length < 18u64 {
+        true -> IdentityBytesResult { ok: false, len: 0u64 },
+        _ -> {
+            zero_8(out);
+            out[0u64] = TAG_PRIMITIVE_INTEGER_COMPARISON;
+            out[1u64] = operation_tag;
+            let enc: [u8; 10] = |ni|::numeric_type_canonical_encoding(integer_type);
+            copy_fixed(@mutable out[8u64..18u64], @enc[..], 0u64);
+            IdentityBytesResult { ok: true, len: 18u64 }
+        }
+    }
+}
+
+public machine encode_named_float_conversion_identity(
+    source: |ni|::NumericType,
+    target: |ni|::NumericType,
+    domain_tag: u8,
+    out: @mutable [u8]
+) -> IdentityBytesResult
+    terminates?
+{
+    match out.length < 28u64 {
+        true -> IdentityBytesResult { ok: false, len: 0u64 },
+        _ -> {
+            zero_8(out);
+            out[0u64] = TAG_NAMED_FLOAT_CONVERSION;
+            out[3u64] = domain_tag;
+            let enc_src: [u8; 10] = |ni|::numeric_type_canonical_encoding(source);
+            let enc_dst: [u8; 10] = |ni|::numeric_type_canonical_encoding(target);
+            copy_fixed(@mutable out[8u64..18u64], @enc_src[..], 0u64);
+            copy_fixed(@mutable out[18u64..28u64], @enc_dst[..], 0u64);
+            IdentityBytesResult { ok: true, len: 28u64 }
+        }
+    }
+}
+
+public machine encode_accessor_scalar_access_identity(
+    contract: [u8; 32],
+    placement_commitment: [u8; 32],
+    access_slot: u32,
+    operation: u8,
+    out: @mutable [u8]
+) -> IdentityBytesResult
+    terminates?
+{
+    match out.length < 76u64 {
+        true -> IdentityBytesResult { ok: false, len: 0u64 },
+        _ -> {
+            zero_8(out);
+            out[0u64] = TAG_ACCESSOR_SCALAR_ACCESS;
+            out[1u64] = operation;
+            copy_fixed(@mutable out[8u64..40u64], @contract[..], 0u64);
+            copy_fixed(@mutable out[40u64..72u64], @placement_commitment[..], 0u64);
+            write_be_u32(@mutable out[72u64..76u64], access_slot);
+            IdentityBytesResult { ok: true, len: 76u64 }
+        }
+    }
+}

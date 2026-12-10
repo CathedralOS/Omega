@@ -87,7 +87,7 @@ impl From<numerics::intrinsics::NumericIntrinsic> for CompilerIntrinsicExecution
 }
 
 impl CompilerIntrinsicExecutionIdentity {
-    pub fn is_numeric(self) -> bool {
+    pub const fn is_numeric(self) -> bool {
         matches!(
             self,
             Self::PrimitiveFloatBinary { .. }
@@ -190,18 +190,21 @@ pub fn compiler_accessor_scalar_contract_identity(
     access_slot: u32,
     operation: CompilerAccessorScalarOperation,
 ) -> [u8; 32] {
-    let mut hash = wire::crypto::blake3::Hasher::new();
-    hash.update(b"omega.sealed-placed-scalar-catalog.v1\0");
-    hash.update(schema.as_bytes());
-    hash.update(&placement_commitment);
-    hash.update(&access_slot.to_be_bytes());
-    hash.update(&[match operation {
+    const DOMAIN: &[u8; 38] = b"omega.sealed-placed-scalar-catalog.v1\0";
+    // Fixed 107-byte preimage hits `wire::crypto::blake3::hash`'s single-chunk
+    // fast path without zeroing a 1.8 KiB streaming `Hasher` stack.
+    let mut input = [0_u8; 107];
+    input[..38].copy_from_slice(DOMAIN);
+    input[38..70].copy_from_slice(schema.as_bytes());
+    input[70..102].copy_from_slice(&placement_commitment);
+    input[102..106].copy_from_slice(&access_slot.to_be_bytes());
+    input[106] = match operation {
         CompilerAccessorScalarOperation::Read => 0,
         CompilerAccessorScalarOperation::Take => 1,
         CompilerAccessorScalarOperation::Write => 2,
         CompilerAccessorScalarOperation::Swap => 3,
-    }]);
-    hash.finalize().into()
+    };
+    wire::crypto::blake3::hash(&input).into()
 }
 
 // The first byte identifies the operation family in both native receipt and
@@ -243,7 +246,14 @@ pub fn compiler_intrinsic_execution_identity_bytes(
 ) -> Vec<u8> {
     use CompilerIntrinsicExecutionIdentity as Execution;
 
-    let mut bytes = vec![0_u8; 8];
+    let capacity = match identity {
+        Execution::AccessorScalarAccess { .. } => 76,
+        Execution::PrimitiveIntegerComparison { .. } => 18,
+        Execution::NamedFloatConversion { .. } => 28,
+        _ => 8,
+    };
+    let mut bytes = Vec::with_capacity(capacity);
+    bytes.resize(8, 0);
     let tag = match identity {
         Execution::StaticInterrupt(operation) => {
             bytes[1] = operation.code();
