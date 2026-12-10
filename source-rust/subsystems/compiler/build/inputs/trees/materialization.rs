@@ -13,12 +13,13 @@ use crate::build_output::staged_output_tree::{
     MAX_STAGED_OUTPUT_ENTRIES, MAX_STAGED_OUTPUT_PATH_BYTES, MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES,
     commitment_for_retained_entries,
 };
-use crate::build_output::staged_output_tree::{RetainedStagedOutputEntry, RetainedStagedOutputEntryKind};
+use crate::build_output::staged_output_tree::{
+    RetainedStagedOutputEntry, RetainedStagedOutputEntryKind,
+};
 use crate::build_output::{
     BuildStagedOutputMaterializationError, BuildStagedOutputTree, BuildStagedOutputTreeCommitment,
 };
 use diagnostics::Diagnostic;
-use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -77,32 +78,39 @@ pub(crate) fn checked_retained_commitment(
         )));
     }
     let mut previous_path: Option<&[u8]> = None;
-    let mut directories = BTreeSet::new();
     let mut total_path_bytes = 0usize;
-    for entry in entries {
+    for (index, entry) in entries.iter().enumerate() {
         if previous_path.is_some_and(|previous| previous >= entry.relative_path.as_slice()) {
             return Err(materialization_error(
                 "retained staged-output paths are not in strict canonical order",
             ));
         }
         previous_path = Some(&entry.relative_path);
-        let relative = retained_native_path(&entry.relative_path)?;
+        let spelling = validate_canonical_relative_bytes(&entry.relative_path)?;
         total_path_bytes =
             reserve_materialization_path_bytes(total_path_bytes, entry.relative_path.len())?;
 
-        if let Some(separator) = entry.relative_path.iter().rposition(|byte| *byte == b'/')
-            && !directories.contains(&entry.relative_path[..separator])
-        {
-            return Err(materialization_error(format!(
-                "retained staged-output entry `{}` has a missing or non-directory parent",
-                String::from_utf8_lossy(&entry.relative_path)
-            )));
+        if let Some(separator) = entry.relative_path.iter().rposition(|byte| *byte == b'/') {
+            let parent = &entry.relative_path[..separator];
+            let has_directory_parent = entries[..index]
+                .binary_search_by(|candidate| candidate.relative_path.as_slice().cmp(parent))
+                .ok()
+                .is_some_and(|parent_index| {
+                    matches!(
+                        entries[parent_index].kind,
+                        RetainedStagedOutputEntryKind::Directory
+                    )
+                });
+            if !has_directory_parent {
+                return Err(materialization_error(format!(
+                    "retained staged-output entry `{}` has a missing or non-directory parent",
+                    String::from_utf8_lossy(&entry.relative_path)
+                )));
+            }
         }
 
         match &entry.kind {
-            RetainedStagedOutputEntryKind::Directory => {
-                directories.insert(entry.relative_path.as_slice());
-            }
+            RetainedStagedOutputEntryKind::Directory => {}
             RetainedStagedOutputEntryKind::File { bytes, .. } => {
                 let length = u64::try_from(bytes.len()).map_err(|_| {
                     materialization_error("retained staged-output file length exceeds u64")
@@ -115,9 +123,12 @@ pub(crate) fn checked_retained_commitment(
             }
             RetainedStagedOutputEntryKind::Symlink { target } => {
                 let target_path = retained_symlink_target(target)?;
-                let canonical =
-                    canonical_symlink_target(&target_path, &entry.relative_path, &relative)
-                        .map_err(materialization_diagnostics)?;
+                let canonical = canonical_symlink_target(
+                    &target_path,
+                    &entry.relative_path,
+                    Path::new(spelling),
+                )
+                .map_err(materialization_diagnostics)?;
                 if canonical != *target {
                     return Err(materialization_error(
                         "retained staged-output symlink target is not canonical",
@@ -192,9 +203,9 @@ fn validate_empty_destination(
     }
 }
 
-pub(crate) fn retained_native_path(
+fn validate_canonical_relative_bytes(
     relative_path: &[u8],
-) -> Result<PathBuf, BuildStagedOutputMaterializationError> {
+) -> Result<&str, BuildStagedOutputMaterializationError> {
     let spelling = std::str::from_utf8(relative_path)
         .map_err(|_| materialization_error("retained staged-output path is not canonical UTF-8"))?;
     if spelling.is_empty() || spelling.starts_with('/') || spelling.ends_with('/') {
@@ -202,10 +213,20 @@ pub(crate) fn retained_native_path(
             "retained staged-output path is not a nonempty relative slash path",
         ));
     }
-    let mut native = PathBuf::new();
+    let diagnostic_path = Path::new(spelling);
     for component in spelling.split('/') {
-        validate_portable_component(component.as_bytes(), Path::new(spelling))
+        validate_portable_component(component.as_bytes(), diagnostic_path)
             .map_err(materialization_diagnostics)?;
+    }
+    Ok(spelling)
+}
+
+pub(crate) fn retained_native_path(
+    relative_path: &[u8],
+) -> Result<PathBuf, BuildStagedOutputMaterializationError> {
+    let spelling = validate_canonical_relative_bytes(relative_path)?;
+    let mut native = PathBuf::with_capacity(spelling.len());
+    for component in spelling.split('/') {
         native.push(component);
     }
     let canonical =

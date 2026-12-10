@@ -15,7 +15,7 @@ pub(crate) fn canonical_relative_path(
     relative: &Path,
     diagnostic_path: &Path,
 ) -> Result<Vec<u8>, Vec<Diagnostic>> {
-    let mut output = Vec::new();
+    let mut output = Vec::with_capacity(relative.as_os_str().len());
     for component in relative.components() {
         let Component::Normal(component) = component else {
             return Err(diagnostics(format!(
@@ -108,14 +108,22 @@ pub(crate) fn validate_portable_component(
         .split(|byte| *byte == b'.')
         .next()
         .unwrap_or(component);
-    let reserved_device = [b"CON".as_slice(), b"PRN", b"AUX", b"NUL"]
-        .iter()
-        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
-        || (stem.len() == 4
-            && (stem[..3].eq_ignore_ascii_case(b"COM") || stem[..3].eq_ignore_ascii_case(b"LPT"))
-            && matches!(stem[3], b'1'..=b'9'))
-        || stem.eq_ignore_ascii_case(b"CONIN$")
-        || stem.eq_ignore_ascii_case(b"CONOUT$");
+    let reserved_device = match stem.len() {
+        3 => {
+            stem.eq_ignore_ascii_case(b"CON")
+                || stem.eq_ignore_ascii_case(b"PRN")
+                || stem.eq_ignore_ascii_case(b"AUX")
+                || stem.eq_ignore_ascii_case(b"NUL")
+        }
+        4 => {
+            matches!(stem[3], b'1'..=b'9')
+                && (stem[..3].eq_ignore_ascii_case(b"COM")
+                    || stem[..3].eq_ignore_ascii_case(b"LPT"))
+        }
+        6 => stem.eq_ignore_ascii_case(b"CONIN$"),
+        7 => stem.eq_ignore_ascii_case(b"CONOUT$"),
+        _ => false,
+    };
     if reserved_device {
         return Err(diagnostics(format!(
             "build staged-output entry `{}` uses a reserved portable device name",

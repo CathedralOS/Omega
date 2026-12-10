@@ -1,0 +1,495 @@
+// Canonical relative path and symlink-target validation shared by physical
+// capture and host materialization.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/trees/portable_paths.rs` 1:1.
+
+public const MAX_STAGED_OUTPUT_PATH_BYTES: u64 = 16777216;
+
+public const PATH_OK: u8 = 0;
+public const PATH_NON_PORTABLE: u8 = 1;
+public const PATH_RESERVED_DEVICE: u8 = 2;
+public const PATH_EMPTY: u8 = 3;
+public const PATH_NON_CANONICAL_SYMLINK: u8 = 4;
+public const PATH_SYMLINK_ESCAPES_ROOT: u8 = 5;
+
+public data ReservePathResult [copy] {
+    ok: bool;
+    total: u64;
+}
+
+machine ascii_upper(
+    b: u8
+) -> u8
+    terminates?
+{
+    match b >= 97u8 && b <= 122u8 {
+        true -> b - 32u8,
+        _ -> b
+    }
+}
+
+machine eq_ignore_ascii_3(
+    s: @[u8],
+    a: u8,
+    b: u8,
+    c: u8
+) -> bool
+    terminates?
+{
+    match s.length == 3 {
+        true -> ascii_upper(s[0]) == a && ascii_upper(s[1]) == b && ascii_upper(s[2]) == c,
+        _ -> false
+    }
+}
+
+machine eq_ignore_ascii_6(
+    s: @[u8],
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8,
+    b5: u8
+) -> bool
+    terminates?
+{
+    match s.length == 6 {
+        true ->
+            ascii_upper(s[0]) == b0 && ascii_upper(s[1]) == b1 && ascii_upper(s[2]) == b2 && ascii_upper(s[3]) == b3 && ascii_upper(s[4]) == b4
+                && ascii_upper(s[5]) == b5,
+        _ -> false
+    }
+}
+
+machine eq_ignore_ascii_7(
+    s: @[u8],
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8,
+    b5: u8,
+    b6: u8
+) -> bool
+    terminates?
+{
+    match s.length == 7 {
+        true ->
+            ascii_upper(s[0]) == b0 && ascii_upper(s[1]) == b1 && ascii_upper(s[2]) == b2 && ascii_upper(s[3]) == b3 && ascii_upper(s[4]) == b4
+                && ascii_upper(s[5]) == b5 && ascii_upper(s[6]) == b6,
+        _ -> false
+    }
+}
+
+machine is_reserved_dos_stem(
+    stem: @[u8]
+) -> bool
+    terminates?
+{
+    match stem.length {
+        3 ->
+            eq_ignore_ascii_3(stem, 67u8, 79u8, 78u8) // CON
+                || eq_ignore_ascii_3(stem, 80u8, 82u8, 78u8) // PRN
+                || eq_ignore_ascii_3(stem, 65u8, 85u8, 88u8) // AUX
+                || eq_ignore_ascii_3(stem, 78u8, 85u8, 76u8), // NUL
+        4 -> {
+            let d: u8 = stem[3];
+            let is_digit_1_9: bool = d >= 49u8 && d <= 57u8;
+            match is_digit_1_9 {
+                true ->
+                    eq_ignore_ascii_3(@stem[0..3], 67u8, 79u8, 77u8) // COM1..9
+                        || eq_ignore_ascii_3(@stem[0..3], 76u8, 80u8, 84u8), // LPT1..9
+                _ -> false
+            }
+        },
+        6 -> eq_ignore_ascii_6(stem, 67u8, 79u8, 78u8, 73u8, 78u8, 36u8), // CONIN$
+        7 -> eq_ignore_ascii_7(stem, 67u8, 79u8, 78u8, 79u8, 85u8, 84u8, 36u8), // CONOUT$
+        _ -> false
+    }
+}
+
+machine is_forbidden_component_byte(
+    b: u8
+) -> bool
+    terminates?
+{
+    b < 32u8 || b == 92u8 // '\'
+        || b == 58u8 // ':'
+        || b == 42u8 // '*'
+        || b == 63u8 // '?'
+        || b == 34u8 // '"'
+        || b == 60u8 // '<'
+        || b == 62u8 // '>'
+        || b == 124u8 // '|'
+        || b == 47u8 // '/'
+}
+
+machine is_dot(
+    s: @[u8]
+) -> bool
+    terminates?
+{
+    match s.length == 1 {
+        true -> s[0] == 46u8,
+        _ -> false
+    }
+}
+
+machine is_dotdot(
+    s: @[u8]
+) -> bool
+    terminates?
+{
+    match s.length == 2 {
+        true -> s[0] == 46u8 && s[1] == 46u8,
+        _ -> false
+    }
+}
+
+public machine validate_portable_component(
+    component: @[u8]
+) -> u8
+    terminates?
+{
+    match component.length == 0 {
+        true -> PATH_NON_PORTABLE,
+        _ -> check_nonempty(component)
+    }
+
+    machine check_nonempty(
+        c: @[u8]
+    ) -> u8
+        requires c.length > 0
+        terminates?
+    {
+        let last: u8 = c[c.length - 1];
+        match is_dot(c) || is_dotdot(c) || last == 46u8 || last == 32u8 {
+            true -> PATH_NON_PORTABLE,
+            _ -> scan_bytes(c, 0, c.length)
+        }
+    }
+
+    machine scan_bytes(
+        c: @[u8],
+        i: u64,
+        first_dot: u64
+    ) -> u8
+        requires i <= c.length
+        requires first_dot <= c.length
+        terminates?
+    {
+        transition i < c.length {
+            true -> {
+                let b: u8 = c[i];
+                match is_forbidden_component_byte(b) {
+                    true -> PATH_NON_PORTABLE,
+                    _ -> {
+                        let next_dot: u64 = match first_dot == c.length && b == 46u8 {
+                            true -> i,
+                            _ -> first_dot
+                        };
+                        scan_bytes(c, i + 1, next_dot)
+                    }
+                }
+            },
+            _ ->
+                match is_reserved_dos_stem(@c[0..first_dot]) {
+                    true -> PATH_RESERVED_DEVICE,
+                    _ -> PATH_OK
+                }
+        }
+    }
+}
+
+machine is_valid_utf8(
+    bytes: @[u8]
+) -> bool
+    terminates?
+{
+    scan(bytes)
+
+    machine scan(
+        s: @[u8]
+    ) -> bool
+        terminates?
+    {
+        transition s.length > 0 {
+            true -> {
+                let b0: u8 = s[0];
+                match b0 < 128u8 {
+                    true -> scan(@s[1..s.length]),
+                    _ ->
+                        match b0 >= 194u8 && b0 <= 223u8 {
+                            true ->
+                                match s.length >= 2 {
+                                    true ->
+                                        match (s[1] & 192u8) == 128u8 {
+                                            true -> scan(@s[2..s.length]),
+                                            _ -> false
+                                        },
+                                    _ -> false
+                                },
+                            _ ->
+                                match b0 >= 224u8 && b0 <= 239u8 {
+                                    true ->
+                                        match s.length >= 3 {
+                                            true -> {
+                                                let b1: u8 = s[1];
+                                                let b2: u8 = s[2];
+                                                let b1_ok: bool = match b0 == 224u8 {
+                                                    true -> b1 >= 160u8 && b1 <= 191u8,
+                                                    _ ->
+                                                        match b0 == 237u8 {
+                                                            true -> b1 >= 128u8 && b1 <= 159u8,
+                                                            _ -> (b1 & 192u8) == 128u8
+                                                        }
+                                                };
+                                                match b1_ok && (b2 & 192u8) == 128u8 {
+                                                    true -> scan(@s[3..s.length]),
+                                                    _ -> false
+                                                }
+                                            },
+                                            _ -> false
+                                        },
+                                    _ ->
+                                        match b0 >= 240u8 && b0 <= 244u8 {
+                                            true ->
+                                                match s.length >= 4 {
+                                                    true -> {
+                                                        let b1: u8 = s[1];
+                                                        let b2: u8 = s[2];
+                                                        let b3: u8 = s[3];
+                                                        let b1_ok: bool = match b0 == 240u8 {
+                                                            true -> b1 >= 144u8 && b1 <= 191u8,
+                                                            _ ->
+                                                                match b0 == 244u8 {
+                                                                    true -> b1 >= 128u8 && b1 <= 143u8,
+                                                                    _ -> (b1 & 192u8) == 128u8
+                                                                }
+                                                        };
+                                                        match b1_ok && (b2 & 192u8) == 128u8 && (b3 & 192u8) == 128u8 {
+                                                            true -> scan(@s[4..s.length]),
+                                                            _ -> false
+                                                        }
+                                                    },
+                                                    _ -> false
+                                                },
+                                            _ -> false
+                                        }
+                                }
+                        }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine find_slash(
+    s: @[u8]
+) -> u64
+    terminates?
+{
+    scan(s, 0)
+
+    machine scan(
+        bytes: @[u8],
+        i: u64
+    ) -> u64
+        requires i <= bytes.length
+        terminates?
+    {
+        transition i < bytes.length {
+            true ->
+                match bytes[i] == 47u8 {
+                    true -> i,
+                    _ -> scan(bytes, i + 1)
+                },
+            _ -> bytes.length
+        }
+    }
+}
+
+public machine validate_canonical_relative_path(
+    path: @[u8]
+) -> u8
+    terminates?
+{
+    match path.length == 0 {
+        true -> PATH_EMPTY,
+        _ ->
+            match is_valid_utf8(path) {
+                true -> scan_components(path),
+                _ -> PATH_NON_PORTABLE
+            }
+    }
+
+    machine scan_components(
+        rem: @[u8]
+    ) -> u8
+        terminates?
+    {
+        let sep: u64 = find_slash(rem);
+        match sep <= rem.length {
+            true -> {
+                let comp_status: u8 = validate_portable_component(@rem[0..sep]);
+                match comp_status == PATH_OK {
+                    true ->
+                        match sep == rem.length {
+                            true -> PATH_OK,
+                            _ -> {
+                                let next_start: u64 = sep + 1;
+                                match next_start < rem.length {
+                                    true -> scan_components(@rem[next_start..rem.length]),
+                                    _ -> PATH_NON_PORTABLE
+                                }
+                            }
+                        },
+                    _ -> comp_status
+                }
+            },
+            _ -> PATH_NON_PORTABLE
+        }
+    }
+}
+
+machine count_slashes(
+    s: @[u8]
+) -> u64
+    terminates?
+{
+    scan(s, 0, 0)
+
+    machine scan(
+        bytes: @[u8],
+        i: u64,
+        count: u64
+    ) -> u64
+        requires i <= bytes.length
+        requires count <= i
+        terminates?
+    {
+        transition i < bytes.length {
+            true -> {
+                let next_count: u64 = match bytes[i] == 47u8 {
+                    true -> count + 1,
+                    _ -> count
+                };
+                scan(bytes, i + 1, next_count)
+            },
+            _ -> count
+        }
+    }
+}
+
+machine contains_backslash_or_nul(
+    s: @[u8]
+) -> bool
+    terminates?
+{
+    scan(s, 0)
+
+    machine scan(
+        bytes: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= bytes.length
+        terminates?
+    {
+        transition i < bytes.length {
+            true ->
+                match bytes[i] == 92u8 || bytes[i] == 0u8 {
+                    true -> true,
+                    _ -> scan(bytes, i + 1)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine validate_symlink_target(
+    target: @[u8],
+    link_relative_path: @[u8]
+) -> u8
+    terminates?
+{
+    match target.length == 0 {
+        true -> PATH_NON_CANONICAL_SYMLINK,
+        _ ->
+            match !is_valid_utf8(target) || target [0] == 47u8 || contains_backslash_or_nul(target) {
+                true -> PATH_NON_CANONICAL_SYMLINK,
+                _ -> {
+                    let initial_depth: u64 = count_slashes(link_relative_path);
+                    walk_target(target, initial_depth)
+                }
+            }
+    }
+
+    machine walk_target(
+        rem: @[u8],
+        depth: u64
+    ) -> u8
+        terminates?
+    {
+        let sep: u64 = find_slash(rem);
+        match sep <= rem.length {
+            true -> {
+                let comp: @[u8] = @rem[0..sep];
+                match comp.length == 0 || is_dot(comp) {
+                    true -> PATH_NON_CANONICAL_SYMLINK,
+                    _ ->
+                        match is_dotdot(comp) {
+                            true ->
+                                match depth == 0 {
+                                    true -> PATH_SYMLINK_ESCAPES_ROOT,
+                                    _ -> step_next(rem, sep, depth - 1)
+                                },
+                            _ -> {
+                                let status: u8 = validate_portable_component(comp);
+                                match status == PATH_OK {
+                                    true ->
+                                        match depth < 18446744073709551615 {
+                                            true -> step_next(rem, sep, depth + 1),
+                                            _ -> PATH_NON_CANONICAL_SYMLINK
+                                        },
+                                    _ -> status
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> PATH_NON_CANONICAL_SYMLINK
+        }
+    }
+
+    machine step_next(
+        rem: @[u8],
+        sep: u64,
+        next_depth: u64
+    ) -> u8
+        requires sep <= rem.length
+        terminates?
+    {
+        match sep == rem.length {
+            true -> PATH_OK,
+            _ -> {
+                let next_start: u64 = sep + 1;
+                match next_start < rem.length {
+                    true -> walk_target(@rem[next_start..rem.length], next_depth),
+                    _ -> PATH_NON_CANONICAL_SYMLINK
+                }
+            }
+        }
+    }
+}
+
+public machine reserve_path_bytes(
+    current: u64,
+    additional: u64
+) -> ReservePathResult
+    terminates?
+{
+    match current <= MAX_STAGED_OUTPUT_PATH_BYTES && additional <= MAX_STAGED_OUTPUT_PATH_BYTES - current {
+        true -> ReservePathResult { ok: true, total: current + additional },
+        _ -> ReservePathResult { ok: false, total: current }
+    }
+}

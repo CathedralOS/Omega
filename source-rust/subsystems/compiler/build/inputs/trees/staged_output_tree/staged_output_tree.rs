@@ -180,7 +180,9 @@ impl BuildStagedOutputTree {
                 kind,
             });
         }
-        retained.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+        if !retained.is_sorted_by(|left, right| left.relative_path <= right.relative_path) {
+            retained.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+        }
         let commitment = checked_retained_commitment(&retained)
             .map_err(|error| diagnostics(error.to_string()))?;
         if &commitment != expected_commitment {
@@ -232,10 +234,22 @@ impl BuildStagedOutputTree {
                 directory.escape_ascii()
             )));
         }
-        let entries = self
-            .entries
+        let start = self.entries.partition_point(|entry| {
+            let path = entry.relative_path.as_slice();
+            match path.get(..directory.len()) {
+                Some(head) => match head.cmp(directory) {
+                    std::cmp::Ordering::Less => true,
+                    std::cmp::Ordering::Greater => false,
+                    std::cmp::Ordering::Equal => {
+                        path.get(directory.len()).is_none_or(|&byte| byte < b'/')
+                    }
+                },
+                None => path < directory,
+            }
+        });
+        let entries = self.entries[start..]
             .iter()
-            .filter_map(|entry| {
+            .map_while(|entry| {
                 let path = entry
                     .relative_path
                     .strip_prefix(directory)?
@@ -312,8 +326,29 @@ impl BuildStagedOutputTree {
     }
 
     pub fn sealed_entry(&self, relative_path: &[u8]) -> Option<BuildStagedOutputEntry<'_>> {
-        self.entries()
-            .find(|entry| entry.relative_path == relative_path)
+        let index = self
+            .entries
+            .binary_search_by(|entry| entry.relative_path.as_slice().cmp(relative_path))
+            .ok()?;
+        let entry = &self.entries[index];
+        let kind = match &entry.kind {
+            RetainedStagedOutputEntryKind::Directory => BuildStagedOutputEntryKind::Directory,
+            RetainedStagedOutputEntryKind::File { bytes, executable } => {
+                BuildStagedOutputEntryKind::File {
+                    bytes: bytes.as_ref(),
+                    executable: *executable,
+                }
+            }
+            RetainedStagedOutputEntryKind::Symlink { target } => {
+                BuildStagedOutputEntryKind::Symlink {
+                    target: target.as_slice(),
+                }
+            }
+        };
+        Some(BuildStagedOutputEntry {
+            relative_path: entry.relative_path.as_slice(),
+            kind,
+        })
     }
 
     /// Each `(output_name, staged_file)` pair publishes immutable bytes under the reserved name.
@@ -448,7 +483,9 @@ pub fn empty() -> BuildStagedOutputTree {
 }
 
 pub(crate) fn finish_commitment(mut entries: Vec<StagedOutputEntry>) -> BuildStagedOutputTree {
-    entries.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    if !entries.is_sorted_by(|left, right| left.relative_path <= right.relative_path) {
+        entries.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    }
     let mut retained_entries = Vec::with_capacity(entries.len());
     for entry in entries {
         let retained_kind = match entry.kind {

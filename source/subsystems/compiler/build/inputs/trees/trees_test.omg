@@ -1,0 +1,229 @@
+// Tests for `build_input_trees` portable path validation, symlink escape
+// checks, binary-search lookup, and BLAKE3 v2 tree commitment.
+
+use portable_paths.omg as pp;
+use staged_output_tree.omg as sot;
+
+public trait BuildInputTreesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine digests_equal(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    scan(a, b, 0)
+
+    machine scan(
+        x: @[u8; 32],
+        y: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32
+        terminates?
+    {
+        transition i < 32 {
+            true ->
+                match x[i] == y[i] {
+                    true -> scan(x, y, i + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_portable_paths_and_symlinks()
+    satisfies BuildInputTreesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Reserved DOS device names (case-insensitive, with or without extension)
+    let nul_txt: [u8; 7] = "NUL.txt";
+    require_true(|pp|::validate_portable_component(@nul_txt[..]) == |pp|::PATH_RESERVED_DEVICE);
+    let com1: [u8; 4] = "COM1";
+    require_true(|pp|::validate_portable_component(@com1[..]) == |pp|::PATH_RESERVED_DEVICE);
+    let lpt9_bin: [u8; 8] = "lpt9.bin";
+    require_true(|pp|::validate_portable_component(@lpt9_bin[..]) == |pp|::PATH_RESERVED_DEVICE);
+    let conin: [u8; 6] = "conin$";
+    require_true(|pp|::validate_portable_component(@conin[..]) == |pp|::PATH_RESERVED_DEVICE);
+    let conout: [u8; 7] = "CONOUT$";
+    require_true(|pp|::validate_portable_component(@conout[..]) == |pp|::PATH_RESERVED_DEVICE);
+
+    // Non-reserved neighbors pass
+    let com0: [u8; 4] = "COM0";
+    require_true(|pp|::validate_portable_component(@com0[..]) == |pp|::PATH_OK);
+    let normal: [u8; 10] = "module.omg";
+    require_true(|pp|::validate_portable_component(@normal[..]) == |pp|::PATH_OK);
+
+    // Trailing dot / space, forbidden chars, dots
+    let trailing_dot: [u8; 9] = "trailing.";
+    require_true(|pp|::validate_portable_component(@trailing_dot[..]) == |pp|::PATH_NON_PORTABLE);
+    let trailing_sp: [u8; 5] = "name ";
+    require_true(|pp|::validate_portable_component(@trailing_sp[..]) == |pp|::PATH_NON_PORTABLE);
+    let bad_colon: [u8; 3] = "a:b";
+    require_true(|pp|::validate_portable_component(@bad_colon[..]) == |pp|::PATH_NON_PORTABLE);
+    let dotdot: [u8; 2] = "..";
+    require_true(|pp|::validate_portable_component(@dotdot[..]) == |pp|::PATH_NON_PORTABLE);
+
+    // Canonical relative paths
+    let ok_rel: [u8; 18] = "generated/data.bin";
+    require_true(|pp|::validate_canonical_relative_path(@ok_rel[..]) == |pp|::PATH_OK);
+    let bad_double: [u8; 10] = "gen//a.bin";
+    require_true(|pp|::validate_canonical_relative_path(@bad_double[..]) == |pp|::PATH_NON_PORTABLE);
+    let bad_lead: [u8; 6] = "/a.bin";
+    require_true(|pp|::validate_canonical_relative_path(@bad_lead[..]) == |pp|::PATH_NON_PORTABLE);
+
+    // Symlink target validation and root-escape checks
+    let top_link: [u8; 4] = "link";
+    let nested_link: [u8; 14] = "generated/link";
+    let t_abs: [u8; 9] = "/absolute";
+    require_true(|pp|::validate_symlink_target(@t_abs[..], @top_link[..]) == |pp|::PATH_NON_CANONICAL_SYMLINK);
+    let t_dot: [u8; 10] = "./artifact";
+    require_true(|pp|::validate_symlink_target(@t_dot[..], @top_link[..]) == |pp|::PATH_NON_CANONICAL_SYMLINK);
+    let t_esc1: [u8; 10] = "../outside";
+    require_true(|pp|::validate_symlink_target(@t_esc1[..], @top_link[..]) == |pp|::PATH_SYMLINK_ESCAPES_ROOT);
+    let t_esc2: [u8; 13] = "../../outside";
+    require_true(|pp|::validate_symlink_target(@t_esc2[..], @nested_link[..]) == |pp|::PATH_SYMLINK_ESCAPES_ROOT);
+    let t_ok: [u8; 7] = "../tool";
+    require_true(|pp|::validate_symlink_target(@t_ok[..], @nested_link[..]) == |pp|::PATH_OK);
+
+    // Ceiling arithmetic
+    let ok_res: |pp|::ReservePathResult = |pp|::reserve_path_bytes(|pp|::MAX_STAGED_OUTPUT_PATH_BYTES - 4, 4);
+    require_true(ok_res.ok && ok_res.total == |pp|::MAX_STAGED_OUTPUT_PATH_BYTES);
+    let over_res: |pp|::ReservePathResult = |pp|::reserve_path_bytes(|pp|::MAX_STAGED_OUTPUT_PATH_BYTES, 1);
+    require_true(!over_res.ok);
+}
+
+public machine test_tree_commitment_and_lookup()
+    satisfies BuildInputTreesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable s_digests: [[u8; 32]; 8];
+    mutable s_lens: [u64; 8];
+
+    // Empty tree commitment succeeds with 0 entries and 0 file_bytes
+    let empty_entries: [|sot|::TreeEntryRef; 1] = [|sot|::TreeEntryRef { path_start: 0, path_len: 0, kind: |sot|::ENTRY_DIRECTORY, executable: false, payload_start: 0, payload_len: 0 }];
+    let empty_bytes: [u8; 1] = [0u8];
+    let empty_res: |sot|::CommitmentResult = |sot|::checked_retained_commitment(
+        @empty_entries[0..0],
+        @empty_bytes[0..0],
+        @empty_bytes[0..0],
+        @mutable s_digests[..],
+        @mutable s_lens[..]
+    );
+    require_true(empty_res.ok);
+    require_true(empty_res.commitment.entry_count == 0);
+    require_true(empty_res.commitment.file_bytes == 0);
+
+    // Mixed sorted tree with duplicate file content (deduped in file_bytes) + symlink:
+    //   0: "generated" (dir)
+    //   1: "generated/a.bin" (file, "data", len 4)
+    //   2: "generated/b.bin" (file, "data", len 4 -> duplicate content!)
+    //   3: "generated/link"  (symlink -> "../tool")
+    //   4: "tool"            (file, "ordinary", len 8, executable=true)
+    let paths: [u8; 57] = "generatedgenerated/a.bingenerated/b.bingenerated/linktool";
+    let payloads: [u8; 19] = "data../toolordinary";
+    let entries: [|sot|::TreeEntryRef; 5] = [
+        |sot|::TreeEntryRef {
+            path_start: 0,
+            path_len: 9,
+            kind: |sot|::ENTRY_DIRECTORY,
+            executable: false,
+            payload_start: 0,
+            payload_len: 0
+        },
+        |sot|::TreeEntryRef {
+            path_start: 9,
+            path_len: 15,
+            kind: |sot|::ENTRY_FILE,
+            executable: false,
+            payload_start: 0,
+            payload_len: 4
+        },
+        |sot|::TreeEntryRef {
+            path_start: 24,
+            path_len: 15,
+            kind: |sot|::ENTRY_FILE,
+            executable: false,
+            payload_start: 0,
+            payload_len: 4
+        },
+        |sot|::TreeEntryRef {
+            path_start: 39,
+            path_len: 14,
+            kind: |sot|::ENTRY_SYMLINK,
+            executable: false,
+            payload_start: 4,
+            payload_len: 7
+        },
+        |sot|::TreeEntryRef {
+            path_start: 53,
+            path_len: 4,
+            kind: |sot|::ENTRY_FILE,
+            executable: true,
+            payload_start: 11,
+            payload_len: 8
+        }
+    ];
+
+    let res: |sot|::CommitmentResult = |sot|::checked_retained_commitment(@entries[..], @paths[..], @payloads[..], @mutable s_digests[..], @mutable s_lens[..]);
+    require_true(res.ok);
+    require_true(res.commitment.entry_count == 5);
+    // "data" (4) + "ordinary" (8) = 12 (duplicate "data" counted once)
+    require_true(res.commitment.file_bytes == 12);
+    require_true(!digests_equal(@res.commitment.digest, @empty_res.commitment.digest));
+
+    // O(log n) lookup checks
+    let q_link: [u8; 14] = "generated/link";
+    let lk1: |sot|::LookupResult = |sot|::lookup_entry(@entries[..], @paths[..], @q_link[..]);
+    require_true(lk1.found && lk1.index == 3);
+    let q_missing: [u8; 14] = "generated/none";
+    let lk2: |sot|::LookupResult = |sot|::lookup_entry(@entries[..], @paths[..], @q_missing[..]);
+    require_true(!lk2.found);
+
+    // Reject missing parent directory
+    let missing_parent_entries: [|sot|::TreeEntryRef; 1] = [entries[1]];
+    let mp_res: |sot|::CommitmentResult = |sot|::checked_retained_commitment(
+        @missing_parent_entries[..],
+        @paths[..],
+        @payloads[..],
+        @mutable s_digests[..],
+        @mutable s_lens[..]
+    );
+    require_true(!mp_res.ok && mp_res.status == |sot|::TREE_MISSING_DIRECTORY_PARENT);
+
+    // Reject unsorted entries
+    let unsorted_entries: [|sot|::TreeEntryRef; 2] = [entries[4], entries[0]];
+    let us_res: |sot|::CommitmentResult = |sot|::checked_retained_commitment(
+        @unsorted_entries[..],
+        @paths[..],
+        @payloads[..],
+        @mutable s_digests[..],
+        @mutable s_lens[..]
+    );
+    require_true(!us_res.ok && us_res.status == |sot|::TREE_NOT_STRICTLY_ORDERED);
+}
