@@ -99,9 +99,10 @@ impl<'execution> ConstructorValue<'execution> {
             return Ok(None);
         }
         let mut writes = crate::storage::primitive_storage::PrimitiveStorageWrites::default();
+        let mut path = destination_path.to_vec();
         let supported =
             self.visit_scalar_leaves(execution, source, |selectors, scalar_type, value| {
-                let mut path = destination_path.to_vec();
+                path.truncate(destination_path.len());
                 path.extend_from_slice(selectors);
                 let (storage, actual, _) =
                     execution.primitive_replacement_access(destination, destination_path, &path)?;
@@ -151,18 +152,15 @@ impl<'execution> ConstructorValue<'execution> {
             dimensions.push(length);
             current = element;
         }
-        let mut selectors = vec![0; dimensions.len()];
+        let mut path = vec![StructuralPathSegment::FixedIndex(0); dimensions.len()];
         for leaf_ordinal in 0..count {
             let mut remaining = leaf_ordinal;
-            for (selector, length) in selectors.iter_mut().zip(&dimensions).rev() {
-                *selector = remaining.checked_rem(*length).ok_or(malformed())?;
+            for (segment, length) in path.iter_mut().zip(&dimensions).rev() {
+                *segment = StructuralPathSegment::FixedIndex(
+                    remaining.checked_rem(*length).ok_or(malformed())?,
+                );
                 remaining = remaining.checked_div(*length).ok_or(malformed())?;
             }
-            let path = selectors
-                .iter()
-                .copied()
-                .map(StructuralPathSegment::FixedIndex)
-                .collect::<Vec<_>>();
             let value = match self {
                 Self::PackedScalars { elements, .. } => elements
                     .get(usize::try_from(leaf_ordinal).map_err(|_| malformed())?)
@@ -317,8 +315,10 @@ fn relocate_place(
     if home.opaque_identity != source.opaque_identity || !home.path.starts_with(&source.path) {
         return None;
     }
-    let mut path = destination.path.clone();
-    path.extend_from_slice(&home.path[source.path.len()..]);
+    let suffix = &home.path[source.path.len()..];
+    let mut path = Vec::with_capacity(destination.path.len() + suffix.len());
+    path.extend_from_slice(&destination.path);
+    path.extend_from_slice(suffix);
     Some(StructuralRuntimePlace {
         opaque_identity: destination.opaque_identity,
         path,
@@ -588,10 +588,11 @@ impl ConstructorStorage {
         let relocate = |home: &StructuralRuntimePlace| {
             relocate_place(&source, destination, home).ok_or_else(malformed)
         };
+        let reference_types = (!transfers_custody).then(|| execution.structural_types());
         for (home, referent) in cells(&original.references, &source) {
-            if !transfers_custody {
+            if let Some(types) = &reference_types {
                 let ty = crate::engine::custody::resolve_structural_path_type(
-                    &execution.structural_types(),
+                    types,
                     selected.structural_type,
                     &home.path[source.path.len()..],
                 )?;
@@ -700,7 +701,21 @@ impl ConstructorStorage {
         root: &StructuralRuntimePlace,
         field_path: &[StructuralPathSegment],
     ) -> bool {
-        let mut path = root.path.clone();
+        if !self.owner_writes.is_empty() {
+            return true;
+        }
+        if self.provider_descriptors.is_empty()
+            && self.activation_descriptors.is_empty()
+            && self.completed_profiles.is_empty()
+            && self.host_atoms.is_empty()
+            && self.views.is_empty()
+            && self.byte_descriptors.is_empty()
+            && self.references.is_empty()
+        {
+            return false;
+        }
+        let mut path = Vec::with_capacity(root.path.len() + field_path.len());
+        path.extend_from_slice(&root.path);
         path.extend_from_slice(field_path);
         let overlaps = |home: &StructuralRuntimePlace| {
             home.opaque_identity == root.opaque_identity
@@ -713,7 +728,6 @@ impl ConstructorStorage {
             || self.views.keys().any(overlaps)
             || self.byte_descriptors.keys().any(overlaps)
             || self.references.keys().any(overlaps)
-            || !self.owner_writes.is_empty()
     }
 
     pub(crate) fn into_detached(
@@ -755,9 +769,10 @@ impl ConstructorStorage {
         root: &TerminalStructuralValue,
         required: impl IntoIterator<Item = &'r terminal_psi::StructuralPathQualification>,
     ) -> Result<(), TerminalInterpretError> {
+        let types = execution.structural_types();
         for row in required {
             let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(
-                &execution.structural_types(),
+                &types,
                 root.structural_type,
                 &row.path,
                 &|prefix| self.case_at_projection(execution, root, prefix),
@@ -994,29 +1009,27 @@ impl ConstructorStorage {
                 element,
                 length: terminal_psi::ArrayExtent::Literal(length),
             } => {
-                let (scalar_type, leaf_count) = terminal_semantics::scalar_array_leaf_shape(
-                    execution.structural_types().values(),
-                    structural_type,
-                )
-                .ok_or(malformed())?;
+                let types = execution.structural_types();
+                let (scalar_type, leaf_count) =
+                    terminal_semantics::scalar_array_leaf_shape(types.values(), structural_type)
+                        .ok_or(malformed())?;
                 if u64::try_from(elements.len()).ok() != Some(leaf_count) {
                     return Err(malformed());
                 }
                 if leaf_count == 0 {
                     self.array_initialization.establish(
-                        &execution.structural_types(),
+                        &types,
                         destination.clone(),
                         structural_type,
                     )?;
                     return Ok(());
                 }
-                if matches!(
-                    execution
-                        .structural_types()
-                        .get(&element)
-                        .map(|row| &row.shape),
+                let element_is_scalar = matches!(
+                    types.get(&element).map(|row| &row.shape),
                     Some(StructuralTypeShape::PrimitiveScalar(_))
-                ) && matches!(scalar_type, semantic_vocabulary::ScalarType::Integer(carrier)
+                );
+                if element_is_scalar
+                    && matches!(scalar_type, semantic_vocabulary::ScalarType::Integer(carrier)
                 if carrier.bits() == Some(8) && !carrier.is_address()
                     && carrier.sign() == semantic_vocabulary::IntegerSign::Unsigned)
                 {
@@ -1041,20 +1054,19 @@ impl ConstructorStorage {
                     self.byte_arrays
                 .insert(destination.clone(), crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(structural_type, ByteSequenceView::new(bytes), execution.account.as_ref()))?;
                 } else {
-                    let element_count = match execution
-                        .structural_types()
-                        .get(&element)
-                        .map(|row| &row.shape)
-                    {
-                        Some(StructuralTypeShape::PrimitiveScalar(_)) => 1,
-                        _ => {
-                            terminal_semantics::scalar_array_leaf_shape(
-                                execution.structural_types().values(),
-                                element,
-                            )
+                    let element_count = if element_is_scalar {
+                        1
+                    } else {
+                        terminal_semantics::scalar_array_leaf_shape(types.values(), element)
                             .ok_or(malformed())?
                             .1
-                        }
+                    };
+                    let mut home_path = Vec::with_capacity(destination.path.len() + 1);
+                    home_path.extend_from_slice(&destination.path);
+                    home_path.push(StructuralPathSegment::FixedIndex(0));
+                    let mut home = StructuralRuntimePlace {
+                        opaque_identity: destination.opaque_identity,
+                        path: home_path,
                     };
                     for element_index in 0..length {
                         let start = usize::try_from(
@@ -1066,9 +1078,8 @@ impl ConstructorStorage {
                         let end = start
                             .checked_add(usize::try_from(element_count).map_err(|_| malformed())?)
                             .ok_or(malformed())?;
-                        let mut home = destination.clone();
-                        home.path
-                            .push(StructuralPathSegment::FixedIndex(element_index));
+                        *home.path.last_mut().expect("pushed element index") =
+                            StructuralPathSegment::FixedIndex(element_index);
                         self.stage_array(
                             execution,
                             element,
@@ -1091,10 +1102,9 @@ impl ConstructorStorage {
         destination: &StructuralRuntimePlace,
         transfers_custody: bool,
     ) -> Result<(), TerminalInterpretError> {
-        if execution
-            .structural_types()
-            .get(&child.structural_type)
-            .is_some_and(|row| row.owns_linear_claim && row.shape.is_borrowed_byte_view())
+        let types = execution.structural_types();
+        let declaration = types.get(&child.structural_type);
+        if declaration.is_some_and(|row| row.owns_linear_claim && row.shape.is_borrowed_byte_view())
         {
             let binding = execution.byte_descriptor_binding(argument, child)?;
             if !transfers_custody || !execution.is_live_activation_descriptor(&binding, child) {
@@ -1107,7 +1117,7 @@ impl ConstructorStorage {
             return Ok(());
         }
 
-        if let Some(declaration) = execution.structural_types().get(&child.structural_type)
+        if let Some(declaration) = declaration
             && declaration.shape.is_borrowed_byte_carrier()
         {
             let shared = declaration.shape.is_shared_readable_byte_view();
@@ -1126,9 +1136,8 @@ impl ConstructorStorage {
             return Ok(());
         }
 
-        if execution
-            .structural_types()
-            .get(&child.structural_type)
+        let child_place = StructuralRuntimePlace::from(child);
+        if declaration
             .is_some_and(|row| matches!(row.shape, StructuralTypeShape::ElementView { .. }))
         {
             let view = execution.element_view_argument(argument, child)?;
@@ -1137,7 +1146,7 @@ impl ConstructorStorage {
             // another table, so capture that binding here instead.
             if !execution
                 .structural_element_view_fields
-                .contains_key(&StructuralRuntimePlace::from(child))
+                .contains_key(&child_place)
             {
                 // The root table already authenticated this exact
                 // descriptor. Retain that home before the shared move,
@@ -1145,15 +1154,11 @@ impl ConstructorStorage {
                 let view = view.clone().with_descriptor_home(child.clone());
                 self.views.insert(
                     destination.clone(),
-                    view.relocated_descriptor(&StructuralRuntimePlace::from(child), destination)?,
+                    view.relocated_descriptor(&child_place, destination)?,
                 )?;
             }
         }
-        if execution
-            .structural_types()
-            .get(&child.structural_type)
-            .is_some_and(|row| row.shape.is_bounded_owned_byte_sequence())
-        {
+        if declaration.is_some_and(|row| row.shape.is_bounded_owned_byte_sequence()) {
             let source = terminal_psi::StructuralArgument {
                 access: terminal_psi::StructuralAccess::SharedBorrow,
                 ..argument.clone()
@@ -1196,12 +1201,7 @@ impl ConstructorStorage {
                 }
             }
         }
-        self.stage_subtree(
-            execution,
-            &StructuralRuntimePlace::from(child),
-            destination,
-            transfers_custody,
-        )
+        self.stage_subtree(execution, &child_place, destination, transfers_custody)
     }
 
     pub(crate) fn stage_subtree(
@@ -1482,6 +1482,9 @@ impl ConstructorStorage {
         mut self,
         execution: &mut TerminalExecution,
     ) -> Result<(), TerminalInterpretError> {
+        if self.owner_writes.is_empty() {
+            return self.publish_cells(execution);
+        }
         self.validate_publication(execution)?;
         for (home, _) in &self.owner_writes {
             execution.byte_owner_bytes(home)?;
@@ -1489,7 +1492,8 @@ impl ConstructorStorage {
         for (home, bytes) in std::mem::take(&mut self.owner_writes) {
             *execution.byte_owner_bytes_mut(&home)? = bytes;
         }
-        self.publish_cells(execution)
+        for_constructor_tables!(@fields @append self, execution);
+        Ok(())
     }
 
     fn validate_publication(

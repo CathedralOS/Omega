@@ -1,0 +1,327 @@
+// 1:1 Omega port of constructor storage relocation, packed scalar slicing,
+// multi-dimensional leaf coordinate decomposition, and resident field binding
+// overlap checks from `source-rust/subsystems/interpreter/memory/records_and_arrays/record/storage.rs`.
+
+public data RuntimePlace [copy] {
+    opaque_identity: u64;
+    len: u64;
+    segments: [u64; 8];
+}
+
+public data RelocateResult [copy] {
+    matched: bool;
+    place: RuntimePlace;
+}
+
+public data PackedSliceResult [copy] {
+    ok: bool;
+    start: u64;
+    count: u64;
+}
+
+public data LeafCoords [copy] {
+    ok: bool;
+    rank: u64;
+    coords: [u64; 4];
+}
+
+public data PlaceList [copy] {
+    len: u64;
+    places: [RuntimePlace; 8];
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    slot: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(slot == 0u64, val, arr[0u64]),
+        pick_u64(slot == 1u64, val, arr[1u64]),
+        pick_u64(slot == 2u64, val, arr[2u64]),
+        pick_u64(slot == 3u64, val, arr[3u64]),
+        pick_u64(slot == 4u64, val, arr[4u64]),
+        pick_u64(slot == 5u64, val, arr[5u64]),
+        pick_u64(slot == 6u64, val, arr[6u64]),
+        pick_u64(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+machine set_u64_4(
+    arr: [u64; 4],
+    slot: u64,
+    val: u64
+) -> [u64; 4] {
+    [
+        pick_u64(slot == 0u64, val, arr[0u64]),
+        pick_u64(slot == 1u64, val, arr[1u64]),
+        pick_u64(slot == 2u64, val, arr[2u64]),
+        pick_u64(slot == 3u64, val, arr[3u64])
+    ]
+}
+
+public machine empty_place(
+    opaque_identity: u64
+) -> RuntimePlace {
+    RuntimePlace {
+        opaque_identity: opaque_identity,
+        len: 0u64,
+        segments: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+machine prefix_matches_step(
+    prefix: [u64; 8],
+    full: [u64; 8],
+    prefix_len: u64,
+    idx: u64
+) -> bool
+    requires prefix_len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= prefix_len) {
+        true -> true,
+        false -> {
+            transition (prefix[idx] == full[idx]) {
+                false -> false,
+                true -> prefix_matches_step(prefix, full, prefix_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_suffix_step(
+    dest_segs: [u64; 8],
+    dest_len: u64,
+    home_segs: [u64; 8],
+    src_len: u64,
+    home_len: u64,
+    offset: u64
+) -> [u64; 8]
+    requires dest_len <= 8u64
+    requires src_len <= home_len
+    requires home_len <= 8u64
+    requires offset <= 8u64
+    terminates by 8u64 - offset
+{
+    let suffix_len: u64 = home_len - src_len;
+    transition (offset >= suffix_len) {
+        true -> dest_segs,
+        false -> {
+            let src_idx: u64 = src_len + offset;
+            let dst_idx: u64 = dest_len + offset;
+            transition (src_idx >= 8u64 || dst_idx >= 8u64) {
+                true -> dest_segs,
+                false -> {
+                    let next_segs: [u64; 8] = set_u64_8(dest_segs, dst_idx, home_segs[src_idx]);
+                    copy_suffix_step(next_segs, dest_len, home_segs, src_len, home_len, offset + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `relocate_place`: relocates `home` from `source` prefix to `destination`.
+public machine relocate_place(
+    source: RuntimePlace,
+    destination: RuntimePlace,
+    home: RuntimePlace
+) -> RelocateResult
+    requires source.len <= 8u64
+    requires destination.len <= 8u64
+    requires home.len <= 8u64
+{
+    transition (home.opaque_identity != source.opaque_identity) {
+        true -> RelocateResult { matched: false, place: empty_place(0u64) },
+        false -> {
+            transition (home.len < source.len) {
+                true -> RelocateResult { matched: false, place: empty_place(0u64) },
+                false -> {
+                    let pre_ok: bool = prefix_matches_step(source.segments, home.segments, source.len, 0u64);
+                    transition (!pre_ok) {
+                        true -> RelocateResult { matched: false, place: empty_place(0u64) },
+                        false -> {
+                            let suffix_len: u64 = home.len - source.len;
+                            let total_len: u64 = destination.len + suffix_len;
+                            transition (total_len > 8u64) {
+                                true -> RelocateResult { matched: false, place: empty_place(0u64) },
+                                false -> {
+                                    let segs: [u64; 8] = copy_suffix_step(destination.segments, destination.len, home.segments, source.len, home.len, 0u64);
+                                    RelocateResult {
+                                        matched: true,
+                                        place: RuntimePlace {
+                                            opaque_identity: destination.opaque_identity,
+                                            len: total_len,
+                                            segments: segs
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ConstructorValue::resolve` packed scalar array slice step.
+public machine packed_scalars_slice_step(
+    start: u64,
+    total_count: u64,
+    axis_length: u64,
+    axis_index: u64
+) -> PackedSliceResult
+    requires start <= 65536u64
+    requires total_count <= 65536u64
+    requires axis_length <= 65536u64
+    ensures result.start <= 65536u64
+    ensures result.count <= 65536u64
+{
+    transition (axis_length == 0u64 || axis_index >= axis_length) {
+        true -> PackedSliceResult { ok: false, start: 0u64, count: 0u64 },
+        false -> {
+            transition ((total_count % axis_length) != 0u64) {
+                true -> PackedSliceResult { ok: false, start: 0u64, count: 0u64 },
+                false -> {
+                    let sub_count: u64 = total_count / axis_length;
+                    let delta: u64 = axis_index * sub_count;
+                    let next_start: u64 = start + delta;
+                    transition (next_start <= 65536u64) {
+                        true -> {
+                            transition (sub_count <= 65536u64) {
+                                true -> PackedSliceResult { ok: true, start: next_start, count: sub_count },
+                                false -> PackedSliceResult { ok: false, start: 0u64, count: 0u64 }
+                            }
+                        },
+                        false -> PackedSliceResult { ok: false, start: 0u64, count: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decompose_coords_step(
+    dims: [u64; 4],
+    rank: u64,
+    pos_from_end: u64,
+    remaining: u64,
+    acc: [u64; 4]
+) -> LeafCoords
+    requires rank <= 4u64
+    requires pos_from_end <= 4u64
+    terminates by 4u64 - pos_from_end
+{
+    transition (pos_from_end >= rank) {
+        true -> LeafCoords { ok: remaining == 0u64, rank: rank, coords: acc },
+        false -> {
+            let slot: u64 = (rank - 1u64) - pos_from_end;
+            let axis: u64 = dims[slot];
+            transition (axis == 0u64) {
+                true -> LeafCoords { ok: false, rank: rank, coords: acc },
+                false -> {
+                    let coord: u64 = remaining % axis;
+                    let next_rem: u64 = remaining / axis;
+                    let next_acc: [u64; 4] = set_u64_4(acc, slot, coord);
+                    decompose_coords_step(dims, rank, pos_from_end + 1u64, next_rem, next_acc)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `visit_scalar_leaves` mixed-radix coordinate decomposition into a fixed buffer.
+public machine leaf_coords_for_ordinal(
+    dims: [u64; 4],
+    rank: u64,
+    leaf_ordinal: u64
+) -> LeafCoords
+    requires rank <= 4u64
+{
+    decompose_coords_step(dims, rank, 0u64, leaf_ordinal, [0u64, 0u64, 0u64, 0u64])
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= a
+    ensures result <= b
+{
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine paths_overlap(
+    a: RuntimePlace,
+    b: RuntimePlace
+) -> bool
+    requires a.len <= 8u64
+    requires b.len <= 8u64
+{
+    transition (a.opaque_identity != b.opaque_identity) {
+        true -> false,
+        false -> {
+            let min_len: u64 = min_u64(a.len, b.len);
+            prefix_matches_step(a.segments, b.segments, min_len, 0u64)
+        }
+    }
+}
+
+machine any_place_overlaps_step(
+    list: PlaceList,
+    target: RuntimePlace,
+    idx: u64
+) -> bool
+    requires list.len <= 8u64
+    requires target.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= list.len) {
+        true -> false,
+        false -> {
+            let cur: RuntimePlace = list.places[idx];
+            transition (cur.len > 8u64) {
+                true -> any_place_overlaps_step(list, target, idx + 1u64),
+                false -> {
+                    transition (paths_overlap(cur, target)) {
+                        true -> true,
+                        false -> any_place_overlaps_step(list, target, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `resident_field_has_bindings`: short-circuits on pending owner writes
+// before testing binding overlap against `target`.
+public machine resident_field_has_bindings_check(
+    owner_writes_count: u64,
+    bindings: PlaceList,
+    target: RuntimePlace
+) -> bool
+    requires bindings.len <= 8u64
+    requires target.len <= 8u64
+{
+    transition (owner_writes_count > 0u64) {
+        true -> true,
+        false -> any_place_overlaps_step(bindings, target, 0u64)
+    }
+}

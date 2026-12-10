@@ -1,0 +1,130 @@
+// 1:1 Omega port of `prepare_constructor_byte_field` validation rules from
+// `source-rust/subsystems/interpreter/memory/records_and_arrays/record/byte_fields.rs`.
+
+public const CARRIER_NONE: u64 = 0u64;
+public const CARRIER_SHARED_VIEW: u64 = 1u64;
+public const CARRIER_BOUNDED_OWNED: u64 = 2u64;
+public const CARRIER_BORROWED_UNBOUNDED: u64 = 3u64;
+public const CARRIER_BORROWED_BOUNDED: u64 = 4u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED_BORROW: u64 = 1u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+
+public const BINDING_IMMUTABLE: u64 = 0u64;
+public const BINDING_REPRESENTATION: u64 = 1u64;
+public const BINDING_MUTABLE_VIEW: u64 = 2u64;
+
+public const BYTE_FIELD_NOT_BYTE: u64 = 0u64;
+public const BYTE_FIELD_ACCEPTED: u64 = 1u64;
+public const BYTE_FIELD_MALFORMED: u64 = 2u64;
+
+public data ByteFieldCheckInput [copy] {
+    carrier_kind: u64;
+    carrier_capacity: u64;
+    field_predicates: u64;
+    is_access_child: bool;
+    arg_access: u64;
+    arg_path_len: u64;
+    child_path_len: u64;
+    child_has_projected_quals: bool;
+    binding_kind: u64;
+    actual_shape_matches: bool;
+    actual_predicates: u64;
+    snapshot_holds_quals: bool;
+    snapshot_holds_field_preds: bool;
+    byte_length: u64;
+    has_live_affine_discard: bool;
+    descriptor_transfer_matches: bool;
+    mutable_referent_valid: bool;
+    operand_staged_affine: bool;
+}
+
+machine predicate_implies(
+    established: u64,
+    required: u64
+) -> bool {
+    (established & required) == required
+}
+
+machine check_shared_view(
+    input: ByteFieldCheckInput
+) -> u64 {
+    let ok: bool = input.actual_shape_matches && input.snapshot_holds_quals && input.snapshot_holds_field_preds;
+    transition (ok) {
+        true -> BYTE_FIELD_ACCEPTED,
+        false -> BYTE_FIELD_MALFORMED
+    }
+}
+
+machine check_bounded_owned(
+    input: ByteFieldCheckInput
+) -> u64 {
+    let ok: bool = input.binding_kind == BINDING_IMMUTABLE && input.child_path_len == 0u64 && input.actual_shape_matches && predicate_implies(
+        input.actual_predicates,
+        input.field_predicates
+    ) && input.byte_length <= input.carrier_capacity && !input.has_live_affine_discard;
+    transition (ok) {
+        true -> BYTE_FIELD_ACCEPTED,
+        false -> BYTE_FIELD_MALFORMED
+    }
+}
+
+machine borrowed_length_ok(
+    carrier_kind: u64,
+    byte_length: u64,
+    capacity: u64
+) -> bool {
+    transition (carrier_kind == CARRIER_BORROWED_BOUNDED) {
+        true -> {
+            byte_length == capacity
+        },
+        false -> true
+    }
+}
+
+machine check_borrowed_view(
+    input: ByteFieldCheckInput
+) -> u64 {
+    let non_immutable: bool = input.binding_kind != BINDING_IMMUTABLE && input.binding_kind != BINDING_REPRESENTATION;
+    let length_ok: bool = borrowed_length_ok(input.carrier_kind, input.byte_length, input.carrier_capacity);
+    let ok: bool = input.descriptor_transfer_matches && non_immutable && !input.child_has_projected_quals && predicate_implies(
+        input.actual_predicates,
+        input.field_predicates
+    ) && input.mutable_referent_valid && length_ok && input.operand_staged_affine;
+    transition (ok) {
+        true -> BYTE_FIELD_ACCEPTED,
+        false -> BYTE_FIELD_MALFORMED
+    }
+}
+
+// Mirrors `prepare_constructor_byte_field` across all byte-sequence field carriers.
+public machine prepare_constructor_byte_field_check(
+    input: ByteFieldCheckInput
+) -> u64 {
+    transition (input.carrier_kind == CARRIER_NONE) {
+        true -> BYTE_FIELD_NOT_BYTE,
+        false -> {
+            let arg_ok: bool = input.is_access_child && input.arg_access == ACCESS_OWNED && input.arg_path_len == 0u64;
+            transition (!arg_ok) {
+                true -> BYTE_FIELD_MALFORMED,
+                false -> {
+                    transition (input.carrier_kind == CARRIER_SHARED_VIEW) {
+                        true -> check_shared_view(input),
+                        false -> {
+                            transition (input.carrier_kind == CARRIER_BOUNDED_OWNED) {
+                                true -> check_bounded_owned(input),
+                                false -> {
+                                    transition (input.carrier_kind == CARRIER_BORROWED_UNBOUNDED || input.carrier_kind == CARRIER_BORROWED_BOUNDED) {
+                                        true -> check_borrowed_view(input),
+                                        false -> BYTE_FIELD_MALFORMED
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
