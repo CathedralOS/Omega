@@ -1,0 +1,278 @@
+use atomic_update.omg as au;
+use float_meaning_sources.omg as fms;
+use unchanged_scalar.omg as us;
+
+public trait PsiSemanticsScalarProducersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine atomic_rmw_width_wrapping_and_rejection_test()
+    satisfies PsiSemanticsScalarProducersTests::run
+    crashes? Trap
+    terminates?
+{
+    let u8_250: |au|::AtomicScalarValue = |au|::AtomicScalarValue {
+        is_integer: true,
+        is_address: false,
+        is_signed: false,
+        bit_width: 8u8,
+        bits: 250u64
+    };
+    let u8_10: |au|::AtomicScalarValue = |au|::AtomicScalarValue {
+        is_integer: true,
+        is_address: false,
+        is_signed: false,
+        bit_width: 8u8,
+        bits: 10u64
+    };
+    let r_add: |au|::AtomicUpdateResult = |au|::atomic_read_modify_write(|au|::ATOMIC_FETCH_ADD, u8_250, u8_10);
+    expect(r_add.ok && r_add.value.bits == 4u64);
+
+    let r_sub: |au|::AtomicUpdateResult = |au|::atomic_read_modify_write(|au|::ATOMIC_FETCH_SUB, u8_10, u8_250);
+    expect(r_sub.ok && r_sub.value.bits == 16u64);
+
+    let u64_max: |au|::AtomicScalarValue = |au|::AtomicScalarValue {
+        is_integer: true,
+        is_address: false,
+        is_signed: false,
+        bit_width: 64u8,
+        bits: 18446744073709551615u64
+    };
+    let u64_2: |au|::AtomicScalarValue = |au|::AtomicScalarValue {
+        is_integer: true,
+        is_address: false,
+        is_signed: false,
+        bit_width: 64u8,
+        bits: 2u64
+    };
+    let r_add64: |au|::AtomicUpdateResult = |au|::atomic_read_modify_write(|au|::ATOMIC_FETCH_ADD, u64_max, u64_2);
+    expect(r_add64.ok && r_add64.value.bits == 1u64);
+
+    let r_sub64: |au|::AtomicUpdateResult = |au|::atomic_read_modify_write(|au|::ATOMIC_FETCH_SUB, u64_2, u64_max);
+    expect(r_sub64.ok && r_sub64.value.bits == 3u64);
+
+    let r_xor: |au|::AtomicUpdateResult = |au|::atomic_read_modify_write(|au|::ATOMIC_FETCH_XOR, u8_250, u8_10);
+    expect(r_xor.ok && r_xor.value.bits == 240u64);
+
+    let addr_val: |au|::AtomicScalarValue = |au|::AtomicScalarValue {
+        is_integer: true,
+        is_address: true,
+        is_signed: false,
+        bit_width: 64u8,
+        bits: 16u64
+    };
+    expect(!|au|::atomic_read_modify_write(|au|::ATOMIC_FETCH_ADD, addr_val, addr_val).ok);
+    expect(!|au|::atomic_read_modify_write(|au|::ATOMIC_FETCH_ADD, u8_10, u64_2).ok);
+}
+
+machine float_meaning_sources_collection_and_validation_test()
+    satisfies PsiSemanticsScalarProducersTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable mparams: [|fms|::ScalarParamRow; 2];
+    mparams[0u64] = |fms|::ScalarParamRow { value_id: 10u32, float_format: |fms|::FLOAT_BINARY32 };
+    mparams[1u64] = |fms|::ScalarParamRow { value_id: 11u32, float_format: |fms|::FLOAT_NONE };
+
+    mutable blocks: [|fms|::BlockParamRangeRow; 2];
+    blocks[0u64] = |fms|::BlockParamRangeRow { block_id: 1u32, params_start: 0u64, params_len: 2u64 };
+    blocks[1u64] = |fms|::BlockParamRangeRow { block_id: 2u32, params_start: 2u64, params_len: 1u64 };
+
+    mutable bparams: [|fms|::ScalarParamRow; 3];
+    bparams[0u64] = |fms|::ScalarParamRow { value_id: 10u32, float_format: |fms|::FLOAT_BINARY32 };
+    bparams[1u64] = |fms|::ScalarParamRow { value_id: 11u32, float_format: |fms|::FLOAT_NONE };
+    bparams[2u64] = |fms|::ScalarParamRow { value_id: 5u32, float_format: |fms|::FLOAT_BINARY64 };
+
+    mutable ops: [|fms|::FloatOpRow; 2];
+    ops[0u64] = |fms|::FloatOpRow {
+        op_id: 100u32,
+        has_scalar_result: true,
+        result_value_id: 20u32,
+        float_format: |fms|::FLOAT_BINARY32,
+        has_semantic_row: true,
+        is_call_composition: false
+    };
+    ops[1u64] = |fms|::FloatOpRow {
+        op_id: 101u32,
+        has_scalar_result: true,
+        result_value_id: 8u32,
+        float_format: |fms|::FLOAT_BINARY64,
+        has_semantic_row: true,
+        is_call_composition: true
+    };
+
+    mutable table: [|fms|::FloatMeaningSourceRow; 8];
+    let built: |fms|::FloatSourceBuildResult = |fms|::build_float_meaning_sources(
+        7u32,
+        1u32,
+        @mparams[..],
+        2u64,
+        @blocks[..],
+        2u64,
+        @bparams[..],
+        @ops[..],
+        2u64,
+        @mutable table[..]
+    );
+    expect(built.status == |fms|::FMS_OK && built.count == 4u64);
+
+    let q_call: |fms|::ScalarTermQuery = |fms|::ScalarTermQuery {
+        kind: |fms|::TERM_FLOAT_VALUE,
+        value_id: 8u32,
+        float_format: |fms|::FLOAT_BINARY64,
+        literal_bits: 0u64
+    };
+    let claimed_call: |fms|::FloatMeaningSourceRow = |fms|::FloatMeaningSourceRow {
+        kind: |fms|::SRC_CALL_RESULT,
+        owner_id: 7u32,
+        block_or_op_id: 101u32,
+        value_id: 8u32,
+        float_format: |fms|::FLOAT_BINARY64,
+        literal_bits: 0u64
+    };
+    expect(|fms|::validate_float_source(@table[..], 4u64, q_call, claimed_call) == |fms|::FMS_OK);
+
+    let q_bad_fmt: |fms|::ScalarTermQuery = |fms|::ScalarTermQuery {
+        kind: |fms|::TERM_FLOAT_VALUE,
+        value_id: 8u32,
+        float_format: |fms|::FLOAT_BINARY32,
+        literal_bits: 0u64
+    };
+    expect(|fms|::resolve_float_source(@table[..], 4u64, q_bad_fmt).status == |fms|::FMS_ERR_FORMAT_MISMATCH);
+
+    let q_lit: |fms|::ScalarTermQuery = |fms|::ScalarTermQuery {
+        kind: |fms|::TERM_F32_LIT,
+        value_id: 0u32,
+        float_format: |fms|::FLOAT_BINARY32,
+        literal_bits: 1065353216u64
+    };
+    let r_lit: |fms|::FloatSourceLookupResult = |fms|::resolve_float_source(@table[..], 4u64, q_lit);
+    expect(r_lit.status == |fms|::FMS_OK && r_lit.source.kind == |fms|::SRC_EXACT_F32_LIT);
+
+    let q_field: |fms|::ScalarTermQuery = |fms|::ScalarTermQuery {
+        kind: |fms|::TERM_FLOAT_FIELD,
+        value_id: 0u32,
+        float_format: |fms|::FLOAT_BINARY64,
+        literal_bits: 0u64
+    };
+    expect(|fms|::resolve_float_source(@table[..], 4u64, q_field).status == |fms|::FMS_ERR_NEEDS_CAPTURED_STORAGE);
+
+    ops[0u64] = |fms|::FloatOpRow {
+        op_id: 100u32,
+        has_scalar_result: true,
+        result_value_id: 10u32,
+        float_format: |fms|::FLOAT_BINARY32,
+        has_semantic_row: true,
+        is_call_composition: false
+    };
+    let dup: |fms|::FloatSourceBuildResult = |fms|::build_float_meaning_sources(
+        7u32,
+        1u32,
+        @mparams[..],
+        2u64,
+        @blocks[..],
+        2u64,
+        @bparams[..],
+        @ops[..],
+        2u64,
+        @mutable table[..]
+    );
+    expect(dup.status == |fms|::FMS_ERR_DUPLICATE_PRODUCER);
+}
+
+machine unchanged_scalar_identity_dag_cycle_and_mismatch_test()
+    satisfies PsiSemanticsScalarProducersTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable rows: [|us|::ScalarOriginRow; 7];
+    rows[0u64] = |us|::ScalarOriginRow {
+        value_id: 1u32,
+        kind: |us|::ORIGIN_KNOWN,
+        identity: 42u64,
+        incoming_start: 0u64,
+        incoming_len: 0u64
+    };
+    rows[1u64] = |us|::ScalarOriginRow {
+        value_id: 2u32,
+        kind: |us|::ORIGIN_INCOMING,
+        identity: 0u64,
+        incoming_start: 0u64,
+        incoming_len: 1u64
+    };
+    rows[2u64] = |us|::ScalarOriginRow {
+        value_id: 3u32,
+        kind: |us|::ORIGIN_INCOMING,
+        identity: 0u64,
+        incoming_start: 1u64,
+        incoming_len: 2u64
+    };
+    rows[3u64] = |us|::ScalarOriginRow {
+        value_id: 4u32,
+        kind: |us|::ORIGIN_KNOWN,
+        identity: 99u64,
+        incoming_start: 0u64,
+        incoming_len: 0u64
+    };
+    rows[4u64] = |us|::ScalarOriginRow {
+        value_id: 5u32,
+        kind: |us|::ORIGIN_INCOMING,
+        identity: 0u64,
+        incoming_start: 3u64,
+        incoming_len: 2u64
+    };
+    rows[5u64] = |us|::ScalarOriginRow {
+        value_id: 6u32,
+        kind: |us|::ORIGIN_INCOMING,
+        identity: 0u64,
+        incoming_start: 5u64,
+        incoming_len: 1u64
+    };
+    rows[6u64] = |us|::ScalarOriginRow {
+        value_id: 7u32,
+        kind: |us|::ORIGIN_INCOMING,
+        identity: 0u64,
+        incoming_start: 6u64,
+        incoming_len: 1u64
+    };
+
+    mutable pool: [u32; 7];
+    pool[0u64] = 1u32;
+    pool[1u64] = 1u32;
+    pool[2u64] = 2u32;
+    pool[3u64] = 2u32;
+    pool[4u64] = 4u32;
+    pool[5u64] = 7u32;
+    pool[6u64] = 6u32;
+
+    let r1: |us|::UnchangedIdentityResult = |us|::unchanged_scalar_identity(1u32, @rows[..], 7u64, @pool[..]);
+    expect(r1.found && r1.identity == 42u64);
+
+    let r3: |us|::UnchangedIdentityResult = |us|::unchanged_scalar_identity(3u32, @rows[..], 7u64, @pool[..]);
+    expect(r3.found && r3.identity == 42u64);
+
+    let r5: |us|::UnchangedIdentityResult = |us|::unchanged_scalar_identity(5u32, @rows[..], 7u64, @pool[..]);
+    expect(!r5.found);
+
+    let r6: |us|::UnchangedIdentityResult = |us|::unchanged_scalar_identity(6u32, @rows[..], 7u64, @pool[..]);
+    expect(!r6.found);
+
+    let r_missing: |us|::UnchangedIdentityResult = |us|::unchanged_scalar_identity(999u32, @rows[..], 7u64, @pool[..]);
+    expect(!r_missing.found);
+}

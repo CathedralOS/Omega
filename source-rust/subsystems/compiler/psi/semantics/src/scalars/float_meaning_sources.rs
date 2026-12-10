@@ -36,17 +36,19 @@ impl Sources {
             // Some entry forms repeat the complete direct scalar header. They
             // describe machine inputs, not a second block-parameter producer.
             let entry_header = block.id == machine.entry && block.parameters == machine.parameters;
-            for parameter in &block.parameters {
-                if !entry_header && let ScalarType::IeeeFloat(format) = parameter.scalar_type {
-                    sources.insert(
-                        parameter.id,
-                        FloatMeaningSource::DirectBlockParameter(DirectBlockFloatParameter {
-                            owner,
-                            block: block.id,
-                            parameter: parameter.id,
-                            format,
-                        }),
-                    );
+            if !entry_header {
+                for parameter in &block.parameters {
+                    if let ScalarType::IeeeFloat(format) = parameter.scalar_type {
+                        sources.insert(
+                            parameter.id,
+                            FloatMeaningSource::DirectBlockParameter(DirectBlockFloatParameter {
+                                owner,
+                                block: block.id,
+                                parameter: parameter.id,
+                                format,
+                            }),
+                        );
+                    }
                 }
             }
             for operation in &block.operations {
@@ -77,15 +79,33 @@ impl Sources {
                 sources.insert(result.id, source);
             }
         }
-        sources.values.sort_unstable_by_key(|(value, _)| *value);
-        if sources.values.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err("float meaning source has more than one actual producer");
+        if sources.values.len() > 1 {
+            sources.values.sort_unstable_by_key(|(value, _)| *value);
+            if sources.values.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err("float meaning source has more than one actual producer");
+            }
         }
         Ok(sources)
     }
 
     fn insert(&mut self, value: ValueId, source: FloatMeaningSource) {
         self.values.push((value, source));
+    }
+
+    fn lookup_value_source(
+        &self,
+        id: ValueId,
+        format: semantic_vocabulary::IeeeFloatFormat,
+    ) -> Result<&FloatMeaningSource, &'static str> {
+        let position = self
+            .values
+            .binary_search_by_key(&id, |(value, _)| *value)
+            .map_err(|_| "float meaning projection has no actual scalar producer")?;
+        let source = &self.values[position].1;
+        if source.format() != format {
+            return Err("float meaning projection changes its actual source format");
+        }
+        Ok(source)
     }
 
     pub fn source(&self, term: &ScalarTerm) -> Result<FloatMeaningSource, &'static str> {
@@ -99,17 +119,7 @@ impl Sources {
             ScalarTerm::Value {
                 id,
                 scalar_type: ScalarType::IeeeFloat(format),
-            } => {
-                let position = self
-                    .values
-                    .binary_search_by_key(id, |(value, _)| *value)
-                    .map_err(|_| "float meaning projection has no actual scalar producer")?;
-                let source = &self.values[position].1;
-                if source.format() != *format {
-                    return Err("float meaning projection changes its actual source format");
-                }
-                Ok(source.clone())
-            }
+            } => Ok(self.lookup_value_source(*id, *format)?.clone()),
             // Resolve Entry/Current through the existing consumer-owned storage
             // binding first. A bare path does not identify its captured value.
             ScalarTerm::IeeeFloatField { .. } => {
@@ -124,7 +134,25 @@ impl Sources {
         term: &ScalarTerm,
         claimed: &FloatMeaningSource,
     ) -> Result<(), &'static str> {
-        if self.source(term)? != *claimed {
+        let matches = match term {
+            ScalarTerm::IeeeFloatLiteral(semantic_vocabulary::IeeeFloatValue::Binary32(bits)) => {
+                *claimed == FloatMeaningSource::ExactBinary32Literal(*bits)
+            }
+            ScalarTerm::IeeeFloatLiteral(semantic_vocabulary::IeeeFloatValue::Binary64(bits)) => {
+                *claimed == FloatMeaningSource::ExactBinary64Literal(*bits)
+            }
+            ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::IeeeFloat(format),
+            } => self.lookup_value_source(*id, *format)? == claimed,
+            ScalarTerm::IeeeFloatField { .. } => {
+                return Err(
+                    "float meaning projection needs the exact captured storage observation",
+                );
+            }
+            _ => return Err("float meaning projection has no IEEE scalar source"),
+        };
+        if !matches {
             return Err("float meaning source differs from its actual owner or producer class");
         }
         Ok(())
