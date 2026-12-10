@@ -4195,8 +4195,6 @@ machine lower_let_borrow(
         requires ty_i < 4090
         terminates?
     {
-        let is_qual: bool = ty_i < 4086 && |lcor|::tok_kind(ts, ty_i) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, ty_i + 1) == |lex|::TOK_IDENT
-            && |lcor|::tok_kind(ts, ty_i + 2) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, ty_i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, ty_i + 4) == |lex|::TOK_IDENT;
         let eq_i: u64 = find_eq_br(ts, ty_i, 0);
         let t_s: u64 = |lcor|::tok_abs_start(ts, ty_i, base);
         let l_s: u64 = match eq_i > ty_i {
@@ -4213,7 +4211,7 @@ machine lower_let_borrow(
         };
         let cur_s: |mcor|::TypeSubst = mono.cur_subst;
         let cur_d: u64 = mono.cur_depth;
-        let rt: |mcor|::ResolvedType = match !(is_qual && eq_i == ty_i + 5) && eq_i > ty_i + 1 && t_e >= t_s && t_e > 0 {
+        let rt: |mcor|::ResolvedType = match eq_i > ty_i && t_e > t_s {
             true -> |mono|::resolve_type_mono(src, prog, mono, t_s, t_e - t_s, @cur_s, cur_d),
             _ -> |mcor|::ResolvedType {
                     type_id: |fir|::TY_NONE,
@@ -4236,21 +4234,10 @@ machine lower_let_borrow(
             true -> |fir|::intern_qual_type(prog, bty, br_dm, br_cl),
             _ -> bty
         };
-        let elem_ty: u16 = match is_br_arr {
-            true -> rt.elem_type,
-            _ ->
-                match is_qual && eq_i == ty_i + 5 {
-                    true -> |llfp|::resolve_type(src, prog, |lcor|::tok_abs_start(ts, ty_i + 4, base), |lcor|::tok_len(ts, ty_i + 4)),
-                    _ ->
-                        match eq_i == ty_i + 1 {
-                            true -> |llfp|::resolve_type(src, prog, |lcor|::tok_abs_start(ts, ty_i, base), |lcor|::tok_len(ts, ty_i)),
-                            _ ->
-                                match rt.ok {
-                                    true -> rt.type_id,
-                                    _ -> |fir|::TY_NONE
-                                }
-                        }
-                }
+        let elem_ty: u16 = match {
+            is_br_arr -> rt.elem_type,
+            rt.ok -> rt.type_id,
+            _ -> |fir|::TY_NONE
         };
         let br_fc: u64 = match is_br_arr {
             true -> rt.array_len,
@@ -4330,6 +4317,10 @@ machine lower_let_borrow(
                 (elem_ty == |fir|::TY_NONE && (got_el == |fir|::TY_NONE || |fir|::type_domain_mask(prog, got_el) == 0)) || (elem_ty != |fir|::TY_NONE
                     && got_el != |fir|::TY_NONE && |fir|::type_domain_mask(prog, got_el) == |fir|::type_domain_mask(prog, elem_ty))
         };
+        let got_base: u16 = |fir|::strip_domains(prog, got_el);
+        let expected_base: u16 = |fir|::strip_domains(prog, elem_ty);
+        let layout_ok: bool = is_br_arr || (!|fir|::is_layout_storage_type(expected_base) && !|fir|::is_layout_storage_type(got_base)) || (got_el == elem_ty
+            && res.type_id == bty);
         let base_bty: u16 = |fir|::strip_domains(prog, bty);
         let bck: u8 = match base_bty == |fir|::TY_BORROW {
             true -> |arena|::COPY_COPY,
@@ -4339,7 +4330,7 @@ machine lower_let_borrow(
             true -> 1,
             _ -> 0
         };
-        let pid: u64 = match dom_ok && res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, res.next_tok) == |lex|::TOK_SEMI {
+        let pid: u64 = match dom_ok && layout_ok && res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, res.next_tok) == |lex|::TOK_SEMI {
             true ->
                 |lcor|::push_named_place(
                     src,

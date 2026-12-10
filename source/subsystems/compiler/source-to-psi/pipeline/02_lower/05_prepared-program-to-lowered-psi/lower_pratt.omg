@@ -399,7 +399,7 @@ machine lower_path_tf_call(
         terminates?
     {
         |lact|::maybe_register_task_plan(src, prog, mono, bnd_did, op_s, op_l, args_s, args_e);
-        let shash: u64 = match args_s <= args_e && args_e <= src.length {
+        let shash: u64 = match prog.decls[bnd_did].gparam_count > 0 && args_s <= args_e && args_e <= src.length {
             true -> |arena|::fnv1a_span(src, args_s, args_e - args_s),
             _ -> 0
         };
@@ -486,7 +486,46 @@ machine lower_path_tf_call(
             true -> |mono|::instantiate_decl(src, prog, mono, tpl_did, @sub, next_d),
             _ -> 0
         };
-        |lcal|::lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, cdid, contract_id, allow_bnd, pos, base, expected_ty, ir)
+        let req: u64 = match cdid > 0 && ok_g0 && contract_id > 0 && contract_id < |arena|::MAX_DECLS {
+            true -> specialize_operation_contract(src, prog, mono, contract_id, args_s, args_e, @cur_s, cur_d, next_d),
+            _ -> contract_id
+        };
+        transition contract_id == 0 || req > 0 {
+            true -> |lcal|::lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, cdid, req, allow_bnd, pos, base, expected_ty, ir),
+            _ -> |lcor|::err_expr_d(ir, 157, pos)
+        }
+    }
+
+    // The public operation owns its own binders. Parse explicit arguments
+    // against that declaration even when the provider uses different names.
+    machine specialize_operation_contract(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        requirement: u64,
+        args_s: u64,
+        args_e: u64,
+        caller: @|mcor|::TypeSubst,
+        depth: u64,
+        next_depth: u64
+    ) -> u64
+        requires requirement < |arena|::MAX_DECLS
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[requirement];
+        let parent: u64 = d.parent_decl;
+        let standalone: bool = parent > 0 && parent < |arena|::MAX_DECLS && prog.decls[parent].kind == |arena|::DECL_BOUNDARY && prog.decls[parent].gparam_count == 0;
+        transition standalone && d.gparam_count > 0 && d.body_len == 0 {
+            true -> {
+                mutable contract_sub: |mcor|::TypeSubst = |mono|::empty_subst();
+                let parsed: bool = |mono|::parse_explicit_gargs(src, prog, mono, requirement, args_s, args_e, caller, depth, @mutable contract_sub);
+                transition parsed {
+                    true -> |mono|::instantiate_decl(src, prog, mono, requirement, @contract_sub, next_depth),
+                    _ -> 0
+                }
+            },
+            _ -> requirement
+        }
     }
 
     machine finish_partial_bnd_gargs(
@@ -5198,6 +5237,202 @@ public machine lower_simple_atom(
             _ -> |lcor|::err_expr_d(ir, 170, pos)
         }
     }
+    machine lower_plain_member_call(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        i: u64,
+        base: u64,
+        expected_ty: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires i < 4091
+        terminates?
+    {
+        let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+        let len: u64 = |lcor|::tok_len(ts, i);
+        let op_s: u64 = |lcor|::tok_abs_start(ts, i + 2, base);
+        let op_l: u64 = |lcor|::tok_len(ts, i + 2);
+        let caller: |mcor|::TypeSubst = mono.cur_subst;
+        let slot: u64 = |mono|::find_non_lt_gparam(src, prog, caller.template_decl, |arena|::GPARAM_TRAIT_IMPL, pos, len);
+        let sat: u64 = match slot > 0 && slot <= 16 && slot <= (caller.arg_count as u64) && caller.arg_kinds[slot - 1] == |arena|::GPARAM_TRAIT_IMPL {
+            true -> caller.arg_consts[slot - 1],
+            _ -> 0
+        };
+        transition slot > 0 && sat > 0 && sat < |arena|::MAX_DECLS && |mono|::get_non_lt_gparam(prog, sat, 0).kind == |arena|::GPARAM_CONST {
+            true -> lower_open_evidence_call(src, prog, mono, prov, ts, @caller, slot - 1, sat, pos, len, op_s, op_l, i + 4, base, expected_ty, ir),
+            _ -> |lpth|::lower_path_call(src, prog, mono, prov, ts, pos, len, op_s, op_l, i + 4, 0, pos, base, expected_ty, ir)
+        }
+    }
+
+    machine lower_open_evidence_call(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        caller: @|mcor|::TypeSubst,
+        index: u64,
+        sat: u64,
+        pos: u64,
+        len: u64,
+        op_s: u64,
+        op_l: u64,
+        arg_i: u64,
+        base: u64,
+        expected_ty: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires sat < |arena|::MAX_DECLS
+        terminates?
+    {
+        let binder: |ptab|::GenericParam = |mono|::get_non_lt_gparam(prog, caller.template_decl, index);
+        let sd: |ptab|::Decl = prog.decls[sat];
+        let trait_id: u64 = binder.trait_decl_id;
+        let count: u64 = |mcor|::count_non_lt_gparams(prog, sat);
+        let start: u64 = sd.alias_type_start;
+        let extent: u64 = sd.alias_type_len;
+        let args_s: u64 = binder.trait_args_start;
+        let args_len: u64 = binder.trait_args_len;
+        let direct: bool = sd.kind == |arena|::DECL_SATISFIES && trait_id > 0 && trait_id < |arena|::MAX_DECLS && trait_id == sd.const_val && prog.decls[trait_id].kind == |arena|::DECL_TRAIT
+            && count > 0 && count == |mcor|::count_non_lt_gparams(prog, trait_id) && start <= src.length && extent <= src.length - start && args_s <= src.length
+            && args_len > 0 && args_len <= src.length - args_s;
+        transition direct && start <= src.length && extent <= src.length - start && args_s <= src.length && args_len <= src.length - args_s {
+            true -> {
+                let matched: bool = forwards_const_arguments(src, prog, sat, trait_id, start, start + extent, count, 0);
+                let row_slot: u64 = |lcor|::find_sat_row_for_op(src, prog, sat, op_s, op_l);
+                let operation: u64 = match row_slot > 0 && row_slot < |arena|::MAX_SAT_ROWS && prog.sat_rows[row_slot].row_kind == |arena|::SAT_ROW_INLINE {
+                    true -> prog.sat_rows[row_slot].impl_decl,
+                    _ -> 0
+                };
+                transition {
+                    matched && operation > 0 && operation < |arena|::MAX_DECLS && prog.decls[operation].parent_decl == sat && (prog.decls[operation].gparam_count == 0 || prog.decls[operation].first_gparam == sd.first_gparam) ->
+                        instantiate_open_evidence_call(
+                            src,
+                            prog,
+                            mono,
+                            prov,
+                            ts,
+                            caller,
+                            trait_id,
+                            sat,
+                            operation,
+                            args_s,
+                            args_s + args_len,
+                            pos,
+                            len,
+                            arg_i,
+                            base,
+                            expected_ty,
+                            ir
+                        ),
+                    _ -> |lcor|::err_expr_d(ir, 157, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 157, pos)
+        }
+    }
+
+    // Invert only a direct forwarding application. Equality of applied
+    // trait arguments alone does not determine a provider's private binders.
+    machine forwards_const_arguments(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        sat: u64,
+        trait_id: u64,
+        start: u64,
+        end: u64,
+        count: u64,
+        index: u64
+    ) -> bool
+        requires start <= end, end <= src.length
+        terminates?
+    {
+        let cursor: u64 = |mcor|::trim_start(src, start, end);
+        transition {
+            index == count -> (cursor == end),
+            index < count && index < 16 && cursor < end -> match_const_argument(src, prog, sat, trait_id, cursor, end, count, index),
+            _ -> false
+        }
+    }
+
+    machine match_const_argument(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        sat: u64,
+        trait_id: u64,
+        start: u64,
+        end: u64,
+        count: u64,
+        index: u64
+    ) -> bool
+        requires start < end, end <= src.length, index < 16
+        terminates?
+    {
+        let conformance: |ptab|::GenericParam = |mono|::get_non_lt_gparam(prog, sat, index);
+        let requirement: |ptab|::GenericParam = |mono|::get_non_lt_gparam(prog, trait_id, index);
+        let comma: u64 = |mcor|::find_top_byte(src, start, end, 44);
+        let finish: u64 = |mcor|::trim_end(src, start, comma);
+        let same: bool = conformance.kind == |arena|::GPARAM_CONST && requirement.kind == |arena|::GPARAM_CONST && |fir|::int_bit_width(conformance.const_ty_id) > 0
+            && conformance.const_ty_id == requirement.const_ty_id && finish > start && |lcor|::spans_equal(
+            src,
+            start,
+            finish - start,
+            conformance.name_start,
+            conformance.name_len
+        );
+        transition {
+            same && comma >= start && comma < end -> forwards_const_arguments(src, prog, sat, trait_id, comma + 1, end, count, index + 1),
+            same && comma == end -> (index + 1 == count),
+            _ -> false
+        }
+    }
+
+    machine instantiate_open_evidence_call(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        caller: @|mcor|::TypeSubst,
+        trait_id: u64,
+        sat: u64,
+        operation: u64,
+        args_s: u64,
+        args_e: u64,
+        pos: u64,
+        len: u64,
+        arg_i: u64,
+        base: u64,
+        expected_ty: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let depth: u64 = mono.cur_depth;
+        let next: u64 = match depth < 64 {
+            true -> depth + 1,
+            _ -> 64
+        };
+        mutable supplied: |mcor|::TypeSubst = |mono|::empty_subst();
+        let parsed: bool = |mono|::parse_explicit_gargs(src, prog, mono, trait_id, args_s, args_e, caller, depth, @mutable supplied);
+        let concrete: u64 = match parsed {
+            true -> |mono|::instantiate_sat_op(src, prog, mono, operation, sat, sat, @supplied, next),
+            _ -> 0
+        };
+        transition concrete > 0 && concrete < |arena|::MAX_DECLS && prog.decls[concrete].mono_origin_decl == operation {
+            true -> {
+                let invoke: u8 = |arena|::intern_invoke_bit(src, @mutable prog.effects, pos, len);
+                let value: |lcor|::ExprResult = |lcal|::lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, concrete, 0, false, pos, base, expected_ty, ir);
+                |lcor|::stamp_inst_invoke(ir, value.val_id, invoke);
+                value
+            },
+            _ -> |lcor|::err_expr_d(ir, 157, pos)
+        }
+    }
+
     machine dispatch_ident(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -5219,24 +5454,7 @@ public machine lower_simple_atom(
                     _ ->
                         match i < 4091 && (|lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_WRITE)
                                 && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LPAREN {
-                            true ->
-                                |lpth|::lower_path_call(
-                                    src,
-                                    prog,
-                                    mono,
-                                    prov,
-                                    ts,
-                                    |lcor|::tok_abs_start(ts, i, base),
-                                    |lcor|::tok_len(ts, i),
-                                    |lcor|::tok_abs_start(ts, i + 2, base),
-                                    |lcor|::tok_len(ts, i + 2),
-                                    i + 4,
-                                    0,
-                                    |lcor|::tok_abs_start(ts, i, base),
-                                    base,
-                                    expected_ty,
-                                    ir
-                                ),
+                            true -> lower_plain_member_call(src, prog, mono, prov, ts, i, base, expected_ty, ir),
                             _ ->
                                 match i < 4087 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2
                                         && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_LT {
