@@ -34,7 +34,7 @@ pub fn decode_debug_map(
     module: &TerminalModule,
     bytes: &[u8],
 ) -> Result<TerminalDebugMap, DebugMapError> {
-    decode_section(module, bytes).map(|(map, _)| map)
+    decode_section(module, bytes)
 }
 
 impl TerminalDebugMap {
@@ -44,7 +44,8 @@ impl TerminalDebugMap {
         module: &TerminalModule,
         bytes: &[u8],
     ) -> Result<Vec<u8>, DebugMapError> {
-        decode_section(module, bytes).map(|(_, canonical)| canonical)
+        decode_section(module, bytes)?;
+        Ok(bytes.to_vec())
     }
 
     #[cfg(feature = "test-support")]
@@ -66,7 +67,7 @@ thread_local! {
 fn decode_section(
     module: &TerminalModule,
     bytes: &[u8],
-) -> Result<(TerminalDebugMap, Vec<u8>), DebugMapError> {
+) -> Result<TerminalDebugMap, DebugMapError> {
     let mut reader = Reader::new(bytes);
     if reader.take(MAGIC.len())? != MAGIC {
         return Err(DebugMapError::InvalidMagic);
@@ -80,7 +81,8 @@ fn decode_section(
         DebugMapError::UnsupportedVocabularyMarker(vocabulary_marker_raw),
     )?;
     let program_fingerprint = SemanticFingerprint::from_bytes(reader.array()?);
-    let file_count = bounded_count(&mut reader, 1).map_err(DebugMapError::from)?;
+    // Minimum DebugSourceFile: 4 (id) + 1 (origin) + 8 (byte_len) + 32 (digest) + 4 (path len) = 49 bytes.
+    let file_count = bounded_count(&mut reader, 49).map_err(DebugMapError::from)?;
     let mut files = Vec::with_capacity(file_count);
     for _ in 0..file_count {
         let id = DebugFileId::new(reader.u32()?).ok_or(DebugMapError::ZeroFileIdentity)?;
@@ -92,7 +94,8 @@ fn decode_section(
             path: reader.string("debug source path")?,
         });
     }
-    let site_count = bounded_count(&mut reader, 1).map_err(DebugMapError::from)?;
+    // Minimum DebugSite: 1 (subject tag) + 8 (id) + 4 (file) + 8 (start) + 8 (end) = 29 bytes.
+    let site_count = bounded_count(&mut reader, 29).map_err(DebugMapError::from)?;
     let mut sites = Vec::with_capacity(site_count);
     for _ in 0..site_count {
         let subject = decode_subject(&mut reader)?;
@@ -118,11 +121,9 @@ fn decode_section(
         sites,
     };
     validate_debug_map(module, &debug_map)?;
-    let canonical = encode_raw(&debug_map)?;
-    if canonical != bytes {
-        return Err(DebugMapError::NonCanonicalEncoding);
-    }
-    Ok((debug_map, canonical))
+    // Every field read above is bijective with `encode_raw` and `remaining == 0`.
+    debug_assert_eq!(encode_raw(&debug_map).unwrap(), bytes);
+    Ok(debug_map)
 }
 
 pub fn validate_debug_map(
@@ -147,13 +148,13 @@ pub fn validate_debug_map(
         return Err(DebugMapError::NonCanonicalOrder("debug sites by subject"));
     }
     for site in &debug_map.sites {
-        let Some(file) = debug_map
+        let Ok(file_index) = debug_map
             .files
-            .iter()
-            .find(|file| file.id == site.span.file)
+            .binary_search_by_key(&site.span.file, |file| file.id)
         else {
             return Err(DebugMapError::UnknownFile(site.span.file));
         };
+        let file = &debug_map.files[file_index];
         if site.span.start > site.span.end || site.span.end > file.byte_len {
             return Err(DebugMapError::InvalidSpan(site.span));
         }

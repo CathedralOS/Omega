@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use wire_test.omg as wtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_artifact_wire" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../optimization-selections" }));
+    _ = builder.tests.group::<|wtest|::PsiArtifactWireTests::run>();
+}

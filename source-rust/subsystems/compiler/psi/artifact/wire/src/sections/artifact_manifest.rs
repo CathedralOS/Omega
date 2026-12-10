@@ -29,7 +29,7 @@ macro_rules! hex_digest_type {
 
         impl std::fmt::Display for $name {
             fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                write_hex(formatter, &self.0)
+                super::write_hex_32(formatter, &self.0)
             }
         }
     )*};
@@ -170,21 +170,27 @@ fn artifact_identity(
     installation: Option<SectionFingerprint>,
     debug: Option<SectionFingerprint>,
 ) -> TerminalArtifactIdentity {
-    let mut bytes = Vec::new();
-    crate::codec_bytes::push_encoded(&mut bytes, MANIFEST_FORMAT_MARKER.to_le_bytes());
-    crate::codec_bytes::push_encoded(&mut bytes, semantic.vocabulary_marker.get().to_le_bytes());
-    bytes.extend_from_slice(semantic.program_fingerprint.as_bytes());
-    bytes.extend_from_slice(optimization.as_bytes());
+    // 2 (format) + 2 (vocabulary) + 32 (semantic) + 32 (optimization) + 2 * (1 + 32) = 134 bytes max.
+    let mut bytes = [0u8; 134];
+    bytes[0..2].copy_from_slice(&MANIFEST_FORMAT_MARKER.to_le_bytes());
+    bytes[2..4].copy_from_slice(&semantic.vocabulary_marker.get().to_le_bytes());
+    bytes[4..36].copy_from_slice(semantic.program_fingerprint.as_bytes());
+    bytes[36..68].copy_from_slice(optimization.as_bytes());
+    let mut len = 68;
     for fingerprint in [installation, debug] {
         match fingerprint {
-            None => bytes.push(0),
+            None => {
+                bytes[len] = 0;
+                len += 1;
+            }
             Some(fp) => {
-                bytes.push(1);
-                bytes.extend_from_slice(fp.as_bytes());
+                bytes[len] = 1;
+                bytes[len + 1..len + 33].copy_from_slice(fp.as_bytes());
+                len += 33;
             }
         }
     }
-    TerminalArtifactIdentity(hash(ARTIFACT_DOMAIN, &bytes))
+    TerminalArtifactIdentity(hash(ARTIFACT_DOMAIN, &bytes[..len]))
 }
 
 fn hash(domain: &[u8], bytes: &[u8]) -> [u8; 32] {
@@ -193,13 +199,6 @@ fn hash(domain: &[u8], bytes: &[u8]) -> [u8; 32] {
     digest.raw(&byte_len.to_le_bytes());
     digest.raw(bytes);
     digest.finish()
-}
-
-fn write_hex(formatter: &mut std::fmt::Formatter<'_>, bytes: &[u8; 32]) -> std::fmt::Result {
-    for byte in bytes {
-        write!(formatter, "{byte:02x}")?;
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
