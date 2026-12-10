@@ -37,10 +37,15 @@ impl PackageCheckedContext {
     }
 }
 
+const PRODUCT_ONLY: &[DependencyPurpose] = &[DependencyPurpose::Product];
+const BUILD_ONLY: &[DependencyPurpose] = &[DependencyPurpose::Build];
+const PRODUCT_AND_BUILD: &[DependencyPurpose] =
+    &[DependencyPurpose::Product, DependencyPurpose::Build];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackagePurposeCoverage {
     package: PackageKey,
-    purposes: Vec<DependencyPurpose>, // sorted nonempty purposes this package occurrence set covers
+    mask: u8, // non-zero bitmask of purposes this package occurrence set covers
 }
 
 impl PackagePurposeCoverage {
@@ -48,8 +53,13 @@ impl PackagePurposeCoverage {
         &self.package
     }
 
-    pub fn purposes(&self) -> &[DependencyPurpose] {
-        &self.purposes
+    pub const fn purposes(&self) -> &'static [DependencyPurpose] {
+        match self.mask {
+            1 => PRODUCT_ONLY,
+            2 => BUILD_ONLY,
+            3 => PRODUCT_AND_BUILD,
+            _ => &[],
+        }
     }
 }
 
@@ -63,6 +73,7 @@ impl PackageOccurrenceRoster {
         source: &CanonicalSourceClosureSubject,
     ) -> Result<Self, PackageOccurrenceRosterError> {
         let packages = source.packages();
+        let requests = source.dependency_requests();
         let mut purposes = Vec::new();
         crate::reserve!(purposes, packages.len(), PackageOccurrenceRosterError);
         purposes.resize(packages.len(), 0u8);
@@ -73,9 +84,10 @@ impl PackageOccurrenceRoster {
         };
         let root = position(source.root().selected().key())?;
         purposes[root] = purpose_mask_bit(DependencyPurpose::Product);
-        let mut pending = vec![root];
+        let mut pending = Vec::new();
+        crate::reserve!(pending, packages.len(), PackageOccurrenceRosterError);
+        pending.push(root);
         while let Some(requester) = pending.pop() {
-            let requests = source.dependency_requests();
             let start =
                 requests.partition_point(|request| request.requester() < packages[requester].key());
             let end = start
@@ -96,17 +108,13 @@ impl PackageOccurrenceRoster {
         }
         let mut coverages = Vec::new();
         crate::reserve!(coverages, packages.len(), PackageOccurrenceRosterError);
-        for (package, mask) in packages.iter().zip(purposes.iter()) {
-            if *mask == 0 {
+        for (package, &mask) in packages.iter().zip(purposes.iter()) {
+            if mask == 0 {
                 return Err(PackageOccurrenceRosterError::UnreachablePackage);
             }
             coverages.push(PackagePurposeCoverage {
                 package: package.key().clone(),
-                purposes: DependencyPurpose::ALL
-                    .iter()
-                    .copied()
-                    .filter(|purpose| mask & purpose_mask_bit(*purpose) != 0)
-                    .collect(),
+                mask,
             });
         }
         Ok(Self { coverages })
@@ -120,18 +128,20 @@ impl PackageOccurrenceRoster {
         self.coverages
             .binary_search_by(|coverage| coverage.package.cmp(package))
             .ok()
-            .map(|index| self.coverages[index].purposes.as_slice())
+            .map(|index| self.coverages[index].purposes())
     }
 
     pub(crate) fn is_occurrence(&self, package: &PackageKey, purpose: DependencyPurpose) -> bool {
-        self.purposes(package)
-            .is_some_and(|purposes| purposes.contains(&purpose))
+        self.coverages
+            .binary_search_by(|coverage| coverage.package.cmp(package))
+            .ok()
+            .is_some_and(|index| self.coverages[index].mask & purpose_mask_bit(purpose) != 0)
     }
 
     pub fn occurrence_count(&self) -> usize {
         self.coverages
             .iter()
-            .map(|coverage| coverage.purposes.len())
+            .map(|coverage| coverage.mask.count_ones() as usize)
             .sum()
     }
 }
@@ -156,13 +166,6 @@ impl fmt::Display for PackageOccurrenceRosterError {
 
 impl std::error::Error for PackageOccurrenceRosterError {}
 
-pub(crate) fn purpose_mask_bit(purpose: DependencyPurpose) -> u8 {
-    let index = DependencyPurpose::ALL
-        .iter()
-        .position(|candidate| *candidate == purpose)
-        .expect("dependency purpose belongs to the complete purpose list");
-    u8::try_from(index)
-        .ok()
-        .and_then(|index| 1u8.checked_shl(u32::from(index)))
-        .expect("dependency purpose count fits one mask byte")
+pub(crate) const fn purpose_mask_bit(purpose: DependencyPurpose) -> u8 {
+    1u8 << purpose.canonical_tag()
 }

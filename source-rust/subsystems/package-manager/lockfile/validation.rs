@@ -18,8 +18,13 @@ pub(super) fn policy_source_membership(
         .len()
         .checked_mul(std::mem::size_of::<(PackageKeyIdentity, usize)>())
         .ok_or(Error::AllocationLimitExceeded)?;
+    let baseline_index_bytes = baselines
+        .len()
+        .checked_mul(std::mem::size_of::<(PackageKeyIdentity, usize)>())
+        .ok_or(Error::AllocationLimitExceeded)?;
     let mut remaining_owned = maximum_owned_bytes
         .checked_sub(index_bytes)
+        .and_then(|remaining| remaining.checked_sub(baseline_index_bytes))
         .ok_or(Error::AllocationLimitExceeded)?;
     let mut remaining_nodes = maximum_identity_nodes;
     let mut packages = Vec::new();
@@ -32,6 +37,15 @@ pub(super) fn policy_source_membership(
             .map(|(index, source)| (source.key().identity(), index)),
     );
     packages.sort_unstable_by_key(|(identity, _)| *identity);
+    let mut baseline_index = Vec::new();
+    crate::reserve!(baseline_index, baselines.len(), Error);
+    baseline_index.extend(
+        baselines
+            .iter()
+            .enumerate()
+            .map(|(index, (_, baseline))| (baseline.package(), index)),
+    );
+    baseline_index.sort_unstable_by_key(|(identity, _)| *identity);
     let lookup = |identity| {
         packages
             .binary_search_by_key(&identity, |(package, _)| *package)
@@ -53,12 +67,14 @@ pub(super) fn policy_source_membership(
             .ok_or(Error::CountLimitExceeded)?;
         baseline
             .validate_boundary_application_owners(|identity| {
-                baselines
+                let start = baseline_index.partition_point(|(package, _)| *package < identity);
+                baseline_index[start..]
                     .iter()
-                    .find(|(owner_context, owner)| {
-                        owner.package() == identity && owner_context == context
+                    .take_while(|(package, _)| *package == identity)
+                    .find_map(|&(_, index)| {
+                        let (owner_context, owner) = baselines[index];
+                        (owner_context == *context).then_some(owner)
                     })
-                    .map(|(_, owner)| *owner)
             })
             .map_err(|_| Error::BoundaryApplicationMismatch)?;
     }

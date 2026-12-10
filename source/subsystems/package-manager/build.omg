@@ -1,3 +1,8 @@
-machine build(builder: @mutable BuildPlan) {
+use package_manager_test.omg as pmtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Package { name: "omega_package_manager" };
+    _ = builder.tests.group::<|pmtest|::PackageManagerTests::run, |pmtest|::with_package_manager_bufs>();
 }
