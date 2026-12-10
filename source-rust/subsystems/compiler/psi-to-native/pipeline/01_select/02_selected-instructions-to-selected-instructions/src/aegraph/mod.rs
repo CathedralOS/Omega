@@ -4061,6 +4061,19 @@ mod tests {
     }
 
     #[test]
+    fn aegraph_rejects_a_32_bit_immediate_mask_on_win64() {
+        let environment =
+            baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+        let keys = environment.selected_keys();
+        let rows = EmitRows::resolve(&environment, &keys, Architecture::X86_64).unwrap();
+        let input = EClassId(0);
+
+        assert!(rows.can_emit_node(ENode::AndMask(input, 31), &[]));
+        // The x86-64 AND immediate sign-extends its 32-bit field.
+        assert!(!rows.can_emit_node(ENode::AndMask(input, 32), &[]));
+    }
+
+    #[test]
     fn aegraph_x86_64_lea_folds_scaled_add_and_displacement_chains() {
         let target = NativeTarget::linux_x64();
         let env = baseline_target_register_environment(target).unwrap();
