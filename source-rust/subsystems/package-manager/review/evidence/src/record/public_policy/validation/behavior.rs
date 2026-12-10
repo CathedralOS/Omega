@@ -70,7 +70,8 @@ pub(super) fn crash(
             || (route.alternative_guards.len() != 1
                 && route
                     .alternative_guards
-                    .contains(&PackagePolicyCrashGuard::Truth))
+                    .binary_search(&PackagePolicyCrashGuard::Truth)
+                    .is_ok())
         {
             return Err(
                 "public crash guard set is empty or has redundant unconditional alternatives",

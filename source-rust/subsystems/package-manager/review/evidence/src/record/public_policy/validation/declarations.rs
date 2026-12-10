@@ -90,12 +90,12 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
             return Err("structural parameter names an unknown source parameter");
         }
         ordered(&requirement.returned_borrow_origins)?;
-        let mut result_paths: std::collections::BTreeSet<&[terminal_psi::LifetimeMember]> =
-            std::collections::BTreeSet::new();
+        let mut has_root_borrow = false;
+        let mut projected_result_paths: Vec<&[terminal_psi::LifetimeMember]> = Vec::new();
         for origin in &requirement.returned_borrow_origins {
             if origin.parameter_index().is_some() {
                 // A root result can name several entire parameters.
-                result_paths.insert(&[]);
+                has_root_borrow = true;
             }
             if let crate::record::PackageReviewBorrowOrigin::Projected(lifetime) = &origin.origin {
                 use terminal_psi::{
@@ -123,11 +123,12 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
                     })
                 };
                 for path in &lifetime.results {
-                    if !valid_path(path) || !result_paths.insert(path) {
+                    if !valid_path(path) || (has_root_borrow && path.is_empty()) {
                         return Err(
                             "projected returned borrow has an invalid or repeated result path",
                         );
                     }
+                    projected_result_paths.push(path);
                 }
                 for input in &lifetime.inputs {
                     let (index, access) = match input {
@@ -159,6 +160,20 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
             }
             if let Some(carrier) = origin.invocation_carrier() {
                 value_type(carrier)?;
+            }
+        }
+        if !projected_result_paths.is_empty() {
+            if has_root_borrow && projected_result_paths.iter().any(|path| path.is_empty()) {
+                return Err("projected returned borrow has an invalid or repeated result path");
+            }
+            if projected_result_paths.len() > 1 {
+                projected_result_paths.sort_unstable();
+                if projected_result_paths
+                    .windows(2)
+                    .any(|pair| pair[0] == pair[1])
+                {
+                    return Err("projected returned borrow has an invalid or repeated result path");
+                }
             }
         }
         ordered(&requirement.parameter_qualification_preconditions)?;
@@ -395,7 +410,6 @@ fn evidence(
     api: &PackagePolicyPublicApi,
     local_owner: &PackageReviewNominalOwner,
 ) -> Result {
-    contracts::evidence(value, scope)?;
     application(
         &value.trait_identity,
         &value.lifetime_arguments,

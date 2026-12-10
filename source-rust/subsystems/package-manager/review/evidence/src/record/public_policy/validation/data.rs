@@ -38,11 +38,13 @@ pub(super) fn validate(value: &PackagePolicyDataShape) -> Result {
         }) {
             return Err("public data repeats a live member name or identity");
         }
-        if identity.is_some_and(|identity| value.retired_identities.contains(&identity)) {
+        if identity
+            .is_some_and(|identity| value.retired_identities.binary_search(&identity).is_ok())
+        {
             return Err("public data reuses a retired member identity");
         }
         match member {
-            PackageReviewDataMember::Field(field) => field_check(field)?,
+            PackageReviewDataMember::Field(field) => value_type(&field.type_identity)?,
             PackageReviewDataMember::Variant {
                 payload,
                 retired_payload_identities,
@@ -57,10 +59,9 @@ pub(super) fn validate(value: &PackagePolicyDataShape) -> Result {
                     }) {
                         return Err("public variant repeats a payload field name or identity");
                     }
-                    if field
-                        .identity
-                        .is_some_and(|identity| retired_payload_identities.contains(&identity))
-                    {
+                    if field.identity.is_some_and(|identity| {
+                        retired_payload_identities.binary_search(&identity).is_ok()
+                    }) {
                         return Err("public variant reuses a retired payload identity");
                     }
                 }
