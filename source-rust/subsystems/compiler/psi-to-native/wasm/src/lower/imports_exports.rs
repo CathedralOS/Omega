@@ -1,9 +1,7 @@
-﻿//! Explicit Wasm import admission (`AdmittedNativeProviders`) and export planning.
+//! Explicit Wasm import admission (`AdmittedNativeProviders`) and export planning.
 //!
 //! Zero ambient imports: every Wasm import emitted into Section 2 MUST originate
 //! from an explicitly admitted settlement/binding in `AdmittedNativeProviders`.
-
-use std::collections::BTreeMap;
 
 use diagnostics::Diagnostic;
 use provider_admission::AdmittedNativeProviders;
@@ -32,7 +30,7 @@ pub struct WasmImportPlan {
     pub expected_imports: Vec<ExpectedWasmImport>,
     pub entries: Vec<AdmittedWasmImport>,
     by_boundary: crate::wasm::id_table::FlatIdMap<BoundaryMachineId, usize>,
-    by_module_name: BTreeMap<(String, String), u32>,
+    by_module_name: Vec<((String, String), u32)>,
 }
 
 impl WasmImportPlan {
@@ -95,25 +93,30 @@ impl WasmImportPlan {
         if self.by_boundary.contains_key(&boundary_id) {
             return;
         }
-        let key = (module.clone(), name.clone());
-        let func_idx = if let Some(&existing_fidx) = self.by_module_name.get(&key) {
-            existing_fidx
-        } else {
-            let type_idx = intern_type_vec(types, sig.clone());
-            let fidx = self.imports.len() as u32;
-            self.imports.push(Import {
-                module: module.clone(),
-                name: name.clone(),
-                desc: ImportDesc::Func(type_idx),
-            });
-            self.expected_imports.push(ExpectedWasmImport {
-                module: module.clone(),
-                name: name.clone(),
-                params: sig.params.clone(),
-                results: sig.results.clone(),
-            });
-            self.by_module_name.insert(key, fidx);
-            fidx
+        let func_idx = match self.by_module_name.binary_search_by(|((m, n), _)| {
+            m.as_str()
+                .cmp(module.as_str())
+                .then_with(|| n.as_str().cmp(name.as_str()))
+        }) {
+            Ok(idx) => self.by_module_name[idx].1,
+            Err(insert_at) => {
+                let type_idx = intern_type_vec(types, sig.clone());
+                let fidx = self.imports.len() as u32;
+                self.imports.push(Import {
+                    module: module.clone(),
+                    name: name.clone(),
+                    desc: ImportDesc::Func(type_idx),
+                });
+                self.expected_imports.push(ExpectedWasmImport {
+                    module: module.clone(),
+                    name: name.clone(),
+                    params: sig.params.clone(),
+                    results: sig.results.clone(),
+                });
+                self.by_module_name
+                    .insert(insert_at, ((module.clone(), name.clone()), fidx));
+                fidx
+            }
         };
 
         let entry_idx = self.entries.len();

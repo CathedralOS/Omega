@@ -1,0 +1,126 @@
+use memory_arena_and_validator.omg as mav;
+
+public data WasmTestBufs {
+    blobs: [|mav|::StaticBlobEntry; 8];
+}
+
+public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) crashes? Trap terminates?;
+
+public machine with_wasm_bufs<const Test: WasmTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: WasmTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait WasmTests {
+    machine run(
+        bufs: @mutable WasmTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wasm_memory_arena_interning_and_layout(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+    terminates?
+{
+    // Intern first blob (5 bytes, align 1) at NULL_GUARD_END = 1024.
+    let r1: |mav|::StaticInternResult = |mav|::intern_static_blob(@mutable bufs.blobs[..], 0u64, 0u64, 111u64, 5u64, 1u64);
+    require_ok(r1.ok);
+    require_ok(r1.addr == 1024u64);
+    require_ok(r1.next_static_len == 5u64);
+    require_ok(r1.next_blob_count == 1u64);
+
+    // Deduplicate identical blob with compatible alignment (align 4 divides 1024).
+    let r1_dup: |mav|::StaticInternResult = |mav|::intern_static_blob(@mutable bufs.blobs[..], 1u64, 5u64, 111u64, 5u64, 4u64);
+    require_ok(r1_dup.ok);
+    require_ok(r1_dup.addr == 1024u64);
+    require_ok(r1_dup.next_static_len == 5u64);
+    require_ok(r1_dup.next_blob_count == 1u64);
+
+    // Second distinct blob (8 bytes, align 8) pads from 1029 -> 1032, length 16.
+    let r2: |mav|::StaticInternResult = |mav|::intern_static_blob(@mutable bufs.blobs[..], 1u64, 5u64, 222u64, 8u64, 8u64);
+    require_ok(r2.ok);
+    require_ok(r2.addr == 1032u64);
+    require_ok(r2.next_static_len == 16u64);
+    require_ok(r2.next_blob_count == 2u64);
+
+    // Unshared wasm32 layout: data_end = 1040, stack_limit = 1040 (16B aligned),
+    // stack_base = 1040 + 1048576 = 1049616, heap_base = 1114112 (17 pages), initial_pages = 18.
+    let l32: |mav|::WasmMemoryLayout = |mav|::finalize_memory_layout(false, false, false, 0u64, 16u64);
+    require_ok(l32.data_start == 1024u64);
+    require_ok(l32.data_end == 1040u64);
+    require_ok(l32.stack_limit == 1040u64);
+    require_ok(l32.stack_base == 1049616u64);
+    require_ok(l32.heap_base == 1114112u64);
+    require_ok(l32.initial_pages == 18u64);
+    require_ok(!l32.has_max_pages);
+
+    // Shared memory reserves 4-byte init-once flag -> stack_limit bumps from 1040 -> 1056
+    // and max_pages defaults to at least 256.
+    let lshared: |mav|::WasmMemoryLayout = |mav|::finalize_memory_layout(false, true, false, 0u64, 16u64);
+    require_ok(lshared.stack_limit == 1056u64);
+    require_ok(lshared.has_max_pages);
+    require_ok(lshared.max_pages == 256u64);
+}
+
+public machine test_wasm_export_and_component_import_validation(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(bufs.blobs[0u64].addr >= 0u64);
+    let ok_exports: [|mav|::WasmExportRow; 2] = [
+        |mav|::WasmExportRow { name_hash: 10u64, kind: |mav|::EXPORT_MEMORY, index: 0u32 },
+        |mav|::WasmExportRow { name_hash: 20u64, kind: |mav|::EXPORT_FUNC, index: 1u32 }
+    ];
+    require_ok(|mav|::validate_export_table(@ok_exports[..], 2u32, 0u32, 1u32, 2u32) == |mav|::EXP_OK);
+
+    // Duplicate export name fails closed.
+    let dup_exports: [|mav|::WasmExportRow; 2] = [
+        |mav|::WasmExportRow { name_hash: 10u64, kind: |mav|::EXPORT_MEMORY, index: 0u32 },
+        |mav|::WasmExportRow { name_hash: 10u64, kind: |mav|::EXPORT_FUNC, index: 0u32 }
+    ];
+    require_ok(|mav|::validate_export_table(@dup_exports[..], 2u32, 0u32, 1u32, 2u32) == |mav|::EXP_DUPLICATE_NAME);
+
+    // Out-of-bounds function index fails closed.
+    let oob_exports: [|mav|::WasmExportRow; 1] = [|mav|::WasmExportRow { name_hash: 30u64, kind: |mav|::EXPORT_FUNC, index: 2u32 }];
+    require_ok(|mav|::validate_export_table(@oob_exports[..], 2u32, 0u32, 1u32, 2u32) == |mav|::EXP_OUT_OF_BOUNDS);
+
+    // Invalid export kind fails closed.
+    let bad_kind: [|mav|::WasmExportRow; 1] = [|mav|::WasmExportRow { name_hash: 30u64, kind: 9u8, index: 0u32 }];
+    require_ok(|mav|::validate_export_table(@bad_kind[..], 2u32, 0u32, 1u32, 2u32) == |mav|::EXP_INVALID_KIND);
+
+    // Component zero-ambient-import contract.
+    let allowed: [u64; 2] = [100u64, 200u64];
+    let seen_ok: [u64; 2] = [200u64, 100u64];
+    require_ok(|mav|::validate_component_imports(@seen_ok[..], @allowed[..], true) == |mav|::COMP_IMP_OK);
+
+    let seen_ambient: [u64; 2] = [100u64, 999u64];
+    require_ok(|mav|::validate_component_imports(@seen_ambient[..], @allowed[..], true) == |mav|::COMP_IMP_AMBIENT);
+
+    let seen_missing: [u64; 1] = [100u64];
+    require_ok(|mav|::validate_component_imports(@seen_missing[..], @allowed[..], true) == |mav|::COMP_IMP_MISSING);
+    require_ok(|mav|::validate_component_imports(@seen_missing[..], @allowed[..], false) == |mav|::COMP_IMP_OK);
+}

@@ -54,7 +54,7 @@ pub fn validate_wasm_component_binary(
 
     let mut r = Reader::new(bytes, 8);
     let mut spaces = ComponentIndexSpaces::default();
-    let mut seen_component_imports = BTreeSet::<String>::new();
+    let mut seen_component_imports = Vec::<String>::new();
     let mut core_modules_raw = Vec::<(usize, Vec<u8>)>::new();
 
     while !r.is_eof() {
@@ -163,7 +163,7 @@ pub fn validate_wasm_component_binary(
                 let count = sr.read_u32_leb()?;
                 for _ in 0..count {
                     let imp_name = sr.read_extern_name()?;
-                    seen_component_imports.insert(imp_name.clone());
+                    seen_component_imports.push(imp_name.clone());
                     if contract.require_exact_component_imports
                         && !contract.allowed_component_imports.contains(&imp_name)
                     {
@@ -250,8 +250,10 @@ pub fn validate_wasm_component_binary(
     }
 
     if contract.require_exact_component_imports {
+        seen_component_imports.sort_unstable();
+        seen_component_imports.dedup();
         for allowed in &contract.allowed_component_imports {
-            if !seen_component_imports.contains(allowed) {
+            if seen_component_imports.binary_search(allowed).is_err() {
                 return Err(ValidationError::new(
                     bytes.len(),
                     format!(
