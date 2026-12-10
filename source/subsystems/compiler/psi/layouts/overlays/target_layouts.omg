@@ -1,0 +1,320 @@
+// Target layout overlapping-field sweep-line and overlay-group binary search.
+// 1:1 port of source-rust/subsystems/compiler/psi/layouts/target_layouts.rs.
+
+public const TARGET_GROUP_NOT_FOUND: u64 = 18446744073709551615u64;
+
+public data BitInterval [copy] {
+    start: u64;
+    end: u64;
+    field_id: u32;
+}
+
+public data OverlapPair [copy] {
+    a: u32;
+    b: u32;
+}
+
+public data TargetOverlayMember [copy] {
+    field: u32;
+    group: u64;
+}
+
+machine pair_lt(
+    x: OverlapPair,
+    y: OverlapPair
+) -> bool {
+    x.a < y.a || (x.a == y.a && x.b < y.b)
+}
+
+machine pair_eq(
+    x: OverlapPair,
+    y: OverlapPair
+) -> bool {
+    x.a == y.a && x.b == y.b
+}
+
+// Insert (a, b) into sorted deduplicated `out[0..len]` returning new len.
+machine find_insert_pos_step(
+    pairs: @[OverlapPair],
+    idx: u64,
+    len: u64,
+    item: OverlapPair
+) -> u64
+    requires idx <= len
+    requires len <= pairs.length
+    ensures result <= len
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition pair_lt(pairs[idx], item) {
+                true -> find_insert_pos_step(pairs, idx + 1u64, len, item),
+                false -> idx
+            }
+        }
+    }
+}
+
+machine shift_right_step(
+    pairs: @mutable [OverlapPair],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur
+    requires cur < pairs.length
+    terminates?
+{
+    transition cur == pos {
+        true -> {
+        },
+        false -> {
+            pairs[cur] = pairs[cur - 1u64];
+            shift_right_step(pairs, pos, cur - 1u64)
+        }
+    }
+}
+
+machine insert_pair_sorted(
+    pairs: @mutable [OverlapPair],
+    len: u64,
+    item: OverlapPair
+) -> u64
+    requires len <= pairs.length
+    ensures result <= pairs.length
+    terminates?
+{
+    let pos: u64 = find_insert_pos_step(pairs, 0u64, len, item);
+    transition pos < len && pair_eq(pairs[pos], item) {
+        true -> len,
+        false -> {
+            transition len < pairs.length {
+                false -> len,
+                true -> {
+                    shift_right_step(pairs, pos, len);
+                    pairs[pos] = item;
+                    len + 1u64
+                }
+            }
+        }
+    }
+}
+
+// Sweep-line over start-sorted BitInterval rows emitting symmetric (a, b) and (b, a) pairs.
+machine sweep_inner_step(
+    intervals: @[BitInterval],
+    len: u64,
+    a_end: u64,
+    a_field: u32,
+    j: u64,
+    out: @mutable [OverlapPair],
+    out_len: u64
+) -> u64
+    requires len <= intervals.length
+    requires j <= len
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition j == len {
+        true -> out_len,
+        false -> {
+            let b: BitInterval = intervals[j];
+            transition b.start >= a_end {
+                true -> out_len,
+                false -> {
+                    transition b.field_id != a_field {
+                        true -> {
+                            let l1: u64 = insert_pair_sorted(out, out_len, OverlapPair { a: a_field, b: b.field_id });
+                            let l2: u64 = insert_pair_sorted(out, l1, OverlapPair { a: b.field_id, b: a_field });
+                            sweep_inner_step(intervals, len, a_end, a_field, j + 1u64, out, l2)
+                        },
+                        false -> sweep_inner_step(intervals, len, a_end, a_field, j + 1u64, out, out_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sweep_outer_step(
+    intervals: @[BitInterval],
+    i: u64,
+    len: u64,
+    out: @mutable [OverlapPair],
+    out_len: u64
+) -> u64
+    requires i <= len
+    requires len <= intervals.length
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition i == len {
+        true -> out_len,
+        false -> {
+            let a: BitInterval = intervals[i];
+            let next_out: u64 = sweep_inner_step(intervals, len, a.end, a.field_id, i + 1u64, out, out_len);
+            sweep_outer_step(intervals, i + 1u64, len, out, next_out)
+        }
+    }
+}
+
+public machine overlapping_fields_from_sorted_intervals(
+    intervals: @[BitInterval],
+    len: u64,
+    out: @mutable [OverlapPair]
+) -> u64
+    requires len <= intervals.length
+    ensures result <= out.length
+    terminates?
+{
+    sweep_outer_step(intervals, 0u64, len, out, 0u64)
+}
+
+machine pair_bsearch_step(
+    pairs: @[OverlapPair],
+    lo: u64,
+    hi: u64,
+    target: OverlapPair
+) -> bool
+    requires lo <= hi
+    requires hi <= pairs.length
+    terminates?
+{
+    transition lo == hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let row: OverlapPair = pairs[mid];
+            transition pair_lt(row, target) {
+                true -> pair_bsearch_step(pairs, mid + 1u64, hi, target),
+                false -> {
+                    transition pair_eq(row, target) {
+                        true -> true,
+                        false -> pair_bsearch_step(pairs, lo, mid, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine overlapping_fields_intersects(
+    pairs: @[OverlapPair],
+    len: u64,
+    a: u32,
+    b: u32
+) -> bool
+    requires len <= pairs.length
+    terminates?
+{
+    transition len == 0u64 {
+        true -> false,
+        false -> pair_bsearch_step(pairs, 0u64, len, OverlapPair { a: a, b: b })
+    }
+}
+
+machine siblings_partition_point(
+    pairs: @[OverlapPair],
+    lo: u64,
+    hi: u64,
+    field: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= pairs.length
+    terminates?
+{
+    transition lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition pairs[mid].a < field {
+                true -> siblings_partition_point(pairs, mid + 1u64, hi, field),
+                false -> siblings_partition_point(pairs, lo, mid, field)
+            }
+        }
+    }
+}
+
+machine count_siblings_step(
+    pairs: @[OverlapPair],
+    idx: u64,
+    len: u64,
+    field: u32,
+    acc: u64
+) -> u64
+    requires idx <= len
+    requires len <= pairs.length
+    requires acc <= idx
+    terminates?
+{
+    transition idx == len {
+        true -> acc,
+        false -> {
+            transition pairs[idx].a == field {
+                true -> {
+                    transition acc < len {
+                        true -> count_siblings_step(pairs, idx + 1u64, len, field, acc + 1u64),
+                        false -> acc
+                    }
+                },
+                false -> acc
+            }
+        }
+    }
+}
+
+public machine overlapping_fields_siblings_count(
+    pairs: @[OverlapPair],
+    len: u64,
+    field: u32
+) -> u64
+    requires len <= pairs.length
+    terminates?
+{
+    let start: u64 = siblings_partition_point(pairs, 0u64, len, field);
+    transition start <= len {
+        true -> count_siblings_step(pairs, start, len, field, 0u64),
+        false -> 0u64
+    }
+}
+
+machine overlay_group_bsearch_step(
+    members: @[TargetOverlayMember],
+    lo: u64,
+    hi: u64,
+    field: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= members.length
+    terminates?
+{
+    transition lo == hi {
+        true -> TARGET_GROUP_NOT_FOUND,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let row: TargetOverlayMember = members[mid];
+            transition row.field < field {
+                true -> overlay_group_bsearch_step(members, mid + 1u64, hi, field),
+                false -> {
+                    transition row.field == field {
+                        true -> row.group,
+                        false -> overlay_group_bsearch_step(members, lo, mid, field)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine realization_overlay_group(
+    members: @[TargetOverlayMember],
+    len: u64,
+    field: u32
+) -> u64
+    requires len <= members.length
+    terminates?
+{
+    overlay_group_bsearch_step(members, 0u64, len, field)
+}

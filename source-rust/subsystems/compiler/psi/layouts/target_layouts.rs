@@ -178,6 +178,7 @@ impl OverlappingFields {
         applications: &[TargetLayoutApplication],
     ) -> Result<Self, &'static str> {
         let mut pairs = Vec::new();
+        let mut bits = Vec::new();
         for layout in applications
             .iter()
             .flat_map(|application| &application.realizations)
@@ -185,7 +186,7 @@ impl OverlappingFields {
             if layout.overlay_members.is_empty() {
                 continue;
             }
-            let mut bits = Vec::new();
+            bits.clear();
             for member in &layout.overlay_members {
                 let field = layout
                     .fields
@@ -220,7 +221,7 @@ impl OverlappingFields {
         Ok(Self(pairs))
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
@@ -236,7 +237,7 @@ impl OverlappingFields {
     }
 
     pub fn intersects(&self, a: StructuralFieldId, b: StructuralFieldId) -> bool {
-        self.0.binary_search(&(a, b)).is_ok()
+        !self.0.is_empty() && self.0.binary_search(&(a, b)).is_ok()
     }
 }
 

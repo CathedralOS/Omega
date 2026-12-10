@@ -32,9 +32,11 @@ impl OverlayFields {
         }
         let mut members = layout.overlay_members.clone();
         members.sort_unstable_by_key(|m| (m.group, m.field));
+        let mut coordinates = Vec::new();
+        let mut fields = Vec::new();
         for group in members.chunk_by(|a, b| a.group == b.group) {
-            let mut coordinates = Vec::new();
-            let mut fields = Vec::new();
+            coordinates.clear();
+            fields.clear();
             for member in group {
                 let field = record
                     .shape
@@ -101,7 +103,7 @@ impl OverlayFields {
             coordinates.dedup();
             let index = self.groups.len();
             let mut placed = Vec::with_capacity(fields.len());
-            for (field, scalar, addresses) in fields {
+            for (field, scalar, addresses) in fields.drain(..) {
                 let bits = addresses
                     .into_iter()
                     .map(|bit| {
@@ -137,17 +139,16 @@ impl OverlayFields {
         &self,
         mut value: impl FnMut(StructuralFieldId) -> Option<u128>,
     ) -> Result<(), &'static str> {
+        let mut uses = Vec::new();
         for group in &self.groups {
-            let mut uses: Vec<_> = group
-                .iter()
-                .flat_map(|field| {
-                    field
-                        .bits
-                        .iter()
-                        .enumerate()
-                        .map(move |(i, &bit)| (bit, field.field, i))
-                })
-                .collect();
+            uses.clear();
+            uses.extend(group.iter().flat_map(|field| {
+                field
+                    .bits
+                    .iter()
+                    .enumerate()
+                    .map(move |(i, &bit)| (bit, field.field, i))
+            }));
             uses.sort_unstable();
             for owners in uses
                 .chunk_by(|a, b| a.0 == b.0)
@@ -181,7 +182,7 @@ impl OverlayFields {
         Some(&self.groups[self.members[i].1])
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.members.is_empty()
     }
 }
