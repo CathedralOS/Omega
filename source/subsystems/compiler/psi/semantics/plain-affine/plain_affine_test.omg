@@ -1,5 +1,6 @@
 use permissions.omg as pm;
 use liveness.omg as lv;
+use fences.omg as fn_;
 
 public trait PlainAffineTests {
     machine run()
@@ -149,4 +150,95 @@ public machine test_backward_liveness_and_borrowed_address()
     require_true(|lv|::borrowed_address_is_live(5u32, true, 3u32, 4u32) == 1u32);
     require_true(|lv|::borrowed_address_is_live(5u32, false, 0u32, 0u32) == 1u32);
     require_true(|lv|::borrowed_address_is_live(5u32, true, 3u32, 6u32) == 0u32);
+}
+
+public machine test_call_fences_and_propagation()
+    satisfies PlainAffineTests::run
+    crashes? Trap
+{
+    // requirement_fence precedence: UnknownAccess > Callback > ServiceReach > Suspension > None.
+    require_true(|fn_|::requirement_fence(false, false, false, false, false, false, false, false) == |fn_|::FENCE_UNKNOWN_ACCESS);
+    require_true(|fn_|::requirement_fence(true, true, false, true, false, false, true, false) == |fn_|::FENCE_CALLBACK);
+    require_true(|fn_|::requirement_fence(true, false, false, false, true, false, true, false) == |fn_|::FENCE_SERVICE_REACH);
+    require_true(|fn_|::requirement_fence(true, false, false, false, false, false, false, true) == |fn_|::FENCE_SUSPENSION);
+    require_true(|fn_|::requirement_fence(true, false, false, false, false, false, false, false) == |fn_|::FENCE_NONE);
+
+    // may_hold_callable catalog (1-based IDs):
+    // 1: plain scalar leaf
+    // 2: opaque / callable leaf
+    // 3: record { child: 1 } -> false
+    // 4: record { child: 3, child: 2 } -> true
+    // 5: cycle 5 -> { 6 }, 6 -> { 5, 1 } -> false (terminates without callable)
+    let c1: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
+        kind: |fn_|::CTYPE_PLAIN_LEAF,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let c2: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
+        kind: |fn_|::CTYPE_OPAQUE_OR_CALLABLE,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let c3: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
+        kind: |fn_|::CTYPE_CHILDREN,
+        child_start: 0u64,
+        child_len: 1u64
+    };
+    let c4: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
+        kind: |fn_|::CTYPE_CHILDREN,
+        child_start: 1u64,
+        child_len: 2u64
+    };
+    let c5: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
+        kind: |fn_|::CTYPE_CHILDREN,
+        child_start: 3u64,
+        child_len: 1u64
+    };
+    let c6: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
+        kind: |fn_|::CTYPE_CHILDREN,
+        child_start: 4u64,
+        child_len: 2u64
+    };
+    let c_types: [|fn_|::CallableTypeDesc; 6] = [c1, c2, c3, c4, c5, c6];
+    let c_children: [u64; 6] = [1u64, 3u64, 2u64, 6u64, 5u64, 1u64];
+
+    require_true(!|fn_|::may_hold_callable(@c_types[..], 6u64, @c_children[..], 1u64));
+    require_true(|fn_|::may_hold_callable(@c_types[..], 6u64, @c_children[..], 2u64));
+    require_true(!|fn_|::may_hold_callable(@c_types[..], 6u64, @c_children[..], 3u64));
+    require_true(|fn_|::may_hold_callable(@c_types[..], 6u64, @c_children[..], 4u64));
+    require_true(!|fn_|::may_hold_callable(@c_types[..], 6u64, @c_children[..], 5u64));
+    // Missing type ID conservatively returns true.
+    require_true(|fn_|::may_hold_callable(@c_types[..], 6u64, @c_children[..], 9u64));
+
+    // bodyless_fence with structural param containing callable vs plain.
+    let plain_params: [u64; 2] = [3u64, 5u64];
+    let cb_params: [u64; 2] = [3u64, 4u64];
+    require_true(|fn_|::bodyless_fence(false, false, false, @c_types[..], 6u64, @c_children[..], @plain_params[..], false, false, false, false) == |fn_|::FENCE_NONE);
+    require_true(|fn_|::bodyless_fence(false, false, false, @c_types[..], 6u64, @c_children[..], @cb_params[..], false, false, false, false) == |fn_|::FENCE_CALLBACK);
+
+    // Reverse call-graph propagation across 5 machines:
+    // Forward edges: 0 -> 1, 1 -> 2, 2 -> 3, 2 -> 1 (cycle), 4 isolated.
+    // Local fences: machine 3 = ServiceReach, machine 4 = Suspension.
+    // Reverse adjacency (callee -> callers):
+    //   0: []
+    //   1: [0, 2]
+    //   2: [1]
+    //   3: [2]
+    //   4: []
+    let local_f: [u32; 5] = [
+        |fn_|::FENCE_NONE,
+        |fn_|::FENCE_NONE,
+        |fn_|::FENCE_NONE,
+        |fn_|::FENCE_SERVICE_REACH,
+        |fn_|::FENCE_SUSPENSION
+    ];
+    let rev_offsets: [u64; 6] = [0u64, 0u64, 2u64, 3u64, 4u64, 4u64];
+    let rev_callers: [u64; 4] = [0u64, 2u64, 1u64, 2u64];
+    mutable out_f: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    |fn_|::propagate_machine_fences(5u64, @local_f[..], @rev_offsets[..], @rev_callers[..], @mutable out_f[..]);
+    require_true(out_f[0u64] == |fn_|::FENCE_SERVICE_REACH);
+    require_true(out_f[1u64] == |fn_|::FENCE_SERVICE_REACH);
+    require_true(out_f[2u64] == |fn_|::FENCE_SERVICE_REACH);
+    require_true(out_f[3u64] == |fn_|::FENCE_SERVICE_REACH);
+    require_true(out_f[4u64] == |fn_|::FENCE_SUSPENSION);
 }

@@ -295,10 +295,7 @@ fn bodyless(module: &TerminalModule, machine: &TerminalMachine) -> Option<CallFe
             .iter()
             .chain(&contract.erased_scalar_formals)
             .any(|formal| matches!(formal.scalar_type, ScalarType::Callable(_)))
-        || contract
-            .structural_parameters
-            .iter()
-            .any(|formal| may_hold_callable(types, formal.structural_type))
+        || any_structural_formal_may_hold_callable(types, &contract.structural_parameters)
     {
         return Some(CallFence::Callback);
     }
@@ -316,18 +313,87 @@ fn bodyless(module: &TerminalModule, machine: &TerminalMachine) -> Option<CallFe
     None
 }
 
-/// Whether a value of `root` may hold a callable. Contents the declaration
-/// does not show (opaque values and type parameters) may.
-fn may_hold_callable(types: &[StructuralTypeDeclaration], root: StructuralTypeId) -> bool {
-    let mut visited = Vec::new();
-    let mut pending = vec![root];
+/// Whether any structural formal parameter may hold a callable. Contents the
+/// declaration does not show (opaque values and type parameters) may.
+fn any_structural_formal_may_hold_callable(
+    types: &[StructuralTypeDeclaration],
+    formals: &[terminal_psi::StructuralParameterDeclaration],
+) -> bool {
+    if formals.is_empty() {
+        return false;
+    }
+    const INLINE_VISITED_CAP: usize = 16;
+    let mut visited_inline = [formals[0].structural_type; INLINE_VISITED_CAP];
+    let mut visited_inline_len = 0usize;
+    let mut visited_dense: Vec<bool> = Vec::new();
+    let mut visited_sparse: Vec<StructuralTypeId> = Vec::new();
+    let mut pending = Vec::with_capacity(formals.len());
+    for formal in formals {
+        pending.push(formal.structural_type);
+    }
     while let Some(current) = pending.pop() {
-        if visited.contains(&current) {
-            continue;
+        let dense_slot = usize::try_from(current.get())
+            .ok()
+            .and_then(|raw| raw.checked_sub(1))
+            .filter(|&slot| {
+                types.get(slot).is_some_and(|decl| {
+                    decl.id == current && (slot == 0 || types[slot - 1].id < current)
+                })
+            });
+        if visited_dense.is_empty() {
+            if visited_inline[..visited_inline_len].contains(&current) {
+                continue;
+            }
+            if visited_inline_len < INLINE_VISITED_CAP {
+                visited_inline[visited_inline_len] = current;
+                visited_inline_len += 1;
+            } else {
+                visited_dense.resize(types.len(), false);
+                for &seen in &visited_inline[..visited_inline_len] {
+                    if let Some(slot) = usize::try_from(seen.get())
+                        .ok()
+                        .and_then(|raw| raw.checked_sub(1))
+                        .filter(|&slot| {
+                            types.get(slot).is_some_and(|decl| {
+                                decl.id == seen && (slot == 0 || types[slot - 1].id < seen)
+                            })
+                        })
+                    {
+                        visited_dense[slot] = true;
+                    } else {
+                        visited_sparse.push(seen);
+                    }
+                }
+                if let Some(slot) = dense_slot {
+                    if visited_dense[slot] {
+                        continue;
+                    }
+                    visited_dense[slot] = true;
+                } else {
+                    if visited_sparse.contains(&current) {
+                        continue;
+                    }
+                    visited_sparse.push(current);
+                }
+            }
+        } else if let Some(slot) = dense_slot {
+            if visited_dense[slot] {
+                continue;
+            }
+            visited_dense[slot] = true;
+        } else {
+            if visited_sparse.contains(&current) {
+                continue;
+            }
+            visited_sparse.push(current);
         }
-        visited.push(current);
-        let Some(declaration) = terminal_psi::find_structural_type(types, current) else {
-            return true;
+        let declaration = if let Some(slot) = dense_slot {
+            &types[slot]
+        } else {
+            let Some(declaration) = terminal_psi::find_structural_type(types, current) else {
+                return true;
+            };
+            declaration
         };
         let fields = match &declaration.shape {
             StructuralTypeShape::Opaque
@@ -446,35 +512,54 @@ fn machine_summary(
 
 /// A machine may run in a window when its own contract and body reach
 /// nothing fenced and every machine it calls, including owned cleanup, may
-/// too. A fence spreads from each fenced machine to its callers over one
-/// sorted edge list; each caller keeps the first fence that reaches it.
+/// too. A fence spreads from each fenced machine to its callers over a flat
+/// CSR reverse call graph; each caller keeps the first fence that reaches it.
 fn machine_fences(
     module: &TerminalModule,
     boundaries: &[(BoundaryMachineId, Option<CallFence>)],
 ) -> (Vec<Option<CallFence>>, Vec<MachineSummary>) {
     let machines = &module.machines;
-    let mut fences = vec![None; machines.len()];
-    let mut summaries = Vec::with_capacity(machines.len());
-    // (callee slot, caller slot)
-    let mut calls = Vec::new();
+    let machine_count = machines.len();
+    let mut fences = vec![None; machine_count];
+    let mut summaries = Vec::with_capacity(machine_count);
+    let mut in_degree = vec![0usize; machine_count];
     let mut pending = Vec::new();
+    let mut total_edges = 0usize;
     for (caller, machine) in machines.iter().enumerate() {
         let summary = machine_summary(module, caller, machine, boundaries);
         for &callee in &summary.callees {
-            calls.push((callee, caller));
+            in_degree[callee] += 1;
         }
+        total_edges += summary.callees.len();
         if let Some(fence) = summary.local_fence {
             fences[caller] = Some(fence);
             pending.push(caller);
         }
         summaries.push(summary);
     }
-    calls.sort_unstable();
-    calls.dedup();
+    if pending.is_empty() || total_edges == 0 {
+        return (fences, summaries);
+    }
+    let mut offsets = Vec::with_capacity(machine_count + 1);
+    let mut cursor = Vec::with_capacity(machine_count);
+    let mut running = 0usize;
+    for &deg in &in_degree {
+        offsets.push(running);
+        cursor.push(running);
+        running += deg;
+    }
+    offsets.push(running);
+    let mut callers = vec![0usize; total_edges];
+    for (caller, summary) in summaries.iter().enumerate() {
+        for &callee in &summary.callees {
+            let slot = cursor[callee];
+            callers[slot] = caller;
+            cursor[callee] = slot + 1;
+        }
+    }
     while let Some(callee) = pending.pop() {
         let fence = fences[callee];
-        let first = calls.partition_point(|(row, _)| *row < callee);
-        for &(_, caller) in calls[first..].iter().take_while(|(row, _)| *row == callee) {
+        for &caller in &callers[offsets[callee]..offsets[callee + 1]] {
             if fences[caller].is_none() {
                 fences[caller] = fence;
                 pending.push(caller);
