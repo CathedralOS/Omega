@@ -581,6 +581,7 @@ fn records_with_reference_view_atomic_or_erased_fields_refuse_at_the_unproved_fi
                 tables,
                 types: &prepared_machine.types,
                 ranking_bindings: &prepared_machine.ranking_bindings,
+                join_predicates: None,
             };
             crate::goal(&mut goal_ctx, obligation, &row.kind).unwrap()
         };

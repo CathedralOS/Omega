@@ -10,8 +10,7 @@ const PARALLEL_JOIN_THRESHOLD: usize = 4;
 const NESTED_PARALLEL_JOIN_THRESHOLD: usize = 32;
 
 use super::inference::prepare;
-use super::scope::predicate_row;
-use super::{CheckedJoinFacts, Machine, SavedJoinVerdict};
+use super::{BlockPredicates, CheckedJoinFacts, Machine, SavedJoinVerdict};
 use crate::{Discharged, goal, refusal};
 
 /// Admits the declared join predicates and infers the others (`prepare`),
@@ -32,13 +31,22 @@ pub(crate) fn check<'a>(
     // Keep the producer's original predicates separate from inferred facts.
     // An inference can be discarded; a failed declared claim still rejects.
     let prior_len = tables.knowledge.contract_and_join_rows().map(<[_]>::len);
-    let reuse = machine.formed_body_facts && prior_len.is_some() && machine.plan.has_work();
+    let has_work = machine.plan.has_work();
+    let reuse = machine.formed_body_facts && prior_len.is_some() && has_work;
+    let invariants = &machine.module.proofs.scalar_block_invariants;
+    // Still admit declared invariants on machines without candidates or arrivals.
+    let block_count = if has_work {
+        machine.lowered.blocks.len()
+    } else {
+        0
+    };
+    let mut predicates = BlockPredicates::new(block_count, tables);
     let restored = if reuse {
         let mut checked = machine.plan.checked.lock().expect("join facts");
         if decided.is_some() {
             if checked
                 .as_ref()
-                .is_some_and(|facts| facts.restore(tables, machine.unreached))
+                .is_some_and(|facts| facts.restore(tables, machine.unreached, &mut predicates))
             {
                 let facts = checked.take().expect("checked present");
                 let materialized = facts.verdicts.and_then(|saved| {
@@ -64,21 +72,21 @@ pub(crate) fn check<'a>(
                     }
                     Some(out)
                 });
-                Some((facts.declared, facts.weakened, materialized))
+                Some((facts.weakened, materialized))
             } else {
                 None
             }
         } else {
             checked.as_ref().and_then(|facts| {
                 facts
-                    .restore(tables, machine.unreached)
-                    .then(|| (facts.declared.clone(), facts.weakened.clone(), None))
+                    .restore(tables, machine.unreached, &mut predicates)
+                    .then(|| (facts.weakened.clone(), None))
             })
         }
     } else {
         None
     };
-    let declared = if let Some((declared, cached_weakened, cached_verdicts)) = restored {
+    if let Some((cached_weakened, cached_verdicts)) = restored {
         if decided.is_none() {
             return Ok((cached_weakened, None));
         }
@@ -98,7 +106,9 @@ pub(crate) fn check<'a>(
             return Ok((cached_weakened, None));
         }
         // Final discharge must issue identity verdicts in the final law scope.
-        declared
+        for invariant in invariants.iter().filter(|row| row.machine == machine.id) {
+            predicates.record_authored(invariant);
+        }
     } else {
         artifacts::compile_timings::counters::record_join_prepare();
         prepare(
@@ -108,13 +118,14 @@ pub(crate) fn check<'a>(
             tables,
             machine.graph,
             machine.context,
-            &machine.module.proofs.scalar_block_invariants,
+            invariants,
             machine.storage,
             references,
             machine.allow_nested_parallel,
             activity,
-        )?
-    };
+            &mut predicates,
+        )?;
+    }
     let mut slot_proved = vec![false; machine.plan.obligations.len()];
     let mut weakened = Vec::new();
     let mut changed_since = 0;
@@ -191,20 +202,6 @@ pub(crate) fn check<'a>(
         let mut failed = Vec::new();
         let mut will_weaken: Vec<BlockId> = Vec::new();
         let want_diagnose = decided.is_some();
-        let truth = Proposition::Truth;
-        let can_weaken_target = |tables: &MachineTables, target: BlockId| {
-            predicate_row(tables, target).is_some_and(|row| {
-                let required = declared
-                    .iter()
-                    .find(|(block, _)| *block == target)
-                    .map_or(&truth, |(_, predicate)| predicate);
-                tables
-                    .knowledge
-                    .get(row)
-                    .and_then(|entry| tables.propositions.get(entry.proposition))
-                    .is_some_and(|current| current != *required)
-            })
-        };
         let any_weakenable = want_diagnose
             && machine
                 .plan
@@ -214,7 +211,7 @@ pub(crate) fn check<'a>(
                     machine
                         .storage
                         .arrival(edge, Construct::Obligation(obligation))
-                        .map(|(target, _, _)| can_weaken_target(tables, target))
+                        .map(|(target, _, _)| predicates.can_weaken(tables, target))
                         .unwrap_or(true)
                 });
         let disposition = if !want_diagnose {
@@ -267,10 +264,11 @@ pub(crate) fn check<'a>(
                     tables,
                     types: machine.types,
                     ranking_bindings: machine.ranking_bindings,
+                    join_predicates: Some(&predicates),
                 };
                 goal(&mut goal_ctx, obligation, &kind)
             };
-            let target_can_weaken = can_weaken_target(tables, target);
+            let target_can_weaken = predicates.can_weaken(tables, target);
             let is_identity = match &formed {
                 Ok(Proposition::DeclarationIdentity(clause)) if !clause.is_float_meaning() => true,
                 Ok(goal) => crate::discharge::contains_non_integer_declaration_identity(goal),
@@ -310,7 +308,7 @@ pub(crate) fn check<'a>(
             };
             slot_proved[slot] = verdict.is_ok();
             if verdict.is_err()
-                && let Some(row) = predicate_row(tables, target)
+                && let Some(row) = predicates.row(target)
                 && !failed.contains(&(target, row))
             {
                 if target_can_weaken {
@@ -617,18 +615,15 @@ pub(crate) fn check<'a>(
                         "a join predicate row has no proposition",
                     )
                 })?;
-            let required = declared
-                .iter()
-                .find(|(block, _)| *block == target)
-                .map_or(Proposition::Truth, |(_, predicate)| predicate.clone());
-            let weakened_prop = tables
-                .propositions
-                .get(predicate)
-                .and_then(|current| {
-                    single_arrival_identity_fallback(machine, target, &current, &required)
-                })
-                .unwrap_or(required);
-            let id = tables.propositions.intern(weakened_prop);
+            let required = predicates.required(target);
+            let fallback = tables.propositions.get(predicate).and_then(|current| {
+                let required = tables
+                    .propositions
+                    .get(required)
+                    .expect("required predicate interned in this check");
+                single_arrival_identity_fallback(machine, target, &current, &required)
+            });
+            let id = fallback.map_or(required, |fallback| tables.propositions.intern(fallback));
             if predicate != id {
                 tables
                     .knowledge
@@ -663,7 +658,7 @@ pub(crate) fn check<'a>(
                         unreached: machine.unreached.to_vec(),
                         premises,
                         additions,
-                        declared,
+                        declared: predicates.declarations(tables),
                         weakened: weakened.clone(),
                         verdicts,
                     });

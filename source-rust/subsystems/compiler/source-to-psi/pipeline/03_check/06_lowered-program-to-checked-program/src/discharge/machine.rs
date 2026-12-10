@@ -378,6 +378,7 @@ fn check_prepared_machine(
                 tables,
                 types,
                 ranking_bindings,
+                join_predicates: None,
             };
             goal(&mut goal_ctx, obligation, &row.kind)
         };
