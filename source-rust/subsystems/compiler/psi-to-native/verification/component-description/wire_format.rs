@@ -27,8 +27,24 @@ fn roster_len(
 
 fn read_identity(reader: &mut Reader<'_>) -> Result<String, DescriptionDecodeRejection> {
     let length = reader.u32()? as usize;
-    String::from_utf8(reader.take(length)?.to_vec())
+    let slice = reader.take(length)?;
+    std::str::from_utf8(slice)
+        .map(str::to_owned)
         .map_err(|_| DescriptionDecodeRejection::IdentityInvalid("not utf-8"))
+}
+
+fn for_each_sorted<T: Ord>(items: &[T], mut f: impl FnMut(&T)) {
+    if items.is_sorted() {
+        for item in items {
+            f(item);
+        }
+    } else {
+        let mut refs: Vec<&T> = items.iter().collect();
+        refs.sort_unstable();
+        for item in refs {
+            f(item);
+        }
+    }
 }
 
 fn push_u32(out: &mut Vec<u8>, value: u32) {
@@ -93,7 +109,7 @@ pub fn encode_component_description_checked(
 }
 
 pub fn encode_component_description(description: &ComponentDescription) -> Vec<u8> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(description.artifact_bytes.len().saturating_add(256));
     out.extend_from_slice(DESCRIPTION_MAGIC);
     push_u32(&mut out, description.schema);
     out.push(description.frontier.tag());
@@ -101,26 +117,20 @@ pub fn encode_component_description(description: &ComponentDescription) -> Vec<u
     push_u32(&mut out, description.artifact_bytes.len() as u32);
     out.extend_from_slice(&description.artifact_bytes);
 
-    let mut imports = description.imports.clone();
-    imports.sort();
-    push_u32(&mut out, imports.len() as u32);
-    for slot in &imports {
+    push_u32(&mut out, description.imports.len() as u32);
+    for_each_sorted(&description.imports, |slot| {
         push_u32(&mut out, slot.slot);
         push_identity(&mut out, &slot.requirement_identity);
         out.extend_from_slice(&slot.contract_identity);
-    }
+    });
 
-    let mut exports = description.exports.clone();
-    exports.sort();
-    push_u32(&mut out, exports.len() as u32);
-    for export in &exports {
+    push_u32(&mut out, description.exports.len() as u32);
+    for_each_sorted(&description.exports, |export| {
         push_identity(&mut out, &export.identity);
-    }
+    });
 
-    let mut entries = description.entries.clone();
-    entries.sort();
-    push_u32(&mut out, entries.len() as u32);
-    for entry in &entries {
+    push_u32(&mut out, description.entries.len() as u32);
+    for_each_sorted(&description.entries, |entry| {
         out.push(entry.kind.tag());
         push_identity(&mut out, &entry.identity);
         match entry.evidence {
@@ -130,12 +140,10 @@ pub fn encode_component_description(description: &ComponentDescription) -> Vec<u
                 out.extend_from_slice(&digest);
             }
         }
-    }
+    });
 
-    let mut outgoing = description.outgoing.clone();
-    outgoing.sort();
-    push_u32(&mut out, outgoing.len() as u32);
-    for row in &outgoing {
+    push_u32(&mut out, description.outgoing.len() as u32);
+    for_each_sorted(&description.outgoing, |row| {
         out.push(row.class.tag());
         push_identity(&mut out, &row.identity);
         match row.evidence {
@@ -152,25 +160,19 @@ pub fn encode_component_description(description: &ComponentDescription) -> Vec<u
                 out.extend_from_slice(&digest);
             }
         }
-    }
+    });
 
-    let mut service_bounds = description.service_bounds.clone();
-    service_bounds.sort();
-    push_u32(&mut out, service_bounds.len() as u32);
-    for row in &service_bounds {
+    push_u32(&mut out, description.service_bounds.len() as u32);
+    for_each_sorted(&description.service_bounds, |row| {
         push_identity(&mut out, &row.requirement_identity);
-        let mut bound = row.bound.clone();
-        bound.sort();
-        push_u32(&mut out, bound.len() as u32);
-        for service in &bound {
+        push_u32(&mut out, row.bound.len() as u32);
+        for_each_sorted(&row.bound, |service| {
             push_u64(&mut out, service.get());
-        }
-    }
+        });
+    });
 
-    let mut custody = description.custody.clone();
-    custody.sort();
-    push_u32(&mut out, custody.len() as u32);
-    for row in &custody {
+    push_u32(&mut out, description.custody.len() as u32);
+    for_each_sorted(&description.custody, |row| {
         out.push(row.kind.tag());
         push_identity(&mut out, &row.identity);
         match row.evidence {
@@ -180,12 +182,10 @@ pub fn encode_component_description(description: &ComponentDescription) -> Vec<u
                 out.extend_from_slice(&digest);
             }
         }
-    }
+    });
 
-    let mut providers = description.providers.clone();
-    providers.sort();
-    push_u32(&mut out, providers.len() as u32);
-    for provider in &providers {
+    push_u32(&mut out, description.providers.len() as u32);
+    for_each_sorted(&description.providers, |provider| {
         push_u64(&mut out, provider.report_identity);
         out.extend_from_slice(&provider.plan_digest);
         push_u32(&mut out, provider.plan_input.len() as u32);
@@ -194,24 +194,20 @@ pub fn encode_component_description(description: &ComponentDescription) -> Vec<u
         for requirement in &provider.requirement_identities {
             push_identity(&mut out, requirement);
         }
-    }
+    });
     out.extend_from_slice(&description.provider_closure_digest);
 
-    let mut obligations = description.obligations.clone();
-    obligations.sort();
-    push_u32(&mut out, obligations.len() as u32);
-    for obligation in &obligations {
+    push_u32(&mut out, description.obligations.len() as u32);
+    for_each_sorted(&description.obligations, |obligation| {
         out.push(obligation.kind.tag());
         push_identity(&mut out, &obligation.identity);
         push_identity(&mut out, &obligation.detail);
-    }
+    });
 
-    let mut assumptions = description.assumptions.clone();
-    assumptions.sort();
-    push_u32(&mut out, assumptions.len() as u32);
-    for assumption in &assumptions {
+    push_u32(&mut out, description.assumptions.len() as u32);
+    for_each_sorted(&description.assumptions, |assumption| {
         out.extend_from_slice(assumption);
-    }
+    });
 
     match description.realization_identity {
         Some(identity) => {
@@ -261,17 +257,17 @@ pub fn decode_component_description_with_artifact(
     let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&artifact_bytes)
         .map_err(|_| DescriptionDecodeRejection::Corrupt("embedded artifact did not decode"))?;
 
-    let mut imports = Vec::new();
-    let mut last_import: Option<(u32, String)> = None;
-    for _ in 0..roster_len(&mut reader, "import")? {
+    let import_count = roster_len(&mut reader, "import")?;
+    let mut imports = Vec::with_capacity(import_count);
+    for _ in 0..import_count {
         let slot = reader.u32()?;
         let requirement_identity = read_identity(&mut reader)?;
         let contract_identity = reader.array::<32>()?;
-        let key = (slot, requirement_identity.clone());
-        if last_import.as_ref() >= Some(&key) {
+        if imports.last().is_some_and(|prev: &ImportSlot| {
+            (prev.slot, prev.requirement_identity.as_str()) >= (slot, requirement_identity.as_str())
+        }) {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder("import"));
         }
-        last_import = Some(key);
         imports.push(ImportSlot {
             slot,
             requirement_identity,
@@ -279,20 +275,22 @@ pub fn decode_component_description_with_artifact(
         });
     }
 
-    let mut exports = Vec::new();
-    let mut last_export: Option<String> = None;
-    for _ in 0..roster_len(&mut reader, "export")? {
+    let export_count = roster_len(&mut reader, "export")?;
+    let mut exports = Vec::with_capacity(export_count);
+    for _ in 0..export_count {
         let identity = read_identity(&mut reader)?;
-        if last_export.as_ref() >= Some(&identity) {
+        if exports
+            .last()
+            .is_some_and(|prev: &ExportSurface| prev.identity.as_str() >= identity.as_str())
+        {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder("export"));
         }
-        last_export = Some(identity.clone());
         exports.push(ExportSurface { identity });
     }
 
-    let mut entries = Vec::new();
-    let mut last_entry: Option<(u8, String)> = None;
-    for _ in 0..roster_len(&mut reader, "entry")? {
+    let entry_count = roster_len(&mut reader, "entry")?;
+    let mut entries = Vec::with_capacity(entry_count);
+    for _ in 0..entry_count {
         let kind = ComponentEntryKind::from_tag(reader.byte()?)
             .ok_or(DescriptionDecodeRejection::UnsupportedTag("entry kind"))?;
         let identity = read_identity(&mut reader)?;
@@ -301,11 +299,11 @@ pub fn decode_component_description_with_artifact(
             1 => EntryEvidence::AssumptionBound(reader.array::<32>()?),
             _ => return Err(DescriptionDecodeRejection::UnsupportedTag("entry evidence")),
         };
-        let key = (kind.tag(), identity.clone());
-        if last_entry.as_ref() >= Some(&key) {
+        if entries.last().is_some_and(|prev: &ComponentEntry| {
+            (prev.kind.tag(), prev.identity.as_str()) >= (kind.tag(), identity.as_str())
+        }) {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder("entry"));
         }
-        last_entry = Some(key);
         entries.push(ComponentEntry {
             kind,
             identity,
@@ -313,9 +311,9 @@ pub fn decode_component_description_with_artifact(
         });
     }
 
-    let mut outgoing = Vec::new();
-    let mut last_outgoing: Option<(u8, String)> = None;
-    for _ in 0..roster_len(&mut reader, "outgoing authority")? {
+    let outgoing_count = roster_len(&mut reader, "outgoing authority")?;
+    let mut outgoing = Vec::with_capacity(outgoing_count);
+    for _ in 0..outgoing_count {
         let class = OutgoingAuthorityClass::from_tag(reader.byte()?).ok_or(
             DescriptionDecodeRejection::UnsupportedTag("authority class"),
         )?;
@@ -331,13 +329,13 @@ pub fn decode_component_description_with_artifact(
                 ));
             }
         };
-        let key = (class.tag(), identity.clone());
-        if last_outgoing.as_ref() >= Some(&key) {
+        if outgoing.last().is_some_and(|prev: &OutgoingAuthority| {
+            (prev.class.tag(), prev.identity.as_str()) >= (class.tag(), identity.as_str())
+        }) {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder(
                 "outgoing authority",
             ));
         }
-        last_outgoing = Some(key);
         outgoing.push(OutgoingAuthority {
             class,
             identity,
@@ -345,39 +343,42 @@ pub fn decode_component_description_with_artifact(
         });
     }
 
-    let mut service_bounds = Vec::new();
-    let mut last_bound: Option<(String, Vec<ServiceId>)> = None;
-    for _ in 0..roster_len(&mut reader, "service bound")? {
+    let service_bound_count = roster_len(&mut reader, "service bound")?;
+    let mut service_bounds = Vec::with_capacity(service_bound_count);
+    for _ in 0..service_bound_count {
         let requirement_identity = read_identity(&mut reader)?;
-        let mut bound = Vec::new();
-        let mut last_service: Option<ServiceId> = None;
-        for _ in 0..roster_len(&mut reader, "service bound services")? {
+        let bound_count = roster_len(&mut reader, "service bound services")?;
+        let mut bound = Vec::with_capacity(bound_count);
+        for _ in 0..bound_count {
             let service = ServiceId::new(reader.u64()?)
                 .ok_or(DescriptionDecodeRejection::Corrupt("zero service identity"))?;
-            if last_service >= Some(service) {
+            if bound.last().is_some_and(|prev| *prev >= service) {
                 return Err(DescriptionDecodeRejection::NonCanonicalOrder(
                     "service bound services",
                 ));
             }
-            last_service = Some(service);
             bound.push(service);
         }
-        let key = (requirement_identity.clone(), bound.clone());
-        if last_bound.as_ref() >= Some(&key) {
+        if service_bounds
+            .last()
+            .is_some_and(|prev: &InstallationServiceBound| {
+                (prev.requirement_identity.as_str(), prev.bound.as_slice())
+                    >= (requirement_identity.as_str(), bound.as_slice())
+            })
+        {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder(
                 "service bound",
             ));
         }
-        last_bound = Some(key);
         service_bounds.push(InstallationServiceBound {
             requirement_identity,
             bound,
         });
     }
 
-    let mut custody = Vec::new();
-    let mut last_custody: Option<(u8, String)> = None;
-    for _ in 0..roster_len(&mut reader, "custody")? {
+    let custody_count = roster_len(&mut reader, "custody")?;
+    let mut custody = Vec::with_capacity(custody_count);
+    for _ in 0..custody_count {
         let kind = CustodyKind::from_tag(reader.byte()?)
             .ok_or(DescriptionDecodeRejection::UnsupportedTag("custody kind"))?;
         let identity = read_identity(&mut reader)?;
@@ -390,11 +391,11 @@ pub fn decode_component_description_with_artifact(
                 ));
             }
         };
-        let key = (kind.tag(), identity.clone());
-        if last_custody.as_ref() >= Some(&key) {
+        if custody.last().is_some_and(|prev: &CustodyConstraint| {
+            (prev.kind.tag(), prev.identity.as_str()) >= (kind.tag(), identity.as_str())
+        }) {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder("custody"));
         }
-        last_custody = Some(key);
         custody.push(CustodyConstraint {
             kind,
             identity,
@@ -402,9 +403,9 @@ pub fn decode_component_description_with_artifact(
         });
     }
 
-    let mut providers = Vec::new();
-    let mut last_provider: Option<u64> = None;
-    for _ in 0..roster_len(&mut reader, "provider")? {
+    let provider_count = roster_len(&mut reader, "provider")?;
+    let mut providers = Vec::with_capacity(provider_count);
+    for _ in 0..provider_count {
         let report_identity = reader.u64()?;
         let plan_digest = reader.array::<32>()?;
         let plan_input_length = reader.u32()? as usize;
@@ -416,21 +417,24 @@ pub fn decode_component_description_with_artifact(
         let plan_input = reader.take(plan_input_length)?.to_vec();
         let requirement_count = roster_len(&mut reader, "provider requirement")?;
         let mut requirement_identities = Vec::with_capacity(requirement_count);
-        let mut last_requirement: Option<String> = None;
         for _ in 0..requirement_count {
             let requirement = read_identity(&mut reader)?;
-            if last_requirement.as_ref() >= Some(&requirement) {
+            if requirement_identities
+                .last()
+                .is_some_and(|prev: &String| prev.as_str() >= requirement.as_str())
+            {
                 return Err(DescriptionDecodeRejection::NonCanonicalOrder(
                     "provider requirement",
                 ));
             }
-            last_requirement = Some(requirement.clone());
             requirement_identities.push(requirement);
         }
-        if last_provider >= Some(report_identity) {
+        if providers
+            .last()
+            .is_some_and(|prev: &RetainedProvider| prev.report_identity >= report_identity)
+        {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder("provider"));
         }
-        last_provider = Some(report_identity);
         providers.push(RetainedProvider {
             report_identity,
             plan_digest,
@@ -440,19 +444,22 @@ pub fn decode_component_description_with_artifact(
     }
     let provider_closure_digest = reader.array::<32>()?;
 
-    let mut obligations = Vec::new();
-    let mut last_obligation: Option<(u8, String)> = None;
-    for _ in 0..roster_len(&mut reader, "obligation")? {
+    let obligation_count = roster_len(&mut reader, "obligation")?;
+    let mut obligations = Vec::with_capacity(obligation_count);
+    for _ in 0..obligation_count {
         let kind = ObligationKind::from_tag(reader.byte()?).ok_or(
             DescriptionDecodeRejection::UnsupportedTag("obligation kind"),
         )?;
         let identity = read_identity(&mut reader)?;
         let detail = read_identity(&mut reader)?;
-        let key = (kind.tag(), identity.clone());
-        if last_obligation.as_ref() >= Some(&key) {
+        if obligations
+            .last()
+            .is_some_and(|prev: &InstallationObligation| {
+                (prev.kind.tag(), prev.identity.as_str()) >= (kind.tag(), identity.as_str())
+            })
+        {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder("obligation"));
         }
-        last_obligation = Some(key);
         obligations.push(InstallationObligation {
             kind,
             identity,
@@ -460,14 +467,13 @@ pub fn decode_component_description_with_artifact(
         });
     }
 
-    let mut assumptions = Vec::new();
-    let mut last_assumption: Option<[u8; 32]> = None;
-    for _ in 0..roster_len(&mut reader, "assumption")? {
+    let assumption_count = roster_len(&mut reader, "assumption")?;
+    let mut assumptions = Vec::with_capacity(assumption_count);
+    for _ in 0..assumption_count {
         let assumption = reader.array::<32>()?;
-        if last_assumption >= Some(assumption) {
+        if assumptions.last().is_some_and(|prev| *prev >= assumption) {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder("assumption"));
         }
-        last_assumption = Some(assumption);
         assumptions.push(assumption);
     }
 
