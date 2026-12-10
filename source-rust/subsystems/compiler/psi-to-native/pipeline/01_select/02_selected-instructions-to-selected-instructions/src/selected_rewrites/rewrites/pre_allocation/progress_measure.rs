@@ -12,6 +12,8 @@ use selected_instructions::SelectedFunctions;
 pub(super) struct ProgressMeasure {
     previous: SelectedFunctions,
     contributions: Vec<usize>,
+    last_definitions: Vec<(u64, usize)>,
+    stamp: u64,
 }
 
 impl ProgressMeasure {
@@ -27,7 +29,8 @@ impl ProgressMeasure {
                 .previous
                 .shares_function_storage(&plan.functions, index)
             {
-                self.contributions[index] = function_contribution(function)?;
+                self.contributions[index] =
+                    function_contribution(function, &mut self.last_definitions, &mut self.stamp)?;
             }
             total = total
                 .checked_add(self.contributions[index])
@@ -40,6 +43,8 @@ impl ProgressMeasure {
 
 fn function_contribution(
     function: &SelectedFunction,
+    last_definitions: &mut Vec<(u64, usize)>,
+    stamp: &mut u64,
 ) -> Result<usize, OptimizedPreAllocationCustodyError> {
     let mut total = function.memory_accesses.len();
     let mut add = |units| {
@@ -50,8 +55,18 @@ fn function_contribution(
     };
     // A rank is one plus the position of the latest definition in this block.
     // A live-in ranks zero, including a register last defined in another block.
-    let mut last_definitions = vec![(0usize, 0usize); function.virtual_registers.len()];
-    for (block_index, block) in function.blocks.iter().enumerate() {
+    let vreg_len = function.virtual_registers.len();
+    if last_definitions.len() < vreg_len {
+        last_definitions.resize(vreg_len, (0, 0));
+    }
+    let slots = &mut last_definitions[..vreg_len];
+    for block in &function.blocks {
+        *stamp = stamp.wrapping_add(1);
+        if *stamp == 0 {
+            slots.fill((0, 0));
+            *stamp = 1;
+        }
+        let block_stamp = *stamp;
         for (position, instruction) in block.instructions.iter().enumerate() {
             // A forwarded narrow load replaces its implicit extension with an explicit one.
             if is_narrow_load(instruction.kind) || is_extension_candidate(instruction.kind) {
@@ -66,8 +81,8 @@ fn function_contribution(
             };
             for operand in ranked {
                 if operand.access == RegisterOperandAccess::Use {
-                    let rank = match last_definitions.get(operand.virtual_register.0 as usize) {
-                        Some(&(owner, rank)) if owner == block_index => rank,
+                    let rank = match slots.get(operand.virtual_register.0 as usize) {
+                        Some(&(owner, rank)) if owner == block_stamp => rank,
                         Some(_) => 0,
                         None => last_definition_before(
                             &block.instructions,
@@ -82,10 +97,9 @@ fn function_contribution(
             // Read before writing so a consumer never ranks its own definition.
             for operand in &instruction.operands {
                 if operand.access != RegisterOperandAccess::Use
-                    && let Some(slot) =
-                        last_definitions.get_mut(operand.virtual_register.0 as usize)
+                    && let Some(slot) = slots.get_mut(operand.virtual_register.0 as usize)
                 {
-                    *slot = (block_index, position + 1);
+                    *slot = (block_stamp, position + 1);
                 }
             }
             if is_boolean_reader(instruction.kind) {

@@ -1,0 +1,318 @@
+use structural_validation.omg as sv;
+use progress_measure.omg as pm;
+
+public data TestBufs {
+    inst_refs: [|sv|::InstRefInfo; 3];
+    op_vregs: [u32; 4];
+    succ_blocks: [u32; 2];
+    origins: [|sv|::VregOriginInfo; 2];
+    call_mem_ids: [u32; 2];
+    defined: [bool; 4];
+    target_starts: [u32; 4];
+    target_lens: [u32; 4];
+    targets: [u32; 4];
+    reached: [bool; 4];
+    expanded: [bool; 4];
+    pending: [u32; 4];
+    before_calls: [u32; 3];
+    after_calls: [u32; 3];
+    used: [bool; 3];
+    pm_blocks: [|pm|::PmBlock; 2];
+    pm_insts: [|pm|::PmInstruction; 5];
+    pm_ops: [|pm|::PmOperand; 10];
+    stamps: [u64; 4];
+    ranks: [u64; 4];
+}
+
+public trait StructuralAndProgressTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_structural_references_resolve(
+    bufs: @mutable TestBufs
+)
+    satisfies StructuralAndProgressTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.inst_refs[0u64] = |sv|::InstRefInfo { id: 0u32, operands_start: 0u32, operands_len: 1u32 };
+    bufs.inst_refs[1u64] = |sv|::InstRefInfo { id: 1u32, operands_start: 1u32, operands_len: 2u32 };
+    bufs.inst_refs[2u64] = |sv|::InstRefInfo { id: 2u32, operands_start: 3u32, operands_len: 1u32 };
+    bufs.op_vregs[0u64] = 0u32;
+    bufs.op_vregs[1u64] = 0u32;
+    bufs.op_vregs[2u64] = 1u32;
+    bufs.op_vregs[3u64] = 1u32;
+    bufs.succ_blocks[0u64] = 1u32;
+    bufs.succ_blocks[1u64] = 0u32;
+    bufs.origins[0u64] = |sv|::VregOriginInfo {
+        kind: |sv|::ORIGIN_INST,
+        instruction_id: 0u32,
+        block_id: 0u32,
+        spilled_vreg: 0u32
+    };
+    bufs.origins[1u64] = |sv|::VregOriginInfo {
+        kind: |sv|::ORIGIN_SPILL_ADDR,
+        instruction_id: 1u32,
+        block_id: 0u32,
+        spilled_vreg: 0u32
+    };
+    bufs.call_mem_ids[0u64] = 1u32;
+    bufs.call_mem_ids[1u64] = 2u32;
+    bufs.defined[0u64] = false;
+    bufs.defined[1u64] = false;
+    bufs.defined[2u64] = false;
+    bufs.defined[3u64] = false;
+
+    let ok: u8 = |sv|::references_resolve(
+        true,
+        2u64,
+        0u32,
+        @bufs.inst_refs[..],
+        @bufs.op_vregs[..],
+        @bufs.succ_blocks[..],
+        @bufs.origins[..],
+        @bufs.call_mem_ids[..],
+        @mutable bufs.defined[..]
+    );
+    require_true(ok == |sv|::REF_OK);
+
+    // Duplicate instruction id -> REF_ERR_DUPLICATE_INST_ID
+    bufs.inst_refs[2u64].id = 1u32;
+    bufs.defined[0u64] = false;
+    bufs.defined[1u64] = false;
+    bufs.defined[2u64] = false;
+    let dup: u8 = |sv|::references_resolve(
+        true,
+        2u64,
+        0u32,
+        @bufs.inst_refs[..],
+        @bufs.op_vregs[..],
+        @bufs.succ_blocks[..],
+        @bufs.origins[..],
+        @bufs.call_mem_ids[..],
+        @mutable bufs.defined[..]
+    );
+    require_true(dup == |sv|::REF_ERR_DUPLICATE_INST_ID);
+    bufs.inst_refs[2u64].id = 2u32;
+
+    // Missing call instruction id (3 not defined) -> REF_ERR_MISSING_CALL_OR_MEM
+    bufs.call_mem_ids[1u64] = 3u32;
+    bufs.defined[0u64] = false;
+    bufs.defined[1u64] = false;
+    bufs.defined[2u64] = false;
+    let bad_call: u8 = |sv|::references_resolve(
+        true,
+        2u64,
+        0u32,
+        @bufs.inst_refs[..],
+        @bufs.op_vregs[..],
+        @bufs.succ_blocks[..],
+        @bufs.origins[..],
+        @bufs.call_mem_ids[..],
+        @mutable bufs.defined[..]
+    );
+    require_true(bad_call == |sv|::REF_ERR_MISSING_CALL_OR_MEM);
+}
+
+public machine test_call_reachability_and_promotion_invariants(
+    bufs: @mutable TestBufs
+)
+    satisfies StructuralAndProgressTests::run
+    crashes? Trap
+    terminates?
+{
+    // Call graph: 0 -> [1], 1 -> [2], 2 -> [], 3 -> []
+    bufs.target_starts[0u64] = 0u32;
+    bufs.target_lens[0u64] = 1u32;
+    bufs.target_starts[1u64] = 1u32;
+    bufs.target_lens[1u64] = 1u32;
+    bufs.target_starts[2u64] = 2u32;
+    bufs.target_lens[2u64] = 0u32;
+    bufs.target_starts[3u64] = 2u32;
+    bufs.target_lens[3u64] = 0u32;
+    bufs.targets[0u64] = 1u32;
+    bufs.targets[1u64] = 2u32;
+
+    // Empty after_calls fast path -> true
+    require_true(|sv|::calls_stay_within_reach(
+        @bufs.target_starts[..],
+        @bufs.target_lens[..],
+        @bufs.targets[0u64..2u64],
+        0u32,
+        @bufs.after_calls[0u64..0u64],
+        @mutable bufs.reached[..],
+        @mutable bufs.expanded[..],
+        @mutable bufs.pending[..]
+    ));
+
+    // After inlining 1 into 0, 0 calls [2] -> reachable!
+    bufs.after_calls[0u64] = 2u32;
+    bufs.reached[0u64] = false;
+    bufs.reached[1u64] = false;
+    bufs.reached[2u64] = false;
+    bufs.reached[3u64] = false;
+    bufs.expanded[0u64] = false;
+    bufs.expanded[1u64] = false;
+    bufs.expanded[2u64] = false;
+    bufs.expanded[3u64] = false;
+    require_true(|sv|::calls_stay_within_reach(
+        @bufs.target_starts[..],
+        @bufs.target_lens[..],
+        @bufs.targets[0u64..2u64],
+        0u32,
+        @bufs.after_calls[0u64..1u64],
+        @mutable bufs.reached[..],
+        @mutable bufs.expanded[..],
+        @mutable bufs.pending[..]
+    ));
+
+    // Calling unreachable fn 3 -> rejected!
+    bufs.after_calls[0u64] = 3u32;
+    bufs.reached[0u64] = false;
+    bufs.reached[1u64] = false;
+    bufs.reached[2u64] = false;
+    bufs.reached[3u64] = false;
+    bufs.expanded[0u64] = false;
+    bufs.expanded[1u64] = false;
+    bufs.expanded[2u64] = false;
+    bufs.expanded[3u64] = false;
+    require_true(!|sv|::calls_stay_within_reach(
+        @bufs.target_starts[..],
+        @bufs.target_lens[..],
+        @bufs.targets[0u64..2u64],
+        0u32,
+        @bufs.after_calls[0u64..1u64],
+        @mutable bufs.reached[..],
+        @mutable bufs.expanded[..],
+        @mutable bufs.pending[..]
+    ));
+
+    // Promotion calls_and_entry_unchanged: lockstep match, reordered multiset match, mismatch
+    bufs.before_calls[0u64] = 1u32;
+    bufs.before_calls[1u64] = 2u32;
+    bufs.before_calls[2u64] = 1u32;
+    bufs.after_calls[0u64] = 1u32;
+    bufs.after_calls[1u64] = 2u32;
+    bufs.after_calls[2u64] = 1u32;
+    require_true(|sv|::calls_and_entry_unchanged(0u32, 0u32, @bufs.before_calls[..], @bufs.after_calls[..], @mutable bufs.used[..]));
+
+    // Reordered multiset [2, 1, 1] -> matches via fallback
+    bufs.after_calls[0u64] = 2u32;
+    bufs.after_calls[1u64] = 1u32;
+    bufs.after_calls[2u64] = 1u32;
+    bufs.used[0u64] = false;
+    bufs.used[1u64] = false;
+    bufs.used[2u64] = false;
+    require_true(|sv|::calls_and_entry_unchanged(0u32, 0u32, @bufs.before_calls[..], @bufs.after_calls[..], @mutable bufs.used[..]));
+
+    // Wrong multiplicity [2, 2, 1] -> rejects
+    bufs.after_calls[1u64] = 2u32;
+    bufs.used[0u64] = false;
+    bufs.used[1u64] = false;
+    bufs.used[2u64] = false;
+    require_true(!|sv|::calls_and_entry_unchanged(0u32, 0u32, @bufs.before_calls[..], @bufs.after_calls[..], @mutable bufs.used[..]));
+}
+
+public machine test_progress_measure_ranks_and_block_resets(
+    bufs: @mutable TestBufs
+)
+    satisfies StructuralAndProgressTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exact mirror of `ranks_reset_at_block_entry_and_follow_each_function_revision` in progress_measure.rs:
+    // Block 0: 3 calls each reading & defining v0 -> ranks 0 + 1 + 2 = 3
+    // Block 1: 2 calls each reading & defining v0 -> ranks reset at block entry -> 0 + 1 = 1
+    // Total across blocks = 4 (plus 0 memory accesses).
+    let call_inst: |pm|::PmInstruction = |pm|::PmInstruction {
+        operands_start: 0u32,
+        operands_len: 2u32,
+        is_narrow_load: false,
+        is_extension_candidate: false,
+        is_call_consumer: true,
+        is_fold_consumer: false,
+        is_boolean_reader: false,
+        is_compare_publisher: false,
+        implicit_uses_len: 0u32
+    };
+    bufs.pm_ops[0u64] = |pm|::PmOperand { vreg: 0u32, access: |pm|::ACCESS_USE };
+    bufs.pm_ops[1u64] = |pm|::PmOperand { vreg: 0u32, access: |pm|::ACCESS_DEF };
+    bufs.pm_insts[0u64] = call_inst;
+    bufs.pm_insts[1u64] = call_inst;
+    bufs.pm_insts[2u64] = call_inst;
+    bufs.pm_insts[3u64] = call_inst;
+    bufs.pm_insts[4u64] = call_inst;
+
+    bufs.pm_blocks[0u64] = |pm|::PmBlock {
+        insts_start: 0u32,
+        insts_len: 3u32,
+        term_is_branch_reader: false,
+        term_implicit_uses_len: 0u32
+    };
+    bufs.pm_blocks[1u64] = |pm|::PmBlock {
+        insts_start: 3u32,
+        insts_len: 2u32,
+        term_is_branch_reader: false,
+        term_implicit_uses_len: 0u32
+    };
+    bufs.stamps[0u64] = 0u64;
+    bufs.stamps[1u64] = 0u64;
+    bufs.stamps[2u64] = 0u64;
+    bufs.stamps[3u64] = 0u64;
+
+    let r1: |pm|::ContributionResult = |pm|::function_contribution(
+        0u64,
+        @bufs.pm_blocks[..],
+        @bufs.pm_insts[..],
+        @bufs.pm_ops[0u64..2u64],
+        0u64,
+        @mutable bufs.stamps[..],
+        @mutable bufs.ranks[..]
+    );
+    require_true(r1.ok && r1.total == 4u64 && r1.next_stamp == 2u64);
+
+    // Reusing stamps WITHOUT zeroing (starting at r1.next_stamp) with fallback vreg u32::MAX + branch reader bonus (2) + mem accesses (3)
+    bufs.pm_ops[0u64].vreg = 4294967295u32;
+    bufs.pm_ops[1u64].vreg = 4294967295u32;
+    bufs.pm_blocks[1u64].term_is_branch_reader = true;
+    bufs.pm_blocks[1u64].term_implicit_uses_len = 2u32;
+    let r2: |pm|::ContributionResult = |pm|::function_contribution(
+        3u64,
+        @bufs.pm_blocks[..],
+        @bufs.pm_insts[..],
+        @bufs.pm_ops[0u64..2u64],
+        r1.next_stamp,
+        @mutable bufs.stamps[..],
+        @mutable bufs.ranks[..]
+    );
+    // 3 (mem) + 4 (ranks) + 2 (branch reader implicit uses) = 9
+    require_true(r2.ok && r2.total == 9u64 && r2.next_stamp == 4u64);
+}
