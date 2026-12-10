@@ -1,0 +1,169 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/terminators/structural_return.rs.
+// Range-scoped sorted affine-frontier matching on structural returns,
+// destination vacancy checks, and cleanup-action conflict detection.
+
+public const MAX_RET_FRONTIER: u64 = 8u64;
+
+public data ReturnFrontierRow [copy] {
+    place_id: u64;
+    path_tag: u64;
+}
+
+public data FrontierMatchResult [copy] {
+    matches: bool;
+    rows_inspected: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= a
+    ensures result <= b
+{
+    transition (a < b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine lower_bound_place(
+    rows: [ReturnFrontierRow; 8],
+    lo: u64,
+    hi: u64,
+    place_id: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= MAX_RET_FRONTIER
+    terminates by fuel
+{
+    transition (lo >= hi || fuel == 0u64) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition (rows[mid].place_id < place_id) {
+                true -> lower_bound_place(rows, mid + 1u64, hi, place_id, fuel - 1u64),
+                false -> lower_bound_place(rows, lo, mid, place_id, fuel - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors range-scoped check: `live_affine_frontier.range(frontier_place_start(place)..)`
+// verifies that `place` has NO live frontier rows in O(log N).
+public machine destination_frontier_is_vacant(
+    rows: [ReturnFrontierRow; 8],
+    len: u64,
+    place_id: u64
+) -> bool {
+    let clamped: u64 = min_u64(len, MAX_RET_FRONTIER);
+    let raw_start: u64 = lower_bound_place(rows, 0u64, clamped, place_id, MAX_RET_FRONTIER);
+    let start: u64 = min_u64(raw_start, MAX_RET_FRONTIER);
+    transition (start >= clamped || start >= MAX_RET_FRONTIER) {
+        true -> true,
+        false -> {
+            rows[start].place_id != place_id
+        }
+    }
+}
+
+// Mirrors range-scoped structural-return frontier check:
+// compares the slice of `live` entries for `source_place` against `expected`
+// in O(log N + K), breaking as soon as `place_id` advances past `source_place`.
+public machine frontier_matches_expected_for_place(
+    live: [ReturnFrontierRow; 8],
+    live_len: u64,
+    source_place: u64,
+    expected: [ReturnFrontierRow; 8],
+    expected_len: u64
+) -> FrontierMatchResult {
+    let clamped_live: u64 = min_u64(live_len, MAX_RET_FRONTIER);
+    let clamped_exp: u64 = min_u64(expected_len, MAX_RET_FRONTIER);
+    let raw_start: u64 = lower_bound_place(live, 0u64, clamped_live, source_place, MAX_RET_FRONTIER);
+    let start: u64 = min_u64(raw_start, MAX_RET_FRONTIER);
+    compare_place_slice(live, start, clamped_live, source_place, expected, 0u64, clamped_exp, 0u64)
+}
+
+machine sat_inc_ret(
+    n: u64
+) -> u64
+    requires n <= MAX_RET_FRONTIER
+    ensures result <= MAX_RET_FRONTIER
+{
+    transition (n < MAX_RET_FRONTIER) {
+        true -> {
+            n + 1u64
+        },
+        false -> MAX_RET_FRONTIER
+    }
+}
+
+machine compare_place_slice(
+    live: [ReturnFrontierRow; 8],
+    live_pos: u64,
+    live_len: u64,
+    source_place: u64,
+    expected: [ReturnFrontierRow; 8],
+    exp_pos: u64,
+    exp_len: u64,
+    inspected: u64
+) -> FrontierMatchResult
+    requires live_pos <= MAX_RET_FRONTIER
+    requires exp_pos <= MAX_RET_FRONTIER
+    requires inspected <= MAX_RET_FRONTIER
+    terminates by MAX_RET_FRONTIER - live_pos
+{
+    transition (live_pos >= live_len || live_pos >= MAX_RET_FRONTIER) {
+        true -> FrontierMatchResult { matches: exp_pos == exp_len, rows_inspected: inspected },
+        false -> {
+            let cur: ReturnFrontierRow = live[live_pos];
+            let next_insp: u64 = sat_inc_ret(inspected);
+            transition (cur.place_id != source_place) {
+                true -> FrontierMatchResult { matches: exp_pos == exp_len, rows_inspected: next_insp },
+                false -> {
+                    transition (exp_pos >= exp_len || exp_pos >= MAX_RET_FRONTIER) {
+                        true -> FrontierMatchResult { matches: false, rows_inspected: next_insp },
+                        false -> {
+                            let exp_row: ReturnFrontierRow = expected[exp_pos];
+                            transition (cur.place_id != exp_row.place_id || cur.path_tag != exp_row.path_tag) {
+                                true -> FrontierMatchResult { matches: false, rows_inspected: next_insp },
+                                false -> compare_place_slice(live, live_pos + 1u64, live_len, source_place, expected, exp_pos + 1u64, exp_len, next_insp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `cleanup_actions.iter().any(|action| action.place() == *source)`.
+public machine cleanup_touches_source(
+    action_places: [u64; 8],
+    action_count: u64,
+    source_place: u64
+) -> bool {
+    cleanup_scan(action_places, 0u64, action_count, source_place)
+}
+
+machine cleanup_scan(
+    action_places: [u64; 8],
+    idx: u64,
+    count: u64,
+    source_place: u64
+) -> bool
+    requires idx <= MAX_RET_FRONTIER
+    terminates by MAX_RET_FRONTIER - idx
+{
+    transition (idx >= count || idx >= MAX_RET_FRONTIER) {
+        true -> false,
+        false -> {
+            transition (action_places[idx] == source_place) {
+                true -> true,
+                false -> cleanup_scan(action_places, idx + 1u64, count, source_place)
+            }
+        }
+    }
+}

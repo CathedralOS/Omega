@@ -1,0 +1,164 @@
+// Unit tests for interpreter/terminators: lazy successor arg selection,
+// frontier lower bounds, return completion & opened-owner installation, and
+// range-scoped structural-return frontier checks.
+
+use return_completion.omg as rc;
+use structural_return.omg as sr;
+use terminator_dispatch.omg as td;
+
+public trait InterpreterTerminatorsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_terminator_dispatch_and_bounds()
+    satisfies InterpreterTerminatorsTests::run
+    crashes? Trap
+    terminates?
+{
+    let plain: |td|::EdgeStructArg = |td|::EdgeStructArg { place_id: 1u64, has_runtime_index: false };
+    let dyn_arg: |td|::EdgeStructArg = |td|::EdgeStructArg { place_id: 2u64, has_runtime_index: true };
+
+    // Static-only structural arguments avoid cloning completely.
+    let no_clone: |td|::SuccessorSelection = |td|::prepare_successor_arguments([plain, plain, plain, plain, plain, plain, plain, plain], 3u64);
+    assert_true(!no_clone.cloned_args && no_clone.runtime_resolved_count == 0u64);
+
+    // Dynamic index triggers clone & resolves exactly the dynamic arguments.
+    let with_dyn: |td|::SuccessorSelection = |td|::prepare_successor_arguments([plain, dyn_arg, dyn_arg, plain, plain, plain, plain, plain], 3u64);
+    assert_true(with_dyn.cloned_args && with_dyn.runtime_resolved_count == 2u64);
+
+    // Strictly ascending live claim lower bound passes; unsorted or missing fails.
+    let live: [u64; 8] = [5u64, 10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let ok_bound: [u64; 8] = [5u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let bad_order: [u64; 8] = [20u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let missing_claim: [u64; 8] = [5u64, 99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|td|::holds_frontier_lower_bound(ok_bound, 2u64, live, 3u64));
+    assert_true(!|td|::holds_frontier_lower_bound(bad_order, 2u64, live, 3u64));
+    assert_true(!|td|::holds_frontier_lower_bound(missing_claim, 2u64, live, 3u64));
+}
+
+machine test_return_completion_and_opened_owner()
+    satisfies InterpreterTerminatorsTests::run
+    crashes? Trap
+    terminates?
+{
+    let no_norm: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
+        |rc|::CALLER_NO_NORMAL,
+        |rc|::RET_VAL_UNIT,
+        0u64,
+        0u64,
+        false,
+        false,
+        0u64,
+        0u64,
+        false,
+        false
+    );
+    assert_true(no_norm.status == |rc|::COMP_NO_NORMAL_RETURNED);
+
+    let unsettled: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
+        |rc|::CALLER_SCALAR,
+        |rc|::RET_VAL_SCALAR,
+        1u64,
+        0u64,
+        false,
+        false,
+        7u64,
+        0u64,
+        false,
+        false
+    );
+    assert_true(unsettled.status == |rc|::COMP_UNSETTLED_FRONTIER);
+
+    // Pure-scalar return skips retired-home vec allocation.
+    let scalar_ok: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
+        |rc|::CALLER_SCALAR,
+        |rc|::RET_VAL_SCALAR,
+        0u64,
+        0u64,
+        false,
+        false,
+        7u64,
+        0u64,
+        false,
+        false
+    );
+    assert_true(scalar_ok.status == |rc|::COMP_OK && scalar_ok.skipped_empty_retire_vec && scalar_ok.installed_type == 7u64);
+
+    // Opened-owner structural return rebinds to public_owner_type and refuses byte/view bindings.
+    let opened_ok: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
+        |rc|::CALLER_STRUCTURAL,
+        |rc|::RET_VAL_STRUCTURAL,
+        0u64,
+        0u64,
+        true,
+        true,
+        10u64,
+        20u64,
+        false,
+        false
+    );
+    assert_true(opened_ok.status == |rc|::COMP_OK && opened_ok.recorded_package_owner && opened_ok.installed_type == 20u64);
+
+    let opened_bad: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
+        |rc|::CALLER_STRUCTURAL,
+        |rc|::RET_VAL_STRUCTURAL,
+        0u64,
+        0u64,
+        true,
+        true,
+        10u64,
+        20u64,
+        true,
+        false
+    );
+    assert_true(opened_bad.status == |rc|::COMP_MALFORMED);
+}
+
+machine test_structural_return_range_frontier()
+    satisfies InterpreterTerminatorsTests::run
+    crashes? Trap
+    terminates?
+{
+    let r0: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 1u64, path_tag: 10u64 };
+    let r1: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 5u64, path_tag: 1u64 };
+    let r2: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 5u64, path_tag: 2u64 };
+    let r3: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 9u64, path_tag: 7u64 };
+    let z: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 0u64, path_tag: 0u64 };
+    let live: [|sr|::ReturnFrontierRow; 8] = [r0, r1, r2, r3, z, z, z, z];
+
+    // Destination place 4 is vacant; place 5 is occupied.
+    assert_true(|sr|::destination_frontier_is_vacant(live, 4u64, 4u64));
+    assert_true(!|sr|::destination_frontier_is_vacant(live, 4u64, 5u64));
+
+    // Range check for place 5 inspects r1, r2, and breaks at r3 (3 rows, skipping r0).
+    let exp_ok: [|sr|::ReturnFrontierRow; 8] = [r1, r2, z, z, z, z, z, z];
+    let hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(live, 4u64, 5u64, exp_ok, 2u64);
+    assert_true(hit.matches && hit.rows_inspected == 3u64);
+
+    // Extra expected row fails mismatch cleanly.
+    let exp_bad: [|sr|::ReturnFrontierRow; 8] = [r1, z, z, z, z, z, z, z];
+    let miss: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(live, 4u64, 5u64, exp_bad, 1u64);
+    assert_true(!miss.matches);
+
+    // Cleanup action touching returned source place is rejected.
+    let acts: [u64; 8] = [1u64, 5u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|sr|::cleanup_touches_source(acts, 3u64, 5u64));
+    assert_true(!|sr|::cleanup_touches_source(acts, 3u64, 4u64));
+}

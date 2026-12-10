@@ -155,22 +155,32 @@ impl TerminalExecution<'_> {
             structural_arguments,
             cleanup_actions,
         } = successor;
-        let mut selected_arguments = structural_arguments.to_vec();
-        for (declared, selected) in structural_arguments.iter().zip(&mut selected_arguments) {
-            if declared
+        let mut selected_arguments;
+        let structural_arguments = if structural_arguments.iter().any(|declared| {
+            declared
                 .path
                 .iter()
                 .any(|segment| segment.runtime_index().is_some())
-            {
-                self.select_runtime_projection(
-                    declared.place,
-                    self.live_structural_type(declared.place)?,
-                    &declared.path,
-                    &mut selected.path,
-                )?;
+        }) {
+            selected_arguments = structural_arguments.to_vec();
+            for (declared, selected) in structural_arguments.iter().zip(&mut selected_arguments) {
+                if declared
+                    .path
+                    .iter()
+                    .any(|segment| segment.runtime_index().is_some())
+                {
+                    self.select_runtime_projection(
+                        declared.place,
+                        self.live_structural_type(declared.place)?,
+                        &declared.path,
+                        &mut selected.path,
+                    )?;
+                }
             }
-        }
-        let structural_arguments = selected_arguments.as_slice();
+            selected_arguments.as_slice()
+        } else {
+            structural_arguments
+        };
         let bindings = self
             .prepare_block_bindings(edge, target, scalars, structural_arguments)
             .map_err(|error| {
@@ -207,8 +217,11 @@ impl TerminalExecution<'_> {
         else {
             unreachable!("dispatched settle_conditional")
         };
-        let condition = self.scalar_value(*condition)?;
-        let TerminalScalarValue::Boolean(condition) = condition else {
+        let condition = self
+            .values
+            .get(condition)
+            .ok_or(TerminalInterpretError::VerifiedValueMissing(*condition))?;
+        let TerminalScalarValue::Boolean(condition) = *condition else {
             return Err(malformed());
         };
         let successor = if condition { when_true } else { when_false };

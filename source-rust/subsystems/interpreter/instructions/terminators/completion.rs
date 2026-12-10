@@ -91,17 +91,21 @@ impl TerminalExecution<'_> {
                     claims: self.live_claims.keys().copied().collect(),
                 });
             }
-            let retired: Vec<_> = self
-                .structural_values
-                .values()
-                .chain(self.linear_homes.values())
-                .map(Into::into)
-                .collect();
-            self.retire_plain_locals();
-            self.structural_values.clear();
-            self.linear_homes.clear();
-            for root in retired {
-                self.queue_retired_descriptor_home(root);
+            if !self.structural_values.is_empty() || !self.linear_homes.is_empty() {
+                let retired: Vec<_> = self
+                    .structural_values
+                    .values()
+                    .chain(self.linear_homes.values())
+                    .map(Into::into)
+                    .collect();
+                self.retire_plain_locals();
+                self.structural_values.clear();
+                self.linear_homes.clear();
+                for root in retired {
+                    self.queue_retired_descriptor_home(root);
+                }
+            } else {
+                self.retire_plain_locals();
             }
             self.collect_retired_descriptor_storage(Some(&continuation));
         }
@@ -275,18 +279,21 @@ impl TerminalExecution<'_> {
                 if completed.destination.as_ref() != Some(result) {
                     return Err(malformed());
                 }
-                let program = std::sync::Arc::clone(&self.program);
-                let public_owner = opened_owner
-                    .map(|id| {
+                let program;
+                let public_owner = if let Some(id) = opened_owner {
+                    program = std::sync::Arc::clone(&self.program);
+                    Some(
                         program
                             .catalogs
                             .execution
                             .callables
                             .contract(id)
                             .and_then(|contract| contract.proof_result.structural())
-                            .ok_or_else(malformed)
-                    })
-                    .transpose()?;
+                            .ok_or_else(malformed)?,
+                    )
+                } else {
+                    None
+                };
                 match &completed.value {
                     TerminalExecutionResult::Structural(returned) => {
                         if let Some(pending) = profile_completion {
