@@ -1,10 +1,11 @@
 use semantic_vocabulary::{Proposition, ScalarTerm, ValueId};
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ops::Bound;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
+use crate::descriptors::descriptor_results::FlatIdMap;
 use crate::substitution::{substitute_proposition_values, substitute_scalar_term_values};
 
 const RANK_SPACING: u64 = 1 << 20;
@@ -26,6 +27,9 @@ impl SharedPremise {
     }
 
     pub(crate) fn mentions_any(&self, definitions: &[ValueId]) -> bool {
+        if definitions.is_empty() || self.0.values.is_empty() {
+            return false;
+        }
         definitions
             .iter()
             .any(|value| self.0.values.binary_search(value).is_ok())
@@ -107,8 +111,9 @@ impl PremiseTable {
         let closed = proposition.visit_value_ids(|value| values.push(value));
         values.sort_unstable();
         values.dedup();
+        let empty_substitutions: &[(ValueId, ScalarTerm)] = &[];
         let substitution_stable =
-            substitute_proposition_values(&proposition, &BTreeMap::new()) == proposition;
+            substitute_proposition_values(&proposition, empty_substitutions) == proposition;
         let premise = SharedPremise(Arc::new(PremiseRow {
             proposition,
             values,
@@ -154,12 +159,12 @@ impl PremiseTable {
         bindings: &[(ValueId, ScalarTerm)],
         parameters: &[ValueId],
     ) -> Vec<SharedPremise> {
-        let mut substitutions = BTreeMap::new();
+        let mut substitutions = FlatIdMap::new();
         for (parameter, actual) in bindings {
-            if let ScalarTerm::Value { id, scalar_type } = actual {
-                substitutions
-                    .entry(*id)
-                    .or_insert_with(|| ScalarTerm::value(*parameter, *scalar_type));
+            if let ScalarTerm::Value { id, scalar_type } = actual
+                && !substitutions.contains_key(id)
+            {
+                substitutions.insert(*id, ScalarTerm::value(*parameter, *scalar_type));
             }
         }
         let surviving =
