@@ -49,6 +49,11 @@ fn main() -> Result<(), String> {
     };
     rows.push(format!("application\t{}", app.name.as_str()));
     let selections = &evaluated.configuration.config.settings.optimizations;
+    let mask = selections
+        .as_slice()
+        .iter()
+        .fold(0u64, |bits, rule| bits | (1u64 << (*rule as u8)));
+    rows.push(format!("optimization-mask\t{mask}"));
     for rule in selections.as_slice() {
         rows.push(format!("optimization\t{}", rule.build_case_name()));
     }

@@ -104,6 +104,7 @@ def main():
               'plan_sha256': construct.digest((work / 'frozen.tsv').read_bytes()),
               'selected_source_count': sum(row[0] == 'source' for row in frozen_plan),
               'product_edges': len(manifest['edges']),
+              'optimization_mask': next(int(row[1]) for row in frozen_plan if row[0] == 'optimization-mask'),
               'optimization_selections': [row[1] for row in frozen_plan if row[0] == 'optimization']}
     (work / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report))
