@@ -1,0 +1,197 @@
+// Tests for `backend_isa_x86_64` core: ieee_float, hosted_kernel, and frame_protocol.
+
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/aarch64_features.omg as af;
+use {backend_calling_conventions}/frame_unwind.omg as fu;
+use {backend_target_x86_64}/frame_protocol.omg as tfp;
+use {backend_target_x86_64}/physical_model.omg as pm;
+use {backend_target_x86_64}/inspection.omg as insp;
+use {backend_target_x86_64}/write_line.omg as wl;
+use ieee_float.omg as ifl;
+use hosted_kernel.omg as hk;
+use frame_protocol.omg as fp;
+
+public data IsaX86Bufs {
+    prologue: [u8; 256];
+    epilogue: [u8; 256];
+    p_steps: [|fu|::FrameProtocolStep; 32];
+    e_steps: [|fu|::FrameProtocolStep; 32];
+    wl_buf: [u8; 128];
+}
+
+public trait IsaX86Tests {
+    machine run(
+        bufs: @mutable IsaX86Bufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data IsaX86TestFn = machine(bufs: @mutable IsaX86Bufs) crashes? Trap terminates?;
+
+public machine with_isa_x86_bufs<const Test: IsaX86TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: IsaX86Bufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine test_mxcsr_and_hosted_kernel(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    // IEEE float MXCSR encodings: 0, 4, 127, 128, 0x1234, and 0x8000_0000 reject.
+    assert_true(|ifl|::OMEGA_CANONICAL_MXCSR == 8064u32);
+    let st4: |ifl|::MxcsrEncoded = |ifl|::encode_stmxcsr_rsp_displacement(4u32);
+    assert_true(st4.ok && st4.len == 5u8 && st4.bytes[0u64] == 15u8 && st4.bytes[1u64] == 174u8 && st4.bytes[2u64] == 92u8 && st4.bytes[3u64] == 36u8
+        && st4.bytes[4u64] == 4u8);
+    let ld0: |ifl|::MxcsrEncoded = |ifl|::encode_ldmxcsr_rsp_displacement(0u32);
+    assert_true(ld0.ok && ld0.len == 4u8 && ld0.bytes[2u64] == 20u8 && ld0.bytes[3u64] == 36u8);
+    let st127: |ifl|::MxcsrEncoded = |ifl|::encode_stmxcsr_rsp_displacement(127u32);
+    assert_true(st127.ok && st127.len == 5u8 && st127.bytes[4u64] == 127u8);
+    let st128: |ifl|::MxcsrEncoded = |ifl|::encode_stmxcsr_rsp_displacement(128u32);
+    assert_true(st128.ok && st128.len == 8u8 && st128.bytes[2u64] == 156u8 && st128.bytes[4u64] == 128u8 && st128.bytes[5u64] == 0u8);
+    let ld_big: |ifl|::MxcsrEncoded = |ifl|::encode_ldmxcsr_rsp_displacement(4660u32);
+    assert_true(ld_big.ok && ld_big.len == 8u8 && ld_big.bytes[2u64] == 148u8 && ld_big.bytes[4u64] == 52u8 && ld_big.bytes[5u64] == 18u8);
+    assert_true(!|ifl|::encode_stmxcsr_rsp_displacement(2147483648u32).ok);
+
+    // Hosted Darwin & Linux read-byte sequences independently decoded by target-x86_64::inspection.
+    let darwin_rb: [u8; 67] = |hk|::encode_darwin_read_byte_to_stack(16u32, 20u32);
+    let d_mac: |insp|::OptU32 = |insp|::decode_x86_64_selected_hosted_read_byte(|tp|::target_macos_x64(), @darwin_rb[..]);
+    assert_true(d_mac.some && d_mac.value == 16u32);
+    assert_true(!|insp|::decode_x86_64_selected_hosted_read_byte(|tp|::target_linux_x64(), @darwin_rb[..]).some);
+
+    let linux_rb: [u8; 62] = |hk|::encode_linux_read_byte_to_stack(32u32, 36u32);
+    let d_lin: |insp|::OptU32 = |insp|::decode_x86_64_selected_hosted_read_byte(|tp|::target_linux_x64(), @linux_rb[..]);
+    assert_true(d_lin.some && d_lin.value == 32u32);
+
+    // Hosted Linux write_line literal independently decoded by target-x86_64::write_line.
+    let msg: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8]; // "hello"
+    let wle: |hk|::WriteLineEncoded = |hk|::encode_linux_write_line_literal(@msg[..], @mutable bufs.wl_buf[..]);
+    assert_true(wle.ok && wle.total_len == 58u64 && wle.data_start == 52u64 && wle.data_end == 58u64);
+    let wld: |wl|::WriteLineDecode = |wl|::decode(@bufs.wl_buf[0u64..58u64]);
+    assert_true(wld.ok && wld.literal_start == 52u64 && wld.literal_end == 57u64);
+    assert_true(bufs.wl_buf[52u64] == 104u8 && bufs.wl_buf[57u64] == 10u8);
+}
+
+machine test_frame_protocol_and_memory_encoders(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    let id_ok: [u8; 32] = |af|::digest32_zero();
+    mutable id_bad: [u8; 32] = id_ok;
+    id_bad[0u64] = 1u8;
+
+    // Unprobed frame with GPR (rbx, r12) + XMM (xmm6) callee-saved slots.
+    let probe0: |tfp|::X86_64StackProbe = |tfp|::X86_64StackProbe { interval_bytes: 4096u64, touches: 0u32 };
+    let slots: [|tfp|::X86_64FrameSlot; 3] = [
+        |tfp|::X86_64FrameSlot {
+            view_id: |pm|::VIEW_RBX,
+            offset_bytes: 0u64,
+            size_bytes: 8u64
+        },
+        |tfp|::X86_64FrameSlot {
+            view_id: |pm|::VIEW_R12,
+            offset_bytes: 8u64,
+            size_bytes: 8u64
+        },
+        |tfp|::X86_64FrameSlot {
+            view_id: |pm|::VIEW_XMM0_BASE + 6u16,
+            offset_bytes: 16u64,
+            size_bytes: 16u64
+        }
+    ];
+    let fr: |fp|::EncodedFrameResult = |fp|::encode_system_v_amd64_frame_protocol(
+        @id_ok,
+        @id_ok,
+        48u64,
+        probe0,
+        @slots[..],
+        @mutable bufs.prologue[..],
+        @mutable bufs.epilogue[..],
+        @mutable bufs.p_steps[..],
+        @mutable bufs.e_steps[..]
+    );
+    assert_true(fr.error == |fp|::ISA_FRAME_OK && fr.prologue_step_count == 4u64 && fr.epilogue_step_count == 4u64);
+    assert_true(bufs.p_steps[0u64].effect.kind == |fu|::FRAME_EFF_ADJUST_STACK && bufs.p_steps[0u64].effect.bytes_or_offset == 48u32);
+    assert_true(bufs.p_steps[1u64].effect.kind == |fu|::FRAME_EFF_REGISTER && bufs.p_steps[1u64].effect.first.wire_class == |na|::REG_CLASS_X86_GPR
+        && bufs.p_steps[1u64].effect.first.index == 3u8);
+    assert_true(bufs.p_steps[3u64].effect.kind == |fu|::FRAME_EFF_REGISTER && bufs.p_steps[3u64].effect.first.wire_class == |na|::REG_CLASS_X86_XMM
+        && bufs.p_steps[3u64].effect.first.index == 6u8);
+    // Epilogue restores slots in reverse order (xmm6 first), then adjusts stack.
+    assert_true(bufs.e_steps[0u64].effect.first.wire_class == |na|::REG_CLASS_X86_XMM && bufs.e_steps[0u64].effect.first.index == 6u8);
+    assert_true(bufs.e_steps[3u64].effect.kind == |fu|::FRAME_EFF_ADJUST_STACK && bufs.e_steps[3u64].effect.bytes_or_offset == 48u32);
+
+    // Probed frame (6000 bytes => 2 touches: 4096 + 1904, 4 prologue steps + 1 epilogue step).
+    let probe2: |tfp|::X86_64StackProbe = |tfp|::X86_64StackProbe { interval_bytes: 4096u64, touches: 2u32 };
+    let empty_slots: [|tfp|::X86_64FrameSlot; 0] = [];
+    let fr2: |fp|::EncodedFrameResult = |fp|::encode_system_v_amd64_frame_protocol(
+        @id_ok,
+        @id_ok,
+        6000u64,
+        probe2,
+        @empty_slots[..],
+        @mutable bufs.prologue[..],
+        @mutable bufs.epilogue[..],
+        @mutable bufs.p_steps[..],
+        @mutable bufs.e_steps[..]
+    );
+    assert_true(fr2.error == |fp|::ISA_FRAME_OK && fr2.prologue_step_count == 4u64 && fr2.epilogue_step_count == 1u64);
+    assert_true(bufs.p_steps[0u64].effect.bytes_or_offset == 4096u32 && bufs.p_steps[1u64].effect.kind == |fu|::FRAME_EFF_UNCHANGED && bufs.p_steps[2u64].effect.bytes_or_offset == 1904u32
+        && bufs.p_steps[3u64].effect.kind == |fu|::FRAME_EFF_UNCHANGED);
+
+    // Frame/pointer memory transfers (GPR 1/2/4/8, SSE2 XMM 4/8/16, VEX XMM 4/8/16) and width rejection.
+    let m_gpr8: |fp|::SmallEncoded = |fp|::encode_x86_64_frame_memory(@id_ok, @id_ok, |pm|::VIEW_R12, 16u32, 8u8, true);
+    assert_true(m_gpr8.error == |fp|::ISA_FRAME_OK && m_gpr8.len == 5u8 && m_gpr8.bytes[0u64] == 76u8 && m_gpr8.bytes[1u64] == 139u8);
+    let m_vex16: |fp|::SmallEncoded = |fp|::encode_vex_frame_memory_signed(@id_ok, @id_ok, |pm|::VIEW_XMM0_BASE + 9u16, 32i32, 16u8, false);
+    assert_true(m_vex16.error == |fp|::ISA_FRAME_OK && m_vex16.bytes[0u64] == 197u8 && m_vex16.bytes[2u64] == 17u8);
+    let m_ptr: |fp|::SmallEncoded = |fp|::encode_x86_64_pointer_memory(@id_ok, @id_ok, |pm|::VIEW_RAX, |pm|::VIEW_R13, 0u32, 1u8, true, false);
+    assert_true(m_ptr.error == |fp|::ISA_FRAME_OK && m_ptr.len == 5u8);
+    assert_true(|fp|::encode_x86_64_frame_memory(@id_ok, @id_ok, |pm|::VIEW_RAX, 0u32, 16u8, true).error == |fp|::ISA_FRAME_ERR_UNSUPPORTED_WIDTH);
+    assert_true(|fp|::encode_x86_64_frame_memory(@id_ok, @id_ok, |pm|::VIEW_XMM0_BASE, 0u32, 2u8, true).error == |fp|::ISA_FRAME_ERR_UNSUPPORTED_WIDTH);
+    assert_true(|fp|::encode_x86_64_frame_memory(@id_bad, @id_ok, |pm|::VIEW_RAX, 0u32, 8u8, true).error == |fp|::ISA_FRAME_ERR_MODEL_MISMATCH);
+
+    let ic: |fp|::SmallEncoded = |fp|::encode_x86_64_integer_constant(@id_ok, @id_ok, |pm|::VIEW_R11, 1311768467463790320u64);
+    assert_true(ic.error == |fp|::ISA_FRAME_OK && ic.len == 10u8 && ic.bytes[0u64] == 73u8 && ic.bytes[1u64] == 187u8 && ic.bytes[2u64] == 240u8);
+
+    // Aligned frame address round-trip via validate_frame_address.
+    let fa: |fp|::SmallEncoded = |fp|::encode_x86_64_aligned_frame_address(@id_ok, @id_ok, |pm|::VIEW_R10, 32u32, 64u16, 16u32);
+    let fa_len: u64 = fa.len as u64;
+    transition fa.error == |fp|::ISA_FRAME_OK && fa_len > 0u64 && fa_len <= 24u64 {
+        true -> {
+            assert_true(|fp|::validate_frame_address(@id_ok, @id_ok, |pm|::VIEW_R10, 32i32, 64u16, 16u32, @fa.bytes[0u64..fa_len]));
+            assert_true(!|fp|::validate_frame_address(@id_ok, @id_ok, |pm|::VIEW_R10, 32i32, 64u16, 24u32, @fa.bytes[0u64..fa_len]));
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}

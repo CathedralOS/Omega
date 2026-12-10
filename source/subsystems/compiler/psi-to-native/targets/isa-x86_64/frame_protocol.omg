@@ -1,0 +1,1216 @@
+// x86-64 fixed-frame stack transport, 4 KiB page-granule probes, callee-saved save/restore,
+// over-aligned frame home rounding, pointer memory transfers, and integer constant emission.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/isa-x86_64/src/frame_protocol.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {backend_target}/aarch64_features.omg as af;
+use {backend_calling_conventions}/frame_unwind.omg as fu;
+use {backend_target_x86_64}/frame_protocol.omg as tfp;
+use {backend_target_x86_64}/physical_model.omg as pm;
+
+public const ISA_FRAME_OK: u8 = 0u8;
+public const ISA_FRAME_ERR_MODEL_MISMATCH: u8 = 1u8;
+public const ISA_FRAME_ERR_INVALID_FRAME_SIZE: u8 = 2u8;
+public const ISA_FRAME_ERR_NON_CANONICAL_SLOTS: u8 = 3u8;
+public const ISA_FRAME_ERR_NON_CANONICAL_PROBE: u8 = 4u8;
+public const ISA_FRAME_ERR_OFFSET_OUT_OF_RANGE: u8 = 5u8;
+public const ISA_FRAME_ERR_UNKNOWN_VIEW: u8 = 6u8;
+public const ISA_FRAME_ERR_UNSUPPORTED_WIDTH: u8 = 7u8;
+public const ISA_FRAME_ERR_BUFFER_TOO_SMALL: u8 = 8u8;
+
+public data SmallEncoded [copy] {
+    error: u8;
+    len: u8;
+    bytes: [u8; 24];
+}
+
+public data EncodedFrameResult [copy] {
+    error: u8;
+    prologue_len: u64;
+    epilogue_len: u64;
+    prologue_step_count: u64;
+    epilogue_step_count: u64;
+}
+
+public data OptRegCode [copy] {
+    some: bool;
+    code: u8;
+}
+
+data AppendResult [copy] {
+    ok: bool;
+    next_len: u64;
+    next_steps: u64;
+}
+
+public data DecodedAddressStep [copy] {
+    some: bool;
+    displacement: i32;
+    consumed: u64;
+}
+
+machine small_err(
+    err: u8
+) -> SmallEncoded {
+    SmallEncoded {
+        error: err,
+        len: 0u8,
+        bytes: [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ]
+    }
+}
+
+machine frame_err(
+    err: u8
+) -> EncodedFrameResult {
+    EncodedFrameResult {
+        error: err,
+        prologue_len: 0u64,
+        epilogue_len: 0u64,
+        prologue_step_count: 0u64,
+        epilogue_step_count: 0u64
+    }
+}
+
+machine is_pow2_u16(
+    x: u16
+) -> bool {
+    x > 0u16 && (x & (x - 1u16)) == 0u16
+}
+
+machine i32_to_u32_bits(
+    d: i32
+) -> u32 {
+    transition d >= 0i32 {
+        true -> {
+            d as u32
+        },
+        _ -> {
+            transition d == -2147483648i32 {
+                true -> 2147483648u32,
+                _ -> {
+                    let mag: u32 = (-d) as u32;
+                    (4294967295u32 - mag) + 1u32
+                }
+            }
+        }
+    }
+}
+
+machine i32_disp8_byte(
+    d: i32
+) -> u8
+    requires d >= -128i32 && d <= 127i32
+{
+    transition d >= 0i32 {
+        true -> {
+            d as u8
+        },
+        _ -> {
+            let mag: u8 = (-d) as u8;
+            (255u8 - mag) + 1u8
+        }
+    }
+}
+
+machine u8_to_i32_signed(
+    b: u8
+) -> i32 {
+    transition b <= 127u8 {
+        true -> {
+            b as i32
+        },
+        _ -> {
+            let neg: u8 = 255u8 - b;
+            -1i32 - (neg as i32)
+        }
+    }
+}
+
+machine u32_to_i32_signed(
+    raw: u32
+) -> i32 {
+    transition raw <= 2147483647u32 {
+        true -> {
+            raw as i32
+        },
+        _ -> {
+            let neg: u32 = 4294967295u32 - raw;
+            transition neg < 2147483647u32 {
+                true -> {
+                    -1i32 - (neg as i32)
+                },
+                _ -> -2147483648i32
+            }
+        }
+    }
+}
+
+// O(1) mapping from canonical x86-64 RegisterViewId to XMM register index 0..15.
+public machine xmm_register_code_of_view(
+    view_id: u16
+) -> OptRegCode
+    ensures result.code < 16u8
+{
+    transition view_id >= |pm|::VIEW_XMM0_BASE && view_id < |pm|::VIEW_XMM0_BASE + 16u16 {
+        true -> OptRegCode { some: true, code: (view_id - |pm|::VIEW_XMM0_BASE) as u8 },
+        _ -> OptRegCode { some: false, code: 0u8 }
+    }
+}
+
+// O(1) mapping from canonical x86-64 RegisterViewId to GPR hardware encoding (excluding RSP).
+public machine gpr_register_code_of_view(
+    view_id: u16
+) -> OptRegCode
+    ensures result.code < 16u8
+{
+    match view_id {
+        |pm|::VIEW_RAX -> OptRegCode { some: true, code: 0u8 },
+        |pm|::VIEW_RCX -> OptRegCode { some: true, code: 1u8 },
+        |pm|::VIEW_RDX -> OptRegCode { some: true, code: 2u8 },
+        |pm|::VIEW_RBX -> OptRegCode { some: true, code: 3u8 },
+        |pm|::VIEW_RBP -> OptRegCode { some: true, code: 5u8 },
+        |pm|::VIEW_RSI -> OptRegCode { some: true, code: 6u8 },
+        |pm|::VIEW_RDI -> OptRegCode { some: true, code: 7u8 },
+        |pm|::VIEW_R8 -> OptRegCode { some: true, code: 8u8 },
+        |pm|::VIEW_R9 -> OptRegCode { some: true, code: 9u8 },
+        |pm|::VIEW_R10 -> OptRegCode { some: true, code: 10u8 },
+        |pm|::VIEW_R11 -> OptRegCode { some: true, code: 11u8 },
+        |pm|::VIEW_R12 -> OptRegCode { some: true, code: 12u8 },
+        |pm|::VIEW_R13 -> OptRegCode { some: true, code: 13u8 },
+        |pm|::VIEW_R14 -> OptRegCode { some: true, code: 14u8 },
+        |pm|::VIEW_R15 -> OptRegCode { some: true, code: 15u8 },
+        _ -> OptRegCode { some: false, code: 0u8 }
+    }
+}
+
+machine append_signed_modrm_fixed(
+    buf: @mutable [u8; 24],
+    pos: u64,
+    reg: u8,
+    base: u8,
+    disp: i32
+) -> u64
+    requires pos <= 18u64 && reg < 16u8 && base < 16u8
+    ensures result <= pos + 6u64
+{
+    let low_reg: u8 = reg & 7u8;
+    let low_base: u8 = base & 7u8;
+    transition disp == 0i32 && low_base != 5u8 {
+        true -> {
+            buf[pos] = (low_reg << 3u8) | low_base;
+            transition low_base == 4u8 {
+                true -> {
+                    buf[pos + 1u64] = 36u8;
+                    pos + 2u64
+                },
+                _ -> {
+                    pos + 1u64
+                }
+            }
+        },
+        _ -> {
+            transition disp >= -128i32 && disp <= 127i32 {
+                true -> {
+                    buf[pos] = 64u8 | (low_reg << 3u8) | low_base;
+                    let d8: u8 = i32_disp8_byte(disp);
+                    transition low_base == 4u8 {
+                        true -> {
+                            buf[pos + 1u64] = 36u8;
+                            buf[pos + 2u64] = d8;
+                            pos + 3u64
+                        },
+                        _ -> {
+                            buf[pos + 1u64] = d8;
+                            pos + 2u64
+                        }
+                    }
+                },
+                _ -> {
+                    buf[pos] = 128u8 | (low_reg << 3u8) | low_base;
+                    let bits: u32 = i32_to_u32_bits(disp);
+                    let d0: u8 = (bits & 255u32) as u8;
+                    let d1: u8 = ((bits >> 8u32) & 255u32) as u8;
+                    let d2: u8 = ((bits >> 16u32) & 255u32) as u8;
+                    let d3: u8 = ((bits >> 24u32) & 255u32) as u8;
+                    transition low_base == 4u8 {
+                        true -> {
+                            buf[pos + 1u64] = 36u8;
+                            buf[pos + 2u64] = d0;
+                            buf[pos + 3u64] = d1;
+                            buf[pos + 4u64] = d2;
+                            buf[pos + 5u64] = d3;
+                            pos + 6u64
+                        },
+                        _ -> {
+                            buf[pos + 1u64] = d0;
+                            buf[pos + 2u64] = d1;
+                            buf[pos + 3u64] = d2;
+                            buf[pos + 4u64] = d3;
+                            pos + 5u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine encode_xmm_memory_into_fixed(
+    buf: @mutable [u8; 24],
+    number: u8,
+    base: u8,
+    displacement: i32,
+    byte_size: u8,
+    load: bool,
+    vex_xmm: bool
+) -> u64
+    requires number < 16u8 && base < 16u8 && (byte_size == 4u8 || byte_size == 8u8 || byte_size == 16u8)
+    ensures result <= 12u64
+{
+    let op: u8 = match load {
+        true -> 16u8,
+        _ -> 17u8
+    };
+    transition vex_xmm {
+        true -> {
+            let pp: u8 = match byte_size {
+                4u8 -> 2u8,
+                8u8 -> 3u8,
+                _ -> 0u8
+            };
+            let r_inv: u8 = match (number & 8u8) == 0u8 {
+                true -> 128u8,
+                _ -> 0u8
+            };
+            transition base < 8u8 {
+                true -> {
+                    buf[0u64] = 197u8;
+                    buf[1u64] = r_inv | 120u8 | pp;
+                    buf[2u64] = op;
+                    append_signed_modrm_fixed(buf, 3u64, number, base, displacement)
+                },
+                _ -> {
+                    buf[0u64] = 196u8;
+                    buf[1u64] = r_inv | 64u8 | 1u8;
+                    buf[2u64] = 120u8 | pp;
+                    buf[3u64] = op;
+                    append_signed_modrm_fixed(buf, 4u64, number, base, displacement)
+                }
+            }
+        },
+        _ -> {
+            let rex: u8 = 64u8 | ((number >> 3u8) << 2u8) | (base >> 3u8);
+            let p0: u64 = match byte_size == 4u8 {
+                true -> {
+                    buf[0u64] = 243u8;
+                    1u64
+                },
+                _ -> {
+                    match byte_size == 8u8 {
+                        true -> {
+                            buf[0u64] = 242u8;
+                            1u64
+                        },
+                        _ -> 0u64
+                    }
+                }
+            };
+            transition rex != 64u8 {
+                true -> {
+                    buf[p0] = rex;
+                    buf[p0 + 1u64] = 15u8;
+                    buf[p0 + 2u64] = op;
+                    append_signed_modrm_fixed(buf, p0 + 3u64, number, base, displacement)
+                },
+                _ -> {
+                    buf[p0] = 15u8;
+                    buf[p0 + 1u64] = op;
+                    append_signed_modrm_fixed(buf, p0 + 2u64, number, base, displacement)
+                }
+            }
+        }
+    }
+}
+
+public machine encode_memory_signed(
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    view_id: u16,
+    base: u8,
+    displacement: i32,
+    byte_size: u8,
+    load: bool,
+    vex_xmm: bool
+) -> SmallEncoded
+    requires base < 16u8
+    terminates?
+{
+    transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
+        true -> small_err(ISA_FRAME_ERR_MODEL_MISMATCH),
+        _ -> {
+            let xmm: OptRegCode = xmm_register_code_of_view(view_id);
+            transition xmm.some {
+                true -> {
+                    transition byte_size == 4u8 || byte_size == 8u8 || byte_size == 16u8 {
+                        true -> {
+                            mutable buf: [u8; 24];
+                            let n: u64 = encode_xmm_memory_into_fixed(@mutable buf, xmm.code, base, displacement, byte_size, load, vex_xmm);
+                            SmallEncoded { error: ISA_FRAME_OK, len: n as u8, bytes: buf }
+                        },
+                        _ -> small_err(ISA_FRAME_ERR_UNSUPPORTED_WIDTH)
+                    }
+                },
+                _ -> {
+                    let gpr: OptRegCode = gpr_register_code_of_view(view_id);
+                    transition !gpr.some {
+                        true -> small_err(ISA_FRAME_ERR_UNKNOWN_VIEW),
+                        _ -> {
+                            transition byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8 || byte_size == 8u8 {
+                                true -> emit_gpr_memory(gpr.code, base, displacement, byte_size, load),
+                                _ -> small_err(ISA_FRAME_ERR_UNSUPPORTED_WIDTH)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_gpr_memory(
+        reg: u8,
+        base: u8,
+        displacement: i32,
+        byte_size: u8,
+        load: bool
+    ) -> SmallEncoded
+        requires reg < 16u8 && base < 16u8
+    {
+        mutable buf: [u8; 24];
+        let p0: u64 = match byte_size == 2u8 && !load {
+            true -> {
+                buf[0u64] = 102u8;
+                1u64
+            },
+            _ -> 0u64
+        };
+        let w_bit: u8 = match byte_size == 8u8 {
+            true -> 8u8,
+            _ -> 0u8
+        };
+        let rex: u8 = 64u8 | ((reg >> 3u8) << 2u8) | (base >> 3u8) | w_bit;
+        let need_rex: bool = rex != 64u8 || (byte_size == 1u8 && !load && reg >= 4u8);
+        let p1: u64 = match need_rex {
+            true -> {
+                buf[p0] = rex;
+                p0 + 1u64
+            },
+            _ -> p0
+        };
+        transition load && byte_size == 1u8 {
+            true -> {
+                buf[p1] = 15u8;
+                buf[p1 + 1u64] = 182u8;
+                let n: u64 = append_signed_modrm_fixed(@mutable buf, p1 + 2u64, reg, base, displacement);
+                SmallEncoded { error: ISA_FRAME_OK, len: n as u8, bytes: buf }
+            },
+            _ -> {
+                transition load && byte_size == 2u8 {
+                    true -> {
+                        buf[p1] = 15u8;
+                        buf[p1 + 1u64] = 183u8;
+                        let n: u64 = append_signed_modrm_fixed(@mutable buf, p1 + 2u64, reg, base, displacement);
+                        SmallEncoded { error: ISA_FRAME_OK, len: n as u8, bytes: buf }
+                    },
+                    _ -> {
+                        let op: u8 = match load {
+                            true -> 139u8,
+                            _ -> {
+                                match byte_size == 1u8 {
+                                    true -> 136u8,
+                                    _ -> 137u8
+                                }
+                            }
+                        };
+                        buf[p1] = op;
+                        let n: u64 = append_signed_modrm_fixed(@mutable buf, p1 + 1u64, reg, base, displacement);
+                        SmallEncoded { error: ISA_FRAME_OK, len: n as u8, bytes: buf }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_x86_64_frame_memory(
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    view_id: u16,
+    offset_bytes: u32,
+    byte_size: u8,
+    load: bool
+) -> SmallEncoded
+    terminates?
+{
+    transition offset_bytes <= 2147483647u32 {
+        true -> encode_memory_signed(model_identity, canonical_model_identity, view_id, 4u8, offset_bytes as i32, byte_size, load, false),
+        _ -> small_err(ISA_FRAME_ERR_OFFSET_OUT_OF_RANGE)
+    }
+}
+
+public machine encode_vex_frame_memory_signed(
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    view_id: u16,
+    displacement: i32,
+    byte_size: u8,
+    load: bool
+) -> SmallEncoded
+    terminates?
+{
+    encode_memory_signed(model_identity, canonical_model_identity, view_id, 4u8, displacement, byte_size, load, true)
+}
+
+public machine encode_x86_64_pointer_memory(
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    view_id: u16,
+    base_view_id: u16,
+    offset_bytes: u32,
+    byte_size: u8,
+    load: bool,
+    vex_xmm: bool
+) -> SmallEncoded
+    terminates?
+{
+    transition offset_bytes <= 2147483647u32 {
+        true -> {
+            let base: OptRegCode = gpr_register_code_of_view(base_view_id);
+            transition base.some {
+                true -> encode_memory_signed(model_identity, canonical_model_identity, view_id, base.code, offset_bytes as i32, byte_size, load, vex_xmm),
+                _ -> small_err(ISA_FRAME_ERR_UNKNOWN_VIEW)
+            }
+        },
+        _ -> small_err(ISA_FRAME_ERR_OFFSET_OUT_OF_RANGE)
+    }
+}
+
+public machine encode_frame_address_signed(
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    view_id: u16,
+    displacement: i32
+) -> SmallEncoded
+    terminates?
+{
+    transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
+        true -> small_err(ISA_FRAME_ERR_MODEL_MISMATCH),
+        _ -> {
+            let gpr: OptRegCode = gpr_register_code_of_view(view_id);
+            transition gpr.some {
+                true -> {
+                    mutable buf: [u8; 24];
+                    buf[0u64] = 72u8 | ((gpr.code >> 3u8) << 2u8);
+                    buf[1u64] = 141u8;
+                    let n: u64 = append_signed_modrm_fixed(@mutable buf, 2u64, gpr.code, 4u8, displacement);
+                    SmallEncoded { error: ISA_FRAME_OK, len: n as u8, bytes: buf }
+                },
+                _ -> small_err(ISA_FRAME_ERR_UNKNOWN_VIEW)
+            }
+        }
+    }
+}
+
+public machine encode_x86_64_frame_address(
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    view_id: u16,
+    offset_bytes: u32
+) -> SmallEncoded
+    terminates?
+{
+    transition offset_bytes <= 2147483647u32 {
+        true -> encode_frame_address_signed(model_identity, canonical_model_identity, view_id, offset_bytes as i32),
+        _ -> small_err(ISA_FRAME_ERR_OFFSET_OUT_OF_RANGE)
+    }
+}
+
+public machine encode_x86_64_aligned_frame_address(
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    view_id: u16,
+    offset_bytes: u32,
+    alignment_bytes: u16,
+    member_offset_bytes: u32
+) -> SmallEncoded
+    terminates?
+{
+    transition alignment_bytes <= 16u16 || !is_pow2_u16(alignment_bytes) || (offset_bytes % 16u32) != 0u32 {
+        true -> small_err(ISA_FRAME_ERR_NON_CANONICAL_SLOTS),
+        _ -> {
+            transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
+                true -> small_err(ISA_FRAME_ERR_MODEL_MISMATCH),
+                _ -> {
+                    let align_m1: u32 = (alignment_bytes - 1u16) as u32;
+                    transition offset_bytes <= 2147483647u32 && align_m1 <= 2147483647u32 - offset_bytes {
+                        true -> {
+                            let rounded: i32 = (offset_bytes + align_m1) as i32;
+                            let gpr: OptRegCode = gpr_register_code_of_view(view_id);
+                            transition gpr.some {
+                                true -> {
+                                    mutable buf: [u8; 24];
+                                    let r: u8 = gpr.code;
+                                    buf[0u64] = 72u8 | ((r >> 3u8) << 2u8);
+                                    buf[1u64] = 141u8;
+                                    let p1: u64 = append_signed_modrm_fixed(@mutable buf, 2u64, r, 4u8, rounded);
+                                    let mask: u32 = ~align_m1;
+                                    buf[p1] = 72u8 | (r >> 3u8);
+                                    buf[p1 + 1u64] = 129u8;
+                                    buf[p1 + 2u64] = 224u8 | (r & 7u8);
+                                    buf[p1 + 3u64] = (mask & 255u32) as u8;
+                                    buf[p1 + 4u64] = ((mask >> 8u32) & 255u32) as u8;
+                                    buf[p1 + 5u64] = ((mask >> 16u32) & 255u32) as u8;
+                                    buf[p1 + 6u64] = ((mask >> 24u32) & 255u32) as u8;
+                                    let p2: u64 = p1 + 7u64;
+                                    transition member_offset_bytes == 0u32 {
+                                        true -> SmallEncoded { error: ISA_FRAME_OK, len: p2 as u8, bytes: buf },
+                                        _ -> {
+                                            transition member_offset_bytes <= 2147483647u32 {
+                                                true -> {
+                                                    buf[p2] = 72u8 | ((r >> 3u8) << 2u8) | (r >> 3u8);
+                                                    buf[p2 + 1u64] = 141u8;
+                                                    let p3: u64 = append_signed_modrm_fixed(@mutable buf, p2 + 2u64, r, r, member_offset_bytes as i32);
+                                                    SmallEncoded { error: ISA_FRAME_OK, len: p3 as u8, bytes: buf }
+                                                },
+                                                _ -> small_err(ISA_FRAME_ERR_OFFSET_OUT_OF_RANGE)
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> small_err(ISA_FRAME_ERR_UNKNOWN_VIEW)
+                            }
+                        },
+                        _ -> small_err(ISA_FRAME_ERR_OFFSET_OUT_OF_RANGE)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_address_step(
+    bytes: @[u8],
+    reg: u8,
+    base: u8
+) -> DecodedAddressStep
+    requires reg < 16u8 && base < 16u8
+{
+    let exp_rex: u8 = 72u8 | ((reg >> 3u8) << 2u8) | (base >> 3u8);
+    transition bytes.length < 3u64 || bytes[0u64] != exp_rex || bytes[1u64] != 141u8 {
+        true -> DecodedAddressStep { some: false, displacement: 0i32, consumed: 0u64 },
+        _ -> {
+            let modrm: u8 = bytes[2u64];
+            let low_base: u8 = base & 7u8;
+            transition ((modrm >> 3u8) & 7u8) != (reg & 7u8) || (modrm & 7u8) != low_base {
+                true -> DecodedAddressStep { some: false, displacement: 0i32, consumed: 0u64 },
+                _ -> {
+                    transition low_base == 4u8 {
+                        true -> {
+                            transition bytes.length >= 4u64 && bytes[3u64] == 36u8 {
+                                true -> finish_disp(bytes, modrm >> 6u8, low_base, 4u64),
+                                _ -> DecodedAddressStep { some: false, displacement: 0i32, consumed: 0u64 }
+                            }
+                        },
+                        _ -> finish_disp(bytes, modrm >> 6u8, low_base, 3u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_disp(
+        bytes: @[u8],
+        mode: u8,
+        low_base: u8,
+        pos: u64
+    ) -> DecodedAddressStep
+        requires pos <= 4u64 && pos <= bytes.length
+    {
+        transition mode == 0u8 {
+            true -> {
+                transition low_base == 5u8 {
+                    true -> DecodedAddressStep { some: false, displacement: 0i32, consumed: 0u64 },
+                    _ -> DecodedAddressStep { some: true, displacement: 0i32, consumed: pos }
+                }
+            },
+            _ -> {
+                transition mode == 1u8 && pos < bytes.length {
+                    true -> {
+                        let d: i32 = u8_to_i32_signed(bytes[pos]);
+                        transition d == 0i32 && low_base != 5u8 {
+                            true -> DecodedAddressStep { some: false, displacement: 0i32, consumed: 0u64 },
+                            _ -> DecodedAddressStep { some: true, displacement: d, consumed: pos + 1u64 }
+                        }
+                    },
+                    _ -> {
+                        transition mode == 2u8 && bytes.length >= pos + 4u64 {
+                            true -> {
+                                let raw: u32 = |cb|::u32_from_le_bytes(bytes[pos], bytes[pos + 1u64], bytes[pos + 2u64], bytes[pos + 3u64]);
+                                let d: i32 = u32_to_i32_signed(raw);
+                                transition d >= -128i32 && d <= 127i32 {
+                                    true -> DecodedAddressStep { some: false, displacement: 0i32, consumed: 0u64 },
+                                    _ -> DecodedAddressStep { some: true, displacement: d, consumed: pos + 4u64 }
+                                }
+                            },
+                            _ -> DecodedAddressStep { some: false, displacement: 0i32, consumed: 0u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_frame_address(
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    view_id: u16,
+    displacement: i32,
+    alignment_bytes: u16,
+    member_offset_bytes: u32,
+    bytes: @[u8]
+) -> bool
+    terminates?
+{
+    transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
+        true -> false,
+        _ -> {
+            let gpr: OptRegCode = gpr_register_code_of_view(view_id);
+            transition !gpr.some {
+                true -> false,
+                _ -> {
+                    let r: u8 = gpr.code;
+                    transition alignment_bytes == 1u16 {
+                        true -> {
+                            let s: DecodedAddressStep = decode_address_step(bytes, r, 4u8);
+                            s.some && s.displacement == displacement && s.consumed == bytes.length
+                        },
+                        _ -> {
+                            transition alignment_bytes <= 16u16 || !is_pow2_u16(alignment_bytes) || displacement < 0i32 {
+                                true -> false,
+                                _ -> {
+                                    let disp_u32: u32 = displacement as u32;
+                                    let align_m1: u32 = (alignment_bytes - 1u16) as u32;
+                                    transition (disp_u32 % 16u32) != 0u32 || align_m1 > 2147483647u32 - disp_u32 {
+                                        true -> false,
+                                        _ -> {
+                                            let rounded: i32 = (disp_u32 + align_m1) as i32;
+                                            let s1: DecodedAddressStep = decode_address_step(bytes, r, 4u8);
+                                            transition s1.some && s1.displacement == rounded && s1.consumed <= bytes.length {
+                                                true -> {
+                                                    let tail: @[u8] = bytes[s1.consumed..bytes.length];
+                                                    transition tail.length >= 7u64 {
+                                                        true -> {
+                                                            let mask: u32 = |cb|::u32_from_le_bytes(tail[3u64], tail[4u64], tail[5u64], tail[6u64]);
+                                                            let and_ok: bool = tail[0u64] == (72u8 | (r >> 3u8)) && tail[1u64] == 129u8 && tail[2u64] == (224u8 | (r & 7u8))
+                                                                && mask == (~align_m1);
+                                                            transition and_ok {
+                                                                true -> {
+                                                                    transition member_offset_bytes == 0u32 {
+                                                                        true -> {
+                                                                            tail.length == 7u64
+                                                                        },
+                                                                        _ -> {
+                                                                            transition member_offset_bytes <= 2147483647u32 {
+                                                                                true -> {
+                                                                                    let rest: @[u8] = tail[7u64..tail.length];
+                                                                                    let s2: DecodedAddressStep = decode_address_step(rest, r, r);
+                                                                                    s2.some && s2.displacement == (member_offset_bytes as i32)
+                                                                                        && s2.consumed == rest.length
+                                                                                },
+                                                                                _ -> false
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                _ -> false
+                                                            }
+                                                        },
+                                                        _ -> false
+                                                    }
+                                                },
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_x86_64_integer_constant(
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    view_id: u16,
+    value: u64
+) -> SmallEncoded
+    terminates?
+{
+    transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
+        true -> small_err(ISA_FRAME_ERR_MODEL_MISMATCH),
+        _ -> {
+            let gpr: OptRegCode = gpr_register_code_of_view(view_id);
+            transition gpr.some {
+                true -> {
+                    let r: u8 = gpr.code;
+                    SmallEncoded {
+                        error: ISA_FRAME_OK,
+                        len: 10u8,
+                        bytes: [
+                            72u8 | (r >> 3u8),
+                            184u8 | (r & 7u8),
+                            (value & 255u64) as u8,
+                            ((value >> 8u64) & 255u64) as u8,
+                            ((value >> 16u64) & 255u64) as u8,
+                            ((value >> 24u64) & 255u64) as u8,
+                            ((value >> 32u64) & 255u64) as u8,
+                            ((value >> 40u64) & 255u64) as u8,
+                            ((value >> 48u64) & 255u64) as u8,
+                            ((value >> 56u64) & 255u64) as u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8
+                        ]
+                    }
+                },
+                _ -> small_err(ISA_FRAME_ERR_UNKNOWN_VIEW)
+            }
+        }
+    }
+}
+
+machine append_fixed_to_slice(
+    dst: @mutable [u8],
+    pos: u64,
+    src: @[u8; 24],
+    count: u64
+) -> u64
+    requires pos <= dst.length && count <= 24u64 && count <= dst.length - pos
+    ensures result == pos + count && result <= dst.length
+{
+    copy_loop(dst, pos, src, 0u64, count)
+
+    machine copy_loop(
+        dst: @mutable [u8],
+        pos: u64,
+        src: @[u8; 24],
+        i: u64,
+        count: u64
+    ) -> u64
+        requires pos <= dst.length && i <= count && count <= 24u64 && count <= dst.length - pos
+        ensures result == pos + count && result <= dst.length
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                dst[pos + i] = src[i];
+                copy_loop(dst, pos, src, i + 1u64, count)
+            },
+            _ -> {
+                pos + count
+            }
+        }
+    }
+}
+
+machine append_stack_adjust(
+    out: @mutable [u8],
+    pos: u64,
+    steps: @mutable [|fu|::FrameProtocolStep],
+    step_count: u64,
+    amount: u64,
+    subtract: bool
+) -> AppendResult
+    requires pos <= out.length && step_count <= steps.length
+    ensures result.next_len <= out.length && result.next_steps <= steps.length
+{
+    transition amount == 0u64 {
+        true -> AppendResult { ok: true, next_len: pos, next_steps: step_count },
+        _ -> {
+            transition amount > 2147483647u64 {
+                true -> AppendResult { ok: false, next_len: pos, next_steps: step_count },
+                _ -> {
+                    let op: u8 = match subtract {
+                        true -> 236u8,
+                        _ -> 196u8
+                    };
+                    transition amount <= 127u64 {
+                        true -> {
+                            transition out.length >= 4u64 && pos <= out.length - 4u64 {
+                                true -> {
+                                    out[pos] = 72u8;
+                                    out[pos + 1u64] = 131u8;
+                                    out[pos + 2u64] = op;
+                                    out[pos + 3u64] = amount as u8;
+                                    let np: u64 = pos + 4u64;
+                                    let pr: |fu|::PushStepResult = |fu|::push_frame_protocol_step(
+                                        steps,
+                                        step_count,
+                                        np,
+                                        |fu|::effect_adjust_stack(amount as u32)
+                                    );
+                                    transition pr.ok && pr.next_len <= steps.length {
+                                        true -> AppendResult { ok: true, next_len: np, next_steps: pr.next_len },
+                                        _ -> AppendResult { ok: false, next_len: np, next_steps: step_count }
+                                    }
+                                },
+                                _ -> AppendResult { ok: false, next_len: pos, next_steps: step_count }
+                            }
+                        },
+                        _ -> {
+                            transition out.length >= 7u64 && pos <= out.length - 7u64 {
+                                true -> {
+                                    let a: u32 = amount as u32;
+                                    out[pos] = 72u8;
+                                    out[pos + 1u64] = 129u8;
+                                    out[pos + 2u64] = op;
+                                    out[pos + 3u64] = (a & 255u32) as u8;
+                                    out[pos + 4u64] = ((a >> 8u32) & 255u32) as u8;
+                                    out[pos + 5u64] = ((a >> 16u32) & 255u32) as u8;
+                                    out[pos + 6u64] = ((a >> 24u32) & 255u32) as u8;
+                                    let np: u64 = pos + 7u64;
+                                    let pr: |fu|::PushStepResult = |fu|::push_frame_protocol_step(steps, step_count, np, |fu|::effect_adjust_stack(a));
+                                    transition pr.ok && pr.next_len <= steps.length {
+                                        true -> AppendResult { ok: true, next_len: np, next_steps: pr.next_len },
+                                        _ -> AppendResult { ok: false, next_len: np, next_steps: step_count }
+                                    }
+                                },
+                                _ -> AppendResult { ok: false, next_len: pos, next_steps: step_count }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_gpr_slot(
+    out: @mutable [u8],
+    pos: u64,
+    reg: u8,
+    offset: u64,
+    load: bool
+) -> u64
+    requires pos <= out.length && reg < 16u8
+    ensures result <= out.length
+{
+    let rex: u8 = 72u8 | ((reg >> 3u8) << 2u8);
+    let op: u8 = match load {
+        true -> 139u8,
+        _ -> 137u8
+    };
+    let low: u8 = reg & 7u8;
+    transition offset == 0u64 {
+        true -> {
+            transition out.length >= 4u64 && pos <= out.length - 4u64 {
+                true -> {
+                    out[pos] = rex;
+                    out[pos + 1u64] = op;
+                    out[pos + 2u64] = (low << 3u8) | 4u8;
+                    out[pos + 3u64] = 36u8;
+                    pos + 4u64
+                },
+                _ -> pos
+            }
+        },
+        _ -> {
+            transition offset <= 127u64 {
+                true -> {
+                    transition out.length >= 5u64 && pos <= out.length - 5u64 {
+                        true -> {
+                            out[pos] = rex;
+                            out[pos + 1u64] = op;
+                            out[pos + 2u64] = 64u8 | (low << 3u8) | 4u8;
+                            out[pos + 3u64] = 36u8;
+                            out[pos + 4u64] = offset as u8;
+                            pos + 5u64
+                        },
+                        _ -> pos
+                    }
+                },
+                _ -> {
+                    transition offset <= 2147483647u64 && out.length >= 8u64 && pos <= out.length - 8u64 {
+                        true -> {
+                            let o: u32 = offset as u32;
+                            out[pos] = rex;
+                            out[pos + 1u64] = op;
+                            out[pos + 2u64] = 128u8 | (low << 3u8) | 4u8;
+                            out[pos + 3u64] = 36u8;
+                            out[pos + 4u64] = (o & 255u32) as u8;
+                            out[pos + 5u64] = ((o >> 8u32) & 255u32) as u8;
+                            out[pos + 6u64] = ((o >> 16u32) & 255u32) as u8;
+                            out[pos + 7u64] = ((o >> 24u32) & 255u32) as u8;
+                            pos + 8u64
+                        },
+                        _ -> pos
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_system_v_amd64_frame_protocol(
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    frame_size_bytes: u64,
+    probe: |tfp|::X86_64StackProbe,
+    slots: @[|tfp|::X86_64FrameSlot],
+    prologue_out: @mutable [u8],
+    epilogue_out: @mutable [u8],
+    prologue_steps_out: @mutable [|fu|::FrameProtocolStep],
+    epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
+) -> EncodedFrameResult
+    terminates?
+{
+    let model_ok: bool = |af|::digest32_eq(model_identity, canonical_model_identity);
+    let plan_err: u8 = |tfp|::validate_x86_64_frame_protocol(model_ok, frame_size_bytes, probe, slots);
+    transition plan_err != |tfp|::FRAME_OK {
+        true -> frame_err(plan_err),
+        _ -> {
+            let p_adj: AppendResult = match probe.touches == 0u32 {
+                true -> append_stack_adjust(prologue_out, 0u64, prologue_steps_out, 0u64, frame_size_bytes, true),
+                _ -> emit_probes(prologue_out, 0u64, prologue_steps_out, 0u64, frame_size_bytes)
+            };
+            transition !p_adj.ok || p_adj.next_len > prologue_out.length || p_adj.next_steps > prologue_steps_out.length {
+                true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
+                _ -> {
+                    let p_slots: AppendResult = emit_slots_fwd(slots, 0u64, prologue_out, p_adj.next_len, prologue_steps_out, p_adj.next_steps);
+                    transition !p_slots.ok {
+                        true -> frame_err(ISA_FRAME_ERR_UNKNOWN_VIEW),
+                        _ -> {
+                            let e_slots: AppendResult = emit_slots_rev(slots, slots.length, epilogue_out, 0u64, epilogue_steps_out, 0u64);
+                            transition !e_slots.ok || e_slots.next_len > epilogue_out.length || e_slots.next_steps > epilogue_steps_out.length {
+                                true -> frame_err(ISA_FRAME_ERR_UNKNOWN_VIEW),
+                                _ -> {
+                                    let e_adj: AppendResult = append_stack_adjust(
+                                        epilogue_out,
+                                        e_slots.next_len,
+                                        epilogue_steps_out,
+                                        e_slots.next_steps,
+                                        frame_size_bytes,
+                                        false
+                                    );
+                                    transition !e_adj.ok {
+                                        true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
+                                        _ ->
+                                            EncodedFrameResult {
+                                                error: ISA_FRAME_OK,
+                                                prologue_len: p_slots.next_len,
+                                                epilogue_len: e_adj.next_len,
+                                                prologue_step_count: p_slots.next_steps,
+                                                epilogue_step_count: e_adj.next_steps
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_probes(
+        out: @mutable [u8],
+        pos: u64,
+        steps: @mutable [|fu|::FrameProtocolStep],
+        step_count: u64,
+        remaining: u64
+    ) -> AppendResult
+        requires pos <= out.length && step_count <= steps.length
+        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> AppendResult { ok: true, next_len: pos, next_steps: step_count },
+            _ -> {
+                let chunk: u64 = match remaining < |tfp|::X86_64_STACK_PROBE_INTERVAL_BYTES {
+                    true -> remaining,
+                    _ -> |tfp|::X86_64_STACK_PROBE_INTERVAL_BYTES
+                };
+                let adj: AppendResult = append_stack_adjust(out, pos, steps, step_count, chunk, true);
+                transition adj.ok && adj.next_steps <= steps.length && out.length >= 4u64 && adj.next_len <= out.length - 4u64 {
+                    true -> {
+                        let p: u64 = adj.next_len;
+                        out[p] = 128u8;
+                        out[p + 1u64] = 60u8;
+                        out[p + 2u64] = 36u8;
+                        out[p + 3u64] = 0u8;
+                        let np: u64 = p + 4u64;
+                        let pr: |fu|::PushStepResult = |fu|::push_frame_protocol_step(steps, adj.next_steps, np, |fu|::effect_unchanged());
+                        transition pr.ok && pr.next_len <= steps.length {
+                            true -> emit_probes(out, np, steps, pr.next_len, remaining - chunk),
+                            _ -> AppendResult { ok: false, next_len: np, next_steps: adj.next_steps }
+                        }
+                    },
+                    _ -> AppendResult { ok: false, next_len: pos, next_steps: step_count }
+                }
+            }
+        }
+    }
+
+    machine emit_one_slot(
+        slot: |tfp|::X86_64FrameSlot,
+        out: @mutable [u8],
+        pos: u64,
+        steps: @mutable [|fu|::FrameProtocolStep],
+        step_count: u64,
+        load: bool
+    ) -> AppendResult
+        requires pos <= out.length && step_count <= steps.length
+        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        terminates?
+    {
+        transition slot.offset_bytes > 2147483647u64 {
+            true -> AppendResult { ok: false, next_len: pos, next_steps: step_count },
+            _ -> {
+                let off_u32: u32 = slot.offset_bytes as u32;
+                let xmm: OptRegCode = xmm_register_code_of_view(slot.view_id);
+                transition xmm.some {
+                    true -> {
+                        transition slot.size_bytes == 16u64 {
+                            true -> {
+                                mutable tmp: [u8; 24];
+                                let n: u64 = encode_xmm_memory_into_fixed(@mutable tmp, xmm.code, 4u8, off_u32 as i32, 16u8, load, false);
+                                transition n <= out.length - pos {
+                                    true -> {
+                                        let np: u64 = append_fixed_to_slice(out, pos, @tmp, n);
+                                        let eff: |fu|::FrameProtocolEffect = |fu|::effect_register(|na|::reg_x86_xmm(xmm.code), off_u32);
+                                        let pr: |fu|::PushStepResult = |fu|::push_frame_protocol_step(steps, step_count, np, eff);
+                                        transition pr.ok && pr.next_len <= steps.length {
+                                            true -> AppendResult { ok: true, next_len: np, next_steps: pr.next_len },
+                                            _ -> AppendResult { ok: false, next_len: np, next_steps: step_count }
+                                        }
+                                    },
+                                    _ -> AppendResult { ok: false, next_len: pos, next_steps: step_count }
+                                }
+                            },
+                            _ -> AppendResult { ok: false, next_len: pos, next_steps: step_count }
+                        }
+                    },
+                    _ -> {
+                        let gpr: OptRegCode = gpr_register_code_of_view(slot.view_id);
+                        transition gpr.some && slot.size_bytes == 8u64 {
+                            true -> {
+                                let np: u64 = append_gpr_slot(out, pos, gpr.code, slot.offset_bytes, load);
+                                transition np > pos {
+                                    true -> {
+                                        let eff: |fu|::FrameProtocolEffect = |fu|::effect_register(|na|::reg_x86_gpr(gpr.code), off_u32);
+                                        let pr: |fu|::PushStepResult = |fu|::push_frame_protocol_step(steps, step_count, np, eff);
+                                        transition pr.ok && pr.next_len <= steps.length {
+                                            true -> AppendResult { ok: true, next_len: np, next_steps: pr.next_len },
+                                            _ -> AppendResult { ok: false, next_len: np, next_steps: step_count }
+                                        }
+                                    },
+                                    _ -> AppendResult { ok: false, next_len: pos, next_steps: step_count }
+                                }
+                            },
+                            _ -> AppendResult { ok: false, next_len: pos, next_steps: step_count }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_slots_fwd(
+        slots: @[|tfp|::X86_64FrameSlot],
+        i: u64,
+        out: @mutable [u8],
+        pos: u64,
+        steps: @mutable [|fu|::FrameProtocolStep],
+        step_count: u64
+    ) -> AppendResult
+        requires i <= slots.length && pos <= out.length && step_count <= steps.length
+        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        terminates?
+    {
+        transition i < slots.length {
+            true -> {
+                let r: AppendResult = emit_one_slot(slots[i], out, pos, steps, step_count, false);
+                transition r.ok {
+                    true -> emit_slots_fwd(slots, i + 1u64, out, r.next_len, steps, r.next_steps),
+                    _ -> r
+                }
+            },
+            _ -> AppendResult { ok: true, next_len: pos, next_steps: step_count }
+        }
+    }
+
+    machine emit_slots_rev(
+        slots: @[|tfp|::X86_64FrameSlot],
+        rem: u64,
+        out: @mutable [u8],
+        pos: u64,
+        steps: @mutable [|fu|::FrameProtocolStep],
+        step_count: u64
+    ) -> AppendResult
+        requires rem <= slots.length && pos <= out.length && step_count <= steps.length
+        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        terminates?
+    {
+        transition rem > 0u64 {
+            true -> {
+                let r: AppendResult = emit_one_slot(slots[rem - 1u64], out, pos, steps, step_count, true);
+                transition r.ok {
+                    true -> emit_slots_rev(slots, rem - 1u64, out, r.next_len, steps, r.next_steps),
+                    _ -> r
+                }
+            },
+            _ -> AppendResult { ok: true, next_len: pos, next_steps: step_count }
+        }
+    }
+}

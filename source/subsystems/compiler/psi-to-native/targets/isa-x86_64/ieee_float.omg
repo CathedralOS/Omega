@@ -1,0 +1,73 @@
+// Canonical x86-64 `RSP`-relative `STMXCSR`/`LDMXCSR` encodings for floating control-state custody.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/isa-x86_64/src/ieee_float.rs` 1:1.
+
+public const OMEGA_CANONICAL_MXCSR: u32 = 8064u32; // 0x0000_1f80
+
+public data MxcsrEncoded [copy] {
+    ok: bool;
+    len: u8;
+    bytes: [u8; 8];
+}
+
+machine encode_mxcsr_rsp_displacement(
+    reg_field: u8,
+    byte_offset: u32
+) -> MxcsrEncoded {
+    transition byte_offset == 0u32 {
+        true -> MxcsrEncoded {
+                ok: true,
+                len: 4u8,
+                bytes: [15u8, 174u8, reg_field | 4u8, 36u8, 0u8, 0u8, 0u8, 0u8]
+            },
+        _ -> {
+            transition byte_offset <= 127u32 {
+                true -> MxcsrEncoded {
+                        ok: true,
+                        len: 5u8,
+                        bytes: [
+                            15u8,
+                            174u8,
+                            reg_field | 68u8,
+                            36u8,
+                            byte_offset as u8,
+                            0u8,
+                            0u8,
+                            0u8
+                        ]
+                    },
+                _ -> {
+                    transition byte_offset <= 2147483647u32 {
+                        true -> {
+                            let d0: u8 = (byte_offset & 255u32) as u8;
+                            let d1: u8 = ((byte_offset >> 8u32) & 255u32) as u8;
+                            let d2: u8 = ((byte_offset >> 16u32) & 255u32) as u8;
+                            let d3: u8 = ((byte_offset >> 24u32) & 255u32) as u8;
+                            MxcsrEncoded {
+                                ok: true,
+                                len: 8u8,
+                                bytes: [15u8, 174u8, reg_field | 132u8, 36u8, d0, d1, d2, d3]
+                            }
+                        },
+                        _ -> MxcsrEncoded {
+                                ok: false,
+                                len: 0u8,
+                                bytes: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_stmxcsr_rsp_displacement(
+    byte_offset: u32
+) -> MxcsrEncoded {
+    encode_mxcsr_rsp_displacement(24u8, byte_offset)
+}
+
+public machine encode_ldmxcsr_rsp_displacement(
+    byte_offset: u32
+) -> MxcsrEncoded {
+    encode_mxcsr_rsp_displacement(16u8, byte_offset)
+}

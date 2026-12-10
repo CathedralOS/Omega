@@ -1,0 +1,290 @@
+// Import-free hosted x86-64 `syscall` leaf encoders for Linux and Intel macOS,
+// plus fixed x86-64 return/control leaf byte sequences from `isa-x86_64/src/lib.rs`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/isa-x86_64/src/hosted_kernel.rs` 1:1.
+
+use {backend_target_x86_64}/hosted_kernel.omg as thk;
+
+public const LINUX_READ_BYTE_LEAF_BYTES: u64 = 62u64;
+public const DARWIN_READ_BYTE_LEAF_BYTES: u64 = 67u64;
+public const LINUX_WRITE_LINE_HEADER_BYTES: u64 = 52u64;
+
+public const ORDINARY_RETURN_BYTE: u8 = 195u8; // 0xc3
+public const CLEAR_DIRECTION_FLAG_BYTE: u8 = 252u8; // 0xfc
+
+public machine interrupt_return_bytes(
+) -> [u8; 2] {
+    [72u8, 207u8] // 0x48, 0xcf
+}
+
+public data WriteLineEncoded [copy] {
+    ok: bool;
+    total_len: u64;
+    data_start: u64;
+    data_end: u64;
+}
+
+public machine encode_darwin_read_byte_to_stack(
+    home_byte_offset: u32,
+    payload_byte_offset: u32
+) -> [u8; 67] {
+    let h0: u8 = (home_byte_offset & 255u32) as u8;
+    let h1: u8 = ((home_byte_offset >> 8u32) & 255u32) as u8;
+    let h2: u8 = ((home_byte_offset >> 16u32) & 255u32) as u8;
+    let h3: u8 = ((home_byte_offset >> 24u32) & 255u32) as u8;
+    let p0: u8 = (payload_byte_offset & 255u32) as u8;
+    let p1: u8 = ((payload_byte_offset >> 8u32) & 255u32) as u8;
+    let p2: u8 = ((payload_byte_offset >> 16u32) & 255u32) as u8;
+    let p3: u8 = ((payload_byte_offset >> 24u32) & 255u32) as u8;
+    let s: u32 = |thk|::DARWIN_READ;
+    let s0: u8 = (s & 255u32) as u8;
+    let s1: u8 = ((s >> 8u32) & 255u32) as u8;
+    let s2: u8 = ((s >> 16u32) & 255u32) as u8;
+    let s3: u8 = ((s >> 24u32) & 255u32) as u8;
+    [
+        49u8,
+        192u8,
+        137u8,
+        132u8,
+        36u8,
+        h0,
+        h1,
+        h2,
+        h3,
+        137u8,
+        132u8,
+        36u8,
+        p0,
+        p1,
+        p2,
+        p3,
+        49u8,
+        255u8,
+        72u8,
+        141u8,
+        180u8,
+        36u8,
+        p0,
+        p1,
+        p2,
+        p3,
+        186u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        184u8,
+        s0,
+        s1,
+        s2,
+        s3,
+        15u8,
+        5u8,
+        114u8,
+        25u8,
+        72u8,
+        131u8,
+        248u8,
+        0u8,
+        116u8,
+        21u8,
+        72u8,
+        131u8,
+        248u8,
+        1u8,
+        117u8,
+        13u8,
+        199u8,
+        132u8,
+        36u8,
+        h0,
+        h1,
+        h2,
+        h3,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        235u8,
+        2u8,
+        15u8,
+        11u8
+    ]
+}
+
+public machine encode_linux_read_byte_to_stack(
+    home_byte_offset: u32,
+    payload_byte_offset: u32
+) -> [u8; 62] {
+    let h0: u8 = (home_byte_offset & 255u32) as u8;
+    let h1: u8 = ((home_byte_offset >> 8u32) & 255u32) as u8;
+    let h2: u8 = ((home_byte_offset >> 16u32) & 255u32) as u8;
+    let h3: u8 = ((home_byte_offset >> 24u32) & 255u32) as u8;
+    let p0: u8 = (payload_byte_offset & 255u32) as u8;
+    let p1: u8 = ((payload_byte_offset >> 8u32) & 255u32) as u8;
+    let p2: u8 = ((payload_byte_offset >> 16u32) & 255u32) as u8;
+    let p3: u8 = ((payload_byte_offset >> 24u32) & 255u32) as u8;
+    [
+        49u8,
+        192u8,
+        137u8,
+        132u8,
+        36u8,
+        h0,
+        h1,
+        h2,
+        h3,
+        137u8,
+        132u8,
+        36u8,
+        p0,
+        p1,
+        p2,
+        p3,
+        49u8,
+        255u8,
+        72u8,
+        141u8,
+        180u8,
+        36u8,
+        p0,
+        p1,
+        p2,
+        p3,
+        186u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        49u8,
+        192u8,
+        15u8,
+        5u8,
+        72u8,
+        131u8,
+        248u8,
+        0u8,
+        116u8,
+        21u8,
+        72u8,
+        131u8,
+        248u8,
+        1u8,
+        117u8,
+        13u8,
+        199u8,
+        132u8,
+        36u8,
+        h0,
+        h1,
+        h2,
+        h3,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        235u8,
+        2u8,
+        15u8,
+        11u8
+    ]
+}
+
+public machine encode_linux_write_line_literal(
+    literal: @[u8],
+    out: @mutable [u8]
+) -> WriteLineEncoded
+    terminates?
+{
+    // payload_len = literal.length + 1; skip_rel = payload_len + 2 <= i32::MAX => literal.length <= 2147483644.
+    transition literal.length <= 2147483644u64 && out.length >= LINUX_WRITE_LINE_HEADER_BYTES + literal.length + 1u64 {
+        true -> {
+            let payload_len: u32 = (literal.length + 1u64) as u32;
+            let skip_rel: u32 = payload_len + 2u32;
+            let hdr: [u8; 52] = [
+                191u8,
+                1u8,
+                0u8,
+                0u8,
+                0u8,
+                72u8,
+                141u8,
+                53u8,
+                40u8,
+                0u8,
+                0u8,
+                0u8,
+                186u8,
+                (payload_len & 255u32) as u8,
+                ((payload_len >> 8u32) & 255u32) as u8,
+                ((payload_len >> 16u32) & 255u32) as u8,
+                ((payload_len >> 24u32) & 255u32) as u8,
+                184u8,
+                1u8,
+                0u8,
+                0u8,
+                0u8,
+                15u8,
+                5u8,
+                72u8,
+                133u8,
+                192u8,
+                15u8,
+                142u8,
+                17u8,
+                0u8,
+                0u8,
+                0u8,
+                72u8,
+                1u8,
+                198u8,
+                72u8,
+                41u8,
+                194u8,
+                15u8,
+                133u8,
+                228u8,
+                255u8,
+                255u8,
+                255u8,
+                233u8,
+                (skip_rel & 255u32) as u8,
+                ((skip_rel >> 8u32) & 255u32) as u8,
+                ((skip_rel >> 16u32) & 255u32) as u8,
+                ((skip_rel >> 24u32) & 255u32) as u8,
+                15u8,
+                11u8
+            ];
+            let _c0: u64 = copy_slice(out, 0u64, @hdr[..], 0u64);
+            let _c1: u64 = copy_slice(out, 52u64, literal, 0u64);
+            out[52u64 + literal.length] = 10u8;
+            let total: u64 = 52u64 + literal.length + 1u64;
+            WriteLineEncoded {
+                ok: true,
+                total_len: total,
+                data_start: 52u64,
+                data_end: total
+            }
+        },
+        _ -> WriteLineEncoded { ok: false, total_len: 0u64, data_start: 0u64, data_end: 0u64 }
+    }
+
+    machine copy_slice(
+        dst: @mutable [u8],
+        dst_base: u64,
+        src: @[u8],
+        i: u64
+    ) -> u64
+        requires i <= src.length && dst_base <= dst.length && src.length <= dst.length - dst_base
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true -> {
+                dst[dst_base + i] = src[i];
+                copy_slice(dst, dst_base, src, i + 1u64)
+            },
+            _ -> {
+                dst_base + i
+            }
+        }
+    }
+}

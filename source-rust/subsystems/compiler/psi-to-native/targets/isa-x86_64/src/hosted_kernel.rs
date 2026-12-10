@@ -10,53 +10,40 @@ use diagnostics::Diagnostic;
 
 pub(crate) use target_x86_64::hosted_kernel::*;
 
+pub const LINUX_READ_BYTE_LEAF_BYTES: usize = 62;
+
+pub const fn encode_darwin_read_byte_fixed(
+    home_byte_offset: u32,
+    payload_byte_offset: u32,
+) -> [u8; DARWIN_READ_BYTE_LEAF_BYTES] {
+    let [h0, h1, h2, h3] = home_byte_offset.to_le_bytes();
+    let [p0, p1, p2, p3] = payload_byte_offset.to_le_bytes();
+    let [s0, s1, s2, s3] = DARWIN_READ.to_le_bytes();
+    [
+        0x31, 0xc0, // xor eax, eax
+        0x89, 0x84, 0x24, h0, h1, h2, h3, // mov [rsp+home], eax
+        0x89, 0x84, 0x24, p0, p1, p2, p3, // mov [rsp+payload], eax
+        0x31, 0xff, // xor edi, edi
+        0x48, 0x8d, 0xb4, 0x24, p0, p1, p2, p3, // lea rsi, [rsp+payload]
+        0xba, 1, 0, 0, 0, // mov edx, 1
+        0xb8, s0, s1, s2, s3, // mov eax, DARWIN_READ
+        0x0f, 0x05, // syscall
+        0x72, 25, // jc trap (+25 -> 65)
+        0x48, 0x83, 0xf8, 0, // cmp rax, 0
+        0x74, 21, // je done (+21 -> 67)
+        0x48, 0x83, 0xf8, 1, // cmp rax, 1
+        0x75, 13, // jne trap (+13 -> 65)
+        0xc7, 0x84, 0x24, h0, h1, h2, h3, 1, 0, 0, 0, // mov dword [rsp+home], 1
+        0xeb, 2, // jmp done (+2 -> 67)
+        0x0f, 0x0b, // ud2
+    ]
+}
+
 pub fn encode_darwin_read_byte_to_stack(
     home_byte_offset: u32,
     payload_byte_offset: u32,
 ) -> Result<Vec<u8>, Diagnostic> {
-    let mut bytes = Vec::with_capacity(DARWIN_READ_BYTE_LEAF_BYTES);
-    bytes.extend_from_slice(&[0x31, 0xc0]);
-    for offset in [home_byte_offset, payload_byte_offset] {
-        bytes.extend_from_slice(&[0x89, 0x84, 0x24]);
-        crate::codec_bytes::push_encoded(&mut bytes, offset.to_le_bytes());
-    }
-    bytes.extend_from_slice(&[0x31, 0xff]);
-    bytes.extend_from_slice(&[0x48, 0x8d, 0xb4, 0x24]);
-    crate::codec_bytes::push_encoded(&mut bytes, payload_byte_offset.to_le_bytes());
-    bytes.extend_from_slice(&[0xba, 1, 0, 0, 0]);
-    bytes.push(0xb8);
-    crate::codec_bytes::push_encoded(&mut bytes, DARWIN_READ.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x05]);
-    let carry_branch = bytes.len();
-    bytes.extend_from_slice(&[0x72, 0]);
-    bytes.extend_from_slice(&[0x48, 0x83, 0xf8, 0]);
-    let eof_branch = bytes.len();
-    bytes.extend_from_slice(&[0x74, 0]);
-    bytes.extend_from_slice(&[0x48, 0x83, 0xf8, 1]);
-    let count_branch = bytes.len();
-    bytes.extend_from_slice(&[0x75, 0]);
-    bytes.extend_from_slice(&[0xc7, 0x84, 0x24]);
-    crate::codec_bytes::push_encoded(&mut bytes, home_byte_offset.to_le_bytes());
-    crate::codec_bytes::push_encoded(&mut bytes, 1_u32.to_le_bytes());
-    let done_branch = bytes.len();
-    bytes.extend_from_slice(&[0xeb, 0]);
-    let trap = bytes.len();
-    bytes.extend_from_slice(&[0x0f, 0x0b]);
-    let done = bytes.len();
-
-    let rel8 = |target: usize, end: usize| {
-        i8::try_from(target as i128 - end as i128)
-            .map(|value| value as u8)
-            .map_err(|_| {
-                Diagnostic::error("Darwin x86-64 read-byte branch is out of range")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
-            })
-    };
-    bytes[carry_branch + 1] = rel8(trap, carry_branch + 2)?;
-    bytes[eof_branch + 1] = rel8(done, eof_branch + 2)?;
-    bytes[count_branch + 1] = rel8(trap, count_branch + 2)?;
-    bytes[done_branch + 1] = rel8(done, done_branch + 2)?;
-    Ok(bytes)
+    Ok(encode_darwin_read_byte_fixed(home_byte_offset, payload_byte_offset).to_vec())
 }
 
 #[cfg(test)]
@@ -70,49 +57,36 @@ fn decode_darwin_read_byte(bytes: &[u8]) -> Option<u32> {
 #[cfg(test)]
 mod tests;
 
+pub const fn encode_linux_read_byte_fixed(
+    home_byte_offset: u32,
+    payload_byte_offset: u32,
+) -> [u8; LINUX_READ_BYTE_LEAF_BYTES] {
+    let [h0, h1, h2, h3] = home_byte_offset.to_le_bytes();
+    let [p0, p1, p2, p3] = payload_byte_offset.to_le_bytes();
+    [
+        0x31, 0xc0, // xor eax, eax
+        0x89, 0x84, 0x24, h0, h1, h2, h3, // mov [rsp+home], eax
+        0x89, 0x84, 0x24, p0, p1, p2, p3, // mov [rsp+payload], eax
+        0x31, 0xff, // xor edi, edi
+        0x48, 0x8d, 0xb4, 0x24, p0, p1, p2, p3, // lea rsi, [rsp+payload]
+        0xba, 1, 0, 0, 0, // mov edx, 1
+        0x31, 0xc0, // xor eax, eax (SYS_read = 0)
+        0x0f, 0x05, // syscall
+        0x48, 0x83, 0xf8, 0, // cmp rax, 0
+        0x74, 21, // je done (+21 -> 62)
+        0x48, 0x83, 0xf8, 1, // cmp rax, 1
+        0x75, 13, // jne trap (+13 -> 60)
+        0xc7, 0x84, 0x24, h0, h1, h2, h3, 1, 0, 0, 0, // mov dword [rsp+home], 1
+        0xeb, 2, // jmp done (+2 -> 62)
+        0x0f, 0x0b, // ud2
+    ]
+}
+
 pub fn encode_linux_read_byte_to_stack(
     home_byte_offset: u32,
     payload_byte_offset: u32,
 ) -> Result<Vec<u8>, Diagnostic> {
-    let mut bytes = Vec::with_capacity(72);
-    bytes.extend_from_slice(&[0x31, 0xc0]);
-    for offset in [home_byte_offset, payload_byte_offset] {
-        bytes.extend_from_slice(&[0x89, 0x84, 0x24]);
-        crate::codec_bytes::push_encoded(&mut bytes, offset.to_le_bytes());
-    }
-    bytes.extend_from_slice(&[0x31, 0xff]);
-    bytes.extend_from_slice(&[0x48, 0x8d, 0xb4, 0x24]);
-    crate::codec_bytes::push_encoded(&mut bytes, payload_byte_offset.to_le_bytes());
-    bytes.extend_from_slice(&[0xba, 1, 0, 0, 0]);
-    bytes.extend_from_slice(&[0x31, 0xc0]);
-    bytes.extend_from_slice(&[0x0f, 0x05]);
-    bytes.extend_from_slice(&[0x48, 0x83, 0xf8, 0]);
-    let eof_branch = bytes.len();
-    bytes.extend_from_slice(&[0x74, 0]);
-    bytes.extend_from_slice(&[0x48, 0x83, 0xf8, 1]);
-    let trap_branch = bytes.len();
-    bytes.extend_from_slice(&[0x75, 0]);
-    bytes.extend_from_slice(&[0xc7, 0x84, 0x24]);
-    crate::codec_bytes::push_encoded(&mut bytes, home_byte_offset.to_le_bytes());
-    crate::codec_bytes::push_encoded(&mut bytes, 1_u32.to_le_bytes());
-    let done_branch = bytes.len();
-    bytes.extend_from_slice(&[0xeb, 0]);
-    let trap = bytes.len();
-    bytes.extend_from_slice(&[0x0f, 0x0b]);
-    let done = bytes.len();
-
-    let rel8 = |target: usize, end: usize| {
-        i8::try_from(target as i128 - end as i128)
-            .map(|value| value as u8)
-            .map_err(|_| {
-                Diagnostic::error("Linux x86-64 read-byte branch is out of range")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
-            })
-    };
-    bytes[eof_branch + 1] = rel8(done, eof_branch + 2)?;
-    bytes[trap_branch + 1] = rel8(trap, trap_branch + 2)?;
-    bytes[done_branch + 1] = rel8(done, done_branch + 2)?;
-    Ok(bytes)
+    Ok(encode_linux_read_byte_fixed(home_byte_offset, payload_byte_offset).to_vec())
 }
 
 pub fn encode_linux_write_line_literal(
@@ -126,46 +100,31 @@ pub fn encode_linux_write_line_literal(
             Diagnostic::error("Linux x86-64 write_line literal is too large")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
         })?;
+    let skip_rel = i32::try_from(u64::from(payload_len) + 2).map_err(|_| {
+        Diagnostic::error("Linux x86-64 write_line branch is out of range")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
+    })?;
+    let [l0, l1, l2, l3] = payload_len.to_le_bytes();
+    let [k0, k1, k2, k3] = skip_rel.to_le_bytes();
     let mut bytes = Vec::with_capacity(52 + payload_len as usize);
-    bytes.extend_from_slice(&[0xbf, 1, 0, 0, 0]);
-    let lea_offset = bytes.len();
-    bytes.extend_from_slice(&[0x48, 0x8d, 0x35, 0, 0, 0, 0]);
-    bytes.push(0xba);
-    crate::codec_bytes::push_encoded(&mut bytes, payload_len.to_le_bytes());
-    let loop_offset = bytes.len();
-    bytes.extend_from_slice(&[0xb8, 1, 0, 0, 0]);
-    bytes.extend_from_slice(&[0x0f, 0x05]);
-    bytes.extend_from_slice(&[0x48, 0x85, 0xc0]);
-    let trap_branch_offset = bytes.len();
-    bytes.extend_from_slice(&[0x0f, 0x8e, 0, 0, 0, 0]);
-    bytes.extend_from_slice(&[0x48, 0x01, 0xc6]);
-    bytes.extend_from_slice(&[0x48, 0x29, 0xc2]);
-    let loop_branch_offset = bytes.len();
-    bytes.extend_from_slice(&[0x0f, 0x85, 0, 0, 0, 0]);
-    let data_skip_offset = bytes.len();
-    bytes.extend_from_slice(&[0xe9, 0, 0, 0, 0]);
-    let trap_offset = bytes.len();
-    bytes.extend_from_slice(&[0x0f, 0x0b]);
+    bytes.extend_from_slice(&[
+        0xbf, 1, 0, 0, 0, // mov edi, 1
+        0x48, 0x8d, 0x35, 40, 0, 0, 0, // lea rsi, [rip + 40] (-> 52)
+        0xba, l0, l1, l2, l3, // mov edx, payload_len
+        0xb8, 1, 0, 0, 0, // mov eax, 1 (SYS_write)
+        0x0f, 0x05, // syscall
+        0x48, 0x85, 0xc0, // test rax, rax
+        0x0f, 0x8e, 17, 0, 0, 0, // jle trap (+17 -> 50)
+        0x48, 0x01, 0xc6, // add rsi, rax
+        0x48, 0x29, 0xc2, // sub rdx, rax
+        0x0f, 0x85, 0xe4, 0xff, 0xff, 0xff, // jne loop (-28 -> 17)
+        0xe9, k0, k1, k2, k3, // jmp done (+(payload_len + 2))
+        0x0f, 0x0b, // ud2
+    ]);
     let data_offset = bytes.len();
     bytes.extend_from_slice(literal);
     bytes.push(b'\n');
     let data_end = bytes.len();
-
-    let relative = |target: usize, instruction_end: usize| -> Result<[u8; 4], Diagnostic> {
-        i32::try_from(target as i128 - instruction_end as i128)
-            .map(i32::to_le_bytes)
-            .map_err(|_| {
-                Diagnostic::error("Linux x86-64 write_line branch is out of range")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
-            })
-    };
-    bytes[lea_offset + 3..lea_offset + 7].copy_from_slice(&relative(data_offset, lea_offset + 7)?);
-    bytes[trap_branch_offset + 2..trap_branch_offset + 6]
-        .copy_from_slice(&relative(trap_offset, trap_branch_offset + 6)?);
-    bytes[loop_branch_offset + 2..loop_branch_offset + 6]
-        .copy_from_slice(&relative(loop_offset, loop_branch_offset + 6)?);
-    bytes[data_skip_offset + 1..data_skip_offset + 5]
-        .copy_from_slice(&relative(data_end, data_skip_offset + 5)?);
     Ok((bytes, data_offset..data_end))
 }
 
