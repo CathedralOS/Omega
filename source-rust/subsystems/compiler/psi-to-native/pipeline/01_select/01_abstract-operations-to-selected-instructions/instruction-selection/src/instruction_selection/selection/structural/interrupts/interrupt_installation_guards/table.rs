@@ -177,7 +177,6 @@ mod tests {
         SelectedBlockId, SelectedBlockOrigin, SelectedInstructionKind, SelectedTerminator,
     };
     use semantic_vocabulary::{BlockId, IntegerValue, PlaceId};
-    use std::collections::BTreeMap;
     use target::NativeTarget;
 
     #[test]
@@ -230,37 +229,45 @@ mod tests {
 
         let attr_reg = attr_reg.expect("attribute register");
         let condition_reg = condition_reg.expect("branch condition register");
+        let max_reg = emitted
+            .iter()
+            .flat_map(|ins| ins.operands.iter().map(|op| op.virtual_register.0 as usize))
+            .chain([attr_reg.0 as usize, condition_reg.0 as usize])
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let mut regs = vec![0u64; max_reg];
 
         // Evaluate the emitted selected instructions on every possible byte value.
         for byte in 0u8..=u8::MAX {
-            let mut regs = BTreeMap::new();
+            regs.fill(0);
             let mut last_compare = None;
-            regs.insert(attr_reg, u64::from(byte));
+            regs[attr_reg.0 as usize] = u64::from(byte);
             for ins in &emitted {
                 match ins.kind {
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(value),
                     } => {
-                        regs.insert(ins.operands[0].virtual_register, value as u64);
+                        regs[ins.operands[0].virtual_register.0 as usize] = value as u64;
                     }
                     SelectedInstructionKind::CompareI64 => {
-                        let lhs = regs[&ins.operands[0].virtual_register];
-                        let rhs = regs[&ins.operands[1].virtual_register];
+                        let lhs = regs[ins.operands[0].virtual_register.0 as usize];
+                        let rhs = regs[ins.operands[1].virtual_register.0 as usize];
                         last_compare = Some((lhs, rhs));
                     }
                     SelectedInstructionKind::MaterializeBooleanEqual => {
                         let (lhs, rhs) = last_compare.expect("CompareI64 must precede materialize");
-                        regs.insert(ins.operands[0].virtual_register, u64::from(lhs == rhs));
+                        regs[ins.operands[0].virtual_register.0 as usize] = u64::from(lhs == rhs);
                     }
                     SelectedInstructionKind::BitwiseOrI64 => {
-                        let lhs = regs[&ins.operands[0].virtual_register];
-                        let rhs = regs[&ins.operands[1].virtual_register];
-                        regs.insert(ins.operands[2].virtual_register, lhs | rhs);
+                        let lhs = regs[ins.operands[0].virtual_register.0 as usize];
+                        let rhs = regs[ins.operands[1].virtual_register.0 as usize];
+                        regs[ins.operands[2].virtual_register.0 as usize] = lhs | rhs;
                     }
                     other => panic!("unexpected instruction in gate attribute guard: {other:?}"),
                 }
             }
-            let accepted = regs[&condition_reg] != 0;
+            let accepted = regs[condition_reg.0 as usize] != 0;
             let expected = matches!(byte, 0x8e | 0xee);
             assert_eq!(
                 accepted, expected,

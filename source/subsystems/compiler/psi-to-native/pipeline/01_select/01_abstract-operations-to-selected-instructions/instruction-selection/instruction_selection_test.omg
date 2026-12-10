@@ -1,3 +1,4 @@
+use block_order_and_shared_params.omg as bosp;
 use call_abi_and_storage_origin.omg as cas;
 use float_hoist_and_tail_call.omg as fht;
 
@@ -6,6 +7,10 @@ public data IsTestBufs {
     origin_ws: |cas|::OriginWorkspace;
     hoist_cands: [|fht|::HoistCandidate; 4];
     hoist_out: [|fht|::HoistCandidate; 4];
+    in_deg: [u64; 8];
+    selected: [u8; 8];
+    out_order: [u64; 8];
+    roots: [|bosp|::RootLattice; 8];
 }
 
 public data IsTestFn = machine(bufs: @mutable IsTestBufs) crashes? Trap terminates?;
@@ -228,4 +233,99 @@ public machine test_float_hoist_selection_and_tail_call_detection(
     let settlements_blocking: [u64; 1] = [1u64];
     let tc_blocked: |fht|::TailCallMatch = |fht|::find_tail_call_candidate(@insts[..], @uses_ok[..], @settlements_blocking[..], true, 3u32, false);
     require_ok(!tc_blocked.found);
+}
+
+public machine test_topological_block_order_with_cycle_fallback(
+    bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // CFG: 0 -> 1, 1 -> 2, 2 -> 1 (loop cycle), 2 -> 3.
+    // Ready queue retires 0, then cycle blocks 1 and 2 have in_deg 1 so fallback picks
+    // first unselected block in postorder [3, 2, 1, 0] -> wait: postorder fallback in reverse
+    // postorder order puts 1 before 2, so pass fallback order [0, 1, 2, 3].
+    let edge_start: [u64; 4] = [0u64, 1u64, 2u64, 4u64];
+    let edge_count: [u64; 4] = [1u64, 1u64, 2u64, 0u64];
+    let edge_targets: [u64; 4] = [1u64, 2u64, 1u64, 3u64];
+    let fallback: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    let res: |bosp|::BlockOrderResult = |bosp|::derive_block_order(
+        4u64,
+        0u64,
+        @edge_start[..],
+        @edge_count[..],
+        @edge_targets[..],
+        @fallback[..],
+        @mutable bufs.in_deg[..],
+        @mutable bufs.selected[..],
+        @mutable bufs.out_order[..]
+    );
+    require_ok(res.ok);
+    require_ok(res.count == 4u64);
+    require_ok(bufs.out_order[0u64] == 0u64);
+    require_ok(bufs.out_order[1u64] == 1u64);
+    require_ok(bufs.out_order[2u64] == 2u64);
+    require_ok(bufs.out_order[3u64] == 3u64);
+
+    // Pure diamond DAG: 0 -> 2, 0 -> 1, 1 -> 3, 2 -> 3.
+    // Lowest ready index wins deterministically: 0, 1, 2, 3.
+    let dag_start: [u64; 4] = [0u64, 2u64, 3u64, 4u64];
+    let dag_count: [u64; 4] = [2u64, 1u64, 1u64, 0u64];
+    let dag_targets: [u64; 4] = [2u64, 1u64, 3u64, 3u64];
+    let dag_res: |bosp|::BlockOrderResult = |bosp|::derive_block_order(
+        4u64,
+        0u64,
+        @dag_start[..],
+        @dag_count[..],
+        @dag_targets[..],
+        @fallback[..],
+        @mutable bufs.in_deg[..],
+        @mutable bufs.selected[..],
+        @mutable bufs.out_order[..]
+    );
+    require_ok(dag_res.ok);
+    require_ok(dag_res.count == 4u64);
+    require_ok(bufs.out_order[0u64] == 0u64);
+    require_ok(bufs.out_order[1u64] == 1u64);
+    require_ok(bufs.out_order[2u64] == 2u64);
+    require_ok(bufs.out_order[3u64] == 3u64);
+}
+
+public machine test_shared_parameter_root_lattice_and_merge(
+    bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // 5 slots:
+    //   0: anchor (e.g. written/case-dispatched slot)
+    //   1: receives from slot 0 and backedge from slot 2 -> Anchor(0)
+    //   2: receives from slot 1 -> Anchor(0)
+    //   3: receives Invariant(77) on both incoming edges -> Invariant(77)
+    //   4: receives Invariant(77) and Invariant(88) -> Bottom (conflict)
+    let edge_start: [u64; 5] = [0u64, 0u64, 2u64, 3u64, 5u64];
+    let edge_count: [u64; 5] = [0u64, 2u64, 1u64, 2u64, 2u64];
+    let edge_kind: [u8; 7] = [
+        |bosp|::EDGE_BLOCK_SLOT,
+        |bosp|::EDGE_BLOCK_SLOT,
+        |bosp|::EDGE_BLOCK_SLOT,
+        |bosp|::EDGE_INVARIANT,
+        |bosp|::EDGE_INVARIANT,
+        |bosp|::EDGE_INVARIANT,
+        |bosp|::EDGE_INVARIANT
+    ];
+    let edge_val: [u64; 7] = [0u64, 2u64, 1u64, 77u64, 77u64, 77u64, 88u64];
+    let is_anchor: [bool; 5] = [true, false, false, false, false];
+    |bosp|::solve_slot_roots(5u64, @edge_start[..], @edge_count[..], @edge_kind[..], @edge_val[..], @is_anchor[..], @mutable bufs.roots[..]);
+    require_ok(bufs.roots[0u64].tag == |bosp|::LATTICE_ANCHOR && bufs.roots[0u64].id == 0u64);
+    require_ok(bufs.roots[1u64].tag == |bosp|::LATTICE_ANCHOR && bufs.roots[1u64].id == 0u64);
+    require_ok(bufs.roots[2u64].tag == |bosp|::LATTICE_ANCHOR && bufs.roots[2u64].id == 0u64);
+    require_ok(bufs.roots[3u64].tag == |bosp|::LATTICE_INVARIANT && bufs.roots[3u64].id == 77u64);
+    require_ok(bufs.roots[4u64].tag == |bosp|::LATTICE_BOTTOM);
+
+    require_ok(|bosp|::can_merge_anchor_slot(1u8, 16u32, 8u16, 42u64, 2u8, 1u8, 16u32, 8u16, 42u64, 2u8, true));
+    require_ok(!|bosp|::can_merge_anchor_slot(1u8, 16u32, 8u16, 42u64, 2u8, 1u8, 16u32, 8u16, 42u64, 2u8, false));
+    require_ok(!|bosp|::can_merge_anchor_slot(1u8, 16u32, 8u16, 42u64, 2u8, 1u8, 8u32, 8u16, 42u64, 2u8, true));
 }
