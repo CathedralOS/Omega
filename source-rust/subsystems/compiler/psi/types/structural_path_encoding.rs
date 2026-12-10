@@ -37,35 +37,47 @@ pub fn try_encode_structural_path_segment<Output, Error>(
     use SegmentTag as Tag;
     match segment {
         StructuralPathSegment::Field(field) => {
-            write_bytes(output, &[Tag::Field as u8]);
-            write_bytes(output, &field.0.to_le_bytes());
+            let mut bytes = [0u8; 5];
+            bytes[0] = Tag::Field as u8;
+            bytes[1..5].copy_from_slice(&field.0.to_le_bytes());
+            write_bytes(output, &bytes);
         }
         StructuralPathSegment::FixedIndex(index) => {
-            write_bytes(output, &[Tag::FixedIndex as u8]);
-            write_bytes(output, &index.to_le_bytes());
+            let mut bytes = [0u8; 9];
+            bytes[0] = Tag::FixedIndex as u8;
+            bytes[1..9].copy_from_slice(&index.to_le_bytes());
+            write_bytes(output, &bytes);
         }
         StructuralPathSegment::Referent => write_bytes(output, &[Tag::Referent as u8]),
         StructuralPathSegment::FixedRange { start, end } => {
-            write_bytes(output, &[Tag::FixedRange as u8]);
-            write_bytes(output, &start.to_le_bytes());
-            write_bytes(output, &end.to_le_bytes());
+            let mut bytes = [0u8; 17];
+            bytes[0] = Tag::FixedRange as u8;
+            bytes[1..9].copy_from_slice(&start.to_le_bytes());
+            bytes[9..17].copy_from_slice(&end.to_le_bytes());
+            write_bytes(output, &bytes);
         }
         StructuralPathSegment::RuntimeIndex { index, obligation } => {
-            write_bytes(output, &[Tag::RuntimeIndex as u8]);
-            write_bytes(output, &index.get().to_le_bytes());
-            write_bytes(output, &obligation.get().to_le_bytes());
+            let mut bytes = [0u8; 17];
+            bytes[0] = Tag::RuntimeIndex as u8;
+            bytes[1..9].copy_from_slice(&index.get().to_le_bytes());
+            bytes[9..17].copy_from_slice(&obligation.get().to_le_bytes());
+            write_bytes(output, &bytes);
         }
         StructuralPathSegment::Case(case) => {
-            write_bytes(output, &[Tag::Case as u8]);
-            write_bytes(output, &case.get().to_le_bytes());
+            let mut bytes = [0u8; 9];
+            bytes[0] = Tag::Case as u8;
+            bytes[1..9].copy_from_slice(&case.get().to_le_bytes());
+            write_bytes(output, &bytes);
         }
         StructuralPathSegment::RepresentationView {
             structural_type,
             stored_scalar,
         } => {
-            write_bytes(output, &[Tag::RepresentationView as u8]);
-            write_bytes(output, &structural_type.get().to_le_bytes());
-            write_bytes(output, &[u8::from(stored_scalar.is_some())]);
+            let mut bytes = [0u8; 10];
+            bytes[0] = Tag::RepresentationView as u8;
+            bytes[1..9].copy_from_slice(&structural_type.get().to_le_bytes());
+            bytes[9] = u8::from(stored_scalar.is_some());
+            write_bytes(output, &bytes);
             if let Some(scalar) = stored_scalar {
                 write_scalar(output, *scalar)?;
             }

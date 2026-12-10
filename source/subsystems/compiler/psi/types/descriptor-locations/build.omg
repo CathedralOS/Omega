@@ -1,0 +1,8 @@
+use descriptor_locations_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_descriptor_locations" };
+    _ = builder.tests.group::<|test|::DescriptorLocationsTests::run, |test|::with_bufs>();
+}

@@ -1,0 +1,464 @@
+// Stored descriptor locations, ordering, containment, transport, and path overlap.
+// 1:1 port of source-rust/subsystems/compiler/psi/types/descriptor_locations.rs.
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_FIXED_RANGE: u8 = 3u8;
+public const SEG_RUNTIME_INDEX: u8 = 4u8;
+public const SEG_EXTENT: u8 = 5u8;
+public const SEG_REPR_VIEW: u8 = 6u8;
+public const SEG_REFERENT: u8 = 7u8;
+public const SEG_ANY_ELEMENT: u8 = 8u8;
+public const SEG_UNKNOWN_CONTENTS: u8 = 9u8;
+
+public data DescriptorPathSegment [copy] {
+    kind: u8;
+    a: u64;
+    b: u64;
+    has_c: bool;
+    c: u8;
+}
+
+public data DescriptorLocation [copy] {
+    root: u32;
+    path: [DescriptorPathSegment; 8];
+    path_len: u64;
+}
+
+public data FieldOverlapPair [copy] {
+    a: u64;
+    b: u64;
+}
+
+public data TransportResult [copy] {
+    present: bool;
+    location: DescriptorLocation;
+}
+
+machine clamp8(
+    n: u64
+) -> u64
+    ensures result <= 8u64
+{
+    transition n <= 8u64 {
+        true -> n,
+        false -> 8u64
+    }
+}
+
+public machine seg_field(
+    field_id: u64
+) -> DescriptorPathSegment {
+    DescriptorPathSegment { kind: SEG_FIELD, a: field_id, b: 0u64, has_c: false, c: 0u8 }
+}
+
+public machine seg_case(
+    case_id: u64
+) -> DescriptorPathSegment {
+    DescriptorPathSegment { kind: SEG_CASE, a: case_id, b: 0u64, has_c: false, c: 0u8 }
+}
+
+public machine seg_fixed_index(
+    index: u64
+) -> DescriptorPathSegment {
+    DescriptorPathSegment {
+        kind: SEG_FIXED_INDEX,
+        a: index,
+        b: 0u64,
+        has_c: false,
+        c: 0u8
+    }
+}
+
+public machine seg_fixed_range(
+    start: u64,
+    end: u64
+) -> DescriptorPathSegment {
+    DescriptorPathSegment {
+        kind: SEG_FIXED_RANGE,
+        a: start,
+        b: end,
+        has_c: false,
+        c: 0u8
+    }
+}
+
+public machine seg_runtime_index(
+    selector: u64
+) -> DescriptorPathSegment {
+    DescriptorPathSegment {
+        kind: SEG_RUNTIME_INDEX,
+        a: selector,
+        b: 0u64,
+        has_c: false,
+        c: 0u8
+    }
+}
+
+public machine seg_extent(
+) -> DescriptorPathSegment {
+    DescriptorPathSegment { kind: SEG_EXTENT, a: 0u64, b: 0u64, has_c: false, c: 0u8 }
+}
+
+public machine seg_repr_view(
+    structural_type: u64,
+    has_scalar: bool,
+    scalar: u8
+) -> DescriptorPathSegment {
+    DescriptorPathSegment {
+        kind: SEG_REPR_VIEW,
+        a: structural_type,
+        b: 0u64,
+        has_c: has_scalar,
+        c: scalar
+    }
+}
+
+public machine seg_referent(
+) -> DescriptorPathSegment {
+    DescriptorPathSegment { kind: SEG_REFERENT, a: 0u64, b: 0u64, has_c: false, c: 0u8 }
+}
+
+public machine seg_any_element(
+) -> DescriptorPathSegment {
+    DescriptorPathSegment {
+        kind: SEG_ANY_ELEMENT,
+        a: 0u64,
+        b: 0u64,
+        has_c: false,
+        c: 0u8
+    }
+}
+
+public machine seg_unknown_contents(
+) -> DescriptorPathSegment {
+    DescriptorPathSegment {
+        kind: SEG_UNKNOWN_CONTENTS,
+        a: 0u64,
+        b: 0u64,
+        has_c: false,
+        c: 0u8
+    }
+}
+
+public machine segment_eq(
+    x: DescriptorPathSegment,
+    y: DescriptorPathSegment
+) -> bool {
+    x.kind == y.kind && x.a == y.a && x.b == y.b && x.has_c == y.has_c && x.c == y.c
+}
+
+public machine segment_lt(
+    x: DescriptorPathSegment,
+    y: DescriptorPathSegment
+) -> bool {
+    transition x.kind != y.kind {
+        true -> {
+            x.kind < y.kind
+        },
+        false -> {
+            transition x.a != y.a {
+                true -> {
+                    x.a < y.a
+                },
+                false -> {
+                    transition x.b != y.b {
+                        true -> {
+                            x.b < y.b
+                        },
+                        false -> {
+                            transition x.has_c != y.has_c {
+                                true -> !x.has_c,
+                                false -> {
+                                    x.c < y.c
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine location_whole(
+    root: u32
+) -> DescriptorLocation {
+    mutable loc: DescriptorLocation;
+    loc.root = root;
+    loc.path_len = 0u64;
+    loc
+}
+
+machine path_eq_step(
+    a: [DescriptorPathSegment; 8],
+    b: [DescriptorPathSegment; 8],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= 8u64
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            transition !segment_eq(a[idx], b[idx]) {
+                true -> false,
+                false -> path_eq_step(a, b, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine location_contains(
+    outer: DescriptorLocation,
+    inner: DescriptorLocation
+) -> bool
+    terminates?
+{
+    let olen: u64 = clamp8(outer.path_len);
+    let ilen: u64 = clamp8(inner.path_len);
+    transition outer.root != inner.root {
+        true -> false,
+        false -> {
+            transition olen == 0u64 {
+                true -> true,
+                false -> {
+                    transition ilen < olen {
+                        true -> false,
+                        false -> path_eq_step(outer.path, inner.path, 0u64, olen)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine path_is_canonical_step(
+    path: [DescriptorPathSegment; 8],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= 8u64
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let k: u8 = path[idx].kind;
+            transition k == SEG_FIELD || k == SEG_FIXED_INDEX || k == SEG_CASE || k == SEG_REFERENT {
+                false -> false,
+                true -> path_is_canonical_step(path, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine path_is_canonical(
+    loc: DescriptorLocation
+) -> bool
+    terminates?
+{
+    path_is_canonical_step(loc.path, 0u64, clamp8(loc.path_len))
+}
+
+machine path_is_captured_step(
+    path: [DescriptorPathSegment; 8],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= 8u64
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let k: u8 = path[idx].kind;
+            transition k == SEG_RUNTIME_INDEX || k == SEG_ANY_ELEMENT || k == SEG_EXTENT || k == SEG_UNKNOWN_CONTENTS {
+                true -> false,
+                false -> path_is_captured_step(path, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine location_is_captured(
+    loc: DescriptorLocation
+) -> bool
+    terminates?
+{
+    path_is_captured_step(loc.path, 0u64, clamp8(loc.path_len))
+}
+
+machine copy_suffix_step(
+    src: [DescriptorPathSegment; 8],
+    src_idx: u64,
+    src_len: u64,
+    dst: @mutable [DescriptorPathSegment; 8],
+    dst_idx: u64
+) -> u64
+    requires src_idx <= src_len
+    requires src_len <= 8u64
+    requires dst_idx <= 8u64
+    ensures result <= 8u64
+    terminates?
+{
+    transition src_idx == src_len || dst_idx == 8u64 {
+        true -> dst_idx,
+        false -> {
+            dst[dst_idx] = src[src_idx];
+            copy_suffix_step(src, src_idx + 1u64, src_len, dst, dst_idx + 1u64)
+        }
+    }
+}
+
+public machine location_transported(
+    loc: DescriptorLocation,
+    source: DescriptorLocation,
+    destination: DescriptorLocation
+) -> TransportResult
+    terminates?
+{
+    transition !location_contains(source, loc) {
+        true -> TransportResult { present: false, location: location_whole(0u32) },
+        false -> {
+            let slen: u64 = clamp8(source.path_len);
+            let llen: u64 = clamp8(loc.path_len);
+            let dlen: u64 = clamp8(destination.path_len);
+            transition slen <= llen {
+                false -> TransportResult { present: false, location: location_whole(0u32) },
+                true -> {
+                    mutable out: DescriptorLocation = destination;
+                    out.path_len = copy_suffix_step(loc.path, slen, llen, @mutable out.path, dlen);
+                    TransportResult { present: true, location: out }
+                }
+            }
+        }
+    }
+}
+
+machine fields_intersect_step(
+    overlaps: @[FieldOverlapPair],
+    idx: u64,
+    len: u64,
+    a: u64,
+    b: u64
+) -> bool
+    requires idx <= len
+    requires len <= overlaps.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            let row: FieldOverlapPair = overlaps[idx];
+            transition (row.a == a && row.b == b) || (row.a == b && row.b == a) {
+                true -> true,
+                false -> fields_intersect_step(overlaps, idx + 1u64, len, a, b)
+            }
+        }
+    }
+}
+
+machine is_dynamic_elem(
+    k: u8
+) -> bool {
+    k == SEG_RUNTIME_INDEX || k == SEG_ANY_ELEMENT
+}
+
+machine is_any_elem_index(
+    k: u8
+) -> bool {
+    k == SEG_FIXED_INDEX || k == SEG_RUNTIME_INDEX || k == SEG_ANY_ELEMENT
+}
+
+machine is_extent_disjoint_other(
+    k: u8
+) -> bool {
+    k == SEG_FIXED_INDEX || k == SEG_RUNTIME_INDEX
+}
+
+machine may_overlap_step(
+    overlaps: @[FieldOverlapPair],
+    overlaps_len: u64,
+    left: @[DescriptorPathSegment],
+    left_len: u64,
+    right: @[DescriptorPathSegment],
+    right_len: u64,
+    idx: u64
+) -> bool
+    requires overlaps_len <= overlaps.length
+    requires left_len <= left.length
+    requires right_len <= right.length
+    requires idx <= left_len
+    requires idx <= right_len
+    terminates?
+{
+    transition idx == left_len || idx == right_len {
+        true -> true,
+        false -> {
+            let l: DescriptorPathSegment = left[idx];
+            let r: DescriptorPathSegment = right[idx];
+            transition segment_eq(l, r) {
+                true -> may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, idx + 1u64),
+                false -> {
+                    transition l.kind == SEG_FIELD && r.kind == SEG_FIELD {
+                        true -> fields_intersect_step(overlaps, 0u64, overlaps_len, l.a, r.a),
+                        false -> {
+                            transition l.kind == SEG_FIXED_RANGE && r.kind == SEG_FIXED_RANGE {
+                                true -> {
+                                    l.a >= l.b || r.a >= r.b || (l.a < r.b && r.a < l.b)
+                                },
+                                false -> {
+                                    transition l.kind == SEG_FIXED_RANGE && r.kind == SEG_FIXED_INDEX {
+                                        true -> {
+                                            l.a >= l.b || (l.a <= r.a && r.a < l.b)
+                                        },
+                                        false -> {
+                                            transition l.kind == SEG_FIXED_INDEX && r.kind == SEG_FIXED_RANGE {
+                                                true -> {
+                                                    r.a >= r.b || (r.a <= l.a && l.a < r.b)
+                                                },
+                                                false -> {
+                                                    transition (is_dynamic_elem(l.kind) && is_any_elem_index(r.kind)) || (l.kind == SEG_FIXED_INDEX
+                                                            && is_dynamic_elem(r.kind)) {
+                                                        true -> may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, idx + 1u64),
+                                                        false -> {
+                                                            let disjoint: bool = (l.kind == SEG_FIXED_INDEX && r.kind == SEG_FIXED_INDEX) || (l.kind == SEG_EXTENT
+                                                                && is_extent_disjoint_other(r.kind)) || (is_extent_disjoint_other(l.kind) && r.kind == SEG_EXTENT);
+                                                            !disjoint
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine may_overlap(
+    overlaps: @[FieldOverlapPair],
+    overlaps_len: u64,
+    left: @[DescriptorPathSegment],
+    left_len: u64,
+    right: @[DescriptorPathSegment],
+    right_len: u64
+) -> bool
+    requires overlaps_len <= overlaps.length
+    requires left_len <= left.length
+    requires right_len <= right.length
+    terminates?
+{
+    may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, 0u64)
+}

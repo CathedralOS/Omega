@@ -103,7 +103,7 @@ impl DescriptorLocation {
 
 impl<Root, Segment> DescriptorLocation<Root, Segment> {
     #[inline]
-    pub fn whole(root: Root) -> Self {
+    pub const fn whole(root: Root) -> Self {
         Self {
             root,
             path: Vec::new(),
@@ -127,8 +127,10 @@ impl<Root: Clone + PartialEq, Segment: Clone + PartialEq> DescriptorLocation<Roo
         if !source.contains(self) {
             return None;
         }
-        let mut path = destination.path.clone();
-        path.extend_from_slice(&self.path[source.path.len()..]);
+        let suffix = &self.path[source.path.len()..];
+        let mut path = Vec::with_capacity(destination.path.len() + suffix.len());
+        path.extend_from_slice(&destination.path);
+        path.extend_from_slice(suffix);
         Some(Self {
             root: destination.root.clone(),
             path,
