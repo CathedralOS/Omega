@@ -79,7 +79,7 @@ def main():
     directory = args.output.resolve()
     directory.mkdir(parents=True)
     maker_source = selected_source(source, b'(def e_output_capacity () Int 134217728)', 'publisher-buffer.gamma')
-    maker = build(directory, stock, maker_source, 'publisher')
+    maker = build(directory, stock, maker_source, 'publisher-builder')
     image_source = selected_source(source, b'(def i_limit () Int 134217513)', 'publication-limit.gamma')
     compiler = build(directory, maker, image_source, 'gamma-image-compiler')
     repeat = build(directory, maker, image_source, 'gamma-image-compiler-repeat')
@@ -96,7 +96,7 @@ def main():
     if observation.stdout != b'*' or observation.stderr:
         raise ValueError('the generated native scalar failed its observable control')
     report = {'stock': digest(stock), 'stock_source': hashlib.sha256(source).hexdigest(),
-              'publisher': digest(maker), 'image_compiler': digest(compiler), 'scalar': digest(candidate)}
+              'publisher_builder': digest(maker), 'image_compiler': digest(compiler), 'scalar': digest(candidate)}
     if args.check_output_bounds:
         report['output_controls'] = output_boundaries(directory, stock, maker, compiler)
     (directory / 'profile.json').write_text(json.dumps(report, indent=2) + '\n')
