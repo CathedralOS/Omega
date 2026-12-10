@@ -1,0 +1,960 @@
+// Component structural membership admission across separately published modules.
+// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/providers/component/memberships.rs` 1:1.
+
+use providers.omg as prov;
+use component.omg as comp;
+
+public const MAX_DOMAINS: u64 = 16u64;
+public const MAX_REQUIRED_PARENTS: u64 = 4u64;
+public const MAX_ROUTES: u64 = 4u64;
+public const MAX_QUALIFICATIONS: u64 = 8u64;
+
+public const RESULT_UNIT: u8 = 0u8;
+public const RESULT_SCALAR: u8 = 1u8;
+public const RESULT_STRUCTURAL: u8 = 2u8;
+
+public const ROUTE_CHECKED_REQUIREMENT: u8 = 0u8;
+public const ROUTE_EXACT_MACHINE: u8 = 1u8;
+public const ROUTE_BOUNDARY_REQUIREMENT: u8 = 2u8;
+
+public const MEM_OK: u8 = 0u8;
+public const MEM_ERR_INPUT_ARITY_MISMATCH: u8 = 1u8;
+public const MEM_ERR_RESULT_KIND_MISMATCH: u8 = 2u8;
+public const MEM_ERR_PROJECTED_RESULT_TRANSFER: u8 = 3u8;
+public const MEM_ERR_AMBIGUOUS_THEORY: u8 = 4u8;
+public const MEM_ERR_THEORIES_DIFFER: u8 = 5u8;
+public const MEM_ERR_REQUIREMENTS_DIFFER: u8 = 6u8;
+public const MEM_ERR_CAPACITY_EXCEEDED: u8 = 7u8;
+
+public data EstablishmentRouteEntry [copy] {
+    kind: u8;
+    declaration_identity: u32;
+    route_identity: u32;
+    declaration_is_invocation_local: bool;
+    route_is_invocation_local: bool;
+}
+
+public data StructuralDomainEntry [copy] {
+    id: u32;
+    semantic_domain: u32;
+    identity: u32;
+    carrier: u32;
+    carrier_identity: u32;
+    complete_predicate_theory: bool;
+    has_predicate: bool;
+    predicate_observes_no_storage: bool;
+    predicate_hash: u64;
+    has_byte_predicate: bool;
+    byte_predicate_hash: u64;
+    has_content_projection: bool;
+    content_projection_hash: u64;
+    has_access_policy: bool;
+    access_policy_hash: u64;
+    has_required_memberships: bool;
+    required_count: u64;
+    required_semantic_domains: [u32; 4];
+    // `false` = unrestricted issuance (`None`); `true` with `route_count == 0` = explicit empty denial (`Some([])`).
+    has_establishment_routes: bool;
+    route_count: u64;
+    routes: [EstablishmentRouteEntry; 4];
+}
+
+public data StructuralParamSpec [copy] {
+    structural_type: u32;
+    qualification_count: u64;
+    qualifications: [u32; 8];
+}
+
+public data BoundaryResultSpec [copy] {
+    kind: u8;
+    scalar_contract_hash: u64;
+    structural_type: u32;
+    has_projected_qualifications: bool;
+    qualification_count: u64;
+    qualifications: [u32; 8];
+}
+
+public data DomainModuleView [copy] {
+    identities: |prov|::IdentityTable;
+    domain_count: u64;
+    domains: [StructuralDomainEntry; 16];
+}
+
+public data AdmitMembershipsResult [copy] {
+    status: u8;
+    binding_count: u64;
+}
+
+data DomainPair [copy] {
+    source_id: u32;
+    target_id: u32;
+}
+
+data IndexPair [copy] {
+    source_idx: u64;
+    target_idx: u64;
+}
+
+data FindResult [copy] {
+    found: bool;
+    ambiguous: bool;
+    index: u64;
+}
+
+machine find_required_domain(
+    module: @DomainModuleView,
+    carrier: u32,
+    semantic_domain: u32
+) -> FindResult
+    terminates?
+{
+    let count: u64 = match module.domain_count <= MAX_DOMAINS {
+        true -> module.domain_count,
+        _ -> MAX_DOMAINS
+    };
+    scan(module, count, carrier, semantic_domain, 0u64, false, 0u64)
+
+    machine scan(
+        module: @DomainModuleView,
+        count: u64,
+        carrier: u32,
+        semantic_domain: u32,
+        i: u64,
+        seen: bool,
+        found_idx: u64
+    ) -> FindResult
+        requires count <= MAX_DOMAINS && i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let row: StructuralDomainEntry = module.domains[i];
+                match row.semantic_domain == semantic_domain && row.carrier == carrier {
+                    true ->
+                        match seen {
+                            true -> FindResult { found: true, ambiguous: true, index: found_idx },
+                            _ -> scan(module, count, carrier, semantic_domain, i + 1u64, true, i)
+                        },
+                    _ -> scan(module, count, carrier, semantic_domain, i + 1u64, seen, found_idx)
+                }
+            },
+            _ -> FindResult { found: seen, ambiguous: false, index: found_idx }
+        }
+    }
+}
+
+// Mirrors `StructuralDomainDeclaration::required_domain_closure(...).is_some()`:
+// rejects missing required-membership tables, unresolvable/ambiguous parents, and cycles
+// using an explicit-stack 3-state iterative DFS.
+public machine has_valid_required_closure(
+    module: @DomainModuleView,
+    root_idx: u64
+) -> bool
+    requires root_idx < MAX_DOMAINS
+    terminates?
+{
+    let root: StructuralDomainEntry = module.domains[root_idx];
+    match !root.has_required_memberships || root.required_count > MAX_REQUIRED_PARENTS {
+        true -> false,
+        _ -> {
+            mutable visited: [u8; 16];
+            mutable stack_idx: [u64; 16];
+            mutable stack_child: [u64; 16];
+            visited[root_idx] = 1u8;
+            stack_idx[0u64] = root_idx;
+            stack_child[0u64] = 0u64;
+            dfs_loop(module, @mutable visited[..], @mutable stack_idx[..], @mutable stack_child[..], 1u64, 0u64)
+        }
+    }
+
+    machine dfs_loop(
+        module: @DomainModuleView,
+        visited: @mutable [u8],
+        stack_idx: @mutable [u64],
+        stack_child: @mutable [u64],
+        top: u64,
+        steps: u64
+    ) -> bool
+        requires visited.length >= MAX_DOMAINS && stack_idx.length >= MAX_DOMAINS && stack_child.length >= MAX_DOMAINS && top <= MAX_DOMAINS && steps <= 128u64
+        terminates?
+    {
+        transition top > 0u64 {
+            true ->
+                match steps >= 128u64 {
+                    true -> false,
+                    _ -> {
+                        let frame: u64 = top - 1u64;
+                        let cur: u64 = stack_idx[frame];
+                        let p: u64 = stack_child[frame];
+                        match cur < MAX_DOMAINS {
+                            false -> false,
+                            _ -> {
+                                let row: StructuralDomainEntry = module.domains[cur];
+                                match p >= row.required_count || p >= MAX_REQUIRED_PARENTS {
+                                    true -> {
+                                        visited[cur] = 2u8;
+                                        dfs_loop(module, visited, stack_idx, stack_child, frame, steps + 1u64)
+                                    },
+                                    _ -> {
+                                        stack_child[frame] = p + 1u64;
+                                        let parent: FindResult = find_required_domain(module, row.carrier, row.required_semantic_domains[p]);
+                                        match parent.found && !parent.ambiguous && parent.index < MAX_DOMAINS {
+                                            false -> false,
+                                            _ -> {
+                                                let state: u8 = visited[parent.index];
+                                                match state {
+                                                    2u8 -> dfs_loop(module, visited, stack_idx, stack_child, top, steps + 1u64),
+                                                    1u8 -> false,
+                                                    _ -> {
+                                                        let prow: StructuralDomainEntry = module.domains[parent.index];
+                                                        match !prow.has_required_memberships || prow.required_count > MAX_REQUIRED_PARENTS || top >= MAX_DOMAINS {
+                                                            true -> false,
+                                                            _ -> {
+                                                                visited[parent.index] = 1u8;
+                                                                stack_idx[top] = parent.index;
+                                                                stack_child[top] = 0u64;
+                                                                dfs_loop(module, visited, stack_idx, stack_child, top + 1u64, steps + 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            _ -> true
+        }
+    }
+}
+
+machine route_is_valid(
+    ids: @|prov|::IdentityTable,
+    route: EstablishmentRouteEntry
+) -> bool
+    terminates?
+{
+    match route.declaration_is_invocation_local || route.route_is_invocation_local {
+        true -> false,
+        _ ->
+            |prov|::identity_tables_same_nonempty(ids, route.declaration_identity, ids, route.declaration_identity) && |prov|::identity_tables_same_nonempty(
+                ids,
+                route.route_identity,
+                ids,
+                route.route_identity
+            )
+    }
+}
+
+machine routes_equal_entry(
+    left_ids: @|prov|::IdentityTable,
+    a: EstablishmentRouteEntry,
+    right_ids: @|prov|::IdentityTable,
+    b: EstablishmentRouteEntry
+) -> bool
+    terminates?
+{
+    a.kind == b.kind && |prov|::identity_tables_same_nonempty(left_ids, a.declaration_identity, right_ids, b.declaration_identity) && |prov|::identity_tables_same_nonempty(
+        left_ids,
+        a.route_identity,
+        right_ids,
+        b.route_identity
+    )
+}
+
+// Compares establishment-route multisets without string allocations, rejecting invocation-local
+// or empty identities and distinguishing `None` (unrestricted) from `Some([])` (empty denial).
+machine same_establishment_routes(
+    left_ids: @|prov|::IdentityTable,
+    source: StructuralDomainEntry,
+    right_ids: @|prov|::IdentityTable,
+    target: StructuralDomainEntry
+) -> bool
+    terminates?
+{
+    match source.has_establishment_routes != target.has_establishment_routes {
+        true -> false,
+        _ ->
+            match !source.has_establishment_routes {
+                true -> true,
+                _ ->
+                    match source.route_count != target.route_count || source.route_count > MAX_ROUTES {
+                        true -> false,
+                        _ -> {
+                            mutable used: [bool; 4];
+                            match_routes(left_ids, source, right_ids, target, @mutable used[..], 0u64)
+                        }
+                    }
+            }
+    }
+
+    machine match_routes(
+        left_ids: @|prov|::IdentityTable,
+        source: StructuralDomainEntry,
+        right_ids: @|prov|::IdentityTable,
+        target: StructuralDomainEntry,
+        used: @mutable [bool],
+        i: u64
+    ) -> bool
+        requires source.route_count <= MAX_ROUTES && target.route_count == source.route_count && i <= source.route_count && used.length >= MAX_ROUTES
+        terminates?
+    {
+        transition i < source.route_count {
+            true -> {
+                let s_route: EstablishmentRouteEntry = source.routes[i];
+                match route_is_valid(left_ids, s_route) {
+                    false -> false,
+                    _ ->
+                        match find_and_mark(left_ids, s_route, right_ids, target, used, 0u64) {
+                            false -> false,
+                            _ -> match_routes(left_ids, source, right_ids, target, used, i + 1u64)
+                        }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine find_and_mark(
+        left_ids: @|prov|::IdentityTable,
+        s_route: EstablishmentRouteEntry,
+        right_ids: @|prov|::IdentityTable,
+        target: StructuralDomainEntry,
+        used: @mutable [bool],
+        j: u64
+    ) -> bool
+        requires target.route_count <= MAX_ROUTES && j <= target.route_count && used.length >= MAX_ROUTES
+        terminates?
+    {
+        transition j < target.route_count {
+            true -> {
+                let t_route: EstablishmentRouteEntry = target.routes[j];
+                match !used[j] && route_is_valid(right_ids, t_route) && routes_equal_entry(left_ids, s_route, right_ids, t_route) {
+                    true -> {
+                        used[j] = true;
+                        true
+                    },
+                    _ -> find_and_mark(left_ids, s_route, right_ids, target, used, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine same_domain_definition(
+    left: @DomainModuleView,
+    source: StructuralDomainEntry,
+    right: @DomainModuleView,
+    target: StructuralDomainEntry
+) -> bool
+    terminates?
+{
+    let basic_ok: bool = source.has_establishment_routes == target.has_establishment_routes && source.has_access_policy == target.has_access_policy
+        && (!source.has_access_policy || source.access_policy_hash == target.access_policy_hash) && source.complete_predicate_theory && target.complete_predicate_theory
+        && source.has_predicate && target.has_predicate && source.predicate_observes_no_storage && target.predicate_observes_no_storage && source.predicate_hash == target.predicate_hash
+        && source.has_byte_predicate == target.has_byte_predicate && (!source.has_byte_predicate || source.byte_predicate_hash == target.byte_predicate_hash)
+        && source.has_content_projection == target.has_content_projection && (!source.has_content_projection || source.content_projection_hash == target.content_projection_hash);
+    match !basic_ok {
+        true -> false,
+        _ -> {
+            let names_ok: bool = |prov|::identity_tables_same_nonempty(@left.identities, source.identity, @right.identities, target.identity)
+                && |prov|::identity_tables_same_nonempty(@left.identities, source.carrier_identity, @right.identities, target.carrier_identity);
+            match !names_ok {
+                true -> false,
+                _ -> same_establishment_routes(@left.identities, source, @right.identities, target)
+            }
+        }
+    }
+}
+
+// Mirrors `memberships.rs::same_domain`: checks cheap definition compatibility before closure,
+// then verifies bijective transitive parent-domain correspondence across module-local IDs.
+public machine same_domain(
+    left: @DomainModuleView,
+    source_idx: u64,
+    right: @DomainModuleView,
+    target_idx: u64
+) -> bool
+    requires source_idx < MAX_DOMAINS && target_idx < MAX_DOMAINS
+    terminates?
+{
+    let s_root: StructuralDomainEntry = left.domains[source_idx];
+    let t_root: StructuralDomainEntry = right.domains[target_idx];
+    match !same_domain_definition(left, s_root, right, t_root) {
+        true -> false,
+        _ ->
+            match !has_valid_required_closure(left, source_idx) || !has_valid_required_closure(right, target_idx) {
+                true -> false,
+                _ -> {
+                    mutable pending: [IndexPair; 64];
+                    mutable paired: [DomainPair; 16];
+                    pending[0u64] = IndexPair { source_idx: source_idx, target_idx: target_idx };
+                    work_loop(left, right, @mutable pending[..], 1u64, @mutable paired[..], 0u64, 0u64)
+                }
+            }
+    }
+
+    machine pair_conflict(
+        paired: @[DomainPair],
+        paired_count: u64,
+        s_id: u32,
+        t_id: u32,
+        i: u64
+    ) -> bool
+        requires paired_count <= paired.length && i <= paired_count
+        terminates?
+    {
+        transition i < paired_count {
+            true -> {
+                let p: DomainPair = paired[i];
+                match (p.source_id == s_id || p.target_id == t_id) && (p.source_id != s_id || p.target_id != t_id) {
+                    true -> true,
+                    _ -> pair_conflict(paired, paired_count, s_id, t_id, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine pair_contains(
+        paired: @[DomainPair],
+        paired_count: u64,
+        s_id: u32,
+        t_id: u32,
+        i: u64
+    ) -> bool
+        requires paired_count <= paired.length && i <= paired_count
+        terminates?
+    {
+        transition i < paired_count {
+            true -> {
+                let p: DomainPair = paired[i];
+                match p.source_id == s_id && p.target_id == t_id {
+                    true -> true,
+                    _ -> pair_contains(paired, paired_count, s_id, t_id, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine find_matching_target_parent(
+        left: @DomainModuleView,
+        source_parent: StructuralDomainEntry,
+        right: @DomainModuleView,
+        target: StructuralDomainEntry,
+        j: u64,
+        seen: bool,
+        found_idx: u64
+    ) -> FindResult
+        requires target.required_count <= MAX_REQUIRED_PARENTS && j <= target.required_count
+        terminates?
+    {
+        transition j < target.required_count {
+            true -> {
+                let cand: FindResult = find_required_domain(right, target.carrier, target.required_semantic_domains[j]);
+                match cand.found && !cand.ambiguous && cand.index < MAX_DOMAINS {
+                    true -> {
+                        let parent: StructuralDomainEntry = right.domains[cand.index];
+                        let same_id: bool = |prov|::identity_tables_same_nonempty(@left.identities, source_parent.identity, @right.identities, parent.identity);
+                        match same_id {
+                            true ->
+                                match seen {
+                                    true -> FindResult { found: true, ambiguous: true, index: found_idx },
+                                    _ -> find_matching_target_parent(left, source_parent, right, target, j + 1u64, true, cand.index)
+                                },
+                            _ -> find_matching_target_parent(left, source_parent, right, target, j + 1u64, seen, found_idx)
+                        }
+                    },
+                    _ -> find_matching_target_parent(left, source_parent, right, target, j + 1u64, seen, found_idx)
+                }
+            },
+            _ -> FindResult { found: seen, ambiguous: false, index: found_idx }
+        }
+    }
+
+    machine push_parents(
+        left: @DomainModuleView,
+        source: StructuralDomainEntry,
+        right: @DomainModuleView,
+        target: StructuralDomainEntry,
+        pending: @mutable [IndexPair],
+        pending_count: u64,
+        p: u64
+    ) -> u64
+        requires source.required_count <= MAX_REQUIRED_PARENTS
+            && target.required_count == source.required_count
+            && p <= source.required_count
+            && pending_count <= pending.length
+        terminates?
+    {
+        transition p < source.required_count {
+            true -> {
+                let sp: FindResult = find_required_domain(left, source.carrier, source.required_semantic_domains[p]);
+                match sp.found && !sp.ambiguous && sp.index < MAX_DOMAINS {
+                    false -> 999u64,
+                    _ -> {
+                        let source_parent: StructuralDomainEntry = left.domains[sp.index];
+                        let tp: FindResult = find_matching_target_parent(left, source_parent, right, target, 0u64, false, 0u64);
+                        match tp.found && !tp.ambiguous && tp.index < MAX_DOMAINS && pending_count < pending.length {
+                            false -> 999u64,
+                            _ -> {
+                                pending[pending_count] = IndexPair { source_idx: sp.index, target_idx: tp.index };
+                                push_parents(left, source, right, target, pending, pending_count + 1u64, p + 1u64)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> pending_count
+        }
+    }
+
+    machine work_loop(
+        left: @DomainModuleView,
+        right: @DomainModuleView,
+        pending: @mutable [IndexPair],
+        pending_count: u64,
+        paired: @mutable [DomainPair],
+        paired_count: u64,
+        steps: u64
+    ) -> bool
+        requires pending_count <= pending.length && paired_count <= paired.length && steps <= 64u64
+        terminates?
+    {
+        transition pending_count > 0u64 {
+            true ->
+                match steps >= 64u64 {
+                    true -> false,
+                    _ -> {
+                        let next_pending: u64 = pending_count - 1u64;
+                        let item: IndexPair = pending[next_pending];
+                        match item.source_idx < MAX_DOMAINS && item.target_idx < MAX_DOMAINS {
+                            false -> false,
+                            _ -> {
+                                let s: StructuralDomainEntry = left.domains[item.source_idx];
+                                let t: StructuralDomainEntry = right.domains[item.target_idx];
+                                match pair_conflict(@paired[..], paired_count, s.id, t.id, 0u64) {
+                                    true -> false,
+                                    _ ->
+                                        match pair_contains(@paired[..], paired_count, s.id, t.id, 0u64) {
+                                            true -> work_loop(left, right, pending, next_pending, paired, paired_count, steps + 1u64),
+                                            _ ->
+                                                match !same_domain_definition(left, s, right, t) || !s.has_required_memberships || !t.has_required_memberships
+                                                        || s.required_count != t.required_count || s.required_count > MAX_REQUIRED_PARENTS || paired_count >= paired.length {
+                                                    true -> false,
+                                                    _ -> {
+                                                        paired[paired_count] = DomainPair { source_id: s.id, target_id: t.id };
+                                                        let pushed: u64 = push_parents(left, s, right, t, pending, next_pending, 0u64);
+                                                        match pushed <= pending.length {
+                                                            false -> false,
+                                                            _ -> work_loop(left, right, pending, pushed, paired, paired_count + 1u64, steps + 1u64)
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine admit_memberships(
+    source_module: @DomainModuleView,
+    source_type: u32,
+    source_required: @[u32],
+    target_module: @DomainModuleView,
+    target_type: u32,
+    target_required: @[u32],
+    input_index: u32,
+    out: @mutable [|comp|::MembershipMapEntry],
+    out_offset: u64
+) -> AdmitMembershipsResult
+    requires out_offset <= out.length && source_required.length <= MAX_QUALIFICATIONS
+    terminates?
+{
+    let src_count: u64 = match source_module.domain_count <= MAX_DOMAINS {
+        true -> source_module.domain_count,
+        _ -> MAX_DOMAINS
+    };
+    let dst_count: u64 = match target_module.domain_count <= MAX_DOMAINS {
+        true -> target_module.domain_count,
+        _ -> MAX_DOMAINS
+    };
+    let out_len: u64 = out.length;
+    let dst: @mutable [|comp|::MembershipMapEntry] = @mutable out[out_offset..out_len];
+    let res: AdmitMembershipsResult = collect_bindings(
+        source_module,
+        src_count,
+        source_type,
+        target_module,
+        dst_count,
+        target_type,
+        input_index,
+        dst,
+        0u64,
+        0u64
+    );
+    match res.status != MEM_OK {
+        true -> res,
+        _ ->
+            match source_required.length == 0u64 && target_required.length == 0u64 {
+                true -> res,
+                _ -> {
+                    mutable mapped: [u32; 8];
+                    let mapped_ok: bool = map_required(source_required, @dst[0u64..res.binding_count], @mutable mapped[..], 0u64);
+                    match !mapped_ok {
+                        true -> AdmitMembershipsResult { status: MEM_ERR_THEORIES_DIFFER, binding_count: 0u64 },
+                        _ -> {
+                            match source_required.length > 1u64 {
+                                true -> sort_u32(@mutable mapped[..], source_required.length, 1u64),
+                                _ -> {
+                                }
+                            };
+                            match u32_slices_equal(@mapped[0u64..source_required.length], target_required, 0u64) {
+                                true -> res,
+                                _ -> AdmitMembershipsResult { status: MEM_ERR_REQUIREMENTS_DIFFER, binding_count: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine find_target_match(
+        source_module: @DomainModuleView,
+        source_idx: u64,
+        target_module: @DomainModuleView,
+        dst_count: u64,
+        target_type: u32,
+        j: u64,
+        seen: bool,
+        found_idx: u64
+    ) -> FindResult
+        requires source_idx < MAX_DOMAINS && dst_count <= MAX_DOMAINS && j <= dst_count
+        terminates?
+    {
+        transition j < dst_count {
+            true -> {
+                let row: StructuralDomainEntry = target_module.domains[j];
+                match row.carrier == target_type && same_domain(source_module, source_idx, target_module, j) {
+                    true ->
+                        match seen {
+                            true -> FindResult { found: true, ambiguous: true, index: found_idx },
+                            _ -> find_target_match(source_module, source_idx, target_module, dst_count, target_type, j + 1u64, true, j)
+                        },
+                    _ -> find_target_match(source_module, source_idx, target_module, dst_count, target_type, j + 1u64, seen, found_idx)
+                }
+            },
+            _ -> FindResult { found: seen, ambiguous: false, index: found_idx }
+        }
+    }
+
+    machine collect_bindings(
+        source_module: @DomainModuleView,
+        src_count: u64,
+        source_type: u32,
+        target_module: @DomainModuleView,
+        dst_count: u64,
+        target_type: u32,
+        input_index: u32,
+        dst: @mutable [|comp|::MembershipMapEntry],
+        i: u64,
+        written: u64
+    ) -> AdmitMembershipsResult
+        requires src_count <= MAX_DOMAINS && dst_count <= MAX_DOMAINS && i <= src_count && written <= dst.length
+        ensures result.binding_count <= dst.length
+        terminates?
+    {
+        transition i < src_count {
+            true -> {
+                let src_row: StructuralDomainEntry = source_module.domains[i];
+                match src_row.carrier == source_type {
+                    false -> collect_bindings(source_module, src_count, source_type, target_module, dst_count, target_type, input_index, dst, i + 1u64, written),
+                    _ -> {
+                        let m: FindResult = find_target_match(source_module, i, target_module, dst_count, target_type, 0u64, false, 0u64);
+                        match m.ambiguous {
+                            true -> AdmitMembershipsResult { status: MEM_ERR_AMBIGUOUS_THEORY, binding_count: 0u64 },
+                            _ ->
+                                match m.found && m.index < MAX_DOMAINS {
+                                    true ->
+                                        match written < dst.length {
+                                            false -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 },
+                                            _ -> {
+                                                dst[written] = |comp|::MembershipMapEntry {
+                                                    input_index: input_index,
+                                                    source_domain: src_row.id,
+                                                    target_domain: target_module.domains[m.index].id
+                                                };
+                                                collect_bindings(
+                                                    source_module,
+                                                    src_count,
+                                                    source_type,
+                                                    target_module,
+                                                    dst_count,
+                                                    target_type,
+                                                    input_index,
+                                                    dst,
+                                                    i + 1u64,
+                                                    written + 1u64
+                                                )
+                                            }
+                                        },
+                                    _ ->
+                                        collect_bindings(
+                                            source_module,
+                                            src_count,
+                                            source_type,
+                                            target_module,
+                                            dst_count,
+                                            target_type,
+                                            input_index,
+                                            dst,
+                                            i + 1u64,
+                                            written
+                                        )
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> AdmitMembershipsResult { status: MEM_OK, binding_count: written }
+        }
+    }
+
+    machine lookup_binding(
+        bindings: @[|comp|::MembershipMapEntry],
+        source_domain: u32,
+        i: u64
+    ) -> |comp|::OptDomainId
+        requires i <= bindings.length
+        terminates?
+    {
+        transition i < bindings.length {
+            true ->
+                match bindings[i].source_domain == source_domain {
+                    true -> |comp|::OptDomainId { found: true, domain: bindings[i].target_domain },
+                    _ -> lookup_binding(bindings, source_domain, i + 1u64)
+                },
+            _ -> |comp|::OptDomainId { found: false, domain: 0u32 }
+        }
+    }
+
+    machine map_required(
+        source_required: @[u32],
+        bindings: @[|comp|::MembershipMapEntry],
+        mapped: @mutable [u32],
+        i: u64
+    ) -> bool
+        requires source_required.length <= mapped.length && i <= source_required.length
+        terminates?
+    {
+        transition i < source_required.length {
+            true -> {
+                let hit: |comp|::OptDomainId = lookup_binding(bindings, source_required[i], 0u64);
+                match !hit.found {
+                    true -> false,
+                    _ -> {
+                        mapped[i] = hit.domain;
+                        map_required(source_required, bindings, mapped, i + 1u64)
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine sort_u32(
+        xs: @mutable [u32],
+        n: u64,
+        i: u64
+    )
+        requires n <= xs.length && (i <= n || n == 0u64)
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let key: u32 = xs[i];
+                shift_u32(xs, key, i);
+                sort_u32(xs, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift_u32(
+        xs: @mutable [u32],
+        key: u32,
+        j: u64
+    )
+        requires j < xs.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u32 = xs[j - 1u64];
+                match key < prev {
+                    true -> {
+                        xs[j] = prev;
+                        shift_u32(xs, key, j - 1u64)
+                    },
+                    _ -> {
+                        xs[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                xs[0u64] = key;
+            }
+        }
+    }
+
+    machine u32_slices_equal(
+        a: @[u32],
+        b: @[u32],
+        i: u64
+    ) -> bool
+        requires i <= a.length
+        terminates?
+    {
+        match a.length != b.length {
+            true -> false,
+            _ -> {
+                transition i < a.length {
+                    true ->
+                        match a[i] == b[i] {
+                            true -> u32_slices_equal(a, b, i + 1u64),
+                            _ -> false
+                        },
+                    _ -> true
+                }
+            }
+        }
+    }
+}
+
+public machine admit_input_memberships(
+    receiver: @DomainModuleView,
+    required_params: @[StructuralParamSpec],
+    provider: @DomainModuleView,
+    supplied_params: @[StructuralParamSpec],
+    out: @mutable [|comp|::MembershipMapEntry]
+) -> AdmitMembershipsResult
+    terminates?
+{
+    match required_params.length != supplied_params.length {
+        true -> AdmitMembershipsResult { status: MEM_ERR_INPUT_ARITY_MISMATCH, binding_count: 0u64 },
+        _ -> loop_params(receiver, required_params, provider, supplied_params, out, 0u64, 0u64)
+    }
+
+    machine loop_params(
+        receiver: @DomainModuleView,
+        required_params: @[StructuralParamSpec],
+        provider: @DomainModuleView,
+        supplied_params: @[StructuralParamSpec],
+        out: @mutable [|comp|::MembershipMapEntry],
+        idx: u64,
+        total: u64
+    ) -> AdmitMembershipsResult
+        requires required_params.length == supplied_params.length && idx <= required_params.length && total <= out.length
+        terminates?
+    {
+        transition idx < required_params.length {
+            true -> {
+                let left: StructuralParamSpec = required_params[idx];
+                let right: StructuralParamSpec = supplied_params[idx];
+                let l_len: u64 = match left.qualification_count <= MAX_QUALIFICATIONS {
+                    true -> left.qualification_count,
+                    _ -> MAX_QUALIFICATIONS
+                };
+                let r_len: u64 = match right.qualification_count <= MAX_QUALIFICATIONS {
+                    true -> right.qualification_count,
+                    _ -> MAX_QUALIFICATIONS
+                };
+                let idx_u32: u32 = match idx <= 4294967295u64 {
+                    true -> idx as u32,
+                    _ -> 0u32
+                };
+                let step: AdmitMembershipsResult = admit_memberships(
+                    receiver,
+                    left.structural_type,
+                    @left.qualifications[0u64..l_len],
+                    provider,
+                    right.structural_type,
+                    @right.qualifications[0u64..r_len],
+                    idx_u32,
+                    out,
+                    total
+                );
+                match step.status != MEM_OK {
+                    true -> step,
+                    _ ->
+                        match step.binding_count <= out.length - total {
+                            true -> loop_params(receiver, required_params, provider, supplied_params, out, idx + 1u64, total + step.binding_count),
+                            _ -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 }
+                        }
+                }
+            },
+            _ -> AdmitMembershipsResult { status: MEM_OK, binding_count: total }
+        }
+    }
+}
+
+public machine admit_result_memberships(
+    receiver: @DomainModuleView,
+    required: BoundaryResultSpec,
+    provider: @DomainModuleView,
+    supplied: BoundaryResultSpec,
+    out: @mutable [|comp|::MembershipMapEntry]
+) -> AdmitMembershipsResult
+    terminates?
+{
+    match supplied.kind == RESULT_UNIT && required.kind == RESULT_UNIT {
+        true -> AdmitMembershipsResult { status: MEM_OK, binding_count: 0u64 },
+        _ ->
+            match supplied.kind == RESULT_SCALAR && required.kind == RESULT_SCALAR && supplied.scalar_contract_hash == required.scalar_contract_hash {
+                true -> AdmitMembershipsResult { status: MEM_OK, binding_count: 0u64 },
+                _ ->
+                    match supplied.kind == RESULT_STRUCTURAL && required.kind == RESULT_STRUCTURAL {
+                        true ->
+                            match supplied.has_projected_qualifications || required.has_projected_qualifications {
+                                true -> AdmitMembershipsResult {
+                                        status: MEM_ERR_PROJECTED_RESULT_TRANSFER,
+                                        binding_count: 0u64
+                                    },
+                                _ -> {
+                                    let s_len: u64 = match supplied.qualification_count <= MAX_QUALIFICATIONS {
+                                        true -> supplied.qualification_count,
+                                        _ -> MAX_QUALIFICATIONS
+                                    };
+                                    let r_len: u64 = match required.qualification_count <= MAX_QUALIFICATIONS {
+                                        true -> required.qualification_count,
+                                        _ -> MAX_QUALIFICATIONS
+                                    };
+                                    admit_memberships(
+                                        provider,
+                                        supplied.structural_type,
+                                        @supplied.qualifications[0u64..s_len],
+                                        receiver,
+                                        required.structural_type,
+                                        @required.qualifications[0u64..r_len],
+                                        0u32,
+                                        out,
+                                        0u64
+                                    )
+                                }
+                            },
+                        _ -> AdmitMembershipsResult { status: MEM_ERR_RESULT_KIND_MISMATCH, binding_count: 0u64 }
+                    }
+            }
+    }
+}

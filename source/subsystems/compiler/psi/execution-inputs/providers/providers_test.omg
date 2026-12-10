@@ -8,6 +8,7 @@ use component.omg as comp;
 use call_paths.omg as cp;
 use logical_reach.omg as lr;
 use dependency_reach.omg as dr;
+use memberships.omg as mem;
 
 const REQ_WORK_RUN: [u8; 14] = "pkg::Work::run";
 const PROV_IMPL_RUN: [u8; 14] = "pkg::Impl::run";
@@ -16,6 +17,12 @@ const OWNER_WORK: [u8; 9] = "pkg::Work";
 const OTHER_IMPL_RUN: [u8; 15] = "pkg::Other::run";
 const OTHER_IMPL_DECL: [u8; 10] = "pkg::Other";
 const EMPTY_TEXT: [u8; 0] = "";
+const CELL_CARRIER_TEXT: [u8; 10] = "test::Cell";
+const CELL_CTRL_TEXT: [u8; 22] = "test::Cell::Controlled";
+const CELL_BASE_TEXT: [u8; 16] = "test::Cell::Base";
+const UNRELATED_TEXT: [u8; 21] = "unrelated declaration";
+const ROUTE_OWNER_TEXT: [u8; 12] = "test::Issuer";
+const ROUTE_ISSUE_TEXT: [u8; 19] = "test::Issuer::issue";
 
 public data ProviderTestBufs {
     recv_mod: |prov|::ProviderModule;
@@ -29,6 +36,9 @@ public data ProviderTestBufs {
     queue: |cp|::BfsQueue;
     reached: [|cp|::CallableId; 64];
     path_out: [|cp|::CallableId; 64];
+    recv_dom: |mem|::DomainModuleView;
+    prov_dom: |mem|::DomainModuleView;
+    mem_out: [|comp|::MembershipMapEntry; 16];
 }
 
 public trait ProviderSelectionsTests {
@@ -523,4 +533,243 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
         @mutable bufs.reached[..]
     );
     require_true(r_ok.status == |dr|::DEP_OK);
+}
+
+machine setup_domain_fixture(
+    view: @mutable |mem|::DomainModuleView,
+    domain_id: u32,
+    carrier_id: u32,
+    pad_identity: bool,
+    deny_issuance: bool,
+    with_parent: bool
+)
+    requires domain_id < 1000u32
+    terminates?
+{
+    view.identities.byte_len = 0u64;
+    view.identities.count = 0u64;
+    match pad_identity {
+        true -> {
+            _ = |prov|::intern_identity(@mutable view.identities, @UNRELATED_TEXT[..]);
+        },
+        _ -> {
+        }
+    };
+    let carrier_ident: u32 = |prov|::intern_identity(@mutable view.identities, @CELL_CARRIER_TEXT[..]);
+    let ctrl_ident: u32 = |prov|::intern_identity(@mutable view.identities, @CELL_CTRL_TEXT[..]);
+    let base_ident: u32 = |prov|::intern_identity(@mutable view.identities, @CELL_BASE_TEXT[..]);
+    let owner_ident: u32 = |prov|::intern_identity(@mutable view.identities, @ROUTE_OWNER_TEXT[..]);
+    let route_ident: u32 = |prov|::intern_identity(@mutable view.identities, @ROUTE_ISSUE_TEXT[..]);
+
+    mutable req_parents: [u32; 4];
+    mutable routes_arr: [|mem|::EstablishmentRouteEntry; 4];
+    routes_arr[0u64] = |mem|::EstablishmentRouteEntry {
+        kind: |mem|::ROUTE_EXACT_MACHINE,
+        declaration_identity: owner_ident,
+        route_identity: route_ident,
+        declaration_is_invocation_local: false,
+        route_is_invocation_local: false
+    };
+
+    let parent_sem: u32 = domain_id + 100u32;
+    req_parents[0u64] = parent_sem;
+
+    view.domains[0u64] = |mem|::StructuralDomainEntry {
+        id: domain_id,
+        semantic_domain: domain_id,
+        identity: ctrl_ident,
+        carrier: carrier_id,
+        carrier_identity: carrier_ident,
+        complete_predicate_theory: true,
+        has_predicate: true,
+        predicate_observes_no_storage: true,
+        predicate_hash: 777u64,
+        has_byte_predicate: false,
+        byte_predicate_hash: 0u64,
+        has_content_projection: false,
+        content_projection_hash: 0u64,
+        has_access_policy: true,
+        access_policy_hash: 901u64,
+        has_required_memberships: true,
+        required_count: match with_parent {
+            true -> 1u64,
+            _ -> 0u64
+        },
+        required_semantic_domains: req_parents,
+        has_establishment_routes: deny_issuance,
+        route_count: 0u64,
+        routes: routes_arr
+    };
+
+    match with_parent {
+        true -> {
+            mutable no_parents: [u32; 4];
+            view.domains[1u64] = |mem|::StructuralDomainEntry {
+                id: parent_sem,
+                semantic_domain: parent_sem,
+                identity: base_ident,
+                carrier: carrier_id,
+                carrier_identity: carrier_ident,
+                complete_predicate_theory: true,
+                has_predicate: true,
+                predicate_observes_no_storage: true,
+                predicate_hash: 111u64,
+                has_byte_predicate: false,
+                byte_predicate_hash: 0u64,
+                has_content_projection: false,
+                content_projection_hash: 0u64,
+                has_access_policy: false,
+                access_policy_hash: 0u64,
+                has_required_memberships: true,
+                required_count: 0u64,
+                required_semantic_domains: no_parents,
+                has_establishment_routes: true,
+                route_count: 1u64,
+                routes: routes_arr
+            };
+            view.domain_count = 2u64;
+        },
+        _ -> {
+            view.domain_count = 1u64;
+        }
+    };
+}
+
+public machine test_component_memberships_admission_and_denial_distinction(
+    bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Distinguish empty issuer denial (`has_establishment_routes = true`, `route_count = 0`)
+    // from unrestricted issuance (`has_establishment_routes = false`) across different local IDs.
+    setup_domain_fixture(@mutable bufs.recv_dom, 1u32, 1u32, false, false, false);
+    setup_domain_fixture(@mutable bufs.prov_dom, 7u32, 9u32, true, false, false);
+    require_true(bufs.recv_dom.domains[0u64].identity != bufs.prov_dom.domains[0u64].identity);
+
+    let recv_req: [u32; 1] = [1u32];
+    let prov_req: [u32; 1] = [7u32];
+    let ok_unrestricted: |mem|::AdmitMembershipsResult = |mem|::admit_memberships(
+        @bufs.recv_dom,
+        1u32,
+        @recv_req[..],
+        @bufs.prov_dom,
+        9u32,
+        @prov_req[..],
+        0u32,
+        @mutable bufs.mem_out[..],
+        0u64
+    );
+    require_true(ok_unrestricted.status == |mem|::MEM_OK && ok_unrestricted.binding_count == 1u64 && bufs.mem_out[0u64].source_domain == 1u32
+        && bufs.mem_out[0u64].target_domain == 7u32);
+
+    // Empty denial vs empty denial also succeeds.
+    setup_domain_fixture(@mutable bufs.recv_dom, 1u32, 1u32, false, true, false);
+    setup_domain_fixture(@mutable bufs.prov_dom, 7u32, 9u32, true, true, false);
+    let ok_denied: |mem|::AdmitMembershipsResult = |mem|::admit_memberships(
+        @bufs.recv_dom,
+        1u32,
+        @recv_req[..],
+        @bufs.prov_dom,
+        9u32,
+        @prov_req[..],
+        0u32,
+        @mutable bufs.mem_out[..],
+        0u64
+    );
+    require_true(ok_denied.status == |mem|::MEM_OK && ok_denied.binding_count == 1u64);
+
+    // Negative twin: empty denial cannot substitute for unrestricted issuance.
+    setup_domain_fixture(@mutable bufs.prov_dom, 7u32, 9u32, true, false, false);
+    let mismatch_denial: |mem|::AdmitMembershipsResult = |mem|::admit_memberships(
+        @bufs.recv_dom,
+        1u32,
+        @recv_req[..],
+        @bufs.prov_dom,
+        9u32,
+        @prov_req[..],
+        0u32,
+        @mutable bufs.mem_out[..],
+        0u64
+    );
+    require_true(mismatch_denial.status == |mem|::MEM_ERR_THEORIES_DIFFER);
+
+    // 2. Transitive required-parent bijection + canonical establishment routes across different IDs.
+    setup_domain_fixture(@mutable bufs.recv_dom, 2u32, 3u32, false, true, true);
+    setup_domain_fixture(@mutable bufs.prov_dom, 8u32, 11u32, true, true, true);
+    mutable r_quals: [u32; 8];
+    r_quals[0u64] = 2u32;
+    mutable p_quals: [u32; 8];
+    p_quals[0u64] = 8u32;
+    let r_params: [|mem|::StructuralParamSpec; 1] = [|mem|::StructuralParamSpec { structural_type: 3u32, qualification_count: 1u64, qualifications: r_quals }];
+    let p_params: [|mem|::StructuralParamSpec; 1] = [|mem|::StructuralParamSpec { structural_type: 11u32, qualification_count: 1u64, qualifications: p_quals }];
+    let ok_in: |mem|::AdmitMembershipsResult = |mem|::admit_input_memberships(
+        @bufs.recv_dom,
+        @r_params[..],
+        @bufs.prov_dom,
+        @p_params[..],
+        @mutable bufs.mem_out[..]
+    );
+    require_true(ok_in.status == |mem|::MEM_OK && ok_in.binding_count == 2u64);
+
+    // Negative twin: invocation-local establishment route on parent rejects the parent theory.
+    bufs.prov_dom.domains[1u64].routes[0u64].route_is_invocation_local = true;
+    let bad_route: |mem|::AdmitMembershipsResult = |mem|::admit_input_memberships(
+        @bufs.recv_dom,
+        @r_params[..],
+        @bufs.prov_dom,
+        @p_params[..],
+        @mutable bufs.mem_out[..]
+    );
+    require_true(bad_route.status == |mem|::MEM_ERR_THEORIES_DIFFER);
+    bufs.prov_dom.domains[1u64].routes[0u64].route_is_invocation_local = false;
+
+    // 3. Result memberships: projected rejection, scalar mismatch, and structural provider->receiver mapping.
+    let proj_res: |mem|::BoundaryResultSpec = |mem|::BoundaryResultSpec {
+        kind: |mem|::RESULT_STRUCTURAL,
+        scalar_contract_hash: 0u64,
+        structural_type: 3u32,
+        has_projected_qualifications: true,
+        qualification_count: 1u64,
+        qualifications: r_quals
+    };
+    let clean_prov_res: |mem|::BoundaryResultSpec = |mem|::BoundaryResultSpec {
+        kind: |mem|::RESULT_STRUCTURAL,
+        scalar_contract_hash: 0u64,
+        structural_type: 11u32,
+        has_projected_qualifications: false,
+        qualification_count: 1u64,
+        qualifications: p_quals
+    };
+    let clean_recv_res: |mem|::BoundaryResultSpec = |mem|::BoundaryResultSpec {
+        kind: |mem|::RESULT_STRUCTURAL,
+        scalar_contract_hash: 0u64,
+        structural_type: 3u32,
+        has_projected_qualifications: false,
+        qualification_count: 1u64,
+        qualifications: r_quals
+    };
+    let r_proj: |mem|::AdmitMembershipsResult = |mem|::admit_result_memberships(
+        @bufs.recv_dom,
+        proj_res,
+        @bufs.prov_dom,
+        clean_prov_res,
+        @mutable bufs.mem_out[..]
+    );
+    require_true(r_proj.status == |mem|::MEM_ERR_PROJECTED_RESULT_TRANSFER);
+
+    let r_struct_ok: |mem|::AdmitMembershipsResult = |mem|::admit_result_memberships(
+        @bufs.recv_dom,
+        clean_recv_res,
+        @bufs.prov_dom,
+        clean_prov_res,
+        @mutable bufs.mem_out[..]
+    );
+    require_true(r_struct_ok.status == |mem|::MEM_OK && r_struct_ok.binding_count == 2u64 && bufs.mem_out[0u64].source_domain == 8u32 && bufs.mem_out[0u64].target_domain == 2u32);
+
+    // 4. Cyclic required-membership closure is rejected.
+    bufs.recv_dom.domains[1u64].required_count = 1u64;
+    bufs.recv_dom.domains[1u64].required_semantic_domains[0u64] = 2u32;
+    require_true(!|mem|::has_valid_required_closure(@bufs.recv_dom, 0u64));
 }

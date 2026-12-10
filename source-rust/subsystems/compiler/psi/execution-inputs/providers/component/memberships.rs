@@ -82,6 +82,13 @@ fn admit_memberships(
         .iter()
         .filter(|row| row.carrier == source_type)
     {
+        if !source.complete_predicate_theory
+            || source
+                .required_domain_closure(&source_module.types.structural_domains)
+                .is_none()
+        {
+            continue;
+        }
         let mut matches = target_module.types.structural_domains.iter().filter(|row| {
             row.carrier == target_type && same_domain(source_module, source, target_module, row)
         });
@@ -91,6 +98,9 @@ fn admit_memberships(
             }
             bindings.push((source.id, destination.id));
         }
+    }
+    if source_required.is_empty() && target_required.is_empty() {
+        return Ok(bindings);
     }
     let mut mapped = source_required
         .iter()
@@ -102,7 +112,9 @@ fn admit_memberships(
                 .ok_or_else(|| "membership theories differ".to_owned())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    mapped.sort();
+    if mapped.len() > 1 {
+        mapped.sort_unstable();
+    }
     if mapped != target_required {
         return Err("membership requirements differ".into());
     }
@@ -115,12 +127,20 @@ fn same_domain(
     right: &TerminalModule,
     target: &StructuralDomainDeclaration,
 ) -> bool {
-    if source
-        .required_domain_closure(&left.types.structural_domains)
+    if !source.complete_predicate_theory
+        || !target.complete_predicate_theory
+        || source.establishment_routes.is_none() != target.establishment_routes.is_none()
+        || !NominalDeclarationIdentity::new(source.identity).same_identity_as(
+            &left.identities,
+            &NominalDeclarationIdentity::new(target.identity),
+            &right.identities,
+        )
+    {
+        return false;
+    }
+    if target
+        .required_domain_closure(&right.types.structural_domains)
         .is_none()
-        || target
-            .required_domain_closure(&right.types.structural_domains)
-            .is_none()
     {
         return false;
     }
@@ -247,17 +267,29 @@ fn same_domain_definition(
                 ) => {}
         _ => return false,
     }
-    let routes = |module: &TerminalModule, domain: &StructuralDomainDeclaration| {
-        let mut rows = domain
-            .establishment_routes
-            .as_deref()
-            .unwrap_or_default()
+    let (Some(source_routes), Some(target_routes)) = (
+        source.establishment_routes.as_deref(),
+        target.establishment_routes.as_deref(),
+    ) else {
+        return true;
+    };
+    if source_routes.len() != target_routes.len() {
+        return false;
+    }
+    if source_routes.is_empty() {
+        return true;
+    }
+    fn sorted_routes<'a>(
+        module: &'a TerminalModule,
+        entries: &[StructuralEstablishmentRoute],
+    ) -> Option<Vec<(u8, &'a str, &'a str)>> {
+        let mut rows = entries
             .iter()
             .map(|route| {
                 let kind = match route {
-                    StructuralEstablishmentRoute::CheckedRequirement { .. } => 0,
-                    StructuralEstablishmentRoute::ExactMachine { .. } => 1,
-                    StructuralEstablishmentRoute::BoundaryRequirement { .. } => 2,
+                    StructuralEstablishmentRoute::CheckedRequirement { .. } => 0u8,
+                    StructuralEstablishmentRoute::ExactMachine { .. } => 1u8,
+                    StructuralEstablishmentRoute::BoundaryRequirement { .. } => 2u8,
                 };
                 let declaration = route.declaration();
                 let identity = route.identity();
@@ -276,14 +308,16 @@ fn same_domain_definition(
                     .identities
                     .text(identity)
                     .filter(|name| !name.is_empty())
-                    .map(|name| (kind, owner.to_owned(), name.to_owned()))
+                    .map(|name| (kind, owner, name))
             })
             .collect::<Option<Vec<_>>>()?;
-        rows.sort();
+        if rows.len() > 1 {
+            rows.sort_unstable();
+        }
         Some(rows)
-    };
-    routes(left, source)
-        .zip(routes(right, target))
+    }
+    sorted_routes(left, source_routes)
+        .zip(sorted_routes(right, target_routes))
         .is_some_and(|(a, b)| a == b)
 }
 #[cfg(test)]
