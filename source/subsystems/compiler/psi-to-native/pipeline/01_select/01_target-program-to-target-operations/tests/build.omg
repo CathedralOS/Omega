@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use scoped_ranges_test.omg as sr_test;
+use auto_vectorize_test.omg as av_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -8,4 +9,5 @@ machine build(
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     let psi_to_native: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../.." }));
     _ = builder.tests.group::<|sr_test|::ScopedRangesTests::run, |sr_test|::with_scoped_arenas>();
+    _ = builder.tests.group::<|av_test|::AutoVecTests::run, |av_test|::with_autovec_arena>();
 }
