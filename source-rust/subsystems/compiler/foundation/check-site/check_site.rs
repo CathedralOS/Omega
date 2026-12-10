@@ -15,7 +15,7 @@ pub struct CompilerCheckSite {
 impl CompilerCheckSite {
     #[must_use]
     #[track_caller]
-    pub fn caller() -> Self {
+    pub const fn caller() -> Self {
         Self {
             location: std::panic::Location::caller(),
         }
@@ -25,15 +25,28 @@ impl CompilerCheckSite {
     pub const fn location(self) -> &'static std::panic::Location<'static> {
         self.location
     }
-}
 
-fn sites_requested() -> bool {
-    std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some()
-}
+    #[must_use]
+    pub const fn file(self) -> &'static str {
+        self.location.file()
+    }
 
-impl std::fmt::Debug for CompilerCheckSite {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if sites_requested() {
+    #[must_use]
+    pub const fn line(self) -> u32 {
+        self.location.line()
+    }
+
+    #[must_use]
+    pub const fn column(self) -> u32 {
+        self.location.column()
+    }
+
+    pub fn fmt_with_policy(
+        self,
+        reveal_sites: bool,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        if reveal_sites {
             return write!(
                 formatter,
                 "{}:{}",
@@ -42,6 +55,16 @@ impl std::fmt::Debug for CompilerCheckSite {
             );
         }
         formatter.write_str("withheld; set OMEGA_COMPILER_CHECK_SITES to reveal it")
+    }
+}
+
+fn sites_requested() -> bool {
+    std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some()
+}
+
+impl std::fmt::Debug for CompilerCheckSite {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.fmt_with_policy(sites_requested(), formatter)
     }
 }
 

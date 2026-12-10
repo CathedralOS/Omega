@@ -22,4 +22,28 @@ fn closed_channel_withholds_the_compiler_path() {
 fn the_location_remains_readable_as_data() {
     let site = CompilerCheckSite::caller();
     assert!(site.location().file().ends_with("tests.rs"));
+    assert_eq!(site.file(), site.location().file());
+    assert_eq!(site.line(), site.location().line());
+    assert_eq!(site.column(), site.location().column());
+    let second = CompilerCheckSite::caller();
+    assert_ne!(site, second);
+}
+
+#[test]
+fn explicit_policy_formatting_matches_withheld_and_revealed_contracts() {
+    struct PolicyDisplay(CompilerCheckSite, bool);
+    impl std::fmt::Display for PolicyDisplay {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            self.0.fmt_with_policy(self.1, formatter)
+        }
+    }
+    let site = CompilerCheckSite::caller();
+    assert_eq!(
+        format!("{}", PolicyDisplay(site, false)),
+        "withheld; set OMEGA_COMPILER_CHECK_SITES to reveal it"
+    );
+    assert_eq!(
+        format!("{}", PolicyDisplay(site, true)),
+        format!("{}:{}", site.file(), site.line())
+    );
 }
