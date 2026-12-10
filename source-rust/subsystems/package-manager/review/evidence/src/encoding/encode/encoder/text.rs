@@ -221,9 +221,33 @@ impl<'text> Writer<'text> {
     }
 
     fn indent(&mut self) {
-        for _ in 0..self.depth {
-            self.append("  ");
+        const SPACES: &str = "                                                                ";
+        let mut remaining = self.depth * 2;
+        while remaining > 0 {
+            let chunk = remaining.min(SPACES.len());
+            self.append(&SPACES[..chunk]);
+            remaining -= chunk;
         }
+    }
+
+    fn append_u64_decimal(&mut self, mut value: u64, suffix: Option<u8>) {
+        let mut buf = [0u8; 21];
+        let mut start = 20usize;
+        if let Some(byte) = suffix {
+            buf[20] = byte;
+        }
+        let end = if suffix.is_some() { 21 } else { 20 };
+        if value == 0 {
+            start -= 1;
+            buf[start] = b'0';
+        } else {
+            while value > 0 {
+                start -= 1;
+                buf[start] = b'0' + (value % 10) as u8;
+                value /= 10;
+            }
+        }
+        self.append(from_utf8(&buf[start..end]).expect("ASCII digits"));
     }
 
     fn open(&mut self, permits_scalar: bool) {
@@ -296,12 +320,14 @@ impl<'text> Writer<'text> {
         self.scalar();
         self.append("tag ");
         self.append(name);
-        let _ = writeln!(self, " {value}");
+        self.append(" ");
+        self.append_u64_decimal(u64::from(value), Some(b'\n'));
     }
 
     pub(in crate::encoding) fn sequence(&mut self, count: u64) {
         self.scalar();
-        let _ = write!(self, "sequence {count}");
+        self.append("sequence ");
+        self.append_u64_decimal(count, None);
         self.open(false);
     }
 
@@ -322,28 +348,46 @@ impl<'text> Writer<'text> {
     }
 
     pub(in crate::encoding) fn bytes(&mut self, kind: &'static str, value: &[u8]) {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         self.scalar();
         if kind == "fixed" && value.len() == 32 {
             self.append("digest ");
-            for byte in value {
-                let _ = write!(self, "{byte:02x}");
+            let mut hex = [0u8; 65];
+            for (index, &byte) in value.iter().enumerate() {
+                hex[index * 2] = HEX[usize::from(byte >> 4)];
+                hex[index * 2 + 1] = HEX[usize::from(byte & 0x0f)];
             }
-            self.append("\n");
+            hex[64] = b'\n';
+            self.append(from_utf8(&hex).expect("hex ASCII"));
             return;
         }
         self.append(kind);
         self.append(" \"");
-        for byte in value {
-            match byte {
-                b'"' => self.append("\\\""),
-                b'\\' => self.append("\\\\"),
-                0x20..=0x7e => {
-                    self.append(from_utf8(std::slice::from_ref(byte)).expect("ASCII byte"));
+        let mut run_start = 0usize;
+        for (index, &byte) in value.iter().enumerate() {
+            let needs_escape = matches!(byte, b'"' | b'\\') || !(0x20..=0x7e).contains(&byte);
+            if needs_escape {
+                if run_start < index {
+                    self.append(from_utf8(&value[run_start..index]).expect("ASCII run"));
                 }
-                _ => {
-                    let _ = write!(self, "\\x{byte:02x}");
+                match byte {
+                    b'"' => self.append("\\\""),
+                    b'\\' => self.append("\\\\"),
+                    _ => {
+                        let esc = [
+                            b'\\',
+                            b'x',
+                            HEX[usize::from(byte >> 4)],
+                            HEX[usize::from(byte & 0x0f)],
+                        ];
+                        self.append(from_utf8(&esc).expect("hex escape ASCII"));
+                    }
                 }
+                run_start = index + 1;
             }
+        }
+        if run_start < value.len() {
+            self.append(from_utf8(&value[run_start..]).expect("ASCII tail"));
         }
         self.append("\"\n");
     }

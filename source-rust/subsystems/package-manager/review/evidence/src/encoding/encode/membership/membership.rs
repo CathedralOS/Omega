@@ -77,16 +77,21 @@ impl<'a> Fields<'a> {
 }
 
 pub(in crate::encoding::encode::membership) fn ordinal(value: &str) -> Result<(), Error> {
-    if value.is_empty()
-        || !value.bytes().all(|byte| byte.is_ascii_digit())
-        || (value.len() > 1 && value.starts_with('0'))
-    {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || (bytes.len() > 1 && bytes[0] == b'0') {
         return Err(Error::MalformedIdentity);
     }
-    value
-        .parse::<u32>()
-        .map(|_| ())
-        .map_err(|_| Error::MalformedIdentity)
+    let mut parsed = 0u32;
+    for &byte in bytes {
+        if !byte.is_ascii_digit() {
+            return Err(Error::MalformedIdentity);
+        }
+        parsed = parsed
+            .checked_mul(10)
+            .and_then(|acc| acc.checked_add(u32::from(byte - b'0')))
+            .ok_or(Error::MalformedIdentity)?;
+    }
+    Ok(())
 }
 
 impl<Contains: FnMut(PackageKeyIdentity) -> bool> Visitor<Contains> {
@@ -394,13 +399,9 @@ impl MalformedIdentityExcerpt {
             end -= 1;
         }
         start = start.min(end);
-        Self {
-            field,
-            length: identity.len(),
-            start,
-            end,
-            stopped: stop,
-            text: identity[start..end]
+        let window = &identity[start..end];
+        let text = if window.chars().any(char::is_control) {
+            window
                 .chars()
                 .map(|character| {
                     if character.is_control() {
@@ -409,7 +410,17 @@ impl MalformedIdentityExcerpt {
                         character
                     }
                 })
-                .collect(),
+                .collect()
+        } else {
+            window.to_owned()
+        };
+        Self {
+            field,
+            length: identity.len(),
+            start,
+            end,
+            stopped: stop,
+            text,
         }
     }
     pub const fn field(&self) -> &'static str {
