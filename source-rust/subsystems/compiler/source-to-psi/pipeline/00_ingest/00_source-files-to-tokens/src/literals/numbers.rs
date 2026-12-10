@@ -43,10 +43,12 @@ impl ByteScanner<'_> {
 
         let has_suffix = self.peek().is_some_and(is_identifier_start);
         if has_suffix {
-            self.offset += 1;
-            while self.peek().is_some_and(is_identifier_continue) {
-                self.offset += 1;
+            let bytes = self.source.as_bytes();
+            let mut offset = self.offset + 1;
+            while offset < bytes.len() && is_identifier_continue(bytes[offset]) {
+                offset += 1;
             }
+            self.offset = offset;
         }
 
         let kind = if is_float || has_exponent {
@@ -66,22 +68,38 @@ impl ByteScanner<'_> {
     }
 
     fn scan_digits(&mut self, base: NumericBase) -> bool {
-        let mut saw_digit = false;
-        while let Some(byte) = self.peek() {
-            if byte != b'_' {
-                let valid = match base {
-                    NumericBase::Binary => matches!(byte, b'0' | b'1'),
-                    NumericBase::Octal => matches!(byte, b'0'..=b'7'),
-                    NumericBase::Decimal => byte.is_ascii_digit(),
-                    NumericBase::Hexadecimal => byte.is_ascii_hexdigit(),
-                };
-                if !valid {
-                    break;
+        #[inline(always)]
+        fn scan_matching(bytes: &[u8], offset: &mut usize, is_digit: impl Fn(u8) -> bool) -> bool {
+            let mut cursor = *offset;
+            let mut saw_digit = false;
+            while cursor < bytes.len() {
+                let byte = bytes[cursor];
+                if byte != b'_' {
+                    if !is_digit(byte) {
+                        break;
+                    }
+                    saw_digit = true;
                 }
-                saw_digit = true;
+                cursor += 1;
             }
-            self.offset += 1;
+            *offset = cursor;
+            saw_digit
         }
-        saw_digit
+
+        let bytes = self.source.as_bytes();
+        match base {
+            NumericBase::Binary => {
+                scan_matching(bytes, &mut self.offset, |byte| matches!(byte, b'0' | b'1'))
+            }
+            NumericBase::Octal => {
+                scan_matching(bytes, &mut self.offset, |byte| matches!(byte, b'0'..=b'7'))
+            }
+            NumericBase::Decimal => {
+                scan_matching(bytes, &mut self.offset, |byte| byte.is_ascii_digit())
+            }
+            NumericBase::Hexadecimal => {
+                scan_matching(bytes, &mut self.offset, |byte| byte.is_ascii_hexdigit())
+            }
+        }
     }
 }

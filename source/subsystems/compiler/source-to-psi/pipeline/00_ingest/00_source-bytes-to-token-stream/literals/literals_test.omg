@@ -1,0 +1,135 @@
+// Unit & parity tests for `numbers.omg` and `quoted_bytes.omg`.
+
+use numbers.omg as num;
+use quoted_bytes.omg as qb;
+
+public data LiteralsTestBufs {
+    decoded: |qb|::DecodedQuotedBytes;
+}
+
+public trait LiteralsTests {
+    machine run(
+        bufs: @mutable LiteralsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data LiteralsTestFn = machine(bufs: @mutable LiteralsTestBufs) crashes? Trap terminates?;
+
+public machine with_literals_bufs<const Test: LiteralsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: LiteralsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_numeric_literal_radices_floats_exponents_and_suffixes(
+    bufs: @mutable LiteralsTestBufs
+)
+    satisfies LiteralsTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.decoded.len = 0u64;
+
+    // Binary, octal, hex, decimal with underscores and suffixes
+    let r_bin: |num|::ScannedNumericLiteral = |num|::scan_number("0b1010_01u8", 0u64);
+    require_true(r_bin.kind == |num|::NUM_KIND_INTEGER && r_bin.base == |num|::BASE_BINARY && !r_bin.empty_digits && r_bin.has_suffix && r_bin.end_offset == 11u64);
+
+    let r_oct: |num|::ScannedNumericLiteral = |num|::scan_number("0o755", 0u64);
+    require_true(r_oct.kind == |num|::NUM_KIND_INTEGER && r_oct.base == |num|::BASE_OCTAL && !r_oct.empty_digits && !r_oct.has_suffix && r_oct.end_offset == 5u64);
+
+    let r_hex: |num|::ScannedNumericLiteral = |num|::scan_number("0xFF_0au64", 0u64);
+    require_true(r_hex.kind == |num|::NUM_KIND_INTEGER && r_hex.base == |num|::BASE_HEXADECIMAL && !r_hex.empty_digits && r_hex.has_suffix && r_hex.end_offset == 10u64);
+
+    // Empty radix digits: `0x_` has underscores but zero hex digits
+    let r_empty_hex: |num|::ScannedNumericLiteral = |num|::scan_number("0x_", 0u64);
+    require_true(r_empty_hex.kind == |num|::NUM_KIND_INTEGER && r_empty_hex.base == |num|::BASE_HEXADECIMAL && r_empty_hex.empty_digits && r_empty_hex.end_offset == 3u64);
+
+    // Float vs range (`1..2`) vs method call (`1.abs`)
+    let r_float: |num|::ScannedNumericLiteral = |num|::scan_number("3.14f64", 0u64);
+    require_true(r_float.kind == |num|::NUM_KIND_FLOAT && !r_float.has_exponent && r_float.has_suffix && r_float.end_offset == 7u64);
+
+    let r_range: |num|::ScannedNumericLiteral = |num|::scan_number("1..2", 0u64);
+    require_true(r_range.kind == |num|::NUM_KIND_INTEGER && r_range.base == |num|::BASE_DECIMAL && r_range.end_offset == 1u64);
+
+    let r_method: |num|::ScannedNumericLiteral = |num|::scan_number("1.abs", 0u64);
+    require_true(r_method.kind == |num|::NUM_KIND_INTEGER && r_method.base == |num|::BASE_DECIMAL && r_method.end_offset == 1u64);
+
+    // Leading-dot float `.5e-2`
+    let r_dot_exp: |num|::ScannedNumericLiteral = |num|::scan_number(".5e-2", 0u64);
+    require_true(r_dot_exp.kind == |num|::NUM_KIND_FLOAT && r_dot_exp.has_exponent && !r_dot_exp.empty_exponent && r_dot_exp.end_offset == 5u64);
+
+    // Empty exponent `1e+`
+    let r_empty_exp: |num|::ScannedNumericLiteral = |num|::scan_number("1e+", 0u64);
+    require_true(r_empty_exp.kind == |num|::NUM_KIND_FLOAT && r_empty_exp.has_exponent && r_empty_exp.empty_exponent && r_empty_exp.end_offset == 3u64);
+}
+
+public machine test_quoted_bytes_decoding_and_refusal_spans(
+    bufs: @mutable LiteralsTestBufs
+)
+    satisfies LiteralsTests::run
+    crashes? Trap
+    terminates?
+{
+    // All valid escapes: `"a\"\\\n\r\t\0\x4A"` (18 bytes -> 8 decoded bytes)
+    let ok: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_bytes("\"a\\\"\\\\\\n\\r\\t\\0\\x4A\"", 0u64, @mutable bufs.decoded);
+    require_true(ok.status == |qb|::QUOTED_OK && ok.span_start == 0u64 && ok.span_end == 19u64);
+    require_true(bufs.decoded.len == 8u64);
+    require_true(bufs.decoded.bytes[0u64] == 97u8);
+    require_true(bufs.decoded.bytes[1u64] == 34u8);
+    require_true(bufs.decoded.bytes[2u64] == 92u8);
+    require_true(bufs.decoded.bytes[3u64] == 10u8);
+    require_true(bufs.decoded.bytes[4u64] == 13u8);
+    require_true(bufs.decoded.bytes[5u64] == 9u8);
+    require_true(bufs.decoded.bytes[6u64] == 0u8);
+    require_true(bufs.decoded.bytes[7u64] == 0x4Au8);
+
+    // Unterminated string
+    let e_unterm: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_bytes("\"abc", 0u64, @mutable bufs.decoded);
+    require_true(e_unterm.status == |qb|::QUOTED_ERR_UNTERMINATED_STRING && e_unterm.span_start == 0u64 && e_unterm.span_end == 4u64);
+
+    // Raw newline inside string -> outside lexical profile at newline byte
+    let e_nl: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_bytes("\"a\nb\"", 0u64, @mutable bufs.decoded);
+    require_true(e_nl.status == |qb|::QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE && e_nl.span_start == 2u64 && e_nl.span_end == 3u64);
+
+    // `\u` escape -> outside lexical profile at `\u`
+    let e_uni: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_bytes("\"\\u\"", 0u64, @mutable bufs.decoded);
+    require_true(e_uni.status == |qb|::QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE && e_uni.span_start == 1u64 && e_uni.span_end == 3u64);
+
+    // Unterminated escape `"\`
+    let e_esc: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_bytes("\"\\", 0u64, @mutable bufs.decoded);
+    require_true(e_esc.status == |qb|::QUOTED_ERR_UNTERMINATED_ESCAPE && e_esc.span_start == 0u64 && e_esc.span_end == 2u64);
+
+    // Unterminated hex escape `"\x4`
+    let e_hex_eof: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_bytes("\"\\x4", 0u64, @mutable bufs.decoded);
+    require_true(e_hex_eof.status == |qb|::QUOTED_ERR_UNTERMINATED_HEX_ESCAPE && e_hex_eof.span_start == 0u64 && e_hex_eof.span_end == 4u64);
+
+    // Invalid hex digit `"\x4Z"` -> span at `Z` (index 4..5)
+    let e_hex_bad: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_bytes("\"\\x4Z\"", 0u64, @mutable bufs.decoded);
+    require_true(e_hex_bad.status == |qb|::QUOTED_ERR_INVALID_HEX_DIGIT && e_hex_bad.span_start == 4u64 && e_hex_bad.span_end == 5u64);
+
+    // Unsupported escape `"\q"` -> span at `\q` (index 1..3)
+    let e_unsup: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_bytes("\"\\q\"", 0u64, @mutable bufs.decoded);
+    require_true(e_unsup.status == |qb|::QUOTED_ERR_UNSUPPORTED_ESCAPE && e_unsup.span_start == 1u64 && e_unsup.span_end == 3u64);
+}

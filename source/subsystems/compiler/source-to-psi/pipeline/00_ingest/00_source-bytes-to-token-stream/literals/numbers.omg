@@ -1,0 +1,303 @@
+// Numeric literal boundary scanner ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/literals/numbers.rs`.
+//
+// Recognizes radix, fractional, exponent, and suffix boundaries without
+// deciding a semantic value type, using loop-invariant radix-specialized scans.
+
+public const BASE_BINARY: u8 = 0u8;
+public const BASE_OCTAL: u8 = 1u8;
+public const BASE_DECIMAL: u8 = 2u8;
+public const BASE_HEXADECIMAL: u8 = 3u8;
+
+public const NUM_KIND_INTEGER: u8 = 0u8;
+public const NUM_KIND_FLOAT: u8 = 1u8;
+
+public data ScannedNumericLiteral [copy] {
+    kind: u8;
+    base: u8;
+    empty_digits: bool;
+    has_exponent: bool;
+    empty_exponent: bool;
+    has_suffix: bool;
+    end_offset: u64;
+}
+
+data DigitScanResult [copy] {
+    offset: u64;
+    saw_digit: bool;
+}
+
+machine is_ident_start(
+    b: u8
+) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
+}
+
+machine is_ident_continue(
+    b: u8
+) -> bool {
+    is_ident_start(b) || (b >= 48u8 && b <= 57u8)
+}
+
+machine is_hex_digit(
+    b: u8
+) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)
+}
+
+machine scan_binary_digits(
+    src: @[u8],
+    offset: u64,
+    saw_digit: bool
+) -> DigitScanResult
+    requires offset <= src.length
+    ensures result.offset <= src.length
+    terminates?
+{
+    transition offset < src.length {
+        true -> {
+            let b: u8 = src[offset];
+            transition b == 95u8 {
+                true -> scan_binary_digits(src, offset + 1u64, saw_digit),
+                _ -> {
+                    transition b == 48u8 || b == 49u8 {
+                        true -> scan_binary_digits(src, offset + 1u64, true),
+                        _ -> DigitScanResult { offset: offset, saw_digit: saw_digit }
+                    }
+                }
+            }
+        },
+        _ -> DigitScanResult { offset: offset, saw_digit: saw_digit }
+    }
+}
+
+machine scan_octal_digits(
+    src: @[u8],
+    offset: u64,
+    saw_digit: bool
+) -> DigitScanResult
+    requires offset <= src.length
+    ensures result.offset <= src.length
+    terminates?
+{
+    transition offset < src.length {
+        true -> {
+            let b: u8 = src[offset];
+            transition b == 95u8 {
+                true -> scan_octal_digits(src, offset + 1u64, saw_digit),
+                _ -> {
+                    transition b >= 48u8 && b <= 55u8 {
+                        true -> scan_octal_digits(src, offset + 1u64, true),
+                        _ -> DigitScanResult { offset: offset, saw_digit: saw_digit }
+                    }
+                }
+            }
+        },
+        _ -> DigitScanResult { offset: offset, saw_digit: saw_digit }
+    }
+}
+
+machine scan_decimal_digits(
+    src: @[u8],
+    offset: u64,
+    saw_digit: bool
+) -> DigitScanResult
+    requires offset <= src.length
+    ensures result.offset <= src.length
+    terminates?
+{
+    transition offset < src.length {
+        true -> {
+            let b: u8 = src[offset];
+            transition b == 95u8 {
+                true -> scan_decimal_digits(src, offset + 1u64, saw_digit),
+                _ -> {
+                    transition b >= 48u8 && b <= 57u8 {
+                        true -> scan_decimal_digits(src, offset + 1u64, true),
+                        _ -> DigitScanResult { offset: offset, saw_digit: saw_digit }
+                    }
+                }
+            }
+        },
+        _ -> DigitScanResult { offset: offset, saw_digit: saw_digit }
+    }
+}
+
+machine scan_hex_digits(
+    src: @[u8],
+    offset: u64,
+    saw_digit: bool
+) -> DigitScanResult
+    requires offset <= src.length
+    ensures result.offset <= src.length
+    terminates?
+{
+    transition offset < src.length {
+        true -> {
+            let b: u8 = src[offset];
+            transition b == 95u8 {
+                true -> scan_hex_digits(src, offset + 1u64, saw_digit),
+                _ -> {
+                    transition is_hex_digit(b) {
+                        true -> scan_hex_digits(src, offset + 1u64, true),
+                        _ -> DigitScanResult { offset: offset, saw_digit: saw_digit }
+                    }
+                }
+            }
+        },
+        _ -> DigitScanResult { offset: offset, saw_digit: saw_digit }
+    }
+}
+
+machine scan_digits_for_base(
+    src: @[u8],
+    offset: u64,
+    base: u8
+) -> DigitScanResult
+    requires offset <= src.length
+    ensures result.offset <= src.length
+    terminates?
+{
+    transition base == BASE_BINARY {
+        true -> scan_binary_digits(src, offset, false),
+        _ -> {
+            transition base == BASE_OCTAL {
+                true -> scan_octal_digits(src, offset, false),
+                _ -> {
+                    transition base == BASE_HEXADECIMAL {
+                        true -> scan_hex_digits(src, offset, false),
+                        _ -> scan_decimal_digits(src, offset, false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_suffix_rest(
+    src: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= src.length
+    ensures result <= src.length
+    terminates?
+{
+    transition offset < src.length {
+        true -> {
+            transition is_ident_continue(src[offset]) {
+                true -> scan_suffix_rest(src, offset + 1u64),
+                _ -> offset
+            }
+        },
+        _ -> offset
+    }
+}
+
+// Scans a numeric literal starting at `start` (where `src[start]` is the first
+// digit or leading `.` already recognized by the lexer).
+public machine scan_number(
+    src: @[u8],
+    start: u64
+) -> ScannedNumericLiteral
+    requires start < src.length
+    ensures result.end_offset <= src.length
+    terminates?
+{
+    let first: u8 = src[start];
+    let after_first: u64 = start + 1u64;
+    let has_next: bool = after_first < src.length;
+    let base: u8 = match first == 48u8 && has_next {
+        true -> {
+            let p: u8 = src[after_first];
+            match p == 98u8 || p == 66u8 {
+                true -> BASE_BINARY,
+                _ ->
+                    match p == 111u8 || p == 79u8 {
+                        true -> BASE_OCTAL,
+                        _ ->
+                            match p == 120u8 || p == 88u8 {
+                                true -> BASE_HEXADECIMAL,
+                                _ -> BASE_DECIMAL
+                            }
+                    }
+            }
+        },
+        _ -> BASE_DECIMAL
+    };
+    let digits_start: u64 = match base != BASE_DECIMAL && after_first < src.length {
+        true -> after_first + 1u64,
+        _ -> after_first
+    };
+    let main_scan: DigitScanResult = scan_digits_for_base(src, digits_start, base);
+    let saw_digit: bool = main_scan.saw_digit;
+    let off1: u64 = main_scan.offset;
+
+    // Fractional part: `.` followed by neither `.` nor identifier start
+    let leading_dot: bool = first == 46u8;
+    let take_dot: bool = base == BASE_DECIMAL && !leading_dot && off1 < src.length && src[off1] == 46u8 && !(off1 + 1u64 < src.length && (src[off1 + 1u64] == 46u8
+        || is_ident_start(src[off1 + 1u64])));
+    let is_float: bool = leading_dot || take_dot;
+    let off2: u64 = match take_dot && off1 < src.length {
+        true -> {
+            let frac: DigitScanResult = scan_decimal_digits(src, off1 + 1u64, false);
+            frac.offset
+        },
+        _ -> off1
+    };
+
+    // Optional decimal exponent: `e`/`E` with optional `+`/`-`
+    let has_exponent: bool = base == BASE_DECIMAL && off2 < src.length && (src[off2] == 101u8 || src[off2] == 69u8);
+    let exp_res: DigitScanResult = match has_exponent && off2 < src.length {
+        true -> {
+            let after_e: u64 = off2 + 1u64;
+            match after_e < src.length {
+                true ->
+                    match src[after_e] == 43u8 || src[after_e] == 45u8 {
+                        true -> scan_decimal_digits(src, after_e + 1u64, false),
+                        _ -> scan_decimal_digits(src, after_e, false)
+                    },
+                _ -> DigitScanResult { offset: after_e, saw_digit: false }
+            }
+        },
+        _ -> DigitScanResult { offset: off2, saw_digit: false }
+    };
+    let empty_exponent: bool = has_exponent && !exp_res.saw_digit;
+    let off3: u64 = match exp_res.offset <= src.length {
+        true -> exp_res.offset,
+        _ -> src.length
+    };
+
+    // Optional identifier suffix
+    let has_suffix: bool = off3 < src.length && is_ident_start(src[off3]);
+    let end_offset: u64 = match has_suffix && off3 < src.length {
+        true -> scan_suffix_rest(src, off3 + 1u64),
+        _ -> off3
+    };
+    let clamped_end: u64 = match end_offset <= src.length {
+        true -> end_offset,
+        _ -> src.length
+    };
+
+    match is_float || has_exponent {
+        true ->
+            ScannedNumericLiteral {
+                kind: NUM_KIND_FLOAT,
+                base: BASE_DECIMAL,
+                empty_digits: false,
+                has_exponent: has_exponent,
+                empty_exponent: empty_exponent,
+                has_suffix: has_suffix,
+                end_offset: clamped_end
+            },
+        _ ->
+            ScannedNumericLiteral {
+                kind: NUM_KIND_INTEGER,
+                base: base,
+                empty_digits: base != BASE_DECIMAL && !saw_digit,
+                has_exponent: false,
+                empty_exponent: false,
+                has_suffix: has_suffix,
+                end_offset: clamped_end
+            }
+    }
+}
