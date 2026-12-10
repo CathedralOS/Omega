@@ -1,0 +1,439 @@
+// Deterministic topological block ordering with cycle fallback and
+// shared-parameter equivalence root lattice solving mirroring
+// `transport/block_order.rs` and `transport/shared_parameters.rs`.
+
+public const LATTICE_TOP: u8 = 0u8;
+public const LATTICE_INVARIANT: u8 = 1u8;
+public const LATTICE_ANCHOR: u8 = 2u8;
+public const LATTICE_BOTTOM: u8 = 3u8;
+
+public const EDGE_BLOCK_SLOT: u8 = 0u8;
+public const EDGE_INVARIANT: u8 = 1u8;
+public const EDGE_OPAQUE: u8 = 2u8;
+
+public data BlockOrderResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public data RootLattice [copy] {
+    tag: u8;
+    id: u64;
+}
+
+public machine lattice_top(
+) -> RootLattice {
+    RootLattice { tag: LATTICE_TOP, id: 0u64 }
+}
+
+public machine lattice_bottom(
+) -> RootLattice {
+    RootLattice { tag: LATTICE_BOTTOM, id: 0u64 }
+}
+
+public machine lattice_invariant(
+    id: u64
+) -> RootLattice {
+    RootLattice { tag: LATTICE_INVARIANT, id: id }
+}
+
+public machine lattice_anchor(
+    slot_idx: u64
+) -> RootLattice {
+    RootLattice { tag: LATTICE_ANCHOR, id: slot_idx }
+}
+
+public machine lattice_meet(
+    a: RootLattice,
+    b: RootLattice
+) -> RootLattice {
+    match a.tag == LATTICE_TOP {
+        true -> b,
+        _ ->
+            match b.tag == LATTICE_TOP {
+                true -> a,
+                _ ->
+                    match a.tag != LATTICE_BOTTOM && a.tag == b.tag && a.id == b.id {
+                        true -> a,
+                        _ -> lattice_bottom()
+                    }
+            }
+    }
+}
+
+public machine can_merge_anchor_slot(
+    anchor_kind: u8,
+    anchor_size: u32,
+    anchor_align: u16,
+    anchor_ty: u64,
+    anchor_access: u8,
+    slot_kind: u8,
+    slot_size: u32,
+    slot_align: u16,
+    slot_ty: u64,
+    slot_access: u8,
+    anchor_dominates: bool
+) -> bool {
+    anchor_kind == slot_kind && anchor_size == slot_size && anchor_align == slot_align && anchor_ty == slot_ty && anchor_access == slot_access
+        && anchor_dominates
+}
+
+machine eval_slot_edges(
+    roots: @[RootLattice],
+    edge_kind: @[u8],
+    edge_val: @[u64],
+    j: u64,
+    end: u64,
+    acc: RootLattice
+) -> RootLattice
+    requires edge_kind.length == edge_val.length && j <= end && end <= edge_kind.length
+    terminates by end - j
+{
+    transition j < end {
+        false -> acc,
+        _ -> {
+            let ek: u8 = edge_kind[j];
+            let ev: u64 = edge_val[j];
+            let contrib: RootLattice = match ek == EDGE_INVARIANT {
+                true -> lattice_invariant(ev),
+                _ ->
+                    match ek == EDGE_BLOCK_SLOT && ev < roots.length {
+                        true -> roots[ev],
+                        _ -> lattice_bottom()
+                    }
+            };
+            eval_slot_edges(roots, edge_kind, edge_val, j + 1u64, end, lattice_meet(acc, contrib))
+        }
+    }
+}
+
+machine relax_roots_once(
+    slot_count: u64,
+    edge_start: @[u64],
+    edge_count: @[u64],
+    edge_kind: @[u8],
+    edge_val: @[u64],
+    is_anchor: @[bool],
+    roots: @mutable [RootLattice],
+    i: u64
+)
+    requires slot_count <= edge_start.length && slot_count <= edge_count.length
+    requires slot_count <= is_anchor.length && slot_count <= roots.length
+    requires edge_kind.length == edge_val.length
+    requires i <= slot_count
+    terminates by slot_count - i
+{
+    transition i < slot_count {
+        false -> {
+        },
+        _ -> {
+            let next_val: RootLattice = match is_anchor[i] {
+                true -> lattice_anchor(i),
+                _ -> {
+                    let s: u64 = edge_start[i];
+                    let c: u64 = edge_count[i];
+                    match s <= 4096u64 && c <= 4096u64 {
+                        true -> {
+                            let end: u64 = s + c;
+                            match end <= edge_kind.length {
+                                true -> eval_slot_edges(@roots[..], edge_kind, edge_val, s, end, lattice_top()),
+                                _ -> lattice_bottom()
+                            }
+                        },
+                        _ -> lattice_bottom()
+                    }
+                }
+            };
+            roots[i] = next_val;
+            relax_roots_once(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, i + 1u64)
+        }
+    }
+}
+
+machine relax_roots_passes(
+    slot_count: u64,
+    edge_start: @[u64],
+    edge_count: @[u64],
+    edge_kind: @[u8],
+    edge_val: @[u64],
+    is_anchor: @[bool],
+    roots: @mutable [RootLattice],
+    rem: u64
+)
+    requires slot_count <= edge_start.length && slot_count <= edge_count.length
+    requires slot_count <= is_anchor.length && slot_count <= roots.length
+    requires edge_kind.length == edge_val.length
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> {
+        },
+        _ -> {
+            relax_roots_once(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, 0u64);
+            relax_roots_passes(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, rem - 1u64)
+        }
+    }
+}
+
+machine init_roots(
+    roots: @mutable [RootLattice],
+    count: u64,
+    i: u64
+)
+    requires count <= roots.length && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        false -> {
+        },
+        _ -> {
+            roots[i] = lattice_top();
+            init_roots(roots, count, i + 1u64)
+        }
+    }
+}
+
+public machine solve_slot_roots(
+    slot_count: u64,
+    edge_start: @[u64],
+    edge_count: @[u64],
+    edge_kind: @[u8],
+    edge_val: @[u64],
+    is_anchor: @[bool],
+    roots: @mutable [RootLattice]
+)
+    requires slot_count <= 64u64
+    requires slot_count <= edge_start.length && slot_count <= edge_count.length
+    requires slot_count <= is_anchor.length && slot_count <= roots.length
+    requires edge_kind.length == edge_val.length
+{
+    init_roots(roots, slot_count, 0u64);
+    relax_roots_passes(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, slot_count + 1u64);
+}
+
+machine clear_u64(
+    buf: @mutable [u64],
+    count: u64,
+    i: u64
+)
+    requires count <= buf.length && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        false -> {
+        },
+        _ -> {
+            buf[i] = 0u64;
+            clear_u64(buf, count, i + 1u64)
+        }
+    }
+}
+
+machine clear_u8(
+    buf: @mutable [u8],
+    count: u64,
+    i: u64
+)
+    requires count <= buf.length && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        false -> {
+        },
+        _ -> {
+            buf[i] = 0u8;
+            clear_u8(buf, count, i + 1u64)
+        }
+    }
+}
+
+machine count_in_degrees(
+    edge_targets: @[u64],
+    block_count: u64,
+    in_deg: @mutable [u64],
+    i: u64
+) -> bool
+    requires block_count <= in_deg.length && i <= edge_targets.length
+    requires edge_targets.length <= 4096u64
+    terminates by edge_targets.length - i
+{
+    transition i < edge_targets.length {
+        false -> true,
+        _ -> {
+            let t: u64 = edge_targets[i];
+            match t < block_count && t < in_deg.length && in_deg[t] < 4096u64 {
+                false -> false,
+                _ -> {
+                    in_deg[t] = in_deg[t] + 1u64;
+                    count_in_degrees(edge_targets, block_count, in_deg, i + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine retire_outgoing_edges(
+    edge_targets: @[u64],
+    j: u64,
+    end: u64,
+    in_deg: @mutable [u64]
+)
+    requires j <= end && end <= edge_targets.length
+    terminates by end - j
+{
+    transition j < end {
+        false -> {
+        },
+        _ -> {
+            let t: u64 = edge_targets[j];
+            match t < in_deg.length && in_deg[t] > 0u64 {
+                true -> {
+                    in_deg[t] = in_deg[t] - 1u64;
+                    retire_outgoing_edges(edge_targets, j + 1u64, end, in_deg)
+                },
+                _ -> retire_outgoing_edges(edge_targets, j + 1u64, end, in_deg)
+            }
+        }
+    }
+}
+
+machine find_lowest_ready(
+    block_count: u64,
+    in_deg: @[u64],
+    selected: @[u8],
+    i: u64
+) -> u64
+    requires block_count <= in_deg.length && block_count <= selected.length && i <= block_count
+    ensures result <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        false -> block_count,
+        _ ->
+            match selected[i] == 0u8 && in_deg[i] == 0u64 {
+                true -> i,
+                _ -> find_lowest_ready(block_count, in_deg, selected, i + 1u64)
+            }
+    }
+}
+
+machine find_fallback(
+    postorder: @[u64],
+    block_count: u64,
+    selected: @[u8],
+    i: u64
+) -> u64
+    requires block_count <= selected.length && i <= postorder.length
+    ensures result <= block_count
+    terminates by postorder.length - i
+{
+    transition i < postorder.length {
+        false -> block_count,
+        _ -> {
+            let b: u64 = postorder[i];
+            match b < block_count && b < selected.length && selected[b] == 0u8 {
+                true -> b,
+                _ -> find_fallback(postorder, block_count, selected, i + 1u64)
+            }
+        }
+    }
+}
+
+machine order_blocks_loop(
+    block_count: u64,
+    edge_start: @[u64],
+    edge_count: @[u64],
+    edge_targets: @[u64],
+    postorder: @[u64],
+    in_deg: @mutable [u64],
+    selected: @mutable [u8],
+    out_order: @mutable [u64],
+    next: u64,
+    placed: u64
+) -> BlockOrderResult
+    requires block_count <= edge_start.length && block_count <= edge_count.length
+    requires block_count <= in_deg.length && block_count <= selected.length && block_count <= out_order.length
+    requires placed <= block_count
+    terminates by block_count - placed
+{
+    transition placed < block_count {
+        false -> BlockOrderResult { ok: true, count: placed },
+        _ ->
+            match next < block_count && next < selected.length && next < edge_start.length && next < edge_count.length && selected[next] == 0u8 {
+                false -> BlockOrderResult { ok: false, count: 0u64 },
+                _ -> {
+                    selected[next] = 1u8;
+                    out_order[placed] = next;
+                    let s: u64 = edge_start[next];
+                    let c: u64 = edge_count[next];
+                    match s <= 4096u64 && c <= 4096u64 {
+                        false -> BlockOrderResult { ok: false, count: 0u64 },
+                        _ -> {
+                            let end: u64 = s + c;
+                            match end <= edge_targets.length {
+                                false -> BlockOrderResult { ok: false, count: 0u64 },
+                                _ -> {
+                                    retire_outgoing_edges(edge_targets, s, end, in_deg);
+                                    let next_placed: u64 = placed + 1u64;
+                                    match next_placed == block_count {
+                                        true -> BlockOrderResult { ok: true, count: next_placed },
+                                        _ -> {
+                                            let ready: u64 = find_lowest_ready(block_count, @in_deg[..], @selected[..], 0u64);
+                                            let pick: u64 = match ready < block_count {
+                                                true -> ready,
+                                                _ -> find_fallback(postorder, block_count, @selected[..], 0u64)
+                                            };
+                                            order_blocks_loop(
+                                                block_count,
+                                                edge_start,
+                                                edge_count,
+                                                edge_targets,
+                                                postorder,
+                                                in_deg,
+                                                selected,
+                                                out_order,
+                                                pick,
+                                                next_placed
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine derive_block_order(
+    block_count: u64,
+    entry: u64,
+    edge_start: @[u64],
+    edge_count: @[u64],
+    edge_targets: @[u64],
+    postorder: @[u64],
+    in_deg: @mutable [u64],
+    selected: @mutable [u8],
+    out_order: @mutable [u64]
+) -> BlockOrderResult
+    requires block_count <= 64u64 && edge_targets.length <= 4096u64
+    requires block_count <= edge_start.length && block_count <= edge_count.length
+    requires block_count <= in_deg.length && block_count <= selected.length && block_count <= out_order.length
+{
+    match block_count == 0u64 {
+        true -> BlockOrderResult { ok: true, count: 0u64 },
+        _ ->
+            match entry < block_count && postorder.length == block_count {
+                false -> BlockOrderResult { ok: false, count: 0u64 },
+                _ -> {
+                    clear_u64(in_deg, block_count, 0u64);
+                    clear_u8(selected, block_count, 0u64);
+                    match count_in_degrees(edge_targets, block_count, in_deg, 0u64) {
+                        false -> BlockOrderResult { ok: false, count: 0u64 },
+                        _ -> order_blocks_loop(block_count, edge_start, edge_count, edge_targets, postorder, in_deg, selected, out_order, entry, 0u64)
+                    }
+                }
+            }
+    }
+}

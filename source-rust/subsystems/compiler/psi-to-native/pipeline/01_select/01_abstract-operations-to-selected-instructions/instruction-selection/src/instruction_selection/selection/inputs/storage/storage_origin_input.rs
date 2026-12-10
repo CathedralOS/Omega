@@ -10,17 +10,16 @@ use selected_instructions::{
     SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole as R,
 };
 use semantic_vocabulary::{OperationId, PlaceId, StructuralPlaceKind};
-use std::collections::BTreeMap;
 
 struct SourceGeometry<'a> {
     function: &'a crate::instruction_selection::native_geometry::NativeFunction<'a>,
-    selected_types: BTreeMap<
+    selected_types: Vec<(
         (
             semantic_vocabulary::StructuralTypeId,
             Vec<terminal_psi::StructuralPathSegment>,
         ),
         semantic_vocabulary::StructuralTypeId,
-    >,
+    )>,
 }
 
 #[derive(Default)]
@@ -117,7 +116,7 @@ pub(crate) fn scalar_storage_origins(
 ) -> Result<Option<Vec<ScalarStorageOrigin>>, SelectedInstructionError> {
     let mut geometry = SourceGeometry {
         function,
-        selected_types: BTreeMap::new(),
+        selected_types: Vec::new(),
     };
     let mut inventory = OriginInventory::default();
     collect_calls(&mut geometry, coordinate, &mut inventory, &mut Vec::new())?;
@@ -169,7 +168,7 @@ pub(crate) fn replay_memory_origins(
 ) -> Result<(), SelectedInstructionError> {
     let mut geometry = SourceGeometry {
         function: source,
-        selected_types: BTreeMap::new(),
+        selected_types: Vec::new(),
     };
     let mut replayed = Vec::with_capacity(accesses.len());
     for access in accesses.iter() {
@@ -361,14 +360,20 @@ fn field_coordinate(
         Some((terminal_psi::StructuralPathSegment::Case(case), prefix)) => (prefix, Some(*case)),
         _ => (source.path.as_slice(), None),
     };
-    let key = (root, prefix.to_vec());
-    let selected_type = match geometry.selected_types.get(&key) {
-        Some(selected) => *selected,
-        None => {
+    let selected_type = match geometry.selected_types.binary_search_by(|(existing, _)| {
+        existing
+            .0
+            .cmp(&root)
+            .then_with(|| existing.1.as_slice().cmp(prefix))
+    }) {
+        Ok(idx) => geometry.selected_types[idx].1,
+        Err(insert_at) => {
             let selected = reference_source_geometry(root, prefix, function.geometry())
                 .ok_or(SelectedInstructionError::custody())?
                 .selected;
-            geometry.selected_types.insert(key, selected);
+            geometry
+                .selected_types
+                .insert(insert_at, ((root, prefix.to_vec()), selected));
             selected
         }
     };

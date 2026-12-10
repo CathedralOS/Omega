@@ -57,7 +57,6 @@ use selected_instructions::{
 use semantic_vocabulary::{
     BlockId, IntegerType, OperationId, PlaceId, ScalarType, StructuralTypeId,
 };
-use std::collections::{HashMap, HashSet};
 use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
 
 /// Dissolves unwritten owned copies, promotes function-invariant `Address`
@@ -113,7 +112,7 @@ pub(crate) fn share(
     // 2. Merge remaining single-root equivalence classes (`WholeValue` invariant
     //    classes and dominated `AnchorSlot` classes for both `WholeValue` and `Address`).
     let mut shared: Vec<(LocalStorageSlotId, LocalStorageSlotId)> = Vec::new();
-    let mut invariant_canon: HashMap<
+    let mut invariant_canon: Vec<(
         (
             InvariantSource,
             u32,
@@ -122,7 +121,7 @@ pub(crate) fn share(
             StructuralAccess,
         ),
         usize,
-    > = HashMap::new();
+    )> = Vec::new();
 
     for (slot_idx, slot) in analysis.slots.iter().enumerate() {
         if promoted_slots[slot_idx] {
@@ -139,7 +138,13 @@ pub(crate) fn share(
                     slot.structural_type,
                     slot.access,
                 );
-                let canon_idx = *invariant_canon.entry(key).or_insert(slot_idx);
+                let canon_idx = match invariant_canon.binary_search_by_key(&key, |(k, _)| *k) {
+                    Ok(pos) => invariant_canon[pos].1,
+                    Err(pos) => {
+                        invariant_canon.insert(pos, (key, slot_idx));
+                        slot_idx
+                    }
+                };
                 if canon_idx != slot_idx
                     && analysis.slots[canon_idx].kind_discriminant() == slot.kind_discriminant()
                 {
@@ -214,7 +219,7 @@ pub(crate) fn drop_copies(function: &mut SelectedFunction, dissolved: Dissolved)
     selected_instructions::compaction::renumber_function(function);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum InvariantSource {
     Register(VirtualRegisterId),
     LocalSlotAddress {
@@ -373,7 +378,7 @@ fn analyze_slots(
     }
 
     let mut slots: Vec<SlotInfo> = Vec::new();
-    let mut slot_to_idx: HashMap<LocalStorageSlotId, usize> = HashMap::new();
+    let mut slot_to_idx: Vec<(LocalStorageSlotId, usize)> = Vec::new();
     let mut referent_to_slot_idx: Vec<Option<usize>> = vec![None; function.virtual_registers.len()];
 
     for local_slot in &function.local_storage_slots {
@@ -462,7 +467,7 @@ fn analyze_slots(
 
         let is_unwritten = unwritten(function, local_slot.id, place, decl.access, dissolved);
         let idx = slots.len();
-        slot_to_idx.insert(local_slot.id, idx);
+        slot_to_idx.push((local_slot.id, idx));
         if let SlotKind::Address { referent_reg, .. } = kind
             && let Some(slot_entry) = referent_to_slot_idx.get_mut(referent_reg.0 as usize)
         {
@@ -483,13 +488,20 @@ fn analyze_slots(
             has_opaque_edge: false,
         });
     }
+    slot_to_idx.sort_unstable_by_key(|(id, _)| *id);
+    let lookup_slot_idx = |slot: LocalStorageSlotId| -> Option<usize> {
+        slot_to_idx
+            .binary_search_by_key(&slot, |(id, _)| *id)
+            .ok()
+            .map(|pos| slot_to_idx[pos].1)
+    };
 
     // Collect incoming edges and case-dispatch references across the whole CFG.
     for row in function.blocks.iter() {
         for successor in terminator_successors(&row.terminator) {
             if let Some(case) = &successor.structural_case
                 && let SelectedCaseDispatchSource::Local { slot } = case.source
-                && let Some(&idx) = slot_to_idx.get(&slot)
+                && let Some(idx) = lookup_slot_idx(slot)
             {
                 slots[idx].has_case_dispatch = true;
                 slots[idx].address_promotable = false;
@@ -508,7 +520,7 @@ fn analyze_slots(
                     }
                     SelectedStructuralTransport::Unused => continue,
                 };
-                let Some(&dst_idx) = slot_to_idx.get(&dst_slot) else {
+                let Some(dst_idx) = lookup_slot_idx(dst_slot) else {
                     continue;
                 };
                 if edge_has_work || !binding.source_indices.is_empty() {
@@ -573,7 +585,7 @@ fn analyze_slots(
                         },
                     ) if byte_size == slots[dst_idx].byte_size => {
                         if let Some(src_slot) = addresses.of(function, argument)
-                            && let Some(&src_idx) = slot_to_idx.get(&src_slot)
+                            && let Some(src_idx) = lookup_slot_idx(src_slot)
                             && matches!(slots[src_idx].kind, SlotKind::WholeValue)
                             && slots[src_idx].byte_size == slots[dst_idx].byte_size
                             && slots[src_idx].alignment == slots[dst_idx].alignment
@@ -750,11 +762,11 @@ fn apply_address_promotions(
     let mut inserted_accesses: Vec<SelectedMemoryAccess> = Vec::new();
     let mut reg_substitutions: Vec<Option<VirtualRegisterId>> =
         vec![None; function.virtual_registers.len()];
-    let mut promoted_slot_ids: HashSet<LocalStorageSlotId> = HashSet::new();
+    let mut promoted_slot_ids: Vec<LocalStorageSlotId> = Vec::new();
 
     // Index existing `FrameAddress(Local(slot), 0)` instructions in `entry_block`
     // so `LocalSlotAddress` can reuse them without emitting a second `leaq`.
-    let mut entry_local_addr_reg: HashMap<LocalStorageSlotId, VirtualRegisterId> = HashMap::new();
+    let mut entry_local_addr_reg: Vec<(LocalStorageSlotId, VirtualRegisterId)> = Vec::new();
     for inst in &function.blocks[analysis.entry_idx].instructions {
         if let SelectedInstructionKind::FrameAddress {
             slot: FrameStorageSlotId::Local(slot),
@@ -763,11 +775,11 @@ fn apply_address_promotions(
             && inst.operands.len() == 1
             && inst.operands[0].access == RegisterOperandAccess::Def
         {
-            entry_local_addr_reg
-                .entry(slot)
-                .or_insert(inst.operands[0].virtual_register);
+            entry_local_addr_reg.push((slot, inst.operands[0].virtual_register));
         }
     }
+    entry_local_addr_reg.sort_by_key(|(slot, _)| *slot);
+    entry_local_addr_reg.dedup_by_key(|(slot, _)| *slot);
 
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
 
@@ -823,8 +835,9 @@ fn apply_address_promotions(
                 place,
                 byte_count,
             } => {
-                if let Some(&existing) = entry_local_addr_reg.get(&local_slot) {
-                    existing
+                if let Ok(pos) = entry_local_addr_reg.binary_search_by_key(&local_slot, |(s, _)| *s)
+                {
+                    entry_local_addr_reg[pos].1
                 } else {
                     let Some(frame_addr_key) = constraints.keys.frame_address else {
                         continue;
@@ -881,7 +894,10 @@ fn apply_address_promotions(
                         byte_count: byte_count.max(1),
                         role: SelectedMemoryAccessRole::AddressLocal { slot: local_slot },
                     });
-                    entry_local_addr_reg.insert(local_slot, r_live);
+                    let insert_at = entry_local_addr_reg
+                        .binary_search_by_key(&local_slot, |(s, _)| *s)
+                        .unwrap_err();
+                    entry_local_addr_reg.insert(insert_at, (local_slot, r_live));
                     r_live
                 }
             }
@@ -898,7 +914,7 @@ fn apply_address_promotions(
                 if let Some(entry) = reg_substitutions.get_mut(referent_reg.0 as usize) {
                     *entry = Some(live_reg);
                 }
-                promoted_slot_ids.insert(slot.slot_id);
+                promoted_slot_ids.push(slot.slot_id);
                 promoted_instructions.push(addr_inst);
                 promoted_instructions.push(load_inst);
             }
@@ -908,10 +924,12 @@ fn apply_address_promotions(
     if promoted_slot_ids.is_empty() {
         return Ok(());
     }
+    promoted_slot_ids.sort_unstable();
+    promoted_slot_ids.dedup();
 
     contracts
         .local_storage_slots
-        .retain(|slot| !promoted_slot_ids.contains(&slot.id));
+        .retain(|slot| promoted_slot_ids.binary_search(&slot.id).is_err());
     contracts.memory_accesses.extend(inserted_accesses);
 
     if !inserted_entry_insts.is_empty() {
@@ -968,7 +986,7 @@ fn apply_address_promotions(
                     SelectedStructuralTransport::Address { destination, .. }
                     | SelectedStructuralTransport::WholeValue { destination, .. }
                     | SelectedStructuralTransport::ScalarReference { destination, .. } => {
-                        promoted_slot_ids.contains(&destination)
+                        promoted_slot_ids.binary_search(&destination).is_ok()
                     }
                     SelectedStructuralTransport::Unused => false,
                 };
@@ -1025,7 +1043,7 @@ fn clear_noop_edge_bindings(function: &mut SelectedFunction, edge_work: &[EdgeWo
                 continue;
             }
             // Collect slots that any non-noop binding on this edge writes.
-            let mut overwritten_slots: HashSet<LocalStorageSlotId> = HashSet::new();
+            let mut overwritten_slots: Vec<LocalStorageSlotId> = Vec::new();
             let mut is_noop = vec![false; successor.structural_bindings.len()];
             for (idx, binding) in successor.structural_bindings.iter().enumerate() {
                 match binding.transport {
@@ -1048,7 +1066,7 @@ fn clear_noop_edge_bindings(function: &mut SelectedFunction, edge_work: &[EdgeWo
                     SelectedStructuralTransport::WholeValue { destination, .. }
                     | SelectedStructuralTransport::Address { destination, .. }
                     | SelectedStructuralTransport::ScalarReference { destination, .. } => {
-                        overwritten_slots.insert(destination);
+                        overwritten_slots.push(destination);
                     }
                     SelectedStructuralTransport::Unused => {}
                 }
@@ -1250,7 +1268,7 @@ fn same_register_class(
 fn local_slots_written_outside_entry(
     function: &SelectedFunction,
     entry_idx: usize,
-) -> HashSet<LocalStorageSlotId> {
+) -> Vec<LocalStorageSlotId> {
     let max_entry_inst = function
         .blocks
         .get(entry_idx)
@@ -1265,7 +1283,7 @@ fn local_slots_written_outside_entry(
             entry_insts[inst.id.0 as usize] = true;
         }
     }
-    let mut written: HashSet<LocalStorageSlotId> = HashSet::new();
+    let mut written: Vec<LocalStorageSlotId> = Vec::new();
     for (b_idx, block) in function.blocks.iter().enumerate() {
         if b_idx == entry_idx {
             continue;
@@ -1276,7 +1294,7 @@ fn local_slots_written_outside_entry(
                 ..
             } = inst.kind
             {
-                written.insert(slot);
+                written.push(slot);
             }
         }
     }
@@ -1289,9 +1307,11 @@ fn local_slots_written_outside_entry(
             continue;
         }
         if let SelectedMemoryAccessRole::WriteLocal { slot } = access.role {
-            written.insert(slot);
+            written.push(slot);
         }
     }
+    written.sort_unstable();
+    written.dedup();
     written
 }
 
@@ -1301,7 +1321,7 @@ fn is_whole_value_invariant_source(
     access: StructuralAccess,
     addresses: &WholeSlotAddresses,
     reg_stats: &RegisterUsageStats,
-    written_outside_entry: &HashSet<LocalStorageSlotId>,
+    written_outside_entry: &[LocalStorageSlotId],
 ) -> bool {
     // Only borrowed views (whose descriptor bytes are immutable after establishment)
     // qualify as function-invariant WholeValue sources without dominance checking.
@@ -1318,7 +1338,7 @@ fn is_whole_value_invariant_source(
         return !matches!(
             local_slot,
             LocalStorageSlotId::StructuralBlockParameter { .. }
-        ) && !written_outside_entry.contains(&local_slot);
+        ) && written_outside_entry.binary_search(&local_slot).is_err();
     }
     let Some(vreg) = function.virtual_registers.get(reg.0 as usize) else {
         return false;
