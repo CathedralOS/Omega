@@ -161,13 +161,23 @@ impl MachineDeclarations {
     }
 
     fn rebuild_positions(&mut self) {
+        if self.arena.is_empty() {
+            if let Some(positions) = Arc::get_mut(&mut self.positions) {
+                positions.clear();
+            } else {
+                self.positions = Arc::default();
+            }
+            return;
+        }
         if let Some(positions) = Arc::get_mut(&mut self.positions) {
             positions.clear();
+            positions.reserve(self.arena.len());
             for (position, machine) in self.arena.iter().enumerate() {
                 Self::record_position(positions, machine.symbol, position);
             }
         } else {
-            let mut positions = HandleKeyMap::default();
+            let mut positions =
+                HandleKeyMap::with_capacity_and_hasher(self.arena.len(), Default::default());
             for (position, machine) in self.arena.iter().enumerate() {
                 Self::record_position(&mut positions, machine.symbol, position);
             }

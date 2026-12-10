@@ -176,6 +176,9 @@ impl SymbolResolvedTrees {
             let statement::Statement::Call(call) = statement else {
                 continue;
             };
+            if call.machine_arguments.is_empty() {
+                continue;
+            }
             let prepared = self
                 .expression_table()
                 .prepare_static_argument_remap(&call.machine_arguments, |occurrence| {
@@ -235,9 +238,14 @@ impl SymbolResolvedTrees {
         rebase: AuthoredDeclarationSelectionSuffixRebase,
     ) {
         let statements = &mut self.declarations_mut().state_statements;
+        if frontier >= statements.len() {
+            return;
+        }
         let handles: Vec<_> = statements
             .iter_from(frontier)
-            .map(|(handle, _)| handle)
+            .filter_map(|(handle, statement)| {
+                tree_statement_occurrences(statement).next().map(|_| handle)
+            })
             .collect();
         for handle in handles {
             remap_tree_statement_occurrences(statements.get_mut(handle), rebase);
@@ -272,6 +280,9 @@ impl SymbolResolvedTrees {
         rebase: AuthoredDeclarationSelectionSuffixRebase,
     ) {
         let facts = &mut self.declarations_mut().proof_facts;
+        if frontier >= facts.len() {
+            return;
+        }
         let updates: Vec<_> = facts
             .iter_from(frontier)
             .filter_map(|(handle, fact)| {

@@ -218,14 +218,29 @@ impl DataDefinitions {
     }
 
     fn rebuild_positions(&mut self) {
-        if Arc::get_mut(&mut self.positions).is_none() {
-            self.positions = Arc::default();
+        if self.arena.is_empty() {
+            if let Some(positions) = Arc::get_mut(&mut self.positions) {
+                positions.clear();
+            } else {
+                self.positions = Arc::default();
+            }
+            return;
         }
-        let positions = Arc::make_mut(&mut self.positions);
-        positions.clear();
-        for (position, definition) in self.arena.iter().enumerate() {
-            let (symbol, is_generic) = Self::index_key(definition);
-            Self::record_position(positions, symbol, position as u32, is_generic);
+        if let Some(positions) = Arc::get_mut(&mut self.positions) {
+            positions.clear();
+            positions.reserve(self.arena.len());
+            for (position, definition) in self.arena.iter().enumerate() {
+                let (symbol, is_generic) = Self::index_key(definition);
+                Self::record_position(positions, symbol, position as u32, is_generic);
+            }
+        } else {
+            let mut positions =
+                HandleKeyMap::with_capacity_and_hasher(self.arena.len(), Default::default());
+            for (position, definition) in self.arena.iter().enumerate() {
+                let (symbol, is_generic) = Self::index_key(definition);
+                Self::record_position(&mut positions, symbol, position as u32, is_generic);
+            }
+            self.positions = Arc::new(positions);
         }
     }
 

@@ -1,0 +1,8 @@
+use positions_and_selection_rebase_test.omg as psrtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "symbol_resolved_trees_positions_and_selection_rebase" };
+    _ = builder.tests.group::<|psrtest|::PositionsAndSelectionRebaseTests::run>();
+}
