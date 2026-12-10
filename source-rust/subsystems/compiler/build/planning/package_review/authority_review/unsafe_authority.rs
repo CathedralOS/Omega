@@ -9,7 +9,6 @@ use review_evidence::record::PackageReviewNominalIdentity;
 use semantic_vocabulary::{
     OperationId, PackageKeyIdentity, ServiceId, TargetMachineCallable as Callable,
 };
-use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedUnsafeAuthority {
@@ -64,7 +63,7 @@ impl PolicySource<'_> {
         let elaboration = accepted.closure().elaboration();
         let admissions = admission::paths(self, selected)?;
         let mut uses = Vec::new();
-        let mut native_atoms = BTreeSet::new();
+        let mut native_atoms = Vec::new();
         let mut cited_services = Vec::new();
         for (machine, symbol) in elaboration.machines.iter() {
             let body = module.machine(machine).ok_or_else(|| {
@@ -135,6 +134,8 @@ impl PolicySource<'_> {
                 }
             }
         }
+        native_atoms.sort_unstable();
+        native_atoms.dedup();
         for atom in native_atoms {
             let service = module.core_unsafe_service(atom).map_err(|reason| {
                 vec![

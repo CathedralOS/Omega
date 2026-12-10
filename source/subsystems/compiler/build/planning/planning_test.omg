@@ -1,4 +1,5 @@
 use {backend_target}/target_profile.omg as tp;
+use authority_and_demand.omg as ad;
 use observations.omg as obs;
 use registered_tests.omg as rt;
 
@@ -142,4 +143,76 @@ public machine test_registered_test_streams_and_comparison()
         @err_full[..]
     );
     require_true(cv_stream.code == |rt|::COMPARE_DIFF_STDOUT && cv_stream.offset == 1u64);
+}
+
+public machine test_authority_and_demand_dense_lookups()
+    satisfies BuildPlanningTests::run
+    crashes? Trap
+    terminates?
+{
+    // Critical service classification matches Rust `authority.rs::critical_class`.
+    require_true(|ad|::critical_service_class(|ad|::VOCAB_NETWORK) == |ad|::AUTHORITY_NETWORK);
+    require_true(|ad|::critical_service_class(|ad|::VOCAB_FILESYSTEM) == |ad|::AUTHORITY_FILESYSTEM);
+    require_true(|ad|::critical_service_class(|ad|::VOCAB_STD_INPUT) == |ad|::AUTHORITY_PROCESS);
+    require_true(|ad|::critical_service_class(|ad|::VOCAB_STD_OUTPUT) == |ad|::AUTHORITY_PROCESS);
+    require_true(|ad|::critical_service_class(|ad|::VOCAB_PROCESS_EXIT) == |ad|::AUTHORITY_PROCESS);
+    require_true(|ad|::critical_service_class(|ad|::VOCAB_NATIVE_IMAGE_LOAD) == |ad|::AUTHORITY_NATIVE_IMAGE_LOAD);
+    require_true(|ad|::critical_service_class(|ad|::VOCAB_FOREIGN_CODE_EXECUTION) == |ad|::AUTHORITY_FOREIGN_CODE_EXECUTION);
+    require_true(|ad|::critical_service_class(|ad|::VOCAB_OTHER) == |ad|::AUTHORITY_NONE);
+
+    // O(log N) sorted demand position lookup mirrors `demand.rs::execution_order`.
+    let positions: [|ad|::DemandPositionEntry; 4] = [
+        |ad|::DemandPositionEntry { application_id: 10u32, job_index: 2u32 },
+        |ad|::DemandPositionEntry { application_id: 25u32, job_index: 0u32 },
+        |ad|::DemandPositionEntry { application_id: 40u32, job_index: 3u32 },
+        |ad|::DemandPositionEntry { application_id: 99u32, job_index: 1u32 }
+    ];
+    let p_hit: |ad|::OptU32 = |ad|::lookup_demand_position(@positions[..], 40u32);
+    require_true(p_hit.found && p_hit.value == 3u32);
+    let p_first: |ad|::OptU32 = |ad|::lookup_demand_position(@positions[..], 10u32);
+    require_true(p_first.found && p_first.value == 2u32);
+    let p_miss: |ad|::OptU32 = |ad|::lookup_demand_position(@positions[..], 30u32);
+    require_true(!p_miss.found);
+
+    // Dense callable node indexing separates machine IDs and boundary IDs without maps.
+    require_true(|ad|::dense_callable_node_index(false, 2u32, 4u32) == 2u64);
+    require_true(|ad|::dense_callable_node_index(true, 1u32, 4u32) == 5u64);
+
+    // Dense generation-stamped BFS over flat sorted edges (two roots reusing the same buffers).
+    // Graph: 0 -> 1, 0 -> 2, 1 -> 4, 2 -> 3, 3 -> 4, 5 -> 3 (nodes 0..6).
+    let edges: [|ad|::CallableEdge; 6] = [
+        |ad|::CallableEdge { from_node: 0u32, to_node: 1u32 },
+        |ad|::CallableEdge { from_node: 0u32, to_node: 2u32 },
+        |ad|::CallableEdge { from_node: 1u32, to_node: 4u32 },
+        |ad|::CallableEdge { from_node: 2u32, to_node: 3u32 },
+        |ad|::CallableEdge { from_node: 3u32, to_node: 4u32 },
+        |ad|::CallableEdge { from_node: 5u32, to_node: 3u32 }
+    ];
+    require_true(|ad|::find_edge_span_start(@edges[..], 2u32) == 3u64);
+    require_true(|ad|::find_edge_span_start(@edges[..], 4u32) == 5u64);
+
+    mutable visited_gen: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable parent: [u32; 6] = [
+        |ad|::MISSING_U32,
+        |ad|::MISSING_U32,
+        |ad|::MISSING_U32,
+        |ad|::MISSING_U32,
+        |ad|::MISSING_U32,
+        |ad|::MISSING_U32
+    ];
+    mutable queue: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    // Generation 1 from root 0: reaches {0, 1, 2, 4, 3} with shortest path 0 -> 1 -> 4 (not 0 -> 2 -> 3 -> 4).
+    let reached1: u64 = |ad|::bfs_shortest_parents_dense_gen(@edges[..], 0u32, 1u32, @mutable visited_gen[..], @mutable parent[..], @mutable queue[..]);
+    require_true(reached1 == 5u64);
+    require_true(visited_gen[4u64] == 1u32 && parent[4u64] == 1u32);
+    require_true(visited_gen[3u64] == 1u32 && parent[3u64] == 2u32);
+    require_true(visited_gen[5u64] == 0u32);
+
+    // Generation 2 from root 5 reuses buffers without zeroing: reaches {5, 3, 4} with path 5 -> 3 -> 4.
+    let reached2: u64 = |ad|::bfs_shortest_parents_dense_gen(@edges[..], 5u32, 2u32, @mutable visited_gen[..], @mutable parent[..], @mutable queue[..]);
+    require_true(reached2 == 3u64);
+    require_true(visited_gen[4u64] == 2u32 && parent[4u64] == 3u32);
+    require_true(visited_gen[3u64] == 2u32 && parent[3u64] == 5u32);
+    require_true(visited_gen[0u64] == 1u32);
 }

@@ -365,7 +365,6 @@ impl PolicySource<'_> {
             collect_type_symbol_dependencies, visit_proof_fact,
         };
         use source_compiler::representations::source_state::types::TypeReferenceHandle;
-        use std::collections::BTreeSet;
         use symbols::SymbolHandle;
 
         if domains.is_empty() {
@@ -412,7 +411,7 @@ impl PolicySource<'_> {
                 .map(|position| alias_expansions[position].1)
         };
 
-        let boundary_or_service_callables: BTreeSet<&PackageReviewNominalIdentity> = callables
+        let mut boundary_or_service_callables: Vec<&PackageReviewNominalIdentity> = callables
             .iter()
             .filter(|callable| {
                 callable.role() == PackagePolicyCallableRole::Boundary
@@ -420,6 +419,8 @@ impl PolicySource<'_> {
             })
             .map(PackagePolicyCallable::identity)
             .collect();
+        boundary_or_service_callables.sort_unstable();
+        boundary_or_service_callables.dedup();
 
         let has_service_reach = |row: semantic_vocabulary::ServiceReachRowId| -> bool {
             row != semantic_vocabulary::ServiceReachRowId::NULL
@@ -506,7 +507,7 @@ impl PolicySource<'_> {
             let at_boundary_or_service = machine.supply_mode
                 == source_declarations::MachineSupplyMode::TopLevelRequirement
                 || has_service_reach(machine.service_reach_row)
-                || boundary_or_service_callables.contains(&owner)
+                || boundary_or_service_callables.binary_search(&&owner).is_ok()
                 || typed
                     .trait_machine_signature(machine.symbol)
                     .is_some_and(|(trait_def, _)| trait_def.is_boundary);
@@ -560,7 +561,7 @@ impl PolicySource<'_> {
                 let at_boundary_or_service = trait_def.is_boundary
                     || signature.service_reach_is_installation_bound
                     || has_service_reach(signature.service_reach_row)
-                    || boundary_or_service_callables.contains(&owner);
+                    || boundary_or_service_callables.binary_search(&&owner).is_ok();
                 for parameter in typed.state_signature_parameters(signature) {
                     found.clear();
                     collect_type_domains(parameter.type_reference, &mut found);
@@ -675,10 +676,12 @@ impl PolicySource<'_> {
             inherited_domain_applications(typed, domain)
         };
         let mut atoms = Vec::new();
-        let mut included = std::collections::HashSet::new();
+        let mut included: Vec<(u32, u32, semantic_vocabulary::SemanticDomainId)> = Vec::new();
         while let Some((symbol, identity)) = pending.pop() {
-            if !included.insert((symbol, identity)) {
-                continue;
+            let key = (symbol.arena_index(), symbol.generation(), identity);
+            match included.binary_search(&key) {
+                Ok(_) => continue,
+                Err(slot) => included.insert(slot, key),
             }
             let declaration = typed
                 .domain_definition(symbol)
