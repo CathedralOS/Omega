@@ -3062,13 +3062,13 @@ fn fuse_movemask_bitwise_ops(
     any_changed
 }
 
+mod aarch64_bitops_pack;
 mod address_cse;
 mod address_mode_fold;
 mod block_promotion;
 mod block_state;
 mod ccmp;
 pub(crate) mod cleanup;
-mod aarch64_bitops_pack;
 mod cleanup_passes;
 mod external_coalescing;
 mod flag_reuse;
