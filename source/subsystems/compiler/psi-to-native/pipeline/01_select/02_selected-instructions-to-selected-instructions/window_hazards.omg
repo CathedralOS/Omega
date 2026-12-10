@@ -1,0 +1,39 @@
+// Unrostered instruction hazard classification for selected-instruction rewrites.
+// Mirrors `selected_rewrites/rewrites/window_hazards.rs` 1:1.
+// UnrosteredReach tags.
+public const REACH_PRIVATE: u8 = 0u8;
+public const REACH_STORE: u8 = 1u8;
+public const REACH_UNACCOUNTED: u8 = 2u8;
+
+// MemoryEffect tags.
+public const MEM_EFFECT_NONE: u8 = 0u8;
+public const MEM_EFFECT_READ: u8 = 1u8;
+public const MEM_EFFECT_WRITE: u8 = 2u8;
+public const MEM_EFFECT_CALL_OR_BARRIER: u8 = 3u8;
+
+public data InstructionHazardSummary [copy] {
+    is_private_spill_or_boundary_store: bool;
+    is_call_or_barrier: bool;
+    is_control_flow_terminator: bool;
+    memory_effect: u8;
+}
+
+// Mirrors `window_hazards::unrostered_reach`.
+public machine unrostered_reach(
+    summary: InstructionHazardSummary
+) -> u8 {
+    transition summary.is_private_spill_or_boundary_store {
+        true -> REACH_PRIVATE,
+        _ -> {
+            transition summary.is_call_or_barrier || summary.is_control_flow_terminator {
+                true -> REACH_UNACCOUNTED,
+                _ ->
+                    match summary.memory_effect {
+                        3u8 -> REACH_UNACCOUNTED,
+                        2u8 -> REACH_STORE,
+                        _ -> REACH_PRIVATE
+                    }
+            }
+        }
+    }
+}

@@ -1,0 +1,196 @@
+use window_hazards.omg as wh;
+use place_storage.omg as ps;
+use condition_state.omg as cs;
+use progress_measure.omg as pm;
+
+public trait SelectedRewritesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_window_hazards_and_place_storage()
+    satisfies SelectedRewritesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Window hazards classification.
+    require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
+        is_private_spill_or_boundary_store: true,
+        is_call_or_barrier: false,
+        is_control_flow_terminator: false,
+        memory_effect: |wh|::MEM_EFFECT_WRITE
+    }) == |wh|::REACH_PRIVATE);
+    require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
+        is_private_spill_or_boundary_store: false,
+        is_call_or_barrier: false,
+        is_control_flow_terminator: false,
+        memory_effect: |wh|::MEM_EFFECT_WRITE
+    }) == |wh|::REACH_STORE);
+    require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
+        is_private_spill_or_boundary_store: false,
+        is_call_or_barrier: true,
+        is_control_flow_terminator: false,
+        memory_effect: |wh|::MEM_EFFECT_NONE
+    }) == |wh|::REACH_UNACCOUNTED);
+    require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
+        is_private_spill_or_boundary_store: false,
+        is_call_or_barrier: false,
+        is_control_flow_terminator: false,
+        memory_effect: |wh|::MEM_EFFECT_READ
+    }) == |wh|::REACH_PRIVATE);
+
+    // Place storage dense + fallback lookup and extent reachability.
+    let places: [|ps|::StructuralPlaceDecl; 2] = [
+        |ps|::StructuralPlaceDecl { place_id: 1u64, is_op_result: true, producer_op: 10u64 },
+        |ps|::StructuralPlaceDecl { place_id: 5u64, is_op_result: true, producer_op: 20u64 }
+    ];
+    let slot_dense: |ps|::LocalSlotSummary = |ps|::LocalSlotSummary {
+        kind: |ps|::SLOT_STRUCTURAL_LOCAL,
+        place: 1u64,
+        operation: 10u64
+    };
+    let slot_sparse: |ps|::LocalSlotSummary = |ps|::LocalSlotSummary {
+        kind: |ps|::SLOT_STRUCTURAL_LOCAL,
+        place: 5u64,
+        operation: 20u64
+    };
+    let slot_wrong_op: |ps|::LocalSlotSummary = |ps|::LocalSlotSummary {
+        kind: |ps|::SLOT_STRUCTURAL_LOCAL,
+        place: 5u64,
+        operation: 99u64
+    };
+    require_ok(|ps|::local_slot_is_place_storage(slot_dense, 1u64, @places[..]));
+    require_ok(|ps|::local_slot_is_place_storage(slot_sparse, 5u64, @places[..]));
+    require_ok(!|ps|::local_slot_is_place_storage(slot_wrong_op, 5u64, @places[..]));
+
+    let seq_acc: |ps|::MemoryAccessExtent = |ps|::MemoryAccessExtent {
+        origin: 1u64,
+        place: 1u64,
+        byte_offset: 8u32,
+        byte_count: 1u32,
+        role_kind: |ps|::ROLE_BYTE_SEQUENCE,
+        has_const_index: true,
+        const_index: 4u64,
+        stride: 1u32
+    };
+    let rows: [|ps|::MemoryAccessExtent; 1] = [seq_acc];
+    require_ok(|ps|::extent_intersects(8u32, 4u32, false, seq_acc));
+    require_ok(!|ps|::extent_intersects(10u32, 4u32, false, seq_acc));
+    require_ok(|ps|::extent_reached_by(12u32, 1u32, false, seq_acc, @rows[..]));
+    require_ok(!|ps|::extent_reached_by(13u32, 4u32, false, seq_acc, @rows[..]));
+}
+
+public machine test_condition_state_and_progress_measure()
+    satisfies SelectedRewritesTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64));
+    require_ok(!|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64_ZERO));
+
+    // Diamond CFG: 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3.
+    // Block 0 writes unit at pos 2; blocks 1 & 2 do not write; target block 3 uniquely sees (0, 2).
+    let pred_offsets: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 4u64];
+    let pred_sources: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
+    let succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
+    let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    mutable cone: [bool; 4];
+    mutable stack: [u64; 4];
+    require_ok(|cs|::compute_backward_cone(4u64, @pred_offsets[..], @pred_sources[..], 3u64, @mutable cone[..], @mutable stack[..]));
+    require_ok(cone[0u64] && cone[1u64] && cone[2u64] && cone[3u64]);
+
+    let writes_unique: [|cs|::BlockLastWrite; 4] = [
+        |cs|::BlockLastWrite { has_write: true, inst_pos: 2u64 },
+        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 },
+        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 },
+        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 }
+    ];
+    mutable events: [|cs|::LatticeEvent; 4];
+    let r_ok: |cs|::ReachingEventResult = |cs|::solve_reaching_event(
+        4u64,
+        0u64,
+        3u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @cone[..],
+        @writes_unique[..],
+        @mutable events[..]
+    );
+    require_ok(r_ok.ok && r_ok.block_idx == 0u64 && r_ok.inst_pos == 2u64);
+
+    // If block 1 also writes at pos 0, target block 3 sees two conflicting writers -> fails closed.
+    let writes_conflict: [|cs|::BlockLastWrite; 4] = [
+        |cs|::BlockLastWrite { has_write: true, inst_pos: 2u64 },
+        |cs|::BlockLastWrite { has_write: true, inst_pos: 0u64 },
+        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 },
+        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 }
+    ];
+    let r_conflict: |cs|::ReachingEventResult = |cs|::solve_reaching_event(
+        4u64,
+        0u64,
+        3u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @cone[..],
+        @writes_conflict[..],
+        @mutable events[..]
+    );
+    require_ok(!r_conflict.ok);
+
+    // Progress measure matching Rust test `ranks_reset_at_block_entry_and_follow_each_function_revision`:
+    // Block 0: 3 calls each using+defining vreg 0 -> ranks 0 + 1 + 2 = 3.
+    // Block 1: 2 calls each using+defining vreg 0 -> ranks 0 + 1 = 1. Total = 4.
+    let operands: [|pm|::InstOperandRow; 2] = [
+        |pm|::InstOperandRow { vreg: 0u32, is_use: true },
+        |pm|::InstOperandRow { vreg: 0u32, is_use: false }
+    ];
+    let call_inst: |pm|::InstMeasureRow = |pm|::InstMeasureRow {
+        is_narrow_or_ext: false,
+        is_call_consumer: true,
+        is_fold_consumer: false,
+        is_boolean_reader: false,
+        is_compare_publisher: false,
+        operands_start: 0u64,
+        operands_len: 2u64,
+        implicit_uses_len: 0u64
+    };
+    let insts: [|pm|::InstMeasureRow; 5] = [call_inst, call_inst, call_inst, call_inst, call_inst];
+    let blocks: [|pm|::BlockMeasureSpan; 2] = [
+        |pm|::BlockMeasureSpan {
+            insts_start: 0u64,
+            insts_len: 3u64,
+            term_is_branch_reader: false,
+            term_implicit_uses_len: 0u64
+        },
+        |pm|::BlockMeasureSpan {
+            insts_start: 3u64,
+            insts_len: 2u64,
+            term_is_branch_reader: false,
+            term_implicit_uses_len: 0u64
+        }
+    ];
+    mutable slots: [|pm|::RankSlot; 4];
+    let m: |pm|::MeasureResult = |pm|::function_contribution(0u64, 4u64, @blocks[..], @insts[..], @operands[..], @mutable slots[..], 0u64);
+    require_ok(m.ok && m.total == 4u64 && m.next_stamp == 2u64);
+}

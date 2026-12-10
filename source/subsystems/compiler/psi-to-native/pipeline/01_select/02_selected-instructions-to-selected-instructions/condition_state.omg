@@ -1,0 +1,366 @@
+// Condition-state literal matching, backward-cone pruning, and reaching-event lattice.
+// Mirrors `selected_rewrites/rewrites/condition_state.rs` 1:1.
+// LatticeEvent states (matching `reaching_event`).
+public const LATTICE_UNSET: u8 = 0u8;
+public const LATTICE_UNKNOWN: u8 = 1u8;
+public const LATTICE_AT: u8 = 2u8;
+public const LATTICE_MULTIPLE: u8 = 3u8;
+
+// ConditionOperandResolution tags.
+public const RES_TWO_REG: u8 = 0u8;
+public const RES_REG_IMM: u8 = 1u8;
+public const RES_REG_ZERO: u8 = 2u8;
+
+// Compare kind tags.
+public const CMP_OTHER: u8 = 0u8;
+public const CMP_I64: u8 = 1u8;
+public const CMP_I64_IMM: u8 = 2u8;
+public const CMP_I64_ZERO: u8 = 3u8;
+
+public data LatticeEvent [copy] {
+    kind: u8;
+    block_idx: u64;
+    inst_pos: u64;
+}
+
+public data LatticeJoinResult [copy] {
+    next: LatticeEvent;
+    changed: bool;
+}
+
+public data BlockLastWrite [copy] {
+    has_write: bool;
+    inst_pos: u64;
+}
+
+public data ReachingEventResult [copy] {
+    ok: bool;
+    block_idx: u64;
+    inst_pos: u64;
+}
+
+// Mirrors `condition_state::resolved_operands` grammar check.
+public machine resolution_matches_compare_kind(
+    resolution: u8,
+    cmp_kind: u8
+) -> bool {
+    (resolution == RES_TWO_REG && cmp_kind == CMP_I64) || (resolution == RES_REG_IMM && cmp_kind == CMP_I64_IMM) || (resolution == RES_REG_ZERO
+        && cmp_kind == CMP_I64_ZERO)
+}
+
+public machine lattice_eq(
+    a: LatticeEvent,
+    b: LatticeEvent
+) -> bool {
+    a.kind == b.kind && (a.kind != LATTICE_AT || (a.block_idx == b.block_idx && a.inst_pos == b.inst_pos))
+}
+
+// Mirrors `LatticeEvent::join` in `condition_state::reaching_event`.
+public machine lattice_join(
+    cur: LatticeEvent,
+    incoming: LatticeEvent
+) -> LatticeJoinResult {
+    let next: LatticeEvent = compute_next(cur, incoming);
+    LatticeJoinResult { next: next, changed: !lattice_eq(cur, next) }
+
+    machine compute_next(
+        cur: LatticeEvent,
+        incoming: LatticeEvent
+    ) -> LatticeEvent {
+        transition cur.kind == LATTICE_MULTIPLE || incoming.kind == LATTICE_UNSET {
+            true -> cur,
+            _ -> {
+                transition cur.kind == LATTICE_UNSET {
+                    true -> incoming,
+                    _ -> {
+                        transition incoming.kind == LATTICE_MULTIPLE {
+                            true -> LatticeEvent { kind: LATTICE_MULTIPLE, block_idx: 0u64, inst_pos: 0u64 },
+                            _ -> {
+                                transition lattice_eq(cur, incoming) {
+                                    true -> cur,
+                                    _ -> LatticeEvent { kind: LATTICE_MULTIPLE, block_idx: 0u64, inst_pos: 0u64 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `condition_state::backward_cone` over CSR predecessor offsets/sources.
+public machine compute_backward_cone(
+    block_count: u64,
+    pred_offsets: @[u64],
+    pred_sources: @[u64],
+    target: u64,
+    cone: @mutable [bool],
+    stack: @mutable [u64]
+) -> bool
+    terminates?
+{
+    transition block_count == 0u64 || target >= block_count || block_count > cone.length || block_count > stack.length || pred_offsets.length <= block_count {
+        true -> false,
+        _ -> {
+            clear_cone(cone, block_count, 0u64);
+            cone[target] = true;
+            stack[0u64] = target;
+            dfs(block_count, pred_offsets, pred_sources, cone, stack, 1u64, block_count)
+        }
+    }
+
+    machine clear_cone(
+        cone: @mutable [bool],
+        n: u64,
+        i: u64
+    )
+        requires n <= cone.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                cone[i] = false;
+                clear_cone(cone, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine dfs(
+        n: u64,
+        pred_offsets: @[u64],
+        pred_sources: @[u64],
+        cone: @mutable [bool],
+        stack: @mutable [u64],
+        sp: u64,
+        fuel: u64
+    ) -> bool
+        requires n <= cone.length && n <= stack.length && pred_offsets.length > n && sp <= n
+        terminates?
+    {
+        transition sp == 0u64 {
+            true -> true,
+            _ -> {
+                transition fuel == 0u64 {
+                    true -> false,
+                    _ -> {
+                        let next_sp: u64 = sp - 1u64;
+                        let cur: u64 = stack[next_sp];
+                        transition cur < n {
+                            true -> {
+                                let p_start: u64 = pred_offsets[cur];
+                                let p_end: u64 = pred_offsets[cur + 1u64];
+                                transition p_start <= p_end && p_end <= pred_sources.length {
+                                    true -> {
+                                        let pushed_sp: u64 = push_preds(n, pred_sources, p_start, p_end, cone, stack, next_sp);
+                                        transition pushed_sp <= n {
+                                            true -> dfs(n, pred_offsets, pred_sources, cone, stack, pushed_sp, fuel - 1u64),
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_preds(
+        n: u64,
+        pred_sources: @[u64],
+        pi: u64,
+        p_end: u64,
+        cone: @mutable [bool],
+        stack: @mutable [u64],
+        sp: u64
+    ) -> u64
+        requires n <= cone.length && n <= stack.length && pi <= p_end && p_end <= pred_sources.length && sp <= n
+        terminates?
+    {
+        transition pi < p_end {
+            true -> {
+                let p: u64 = pred_sources[pi];
+                transition p < n && p < cone.length {
+                    true -> {
+                        transition !cone[p] && sp < n && sp < stack.length {
+                            true -> {
+                                cone[p] = true;
+                                stack[sp] = p;
+                                push_preds(n, pred_sources, pi + 1u64, p_end, cone, stack, sp + 1u64)
+                            },
+                            _ -> push_preds(n, pred_sources, pi + 1u64, p_end, cone, stack, sp)
+                        }
+                    },
+                    _ -> push_preds(n, pred_sources, pi + 1u64, p_end, cone, stack, sp)
+                }
+            },
+            _ -> sp
+        }
+    }
+}
+
+// Cone-pruned fixed-point `reaching_event` solver mirroring `condition_state::reaching_event`
+// using bounded monotone rounds (each block transitions Unset -> One -> Multiple at most twice).
+public machine solve_reaching_event(
+    block_count: u64,
+    entry: u64,
+    target: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    cone: @[bool],
+    last_writes: @[BlockLastWrite],
+    entry_events: @mutable [LatticeEvent]
+) -> ReachingEventResult
+    terminates?
+{
+    transition block_count == 0u64 || block_count > 1048576u64 || entry >= block_count || target >= block_count || block_count > cone.length || block_count > last_writes.length
+            || block_count > entry_events.length || succ_offsets.length <= block_count {
+        true -> ReachingEventResult { ok: false, block_idx: 0u64, inst_pos: 0u64 },
+        _ -> {
+            init_events(entry_events, block_count, entry, 0u64);
+            let max_rounds: u64 = block_count + block_count + 1u64;
+            iterate(block_count, succ_offsets, succ_targets, cone, last_writes, entry_events, max_rounds);
+            let res: LatticeEvent = entry_events[target];
+            transition res.kind == LATTICE_AT {
+                true -> ReachingEventResult { ok: true, block_idx: res.block_idx, inst_pos: res.inst_pos },
+                _ -> ReachingEventResult { ok: false, block_idx: 0u64, inst_pos: 0u64 }
+            }
+        }
+    }
+
+    machine init_events(
+        events: @mutable [LatticeEvent],
+        n: u64,
+        entry: u64,
+        i: u64
+    )
+        requires n <= events.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                match i == entry {
+                    true -> {
+                        events[i] = LatticeEvent { kind: LATTICE_UNKNOWN, block_idx: 0u64, inst_pos: 0u64 };
+                    },
+                    _ -> {
+                        events[i] = LatticeEvent { kind: LATTICE_UNSET, block_idx: 0u64, inst_pos: 0u64 };
+                    }
+                };
+                init_events(events, n, entry, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine iterate(
+        n: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        cone: @[bool],
+        last_writes: @[BlockLastWrite],
+        events: @mutable [LatticeEvent],
+        fuel: u64
+    )
+        requires n <= cone.length && n <= last_writes.length && n <= events.length && succ_offsets.length > n
+        terminates?
+    {
+        transition fuel == 0u64 {
+            true -> {
+            },
+            _ -> {
+                let changed: bool = relax_blocks(n, succ_offsets, succ_targets, cone, last_writes, events, 0u64, false);
+                transition changed {
+                    true -> iterate(n, succ_offsets, succ_targets, cone, last_writes, events, fuel - 1u64),
+                    _ -> {
+                    }
+                }
+            }
+        }
+    }
+
+    machine relax_blocks(
+        n: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        cone: @[bool],
+        last_writes: @[BlockLastWrite],
+        events: @mutable [LatticeEvent],
+        b: u64,
+        any_changed: bool
+    ) -> bool
+        requires n <= cone.length && n <= last_writes.length && n <= events.length && succ_offsets.length > n && b <= n
+        terminates?
+    {
+        transition b < n {
+            true -> {
+                transition !cone[b] {
+                    true -> relax_blocks(n, succ_offsets, succ_targets, cone, last_writes, events, b + 1u64, any_changed),
+                    _ -> {
+                        let lw: BlockLastWrite = last_writes[b];
+                        let contrib: LatticeEvent = match lw.has_write {
+                            true -> LatticeEvent { kind: LATTICE_AT, block_idx: b, inst_pos: lw.inst_pos },
+                            _ -> events[b]
+                        };
+                        transition contrib.kind == LATTICE_UNSET {
+                            true -> relax_blocks(n, succ_offsets, succ_targets, cone, last_writes, events, b + 1u64, any_changed),
+                            _ -> {
+                                let s_start: u64 = succ_offsets[b];
+                                let s_end: u64 = succ_offsets[b + 1u64];
+                                transition s_start <= s_end && s_end <= succ_targets.length {
+                                    true -> {
+                                        let ch: bool = relax_succs(n, succ_targets, cone, events, contrib, s_start, s_end, any_changed);
+                                        relax_blocks(n, succ_offsets, succ_targets, cone, last_writes, events, b + 1u64, ch)
+                                    },
+                                    _ -> any_changed
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> any_changed
+        }
+    }
+
+    machine relax_succs(
+        n: u64,
+        succ_targets: @[u64],
+        cone: @[bool],
+        events: @mutable [LatticeEvent],
+        contrib: LatticeEvent,
+        si: u64,
+        s_end: u64,
+        any_changed: bool
+    ) -> bool
+        requires n <= cone.length && n <= events.length && si <= s_end && s_end <= succ_targets.length
+        terminates?
+    {
+        transition si < s_end {
+            true -> {
+                let succ: u64 = succ_targets[si];
+                transition succ < n && succ < cone.length && succ < events.length {
+                    true -> {
+                        transition cone[succ] {
+                            true -> {
+                                let joined: LatticeJoinResult = lattice_join(events[succ], contrib);
+                                events[succ] = joined.next;
+                                relax_succs(n, succ_targets, cone, events, contrib, si + 1u64, s_end, any_changed || joined.changed)
+                            },
+                            _ -> relax_succs(n, succ_targets, cone, events, contrib, si + 1u64, s_end, any_changed)
+                        }
+                    },
+                    _ -> relax_succs(n, succ_targets, cone, events, contrib, si + 1u64, s_end, any_changed)
+                }
+            },
+            _ -> any_changed
+        }
+    }
+}

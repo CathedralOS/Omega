@@ -1,0 +1,8 @@
+use selected_rewrites_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_instructions_to_selected_instructions" };
+    _ = builder.tests.group::<|test|::SelectedRewritesTests::run>();
+}

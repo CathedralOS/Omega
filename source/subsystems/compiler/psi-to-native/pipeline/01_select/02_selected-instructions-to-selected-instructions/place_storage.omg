@@ -1,0 +1,225 @@
+// Structural place storage matching and byte-extent reach/intersection predicates.
+// Mirrors `selected_rewrites/rewrites/place_storage.rs` 1:1 with O(1) dense PlaceId probe.
+// LocalStorageSlotId tags.
+public const SLOT_STRUCTURAL_PARAM: u8 = 0u8;
+public const SLOT_STRUCTURAL_BLOCK_PARAM: u8 = 1u8;
+public const SLOT_STRUCTURAL_LOCAL: u8 = 2u8;
+public const SLOT_OTHER: u8 = 3u8;
+
+// SelectedMemoryAccessRole tags.
+public const ROLE_OTHER: u8 = 0u8;
+public const ROLE_BYTE_SEQUENCE: u8 = 1u8;
+public const ROLE_INDEXED: u8 = 2u8;
+
+public data LocalSlotSummary [copy] {
+    kind: u8;
+    place: u64;
+    operation: u64;
+}
+
+public data StructuralPlaceDecl [copy] {
+    place_id: u64;
+    is_op_result: bool;
+    producer_op: u64;
+}
+
+public data MemoryAccessExtent [copy] {
+    origin: u64;
+    place: u64;
+    byte_offset: u32;
+    byte_count: u32;
+    role_kind: u8;
+    has_const_index: bool;
+    const_index: u64;
+    stride: u32;
+}
+
+public data OptU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+// Mirrors `place_storage::local_slot_is_place_storage` with O(1) dense 1-based PlaceId probe.
+public machine local_slot_is_place_storage(
+    slot: LocalSlotSummary,
+    place: u64,
+    structural_places: @[StructuralPlaceDecl]
+) -> bool
+    terminates?
+{
+    transition slot.kind == SLOT_STRUCTURAL_PARAM || slot.kind == SLOT_STRUCTURAL_BLOCK_PARAM {
+        true -> {
+            slot.place == place
+        },
+        _ -> {
+            transition slot.kind != SLOT_STRUCTURAL_LOCAL || slot.place != place {
+                true -> false,
+                _ -> {
+                    transition place >= 1u64 {
+                        true -> {
+                            let guess: u64 = place - 1u64;
+                            transition guess < structural_places.length {
+                                true -> {
+                                    let row: StructuralPlaceDecl = structural_places[guess];
+                                    transition row.place_id == place {
+                                        true -> {
+                                            row.is_op_result && row.producer_op == slot.operation
+                                        },
+                                        _ -> scan(structural_places, place, slot.operation, 0u64)
+                                    }
+                                },
+                                _ -> scan(structural_places, place, slot.operation, 0u64)
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan(
+        places: @[StructuralPlaceDecl],
+        place: u64,
+        op: u64,
+        i: u64
+    ) -> bool
+        requires i <= places.length
+        terminates?
+    {
+        transition i < places.length {
+            true -> {
+                let row: StructuralPlaceDecl = places[i];
+                transition row.place_id == place && row.is_op_result && row.producer_op == op {
+                    true -> true,
+                    _ -> scan(places, place, op, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `place_storage::extent_intersects`.
+public machine extent_intersects(
+    byte_offset: u32,
+    byte_count: u32,
+    dynamic_reach: bool,
+    access: MemoryAccessExtent
+) -> bool {
+    let off: u64 = byte_offset as u64;
+    let cnt: u64 = byte_count as u64;
+    let acc_off: u64 = access.byte_offset as u64;
+    let acc_cnt: u64 = access.byte_count as u64;
+    transition dynamic_reach {
+        true -> {
+            off < acc_off + acc_cnt
+        },
+        _ -> {
+            acc_off < off + cnt && off < acc_off + acc_cnt
+        }
+    }
+}
+
+// Mirrors `place_storage::resolved_sequence_position`.
+public machine resolved_sequence_position(
+    access: MemoryAccessExtent,
+    instruction_rows: @[MemoryAccessExtent]
+) -> OptU64
+    terminates?
+{
+    let base: u64 = access.byte_offset as u64;
+    transition access.role_kind == ROLE_BYTE_SEQUENCE {
+        true -> {
+            transition access.has_const_index && access.const_index <= 18446744073709551615u64 - base {
+                true -> OptU64 { some: true, value: base + access.const_index },
+                _ -> OptU64 { some: false, value: 0u64 }
+            }
+        },
+        _ -> {
+            transition access.role_kind == ROLE_INDEXED {
+                true -> fold_indexed(access.origin, access.place, instruction_rows, 0u64, base),
+                _ -> OptU64 { some: false, value: 0u64 }
+            }
+        }
+    }
+
+    machine fold_indexed(
+        origin: u64,
+        place: u64,
+        rows: @[MemoryAccessExtent],
+        i: u64,
+        landed: u64
+    ) -> OptU64
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let elem: MemoryAccessExtent = rows[i];
+                transition elem.origin == origin && elem.place == place && elem.role_kind == ROLE_INDEXED {
+                    true -> {
+                        transition !elem.has_const_index {
+                            true -> OptU64 { some: false, value: 0u64 },
+                            _ -> {
+                                let stride: u64 = elem.stride as u64;
+                                transition stride == 0u64 {
+                                    true -> fold_indexed(origin, place, rows, i + 1u64, landed),
+                                    _ -> {
+                                        transition elem.const_index <= 4294967295u64 {
+                                            true -> {
+                                                let delta: u64 = elem.const_index * stride;
+                                                transition delta <= 18446744073709551615u64 - landed {
+                                                    true -> fold_indexed(origin, place, rows, i + 1u64, landed + delta),
+                                                    _ -> OptU64 { some: false, value: 0u64 }
+                                                }
+                                            },
+                                            _ -> OptU64 { some: false, value: 0u64 }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> fold_indexed(origin, place, rows, i + 1u64, landed)
+                }
+            },
+            _ -> OptU64 { some: true, value: landed }
+        }
+    }
+}
+
+// Mirrors `place_storage::extent_reached_by`.
+public machine extent_reached_by(
+    byte_offset: u32,
+    byte_count: u32,
+    dynamic_reach: bool,
+    access: MemoryAccessExtent,
+    instruction_rows: @[MemoryAccessExtent]
+) -> bool
+    terminates?
+{
+    let pos: OptU64 = resolved_sequence_position(access, instruction_rows);
+    let start: u64 = byte_offset as u64;
+    let cnt: u64 = byte_count as u64;
+    transition pos.some {
+        true -> {
+            transition dynamic_reach {
+                true -> {
+                    pos.value >= start
+                },
+                _ -> {
+                    pos.value >= start && pos.value < start + cnt
+                }
+            }
+        },
+        _ -> {
+            transition dynamic_reach {
+                true -> true,
+                _ -> {
+                    (access.byte_offset as u64) < start + cnt
+                }
+            }
+        }
+    }
+}

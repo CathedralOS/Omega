@@ -248,6 +248,21 @@ fn instruction_writes_unit(instruction: &SelectedInstruction, unit: RegisterUnit
     instruction.implicit_defs.contains(&unit) || instruction.clobbers.contains(&unit)
 }
 
+fn block_last_unit_write(
+    block: &selected_instructions::SelectedBlock,
+    index: usize,
+    unit: RegisterUnitId,
+) -> Option<EventSite> {
+    if instruction_writes_unit(terminator_instruction(&block.terminator), unit) {
+        return Some((index, block.instructions.len()));
+    }
+    block
+        .instructions
+        .iter()
+        .rposition(|instruction| instruction_writes_unit(instruction, unit))
+        .map(|position| (index, position))
+}
+
 pub(crate) fn reaching_event(
     function: &SelectedFunction,
     entry: usize,
@@ -286,22 +301,26 @@ pub(crate) fn reaching_event(
         }
     }
 
-    let last_event: Vec<Option<EventSite>> = function
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(index, block)| {
-            block_instructions(block)
-                .enumerate()
-                .filter(|(_, instruction)| instruction_writes_unit(instruction, unit))
-                .map(|(position, _)| (index, position))
-                .last()
-        })
-        .collect();
-    let mut entry_events = vec![LatticeEvent::Unset; function.blocks.len()];
+    let block_count = function.blocks.len();
+    let mut last_event: Vec<Option<EventSite>> = Vec::with_capacity(block_count);
+    let mut in_queue = vec![false; block_count];
+    let mut pending = VecDeque::new();
+    for (index, block) in function.blocks.iter().enumerate() {
+        let site = if cone[index] {
+            block_last_unit_write(block, index, unit)
+        } else {
+            None
+        };
+        last_event.push(site);
+        if cone[index] && (index == entry || site.is_some()) {
+            in_queue[index] = true;
+            pending.push_back(index);
+        }
+    }
+    let mut entry_events = vec![LatticeEvent::Unset; block_count];
     entry_events[entry] = LatticeEvent::One(ReachingEvent::Unknown);
-    let mut pending: VecDeque<usize> = (0..function.blocks.len()).filter(|&b| cone[b]).collect();
     while let Some(current) = pending.pop_front() {
+        in_queue[current] = false;
         let contribution = match last_event[current] {
             Some(site) => LatticeEvent::One(ReachingEvent::At(site)),
             None => entry_events[current],
@@ -310,7 +329,9 @@ pub(crate) fn reaching_event(
             continue;
         }
         for &successor in &successors[current] {
-            if cone[successor] && entry_events[successor].join(contribution) {
+            if cone[successor] && entry_events[successor].join(contribution) && !in_queue[successor]
+            {
+                in_queue[successor] = true;
                 pending.push_back(successor);
             }
         }
@@ -339,35 +360,35 @@ pub(crate) fn reaching_events(
     {
         return Ok(vec![(block_index, position)]);
     }
-    let last_event: Vec<Option<EventSite>> = function
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(index, block)| {
-            if !cone[index] {
-                return None;
-            }
-            if instruction_writes_unit(terminator_instruction(&block.terminator), unit) {
-                return Some((index, block.instructions.len()));
-            }
-            block
-                .instructions
-                .iter()
-                .rposition(|instruction| instruction_writes_unit(instruction, unit))
-                .map(|position| (index, position))
-        })
-        .collect();
-    let mut entry_events: Vec<Vec<ReachingEvent>> = vec![Vec::new(); function.blocks.len()];
+    let block_count = function.blocks.len();
+    let mut last_event: Vec<Option<EventSite>> = Vec::with_capacity(block_count);
+    let mut in_queue = vec![false; block_count];
+    let mut pending = VecDeque::new();
+    for (index, block) in function.blocks.iter().enumerate() {
+        let site = if cone[index] {
+            block_last_unit_write(block, index, unit)
+        } else {
+            None
+        };
+        last_event.push(site);
+        if cone[index] && (index == entry || site.is_some()) {
+            in_queue[index] = true;
+            pending.push_back(index);
+        }
+    }
+    let mut entry_events: Vec<Vec<ReachingEvent>> = vec![Vec::new(); block_count];
     entry_events[entry].push(ReachingEvent::Unknown);
-    let mut pending: VecDeque<usize> = (0..function.blocks.len()).filter(|&b| cone[b]).collect();
     while let Some(current) = pending.pop_front() {
+        in_queue[current] = false;
         if let Some(site) = last_event[current] {
             let event = ReachingEvent::At(site);
             for &successor in &successors[current] {
                 if !cone[successor] {
                     continue;
                 }
-                if insert_sorted_event(&mut entry_events[successor], event) {
+                if insert_sorted_event(&mut entry_events[successor], event) && !in_queue[successor]
+                {
+                    in_queue[successor] = true;
                     pending.push_back(successor);
                 }
             }
@@ -393,7 +414,8 @@ pub(crate) fn reaching_events(
                     changed = true;
                 }
             }
-            if changed {
+            if changed && !in_queue[successor] {
+                in_queue[successor] = true;
                 pending.push_back(successor);
             }
         }
