@@ -1,0 +1,14 @@
+use {omega}/build/dependency.omg;
+use isa_aarch64_test.omg as iatest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_isa_aarch64" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-aarch64" }));
+    _ = builder.tests.group::<|iatest|::IsaAarch64Tests::run, |iatest|::with_isa_aarch64_bufs>();
+}

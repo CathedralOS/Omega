@@ -20,6 +20,15 @@ const fn step(opcode: u32, shifted: bool, immediate: u64, destination: u8, base:
         | destination as u32
 }
 
+const fn offset_step_word_count(amount: u64) -> u64 {
+    let pages = (amount >> 12).div_ceil(IMMEDIATE_LIMIT);
+    if amount & IMMEDIATE_LIMIT != 0 {
+        pages + 1
+    } else {
+        pages
+    }
+}
+
 pub(crate) fn append_page_steps(
     words: &mut Vec<u32>,
     opcode: u32,
@@ -32,6 +41,23 @@ pub(crate) fn append_page_steps(
     while remaining != 0 {
         let chunk = remaining.min(IMMEDIATE_LIMIT);
         words.push(step(opcode, true, chunk, destination, source));
+        remaining -= chunk;
+        source = destination;
+    }
+}
+
+pub(crate) fn append_page_step_bytes(
+    bytes: &mut Vec<u8>,
+    opcode: u32,
+    destination: u8,
+    base: u8,
+    pages: u64,
+) {
+    let mut remaining = pages;
+    let mut source = base;
+    while remaining != 0 {
+        let chunk = remaining.min(IMMEDIATE_LIMIT);
+        bytes.extend_from_slice(&step(opcode, true, chunk, destination, source).to_le_bytes());
         remaining -= chunk;
         source = destination;
     }
@@ -57,6 +83,34 @@ pub(crate) fn append_offset_steps(
     }
 }
 
+pub(crate) fn append_offset_step_bytes(
+    bytes: &mut Vec<u8>,
+    opcode: u32,
+    destination: u8,
+    base: u8,
+    amount: u64,
+) {
+    let before = bytes.len();
+    append_page_step_bytes(bytes, opcode, destination, base, amount >> 12);
+    let low = amount & IMMEDIATE_LIMIT;
+    if low != 0 {
+        let source = if bytes.len() == before {
+            base
+        } else {
+            destination
+        };
+        bytes.extend_from_slice(&step(opcode, false, low, destination, source).to_le_bytes());
+    }
+}
+
+pub(crate) fn append_address_bytes(bytes: &mut Vec<u8>, destination: u8, base: u8, amount: u64) {
+    let before = bytes.len();
+    append_offset_step_bytes(bytes, ADD_IMMEDIATE, destination, base, amount);
+    if bytes.len() == before {
+        bytes.extend_from_slice(&step(ADD_IMMEDIATE, false, 0, destination, base).to_le_bytes());
+    }
+}
+
 pub(crate) fn address_words(destination: u8, base: u8, amount: u64) -> Vec<u32> {
     let mut words = Vec::with_capacity(address_word_count(amount) as usize);
     append_offset_steps(&mut words, ADD_IMMEDIATE, destination, base, amount);
@@ -64,6 +118,37 @@ pub(crate) fn address_words(destination: u8, base: u8, amount: u64) -> Vec<u32> 
         words.push(step(ADD_IMMEDIATE, false, 0, destination, base));
     }
     words
+}
+
+pub(crate) fn aligned_frame_address_bytes(
+    destination: u8,
+    frame_offset: u32,
+    alignment: u16,
+    member_offset: u32,
+) -> Option<Vec<u8>> {
+    if alignment <= 16 || !alignment.is_power_of_two() || !frame_offset.is_multiple_of(16) {
+        return None;
+    }
+    let shift = alignment.trailing_zeros();
+    let rounded = u64::from(frame_offset) + u64::from(alignment - 1);
+    let total_words =
+        address_word_count(rounded) + 1 + offset_step_word_count(u64::from(member_offset));
+    let mut bytes = Vec::with_capacity((total_words as usize) * 4);
+    append_address_bytes(&mut bytes, destination, 31, rounded);
+    let and_word = 0x9240_0000
+        | ((64 - shift) << 16)
+        | ((63 - shift) << 10)
+        | (u32::from(destination) << 5)
+        | u32::from(destination);
+    bytes.extend_from_slice(&and_word.to_le_bytes());
+    append_offset_step_bytes(
+        &mut bytes,
+        ADD_IMMEDIATE,
+        destination,
+        destination,
+        u64::from(member_offset),
+    );
+    Some(bytes)
 }
 
 pub(crate) fn aligned_frame_address_words(
@@ -76,11 +161,14 @@ pub(crate) fn aligned_frame_address_words(
         return None;
     }
     let shift = alignment.trailing_zeros();
-    let mut words = address_words(
-        destination,
-        31,
-        u64::from(frame_offset) + u64::from(alignment - 1),
-    );
+    let rounded = u64::from(frame_offset) + u64::from(alignment - 1);
+    let total_words =
+        address_word_count(rounded) + 1 + offset_step_word_count(u64::from(member_offset));
+    let mut words = Vec::with_capacity(total_words as usize);
+    append_offset_steps(&mut words, ADD_IMMEDIATE, destination, 31, rounded);
+    if words.is_empty() {
+        words.push(step(ADD_IMMEDIATE, false, 0, destination, 31));
+    }
     words.push(
         0x9240_0000
             | ((64 - shift) << 16)

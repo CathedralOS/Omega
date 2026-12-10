@@ -1,0 +1,233 @@
+// Import-free hosted AArch64 syscall sequences for Linux (`svc #0`, x8) and
+// Darwin (`svc #0x80`, x16, carry-flag error reporting).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/isa-aarch64/src/hosted_sequences.rs` 1:1.
+
+use immediate_offset.omg as io;
+
+public data WriteLineEncoded [copy] {
+    ok: bool;
+    total_len: u64;
+    data_start: u64;
+    data_end: u64;
+}
+
+machine append_word_slice(
+    out: @mutable [u8],
+    pos: u64,
+    words: @[u32],
+    i: u64
+) -> |io|::AppendBytesResult
+    requires pos <= out.length && i <= words.length
+    ensures result.next_len <= out.length
+    terminates by words.length - i
+{
+    transition i < words.length {
+        true -> {
+            let r: |io|::AppendBytesResult = |io|::append_word(out, pos, words[i]);
+            transition r.ok {
+                true -> append_word_slice(out, r.next_len, words, i + 1u64),
+                _ -> r
+            }
+        },
+        _ -> |io|::AppendBytesResult { ok: true, next_len: pos }
+    }
+}
+
+public machine encode_linux_read_byte_to_stack(
+    home_byte_offset: u32,
+    payload_byte_offset: u32,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    transition (home_byte_offset % 4u32) == 0u32 && home_byte_offset <= 4294967291u32 && home_byte_offset + 4u32 == payload_byte_offset {
+        true -> {
+            let r0: |io|::AppendBytesResult = |io|::append_address_bytes(out, 0u64, 1u8, 31u8, payload_byte_offset as u64);
+            transition r0.ok {
+                true -> {
+                    let tail: [u32; 13] = [
+                        3089088575u32, // stur wzr, [x1, #-4]
+                        3103785023u32, // str wzr, [x1]
+                        3531603968u32, // movz x0, #0
+                        3531604002u32, // movz x2, #1
+                        3531605992u32, // movz x8, #63
+                        3556769793u32, // svc #0
+                        3019899104u32, // cbz x0, +7
+                        4043310111u32, // cmp x0, #1
+                        1409286273u32, // b.ne +4
+                        1384120361u32, // movz w9, #1
+                        3089088553u32, // stur w9, [x1, #-4]
+                        335544322u32, // b +2
+                        3558866944u32 // brk #0
+                    ];
+                    append_word_slice(out, r0.next_len, @tail[..], 0u64)
+                },
+                _ -> r0
+            }
+        },
+        _ -> |io|::AppendBytesResult { ok: false, next_len: 0u64 }
+    }
+}
+
+public machine encode_macos_read_byte_to_stack(
+    home_byte_offset: u32,
+    payload_byte_offset: u32,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    transition (home_byte_offset % 4u32) == 0u32 && home_byte_offset <= 4294967291u32 && home_byte_offset + 4u32 == payload_byte_offset {
+        true -> {
+            let reach_u64: u64 = |io|::address_word_count(payload_byte_offset as u64);
+            transition reach_u64 <= 1024u64 {
+                true -> {
+                    let reach: u32 = reach_u64 as u32;
+                    let r0: |io|::AppendBytesResult = |io|::append_address_bytes(out, 0u64, 1u8, 31u8, payload_byte_offset as u64);
+                    transition r0.ok {
+                        true -> {
+                            let mid: [u32; 11] = [
+                                3089088575u32, // stur wzr, [x1, #-4]
+                                3103785023u32, // str wzr, [x1]
+                                3531603968u32, // movz x0, #0
+                                3531604002u32, // movz x2, #1
+                                3531604080u32, // movz x16, #3
+                                3556773889u32, // svc #0x80
+                                1409286146u32 | ((7u32 + reach) << 5u32), // b.cs +(7+reach)
+                                3019898880u32 | ((7u32 + reach) << 5u32), // cbz x0, +(7+reach)
+                                4043310111u32, // cmp x0, #1
+                                1409286145u32 | ((4u32 + reach) << 5u32), // b.ne +(4+reach)
+                                1384120361u32 // movz w9, #1
+                            ];
+                            let r1: |io|::AppendBytesResult = append_word_slice(out, r0.next_len, @mid[..], 0u64);
+                            transition r1.ok {
+                                true -> {
+                                    let r2: |io|::AppendBytesResult = |io|::append_address_bytes(out, r1.next_len, 1u8, 31u8, payload_byte_offset as u64);
+                                    transition r2.ok {
+                                        true -> {
+                                            let end_words: [u32; 3] = [
+                                                3089088553u32, // stur w9, [x1, #-4]
+                                                335544322u32, // b +2
+                                                3558866944u32 // brk #0
+                                            ];
+                                            append_word_slice(out, r2.next_len, @end_words[..], 0u64)
+                                        },
+                                        _ -> r2
+                                    }
+                                },
+                                _ -> r1
+                            }
+                        },
+                        _ -> r0
+                    }
+                },
+                _ -> |io|::AppendBytesResult { ok: false, next_len: 0u64 }
+            }
+        },
+        _ -> |io|::AppendBytesResult { ok: false, next_len: 0u64 }
+    }
+}
+
+public machine encode_linux_write_line_literal(
+    literal: @[u8],
+    out: @mutable [u8]
+) -> WriteLineEncoded {
+    // payload_len = literal.length + 1 < 1 << 20 => literal.length <= 1048574.
+    transition literal.length <= 1048574u64 {
+        true -> {
+            let payload_len: u64 = literal.length + 1u64;
+            let wide_len: bool = payload_len > 65535u64;
+            let data_offset: u64 = match wide_len {
+                true -> 52u64,
+                _ -> 48u64
+            };
+            let data_end: u64 = data_offset + payload_len;
+            let pad: u64 = match data_end & 3u64 {
+                0u64 -> 0u64,
+                1u64 -> 3u64,
+                2u64 -> 2u64,
+                _ -> 1u64
+            };
+            let after_data: u64 = data_end + pad;
+            transition out.length >= after_data {
+                true -> {
+                    let skip_offset: u64 = data_offset - 8u64;
+                    let skip_words: u32 = ((after_data - skip_offset) / 4u64) as u32;
+                    let adr_imm: u32 = data_offset as u32;
+                    let adr: u32 = 268435456u32 | ((adr_imm & 3u32) << 29u32) | (((adr_imm >> 2u32) & 524287u32) << 5u32) | 1u32;
+                    let r0: |io|::AppendBytesResult = |io|::append_word(out, 0u64, adr);
+                    let r1: |io|::AppendBytesResult = |io|::append_word(out, r0.next_len, |io|::word_movz(2u8, (payload_len & 65535u64) as u16, 0u8));
+                    let r2: |io|::AppendBytesResult = match wide_len {
+                        true -> |io|::append_word(out, r1.next_len, |io|::word_movk(2u8, ((payload_len >> 16u64) & 65535u64) as u16, 1u8)),
+                        _ -> r1
+                    };
+                    let loop_words: [u32; 10] = [
+                        3531606024u32, // movz x8, #64
+                        3531604000u32, // movz x0, #1
+                        3556769793u32, // svc #0
+                        4043309087u32, // cmp x0, #0
+                        1409286317u32, // b.le +5
+                        2332033057u32, // add x1, x1, x0
+                        3942645826u32, // subs x2, x2, x0
+                        1426063169u32, // b.ne -6
+                        335544320u32 | (skip_words & 67108863u32), // b +skip_words
+                        3558866944u32 // brk #0
+                    ];
+                    let r3: |io|::AppendBytesResult = append_word_slice(out, r2.next_len, @loop_words[..], 0u64);
+                    transition r3.ok && r3.next_len == data_offset {
+                        true -> {
+                            let _c: u64 = copy_lit(out, data_offset, literal, 0u64);
+                            out[data_offset + literal.length] = 10u8;
+                            let _z: u64 = zero_pad(out, data_end, after_data);
+                            WriteLineEncoded {
+                                ok: true,
+                                total_len: after_data,
+                                data_start: data_offset,
+                                data_end: data_end
+                            }
+                        },
+                        _ -> WriteLineEncoded { ok: false, total_len: 0u64, data_start: 0u64, data_end: 0u64 }
+                    }
+                },
+                _ -> WriteLineEncoded { ok: false, total_len: 0u64, data_start: 0u64, data_end: 0u64 }
+            }
+        },
+        _ -> WriteLineEncoded { ok: false, total_len: 0u64, data_start: 0u64, data_end: 0u64 }
+    }
+
+    machine copy_lit(
+        dst: @mutable [u8],
+        base: u64,
+        src: @[u8],
+        i: u64
+    ) -> u64
+        requires i <= src.length && base <= dst.length && src.length <= dst.length - base
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true -> {
+                dst[base + i] = src[i];
+                copy_lit(dst, base, src, i + 1u64)
+            },
+            _ -> {
+                base + i
+            }
+        }
+    }
+
+    machine zero_pad(
+        dst: @mutable [u8],
+        pos: u64,
+        end: u64
+    ) -> u64
+        requires pos <= end && end <= dst.length
+        terminates by end - pos
+    {
+        transition pos < end {
+            true -> {
+                dst[pos] = 0u8;
+                zero_pad(dst, pos + 1u64, end)
+            },
+            _ -> pos
+        }
+    }
+}
