@@ -1,0 +1,157 @@
+use normal_completion.omg as nc;
+
+public trait NormalCompletionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_return_carrier_and_uninhabited_exception()
+    satisfies NormalCompletionTests::run
+    crashes? Trap
+{
+    // Exact match.
+    let exact: |nc|::StructuralReturnDesc = |nc|::StructuralReturnDesc {
+        result_type: 1u64,
+        result_mult: |nc|::MULT_AFFINE,
+        source_type: 1u64,
+        source_mult: |nc|::MULT_AFFINE,
+        source_copyable: false,
+        source_owns_linear_claim: false,
+        source_is_shared_ref: false
+    };
+    require_true(|nc|::structural_return_carrier_matches(exact));
+
+    // Affine fresh shared-reference occurrence fits Unrestricted copyable result type.
+    let shared_ref_ok: |nc|::StructuralReturnDesc = |nc|::StructuralReturnDesc {
+        result_type: 2u64,
+        result_mult: |nc|::MULT_UNRESTRICTED,
+        source_type: 2u64,
+        source_mult: |nc|::MULT_AFFINE,
+        source_copyable: true,
+        source_owns_linear_claim: false,
+        source_is_shared_ref: true
+    };
+    require_true(|nc|::structural_return_carrier_matches(shared_ref_ok));
+
+    // Non-shared-ref affine does NOT fit Unrestricted result.
+    let non_ref_bad: |nc|::StructuralReturnDesc = |nc|::StructuralReturnDesc {
+        result_type: 2u64,
+        result_mult: |nc|::MULT_UNRESTRICTED,
+        source_type: 2u64,
+        source_mult: |nc|::MULT_AFFINE,
+        source_copyable: true,
+        source_owns_linear_claim: false,
+        source_is_shared_ref: false
+    };
+    require_true(!|nc|::structural_return_carrier_matches(non_ref_bad));
+
+    // Owned ProvedEmpty structural return satisfies any declared result type (even Scalar/Unit/other Structural).
+    let empty_owned: |nc|::ReturnCheckInput = |nc|::ReturnCheckInput {
+        expected_kind: |nc|::RES_SCALAR,
+        expected_type: 99u64,
+        term_kind: |nc|::TERM_RETURN_STRUCTURAL,
+        has_actual_source: true,
+        actual_type: 1u64,
+        actual_access: |nc|::ACCESS_OWNED,
+        actual_proved_empty: true
+    };
+    require_true(|nc|::validate_normal_return(empty_owned) == |nc|::RET_OK);
+
+    // Borrowed ProvedEmpty does NOT satisfy the uninhabited-return exception!
+    let empty_borrowed: |nc|::ReturnCheckInput = |nc|::ReturnCheckInput {
+        expected_kind: |nc|::RES_STRUCTURAL,
+        expected_type: 2u64,
+        term_kind: |nc|::TERM_RETURN_STRUCTURAL,
+        has_actual_source: true,
+        actual_type: 1u64,
+        actual_access: |nc|::ACCESS_SHARED_BORROW,
+        actual_proved_empty: true
+    };
+    require_true(|nc|::validate_normal_return(empty_borrowed) == |nc|::RET_ERR_STRUCTURAL_MISMATCH);
+}
+
+public machine test_whole_discard_custody()
+    satisfies NormalCompletionTests::run
+    crashes? Trap
+{
+    // Owned affine without linear claim -> OK.
+    let ok_affine: |nc|::DiscardCustodyInput = |nc|::DiscardCustodyInput {
+        has_source: true,
+        has_type_decl: true,
+        source_access: |nc|::ACCESS_OWNED,
+        decl_mult: |nc|::MULT_AFFINE,
+        decl_owns_linear_claim: false,
+        has_explicit_mult: true,
+        explicit_mult: |nc|::MULT_AFFINE,
+        has_required_result_mult: false,
+        required_result_mult: 0u32,
+        is_carried_param: false
+    };
+    require_true(|nc|::validate_whole_discard(ok_affine) == |nc|::DISCARD_OK);
+
+    // Copyable shared ref carried as affine block parameter -> OK!
+    let ok_carried: |nc|::DiscardCustodyInput = |nc|::DiscardCustodyInput {
+        has_source: true,
+        has_type_decl: true,
+        source_access: |nc|::ACCESS_OWNED,
+        decl_mult: |nc|::MULT_UNRESTRICTED,
+        decl_owns_linear_claim: false,
+        has_explicit_mult: true,
+        explicit_mult: |nc|::MULT_AFFINE,
+        has_required_result_mult: false,
+        required_result_mult: 0u32,
+        is_carried_param: true
+    };
+    require_true(|nc|::validate_whole_discard(ok_carried) == |nc|::DISCARD_OK);
+
+    // Owns linear claim -> rejected!
+    let bad_linear: |nc|::DiscardCustodyInput = |nc|::DiscardCustodyInput {
+        has_source: true,
+        has_type_decl: true,
+        source_access: |nc|::ACCESS_OWNED,
+        decl_mult: |nc|::MULT_AFFINE,
+        decl_owns_linear_claim: true,
+        has_explicit_mult: true,
+        explicit_mult: |nc|::MULT_AFFINE,
+        has_required_result_mult: false,
+        required_result_mult: 0u32,
+        is_carried_param: false
+    };
+    require_true(|nc|::validate_whole_discard(bad_linear) == |nc|::DISCARD_ERR_WRONG_CUSTODY);
+
+    // Borrowed source -> rejected!
+    let bad_borrow: |nc|::DiscardCustodyInput = |nc|::DiscardCustodyInput {
+        has_source: true,
+        has_type_decl: true,
+        source_access: |nc|::ACCESS_SHARED_BORROW,
+        decl_mult: |nc|::MULT_AFFINE,
+        decl_owns_linear_claim: false,
+        has_explicit_mult: true,
+        explicit_mult: |nc|::MULT_AFFINE,
+        has_required_result_mult: false,
+        required_result_mult: 0u32,
+        is_carried_param: false
+    };
+    require_true(|nc|::validate_whole_discard(bad_borrow) == |nc|::DISCARD_ERR_WRONG_CUSTODY);
+}
