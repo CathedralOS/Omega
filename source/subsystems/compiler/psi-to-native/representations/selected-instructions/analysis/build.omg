@@ -1,0 +1,8 @@
+use compaction_test.omg as ctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_instruction_compaction" };
+    _ = builder.tests.group::<|ctest|::CompactionTests::run, |ctest|::with_compaction_bufs>();
+}
