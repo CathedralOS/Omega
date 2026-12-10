@@ -1,0 +1,191 @@
+// 1:1 port of `storage/plain_affine/walk/access.rs`, `walk/erased.rs`,
+// and `regions/placed.rs` core decision rules.
+// UnavailableReason: 0 = Available, 1 = Uninitialized, 2 = Use
+public machine classify_unavailable_at(
+    tracked: bool,
+    has_region: bool,
+    initializing: bool,
+    available: bool
+) -> u64 {
+    transition (tracked) {
+        false -> 0u64,
+        true -> {
+            transition (has_region) {
+                false -> 2u64,
+                true -> {
+                    transition (initializing) {
+                        true -> 1u64,
+                        false -> {
+                            transition (available) {
+                                true -> 0u64,
+                                false -> 2u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Argument transfer check mirroring `Analysis::argument`:
+// Codes:
+//   0 = Ok
+//   1 = DecomposedNominalWrapperUnavailableWhole
+//   2 = IntactNominalWrapperCrossed
+//   3 = OwnedExtractionFromBorrowedStorage
+public data TransferCheckOutcome [copy] {
+    ok: bool;
+    code: u64;
+    vacates_whole_home: bool;
+}
+
+public machine check_argument_transfer(
+    consume: bool,
+    affine: bool,
+    access_owned: bool,
+    root_owned: bool,
+    lends_window: bool,
+    path_empty: bool,
+    region_contains_partition: bool,
+    nominal_ancestors_partitioned: bool
+) -> TransferCheckOutcome {
+    transition (consume && affine && access_owned) {
+        false -> TransferCheckOutcome { ok: true, code: 0u64, vacates_whole_home: false },
+        true -> {
+            transition (region_contains_partition) {
+                true -> TransferCheckOutcome { ok: false, code: 1u64, vacates_whole_home: false },
+                false -> {
+                    transition (nominal_ancestors_partitioned) {
+                        false -> TransferCheckOutcome { ok: false, code: 2u64, vacates_whole_home: false },
+                        true -> {
+                            transition ((!root_owned) && ((!lends_window) || path_empty)) {
+                                true -> TransferCheckOutcome { ok: false, code: 3u64, vacates_whole_home: false },
+                                false -> TransferCheckOutcome {
+                                        ok: true,
+                                        code: 0u64,
+                                        vacates_whole_home: root_owned && path_empty
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `erased::retire`: silent runtime last-use retirement keeps proof availability
+// only when the whole value is available, not initializing, and carries no borrowed storage.
+public machine retire_erased_source(
+    whole_available: bool,
+    initializing: bool,
+    has_borrowed_storage: bool
+) -> bool {
+    whole_available && (!initializing) && (!has_borrowed_storage)
+}
+
+// Mirrors `State::meet` erased_sources update:
+// `*retired = regions[raw].is_none() && whole(self) && whole(other)`.
+public machine meet_erased_source(
+    joined_region_present: bool,
+    self_whole_or_retired: bool,
+    other_whole_or_retired: bool
+) -> bool {
+    (!joined_region_present) && self_whole_or_retired && other_whole_or_retired
+}
+
+// Mirrors `placed::placed_operation` core classification rules.
+// AccessorKind: 0 = Read, 1 = Write, 2 = Take, 3 = Swap
+// StoreTarget:  0 = Occupied, 1 = Vacant, 2 = AmbiguousIndex, 3 = Partial
+// Codes:
+//   0 = Ok
+//   1 = NeedsExclusiveAccessor
+//   2 = NeedsExclusiveLender
+//   3 = ReadCannotCopyNonCopyable
+//   4 = TakeCrossesIntactNominalWrapper
+//   5 = WriteCannotReconstructEndedOwner
+//   6 = WriteLinearReplacement
+//   7 = WriteDisplacesNondiscardable
+//   8 = WriteAmbiguousIndex
+//   9 = WritePartiallyMoved
+public data PlacedCheckResult [copy] {
+    ok: bool;
+    code: u64;
+}
+
+public machine check_placed_accessor(
+    accessor_kind: u64,
+    receiver_exclusive: bool,
+    lender_owned_or_exclusive: bool,
+    value_copyable: bool,
+    value_linear: bool,
+    value_discardable: bool,
+    nominal_ancestors_partitioned: bool,
+    region_base: bool,
+    region_contains_partition: bool,
+    store_target: u64,
+    settled: bool
+) -> PlacedCheckResult {
+    let mutates: bool = accessor_kind != 0u64;
+    transition (mutates && (!receiver_exclusive)) {
+        true -> PlacedCheckResult { ok: false, code: 1u64 },
+        false -> {
+            transition (mutates && (!lender_owned_or_exclusive)) {
+                true -> PlacedCheckResult { ok: false, code: 2u64 },
+                false -> {
+                    transition (accessor_kind) {
+                        0u64 -> {
+                            transition (value_copyable) {
+                                true -> PlacedCheckResult { ok: true, code: 0u64 },
+                                false -> PlacedCheckResult { ok: false, code: 3u64 }
+                            }
+                        },
+                        2u64 -> {
+                            transition (nominal_ancestors_partitioned) {
+                                true -> PlacedCheckResult { ok: true, code: 0u64 },
+                                false -> PlacedCheckResult { ok: false, code: 4u64 }
+                            }
+                        },
+                        3u64 -> PlacedCheckResult { ok: true, code: 0u64 },
+                        1u64 -> {
+                            transition ((!region_base) || region_contains_partition) {
+                                true -> PlacedCheckResult { ok: false, code: 5u64 },
+                                false -> {
+                                    transition (store_target) {
+                                        1u64 -> PlacedCheckResult { ok: true, code: 0u64 },
+                                        0u64 -> {
+                                            transition (settled && value_linear) {
+                                                true -> PlacedCheckResult { ok: false, code: 6u64 },
+                                                false -> {
+                                                    transition (settled && (!value_discardable)) {
+                                                        true -> PlacedCheckResult { ok: false, code: 7u64 },
+                                                        false -> PlacedCheckResult { ok: true, code: 0u64 }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        2u64 -> {
+                                            transition (settled) {
+                                                true -> PlacedCheckResult { ok: false, code: 8u64 },
+                                                false -> PlacedCheckResult { ok: true, code: 0u64 }
+                                            }
+                                        },
+                                        3u64 -> {
+                                            transition (settled) {
+                                                true -> PlacedCheckResult { ok: false, code: 9u64 },
+                                                false -> PlacedCheckResult { ok: true, code: 0u64 }
+                                            }
+                                        },
+                                        _ -> PlacedCheckResult { ok: true, code: 0u64 }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> PlacedCheckResult { ok: true, code: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}

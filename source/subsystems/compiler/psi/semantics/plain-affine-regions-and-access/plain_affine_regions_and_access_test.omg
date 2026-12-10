@@ -1,0 +1,131 @@
+use region_tree_and_meet.omg as reg;
+use access_and_erased.omg as acc;
+
+public trait PlainAffineRegionsAndAccessTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_region_tree_availability_partitions_and_meet()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap
+    terminates?
+{
+    let r0: |reg|::RegionFlat = |reg|::region_new(true);
+    assert_true(|reg|::region_available_root(r0));
+
+    // Vacating child 1 makes root not whole while child 2 stays available.
+    let r1: |reg|::RegionFlat = |reg|::region_set_child(r0, 1u64, false);
+    assert_true(!|reg|::region_available_root(r1));
+    assert_true(!|reg|::region_available_child(r1, 1u64));
+    assert_true(|reg|::region_available_child(r1, 2u64));
+    assert_true(r1.child_len == 1u64);
+
+    // Refilling child 1 prunes the child entry and restores whole availability.
+    let r2: |reg|::RegionFlat = |reg|::region_set_child(r1, 1u64, true);
+    assert_true(|reg|::region_available_root(r2));
+    assert_true(r2.child_len == 0u64);
+
+    // Initializing aggregate promotes to Value once its sole vacant child is filled.
+    let init0: |reg|::RegionFlat = |reg|::region_set_child(|reg|::region_new_initializing(), 1u64, false);
+    assert_true(init0.mode == 1u64 && (!init0.whole));
+    let init1: |reg|::RegionFlat = |reg|::region_set_child(init0, 1u64, true);
+    assert_true(init1.mode == 0u64 && init1.whole);
+
+    // Intersection with a whole region preserves mine; intersection with a sibling vacancy keeps both vacancies.
+    let a: |reg|::RegionFlat = |reg|::region_set_child(r0, 1u64, false);
+    let b: |reg|::RegionFlat = |reg|::region_set_child(r0, 2u64, false);
+    let m_fast: |reg|::RegionFlat = |reg|::region_intersection(a, r0);
+    assert_true((!|reg|::region_available_child(m_fast, 1u64)) && |reg|::region_available_child(m_fast, 2u64));
+    let m_both: |reg|::RegionFlat = |reg|::region_intersection(a, b);
+    assert_true((!|reg|::region_available_child(m_both, 1u64)) && (!|reg|::region_available_child(m_both, 2u64)));
+
+    // Active-order reconvergence check (zero-second-Vec comparison).
+    mutable kept: [u64; 2];
+    kept[0u64] = 1u64;
+    kept[1u64] = 3u64;
+    mutable other_a: [u64; 3];
+    other_a[0u64] = 1u64;
+    other_a[1u64] = 2u64;
+    other_a[2u64] = 3u64;
+    mutable other_live: [bool; 3];
+    other_live[0u64] = true;
+    other_live[1u64] = false;
+    other_live[2u64] = true;
+    assert_true(|reg|::active_orders_agree(@kept[..], @other_a[..], @other_live[..]));
+
+    // Swapped order at reconvergence is refused.
+    other_a[0u64] = 3u64;
+    other_a[2u64] = 1u64;
+    assert_true(!|reg|::active_orders_agree(@kept[..], @other_a[..], @other_live[..]));
+
+    assert_true(|reg|::can_dispose_remaining_fields(false, false, false, 0u64));
+    assert_true(!|reg|::can_dispose_remaining_fields(true, false, false, 0u64));
+}
+
+public machine test_argument_transfer_and_erased_retirement()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap
+    terminates?
+{
+    // Whole owned transfer ends the root home.
+    let t_whole: |acc|::TransferCheckOutcome = |acc|::check_argument_transfer(true, true, true, true, false, true, false, true);
+    assert_true(t_whole.ok && t_whole.vacates_whole_home);
+
+    // Owned subfield extraction from @mutable borrow is allowed without ending root home; whole extraction is refused (code 3).
+    let t_sub: |acc|::TransferCheckOutcome = |acc|::check_argument_transfer(true, true, true, false, true, false, false, true);
+    assert_true(t_sub.ok && (!t_sub.vacates_whole_home));
+    let t_bor_whole: |acc|::TransferCheckOutcome = |acc|::check_argument_transfer(true, true, true, false, true, true, false, true);
+    assert_true((!t_bor_whole.ok) && t_bor_whole.code == 3u64);
+
+    // Crossing an intact nominal wrapper is refused (code 2).
+    let t_nom: |acc|::TransferCheckOutcome = |acc|::check_argument_transfer(true, true, true, true, false, false, false, false);
+    assert_true((!t_nom.ok) && t_nom.code == 2u64);
+
+    // Erased retirement keeps proof availability iff whole, not initializing, and no borrowed storage.
+    assert_true(|acc|::retire_erased_source(true, false, false));
+    assert_true(!|acc|::retire_erased_source(true, false, true));
+    assert_true(|acc|::meet_erased_source(false, true, true));
+    assert_true(!|acc|::meet_erased_source(true, true, true));
+}
+
+public machine test_placed_stable_accessor_checks()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap
+    terminates?
+{
+    // Non-exclusive lender refuses as code 2.
+    let p_lender: |acc|::PlacedCheckResult = |acc|::check_placed_accessor(1u64, true, false, true, false, true, true, true, false, 1u64, true);
+    assert_true((!p_lender.ok) && p_lender.code == 2u64);
+
+    // Writing to ended owner refuses as code 5.
+    let p_ended: |acc|::PlacedCheckResult = |acc|::check_placed_accessor(1u64, true, true, true, false, true, true, false, false, 1u64, true);
+    assert_true((!p_ended.ok) && p_ended.code == 5u64);
+
+    // Displacing a nondiscardable occupied field refuses as code 7; linear refuses as code 6.
+    let p_nondisc: |acc|::PlacedCheckResult = |acc|::check_placed_accessor(1u64, true, true, false, false, false, true, true, false, 0u64, true);
+    assert_true((!p_nondisc.ok) && p_nondisc.code == 7u64);
+    let p_lin: |acc|::PlacedCheckResult = |acc|::check_placed_accessor(1u64, true, true, false, true, false, true, true, false, 0u64, true);
+    assert_true((!p_lin.ok) && p_lin.code == 6u64);
+
+    // Refilling a vacant slot succeeds; reading non-copyable field refuses as code 3.
+    let p_refill: |acc|::PlacedCheckResult = |acc|::check_placed_accessor(1u64, true, true, false, true, false, true, true, false, 1u64, true);
+    assert_true(p_refill.ok);
+    let p_read_bad: |acc|::PlacedCheckResult = |acc|::check_placed_accessor(0u64, false, false, false, false, false, true, true, false, 0u64, true);
+    assert_true((!p_read_bad.ok) && p_read_bad.code == 3u64);
+}

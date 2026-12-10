@@ -362,9 +362,9 @@ impl<'a> Analysis<'a> {
                 if self.root(*destination)?.is_some() {
                     // A scalar written into an element chosen at run time
                     // needs that element's home live.
-                    let (path, observation) =
+                    let (observed_path, observation) =
                         self.observed_field(*destination, path, Some(*field))?;
-                    let path = self.resolve_affine_indices(&path);
+                    let path = self.resolve_affine_indices(&observed_path);
                     let exact = observation == super::analysis_access::Observation::Exact;
                     if state.regions[index(destination.get())?].is_none() {
                         self.read(state, *destination, &path, site)?;
@@ -581,7 +581,7 @@ impl<'a> Analysis<'a> {
                     } else {
                         let root_type = root.structural_type;
                         let resolved = self.resolve_affine_indices(path);
-                        let path = resolved.as_slice();
+                        let path = resolved.as_ref();
                         let block = self.position.map(|(block, _)| block);
                         let mut rel = Self::relation_fn(
                             &mut self.index_relations,
