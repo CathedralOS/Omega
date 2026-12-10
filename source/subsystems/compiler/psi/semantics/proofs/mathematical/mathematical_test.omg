@@ -2,6 +2,7 @@ use levels.omg as lv;
 use terms_and_whnf.omg as tw;
 use inductive.omg as ind;
 use strict_and_conversion.omg as sc;
+use batch_and_abstraction.omg as ba;
 
 public trait PsiMathematicalKernelTests {
     machine run()
@@ -928,4 +929,227 @@ public machine test_strict_certificate_lift_and_focus_replace()
     require_true(upd.status == |tw|::KERNEL_OK && upd.handle != app.handle && (upd.next_len as u64) == (len as u64) + 1u64);
     let uh: u64 = upd.handle as u64;
     require_true(uh < 64u64 && arena[uh].tag == |tw|::TERM_APPLY && arena[uh].c0 == o.handle && arena[uh].c1 == o.handle);
+}
+
+public machine test_batch_sharing_import_and_abstraction()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Structural sharing in-place deduplicates identical children and rejects cycles.
+    mutable arena: [|tw|::TermNode; 64];
+    zero_terms(@mutable arena[..], 0u64);
+    mutable len: u32 = 0u32;
+
+    let z0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ZERO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = z0.next_len;
+    let z1: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ZERO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = z1.next_len;
+    let pair_dup: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: z0.handle,
+            c1: z1.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = pair_dup.next_len;
+
+    let shared: |ba|::ShareInPlaceResult = |ba|::share_term_in_place(@mutable arena[..], len, pair_dup.handle);
+    require_true(shared.status == |ba|::ABS_OK);
+    require_true(shared.reused_nodes == 1u32);
+    len = shared.next_len;
+    let sh: u64 = shared.handle as u64;
+    require_true(sh < 64u64 && arena[sh].tag == |tw|::TERM_PAIR && arena[sh].c0 == arena[sh].c1);
+
+    // Cycle check: create self-referential Fst node.
+    let cyc_idx: u32 = len;
+    let cyc: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_FST,
+            payload: 0u32,
+            c0: cyc_idx,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = cyc.next_len;
+    let cyc_res: |ba|::ShareInPlaceResult = |ba|::share_term_in_place(@mutable arena[..], len, cyc.handle);
+    require_true(cyc_res.status == |ba|::ABS_ERR_DUMMY_TERM);
+
+    // 2. Cross-arena term import interns structurally across repeated imports.
+    mutable dst: [|tw|::TermNode; 64];
+    zero_terms(@mutable dst[..], 0u64);
+    let imp1: |ba|::BatchImportResult = |ba|::import_term_into_arena(@arena[..], len, shared.handle, @mutable dst[..], 0u32);
+    require_true(imp1.status == |ba|::ABS_OK);
+    require_true(imp1.dst_len == 2u32);
+    let imp2: |ba|::BatchImportResult = |ba|::import_term_into_arena(@arena[..], len, pair_dup.handle, @mutable dst[..], imp1.dst_len);
+    require_true(imp2.status == |ba|::ABS_OK);
+    require_true(imp2.handle == imp1.handle);
+    require_true(imp2.dst_len == imp1.dst_len);
+
+    // 3. Dependency closure & abstraction binding plan.
+    mutable abs_arena: [|tw|::TermNode; 64];
+    zero_terms(@mutable abs_arena[..], 0u64);
+    mutable alen: u32 = 0u32;
+
+    let ty0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable abs_arena[..],
+        alen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SORT,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    alen = ty0.next_len;
+    let c0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable abs_arena[..],
+        alen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    alen = c0.next_len;
+    let c1: |tw|::TermOpResult = |tw|::term_push(
+        @mutable abs_arena[..],
+        alen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 1u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    alen = c1.next_len;
+    let app01: |tw|::TermOpResult = |tw|::term_push(
+        @mutable abs_arena[..],
+        alen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: c0.handle,
+            c1: c1.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    alen = app01.next_len;
+
+    let decls: [|tw|::Declaration; 4] = [
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: ty0.handle,
+            has_body: false,
+            body: 0u32,
+            kind: |tw|::DECL_ORDINARY
+        },
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: c0.handle,
+            has_body: false,
+            body: 0u32,
+            kind: |tw|::DECL_ORDINARY
+        },
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: c0.handle,
+            has_body: true,
+            body: c1.handle,
+            kind: |tw|::DECL_ORDINARY
+        },
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: ty0.handle,
+            has_body: false,
+            body: 0u32,
+            kind: |tw|::DECL_ORDINARY
+        }
+    ];
+    let sel_both: [u32; 2] = [0u32, 1u32];
+    mutable bindings: [|ba|::AbsBinding; 4] = [
+        |ba|::AbsBinding { kind: 0u8, value: 0u32, level_arity: 0u32 },
+        |ba|::AbsBinding { kind: 0u8, value: 0u32, level_arity: 0u32 },
+        |ba|::AbsBinding { kind: 0u8, value: 0u32, level_arity: 0u32 },
+        |ba|::AbsBinding { kind: 0u8, value: 0u32, level_arity: 0u32 }
+    ];
+    let plan_ok: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings(@abs_arena[..], alen, @decls[..], @sel_both[..], @mutable bindings[..]);
+    require_true(plan_ok.status == |ba|::ABS_OK);
+    require_true(plan_ok.global_count == 1u32);
+    require_true(bindings[0].kind == |ba|::BINDING_BOUND && bindings[0].value == 0u32);
+    require_true(bindings[1].kind == |ba|::BINDING_BOUND && bindings[1].value == 1u32);
+    require_true(bindings[2].kind == |ba|::BINDING_DEFINITION && bindings[2].value == c1.handle);
+    require_true(bindings[3].kind == |ba|::BINDING_GLOBAL && bindings[3].value == 0u32);
+
+    // Selecting only decl 0 fails because assumption decl 1 depends on decl 0.
+    let sel_only0: [u32; 1] = [0u32];
+    let plan_dep: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings(@abs_arena[..], alen, @decls[..], @sel_only0[..], @mutable bindings[..]);
+    require_true(plan_dep.status == |ba|::ABS_ERR_DEPENDENT_ASSUMPTION && plan_dep.offending_decl == 1u32);
+
+    // Selecting a definition (decl 2) fails with NOT_AN_ASSUMPTION.
+    let sel_def: [u32; 1] = [2u32];
+    let plan_def: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings(@abs_arena[..], alen, @decls[..], @sel_def[..], @mutable bindings[..]);
+    require_true(plan_def.status == |ba|::ABS_ERR_NOT_AN_ASSUMPTION && plan_def.offending_decl == 2u32);
+
+    // 4. Quantify `Apply(Const(0), Const(1))` over `[0, 1]` -> `Pi(Type, Pi(Var(0), Apply(Var(1), Var(0))))`.
+    let qres: |ba|::RewriteResult = |ba|::quantify_declaration_parameters(
+        @mutable abs_arena[..],
+        alen,
+        @decls[..],
+        @sel_both[..],
+        app01.handle,
+        |tw|::budget_default()
+    );
+    require_true(qres.status == |ba|::ABS_OK);
+    let qh: u64 = qres.handle as u64;
+    require_true(qh < 64u64 && abs_arena[qh].tag == |tw|::TERM_PI && abs_arena[qh].c0 == ty0.handle);
+    let inner_pi: u64 = abs_arena[qh].c1 as u64;
+    require_true(inner_pi < 64u64 && abs_arena[inner_pi].tag == |tw|::TERM_PI);
+    let dom1: u64 = abs_arena[inner_pi].c0 as u64;
+    require_true(dom1 < 64u64 && abs_arena[dom1].tag == |tw|::TERM_VARIABLE && abs_arena[dom1].payload == 0u32);
+    let body_app: u64 = abs_arena[inner_pi].c1 as u64;
+    require_true(body_app < 64u64 && abs_arena[body_app].tag == |tw|::TERM_APPLY);
+    let lhs: u64 = abs_arena[body_app].c0 as u64;
+    let rhs: u64 = abs_arena[body_app].c1 as u64;
+    require_true(lhs < 64u64 && abs_arena[lhs].tag == |tw|::TERM_VARIABLE && abs_arena[lhs].payload == 1u32);
+    require_true(rhs < 64u64 && abs_arena[rhs].tag == |tw|::TERM_VARIABLE && abs_arena[rhs].payload == 0u32);
 }
