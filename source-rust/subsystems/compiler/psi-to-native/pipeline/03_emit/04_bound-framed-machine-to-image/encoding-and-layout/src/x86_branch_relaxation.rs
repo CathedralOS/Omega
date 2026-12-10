@@ -9,7 +9,6 @@ use machine_code::layout::relaxation_policy::{
     validate_roots,
 };
 use machine_code::layout::{X86BranchRelaxationAudit, X86BranchRelaxationRecord};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use machine_code::layout::evidence::relaxation_identity::{
@@ -123,8 +122,27 @@ fn malformed(instruction: SelectedInstructionId) -> OptimizedX86BranchRelaxation
     OptimizedX86BranchRelaxationError::MalformedBranch(instruction)
 }
 
+#[cfg(test)]
 fn inspect_production_branch(
     function: &ResolvedSelectedFunctionLayout,
+    block_index: usize,
+    instruction_index: usize,
+    controls: &EncodedControlIndex,
+) -> Result<(X86BranchRelaxationAttemptOutcome, Option<i64>), OptimizedX86BranchRelaxationError> {
+    let mut block_offsets = Vec::new();
+    collect_block_offsets(function, &mut block_offsets);
+    inspect_production_branch_with_offsets(
+        function,
+        &block_offsets,
+        block_index,
+        instruction_index,
+        controls,
+    )
+}
+
+fn inspect_production_branch_with_offsets(
+    function: &ResolvedSelectedFunctionLayout,
+    block_offsets: &[(SelectedBlockId, u64)],
     block_index: usize,
     instruction_index: usize,
     controls: &EncodedControlIndex,
@@ -205,7 +223,7 @@ fn inspect_production_branch(
     if !near {
         return Ok((X86BranchRelaxationAttemptOutcome::AlreadyShort, None));
     }
-    let displacement = prospective_short_displacement(function, row, branch.when_taken_block)?;
+    let displacement = prospective_short_displacement(block_offsets, row, branch.when_taken_block)?;
     if i8::try_from(displacement).is_ok() {
         Ok((
             X86BranchRelaxationAttemptOutcome::SelectedForRelaxation,
@@ -220,18 +238,11 @@ fn inspect_production_branch(
 }
 
 fn prospective_short_displacement(
-    function: &ResolvedSelectedFunctionLayout,
+    block_offsets: &[(SelectedBlockId, u64)],
     row: &ResolvedSelectedFormRow,
     target: SelectedBlockId,
 ) -> Result<i64, OptimizedX86BranchRelaxationError> {
-    let target_offset = function
-        .blocks
-        .iter()
-        .find(|block| block.block == target)
-        .map(|block| block.offset)
-        .ok_or(OptimizedX86BranchRelaxationError::MissingTargetBlock(
-            target,
-        ))?;
+    let target_offset = lookup_block_offset(block_offsets, target)?;
     let shifted_target = if target_offset > row.offset {
         target_offset
             .checked_sub(4)
@@ -242,7 +253,31 @@ fn prospective_short_displacement(
     checked_delta(shifted_target, advance(row.offset, SHORT_WIDTH)?)
 }
 
-fn near_width(bytes: usize) -> Option<bool> {
+fn collect_block_offsets(
+    function: &ResolvedSelectedFunctionLayout,
+    out: &mut Vec<(SelectedBlockId, u64)>,
+) {
+    out.clear();
+    out.reserve(function.blocks.len());
+    for block in &function.blocks {
+        out.push((block.block, block.offset));
+    }
+    if !out.is_sorted_by_key(|row| row.0) {
+        out.sort_unstable_by_key(|row| row.0);
+    }
+}
+
+fn lookup_block_offset(
+    offsets: &[(SelectedBlockId, u64)],
+    target: SelectedBlockId,
+) -> Result<u64, OptimizedX86BranchRelaxationError> {
+    offsets
+        .binary_search_by_key(&target, |row| row.0)
+        .map(|index| offsets[index].1)
+        .map_err(|_| OptimizedX86BranchRelaxationError::MissingTargetBlock(target))
+}
+
+const fn near_width(bytes: usize) -> Option<bool> {
     match bytes {
         SHORT_WIDTH => Some(false),
         NEAR_WIDTH => Some(true),
@@ -258,6 +293,8 @@ fn relax_branches(
     mut history: Option<&mut SweepHistory>,
 ) -> Result<OptimizationWorkUsage, OptimizedX86BranchRelaxationError> {
     let mut usage = OptimizationWorkUsage::default();
+    let mut block_offsets = Vec::new();
+    let mut swept: Vec<SweptBranch> = Vec::new();
     loop {
         charge_axis!(usage, budget, iterations, Iterations);
         let iteration = usage.iterations;
@@ -265,8 +302,9 @@ fn relax_branches(
             .as_deref_mut()
             .map(|history| (history, revision_identity(roots, functions)));
         let previous_bytes = total_bytes(functions)?;
-        let mut swept: Vec<SweptBranch> = Vec::new();
+        swept.clear();
         for (function_index, function) in functions.iter().enumerate() {
+            let mut offsets_ready = false;
             for (block_index, block) in function.blocks.iter().enumerate() {
                 for (instruction_index, row) in block.instructions.iter().enumerate() {
                     let Some(branch) = row
@@ -276,9 +314,14 @@ fn relax_branches(
                     else {
                         continue;
                     };
+                    if !offsets_ready {
+                        collect_block_offsets(function, &mut block_offsets);
+                        offsets_ready = true;
+                    }
                     charge_axis!(usage, budget, rule_evaluations, RuleEvaluations);
-                    let (outcome, short_displacement) = inspect_production_branch(
+                    let (outcome, short_displacement) = inspect_production_branch_with_offsets(
                         &functions[function_index],
+                        &block_offsets,
                         block_index,
                         instruction_index,
                         &controls[function_index],
@@ -313,7 +356,11 @@ fn relax_branches(
         if swept.is_empty() {
             break;
         }
-        let mut old_rows = Vec::new();
+        let mut old_rows = if audit.is_some() {
+            Vec::with_capacity(swept.len())
+        } else {
+            Vec::new()
+        };
         for branch in &swept {
             charge_axis!(usage, budget, commits, Commits);
             let row = &mut functions[branch.function_index].blocks[branch.block_index].instructions
@@ -323,7 +370,17 @@ fn relax_branches(
             }
             commit_short_form(row, branch.displacement, &controls[branch.function_index])?;
         }
-        reflow_production_functions(functions, controls)?;
+        let mut last_reflowed = None;
+        for branch in &swept {
+            if last_reflowed != Some(branch.function_index) {
+                reflow_production_function(
+                    &mut functions[branch.function_index],
+                    &controls[branch.function_index],
+                    &mut block_offsets,
+                )?;
+                last_reflowed = Some(branch.function_index);
+            }
+        }
         let expected_saving = u64::try_from(swept.len())
             .ok()
             .and_then(|count| count.checked_mul(SHORT_FORM_SAVED_BYTES))
@@ -411,72 +468,76 @@ pub(super) fn reflow_production_functions(
     if functions.len() != controls.len() {
         return Err(OptimizedX86BranchRelaxationError::ArtifactMismatch);
     }
+    let mut offsets = Vec::new();
     for (function, controls) in functions.iter_mut().zip(controls) {
-        let offsets = assign_dense_offsets(function)?;
-        for block in &mut function.blocks {
-            for row in &mut block.instructions {
-                let Some(branch) = row.branch.as_deref_mut() else {
-                    continue;
-                };
-                let branch = match branch {
-                    ResolvedBranchEvidence::Conditional(branch) => branch,
-                    ResolvedBranchEvidence::Jump(jump) => {
-                        let target = *offsets.get(&jump.target_block).ok_or(
-                            OptimizedX86BranchRelaxationError::MissingTargetBlock(
-                                jump.target_block,
-                            ),
-                        )?;
-                        let end = advance(row.offset, row.bytes.len())?;
-                        let displacement = checked_delta(target, end)?;
-                        if row.bytes.is_empty() {
-                            if displacement != 0 {
-                                return Err(
-                                    OptimizedX86BranchRelaxationError::BranchFallthroughMismatch(
-                                        row.instruction,
-                                    ),
-                                );
-                            }
-                            jump.target_offset = target;
-                            jump.byte_displacement = 0;
-                            continue;
-                        }
-                        let template = controls
-                            .get(row.instruction)
-                            .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
-                            .ok_or_else(|| malformed(row.instruction))?;
-                        if row.bytes.len() != 5
-                            || template.footprint.encoded != jump.decoded_effects
-                        {
-                            return Err(malformed(row.instruction));
+        reflow_production_function(function, controls, &mut offsets)?;
+    }
+    Ok(())
+}
+
+fn reflow_production_function(
+    function: &mut ResolvedSelectedFunctionLayout,
+    controls: &EncodedControlIndex,
+    offsets: &mut Vec<(SelectedBlockId, u64)>,
+) -> Result<(), OptimizedX86BranchRelaxationError> {
+    assign_dense_offsets(function, offsets)?;
+    for block in &mut function.blocks {
+        for row in &mut block.instructions {
+            let Some(branch) = row.branch.as_deref_mut() else {
+                continue;
+            };
+            let branch = match branch {
+                ResolvedBranchEvidence::Conditional(branch) => branch,
+                ResolvedBranchEvidence::Jump(jump) => {
+                    let target = lookup_block_offset(offsets, jump.target_block)?;
+                    let end = advance(row.offset, row.bytes.len())?;
+                    let displacement = checked_delta(target, end)?;
+                    if row.bytes.is_empty() {
+                        if displacement != 0 {
+                            return Err(
+                                OptimizedX86BranchRelaxationError::BranchFallthroughMismatch(
+                                    row.instruction,
+                                ),
+                            );
                         }
                         jump.target_offset = target;
-                        jump.byte_displacement = displacement;
-                        row.bytes = template
-                            .patch(checked_delta(target, row.offset)?)
-                            .map_err(|_| malformed(row.instruction))?;
+                        jump.byte_displacement = 0;
                         continue;
                     }
-                };
-                rewrite_branch_offsets(
-                    branch,
-                    row.offset,
-                    row.bytes.len(),
-                    &offsets,
-                    row.instruction,
-                )?;
-                let template = controls
-                    .get(row.instruction)
-                    .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
-                    .ok_or_else(|| malformed(row.instruction))?;
-                if template.footprint.encoded != branch.decoded_effects {
-                    return Err(OptimizedX86BranchRelaxationError::BranchEffectsMismatch(
-                        row.instruction,
-                    ));
+                    let template = controls
+                        .get(row.instruction)
+                        .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
+                        .ok_or_else(|| malformed(row.instruction))?;
+                    if row.bytes.len() != 5 || template.footprint.encoded != jump.decoded_effects {
+                        return Err(malformed(row.instruction));
+                    }
+                    jump.target_offset = target;
+                    jump.byte_displacement = displacement;
+                    row.bytes = template
+                        .patch(checked_delta(target, row.offset)?)
+                        .map_err(|_| malformed(row.instruction))?;
+                    continue;
                 }
-                row.bytes = template
-                    .patch(checked_delta(branch.when_taken_offset, row.offset)?)
-                    .map_err(|_| malformed(row.instruction))?;
+            };
+            rewrite_branch_offsets(
+                branch,
+                row.offset,
+                row.bytes.len(),
+                offsets,
+                row.instruction,
+            )?;
+            let template = controls
+                .get(row.instruction)
+                .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
+                .ok_or_else(|| malformed(row.instruction))?;
+            if template.footprint.encoded != branch.decoded_effects {
+                return Err(OptimizedX86BranchRelaxationError::BranchEffectsMismatch(
+                    row.instruction,
+                ));
             }
+            row.bytes = template
+                .patch(checked_delta(branch.when_taken_offset, row.offset)?)
+                .map_err(|_| malformed(row.instruction))?;
         }
     }
     Ok(())
@@ -484,12 +545,14 @@ pub(super) fn reflow_production_functions(
 
 fn assign_dense_offsets(
     function: &mut ResolvedSelectedFunctionLayout,
-) -> Result<BTreeMap<SelectedBlockId, u64>, OptimizedX86BranchRelaxationError> {
-    let mut offsets = BTreeMap::new();
+    offsets: &mut Vec<(SelectedBlockId, u64)>,
+) -> Result<(), OptimizedX86BranchRelaxationError> {
+    offsets.clear();
+    offsets.reserve(function.blocks.len());
     let mut offset = 0_u64;
     for block in &mut function.blocks {
         block.offset = offset;
-        offsets.insert(block.block, offset);
+        offsets.push((block.block, offset));
         let start = offset;
         for row in &mut block.instructions {
             row.offset = offset;
@@ -498,22 +561,21 @@ fn assign_dense_offsets(
         block.byte_count = offset - start;
     }
     function.byte_count = offset;
-    Ok(offsets)
+    if !offsets.is_sorted_by_key(|row| row.0) {
+        offsets.sort_unstable_by_key(|row| row.0);
+    }
+    Ok(())
 }
 
 fn rewrite_branch_offsets(
     branch: &mut ResolvedConditionalBranchEvidence,
     instruction_offset: u64,
     instruction_size: usize,
-    offsets: &BTreeMap<SelectedBlockId, u64>,
+    offsets: &[(SelectedBlockId, u64)],
     instruction: SelectedInstructionId,
 ) -> Result<(), OptimizedX86BranchRelaxationError> {
-    let taken = *offsets.get(&branch.when_taken_block).ok_or(
-        OptimizedX86BranchRelaxationError::MissingTargetBlock(branch.when_taken_block),
-    )?;
-    let fallthrough = *offsets.get(&branch.when_fallthrough_block).ok_or(
-        OptimizedX86BranchRelaxationError::MissingTargetBlock(branch.when_fallthrough_block),
-    )?;
+    let taken = lookup_block_offset(offsets, branch.when_taken_block)?;
+    let fallthrough = lookup_block_offset(offsets, branch.when_fallthrough_block)?;
     let end = advance(instruction_offset, instruction_size)?;
     if fallthrough != end {
         return Err(OptimizedX86BranchRelaxationError::BranchFallthroughMismatch(instruction));

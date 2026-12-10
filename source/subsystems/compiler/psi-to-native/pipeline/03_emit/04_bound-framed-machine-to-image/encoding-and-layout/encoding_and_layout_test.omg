@@ -1,0 +1,216 @@
+use {backend_target}/target_profile.omg as tp;
+use x86_branch_relaxation.omg as br;
+use relative_branches.omg as rb;
+
+public trait EncodingAndLayoutTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_cascading_x86_branch_relaxation()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    // 3 blocks:
+    //   B0: 6B conditional branch to B2 (fallthrough B1)
+    //   B1: 122B body + 6B conditional branch to B2 (fallthrough B2)
+    //       Initial layout: B0=[0..6), B1=[6..134), B2=[134..135).
+    //       Sweep 1:
+    //         - B0's prospective short disp = (134 - 4) - (0 + 2) = 128 -> OUTSIDE i8!
+    //         - B1's branch at 128 has prospective short disp = (134 - 4) - (128 + 2) = 0 -> FITS i8! Shrinks 6B -> 2B!
+    //       After reflow: B0=[0..6), B1=[6..130), B2=[130..131).
+    //       Sweep 2:
+    //         - B0's prospective short disp = (130 - 4) - (0 + 2) = 124 -> FITS i8! Shrinks 6B -> 2B!
+    //       After reflow: B0=[0..2), B1=[2..126), B2=[126..127). Total = 127B (8 bytes saved across 3 iterations).
+    mutable blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 10u64,
+            offset: 0u64,
+            byte_count: 0u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 20u64,
+            offset: 0u64,
+            byte_count: 0u64,
+            inst_start: 1u64,
+            inst_len: 2u64
+        },
+        |br|::BlockLayout {
+            block_id: 30u64,
+            offset: 0u64,
+            byte_count: 0u64,
+            inst_start: 3u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable insts: [|br|::InstRow; 4] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 6u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 30u64,
+            fallthrough_block: 20u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 0u64,
+            byte_len: 122u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 3u64,
+            offset: 0u64,
+            byte_len: 6u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 30u64,
+            fallthrough_block: 30u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 4u64,
+            offset: 0u64,
+            byte_len: 1u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    mutable offsets: [|br|::BlockOffsetEntry; 3] = [
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }
+    ];
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 10u64,
+        rule_evaluations: 100u64,
+        candidates: 10u64,
+        validation_steps: 10u64,
+        commits: 10u64
+    };
+    let res: |br|::RelaxOutcome = |br|::relax_function_branches(@mutable blocks[..], 3u64, @mutable insts[..], 4u64, @mutable offsets[..], budget);
+    require_true(res.status == |br|::RELAX_OK);
+    require_true(res.total_bytes == 127u64);
+    require_true(res.usage.iterations == 3u64 && res.usage.commits == 2u64);
+    require_true(insts[0u64].byte_len == 2u64 && insts[0u64].displacement == 124i64);
+    require_true(insts[2u64].byte_len == 2u64 && insts[2u64].displacement == 0i64);
+    require_true(blocks[2u64].offset == 126u64);
+}
+
+public machine test_fallthrough_elision_and_relative_branches()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    // Fallthrough jump at end of B0 -> B1 (5B -> 0B) reflows B1 from offset 8 to offset 3.
+    mutable blocks: [|br|::BlockLayout; 2] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 8u64,
+            inst_start: 0u64,
+            inst_len: 2u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 8u64,
+            byte_count: 1u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable insts: [|br|::InstRow; 3] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 3u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 3u64,
+            byte_len: 5u64,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 2u64,
+            fallthrough_block: 0u64,
+            target_offset: 8u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 3u64,
+            offset: 8u64,
+            byte_len: 1u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    mutable offsets: [|br|::BlockOffsetEntry; 2] = [
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }
+    ];
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 10u64,
+        rule_evaluations: 10u64,
+        candidates: 10u64,
+        validation_steps: 10u64,
+        commits: 10u64
+    };
+    let elided: |br|::RelaxOutcome = |br|::elide_fallthrough_jumps(@mutable blocks[..], 2u64, @mutable insts[..], @mutable offsets[..], budget);
+    require_true(elided.status == |br|::RELAX_OK && elided.total_bytes == 4u64 && elided.usage.commits == 1u64);
+    require_true(insts[1u64].byte_len == 0u64 && blocks[1u64].offset == 3u64);
+
+    // Relative branch verification across x86-64 (end-relative) and AArch64 (start-relative).
+    require_true(|rb|::validate_jump_displacement(|tp|::ARCH_X86_64, 3u64, 0u64, 3u64, 3u64, 0i64, true));
+    require_true(|rb|::validate_jump_displacement(|tp|::ARCH_X86_64, 10u64, 5u64, 35u64, 35u64, 20i64, false));
+    require_true(|rb|::validate_jump_displacement(|tp|::ARCH_AARCH64, 16u64, 4u64, 8u64, 8u64, -8i64, false));
+    require_true(!|rb|::validate_jump_displacement(|tp|::ARCH_AARCH64, 16u64, 4u64, 8u64, 8u64, -12i64, false));
+    require_true(|rb|::validate_conditional_branch(|tp|::ARCH_X86_64, 0u64, 2u64, 126u64, 2u64, 126u64, 124i64));
+    require_true(!|rb|::validate_conditional_branch(|tp|::ARCH_X86_64, 0u64, 2u64, 126u64, 6u64, 126u64, 124i64));
+}
