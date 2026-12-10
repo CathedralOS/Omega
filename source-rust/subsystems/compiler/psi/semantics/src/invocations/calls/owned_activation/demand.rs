@@ -175,14 +175,13 @@ pub fn caller_demand(
     report.bytes(&prepare.commitment);
     report.bytes(&declaration.contract);
     let mut queue = vec![root.id];
-    let mut seen = Vec::<MachineId>::new();
+    let mut seen = arena::IdSet::<MachineId>::new();
     let mut frames = Vec::new();
     let mut crossings = Vec::new();
     while let Some(id) = queue.pop() {
-        let Err(at) = seen.binary_search(&id) else {
+        if !seen.insert(id) {
             continue;
-        };
-        seen.insert(at, id);
+        }
         let body = module
             .machine(id)
             .ok_or("prepared frame names an absent body")?;
@@ -195,7 +194,9 @@ pub fn caller_demand(
         report.byte(u8::from(header.published_may_suspend));
         report.bytes(&header.contract);
         let mut children = Vec::new();
-        let mut frontiers = Vec::new();
+        // Reserve slot 0 for entry arguments so crossing frontiers append
+        // without shifting the vector.
+        let mut frontiers = vec![Vec::new()];
         for block in &body.blocks {
             for op in &block.operations {
                 if let Some(call) = op.declared_invocation() {
@@ -205,19 +206,17 @@ pub fn caller_demand(
                     // this closed catalog under this exact contract. Size for
                     // all constructible alternatives, even when the argument
                     // is supplied later and the unique value is unknown.
-                    let mut choices = module
-                        .execution
-                        .callables
-                        .descriptors
-                        .iter()
-                        .filter(|descriptor| descriptor.contract == contract)
-                        .peekable();
-                    if choices.peek().is_none() {
+                    let before = children.len();
+                    for descriptor in &module.execution.callables.descriptors {
+                        if descriptor.contract == contract {
+                            children.push(descriptor.machine);
+                        }
+                    }
+                    if children.len() == before {
                         return Err(
                             "prepared frame has no checked descriptor for its callable argument",
                         );
                     }
-                    children.extend(choices.map(|descriptor| descriptor.machine));
                 }
                 let Some(crossing) = op.suspension_crossing else {
                     continue;
@@ -271,28 +270,36 @@ pub fn caller_demand(
         }
         children.sort_unstable();
         children.dedup();
-        let calls = children
-            .iter()
-            .map(|id| {
-                Ok(TerminalTaskFrameCall {
-                    callee: frame_id(module, module.machine(*id).ok_or("callee frame is absent")?)?,
-                })
-            })
-            .collect::<Report<Vec<_>>>()?;
+        let mut calls = Vec::with_capacity(children.len());
+        for child_id in &children {
+            calls.push(TerminalTaskFrameCall {
+                callee: frame_id(
+                    module,
+                    module.machine(*child_id).ok_or("callee frame is absent")?,
+                )?,
+            });
+        }
         queue.extend(children.into_iter().rev());
         // Before the first step, arguments occupy the frame. At a park, the
         // exact published frontier replaces them; the alternatives do not add.
-        let (inputs, _) = signature(body)?;
-        frontiers.insert(
-            0,
+        frontiers[0] = if id == root.id {
+            signature_arguments
+                .iter()
+                .map(|v| TerminalTaskResidentValue {
+                    value_type: v.value_type,
+                    normalized_identity: v.normalized_identity,
+                })
+                .collect()
+        } else {
+            let (inputs, _) = signature(body)?;
             inputs
                 .into_iter()
                 .map(|v| TerminalTaskResidentValue {
                     value_type: v.value_type,
                     normalized_identity: v.normalized_identity,
                 })
-                .collect(),
-        );
+                .collect()
+        };
         let state = header.state.identity();
         frames.push(TerminalTaskFrame {
             identity,

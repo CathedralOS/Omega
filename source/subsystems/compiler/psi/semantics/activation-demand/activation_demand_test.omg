@@ -1,0 +1,260 @@
+use activation_demand.omg as ad;
+
+public trait ActivationDemandTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_caller_demand_projection_and_uniqueness()
+    satisfies ActivationDemandTests::run
+    crashes? Trap
+{
+    // Machine 0 (root, frame 300) calls Machine 1 directly and dynamic contract 7 (Machine 2).
+    // Machine 1 (frame 100) has crossing 20 and calls OwnedActivation boundary.
+    // Machine 2 (frame 200) has crossing 10.
+    let machines: [|ad|::FrameMachineRow; 3] = [
+        |ad|::FrameMachineRow {
+            has_declaration: true,
+            frame_identity: 300u64,
+            call_start: 0u64,
+            call_len: 2u64,
+            crossing_start: 0u64,
+            crossing_len: 0u64
+        },
+        |ad|::FrameMachineRow {
+            has_declaration: true,
+            frame_identity: 100u64,
+            call_start: 2u64,
+            call_len: 1u64,
+            crossing_start: 0u64,
+            crossing_len: 1u64
+        },
+        |ad|::FrameMachineRow {
+            has_declaration: true,
+            frame_identity: 200u64,
+            call_start: 0u64,
+            call_len: 0u64,
+            crossing_start: 1u64,
+            crossing_len: 1u64
+        }
+    ];
+    let calls: [|ad|::FrameCallRow; 3] = [
+        |ad|::FrameCallRow { kind: |ad|::CALL_DIRECT_MACHINE, target_or_contract: 1u64 },
+        |ad|::FrameCallRow { kind: |ad|::CALL_DYNAMIC_CONTRACT, target_or_contract: 7u64 },
+        |ad|::FrameCallRow {
+            kind: |ad|::CALL_OWNED_ACTIVATION_BOUNDARY,
+            target_or_contract: 0u64
+        }
+    ];
+    let descs: [|ad|::CallableDescRow; 1] = [|ad|::CallableDescRow { contract: 7u64, machine: 2u64 }];
+    let crossings: [|ad|::CrossingRow; 2] = [
+        |ad|::CrossingRow { crossing_id: 20u64, has_plan: true },
+        |ad|::CrossingRow { crossing_id: 10u64, has_plan: true }
+    ];
+
+    mutable seen: [bool; 4] = [false, false, false, false];
+    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable scratch: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_frames: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_crossings: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let res: |ad|::DemandResult = |ad|::project_caller_demand(
+        @machines[..],
+        @calls[..],
+        @descs[..],
+        @crossings[..],
+        0u64,
+        @mutable seen[..],
+        @mutable queue[..],
+        @mutable scratch[..],
+        @mutable out_frames[..],
+        @mutable out_crossings[..],
+        32u64
+    );
+    require_true(res.status == |ad|::DEMAND_OK);
+    require_true(res.frame_count == 3u64);
+    require_true(res.crossing_count == 2u64);
+    require_true(out_frames[0u64] == 100u64 && out_frames[1u64] == 200u64 && out_frames[2u64] == 300u64);
+    require_true(out_crossings[0u64] == 10u64 && out_crossings[1u64] == 20u64);
+
+    // Duplicate frame identity across reachable machines -> DEMAND_ERR_DUP_FRAME.
+    let machines_dup: [|ad|::FrameMachineRow; 3] = [
+        |ad|::FrameMachineRow {
+            has_declaration: true,
+            frame_identity: 100u64,
+            call_start: 0u64,
+            call_len: 2u64,
+            crossing_start: 0u64,
+            crossing_len: 0u64
+        },
+        |ad|::FrameMachineRow {
+            has_declaration: true,
+            frame_identity: 100u64,
+            call_start: 2u64,
+            call_len: 1u64,
+            crossing_start: 0u64,
+            crossing_len: 1u64
+        },
+        |ad|::FrameMachineRow {
+            has_declaration: true,
+            frame_identity: 200u64,
+            call_start: 0u64,
+            call_len: 0u64,
+            crossing_start: 1u64,
+            crossing_len: 1u64
+        }
+    ];
+    mutable seen2: [bool; 4] = [false, false, false, false];
+    let res_dup: |ad|::DemandResult = |ad|::project_caller_demand(
+        @machines_dup[..],
+        @calls[..],
+        @descs[..],
+        @crossings[..],
+        0u64,
+        @mutable seen2[..],
+        @mutable queue[..],
+        @mutable scratch[..],
+        @mutable out_frames[..],
+        @mutable out_crossings[..],
+        32u64
+    );
+    require_true(res_dup.status == |ad|::DEMAND_ERR_DUP_FRAME);
+
+    // Missing dynamic callable descriptor -> DEMAND_ERR_NO_DYNAMIC_DESC.
+    let empty_descs: [|ad|::CallableDescRow; 0] = [];
+    mutable seen3: [bool; 4] = [false, false, false, false];
+    let res_nodesc: |ad|::DemandResult = |ad|::project_caller_demand(
+        @machines[..],
+        @calls[..],
+        @empty_descs[..],
+        @crossings[..],
+        0u64,
+        @mutable seen3[..],
+        @mutable queue[..],
+        @mutable scratch[..],
+        @mutable out_frames[..],
+        @mutable out_crossings[..],
+        32u64
+    );
+    require_true(res_nodesc.status == |ad|::DEMAND_ERR_NO_DYNAMIC_DESC);
+}
+
+public machine test_preparation_result_shape_and_retained_backing()
+    satisfies ActivationDemandTests::run
+    crashes? Trap
+{
+    // Cases in reversed order (Rejected then Ready) to exercise single-pass matching.
+    let cases: [|ad|::PrepCaseRow; 2] = [
+        |ad|::PrepCaseRow {
+            id: 12u64,
+            tag: |ad|::CASE_REJECTED,
+            field_start: 1u64,
+            field_len: 2u64
+        },
+        |ad|::PrepCaseRow {
+            id: 11u64,
+            tag: |ad|::CASE_READY,
+            field_start: 0u64,
+            field_len: 1u64
+        }
+    ];
+    let fields: [|ad|::PrepFieldRow; 3] = [
+        |ad|::PrepFieldRow {
+            id: 101u64,
+            tag: |ad|::FIELD_OWNER,
+            is_erased: false,
+            has_storage: false,
+            is_structural: true,
+            type_id: 50u64
+        },
+        |ad|::PrepFieldRow {
+            id: 102u64,
+            tag: |ad|::FIELD_RETAINED,
+            is_erased: false,
+            has_storage: false,
+            is_structural: true,
+            type_id: 60u64
+        },
+        |ad|::PrepFieldRow {
+            id: 103u64,
+            tag: |ad|::FIELD_ARGUMENTS,
+            is_erased: false,
+            has_storage: false,
+            is_structural: true,
+            type_id: 70u64
+        }
+    ];
+    let backing_in: |ad|::BackingCarrierRow = |ad|::BackingCarrierRow {
+        type_id: 61u64,
+        shape: |ad|::SHAPE_ELEMENT_VIEW_U8,
+        declared_access: |ad|::ACCESS_NONE,
+        value_access: |ad|::ACCESS_MUTABLE,
+        decl_identity_absent: true
+    };
+    let backing_out: |ad|::BackingCarrierRow = |ad|::BackingCarrierRow {
+        type_id: 60u64,
+        shape: |ad|::SHAPE_ELEMENT_VIEW_U8,
+        declared_access: |ad|::ACCESS_MUTABLE,
+        value_access: |ad|::ACCESS_MUTABLE,
+        decl_identity_absent: true
+    };
+    let prep_in: |ad|::PrepShapeInput = |ad|::PrepShapeInput {
+        is_activation_preparation_sum: true,
+        multiplicity_matches: true,
+        has_result_quals: false,
+        owner_is_linear_ready_activation: true,
+        carries_owner: true,
+        param_order_valid: true,
+        backing_pos_matches: true,
+        backing_access: |ad|::ACCESS_MUTABLE,
+        backing_input: backing_in,
+        retained_output: backing_out,
+        arguments_match: true,
+        forwarded_quals_ok: true
+    };
+    let res_ok: |ad|::PrepShapeResult = |ad|::check_preparation_result_shape(@cases[..], @fields[..], prep_in);
+    require_true(res_ok.status == |ad|::PREP_OK);
+    require_true(res_ok.ready_case == 11u64);
+    require_true(res_ok.owner_field == 101u64);
+    require_true(res_ok.rejected_case == 12u64);
+    require_true(res_ok.arguments_field == 103u64);
+    require_true(res_ok.retained_field == 102u64);
+    require_true(res_ok.retained_carrier == 60u64);
+
+    // Owned backing with mismatched type_id is rejected.
+    let prep_owned_mismatch: |ad|::PrepShapeInput = |ad|::PrepShapeInput {
+        is_activation_preparation_sum: true,
+        multiplicity_matches: true,
+        has_result_quals: false,
+        owner_is_linear_ready_activation: true,
+        carries_owner: true,
+        param_order_valid: true,
+        backing_pos_matches: true,
+        backing_access: |ad|::ACCESS_OWNED,
+        backing_input: backing_in,
+        retained_output: backing_out,
+        arguments_match: true,
+        forwarded_quals_ok: true
+    };
+    let res_bad: |ad|::PrepShapeResult = |ad|::check_preparation_result_shape(@cases[..], @fields[..], prep_owned_mismatch);
+    require_true(res_bad.status == |ad|::PREP_ERR_BAD_RETAINED_BACKING);
+}
