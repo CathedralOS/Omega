@@ -4,6 +4,7 @@ use builtins.omg as blt;
 use execution_preparation.omg as ep;
 use entry_settlement.omg as es;
 use bound_reach.omg as br;
+use scalar_demand.omg as sd;
 
 public data TbpTestBufs {
     adapter_inputs: [|pb|::AdapterPlanRowInput; 4];
@@ -21,6 +22,14 @@ public data TbpTestBufs {
     emitted_machines: [u32; 4];
     emitted_boundaries: [u32; 4];
     cand_positions: [u64; 4];
+    sd_formals: [|sd|::StructuralParameterRow; 4];
+    sd_args: [|sd|::StructuralArgumentRow; 4];
+    sd_segs: [u8; 8];
+    sd_places: [u32; 4];
+    sd_extents: [u64; 4];
+    sd_reads: [|sd|::ScalarReadRow; 4];
+    sd_catalog: [|sd|::CatalogConditionRow; 4];
+    sd_out_apps: [u64; 8];
 }
 
 public trait TargetBoundProgramTests {
@@ -365,4 +374,160 @@ public machine test_execution_preparation_and_bound_reach(
         true
     );
     require_true(exec_bad.status == |br|::TBP_ERR_COVERAGE_SCOPE_MISMATCH)
+}
+
+// Test 4: scalar_demand borrow transport exclusion, argument storage filtering, and checked-borrow referent stripping.
+public machine test_scalar_demand_borrow_transport_and_argument_storage(
+    bufs: @mutable TbpTestBufs
+)
+    satisfies TargetBoundProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    // Borrowed opaque and borrowed slice formals do not require inline storage; owned formals do.
+    require_true(|sd|::transports_borrow_without_inline_storage(|sd|::SHAPE_OPAQUE_BORROW, |sd|::ACCESS_SHARED_BORROW));
+    require_true(|sd|::transports_borrow_without_inline_storage(|sd|::SHAPE_BORROWED_SLICE, |sd|::ACCESS_MUTABLE_BORROW));
+    require_true(!|sd|::transports_borrow_without_inline_storage(|sd|::SHAPE_OPAQUE_BORROW, |sd|::ACCESS_OWNED));
+    require_true(!|sd|::transports_borrow_without_inline_storage(|sd|::SHAPE_PLAIN, |sd|::ACCESS_SHARED_BORROW));
+
+    bufs.sd_formals[0u64] = |sd|::StructuralParameterRow {
+        machine_id: 7u32,
+        place_id: 20u32,
+        structural_type_id: 100u32,
+        access: |sd|::ACCESS_SHARED_BORROW,
+        shape_kind: |sd|::SHAPE_BORROWED_SLICE
+    };
+    bufs.sd_formals[1u64] = |sd|::StructuralParameterRow {
+        machine_id: 7u32,
+        place_id: 10u32,
+        structural_type_id: 101u32,
+        access: |sd|::ACCESS_MUTABLE_BORROW,
+        shape_kind: |sd|::SHAPE_BORROWED_SLICE
+    };
+    bufs.sd_formals[2u64] = |sd|::StructuralParameterRow {
+        machine_id: 7u32,
+        place_id: 30u32,
+        structural_type_id: 102u32,
+        access: |sd|::ACCESS_OWNED,
+        shape_kind: |sd|::SHAPE_BORROWED_SLICE
+    };
+    bufs.sd_formals[3u64] = |sd|::StructuralParameterRow {
+        machine_id: 7u32,
+        place_id: 20u32,
+        structural_type_id: 100u32,
+        access: |sd|::ACCESS_SHARED_BORROW,
+        shape_kind: |sd|::SHAPE_BORROWED_SLICE
+    };
+    let bs: |sd|::DemandCountOutcome = |sd|::collect_borrowed_slice_places(7u32, @bufs.sd_formals[0u64..4u64], @mutable bufs.sd_places[..]);
+    require_true(bs.status == |sd|::DEMAND_OK && bs.count == 2u64);
+    require_true(bufs.sd_places[0u64] == 10u32 && bufs.sd_places[1u64] == 20u32);
+    require_true(|sd|::contains_sorted_u32(@bufs.sd_places[0u64..2u64], 10u32));
+    require_true(!|sd|::contains_sorted_u32(@bufs.sd_places[0u64..2u64], 30u32));
+
+    // Direct borrowed slice argument needs no storage; projected or owned argument does.
+    let direct_borrow_arg: |sd|::StructuralArgumentRow = |sd|::StructuralArgumentRow {
+        place_id: 20u32,
+        path_start: 0u64,
+        path_len: 0u64,
+        access: |sd|::ACCESS_SHARED_BORROW,
+        is_checked_borrow: false
+    };
+    require_true(!|sd|::needs_argument_storage(direct_borrow_arg, @bufs.sd_formals[0u64..3u64]));
+    let owned_arg: |sd|::StructuralArgumentRow = |sd|::StructuralArgumentRow {
+        place_id: 20u32,
+        path_start: 0u64,
+        path_len: 0u64,
+        access: |sd|::ACCESS_OWNED,
+        is_checked_borrow: false
+    };
+    require_true(|sd|::needs_argument_storage(owned_arg, @bufs.sd_formals[0u64..3u64]));
+
+    // Checked hidden borrow strips trailing Referent segment so caller only needs carrier geometry.
+    bufs.sd_segs[0u64] = |sd|::SEG_FIELD;
+    bufs.sd_segs[1u64] = |sd|::SEG_REFERENT;
+    bufs.sd_segs[2u64] = |sd|::SEG_FIELD;
+    bufs.sd_segs[3u64] = |sd|::SEG_REFERENT;
+    bufs.sd_args[0u64] = |sd|::StructuralArgumentRow {
+        place_id: 40u32,
+        path_start: 2u64,
+        path_len: 2u64,
+        access: |sd|::ACCESS_SHARED_BORROW,
+        is_checked_borrow: true
+    };
+    let proj_in: |sd|::ProjectionUse = |sd|::ProjectionUse {
+        root_place: 40u32,
+        path_start: 0u64,
+        path_len: 2u64,
+        has_field: false
+    };
+    let proj_out: |sd|::ProjectionUse = |sd|::call_argument_storage(proj_in, @bufs.sd_segs[0u64..4u64], @bufs.sd_args[0u64..1u64]);
+    require_true(proj_out.path_len == 1u64);
+
+    // If a field is projected past the referent, do not strip.
+    let proj_field: |sd|::ProjectionUse = |sd|::ProjectionUse {
+        root_place: 40u32,
+        path_start: 0u64,
+        path_len: 2u64,
+        has_field: true
+    };
+    let proj_kept: |sd|::ProjectionUse = |sd|::call_argument_storage(proj_field, @bufs.sd_segs[0u64..4u64], @bufs.sd_args[0u64..1u64]);
+    require_true(proj_kept.path_len == 2u64)
+}
+
+// Test 5: scalar_demand application collection, deduplication, and execution scope filtering.
+public machine test_scalar_demand_application_collection_and_scope_filter(
+    bufs: @mutable TbpTestBufs
+)
+    satisfies TargetBoundProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.emitted_machines[0u64] = 7u32;
+    bufs.emitted_machines[1u64] = 12u32;
+    bufs.sd_extents[0u64] = 30u64;
+    bufs.sd_extents[1u64] = 10u64;
+    bufs.sd_reads[0u64] = |sd|::ScalarReadRow { machine_id: 7u32, application_id: 20u64 };
+    bufs.sd_reads[1u64] = |sd|::ScalarReadRow { machine_id: 99u32, application_id: 50u64 };
+    bufs.sd_reads[2u64] = |sd|::ScalarReadRow { machine_id: 12u32, application_id: 10u64 };
+    bufs.sd_catalog[0u64] = |sd|::CatalogConditionRow {
+        entry_machine_id: 12u32,
+        application_id: 15u64,
+        has_condition: true
+    };
+    bufs.sd_catalog[1u64] = |sd|::CatalogConditionRow {
+        entry_machine_id: 7u32,
+        application_id: 25u64,
+        has_condition: false
+    };
+    bufs.sd_catalog[2u64] = |sd|::CatalogConditionRow {
+        entry_machine_id: 99u32,
+        application_id: 60u64,
+        has_condition: true
+    };
+
+    let scoped: |sd|::DemandCountOutcome = |sd|::collect_scalar_application_demand(
+        @bufs.emitted_machines[0u64..2u64],
+        true,
+        @bufs.sd_extents[0u64..2u64],
+        @bufs.sd_reads[0u64..3u64],
+        @bufs.sd_catalog[0u64..3u64],
+        @mutable bufs.sd_out_apps[..]
+    );
+    require_true(scoped.status == |sd|::DEMAND_OK && scoped.count == 4u64);
+    require_true(bufs.sd_out_apps[0u64] == 10u64);
+    require_true(bufs.sd_out_apps[1u64] == 15u64);
+    require_true(bufs.sd_out_apps[2u64] == 20u64);
+    require_true(bufs.sd_out_apps[3u64] == 30u64);
+
+    // Without an execution scope filter, machine 99's read (50) and conditioned catalog entry (60) are included too.
+    let unscoped: |sd|::DemandCountOutcome = |sd|::collect_scalar_application_demand(
+        @bufs.emitted_machines[0u64..2u64],
+        false,
+        @bufs.sd_extents[0u64..2u64],
+        @bufs.sd_reads[0u64..3u64],
+        @bufs.sd_catalog[0u64..3u64],
+        @mutable bufs.sd_out_apps[..]
+    );
+    require_true(unscoped.status == |sd|::DEMAND_OK && unscoped.count == 6u64);
+    require_true(bufs.sd_out_apps[4u64] == 50u64 && bufs.sd_out_apps[5u64] == 60u64)
 }
