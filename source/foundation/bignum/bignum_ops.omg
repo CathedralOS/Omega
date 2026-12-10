@@ -522,7 +522,8 @@ public machine bi_div_rem_1e9(
     }
 }
 
-// Binary exponentiation for `10^exp` (fail-closed `bi_overflow()` if > 1024 bits).
+// Binary exponentiation for `10^exp` (fail-closed `bi_overflow()` if > 1024 bits),
+// with a direct single-limb table fast path for `0..=19`.
 public machine bi_pow10(
     exp: u64
 ) -> |bn|::BigInt
@@ -530,7 +531,41 @@ public machine bi_pow10(
 {
     transition exp > 308 {
         true -> |bn|::bi_overflow(),
-        _ -> loop_pow(|bn|::bi_one(), |bn|::bi_from_u64(10), exp)
+        _ -> check_small(exp)
+    }
+
+    machine check_small(
+        e: u64
+    ) -> |bn|::BigInt
+        requires e <= 308
+        terminates?
+    {
+        let table: [u64; 20] = [
+            1u64,
+            10u64,
+            100u64,
+            1000u64,
+            10000u64,
+            100000u64,
+            1000000u64,
+            10000000u64,
+            100000000u64,
+            1000000000u64,
+            10000000000u64,
+            100000000000u64,
+            1000000000000u64,
+            10000000000000u64,
+            100000000000000u64,
+            1000000000000000u64,
+            10000000000000000u64,
+            100000000000000000u64,
+            1000000000000000000u64,
+            10000000000000000000u64
+        ];
+        transition e < 20 {
+            true -> |bn|::bi_from_u64(table[e]),
+            _ -> loop_pow(|bn|::bi_one(), |bn|::bi_from_u64(10), e)
+        }
     }
 
     machine loop_pow(

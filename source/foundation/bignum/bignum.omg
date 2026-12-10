@@ -270,6 +270,17 @@ public machine bi_from_i64(
     }
 }
 
+public data U128Parts [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+public data I128Parts [copy] {
+    lo: u64;
+    hi: u64;
+    neg: bool;
+}
+
 public machine bi_from_u128_parts(
     lo: u64,
     hi: u64
@@ -295,6 +306,157 @@ public machine bi_from_u128_parts(
         }
     };
     r
+}
+
+// Mirrors `BigInt::from_canonical_words`: rejects negative zero, trailing zero
+// limbs, or magnitudes exceeding the 16-limb capacity (fail-closed `bi_overflow()`).
+public machine bi_from_canonical_words(
+    negative: bool,
+    words: @[u64]
+) -> BigInt
+    terminates?
+{
+    transition words.length == 0 {
+        true ->
+            match negative {
+                true -> bi_overflow(),
+                _ -> bi_zero()
+            },
+        _ -> check_bounds(negative, words)
+    }
+
+    machine check_bounds(
+        negative: bool,
+        words: @[u64]
+    ) -> BigInt
+        requires words.length >= 1
+        terminates?
+    {
+        transition words.length > 16 {
+            true -> bi_overflow(),
+            _ -> check_top(negative, words)
+        }
+    }
+
+    machine check_top(
+        negative: bool,
+        words: @[u64]
+    ) -> BigInt
+        requires words.length >= 1 && words.length <= 16
+        terminates?
+    {
+        let top_idx: u64 = words.length - 1;
+        transition words[top_idx] == 0 {
+            true -> bi_overflow(),
+            _ -> build(negative, words)
+        }
+    }
+
+    machine build(
+        negative: bool,
+        words: @[u64]
+    ) -> BigInt
+        requires words.length >= 1 && words.length <= 16
+        terminates?
+    {
+        mutable r: BigInt = bi_zero();
+        copy_words(words, @mutable r, 0);
+        r.len = words.length as u16;
+        r.neg = match negative {
+            true -> 1,
+            _ -> 0
+        };
+        r
+    }
+
+    machine copy_words(
+        words: @[u64],
+        r: @mutable BigInt,
+        idx: u64
+    )
+        requires words.length <= 16 && idx <= words.length
+        terminates by words.length - idx
+    {
+        transition idx < words.length {
+            true -> {
+                r.limbs[idx] = words[idx];
+                copy_words(words, r, idx + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine bi_to_u128_parts(
+    a: BigInt,
+    out: @mutable U128Parts
+) -> bool
+    terminates?
+{
+    transition a.overflow == 0 && a.neg == 0 && a.len <= 2 {
+        true -> {
+            let lo: u64 = match a.len >= 1 {
+                true -> a.limbs[0],
+                _ -> 0
+            };
+            let hi: u64 = match a.len == 2 {
+                true -> a.limbs[1],
+                _ -> 0
+            };
+            $out = U128Parts { lo: lo, hi: hi };
+            true
+        },
+        _ -> {
+            $out = U128Parts { lo: 0, hi: 0 };
+            false
+        }
+    }
+}
+
+public machine bi_to_i128_parts(
+    a: BigInt,
+    out: @mutable I128Parts
+) -> bool
+    terminates?
+{
+    transition a.overflow == 0 && a.len <= 2 {
+        true -> convert(a, out),
+        _ -> {
+            $out = I128Parts { lo: 0, hi: 0, neg: false };
+            false
+        }
+    }
+
+    machine convert(
+        a: BigInt,
+        out: @mutable I128Parts
+    ) -> bool
+        terminates?
+    {
+        let lo: u64 = match a.len >= 1 {
+            true -> a.limbs[0],
+            _ -> 0
+        };
+        let hi: u64 = match a.len == 2 {
+            true -> a.limbs[1],
+            _ -> 0
+        };
+        let fits: bool = match a.neg != 0 {
+            true -> hi < 9223372036854775808u64 || (hi == 9223372036854775808u64 && lo == 0),
+            _ -> hi < 9223372036854775808u64
+        };
+        match fits {
+            true -> {
+                $out = I128Parts { lo: lo, hi: hi, neg: a.neg != 0 && a.len > 0 };
+                true
+            },
+            _ -> {
+                $out = I128Parts { lo: 0, hi: 0, neg: false };
+                false
+            }
+        }
+    }
 }
 
 public machine bi_normalize(
@@ -1823,11 +1985,15 @@ public machine br_cmp(
 {
     transition a.valid == 0 || b.valid == 0 {
         true -> CMP_UNORDERED,
-        _ -> {
-            let lhs: BigInt = bi_mul(a.num, b.den);
-            let rhs: BigInt = bi_mul(b.num, a.den);
-            bi_cmp(lhs, rhs)
-        }
+        _ ->
+            match bi_eq(a.den, b.den) {
+                true -> bi_cmp(a.num, b.num),
+                _ -> {
+                    let lhs: BigInt = bi_mul(a.num, b.den);
+                    let rhs: BigInt = bi_mul(b.num, a.den);
+                    bi_cmp(lhs, rhs)
+                }
+            }
     }
 }
 
@@ -1848,13 +2014,29 @@ public machine br_add(
 {
     transition a.valid == 0 || b.valid == 0 {
         true -> br_invalid(),
-        _ -> {
-            let n1: BigInt = bi_mul(a.num, b.den);
-            let n2: BigInt = bi_mul(b.num, a.den);
-            let num: BigInt = bi_add(n1, n2);
-            let den: BigInt = bi_mul(a.den, b.den);
-            br_new(num, den)
-        }
+        _ ->
+            match a.num.len == 0 {
+                true ->
+                    match b.num.len == 0 {
+                        true -> br_zero(),
+                        _ -> b
+                    },
+                _ ->
+                    match b.num.len == 0 {
+                        true -> a,
+                        _ ->
+                            match bi_eq(a.den, b.den) {
+                                true -> br_new(bi_add(a.num, b.num), a.den),
+                                _ -> {
+                                    let n1: BigInt = bi_mul(a.num, b.den);
+                                    let n2: BigInt = bi_mul(b.num, a.den);
+                                    let num: BigInt = bi_add(n1, n2);
+                                    let den: BigInt = bi_mul(a.den, b.den);
+                                    br_new(num, den)
+                                }
+                            }
+                    }
+            }
     }
 }
 
@@ -1877,11 +2059,16 @@ public machine br_mul(
         true -> br_invalid(),
         _ -> {
             let neg_sign: bool = br_is_neg(a) != br_is_neg(b);
-            let num: BigInt = bi_mul(a.num, b.num);
-            let den: BigInt = bi_mul(a.den, b.den);
-            match num.len == 0 && num.overflow == 0 && den.overflow == 0 {
+            match a.num.len == 0 || b.num.len == 0 {
                 true -> br_signed_zero(neg_sign),
-                _ -> br_new(num, den)
+                _ -> {
+                    let num: BigInt = bi_mul(a.num, b.num);
+                    let den: BigInt = bi_mul(a.den, b.den);
+                    match num.len == 0 && num.overflow == 0 && den.overflow == 0 {
+                        true -> br_signed_zero(neg_sign),
+                        _ -> br_new(num, den)
+                    }
+                }
             }
         }
     }
