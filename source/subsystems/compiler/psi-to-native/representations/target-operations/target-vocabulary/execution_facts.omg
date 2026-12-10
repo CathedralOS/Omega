@@ -1,0 +1,398 @@
+// Callable reach and preparation roots used after the working program is gone.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary/src/facts/execution_facts.rs` 1:1.
+
+use {wire}/digest_encoder.omg as de;
+use {function_identity}/function_identity.omg as fi;
+
+// Domain tag: "omega.native-execution-facts.v2\0" (32 bytes including trailing NUL).
+public const NATIVE_EXECUTION_FACTS_DOMAIN: [u8; 32] = [
+    111u8,
+    109u8,
+    101u8,
+    103u8,
+    97u8,
+    46u8,
+    110u8,
+    97u8,
+    116u8,
+    105u8,
+    118u8,
+    101u8,
+    45u8,
+    101u8,
+    120u8,
+    101u8,
+    99u8,
+    117u8,
+    116u8,
+    105u8,
+    111u8,
+    110u8,
+    45u8,
+    102u8,
+    97u8,
+    99u8,
+    116u8,
+    115u8,
+    46u8,
+    118u8,
+    50u8,
+    0u8
+];
+
+// Validation error codes.
+public const EXEC_FACTS_OK: u8 = 0u8;
+public const EXEC_FACTS_ERR_MAIN_OMITS_ENTRY: u8 = 1u8;
+public const EXEC_FACTS_ERR_ENTRY_ROSTER_MISMATCH: u8 = 2u8;
+public const EXEC_FACTS_ERR_ENTRY_OMITS_SELF: u8 = 3u8;
+public const EXEC_FACTS_ERR_SUMMARY_UNORDERED: u8 = 4u8;
+public const EXEC_FACTS_ERR_FOREIGN_CALLER_OR_TARGETS: u8 = 5u8;
+
+public data NativeExecutionRoots [copy] {
+    psi: |fi|::TerminalPsiIdentity;
+    optimization_unit: [u8; 32];
+    work_schedule_marker: u64;
+    selection: [u8; 32];
+    budget_per_pass: [u64; 5];
+    entry: u64;
+}
+
+public data EntrySummarySpan [copy] {
+    entry: u64;
+    roots_start: u64;
+    roots_len: u64;
+    reached_start: u64;
+    reached_len: u64;
+    bytes_start: u64;
+    bytes_len: u64;
+}
+
+public data ExecutionFactsSealResult [copy] {
+    error: u8;
+    identity: [u8; 32];
+}
+
+// Check strictly increasing order on a `u64` slice.
+public machine is_strictly_ordered_u64(
+    rows: @[u64]
+) -> bool
+    terminates?
+{
+    transition rows.length <= 1u64 {
+        true -> true,
+        _ -> check(rows, 1u64)
+    }
+
+    machine check(
+        rows: @[u64],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                transition rows[i - 1u64] >= rows[i] {
+                    true -> false,
+                    _ -> check(rows, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Binary search for `target` in a strictly sorted `u64` slice.
+public machine contains_sorted_u64(
+    rows: @[u64],
+    target: u64
+) -> bool
+    terminates?
+{
+    search(rows, 0u64, rows.length, target)
+
+    machine search(
+        rows: @[u64],
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> bool
+        requires lo <= hi && hi <= rows.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u64 = rows[mid];
+                transition v == target {
+                    true -> true,
+                    _ -> {
+                        transition v < target {
+                            true -> search(rows, mid + 1u64, hi, target),
+                            _ -> search(rows, lo, mid, target)
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Linear two-pointer subset check `sub ⊆ sup` where both slices are strictly sorted.
+public machine is_sorted_subset_u64(
+    sub: @[u64],
+    sup: @[u64]
+) -> bool
+    terminates?
+{
+    scan(sub, sup, 0u64, 0u64)
+
+    machine scan(
+        sub: @[u64],
+        sup: @[u64],
+        si: u64,
+        pi: u64
+    ) -> bool
+        requires si <= sub.length && pi <= sup.length
+        terminates?
+    {
+        transition si < sub.length {
+            true -> {
+                transition pi < sup.length {
+                    true -> {
+                        let sv: u64 = sub[si];
+                        let pv: u64 = sup[pi];
+                        transition pv < sv {
+                            true -> scan(sub, sup, si, pi + 1u64),
+                            _ -> {
+                                transition pv == sv {
+                                    true -> scan(sub, sup, si + 1u64, pi + 1u64),
+                                    _ -> false
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Verify `entries` are strictly ordered by `entry` and equal to `main_roots \ {main_entry}`.
+public machine entry_roster_matches(
+    main_roots: @[u64],
+    main_entry: u64,
+    entries: @[EntrySummarySpan]
+) -> bool
+    terminates?
+{
+    scan(main_roots, main_entry, entries, 0u64, 0u64)
+
+    machine scan(
+        main_roots: @[u64],
+        main_entry: u64,
+        entries: @[EntrySummarySpan],
+        ri: u64,
+        ei: u64
+    ) -> bool
+        requires ri <= main_roots.length && ei <= entries.length
+        terminates?
+    {
+        transition ri < main_roots.length {
+            true -> {
+                let r: u64 = main_roots[ri];
+                transition r == main_entry {
+                    true -> scan(main_roots, main_entry, entries, ri + 1u64, ei),
+                    _ -> {
+                        transition ei < entries.length {
+                            true -> {
+                                transition entries[ei].entry == r {
+                                    true -> scan(main_roots, main_entry, entries, ri + 1u64, ei + 1u64),
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            _ -> {
+                ei == entries.length
+            }
+        }
+    }
+}
+
+// Binary search for `entry` in `entries`, returning index or `entries.length` if absent.
+public machine find_entry_summary(
+    entries: @[EntrySummarySpan],
+    entry: u64
+) -> u64
+    terminates?
+{
+    search(entries, 0u64, entries.length, entry)
+
+    machine search(
+        entries: @[EntrySummarySpan],
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> u64
+        requires lo <= hi && hi <= entries.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u64 = entries[mid].entry;
+                transition v == target {
+                    true -> mid,
+                    _ -> {
+                        transition v < target {
+                            true -> search(entries, mid + 1u64, hi, target),
+                            _ -> search(entries, lo, mid, target)
+                        }
+                    }
+                }
+            },
+            _ -> entries.length
+        }
+    }
+}
+
+// Validate execution facts invariants and compute exact v2 BLAKE3 identity.
+public machine seal_execution_facts(
+    enc: @mutable |de|::DomainDigestEncoder,
+    roots: NativeExecutionRoots,
+    main_roots: @[u64],
+    main_reached: @[u64],
+    main_bytes: @[u8],
+    entries: @[EntrySummarySpan],
+    entry_roots_pool: @[u64],
+    entry_reached_pool: @[u64],
+    entry_bytes_pool: @[u8]
+) -> ExecutionFactsSealResult
+    terminates?
+{
+    mutable zero: [u8; 32];
+    let main_ordered: bool = is_strictly_ordered_u64(main_roots) && is_strictly_ordered_u64(main_reached) && is_sorted_subset_u64(main_roots, main_reached);
+    transition !main_ordered {
+        true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_SUMMARY_UNORDERED, identity: zero },
+        _ -> {
+            transition !contains_sorted_u64(main_roots, roots.entry) {
+                true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_MAIN_OMITS_ENTRY, identity: zero },
+                _ -> {
+                    transition !entry_roster_matches(main_roots, roots.entry, entries) {
+                        true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_ENTRY_ROSTER_MISMATCH, identity: zero },
+                        _ -> {
+                            let entries_err: u8 = validate_entries(entries, entry_roots_pool, entry_reached_pool, entry_bytes_pool, 0u64);
+                            transition entries_err != EXEC_FACTS_OK {
+                                true -> ExecutionFactsSealResult { error: entries_err, identity: zero },
+                                _ -> {
+                                    let dig: [u8; 32] = hash_facts(enc, roots, main_bytes, entries, entry_bytes_pool);
+                                    ExecutionFactsSealResult { error: EXEC_FACTS_OK, identity: dig }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_entries(
+        entries: @[EntrySummarySpan],
+        roots_pool: @[u64],
+        reached_pool: @[u64],
+        bytes_pool: @[u8],
+        i: u64
+    ) -> u8
+        requires i <= entries.length
+        terminates?
+    {
+        transition i < entries.length {
+            true -> {
+                let e: EntrySummarySpan = entries[i];
+                let bounds_ok: bool = e.roots_start <= roots_pool.length && e.roots_len <= roots_pool.length - e.roots_start && e.reached_start <= reached_pool.length
+                    && e.reached_len <= reached_pool.length - e.reached_start && e.bytes_start <= bytes_pool.length && e.bytes_len <= bytes_pool.length - e.bytes_start;
+                transition !bounds_ok {
+                    true -> EXEC_FACTS_ERR_SUMMARY_UNORDERED,
+                    _ -> {
+                        let rs: @[u64] = roots_pool[e.roots_start..e.roots_start + e.roots_len];
+                        let rc: @[u64] = reached_pool[e.reached_start..e.reached_start + e.reached_len];
+                        let ok_ord: bool = is_strictly_ordered_u64(rs) && is_strictly_ordered_u64(rc) && is_sorted_subset_u64(rs, rc);
+                        transition !ok_ord {
+                            true -> EXEC_FACTS_ERR_SUMMARY_UNORDERED,
+                            _ -> {
+                                transition !contains_sorted_u64(rs, e.entry) {
+                                    true -> EXEC_FACTS_ERR_ENTRY_OMITS_SELF,
+                                    _ -> validate_entries(entries, roots_pool, reached_pool, bytes_pool, i + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> EXEC_FACTS_OK
+        }
+    }
+
+    machine hash_facts(
+        enc: @mutable |de|::DomainDigestEncoder,
+        roots: NativeExecutionRoots,
+        main_bytes: @[u8],
+        entries: @[EntrySummarySpan],
+        bytes_pool: @[u8]
+    ) -> [u8; 32]
+        terminates?
+    {
+        let dom: [u8; 32] = NATIVE_EXECUTION_FACTS_DOMAIN;
+        |de|::dde_init(enc, @dom[..]);
+        |de|::dde_raw(enc, @roots.psi.program_fingerprint[..]);
+        |de|::dde_u16(enc, roots.psi.vocabulary_marker);
+        |de|::dde_raw(enc, @roots.optimization_unit[..]);
+        |de|::dde_u64(enc, roots.work_schedule_marker);
+        |de|::dde_raw(enc, @roots.selection[..]);
+        |de|::dde_u64(enc, roots.budget_per_pass[0u64]);
+        |de|::dde_u64(enc, roots.budget_per_pass[1u64]);
+        |de|::dde_u64(enc, roots.budget_per_pass[2u64]);
+        |de|::dde_u64(enc, roots.budget_per_pass[3u64]);
+        |de|::dde_u64(enc, roots.budget_per_pass[4u64]);
+        |de|::dde_u64(enc, roots.entry);
+        |de|::dde_bytes(enc, main_bytes);
+        |de|::dde_u64(enc, entries.length);
+        hash_entries(enc, entries, bytes_pool, 0u64);
+        |de|::dde_finish(enc)
+    }
+
+    machine hash_entries(
+        enc: @mutable |de|::DomainDigestEncoder,
+        entries: @[EntrySummarySpan],
+        bytes_pool: @[u8],
+        i: u64
+    )
+        requires i <= entries.length
+        terminates?
+    {
+        transition i < entries.length {
+            true -> {
+                let e: EntrySummarySpan = entries[i];
+                transition e.bytes_start <= bytes_pool.length && e.bytes_len <= bytes_pool.length - e.bytes_start {
+                    true -> {
+                        |de|::dde_u64(enc, e.entry);
+                        |de|::dde_bytes(enc, bytes_pool[e.bytes_start..e.bytes_start + e.bytes_len]);
+                        hash_entries(enc, entries, bytes_pool, i + 1u64)
+                    },
+                    _ -> done()
+                }
+            },
+            _ -> done()
+        }
+
+        machine done() {
+        }
+    }
+}
