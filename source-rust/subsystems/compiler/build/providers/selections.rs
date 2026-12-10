@@ -478,12 +478,13 @@ impl SelectedProviderPlanFacts {
             ));
         }
         self.identities = identities.build();
-        resolutions.sort_by_cached_key(|resolution| {
-            (
-                self.identity_text(resolution.requirement_identity)
-                    .to_owned(),
-                resolution.provider_plan_report_identity,
-            )
+        resolutions.sort_by(|left, right| {
+            self.identity_text(left.requirement_identity)
+                .cmp(self.identity_text(right.requirement_identity))
+                .then_with(|| {
+                    left.provider_plan_report_identity
+                        .cmp(&right.provider_plan_report_identity)
+                })
         });
         for pair in resolutions.windows(2) {
             if pair[0].requirement_identity == pair[1].requirement_identity
@@ -509,7 +510,7 @@ impl SelectedProviderPlanFacts {
             if resolution
                 .resolved_row
                 .iter()
-                .any(|service| !resolution.upper_bound.contains(service))
+                .any(|service| resolution.upper_bound.binary_search(service).is_err())
             {
                 return Err(format!(
                     "installation reach for `{}` exceeds its declared upper bound",
@@ -564,12 +565,17 @@ impl SelectedProviderPlanFacts {
                 identities.intern(identity_text(row_identities, row.machine_identity));
         }
         self.identities = identities.build();
-        rows.sort_by_cached_key(|row| {
-            (
-                self.identity_text(row.requirement_identity).to_owned(),
-                row.provider_plan_report_identity,
-                self.identity_text(row.machine_identity).to_owned(),
-            )
+        rows.sort_by(|left, right| {
+            self.identity_text(left.requirement_identity)
+                .cmp(self.identity_text(right.requirement_identity))
+                .then_with(|| {
+                    left.provider_plan_report_identity
+                        .cmp(&right.provider_plan_report_identity)
+                })
+                .then_with(|| {
+                    self.identity_text(left.machine_identity)
+                        .cmp(self.identity_text(right.machine_identity))
+                })
         });
         for pair in rows.windows(2) {
             if pair[0].requirement_identity == pair[1].requirement_identity {
@@ -664,10 +670,14 @@ impl SelectedProviderPlanFacts {
         &self,
         requirement_identity: &str,
     ) -> Option<&SelectedRequirementSpecialization> {
-        let index = self.identities.index_of(requirement_identity)?;
-        self.specialized_requirement_rows
-            .iter()
-            .find(|row| row.requirement_identity == index)
+        let index = self
+            .specialized_requirement_rows
+            .binary_search_by(|row| {
+                self.identity_text(row.requirement_identity)
+                    .cmp(requirement_identity)
+            })
+            .ok()?;
+        Some(&self.specialized_requirement_rows[index])
     }
 
     pub fn specialized_requirement_rows_for_row<'a>(
@@ -786,10 +796,14 @@ impl SelectedProviderPlanFacts {
         &self,
         requirement: &str,
     ) -> Option<&SelectedExternalRequirementApplication> {
-        let index = self.identities.index_of(requirement)?;
-        self.external_requirement_applications
-            .iter()
-            .find(|row| row.requirement_identity == index)
+        let index = self
+            .external_requirement_applications
+            .binary_search_by(|row| {
+                self.identity_text(row.requirement_identity)
+                    .cmp(requirement)
+            })
+            .ok()?;
+        Some(&self.external_requirement_applications[index])
     }
 
     pub fn with_external_requirement_applications(
@@ -807,7 +821,10 @@ impl SelectedProviderPlanFacts {
                 identities.intern(identity_text(row_identities, row.requirement_identity));
         }
         self.identities = identities.build();
-        rows.sort_by_cached_key(|row| self.identity_text(row.requirement_identity).to_owned());
+        rows.sort_by(|left, right| {
+            self.identity_text(left.requirement_identity)
+                .cmp(self.identity_text(right.requirement_identity))
+        });
         for pair in rows.windows(2) {
             if pair[0].requirement_identity == pair[1].requirement_identity {
                 return Err(
@@ -869,16 +886,25 @@ impl SelectedProviderPlanFacts {
         requirement_identity: &str,
     ) -> Option<&InstallationReachResolution> {
         let requirement_identity = self.selected_requirement_identity(requirement_identity);
-        let req_index = self.identities.index_of(requirement_identity)?;
-        let mut matches = self
+        let start = self
             .installation_reach_resolutions
-            .iter()
-            .filter(|resolution| resolution.requirement_identity == req_index);
-        let resolution = matches.next()?;
-        if matches.next().is_some() {
+            .partition_point(|resolution| {
+                self.identity_text(resolution.requirement_identity) < requirement_identity
+            });
+        let first = self.installation_reach_resolutions.get(start)?;
+        if self.identity_text(first.requirement_identity) != requirement_identity {
             return None;
         }
-        Some(resolution)
+        if self
+            .installation_reach_resolutions
+            .get(start + 1)
+            .is_some_and(|next| {
+                self.identity_text(next.requirement_identity) == requirement_identity
+            })
+        {
+            return None;
+        }
+        Some(first)
     }
 
     fn installation_reach_resolution_for_plan(
@@ -887,13 +913,19 @@ impl SelectedProviderPlanFacts {
         requirement_identity: &str,
     ) -> Option<&InstallationReachResolution> {
         let requirement_identity = self.selected_requirement_identity(requirement_identity);
-        let req_index = self.identities.index_of(requirement_identity)?;
-        self.installation_reach_resolutions
-            .iter()
-            .find(|resolution| {
-                resolution.provider_plan_report_identity == provider_plan_report_identity
-                    && resolution.requirement_identity == req_index
+        let index = self
+            .installation_reach_resolutions
+            .binary_search_by(|resolution| {
+                self.identity_text(resolution.requirement_identity)
+                    .cmp(requirement_identity)
+                    .then_with(|| {
+                        resolution
+                            .provider_plan_report_identity
+                            .cmp(&provider_plan_report_identity)
+                    })
             })
+            .ok()?;
+        Some(&self.installation_reach_resolutions[index])
     }
 
     /// Resolve every root dependency against this exact selected installation.
@@ -994,11 +1026,16 @@ impl SelectedProviderPlanFacts {
             return Ok(row);
         }
         let selected_identity = self.selected_requirement_identity(requirement_identity);
+        let start = self
+            .installation_reach_resolutions
+            .partition_point(|resolution| {
+                self.identity_text(resolution.requirement_identity) < selected_identity
+            });
         if self
             .installation_reach_resolutions
-            .iter()
-            .any(|resolution| {
-                self.identities.text(resolution.requirement_identity) == Some(selected_identity)
+            .get(start)
+            .is_some_and(|resolution| {
+                self.identity_text(resolution.requirement_identity) == selected_identity
             })
         {
             return Err(format!(

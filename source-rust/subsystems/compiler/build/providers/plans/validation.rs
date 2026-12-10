@@ -215,13 +215,17 @@ impl fmt::Display for PlanValidationError<'_> {
                 f.write_str("selected provider has incomplete external row declarations")
             }
             Self::InvalidAppliedReceiverRoster { plan, reason } => {
-                write!(f, "plan `{plan}` has an invalid applied receiver roster: {reason}")
+                write!(
+                    f,
+                    "plan `{plan}` has an invalid applied receiver roster: {reason}"
+                )
             }
-            Self::EmptySelectionName => {
-                f.write_str("provider plan has no exact selection name")
-            }
+            Self::EmptySelectionName => f.write_str("provider plan has no exact selection name"),
             Self::EmptyBoundarySlotIdentity { plan } => {
-                write!(f, "plan `{plan}` schema has no exact boundary-slot identity")
+                write!(
+                    f,
+                    "plan `{plan}` schema has no exact boundary-slot identity"
+                )
             }
             Self::EmptyCallingPlanCommitment(ctx) => {
                 write!(f, "{ctx} retains an empty calling-plan commitment")
@@ -261,10 +265,16 @@ impl fmt::Display for PlanValidationError<'_> {
                 "{context} parameter {parameter_index} has no exact semantic type identity"
             ),
             Self::ProgressPremiseWithoutTermination(ctx) => {
-                write!(f, "{ctx} retains a progress premise without a termination guarantee")
+                write!(
+                    f,
+                    "{ctx} retains a progress premise without a termination guarantee"
+                )
             }
             Self::ProgressPremiseEmptyProfile(ctx) => {
-                write!(f, "{ctx} has a progress premise with no exact profile identity")
+                write!(
+                    f,
+                    "{ctx} has a progress premise with no exact profile identity"
+                )
             }
             Self::ProgressPremiseNoEstablishmentRoute { context, profile } => write!(
                 f,
@@ -341,10 +351,16 @@ impl fmt::Display for PlanValidationError<'_> {
                 write!(f, "{ctx} retains a result claim without a real result")
             }
             Self::ResultClaimMissingDomain(ctx) => {
-                write!(f, "{ctx} result claim has no exact semantic domain identity")
+                write!(
+                    f,
+                    "{ctx} result claim has no exact semantic domain identity"
+                )
             }
             Self::ResultClaimNotBornStrict { context, domain } => {
-                write!(f, "{context} result claim for domain `{domain}` is not born-strict")
+                write!(
+                    f,
+                    "{context} result claim for domain `{domain}` is not born-strict"
+                )
             }
             Self::ResultClaimsNotStrictlyIncreasing { context, index } => write!(
                 f,
@@ -358,16 +374,28 @@ impl fmt::Display for PlanValidationError<'_> {
                 write!(f, "{context}: {reason}")
             }
             Self::DuplicateSelectedRequirement { plan, requirement } => {
-                write!(f, "plan `{plan}` repeats selected requirement `{requirement}`")
+                write!(
+                    f,
+                    "plan `{plan}` repeats selected requirement `{requirement}`"
+                )
             }
             Self::RowMissingDeclaredMethodCoordinate { plan, method } => {
-                write!(f, "plan `{plan}` row `{method}` has no declared method coordinate")
+                write!(
+                    f,
+                    "plan `{plan}` row `{method}` has no declared method coordinate"
+                )
             }
             Self::RowMissingNativeApplicationAbi { plan, method } => {
-                write!(f, "plan `{plan}` row `{method}` has no exact native application ABI")
+                write!(
+                    f,
+                    "plan `{plan}` row `{method}` has no exact native application ABI"
+                )
             }
             Self::RowMissingRequirementIdentity { plan, method } => {
-                write!(f, "plan `{plan}` row `{method}` has no exact requirement identity")
+                write!(
+                    f,
+                    "plan `{plan}` row `{method}` has no exact requirement identity"
+                )
             }
             Self::RowNoncanonicalLifetimePartition { plan, method } => write!(
                 f,
@@ -403,13 +431,19 @@ impl fmt::Display for PlanValidationError<'_> {
                 plan,
                 method,
                 index,
-            } => write!(f, "plan `{plan}` row `{method}` vtable slot index {index} is negative"),
+            } => write!(
+                f,
+                "plan `{plan}` row `{method}` vtable slot index {index} is negative"
+            ),
             Self::TableFieldMissingTable { trait_name, method } => write!(
                 f,
                 "external leaf for `{trait_name}::{method}` uses a table field, but its first parameter is not a readable borrow of a data declaration"
             ),
             Self::RowTableMissingField { plan, method } => {
-                write!(f, "plan `{plan}` row `{method}` table binding has no exact field identity")
+                write!(
+                    f,
+                    "plan `{plan}` row `{method}` table binding has no exact field identity"
+                )
             }
             Self::RowCheckedAdapterMissingMachine { plan, method } => write!(
                 f,
@@ -441,7 +475,9 @@ impl fmt::Display for PlanValidationError<'_> {
 
 pub(super) fn validate_against_schema(plan: &ProviderPlan) -> Vec<String> {
     let mut errors = collect_candidate_errors(plan);
-    let trait_name = plan.schema.identity_text(plan.schema.declaration.trait_name);
+    let trait_name = plan
+        .schema
+        .identity_text(plan.schema.declaration.trait_name);
     for method in &plan.schema.declaration.methods {
         let count = plan
             .rows
@@ -473,7 +509,9 @@ pub(super) fn validate_candidate_against_schema(plan: &ProviderPlan) -> Vec<Stri
 
 fn collect_candidate_errors(plan: &ProviderPlan) -> Vec<PlanValidationError<'_>> {
     let mut errors = Vec::new();
-    let trait_name = plan.schema.identity_text(plan.schema.declaration.trait_name);
+    let trait_name = plan
+        .schema
+        .identity_text(plan.schema.declaration.trait_name);
     if plan
         .provider_declaration
         .as_ref()
@@ -582,16 +620,26 @@ fn collect_candidate_errors(plan: &ProviderPlan) -> Vec<PlanValidationError<'_>>
                     profile: &premise.profile,
                 });
             }
-            let mut normalized_routes = premise.establishment_routes.clone();
-            normalized_routes.sort_by(|left, right| {
-                left.kind.cmp(&right.kind).then_with(|| {
-                    plan.schema
-                        .identity_text(left.requirement_identity)
-                        .cmp(plan.schema.identity_text(right.requirement_identity))
-                })
-            });
-            normalized_routes.dedup();
-            if normalized_routes.len() != premise.establishment_routes.len() {
+            let has_duplicate_route = if premise.establishment_routes.len() <= 1 {
+                false
+            } else if premise.establishment_routes.len() <= 16 {
+                premise
+                    .establishment_routes
+                    .iter()
+                    .enumerate()
+                    .any(|(i, route)| premise.establishment_routes[i + 1..].contains(route))
+            } else {
+                let mut route_refs = premise.establishment_routes.iter().collect::<Vec<_>>();
+                route_refs.sort_unstable_by(|left, right| {
+                    left.kind.cmp(&right.kind).then_with(|| {
+                        plan.schema
+                            .identity_text(left.requirement_identity)
+                            .cmp(plan.schema.identity_text(right.requirement_identity))
+                    })
+                });
+                route_refs.windows(2).any(|pair| pair[0] == pair[1])
+            };
+            if has_duplicate_route {
                 errors.push(PlanValidationError::ProgressPremiseDuplicateRoute {
                     context: context(),
                     profile: &premise.profile,
@@ -735,20 +783,32 @@ fn collect_candidate_errors(plan: &ProviderPlan) -> Vec<PlanValidationError<'_>>
             });
         }
     }
-    let mut selected_requirements = plan
-        .rows
-        .iter()
-        .map(|row| row.requirement_identity)
-        .collect::<Vec<_>>();
-    selected_requirements.sort_unstable();
-    for pair in selected_requirements
-        .windows(2)
-        .filter(|pair| pair[0] == pair[1])
-    {
-        errors.push(PlanValidationError::DuplicateSelectedRequirement {
-            plan: &plan.name,
-            requirement: plan.identities.text(pair[0]),
-        });
+    if plan.rows.len() > 1 {
+        let mut stack_buf = [plan.rows[0].requirement_identity; 32];
+        let mut heap_buf;
+        let selected_requirements: &mut [_] = if plan.rows.len() <= stack_buf.len() {
+            for (slot, row) in stack_buf.iter_mut().zip(&plan.rows) {
+                *slot = row.requirement_identity;
+            }
+            &mut stack_buf[..plan.rows.len()]
+        } else {
+            heap_buf = plan
+                .rows
+                .iter()
+                .map(|row| row.requirement_identity)
+                .collect::<Vec<_>>();
+            &mut heap_buf
+        };
+        selected_requirements.sort_unstable();
+        for pair in selected_requirements
+            .windows(2)
+            .filter(|pair| pair[0] == pair[1])
+        {
+            errors.push(PlanValidationError::DuplicateSelectedRequirement {
+                plan: &plan.name,
+                requirement: plan.identities.text(pair[0]),
+            });
+        }
     }
     for row in &plan.rows {
         if !row.declared_requirement_identity.is_valid()
@@ -782,9 +842,10 @@ fn collect_candidate_errors(plan: &ProviderPlan) -> Vec<PlanValidationError<'_>>
                 method: &row.method,
             });
         }
-        if application_identity::type_identity::normalize_requirement_lifetime_partition(
-            &row.requirement_lifetime_partition,
-        ) != row.requirement_lifetime_partition
+        if !row.requirement_lifetime_partition.is_empty()
+            && application_identity::type_identity::normalize_requirement_lifetime_partition(
+                &row.requirement_lifetime_partition,
+            ) != row.requirement_lifetime_partition
         {
             errors.push(PlanValidationError::RowNoncanonicalLifetimePartition {
                 plan: &plan.name,
