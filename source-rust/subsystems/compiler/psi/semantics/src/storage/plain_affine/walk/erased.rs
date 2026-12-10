@@ -34,6 +34,9 @@ fn observations(terms: &[ScalarTerm]) -> impl Iterator<Item = (PlaceId, &[Segmen
 pub(super) fn sources(machine: &TerminalMachine) -> Result<Vec<Option<bool>>, Error> {
     let mut tracked = Vec::new();
     let mut add = |terms: &[ScalarTerm]| -> Result<(), Error> {
+        if terms.is_empty() {
+            return Ok(());
+        }
         for (root, _) in observations(terms) {
             let row = index(root.get())?;
             if row >= machine.structural_places.len() {
@@ -107,6 +110,9 @@ impl Analysis<'_> {
         arguments: &[ScalarTerm],
         site: Site,
     ) -> Result<(), Error> {
+        if arguments.is_empty() {
+            return Ok(());
+        }
         for (place, path) in observations(arguments) {
             let Some(root) = self.root(place)? else {
                 continue;

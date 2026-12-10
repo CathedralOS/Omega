@@ -636,28 +636,33 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    pub(super) fn resolve_affine_indices(&mut self, path: &[AffineSegment]) -> Vec<AffineSegment> {
+    pub(super) fn resolve_affine_indices<'p>(
+        &mut self,
+        path: &'p [AffineSegment],
+    ) -> std::borrow::Cow<'p, [AffineSegment]> {
         let (Some(body), Some((block, _))) = (self.body, self.position) else {
-            return path.to_vec();
+            return std::borrow::Cow::Borrowed(path);
         };
         if !path
             .iter()
             .any(|segment| matches!(segment, AffineSegment::RuntimeIndex(_)))
         {
-            return path.to_vec();
+            return std::borrow::Cow::Borrowed(path);
         }
         let relations = self
             .index_relations
             .get_or_insert_with(|| IndexRelations::with_module(body, self.module));
-        path.iter()
-            .map(|segment| match segment {
-                AffineSegment::RuntimeIndex(selector) => relations
-                    .fixed_value(block, *selector)
-                    .map(|index| AffineSegment::Static(Segment::FixedIndex(index)))
-                    .unwrap_or(*segment),
-                other => *other,
-            })
-            .collect()
+        std::borrow::Cow::Owned(
+            path.iter()
+                .map(|segment| match segment {
+                    AffineSegment::RuntimeIndex(selector) => relations
+                        .fixed_value(block, *selector)
+                        .map(|index| AffineSegment::Static(Segment::FixedIndex(index)))
+                        .unwrap_or(*segment),
+                    other => *other,
+                })
+                .collect(),
+        )
     }
 
     pub(super) fn vacate_contents(

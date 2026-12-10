@@ -1,0 +1,393 @@
+// 1:1 port of `storage/plain_affine/regions/regions.rs`:
+// `Region` availability/mode/partition/intersection, `Decomposition`, `Root`,
+// and `State::meet` active-order agreement & erased-source retirement.
+//
+// Mode:
+//   0 = Value
+//   1 = Initializing
+//   2 = Components
+
+public data ChildSlot [copy] {
+    segment: u64;
+    available: bool;
+}
+
+public data RegionFlat [copy] {
+    mode: u64;
+    partition_count: u64;
+    base: bool;
+    whole: bool;
+    unavailable_children: u64;
+    child_len: u64;
+    children: [ChildSlot; 8];
+}
+
+public machine region_new(
+    available: bool
+) -> RegionFlat
+    ensures result.child_len <= 8u64
+{
+    let z: ChildSlot = ChildSlot { segment: 0u64, available: true };
+    mutable arr: [ChildSlot; 8];
+    arr[0u64] = z;
+    arr[1u64] = z;
+    arr[2u64] = z;
+    arr[3u64] = z;
+    arr[4u64] = z;
+    arr[5u64] = z;
+    arr[6u64] = z;
+    arr[7u64] = z;
+    RegionFlat {
+        mode: 0u64,
+        partition_count: 0u64,
+        base: available,
+        whole: available,
+        unavailable_children: 0u64,
+        child_len: 0u64,
+        children: arr
+    }
+}
+
+public machine region_new_initializing(
+) -> RegionFlat
+    ensures result.child_len <= 8u64
+{
+    let base_reg: RegionFlat = region_new(true);
+    RegionFlat {
+        mode: 1u64,
+        partition_count: 0u64,
+        base: true,
+        whole: false,
+        unavailable_children: 0u64,
+        child_len: 0u64,
+        children: base_reg.children
+    }
+}
+
+machine find_child_loop(
+    children: [ChildSlot; 8],
+    len: u64,
+    seg: u64,
+    idx: u64
+) -> u64
+    requires len <= 8u64
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> 999u64,
+        false -> {
+            transition (children[idx].segment == seg) {
+                true -> idx,
+                false -> find_child_loop(children, len, seg, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine region_available_root(
+    r: RegionFlat
+) -> bool {
+    r.whole
+}
+
+public machine region_tag_available_root(
+    r: RegionFlat
+) -> bool {
+    r.mode == 0u64 && r.base
+}
+
+public machine region_moved_whole_root(
+    r: RegionFlat
+) -> bool {
+    (!r.base) && r.child_len == 0u64
+}
+
+public machine region_available_child(
+    r: RegionFlat,
+    seg: u64
+) -> bool
+    requires r.child_len <= 8u64
+{
+    let pos: u64 = find_child_loop(r.children, r.child_len, seg, 0u64);
+    transition (pos < r.child_len) {
+        true -> r.children[pos].available,
+        false -> r.base
+    }
+}
+
+machine count_unavail_children_loop(
+    children: [ChildSlot; 8],
+    len: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires len <= 8u64
+    requires idx <= len
+    requires acc <= idx
+    ensures result <= 8u64
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> acc,
+        false -> {
+            transition (children[idx].available) {
+                true -> count_unavail_children_loop(children, len, idx + 1u64, acc),
+                false -> count_unavail_children_loop(children, len, idx + 1u64, acc + 1u64)
+            }
+        }
+    }
+}
+
+machine refresh_region(
+    mode: u64,
+    partition_count: u64,
+    base: bool,
+    child_len: u64,
+    children: [ChildSlot; 8]
+) -> RegionFlat
+    requires child_len <= 8u64
+    ensures result.child_len <= 8u64
+{
+    let unavail: u64 = count_unavail_children_loop(children, child_len, 0u64, 0u64);
+    let promotes: bool = mode == 1u64 && base && unavail == 0u64;
+    transition (promotes) {
+        true ->
+            RegionFlat {
+                mode: 0u64,
+                partition_count: partition_count,
+                base: base,
+                whole: true,
+                unavailable_children: 0u64,
+                child_len: child_len,
+                children: children
+            },
+        false ->
+            RegionFlat {
+                mode: mode,
+                partition_count: partition_count,
+                base: base,
+                whole: mode == 0u64 && base && unavail == 0u64,
+                unavailable_children: unavail,
+                child_len: child_len,
+                children: children
+            }
+    }
+}
+
+machine shift_children_left_loop(
+    children: [ChildSlot; 8],
+    len: u64,
+    pos: u64
+) -> [ChildSlot; 8]
+    requires len <= 8u64
+    requires pos <= len
+    terminates by len - pos
+{
+    transition (len <= 1u64 || pos >= len - 1u64) {
+        true -> children,
+        false -> {
+            mutable next: [ChildSlot; 8] = children;
+            next[pos] = children[pos + 1u64];
+            shift_children_left_loop(next, len, pos + 1u64)
+        }
+    }
+}
+
+// Mirrors `Region::replace_with` for a direct child: updates or prunes when equal to `base`.
+public machine region_set_child(
+    r: RegionFlat,
+    seg: u64,
+    available: bool
+) -> RegionFlat
+    requires r.child_len <= 8u64
+    ensures result.child_len <= 8u64
+{
+    let pos: u64 = find_child_loop(r.children, r.child_len, seg, 0u64);
+    transition (pos < r.child_len) {
+        true -> {
+            transition (available == r.base) {
+                true -> {
+                    let shifted: [ChildSlot; 8] = shift_children_left_loop(r.children, r.child_len, pos);
+                    refresh_region(r.mode, r.partition_count, r.base, r.child_len - 1u64, shifted)
+                },
+                false -> {
+                    mutable updated: [ChildSlot; 8] = r.children;
+                    updated[pos] = ChildSlot { segment: seg, available: available };
+                    refresh_region(r.mode, r.partition_count, r.base, r.child_len, updated)
+                }
+            }
+        },
+        false -> {
+            transition (available == r.base || r.child_len >= 8u64) {
+                true -> r,
+                false -> {
+                    mutable inserted: [ChildSlot; 8] = r.children;
+                    inserted[r.child_len] = ChildSlot { segment: seg, available: available };
+                    refresh_region(r.mode, r.partition_count, r.base, r.child_len + 1u64, inserted)
+                }
+            }
+        }
+    }
+}
+
+public machine region_partition_root(
+    r: RegionFlat
+) -> RegionFlat
+    requires r.child_len <= 8u64
+    ensures result.child_len <= 8u64
+{
+    transition (r.mode == 2u64) {
+        true ->
+            RegionFlat {
+                mode: 2u64,
+                partition_count: r.partition_count,
+                base: r.base,
+                whole: false,
+                unavailable_children: r.unavailable_children,
+                child_len: r.child_len,
+                children: r.children
+            },
+        false -> {
+            transition (r.partition_count < 1000u64) {
+                true ->
+                    RegionFlat {
+                        mode: 2u64,
+                        partition_count: r.partition_count + 1u64,
+                        base: r.base,
+                        whole: false,
+                        unavailable_children: r.unavailable_children,
+                        child_len: r.child_len,
+                        children: r.children
+                    },
+                false -> r
+            }
+        }
+    }
+}
+
+machine apply_other_vacancies_loop(
+    acc: RegionFlat,
+    other: RegionFlat,
+    idx: u64
+) -> RegionFlat
+    requires acc.child_len <= 8u64
+    requires other.child_len <= 8u64
+    requires idx <= other.child_len
+    ensures result.child_len <= 8u64
+    terminates by other.child_len - idx
+{
+    transition (idx >= other.child_len) {
+        true -> acc,
+        false -> {
+            let c: ChildSlot = other.children[idx];
+            transition (c.available) {
+                true -> apply_other_vacancies_loop(acc, other, idx + 1u64),
+                false -> apply_other_vacancies_loop(region_set_child(acc, c.segment, false), other, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `Region::intersection` with the `other.whole` fast path and initialization preservation.
+public machine region_intersection(
+    mine: RegionFlat,
+    other: RegionFlat
+) -> RegionFlat
+    requires mine.child_len <= 8u64
+    requires other.child_len <= 8u64
+    ensures result.child_len <= 8u64
+{
+    transition (other.whole) {
+        true -> mine,
+        false -> {
+            transition (!other.base) {
+                true -> {
+                    let cleared: RegionFlat = region_new(false);
+                    transition (other.mode == 1u64) {
+                        true ->
+                            RegionFlat {
+                                mode: 1u64,
+                                partition_count: mine.partition_count,
+                                base: false,
+                                whole: false,
+                                unavailable_children: 0u64,
+                                child_len: 0u64,
+                                children: cleared.children
+                            },
+                        false -> cleared
+                    }
+                },
+                false -> {
+                    let merged: RegionFlat = apply_other_vacancies_loop(mine, other, 0u64);
+                    transition (other.mode == 1u64 && (!merged.whole)) {
+                        true ->
+                            RegionFlat {
+                                mode: 1u64,
+                                partition_count: merged.partition_count,
+                                base: merged.base,
+                                whole: false,
+                                unavailable_children: merged.unavailable_children,
+                                child_len: merged.child_len,
+                                children: merged.children
+                            },
+                        false -> merged
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors zero-second-Vec active-place order comparison in `State::meet`.
+machine check_other_active_matches_loop(
+    kept_mine: @[u64],
+    other_active: @[u64],
+    other_live_flags: @[bool],
+    o_idx: u64,
+    m_idx: u64
+) -> bool
+    requires o_idx <= other_active.length
+    requires other_active.length == other_live_flags.length
+    requires m_idx <= kept_mine.length
+    terminates by other_active.length - o_idx
+{
+    transition (o_idx >= other_active.length) {
+        true -> {
+            m_idx == kept_mine.length
+        },
+        false -> {
+            transition (other_live_flags[o_idx]) {
+                false -> check_other_active_matches_loop(kept_mine, other_active, other_live_flags, o_idx + 1u64, m_idx),
+                true -> {
+                    transition (m_idx < kept_mine.length && kept_mine[m_idx] == other_active[o_idx]) {
+                        true -> check_other_active_matches_loop(kept_mine, other_active, other_live_flags, o_idx + 1u64, m_idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine active_orders_agree(
+    kept_mine: @[u64],
+    other_active: @[u64],
+    other_live_flags: @[bool]
+) -> bool {
+    transition (other_active.length == other_live_flags.length) {
+        false -> false,
+        true -> check_other_active_matches_loop(kept_mine, other_active, other_live_flags, 0u64, 0u64)
+    }
+}
+
+// Mirrors `Root::can_dispose_remaining_fields`:
+// shape_kind: 0=Record, 1=Sum, 2=Mixed, 3=Other
+public machine can_dispose_remaining_fields(
+    is_linear: bool,
+    owns_linear_claim: bool,
+    has_nominal_cleanup: bool,
+    shape_kind: u64
+) -> bool {
+    (!is_linear) && (!owns_linear_claim) && (!has_nominal_cleanup) && shape_kind <= 2u64
+}

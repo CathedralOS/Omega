@@ -433,23 +433,30 @@ impl Region {
         if self.partition_count == 0 {
             return true;
         }
+        let mut prefix = Vec::new();
         let mut mine = Vec::new();
         let mut theirs = Vec::new();
-        self.partitions(&mut Vec::new(), &mut mine);
-        other.partitions(&mut Vec::new(), &mut theirs);
+        self.partitions(&mut prefix, &mut mine);
+        prefix.clear();
+        other.partitions(&mut prefix, &mut theirs);
         mine == theirs
     }
 
     /// What both regions hold available: every part either has vacated is
     /// vacant.
     pub(super) fn intersection(&self, other: &Region) -> Region {
+        if other.whole || self == other {
+            return self.clone();
+        }
         let mut both = self.clone();
+        let mut prefix = Vec::new();
         let mut vacated = Vec::new();
-        other.vacancies(&mut Vec::new(), &mut vacated);
+        other.vacancies(&mut prefix, &mut vacated);
         for path in vacated {
             both.set_with(&path, false, &mut static_index_relation);
         }
-        other.preserve_initializations(&mut Vec::new(), &mut both);
+        prefix.clear();
+        other.preserve_initializations(&mut prefix, &mut both);
         both
     }
 
@@ -624,17 +631,24 @@ impl State {
                 _ => Ok(None),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let owned = |active: &[PlaceId]| -> Result<Vec<PlaceId>, Error> {
-            let mut kept = Vec::new();
-            for place in active {
-                if regions[index(place.get())?].is_some() {
-                    kept.push(*place);
-                }
+        let mut active = Vec::with_capacity(self.active.len());
+        for &place in &self.active {
+            if regions[index(place.get())?].is_some() {
+                active.push(place);
             }
-            Ok(kept)
-        };
-        let active = owned(&self.active)?;
-        if active != owned(&other.active)? {
+        }
+        let mut matched = 0usize;
+        for &place in &other.active {
+            if regions[index(place.get())?].is_some() {
+                if active.get(matched) != Some(&place) {
+                    return Err(Error::unsupported(
+                        "owned homes established in different orders at a reconvergence",
+                    ));
+                }
+                matched += 1;
+            }
+        }
+        if matched != active.len() {
             return Err(Error::unsupported(
                 "owned homes established in different orders at a reconvergence",
             ));

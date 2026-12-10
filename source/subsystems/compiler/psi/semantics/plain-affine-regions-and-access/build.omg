@@ -1,0 +1,8 @@
+use plain_affine_regions_and_access_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_plain_affine_regions_and_access" };
+    _ = builder.tests.group::<|tests|::PlainAffineRegionsAndAccessTests::run>();
+}
