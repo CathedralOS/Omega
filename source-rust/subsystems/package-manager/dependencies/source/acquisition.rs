@@ -27,7 +27,6 @@ use build_consent::source_acquisition::{
     ExternalLocalLineage, ExternalSourceContext, GitCommitId, GitTreeId, ImmutableSourceResolution,
     LocalSourceLimits, ResolvedGitSource, SourceContentDigest, SourceLineage,
 };
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -35,14 +34,21 @@ use std::sync::Arc;
 /// Only an authored dependency request can install a member in a subject's own graph.
 pub(crate) struct LocalWorkspaceMembers {
     pub(crate) catalog: CapturedLocalSource,
-    pub(crate) members: BTreeMap<PathBuf, AcquiredBuildSource>,
+    pub(crate) members: Vec<(PathBuf, AcquiredBuildSource)>,
 }
 
 impl LocalWorkspaceMembers {
+    pub(crate) fn get(&self, path: &Path) -> Option<&AcquiredBuildSource> {
+        self.members
+            .binary_search_by(|(entry, _)| entry.as_path().cmp(path))
+            .ok()
+            .map(|pos| &self.members[pos].1)
+    }
+
     fn requested(&self, root: &Path) -> Option<AcquiredBuildSource> {
         let relative = root.strip_prefix(self.catalog.canonical_live_root()).ok()?;
         let selected = self.catalog.tree().canonicalize(relative).ok()?;
-        self.members.get(&selected).cloned()
+        self.get(&selected).cloned()
     }
 }
 
@@ -790,7 +796,7 @@ impl AcquiredBuildSource {
         let entries = returned.require_source_acquisition(self.source_capture())?;
         let mut source =
             self.declare_requests(returned.declaration(), returned.source_requests())?;
-        source.backings = returned.dependency_backings();
+        source.backings = returned.dependency_backings().into_iter().collect();
         source.custody.build_entries = entries.clone();
         Ok(source)
     }
@@ -801,7 +807,7 @@ impl AcquiredBuildSource {
     ) -> Result<DeclaredBuildSource, String> {
         let entries = result.require_source_acquisition(self.source_capture())?;
         let mut source = self.declare_requests(result.declaration(), result.source_requests())?;
-        source.backings = result.dependency_backings();
+        source.backings = result.dependency_backings().into_iter().collect();
         source.custody.build_entries = entries.clone();
         Ok(source)
     }

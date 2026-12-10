@@ -6,6 +6,7 @@ use closure_graph.omg as cg;
 use reconcile.omg as rec;
 use source_acquisition.omg as sa;
 use review_and_proposal.omg as rp;
+use project_workspace.omg as pw;
 
 public data PackageManagerTestBufs {
     occ_ws: |oc|::OccurrenceWorkspace;
@@ -25,6 +26,12 @@ public data PackageManagerTestBufs {
     seen_roles: [|rp|::SeenRoleRow; 8];
     snap_changes: [|rp|::SnapshotChangeRow; 8];
     build_reqs: [|rp|::RestrictedBuildRequestRow; 8];
+    pw_aliases: [|pw|::IssuedAliasRow; 8];
+    pw_paths: [u64; 8];
+    pw_names: [u64; 8];
+    pw_bundled: [|pw|::BundledCatalogRow; 8];
+    pw_occ_aliases: [|pw|::AliasEntryRow; 8];
+    pw_host_roles: [u64; 8];
 }
 
 public data PackageManagerTestFn = machine(bufs: @mutable PackageManagerTestBufs) crashes? Trap terminates?;
@@ -881,4 +888,149 @@ public machine test_two_pointer_snapshot_patch_merge(
     assert_true(bufs.snap_changes[0].path_hash == 20u64 && bufs.snap_changes[0].change_kind == |rp|::PATCH_MODIFIED);
     assert_true(bufs.snap_changes[1].path_hash == 30u64 && bufs.snap_changes[1].change_kind == |rp|::PATCH_REMOVED);
     assert_true(bufs.snap_changes[2].path_hash == 40u64 && bufs.snap_changes[2].change_kind == |rp|::PATCH_ADDED);
+}
+
+public machine test_successor_demands_and_workspace_roster(
+    bufs: @mutable PackageManagerTestBufs
+)
+    satisfies PackageManagerTests::run
+    crashes? Trap
+    terminates?
+{
+    let prepared: [|pw|::PreparedRequestRow; 3] = [
+        |pw|::PreparedRequestRow {
+            purpose: |pw|::PURPOSE_PRODUCT,
+            ordinal: 0u64,
+            settled_identity: 101u64
+        },
+        |pw|::PreparedRequestRow {
+            purpose: |pw|::PURPOSE_PRODUCT,
+            ordinal: 1u64,
+            settled_identity: 102u64
+        },
+        |pw|::PreparedRequestRow {
+            purpose: |pw|::PURPOSE_BUILD,
+            ordinal: 0u64,
+            settled_identity: 201u64
+        }
+    ];
+    let ok_demands: [|pw|::DemandedSourceRow; 2] = [
+        |pw|::DemandedSourceRow {
+            purpose: |pw|::PURPOSE_PRODUCT,
+            request_ordinal: 1u64,
+            expected_identity: 102u64
+        },
+        |pw|::DemandedSourceRow {
+            purpose: |pw|::PURPOSE_BUILD,
+            request_ordinal: 0u64,
+            expected_identity: 201u64
+        }
+    ];
+    assert_true(|pw|::validate_successor_demands(@prepared[..], @ok_demands[..]) == |pw|::PW_OK);
+
+    let bad_id_demands: [|pw|::DemandedSourceRow; 1] = [|pw|::DemandedSourceRow { purpose: |pw|::PURPOSE_PRODUCT, request_ordinal: 0u64, expected_identity: 999u64 }];
+    assert_true(|pw|::validate_successor_demands(@prepared[..], @bad_id_demands[..]) == |pw|::PW_ERR_DEMAND_MISMATCH);
+
+    let missing_demands: [|pw|::DemandedSourceRow; 1] = [|pw|::DemandedSourceRow { purpose: |pw|::PURPOSE_BUILD, request_ordinal: 2u64, expected_identity: 201u64 }];
+    assert_true(|pw|::validate_successor_demands(@prepared[..], @missing_demands[..]) == |pw|::PW_ERR_UNPREPARED_DEMAND);
+
+    // Same alias across Product and Build purposes is allowed; duplicate within same purpose is rejected.
+    let ok_issued: [|pw|::IssuedAliasRow; 3] = [
+        |pw|::IssuedAliasRow { purpose: |pw|::PURPOSE_PRODUCT, alias_hash: 42u64 },
+        |pw|::IssuedAliasRow { purpose: |pw|::PURPOSE_BUILD, alias_hash: 42u64 },
+        |pw|::IssuedAliasRow { purpose: |pw|::PURPOSE_PRODUCT, alias_hash: 43u64 }
+    ];
+    assert_true(|pw|::validate_successor_aliases(@ok_issued[..], 3u64, @mutable bufs.pw_aliases[..]) == |pw|::PW_OK);
+    assert_true(|pw|::validate_successor_aliases(@ok_issued[..], 2u64, @mutable bufs.pw_aliases[..]) == |pw|::PW_ERR_PREPARED_COUNT_MISMATCH);
+
+    let dup_issued: [|pw|::IssuedAliasRow; 2] = [
+        |pw|::IssuedAliasRow { purpose: |pw|::PURPOSE_PRODUCT, alias_hash: 42u64 },
+        |pw|::IssuedAliasRow { purpose: |pw|::PURPOSE_PRODUCT, alias_hash: 42u64 }
+    ];
+    assert_true(|pw|::validate_successor_aliases(@dup_issued[..], 2u64, @mutable bufs.pw_aliases[..]) == |pw|::PW_ERR_DUPLICATE_ALIAS);
+
+    // Workspace roster path & declared name uniqueness.
+    let ok_members: [|pw|::WorkspaceMemberRow; 2] = [
+        |pw|::WorkspaceMemberRow { path_hash: 10u64, declared_name_hash: 100u64 },
+        |pw|::WorkspaceMemberRow { path_hash: 20u64, declared_name_hash: 200u64 }
+    ];
+    assert_true(|pw|::validate_workspace_roster_and_names(@ok_members[..], @mutable bufs.pw_paths[..], @mutable bufs.pw_names[..]) == |pw|::PW_OK);
+
+    let dup_path_members: [|pw|::WorkspaceMemberRow; 2] = [
+        |pw|::WorkspaceMemberRow { path_hash: 10u64, declared_name_hash: 100u64 },
+        |pw|::WorkspaceMemberRow { path_hash: 10u64, declared_name_hash: 200u64 }
+    ];
+    assert_true(|pw|::validate_workspace_roster_and_names(@dup_path_members[..], @mutable bufs.pw_paths[..], @mutable bufs.pw_names[..]) == |pw|::PW_ERR_DUPLICATE_MEMBER_PATH);
+
+    let dup_name_members: [|pw|::WorkspaceMemberRow; 2] = [
+        |pw|::WorkspaceMemberRow { path_hash: 10u64, declared_name_hash: 100u64 },
+        |pw|::WorkspaceMemberRow { path_hash: 20u64, declared_name_hash: 100u64 }
+    ];
+    assert_true(|pw|::validate_workspace_roster_and_names(@dup_name_members[..], @mutable bufs.pw_paths[..], @mutable bufs.pw_names[..]) == |pw|::PW_ERR_DUPLICATE_MEMBER_NAME);
+}
+
+public machine test_bundled_catalog_aliases_and_host_roles(
+    bufs: @mutable PackageManagerTestBufs
+)
+    satisfies PackageManagerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Bundled catalog sorted insert and binary search lookup.
+    let b1: |pw|::BundledInsertOutcome = |pw|::insert_bundled_catalog_row(
+        @mutable bufs.pw_bundled[..],
+        @mutable bufs.pw_paths[..],
+        0u64,
+        |pw|::BundledCatalogRow { name_hash: 500u64, directory_hash: 50u64 }
+    );
+    assert_true(b1.status == |pw|::PW_OK && b1.count == 1u64);
+    let b2: |pw|::BundledInsertOutcome = |pw|::insert_bundled_catalog_row(
+        @mutable bufs.pw_bundled[..],
+        @mutable bufs.pw_paths[..],
+        1u64,
+        |pw|::BundledCatalogRow { name_hash: 200u64, directory_hash: 20u64 }
+    );
+    assert_true(b2.status == |pw|::PW_OK && b2.count == 2u64);
+    let b_dup_path: |pw|::BundledInsertOutcome = |pw|::insert_bundled_catalog_row(
+        @mutable bufs.pw_bundled[..],
+        @mutable bufs.pw_paths[..],
+        2u64,
+        |pw|::BundledCatalogRow { name_hash: 300u64, directory_hash: 20u64 }
+    );
+    assert_true(b_dup_path.status == |pw|::PW_ERR_DUPLICATE_BUNDLED_PATH);
+    let b_dup_name: |pw|::BundledInsertOutcome = |pw|::insert_bundled_catalog_row(
+        @mutable bufs.pw_bundled[..],
+        @mutable bufs.pw_paths[..],
+        2u64,
+        |pw|::BundledCatalogRow { name_hash: 500u64, directory_hash: 99u64 }
+    );
+    assert_true(b_dup_name.status == |pw|::PW_ERR_DUPLICATE_BUNDLED_NAME);
+    assert_true(|pw|::lookup_bundled_directory(@bufs.pw_bundled[..], 2u64, 200u64) == 20u64);
+    assert_true(|pw|::lookup_bundled_directory(@bufs.pw_bundled[..], 2u64, 500u64) == 50u64);
+    assert_true(|pw|::lookup_bundled_directory(@bufs.pw_bundled[..], 2u64, 999u64) == 0u64);
+
+    // Occurrence alias uniqueness with exact first/conflicting indices.
+    let ok_aliases: [u64; 3] = [30u64, 10u64, 20u64];
+    let a_ok: |pw|::AliasValidationOutcome = |pw|::validate_occurrence_aliases(3u64, @ok_aliases[..], @mutable bufs.pw_occ_aliases[..]);
+    assert_true(a_ok.status == |pw|::PW_OK);
+    let dup_aliases: [u64; 3] = [30u64, 10u64, 30u64];
+    let a_dup: |pw|::AliasValidationOutcome = |pw|::validate_occurrence_aliases(3u64, @dup_aliases[..], @mutable bufs.pw_occ_aliases[..]);
+    assert_true(a_dup.status == |pw|::PW_ERR_DUPLICATE_ALIAS && a_dup.first_occurrence == 0u64 && a_dup.conflicting_occurrence == 2u64);
+
+    // Host semantic role scope & uniqueness validation.
+    let allowed: [u64; 2] = [10u64, 20u64];
+    let ok_roles: [|pw|::HostRoleBindingRow; 2] = [
+        |pw|::HostRoleBindingRow { package_identity: 10u64, role_id: 1u64 },
+        |pw|::HostRoleBindingRow { package_identity: 20u64, role_id: 2u64 }
+    ];
+    assert_true(|pw|::validate_host_semantic_roles(@allowed[..], @ok_roles[..], @mutable bufs.pw_host_roles[..]) == |pw|::PW_OK);
+
+    let oos_roles: [|pw|::HostRoleBindingRow; 1] = [|pw|::HostRoleBindingRow { package_identity: 30u64, role_id: 1u64 }];
+    assert_true(|pw|::validate_host_semantic_roles(@allowed[..], @oos_roles[..], @mutable bufs.pw_host_roles[..]) == |pw|::PW_ERR_ROLE_OUT_OF_SCOPE);
+
+    let dup_roles: [|pw|::HostRoleBindingRow; 2] = [
+        |pw|::HostRoleBindingRow { package_identity: 10u64, role_id: 7u64 },
+        |pw|::HostRoleBindingRow { package_identity: 20u64, role_id: 7u64 }
+    ];
+    assert_true(|pw|::validate_host_semantic_roles(@allowed[..], @dup_roles[..], @mutable bufs.pw_host_roles[..]) == |pw|::PW_ERR_DUPLICATE_ROLE);
 }

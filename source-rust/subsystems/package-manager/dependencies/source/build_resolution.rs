@@ -16,13 +16,13 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct DeclaredBuildSource {
     pub(super) custody: PackageSourceCustody,
-    pub(super) backings: std::collections::BTreeMap<
+    pub(super) backings: Vec<(
         (
             package_compilation::build_declarations::DependencyPurpose,
             usize,
         ),
         project_build::build_execution::DependencyBacking,
-    >,
+    )>,
     pub(super) root_request: PackageRootSourceRequest,
 }
 
@@ -43,7 +43,7 @@ impl DeclaredBuildSource {
     }
 
     pub(crate) fn backings_are_empty(&self) -> bool {
-        self.backings.values().all(|backing| {
+        self.backings.iter().all(|(_, backing)| {
             backing.frozen.is_none()
                 && backing.programs.is_empty()
                 && backing.directories.is_empty()
@@ -129,8 +129,11 @@ impl PendingBuildSource {
         &self,
         from: &'a DeclaredBuildSource,
     ) -> Option<&'a project_build::build_execution::DependencyBacking> {
+        let key = (self.request.purpose(), self.request.dependency_index());
         from.backings
-            .get(&(self.request.purpose(), self.request.dependency_index()))
+            .binary_search_by_key(&key, |(entry, _)| *entry)
+            .ok()
+            .map(|pos| &from.backings[pos].1)
     }
 
     pub fn select(self, acquired: AcquiredBuildSource) -> Result<BuildSourceAcquisition, String> {

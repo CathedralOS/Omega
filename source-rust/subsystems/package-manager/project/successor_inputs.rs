@@ -7,7 +7,6 @@ use crate::resolution::source::AcquiredBuildSource;
 use package_compilation::build_declarations::{BuildRequest, DependencyPurpose};
 use package_compilation::source_imports::SuppliedBuildLibrary;
 use project_build::build_execution::ReturnedBuild;
-use std::collections::{BTreeMap, BTreeSet};
 
 /// Keep the acquisition made at this exact registration. Another Git selector
 /// can resolve to the same settled package without naming the same request.
@@ -23,17 +22,18 @@ impl SourceHost<'_, '_> {
         &mut self,
         acquired: &AcquiredBuildSource,
         returned: &ReturnedBuild,
-        mut prepared: BTreeMap<(DependencyPurpose, usize), PreparedRequest>,
+        mut prepared: Vec<((DependencyPurpose, usize), PreparedRequest)>,
     ) -> Result<(Vec<SuppliedBuildLibrary>, Vec<PreparedInput>), PackageCommandError> {
         returned.require_source_acquisition(acquired.source_capture())?;
         // A suspended query may have already seen some of these occurrences. A demand
         // must agree with exactly that preparation, even when another alias names the same source.
         for demand in returned.demanded_sources() {
-            let request = prepared
-                .get(&(demand.purpose, demand.request_ordinal))
-                .ok_or(
-                    "the staged Build demanded a dependency that was never prepared".to_owned(),
-                )?;
+            let pos = prepared
+                .binary_search_by_key(&(demand.purpose, demand.request_ordinal), |(key, _)| *key)
+                .map_err(|_| {
+                    "the staged Build demanded a dependency that was never prepared".to_owned()
+                })?;
+            let request = &prepared[pos].1;
             if self.settled[request.settled].declaration.identity() != demand.package {
                 return Err("the staged Build demanded another dependency instance"
                     .to_owned()
@@ -46,8 +46,8 @@ impl SourceHost<'_, '_> {
             requests: &mut prepared,
         };
         let mut libraries = Vec::new();
-        let mut ordinals = BTreeMap::new();
-        let mut aliases = BTreeSet::new();
+        let mut ordinals = [0usize; 2];
+        let mut aliases: Vec<(DependencyPurpose, String)> = Vec::new();
         let mut issued_count = 0;
         for issued in returned.requests() {
             let BuildRequest::Dependency {
@@ -59,7 +59,7 @@ impl SourceHost<'_, '_> {
             else {
                 continue;
             };
-            let ordinal = ordinals.entry(*purpose).or_insert(0);
+            let ordinal = &mut ordinals[usize::from(purpose.canonical_tag())];
             let index = services.dependency(returned.requests(), *purpose, *ordinal)?;
             *ordinal += 1;
             issued_count += 1;
@@ -71,12 +71,19 @@ impl SourceHost<'_, '_> {
                     |alias| alias.as_str(),
                 )
                 .to_owned();
-            if !aliases.insert((*purpose, name.clone())) {
-                return Err(format!(
-                    "duplicate {} dependency alias `{name}` in staged Build",
-                    purpose.name()
-                )
-                .into());
+            match aliases.binary_search_by(|(existing_purpose, existing_name)| {
+                existing_purpose
+                    .cmp(purpose)
+                    .then_with(|| existing_name.as_str().cmp(name.as_str()))
+            }) {
+                Ok(_) => {
+                    return Err(format!(
+                        "duplicate {} dependency alias `{name}` in staged Build",
+                        purpose.name()
+                    )
+                    .into());
+                }
+                Err(insert_pos) => aliases.insert(insert_pos, (*purpose, name.clone())),
             }
             if let Some(binding) = issued.forwarded() {
                 libraries.push(binding.library().attenuated(max_reach)?);

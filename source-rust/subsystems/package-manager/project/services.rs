@@ -12,12 +12,11 @@ use project_build::build_execution::host::requests::{
     BuildDependencyPreparation, BuildValidationRequest, IssuedBuildRequest,
 };
 use project_build::build_execution::{CompileFailure, TerminalBuildActivation};
-use std::collections::BTreeMap;
 
 pub(super) struct SourceServices<'a, 's, 'p> {
     pub host: &'a mut SourceHost<'s, 'p>,
     pub acquired: &'a AcquiredBuildSource,
-    pub requests: &'a mut BTreeMap<(DependencyPurpose, usize), PreparedRequest>,
+    pub requests: &'a mut Vec<((DependencyPurpose, usize), PreparedRequest)>,
 }
 
 fn refused(reason: impl Into<String>) -> CompileFailure {
@@ -69,8 +68,12 @@ impl SourceServices<'_, '_, '_> {
         purpose: DependencyPurpose,
         ordinal: usize,
     ) -> Result<usize, CompileFailure> {
-        if let Some(request) = self.requests.get(&(purpose, ordinal)) {
-            return Ok(request.settled);
+        let key = (purpose, ordinal);
+        if let Ok(pos) = self
+            .requests
+            .binary_search_by_key(&key, |(entry, _)| *entry)
+        {
+            return Ok(self.requests[pos].1.settled);
         }
         let (backing, alias) = issued
             .iter()
@@ -116,13 +119,17 @@ impl SourceServices<'_, '_, '_> {
         let index = self
             .host
             .settle_dependency(&child, purpose, backing, alias)?;
-        self.requests.insert(
-            (purpose, ordinal),
-            PreparedRequest {
-                settled: index,
-                acquisition: child,
-            },
-        );
+        let prepared = PreparedRequest {
+            settled: index,
+            acquisition: child,
+        };
+        match self
+            .requests
+            .binary_search_by_key(&key, |(entry, _)| *entry)
+        {
+            Ok(pos) => self.requests[pos].1 = prepared,
+            Err(insert_pos) => self.requests.insert(insert_pos, (key, prepared)),
+        }
         Ok(index)
     }
 }
@@ -285,14 +292,14 @@ impl SourceHost<'_, '_> {
     ) -> Result<Vec<package_compilation::source_imports::SuppliedBuildLibrary>, PackageCommandError>
     {
         use package_compilation::source_imports::SuppliedBuildLibrary;
-        let mut aliases = std::collections::BTreeSet::new();
+        let mut aliases: Vec<&str> = Vec::with_capacity(libraries.len());
         for library in libraries {
-            if !aliases.insert(&library.alias) {
-                return Err(format!(
-                    "duplicate supplied Build library alias `{}`",
-                    library.alias.as_str()
-                )
-                .into());
+            let alias = library.alias.as_str();
+            match aliases.binary_search(&alias) {
+                Ok(_) => {
+                    return Err(format!("duplicate supplied Build library alias `{alias}`").into());
+                }
+                Err(insert_pos) => aliases.insert(insert_pos, alias),
             }
         }
         let requests: Vec<_> = libraries
@@ -723,7 +730,15 @@ impl SourceHost<'_, '_> {
 /// stays tied to the occurrence that produced its handoff.
 #[derive(Default)]
 pub(super) struct DependencyProducts {
-    by_package: BTreeMap<semantic_vocabulary::PackageKeyIdentity, Vec<CompletedDependency>>,
+    completed: Vec<CompletedDependency>,
+    completed_index: Vec<(
+        (
+            semantic_vocabulary::PackageKeyIdentity,
+            DependencyPurpose,
+            &'static str,
+        ),
+        usize,
+    )>,
     independent_target: Option<target::TargetProfile>,
     /// Measured Build timings for every dependency Product opened in this walk.
     timings: Option<artifacts::compile_timings::CompileTimings>,
@@ -740,8 +755,8 @@ struct CompletedDependency {
 
 struct PendingDependency {
     product: project_build::PendingProduct,
-    /// Entry that stores this Product as a supplier once its handoff forms.
-    supplier: Option<(semantic_vocabulary::PackageKeyIdentity, usize)>,
+    /// Entry index in `completed` that stores this Product as a supplier once its handoff forms.
+    supplier: Option<usize>,
 }
 
 /// In-flight Build rechecks for a Product and its dependency Products.
@@ -782,19 +797,52 @@ impl DependencyRechecks {
 }
 
 impl DependencyProducts {
+    fn find_completed(
+        &self,
+        package: semantic_vocabulary::PackageKeyIdentity,
+        purpose: DependencyPurpose,
+        deployment: target::TargetProfile,
+    ) -> Option<&CompletedDependency> {
+        let key = (package, purpose, deployment.target_name());
+        self.completed_index
+            .binary_search_by_key(&key, |(entry, _)| *entry)
+            .ok()
+            .map(|pos| &self.completed[self.completed_index[pos].1])
+    }
+
+    fn record_completed(
+        &mut self,
+        package: semantic_vocabulary::PackageKeyIdentity,
+        purpose: DependencyPurpose,
+        deployment: target::TargetProfile,
+        handoff: PackageBuildHandoff,
+    ) -> usize {
+        let row = self.completed.len();
+        self.completed.push(CompletedDependency {
+            handoff,
+            supplier: None,
+        });
+        let key = (package, purpose, deployment.target_name());
+        match self
+            .completed_index
+            .binary_search_by_key(&key, |(entry, _)| *entry)
+        {
+            Ok(pos) => self.completed_index[pos].1 = row,
+            Err(insert_pos) => self.completed_index.insert(insert_pos, (key, row)),
+        }
+        row
+    }
+
     /// Waits for every opened Product in opening order so the first refusal
     /// matches a sequential walk.
     fn settle(&mut self) -> Result<(), CompileFailure> {
         for pending in std::mem::take(&mut self.pending) {
             let product = pending.product.settle()?;
             self.record_timings(&product);
-            if let Some((package, row)) = pending.supplier
-                && let Some(row) = self
-                    .by_package
-                    .get_mut(&package)
-                    .and_then(|rows| rows.get_mut(row))
+            if let Some(row) = pending.supplier
+                && let Some(completed) = self.completed.get_mut(row)
             {
-                row.supplier = Some(product);
+                completed.supplier = Some(product);
             }
         }
         Ok(())
@@ -837,10 +885,12 @@ impl DependencyProducts {
 
     pub(super) fn into_suppliers(
         self,
-    ) -> BTreeMap<semantic_vocabulary::PackageKeyIdentity, project_build::PlannedProduct> {
-        self.by_package
-            .into_values()
-            .flatten()
+    ) -> Vec<(
+        semantic_vocabulary::PackageKeyIdentity,
+        project_build::PlannedProduct,
+    )> {
+        self.completed
+            .into_iter()
             .filter_map(|row| row.supplier.map(|product| (row.handoff.package(), product)))
             .collect()
     }
@@ -1006,11 +1056,7 @@ impl HandoffSources<'_> {
                 DependencyPurpose::Product => target,
                 DependencyPurpose::Build => self.profile,
             };
-            if let Some(row) = products.by_package.get(&package).and_then(|rows| {
-                rows.iter().find(|row| {
-                    row.handoff.purpose() == purpose && row.handoff.target() == deployment
-                })
-            }) {
+            if let Some(row) = products.find_completed(package, purpose, deployment) {
                 bundles.push(row.handoff.clone());
                 continue;
             }
@@ -1031,11 +1077,7 @@ impl HandoffSources<'_> {
                     .iter()
                     .find(|((p, t, d), _)| *p == purpose && *t == deployment && *d == digest)
                 {
-                    let rows = products.by_package.entry(package).or_default();
-                    rows.push(CompletedDependency {
-                        handoff: bundle.clone(),
-                        supplier: None,
-                    });
+                    products.record_completed(package, purpose, deployment, bundle.clone());
                     bundles.push(bundle.clone());
                     continue;
                 }
@@ -1059,14 +1101,10 @@ impl HandoffSources<'_> {
                 supplier: None,
             });
             let bundle = bundle?;
-            let rows = products.by_package.entry(package).or_default();
+            let row = products.record_completed(package, purpose, deployment, bundle.clone());
             if keep_supplier {
-                products.pending[index].supplier = Some((package, rows.len()));
+                products.pending[index].supplier = Some(row);
             }
-            rows.push(CompletedDependency {
-                handoff: bundle.clone(),
-                supplier: None,
-            });
             bundles.push(bundle);
         }
         let inputs = inputs

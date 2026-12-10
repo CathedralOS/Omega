@@ -1,0 +1,636 @@
+// Project successor-input validation, workspace roster/name uniqueness,
+// bundled catalog indexing, dependency alias uniqueness, and host semantic
+// role checks. Mirrors `source-rust/subsystems/package-manager/{project/{successor_inputs.rs,workspace_check.rs,services.rs},dependencies/{source/bundled.rs,declarations/dependencies/read/aliases.rs,reviewed_host_packages.rs}}` 1:1.
+
+public const PW_OK: u8 = 0u8;
+public const PW_ERR_UNPREPARED_DEMAND: u8 = 1u8;
+public const PW_ERR_DEMAND_MISMATCH: u8 = 2u8;
+public const PW_ERR_DUPLICATE_ALIAS: u8 = 3u8;
+public const PW_ERR_PREPARED_COUNT_MISMATCH: u8 = 4u8;
+public const PW_ERR_DUPLICATE_MEMBER_PATH: u8 = 5u8;
+public const PW_ERR_DUPLICATE_MEMBER_NAME: u8 = 6u8;
+public const PW_ERR_DUPLICATE_BUNDLED_NAME: u8 = 7u8;
+public const PW_ERR_DUPLICATE_BUNDLED_PATH: u8 = 8u8;
+public const PW_ERR_COUNT_MISMATCH: u8 = 9u8;
+public const PW_ERR_ROLE_OUT_OF_SCOPE: u8 = 10u8;
+public const PW_ERR_DUPLICATE_ROLE: u8 = 11u8;
+public const PW_ERR_CAPACITY: u8 = 12u8;
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public data PreparedRequestRow [copy] {
+    purpose: u8;
+    ordinal: u64;
+    settled_identity: u64;
+}
+
+public data DemandedSourceRow [copy] {
+    purpose: u8;
+    request_ordinal: u64;
+    expected_identity: u64;
+}
+
+public data IssuedAliasRow [copy] {
+    purpose: u8;
+    alias_hash: u64;
+}
+
+public data WorkspaceMemberRow [copy] {
+    path_hash: u64;
+    declared_name_hash: u64;
+}
+
+public data BundledCatalogRow [copy] {
+    name_hash: u64;
+    directory_hash: u64;
+}
+
+public data BundledInsertOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+public data AliasEntryRow [copy] {
+    alias_hash: u64;
+    occurrence: u64;
+}
+
+public data AliasValidationOutcome [copy] {
+    status: u8;
+    first_occurrence: u64;
+    conflicting_occurrence: u64;
+}
+
+public data HostRoleBindingRow [copy] {
+    package_identity: u64;
+    role_id: u64;
+}
+
+machine prepared_key_less(
+    ap: u8,
+    ao: u64,
+    bp: u8,
+    bo: u64
+) -> bool {
+    match ap < bp {
+        true -> true,
+        false ->
+            match ap > bp {
+                true -> false,
+                false -> ao < bo
+            }
+    }
+}
+
+machine find_prepared_request_loop(
+    prepared: @[PreparedRequestRow],
+    purpose: u8,
+    ordinal: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    requires lo <= hi && hi <= prepared.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> prepared.length,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> prepared.length,
+                true -> {
+                    let row: PreparedRequestRow = prepared[mid];
+                    match row.purpose == purpose && row.ordinal == ordinal {
+                        true -> mid,
+                        false ->
+                            match prepared_key_less(row.purpose, row.ordinal, purpose, ordinal) {
+                                true -> find_prepared_request_loop(prepared, purpose, ordinal, mid + 1u64, hi, rem - 1u64),
+                                false -> find_prepared_request_loop(prepared, purpose, ordinal, lo, mid, rem - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_successor_demands_loop(
+    prepared: @[PreparedRequestRow],
+    demands: @[DemandedSourceRow],
+    idx: u64
+) -> u8
+    requires idx <= demands.length
+    terminates by (demands.length - idx)
+{
+    match idx < demands.length {
+        false -> PW_OK,
+        true -> {
+            let demand: DemandedSourceRow = demands[idx];
+            let pos: u64 = find_prepared_request_loop(prepared, demand.purpose, demand.request_ordinal, 0u64, prepared.length, prepared.length);
+            match pos < prepared.length {
+                false -> PW_ERR_UNPREPARED_DEMAND,
+                true ->
+                    match prepared[pos].settled_identity == demand.expected_identity {
+                        false -> PW_ERR_DEMAND_MISMATCH,
+                        true -> validate_successor_demands_loop(prepared, demands, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `SourceHost::successor_inputs` demand verification over sorted prepared requests.
+public machine validate_successor_demands(
+    prepared: @[PreparedRequestRow],
+    demands: @[DemandedSourceRow]
+) -> u8 {
+    validate_successor_demands_loop(prepared, demands, 0u64)
+}
+
+machine issued_alias_less(
+    a: IssuedAliasRow,
+    b: IssuedAliasRow
+) -> bool {
+    match a.purpose < b.purpose {
+        true -> true,
+        false ->
+            match a.purpose > b.purpose {
+                true -> false,
+                false -> a.alias_hash < b.alias_hash
+            }
+    }
+}
+
+machine lower_bound_issued_alias_loop(
+    items: @[IssuedAliasRow],
+    count: u64,
+    key: IssuedAliasRow,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    requires lo <= hi && hi <= count && count <= items.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match issued_alias_less(items[mid], key) {
+                        true -> lower_bound_issued_alias_loop(items, count, key, mid + 1u64, hi, rem - 1u64),
+                        false -> lower_bound_issued_alias_loop(items, count, key, lo, mid, rem - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_right_issued_alias_loop(
+    items: @mutable [IssuedAliasRow],
+    insert_pos: u64,
+    cur: u64
+) -> bool
+    requires insert_pos <= cur && cur < items.length
+    terminates by (cur - insert_pos)
+{
+    match cur > insert_pos {
+        false -> true,
+        true -> {
+            items[cur] = items[cur - 1u64];
+            shift_right_issued_alias_loop(items, insert_pos, cur - 1u64)
+        }
+    }
+}
+
+machine validate_successor_aliases_loop(
+    issued: @[IssuedAliasRow],
+    prepared_count: u64,
+    seen: @mutable [IssuedAliasRow],
+    seen_count: u64,
+    product_ordinal: u64,
+    build_ordinal: u64,
+    idx: u64
+) -> u8
+    requires idx <= issued.length && seen_count <= seen.length && product_ordinal <= 1000000u64 && build_ordinal <= 1000000u64
+    terminates by (issued.length - idx)
+{
+    match idx < issued.length {
+        false ->
+            match product_ordinal + build_ordinal == prepared_count {
+                true -> PW_OK,
+                false -> PW_ERR_PREPARED_COUNT_MISMATCH
+            },
+        true -> {
+            let row: IssuedAliasRow = issued[idx];
+            let pos: u64 = lower_bound_issued_alias_loop(@seen[..], seen_count, row, 0u64, seen_count, seen_count);
+            let is_dup: bool = match pos < seen_count && pos < seen.length {
+                true -> seen[pos].purpose == row.purpose && seen[pos].alias_hash == row.alias_hash,
+                false -> false
+            };
+            match is_dup {
+                true -> PW_ERR_DUPLICATE_ALIAS,
+                false ->
+                    match seen_count < seen.length && pos <= seen_count {
+                        false -> PW_ERR_CAPACITY,
+                        true -> {
+                            _ = shift_right_issued_alias_loop(seen, pos, seen_count);
+                            seen[pos] = row;
+                            let next_prod: u64 = match row.purpose == PURPOSE_PRODUCT && product_ordinal < 1000000u64 {
+                                true -> product_ordinal + 1u64,
+                                false -> product_ordinal
+                            };
+                            let next_build: u64 = match row.purpose == PURPOSE_BUILD && build_ordinal < 1000000u64 {
+                                true -> build_ordinal + 1u64,
+                                false -> build_ordinal
+                            };
+                            validate_successor_aliases_loop(issued, prepared_count, seen, seen_count + 1u64, next_prod, next_build, idx + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `SourceHost::successor_inputs` purpose-ordinal accounting and per-purpose alias uniqueness.
+public machine validate_successor_aliases(
+    issued: @[IssuedAliasRow],
+    prepared_count: u64,
+    seen_scratch: @mutable [IssuedAliasRow]
+) -> u8 {
+    validate_successor_aliases_loop(issued, prepared_count, seen_scratch, 0u64, 0u64, 0u64, 0u64)
+}
+
+machine lower_bound_u64_loop(
+    items: @[u64],
+    count: u64,
+    key: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    requires lo <= hi && hi <= count && count <= items.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match items[mid] < key {
+                        true -> lower_bound_u64_loop(items, count, key, mid + 1u64, hi, rem - 1u64),
+                        false -> lower_bound_u64_loop(items, count, key, lo, mid, rem - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_right_u64_loop(
+    items: @mutable [u64],
+    insert_pos: u64,
+    cur: u64
+) -> bool
+    requires insert_pos <= cur && cur < items.length
+    terminates by (cur - insert_pos)
+{
+    match cur > insert_pos {
+        false -> true,
+        true -> {
+            items[cur] = items[cur - 1u64];
+            shift_right_u64_loop(items, insert_pos, cur - 1u64)
+        }
+    }
+}
+
+machine validate_workspace_roster_loop(
+    members: @[WorkspaceMemberRow],
+    seen_paths: @mutable [u64],
+    seen_names: @mutable [u64],
+    count: u64,
+    idx: u64
+) -> u8
+    requires idx <= members.length && count <= seen_paths.length && count <= seen_names.length
+    terminates by (members.length - idx)
+{
+    match idx < members.length {
+        false -> PW_OK,
+        true -> {
+            let m: WorkspaceMemberRow = members[idx];
+            let p_pos: u64 = lower_bound_u64_loop(@seen_paths[..], count, m.path_hash, 0u64, count, count);
+            let dup_path: bool = match p_pos < count && p_pos < seen_paths.length {
+                true -> seen_paths[p_pos] == m.path_hash,
+                false -> false
+            };
+            match dup_path {
+                true -> PW_ERR_DUPLICATE_MEMBER_PATH,
+                false -> {
+                    let n_pos: u64 = lower_bound_u64_loop(@seen_names[..], count, m.declared_name_hash, 0u64, count, count);
+                    let dup_name: bool = match n_pos < count && n_pos < seen_names.length {
+                        true -> seen_names[n_pos] == m.declared_name_hash,
+                        false -> false
+                    };
+                    match dup_name {
+                        true -> PW_ERR_DUPLICATE_MEMBER_NAME,
+                        false ->
+                            match count < seen_paths.length && count < seen_names.length && p_pos <= count && n_pos <= count {
+                                false -> PW_ERR_CAPACITY,
+                                true -> {
+                                    _ = shift_right_u64_loop(seen_paths, p_pos, count);
+                                    seen_paths[p_pos] = m.path_hash;
+                                    _ = shift_right_u64_loop(seen_names, n_pos, count);
+                                    seen_names[n_pos] = m.declared_name_hash;
+                                    validate_workspace_roster_loop(members, seen_paths, seen_names, count + 1u64, idx + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `open_check_subjects` unique workspace member path and declared name checks.
+public machine validate_workspace_roster_and_names(
+    members: @[WorkspaceMemberRow],
+    seen_paths: @mutable [u64],
+    seen_names: @mutable [u64]
+) -> u8 {
+    validate_workspace_roster_loop(members, seen_paths, seen_names, 0u64, 0u64)
+}
+
+machine lower_bound_bundled_loop(
+    rows: @[BundledCatalogRow],
+    count: u64,
+    name_hash: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    requires lo <= hi && hi <= count && count <= rows.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match rows[mid].name_hash < name_hash {
+                        true -> lower_bound_bundled_loop(rows, count, name_hash, mid + 1u64, hi, rem - 1u64),
+                        false -> lower_bound_bundled_loop(rows, count, name_hash, lo, mid, rem - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_right_bundled_loop(
+    rows: @mutable [BundledCatalogRow],
+    insert_pos: u64,
+    cur: u64
+) -> bool
+    requires insert_pos <= cur && cur < rows.length
+    terminates by (cur - insert_pos)
+{
+    match cur > insert_pos {
+        false -> true,
+        true -> {
+            rows[cur] = rows[cur - 1u64];
+            shift_right_bundled_loop(rows, insert_pos, cur - 1u64)
+        }
+    }
+}
+
+// Mirrors `BundledPackages::open` sorted insertion with duplicate path & name rejection.
+public machine insert_bundled_catalog_row(
+    catalog: @mutable [BundledCatalogRow],
+    seen_paths: @mutable [u64],
+    count: u64,
+    row: BundledCatalogRow
+) -> BundledInsertOutcome
+    requires count <= catalog.length && count <= seen_paths.length
+{
+    let p_pos: u64 = lower_bound_u64_loop(@seen_paths[..], count, row.directory_hash, 0u64, count, count);
+    let dup_path: bool = match p_pos < count && p_pos < seen_paths.length {
+        true -> seen_paths[p_pos] == row.directory_hash,
+        false -> false
+    };
+    match dup_path {
+        true -> BundledInsertOutcome { status: PW_ERR_DUPLICATE_BUNDLED_PATH, count: count },
+        false -> {
+            let n_pos: u64 = lower_bound_bundled_loop(@catalog[..], count, row.name_hash, 0u64, count, count);
+            let dup_name: bool = match n_pos < count && n_pos < catalog.length {
+                true -> catalog[n_pos].name_hash == row.name_hash,
+                false -> false
+            };
+            match dup_name {
+                true -> BundledInsertOutcome { status: PW_ERR_DUPLICATE_BUNDLED_NAME, count: count },
+                false ->
+                    match count < catalog.length && count < seen_paths.length && p_pos <= count && n_pos <= count {
+                        false -> BundledInsertOutcome { status: PW_ERR_CAPACITY, count: count },
+                        true -> {
+                            _ = shift_right_u64_loop(seen_paths, p_pos, count);
+                            seen_paths[p_pos] = row.directory_hash;
+                            _ = shift_right_bundled_loop(catalog, n_pos, count);
+                            catalog[n_pos] = row;
+                            BundledInsertOutcome { status: PW_OK, count: count + 1u64 }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `BundledPackages::acquire_bundled` O(log N) lookup by package name.
+public machine lookup_bundled_directory(
+    catalog: @[BundledCatalogRow],
+    count: u64,
+    name_hash: u64
+) -> u64
+    requires count <= catalog.length
+{
+    let pos: u64 = lower_bound_bundled_loop(catalog, count, name_hash, 0u64, count, count);
+    match pos < count && pos < catalog.length {
+        true ->
+            match catalog[pos].name_hash == name_hash {
+                true -> catalog[pos].directory_hash,
+                false -> 0u64
+            },
+        false -> 0u64
+    }
+}
+
+machine lower_bound_alias_entry_loop(
+    entries: @[AliasEntryRow],
+    count: u64,
+    alias_hash: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    requires lo <= hi && hi <= count && count <= entries.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match entries[mid].alias_hash < alias_hash {
+                        true -> lower_bound_alias_entry_loop(entries, count, alias_hash, mid + 1u64, hi, rem - 1u64),
+                        false -> lower_bound_alias_entry_loop(entries, count, alias_hash, lo, mid, rem - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_right_alias_entry_loop(
+    entries: @mutable [AliasEntryRow],
+    insert_pos: u64,
+    cur: u64
+) -> bool
+    requires insert_pos <= cur && cur < entries.length
+    terminates by (cur - insert_pos)
+{
+    match cur > insert_pos {
+        false -> true,
+        true -> {
+            entries[cur] = entries[cur - 1u64];
+            shift_right_alias_entry_loop(entries, insert_pos, cur - 1u64)
+        }
+    }
+}
+
+machine validate_occurrence_aliases_loop(
+    resolved_aliases: @[u64],
+    seen: @mutable [AliasEntryRow],
+    count: u64,
+    idx: u64
+) -> AliasValidationOutcome
+    requires idx <= resolved_aliases.length && count <= seen.length
+    terminates by (resolved_aliases.length - idx)
+{
+    match idx < resolved_aliases.length {
+        false -> AliasValidationOutcome {
+                status: PW_OK,
+                first_occurrence: 0u64,
+                conflicting_occurrence: 0u64
+            },
+        true -> {
+            let alias: u64 = resolved_aliases[idx];
+            let pos: u64 = lower_bound_alias_entry_loop(@seen[..], count, alias, 0u64, count, count);
+            let is_dup: bool = match pos < count && pos < seen.length {
+                true -> seen[pos].alias_hash == alias,
+                false -> false
+            };
+            match is_dup {
+                true -> AliasValidationOutcome {
+                        status: PW_ERR_DUPLICATE_ALIAS,
+                        first_occurrence: seen[pos].occurrence,
+                        conflicting_occurrence: idx
+                    },
+                false ->
+                    match count < seen.length && pos <= count {
+                        false -> AliasValidationOutcome {
+                                status: PW_ERR_CAPACITY,
+                                first_occurrence: 0u64,
+                                conflicting_occurrence: idx
+                            },
+                        true -> {
+                            _ = shift_right_alias_entry_loop(seen, pos, count);
+                            seen[pos] = AliasEntryRow { alias_hash: alias, occurrence: idx };
+                            validate_occurrence_aliases_loop(resolved_aliases, seen, count + 1u64, idx + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_alias_uniqueness` in `dependencies/declarations/dependencies/read/aliases.rs`.
+public machine validate_occurrence_aliases(
+    authored_count: u64,
+    resolved_aliases: @[u64],
+    seen_scratch: @mutable [AliasEntryRow]
+) -> AliasValidationOutcome {
+    match authored_count == resolved_aliases.length {
+        false -> AliasValidationOutcome {
+                status: PW_ERR_COUNT_MISMATCH,
+                first_occurrence: authored_count,
+                conflicting_occurrence: resolved_aliases.length
+            },
+        true -> validate_occurrence_aliases_loop(resolved_aliases, seen_scratch, 0u64, 0u64)
+    }
+}
+
+machine validate_host_roles_loop(
+    allowed_packages: @[u64],
+    bindings: @[HostRoleBindingRow],
+    seen_roles: @mutable [u64],
+    role_count: u64,
+    idx: u64
+) -> u8
+    requires idx <= bindings.length && role_count <= seen_roles.length
+    terminates by (bindings.length - idx)
+{
+    match idx < bindings.length {
+        false -> PW_OK,
+        true -> {
+            let b: HostRoleBindingRow = bindings[idx];
+            let pkg_pos: u64 = lower_bound_u64_loop(
+                allowed_packages,
+                allowed_packages.length,
+                b.package_identity,
+                0u64,
+                allowed_packages.length,
+                allowed_packages.length
+            );
+            let pkg_allowed: bool = match pkg_pos < allowed_packages.length {
+                true -> allowed_packages[pkg_pos] == b.package_identity,
+                false -> false
+            };
+            match pkg_allowed {
+                false -> PW_ERR_ROLE_OUT_OF_SCOPE,
+                true -> {
+                    let r_pos: u64 = lower_bound_u64_loop(@seen_roles[..], role_count, b.role_id, 0u64, role_count, role_count);
+                    let dup_role: bool = match r_pos < role_count && r_pos < seen_roles.length {
+                        true -> seen_roles[r_pos] == b.role_id,
+                        false -> false
+                    };
+                    match dup_role {
+                        true -> PW_ERR_DUPLICATE_ROLE,
+                        false ->
+                            match role_count < seen_roles.length && r_pos <= role_count {
+                                false -> PW_ERR_CAPACITY,
+                                true -> {
+                                    _ = shift_right_u64_loop(seen_roles, r_pos, role_count);
+                                    seen_roles[r_pos] = b.role_id;
+                                    validate_host_roles_loop(allowed_packages, bindings, seen_roles, role_count + 1u64, idx + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ReviewedHostPackages::providers` scope and role-uniqueness validation.
+public machine validate_host_semantic_roles(
+    allowed_packages_sorted: @[u64],
+    bindings: @[HostRoleBindingRow],
+    seen_roles_scratch: @mutable [u64]
+) -> u8 {
+    validate_host_roles_loop(allowed_packages_sorted, bindings, seen_roles_scratch, 0u64, 0u64)
+}

@@ -13,15 +13,12 @@ use build_consent::source_acquisition::{
     SourceRelativePath,
 };
 use package_compilation::toolchain_library;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::path::Path;
 
 pub(super) struct BundledPackages {
     capture: CapturedLocalSource,
     library: SourceContentDigest,
-    directories: BTreeMap<PackageName, SourceRelativePath>,
+    directories: Vec<(PackageName, SourceRelativePath)>,
 }
 
 impl BundledPackages {
@@ -33,8 +30,8 @@ impl BundledPackages {
             .tree()
             .read_to_string(Path::new(toolchain_library::PACKAGE_CATALOG))
             .map_err(|error| format!("cannot read installed package catalog: {error}"))?;
-        let mut directories = BTreeMap::new();
-        let mut paths = BTreeSet::new();
+        let mut directories: Vec<(PackageName, SourceRelativePath)> = Vec::new();
+        let mut paths: Vec<SourceRelativePath> = Vec::new();
         for (index, line) in text.lines().enumerate() {
             let (name, directory) = line
                 .split_once('\t')
@@ -42,12 +39,26 @@ impl BundledPackages {
             let name = PackageName::parse(name)?;
             let directory =
                 SourceRelativePath::parse(directory).map_err(|error| error.to_string())?;
-            if !paths.insert(directory.clone()) || directories.insert(name, directory).is_some() {
-                return Err(format!(
-                    "duplicate directory or name in bundled package catalog row {}",
-                    index + 1
-                ));
-            }
+            let path_pos = match paths.binary_search(&directory) {
+                Ok(_) => {
+                    return Err(format!(
+                        "duplicate directory or name in bundled package catalog row {}",
+                        index + 1
+                    ));
+                }
+                Err(pos) => pos,
+            };
+            let name_pos = match directories.binary_search_by(|(existing, _)| existing.cmp(&name)) {
+                Ok(_) => {
+                    return Err(format!(
+                        "duplicate directory or name in bundled package catalog row {}",
+                        index + 1
+                    ));
+                }
+                Err(pos) => pos,
+            };
+            paths.insert(path_pos, directory.clone());
+            directories.insert(name_pos, (name, directory));
         }
         Ok(Self {
             capture,
@@ -106,12 +117,16 @@ impl BuildSourceAcquisitions<'_> {
             .bundled
             .as_ref()
             .expect("opened the installed package catalog");
-        let directory = catalog.directories.get(name).ok_or_else(|| {
-            format!(
-                "the installed library does not supply bundled package named {}",
-                name.as_str()
-            )
-        })?;
+        let directory = catalog
+            .directories
+            .binary_search_by(|(candidate, _)| candidate.cmp(name))
+            .map(|pos| &catalog.directories[pos].1)
+            .map_err(|_| {
+                format!(
+                    "the installed library does not supply bundled package named {}",
+                    name.as_str()
+                )
+            })?;
         let lineage = SourceLineage::Bundled {
             library: catalog.library.clone(),
             directory: directory.clone(),

@@ -1,11 +1,10 @@
 //! Select local workspace check subjects from the executing catalog's final declaration.
 use super::{OpenPurpose, OpenedRoot, ProjectInput, ProjectProducts, open_products_with};
 use crate::resolution::source::{AcquiredBuildSource, LocalWorkspaceMembers};
-use package_compilation::build_declarations::BuildDeclaration;
-use diagnostics::Diagnostic;
-use package_compilation::build_execution::BuildSnapshotCapture;
 use build_consent::source_acquisition::{ExternalSourceContext, LocalSourceLimits};
-use std::collections::BTreeMap;
+use diagnostics::Diagnostic;
+use package_compilation::build_declarations::BuildDeclaration;
+use package_compilation::build_execution::BuildSnapshotCapture;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use target::TargetProfile;
@@ -82,7 +81,8 @@ pub fn open_check_subjects<'a>(
             let BuildDeclaration::Workspace(roster) = catalog.declaration() else {
                 unreachable!("settlement issued a workspace roster")
             };
-            let mut members = BTreeMap::new();
+            let mut members: Vec<(PathBuf, AcquiredBuildSource)> =
+                Vec::with_capacity(roster.members.len());
             for member in &roster.members {
                 let relative = Path::new(member.as_str());
                 let describe = |reason: String| {
@@ -109,8 +109,9 @@ pub fn open_check_subjects<'a>(
                 acquired
                     .require_compilation_source(Path::new("build.omg"))
                     .map_err(|error| describe(error.to_string()))?;
-                if members.insert(relative.to_owned(), acquired).is_some() {
-                    return Err(describe("duplicate member path".into()));
+                match members.binary_search_by(|(existing, _)| existing.as_path().cmp(relative)) {
+                    Ok(_) => return Err(describe("duplicate member path".into())),
+                    Err(insert_pos) => members.insert(insert_pos, (relative.to_owned(), acquired)),
                 }
             }
             let captured = Arc::new(LocalWorkspaceMembers {
@@ -121,9 +122,14 @@ pub fn open_check_subjects<'a>(
         }
     };
     let workspace = workspace.into_iter().flat_map(move |(roster, members)| {
-        let mut names = BTreeMap::new();
+        let mut names: Vec<(
+            package_compilation::build_declarations::ProjectName,
+            package_compilation::build_declarations::WorkspaceMemberPath,
+        )> = Vec::new();
         roster.into_iter().map(move |member| {
-            let acquired = &members.members[Path::new(member.as_str())];
+            let acquired = members
+                .get(Path::new(member.as_str()))
+                .expect("every roster member was captured");
             let entry = acquired.entry_path();
             let products = open_products_with(
                 ProjectInput::File(&entry),
@@ -136,20 +142,25 @@ pub fn open_check_subjects<'a>(
             )
             .and_then(|opened| match opened {
                 OpenedRoot::Product(product, Some(name)) => {
-                    if let Some(previous) = names.insert(name.clone(), member.clone()) {
-                        Err(vec![
-                            Diagnostic::error(format!(
-                                "duplicate declared name `{}` for workspace members `{}` and `{}`",
-                                name.as_str(),
-                                previous.as_str(),
-                                member.as_str()
-                            ))
-                            .with_refusal_kind(
-                                diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
-                            ),
-                        ])
-                    } else {
-                        Ok(product)
+                    match names.binary_search_by(|(existing, _)| existing.cmp(&name)) {
+                        Ok(pos) => {
+                            let previous = &names[pos].1;
+                            Err(vec![
+                                Diagnostic::error(format!(
+                                    "duplicate declared name `{}` for workspace members `{}` and `{}`",
+                                    name.as_str(),
+                                    previous.as_str(),
+                                    member.as_str()
+                                ))
+                                .with_refusal_kind(
+                                    diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                                ),
+                            ])
+                        }
+                        Err(insert_pos) => {
+                            names.insert(insert_pos, (name, member.clone()));
+                            Ok(product)
+                        }
                     }
                 }
                 _ => Err(vec![
