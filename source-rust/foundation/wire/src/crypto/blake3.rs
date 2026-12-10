@@ -555,9 +555,9 @@ fn compress_scalar(
     round(&mut state, block_words, 5);
     round(&mut state, block_words, 6);
 
-    for i in 0..8 {
-        state[i] ^= state[i + 8];
-        state[i + 8] ^= cv[i];
+    for word_index in 0..8 {
+        state[word_index] ^= state[word_index + 8];
+        state[word_index + 8] ^= cv[word_index];
     }
     state
 }
@@ -565,12 +565,12 @@ fn compress_scalar(
 fn hash_full_chunk_scalar(chunk: &[u8; CHUNK_LEN], chunk_counter: u64) -> [u32; 8] {
     let mut cv = IV;
     let (blocks, _) = chunk.as_chunks::<BLOCK_LEN>();
-    for (block_idx, block) in blocks.iter().enumerate() {
+    for (block_index, block) in blocks.iter().enumerate() {
         let mut flags = 0u32;
-        if block_idx == 0 {
+        if block_index == 0 {
             flags |= CHUNK_START;
         }
-        if block_idx == 15 {
+        if block_index == 15 {
             flags |= CHUNK_END;
         }
         let words = words_from_le_bytes_64(block);
@@ -602,20 +602,84 @@ fn g4(v: &mut [[u32; 4]; 16], a: usize, b: usize, c: usize, d: usize, mx: [u32; 
 }
 
 #[inline(always)]
-fn round4(v: &mut [[u32; 4]; 16], m: &[[u32; 4]; 16], r: usize) {
-    let s = &MSG_SCHEDULE[r];
-    g4(v, 0, 4, 8, 12, m[s[0]], m[s[1]]);
-    g4(v, 1, 5, 9, 13, m[s[2]], m[s[3]]);
-    g4(v, 2, 6, 10, 14, m[s[4]], m[s[5]]);
-    g4(v, 3, 7, 11, 15, m[s[6]], m[s[7]]);
-    g4(v, 0, 5, 10, 15, m[s[8]], m[s[9]]);
-    g4(v, 1, 6, 11, 12, m[s[10]], m[s[11]]);
-    g4(v, 2, 7, 8, 13, m[s[12]], m[s[13]]);
-    g4(v, 3, 4, 9, 14, m[s[14]], m[s[15]]);
+fn round4(state_words: &mut [[u32; 4]; 16], message_words: &[[u32; 4]; 16], round_index: usize) {
+    let schedule = &MSG_SCHEDULE[round_index];
+    g4(
+        state_words,
+        0,
+        4,
+        8,
+        12,
+        message_words[schedule[0]],
+        message_words[schedule[1]],
+    );
+    g4(
+        state_words,
+        1,
+        5,
+        9,
+        13,
+        message_words[schedule[2]],
+        message_words[schedule[3]],
+    );
+    g4(
+        state_words,
+        2,
+        6,
+        10,
+        14,
+        message_words[schedule[4]],
+        message_words[schedule[5]],
+    );
+    g4(
+        state_words,
+        3,
+        7,
+        11,
+        15,
+        message_words[schedule[6]],
+        message_words[schedule[7]],
+    );
+    g4(
+        state_words,
+        0,
+        5,
+        10,
+        15,
+        message_words[schedule[8]],
+        message_words[schedule[9]],
+    );
+    g4(
+        state_words,
+        1,
+        6,
+        11,
+        12,
+        message_words[schedule[10]],
+        message_words[schedule[11]],
+    );
+    g4(
+        state_words,
+        2,
+        7,
+        8,
+        13,
+        message_words[schedule[12]],
+        message_words[schedule[13]],
+    );
+    g4(
+        state_words,
+        3,
+        4,
+        9,
+        14,
+        message_words[schedule[14]],
+        message_words[schedule[15]],
+    );
 }
 
 fn hash4_chunks(chunks: &[[u8; CHUNK_LEN]; 4], base_counter: u64, out_cvs: &mut [[u32; 8]; 4]) {
-    let mut cv = [
+    let mut chaining_words = [
         [IV[0]; 4], [IV[1]; 4], [IV[2]; 4], [IV[3]; 4], [IV[4]; 4], [IV[5]; 4], [IV[6]; 4],
         [IV[7]; 4],
     ];
@@ -632,36 +696,36 @@ fn hash4_chunks(chunks: &[[u8; CHUNK_LEN]; 4], base_counter: u64, out_cvs: &mut 
         ((base_counter + 3) >> 32) as u32,
     ];
 
-    for block_idx in 0..16usize {
-        let block_off = block_idx * BLOCK_LEN;
-        let mut m = [[0u32; 4]; 16];
+    for block_index in 0..16usize {
+        let block_offset = block_index * BLOCK_LEN;
+        let mut message_words = [[0u32; 4]; 16];
         for (lane, chunk) in chunks.iter().enumerate() {
-            let block: &[u8; BLOCK_LEN] = chunk[block_off..block_off + BLOCK_LEN]
+            let block: &[u8; BLOCK_LEN] = chunk[block_offset..block_offset + BLOCK_LEN]
                 .try_into()
                 .expect("block");
             let words = words_from_le_bytes_64(block);
-            for w in 0..16 {
-                m[w][lane] = words[w];
+            for word_index in 0..16 {
+                message_words[word_index][lane] = words[word_index];
             }
         }
 
         let mut flags = 0u32;
-        if block_idx == 0 {
+        if block_index == 0 {
             flags |= CHUNK_START;
         }
-        if block_idx == 15 {
+        if block_index == 15 {
             flags |= CHUNK_END;
         }
 
-        let mut v = [
-            cv[0],
-            cv[1],
-            cv[2],
-            cv[3],
-            cv[4],
-            cv[5],
-            cv[6],
-            cv[7],
+        let mut state_words = [
+            chaining_words[0],
+            chaining_words[1],
+            chaining_words[2],
+            chaining_words[3],
+            chaining_words[4],
+            chaining_words[5],
+            chaining_words[6],
+            chaining_words[7],
             [IV[0]; 4],
             [IV[1]; 4],
             [IV[2]; 4],
@@ -672,24 +736,25 @@ fn hash4_chunks(chunks: &[[u8; CHUNK_LEN]; 4], base_counter: u64, out_cvs: &mut 
             [flags; 4],
         ];
 
-        round4(&mut v, &m, 0);
-        round4(&mut v, &m, 1);
-        round4(&mut v, &m, 2);
-        round4(&mut v, &m, 3);
-        round4(&mut v, &m, 4);
-        round4(&mut v, &m, 5);
-        round4(&mut v, &m, 6);
+        round4(&mut state_words, &message_words, 0);
+        round4(&mut state_words, &message_words, 1);
+        round4(&mut state_words, &message_words, 2);
+        round4(&mut state_words, &message_words, 3);
+        round4(&mut state_words, &message_words, 4);
+        round4(&mut state_words, &message_words, 5);
+        round4(&mut state_words, &message_words, 6);
 
-        for i in 0..8 {
+        for word_index in 0..8 {
             for lane in 0..4 {
-                cv[i][lane] = v[i][lane] ^ v[i + 8][lane];
+                chaining_words[word_index][lane] =
+                    state_words[word_index][lane] ^ state_words[word_index + 8][lane];
             }
         }
     }
 
-    for (lane, dst) in out_cvs.iter_mut().enumerate() {
-        for (i, word) in dst.iter_mut().enumerate() {
-            *word = cv[i][lane];
+    for (lane, output_words) in out_cvs.iter_mut().enumerate() {
+        for (word_index, word) in output_words.iter_mut().enumerate() {
+            *word = chaining_words[word_index][lane];
         }
     }
 }
@@ -698,15 +763,22 @@ fn hash_full_chunks(chunks_bytes: &[u8], base_counter: u64, out_cvs: &mut [[u32;
     let (chunk_slices, _) = chunks_bytes.as_chunks::<CHUNK_LEN>();
     debug_assert_eq!(chunk_slices.len(), out_cvs.len());
 
-    let mut idx = 0usize;
-    while idx + 4 <= chunk_slices.len() {
-        let group: &[[u8; CHUNK_LEN]; 4] = chunk_slices[idx..idx + 4].try_into().expect("4 chunks");
-        let dst: &mut [[u32; 8]; 4] = (&mut out_cvs[idx..idx + 4]).try_into().expect("4 cvs");
-        hash4_chunks(group, base_counter + idx as u64, dst);
-        idx += 4;
+    let mut chunk_index = 0usize;
+    while chunk_index + 4 <= chunk_slices.len() {
+        let group: &[[u8; CHUNK_LEN]; 4] = chunk_slices[chunk_index..chunk_index + 4]
+            .try_into()
+            .expect("4 chunks");
+        let group_outputs: &mut [[u32; 8]; 4] = (&mut out_cvs[chunk_index..chunk_index + 4])
+            .try_into()
+            .expect("4 cvs");
+        hash4_chunks(group, base_counter + chunk_index as u64, group_outputs);
+        chunk_index += 4;
     }
-    while idx < chunk_slices.len() {
-        out_cvs[idx] = hash_full_chunk_scalar(&chunk_slices[idx], base_counter + idx as u64);
-        idx += 1;
+    while chunk_index < chunk_slices.len() {
+        out_cvs[chunk_index] = hash_full_chunk_scalar(
+            &chunk_slices[chunk_index],
+            base_counter + chunk_index as u64,
+        );
+        chunk_index += 1;
     }
 }
