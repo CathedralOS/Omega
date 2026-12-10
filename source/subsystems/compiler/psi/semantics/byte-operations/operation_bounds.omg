@@ -1,0 +1,113 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/operation_bounds.rs`.
+
+public const OP_BYTE_READ: u8 = 0u8;
+public const OP_BYTE_WRITE: u8 = 1u8;
+public const OP_FIELD_BYTE_READ: u8 = 2u8;
+public const OP_ELEM_VIEW_READ: u8 = 3u8;
+public const OP_BYTE_SUBSLICE: u8 = 4u8;
+public const OP_ELEM_VIEW_SUBSLICE: u8 = 5u8;
+public const OP_ELEM_VIEW_FIXED_ARRAY: u8 = 6u8;
+public const OP_OTHER: u8 = 7u8;
+
+public const GOAL_NONE: u8 = 0u8;
+public const GOAL_INDEX_LT_LENGTH: u8 = 1u8;
+public const GOAL_INDEX_PLUS_WIDTH_LE_LENGTH: u8 = 2u8;
+public const GOAL_SUBSLICE_BOUNDS: u8 = 3u8;
+public const GOAL_FIXED_ARRAY_LEN_EQ: u8 = 4u8;
+public const GOAL_ERR_SHAPE: u8 = 5u8;
+
+public data SafetyGoalResult [copy] {
+    kind: u8;
+    width: u64;
+}
+
+// 1:1 with `operation_bounds::byte_sequence_access_width`.
+// Returns 0 when invalid/unsupported, or 1/4/8 for plain unsigned u8/u32/u64.
+public machine byte_sequence_access_width(
+    op_kind: u8,
+    result_has_qualifications: bool,
+    is_integer: bool,
+    is_unsigned: bool,
+    is_address: bool,
+    bits: u16
+) -> u64
+    terminates?
+{
+    let op_ok: bool = (op_kind == OP_BYTE_READ && !result_has_qualifications) || op_kind == OP_BYTE_WRITE;
+    transition op_ok && is_integer && is_unsigned && !is_address {
+        false -> 0u64,
+        true -> {
+            transition bits {
+                8u16 -> 1u64,
+                32u16 -> 4u64,
+                64u16 -> 8u64,
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+// 1:1 with `operation_bounds::operation_safety_goal` collection-bounds dispatch.
+public machine classify_operation_safety_goal(
+    op_kind: u8,
+    access_width: u64,
+    operands_are_u64: bool
+) -> SafetyGoalResult
+    terminates?
+{
+    transition op_kind {
+        0u8 -> {
+            transition access_width == 0u64 || !operands_are_u64 {
+                true -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 },
+                false -> {
+                    transition access_width == 1u64 {
+                        true -> SafetyGoalResult { kind: GOAL_INDEX_LT_LENGTH, width: 1u64 },
+                        false -> SafetyGoalResult { kind: GOAL_INDEX_PLUS_WIDTH_LE_LENGTH, width: access_width }
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            transition access_width == 0u64 || !operands_are_u64 {
+                true -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 },
+                false -> {
+                    transition access_width == 1u64 {
+                        true -> SafetyGoalResult { kind: GOAL_INDEX_LT_LENGTH, width: 1u64 },
+                        false -> SafetyGoalResult { kind: GOAL_INDEX_PLUS_WIDTH_LE_LENGTH, width: access_width }
+                    }
+                }
+            }
+        },
+        2u8 -> {
+            transition operands_are_u64 {
+                true -> SafetyGoalResult { kind: GOAL_INDEX_LT_LENGTH, width: 1u64 },
+                false -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 }
+            }
+        },
+        3u8 -> {
+            transition operands_are_u64 {
+                true -> SafetyGoalResult { kind: GOAL_INDEX_LT_LENGTH, width: 1u64 },
+                false -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 }
+            }
+        },
+        4u8 -> {
+            transition operands_are_u64 {
+                true -> SafetyGoalResult { kind: GOAL_SUBSLICE_BOUNDS, width: 0u64 },
+                false -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 }
+            }
+        },
+        5u8 -> {
+            transition operands_are_u64 {
+                true -> SafetyGoalResult { kind: GOAL_SUBSLICE_BOUNDS, width: 0u64 },
+                false -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 }
+            }
+        },
+        6u8 -> {
+            transition operands_are_u64 {
+                true -> SafetyGoalResult { kind: GOAL_FIXED_ARRAY_LEN_EQ, width: 0u64 },
+                false -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 }
+            }
+        },
+        _ -> SafetyGoalResult { kind: GOAL_NONE, width: 0u64 }
+    }
+}

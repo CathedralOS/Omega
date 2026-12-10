@@ -46,8 +46,8 @@ pub fn operation_safety_goal(
             semantics.canonical_goal().kernel_proposition()?,
         )));
     }
-    let count =
-        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"));
+    let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+    let count = ScalarType::Integer(u64_type);
     let value = |id, tag| {
         let actual = types
             .value_type(id)
@@ -147,7 +147,7 @@ pub fn operation_safety_goal(
                 Proposition::Equal(
                     value(*length, tag)?,
                     ScalarTerm::integer(
-                        IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"),
+                        u64_type,
                         semantic_vocabulary::IntegerValue::Unsigned(u128::from(*extent)),
                     )
                     .map_err(OperationSemanticError::InvalidProposition)?,

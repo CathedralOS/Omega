@@ -1,0 +1,263 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/fixed_arrays.rs`.
+
+public const PRED_EMPTY: u8 = 0u8;
+public const PRED_NON_EMPTY: u8 = 1u8;
+public const PRED_ASCII_ONLY: u8 = 2u8;
+public const PRED_VALID_UTF8: u8 = 4u8;
+public const PRED_NO_NUL: u8 = 8u8;
+
+public data CellBoundRow [copy] {
+    index: u64;
+    low: u8;
+    high: u8;
+}
+
+public machine empty_bound(
+) -> CellBoundRow
+    terminates?
+{
+    CellBoundRow { index: 0u64, low: 0u8, high: 255u8 }
+}
+
+machine copy_valid_bounds_loop(
+    src: @[CellBoundRow],
+    idx: u64,
+    length: u64,
+    dst: @mutable [CellBoundRow],
+    written: u64
+) -> u64
+    requires idx <= src.length
+    requires written <= dst.length
+    ensures result <= dst.length
+    terminates?
+{
+    transition idx < src.length {
+        true -> {
+            let row: CellBoundRow = src[idx];
+            transition row.index < length {
+                true -> {
+                    transition written < dst.length {
+                        true -> {
+                            dst[written] = row;
+                            copy_valid_bounds_loop(src, idx + 1u64, length, dst, written + 1u64)
+                        },
+                        false -> written
+                    }
+                },
+                false -> copy_valid_bounds_loop(src, idx + 1u64, length, dst, written)
+            }
+        },
+        false -> written
+    }
+}
+
+machine insert_bound_loop(
+    bounds: @mutable [CellBoundRow],
+    pos: u64,
+    key: CellBoundRow
+)
+    requires pos < bounds.length
+    terminates?
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev_idx: u64 = pos - 1u64;
+            let prev: CellBoundRow = bounds[prev_idx];
+            transition prev.index > key.index {
+                true -> {
+                    bounds[pos] = prev;
+                    insert_bound_loop(bounds, prev_idx, key)
+                },
+                false -> {
+                    bounds[pos] = key;
+                }
+            }
+        },
+        false -> {
+            bounds[0u64] = key;
+        }
+    }
+}
+
+machine sort_bounds_loop(
+    bounds: @mutable [CellBoundRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= bounds.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            let key: CellBoundRow = bounds[idx];
+            insert_bound_loop(bounds, idx, key);
+            sort_bounds_loop(bounds, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine sort_bounds_if_many(
+    bounds: @mutable [CellBoundRow],
+    count: u64
+)
+    requires count <= bounds.length
+    terminates?
+{
+    transition count > 1u64 {
+        true -> {
+            sort_bounds_loop(bounds, count, 1u64);
+        },
+        false -> {
+        }
+    }
+}
+
+machine max_u8(
+    a: u8,
+    b: u8
+) -> u8
+    terminates?
+{
+    transition a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine min_u8(
+    a: u8,
+    b: u8
+) -> u8
+    terminates?
+{
+    transition a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine merge_sorted_bounds_loop(
+    bounds: @mutable [CellBoundRow],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= bounds.length
+    requires read_idx <= count
+    requires write_idx <= read_idx
+    ensures result <= count
+    terminates?
+{
+    transition read_idx < count {
+        true -> {
+            let curr: CellBoundRow = bounds[read_idx];
+            transition write_idx == 0u64 {
+                true -> {
+                    bounds[0u64] = curr;
+                    merge_sorted_bounds_loop(bounds, count, read_idx + 1u64, 1u64)
+                },
+                false -> {
+                    let prev_idx: u64 = write_idx - 1u64;
+                    let prev: CellBoundRow = bounds[prev_idx];
+                    transition prev.index == curr.index {
+                        true -> {
+                            bounds[prev_idx] = CellBoundRow {
+                                index: prev.index,
+                                low: max_u8(prev.low, curr.low),
+                                high: min_u8(prev.high, curr.high)
+                            };
+                            merge_sorted_bounds_loop(bounds, count, read_idx + 1u64, write_idx)
+                        },
+                        false -> {
+                            bounds[write_idx] = curr;
+                            merge_sorted_bounds_loop(bounds, count, read_idx + 1u64, write_idx + 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        false -> write_idx
+    }
+}
+
+data CompleteSummary [copy] {
+    complete: bool;
+    all_ascii: bool;
+    all_no_nul: bool;
+}
+
+machine summarize_merged_loop(
+    merged: @[CellBoundRow],
+    count: u64,
+    idx: u64,
+    all_ascii: bool,
+    all_no_nul: bool
+) -> CompleteSummary
+    requires count <= merged.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            let row: CellBoundRow = merged[idx];
+            transition row.index == idx {
+                false -> CompleteSummary { complete: false, all_ascii: false, all_no_nul: false },
+                true -> summarize_merged_loop(merged, count, idx + 1u64, all_ascii && row.high <= 127u8, all_no_nul && row.low >= 1u8)
+            }
+        },
+        false -> CompleteSummary { complete: true, all_ascii: all_ascii, all_no_nul: all_no_nul }
+    }
+}
+
+machine add_flag(
+    mask: u8,
+    cond: bool,
+    flag: u8
+) -> u8
+    terminates?
+{
+    transition cond {
+        true -> {
+            mask | flag
+        },
+        false -> mask
+    }
+}
+
+// 1:1 with `fixed_arrays::consequences` (including empty-bounds / zero-length fast path).
+public machine fixed_array_consequences(
+    length: u64,
+    raw_bounds: @[CellBoundRow],
+    asserted_mask: u8,
+    scratch: @mutable [CellBoundRow]
+) -> u8
+    terminates?
+{
+    let m0: u8 = add_flag(asserted_mask, length > 0u64, PRED_NON_EMPTY);
+    let copied: u64 = copy_valid_bounds_loop(raw_bounds, 0u64, length, scratch, 0u64);
+    transition copied == 0u64 {
+        true -> {
+            transition length == 0u64 {
+                true -> {
+                    m0 | PRED_ASCII_ONLY | PRED_VALID_UTF8 | PRED_NO_NUL
+                },
+                false -> m0
+            }
+        },
+        false -> {
+            sort_bounds_if_many(scratch, copied);
+            let merged_len: u64 = merge_sorted_bounds_loop(scratch, copied, 0u64, 0u64);
+            transition merged_len != length {
+                true -> m0,
+                false -> {
+                    let s: CompleteSummary = summarize_merged_loop(@scratch[..], merged_len, 0u64, true, true);
+                    let m1: u8 = add_flag(m0, s.complete && s.all_ascii, PRED_ASCII_ONLY | PRED_VALID_UTF8);
+                    add_flag(m1, s.complete && s.all_no_nul, PRED_NO_NUL)
+                }
+            }
+        }
+    }
+}
