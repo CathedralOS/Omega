@@ -1,19 +1,74 @@
 use super::*;
 
+#[derive(Clone, Default)]
+pub(super) struct VregSet {
+    bits: Vec<bool>,
+    ids: Vec<VirtualRegisterId>,
+}
+
+impl VregSet {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn contains(&self, key: &VirtualRegisterId) -> bool {
+        self.bits.get(key.0 as usize).copied().unwrap_or(false)
+    }
+
+    pub(super) fn insert(&mut self, key: VirtualRegisterId) -> bool {
+        let idx = key.0 as usize;
+        if idx >= self.bits.len() {
+            self.bits.resize(idx + 1, false);
+        }
+        if !self.bits[idx] {
+            self.bits[idx] = true;
+            self.ids.push(key);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, VirtualRegisterId> {
+        self.ids.iter()
+    }
+}
+
+impl IntoIterator for VregSet {
+    type Item = VirtualRegisterId;
+    type IntoIter = std::vec::IntoIter<VirtualRegisterId>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.ids.into_iter()
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct VregMap<T> {
     slots: Vec<Option<T>>,
+    count: usize,
 }
 
 impl<T> Default for VregMap<T> {
     fn default() -> Self {
-        Self { slots: Vec::new() }
+        Self {
+            slots: Vec::new(),
+            count: 0,
+        }
     }
 }
 
 impl<T> VregMap<T> {
     pub(super) fn new() -> Self {
         Self::default()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.count
+    }
+
+    pub(super) fn contains_key(&self, key: &VirtualRegisterId) -> bool {
+        self.slots.get(key.0 as usize).is_some_and(Option::is_some)
     }
 
     pub(super) fn get(&self, key: &VirtualRegisterId) -> Option<&T> {
@@ -25,11 +80,39 @@ impl<T> VregMap<T> {
         if idx >= self.slots.len() {
             self.slots.resize_with(idx + 1, || None);
         }
+        if self.slots[idx].is_none() {
+            self.count += 1;
+        }
         self.slots[idx] = Some(value);
+    }
+
+    pub(super) fn insert_if_vacant(&mut self, key: VirtualRegisterId, value: T) {
+        if !self.contains_key(&key) {
+            self.insert(key, value);
+        }
     }
 
     pub(super) fn clear(&mut self) {
         self.slots.clear();
+        self.count = 0;
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (VirtualRegisterId, &T)> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, slot)| slot.as_ref().map(|v| (VirtualRegisterId(i as u32), v)))
+    }
+
+    pub(super) fn retain(&mut self, mut f: impl FnMut(VirtualRegisterId, &mut T) -> bool) {
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            if let Some(val) = slot
+                && !f(VirtualRegisterId(i as u32), val)
+            {
+                *slot = None;
+                self.count -= 1;
+            }
+        }
     }
 }
 
@@ -54,7 +137,7 @@ pub(super) struct BlockCtx<'a> {
     pub(super) local_slots: &'a HashSet<LocalStorageSlotId>,
     pub(super) raw_read_blocks: &'a HashMap<LocalStorageSlotId, HashSet<usize>>,
     pub(super) structural_edge_read_slots: &'a HashMap<usize, HashSet<LocalStorageSlotId>>,
-    pub(super) multi_def_vregs: &'a HashSet<VirtualRegisterId>,
+    pub(super) multi_def_vregs: &'a VregSet,
     pub(super) vreg_use_blocks: &'a HashMap<VirtualRegisterId, HashSet<usize>>,
     pub(super) next_inst_id: &'a mut u32,
     pub(super) next_vreg_id: &'a mut u32,
@@ -214,7 +297,7 @@ impl<'a> BlockCtx<'a> {
         slot_sizes: &HashMap<LocalStorageSlotId, usize>,
         raw_read_blocks: &'a HashMap<LocalStorageSlotId, HashSet<usize>>,
         structural_edge_read_slots: &'a HashMap<usize, HashSet<LocalStorageSlotId>>,
-        multi_def_vregs: &'a HashSet<VirtualRegisterId>,
+        multi_def_vregs: &'a VregSet,
         vreg_use_blocks: &'a HashMap<VirtualRegisterId, HashSet<usize>>,
         next_inst_id: &'a mut u32,
         next_vreg_id: &'a mut u32,
