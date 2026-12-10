@@ -1,30 +1,32 @@
 use super::Level;
-use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
 impl Level {
     /// Required parameter prefix; this does not validate a universe scope.
     pub fn parameter_arity(&self) -> u32 {
-        match self {
-            Level::Constant(_) => return 0,
-            Level::Parameter(index) => return index.saturating_add(1),
-            Level::Successor(_) | Level::Maximum(_, _) => {}
-        }
-        let mut pending = vec![self];
+        let mut current = self;
+        let mut pending: Vec<&Level> = Vec::new();
         let mut arity = 0;
-        while let Some(level) = pending.pop() {
-            match level {
+        loop {
+            match current {
                 Level::Parameter(index) => arity = arity.max(index.saturating_add(1)),
-                Level::Successor(inner) => pending.push(inner),
+                Level::Successor(inner) => {
+                    current = inner;
+                    continue;
+                }
                 Level::Maximum(left, right) => {
-                    pending.push(left);
                     pending.push(right);
+                    current = left;
+                    continue;
                 }
                 Level::Constant(_) => {}
             }
+            match pending.pop() {
+                Some(next) => current = next,
+                None => return arity,
+            }
         }
-        arity
     }
 
     /// Substitute exact universe actuals without resizing or cumulativity.
@@ -271,29 +273,98 @@ impl Drop for Level {
     }
 }
 
-#[derive(PartialEq, Eq)]
+const INLINE_LEVEL_PARAMS: usize = 4;
+
 struct NormalLevel {
     constant: u64,
-    offsets: BTreeMap<u32, u64>,
+    max_param_offset: u64,
+    inline: [(u32, u64); INLINE_LEVEL_PARAMS],
+    inline_len: usize,
+    spill: Vec<(u32, u64)>,
 }
+
+impl NormalLevel {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            constant: 0,
+            max_param_offset: 0,
+            inline: [(0, 0); INLINE_LEVEL_PARAMS],
+            inline_len: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn offsets(&self) -> &[(u32, u64)] {
+        if self.spill.is_empty() {
+            &self.inline[..self.inline_len]
+        } else {
+            &self.spill
+        }
+    }
+
+    #[inline]
+    fn record_param(&mut self, param: u32, offset: u64) {
+        self.constant = self.constant.max(offset);
+        self.max_param_offset = self.max_param_offset.max(offset);
+        if self.spill.is_empty() {
+            let slice = &mut self.inline[..self.inline_len];
+            match slice.binary_search_by_key(&param, |&(p, _)| p) {
+                Ok(idx) => {
+                    if offset > slice[idx].1 {
+                        slice[idx].1 = offset;
+                    }
+                }
+                Err(idx) => {
+                    if self.inline_len < INLINE_LEVEL_PARAMS {
+                        self.inline.copy_within(idx..self.inline_len, idx + 1);
+                        self.inline[idx] = (param, offset);
+                        self.inline_len += 1;
+                    } else {
+                        self.spill.reserve(INLINE_LEVEL_PARAMS + 1);
+                        self.spill.extend_from_slice(&self.inline[..idx]);
+                        self.spill.push((param, offset));
+                        self.spill.extend_from_slice(&self.inline[idx..]);
+                    }
+                }
+            }
+        } else {
+            match self.spill.binary_search_by_key(&param, |&(p, _)| p) {
+                Ok(idx) => {
+                    if offset > self.spill[idx].1 {
+                        self.spill[idx].1 = offset;
+                    }
+                }
+                Err(idx) => self.spill.insert(idx, (param, offset)),
+            }
+        }
+    }
+
+    #[inline]
+    fn floor(&self) -> u64 {
+        self.constant.max(self.max_param_offset)
+    }
+}
+
+impl PartialEq for NormalLevel {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.constant == other.constant && self.offsets() == other.offsets()
+    }
+}
+
+impl Eq for NormalLevel {}
+
 fn normal_form(root: &Level) -> NormalLevel {
-    let mut form = NormalLevel {
-        constant: 0,
-        offsets: BTreeMap::new(),
-    };
+    let mut form = NormalLevel::new();
     let mut pending: Vec<(&Level, u64)> = Vec::new();
     let mut current = (root, 0u64);
     loop {
         let (level, offset) = current;
         match level {
             Level::Constant(value) => form.constant = form.constant.max(u64::from(*value) + offset),
-            Level::Parameter(index) => {
-                form.constant = form.constant.max(offset);
-                form.offsets
-                    .entry(*index)
-                    .and_modify(|old| *old = (*old).max(offset))
-                    .or_insert(offset);
-            }
+            Level::Parameter(index) => form.record_param(*index, offset),
             Level::Successor(inner) => {
                 current = (inner, offset + 1);
                 continue;
@@ -309,12 +380,7 @@ fn normal_form(root: &Level) -> NormalLevel {
             None => break,
         }
     }
-    if form
-        .offsets
-        .values()
-        .max()
-        .is_some_and(|offset| *offset >= form.constant)
-    {
+    if !form.offsets().is_empty() && form.max_param_offset >= form.constant {
         form.constant = 0;
     }
     form
@@ -324,6 +390,9 @@ pub(crate) fn levels_equal(left: &Level, right: &Level) -> bool {
     match (left, right) {
         (Level::Constant(l), Level::Constant(r)) | (Level::Parameter(l), Level::Parameter(r)) => {
             l == r
+        }
+        (Level::Constant(_), Level::Parameter(_)) | (Level::Parameter(_), Level::Constant(_)) => {
+            false
         }
         _ => normal_form(left) == normal_form(right),
     }
@@ -338,17 +407,24 @@ pub(crate) fn level_leq(left: &Level, right: &Level) -> bool {
     }
     let left = normal_form(left);
     let right = normal_form(right);
-    let floor = |form: &NormalLevel| {
-        form.constant
-            .max(form.offsets.values().copied().max().unwrap_or(0))
-    };
-    floor(&left) <= floor(&right)
-        && left.offsets.iter().all(|(param, &left_offset)| {
-            right
-                .offsets
-                .get(param)
-                .is_some_and(|&right_offset| left_offset <= right_offset)
-        })
+    if left.floor() > right.floor() {
+        return false;
+    }
+    let right_offsets = right.offsets();
+    let mut ri = 0;
+    for &(param, left_offset) in left.offsets() {
+        while ri < right_offsets.len() && right_offsets[ri].0 < param {
+            ri += 1;
+        }
+        if ri >= right_offsets.len()
+            || right_offsets[ri].0 != param
+            || left_offset > right_offsets[ri].1
+        {
+            return false;
+        }
+        ri += 1;
+    }
+    true
 }
 
 pub(crate) fn instantiate_level(level: &Level, arguments: &[Level]) -> Result<Level, u32> {
@@ -358,4 +434,32 @@ pub(crate) fn instantiate_level(level: &Level, arguments: &[Level]) -> Result<Le
             .cloned()
             .ok_or(index)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normal_level_handles_inline_and_spill_parameter_sets() {
+        // 6 distinct parameters spill beyond INLINE_LEVEL_PARAMS (4) in both orders.
+        let mut lhs = Level::Parameter(5);
+        for p in [3, 1, 4, 0, 2] {
+            lhs = lhs.maximum(Level::Parameter(p));
+        }
+        let mut rhs = Level::Parameter(0);
+        for p in 1..=5 {
+            rhs = rhs.maximum(Level::Parameter(p));
+        }
+        assert!(levels_equal(&lhs, &rhs));
+        assert!(level_leq(&lhs, &rhs));
+        assert!(level_leq(&rhs, &lhs));
+        assert_eq!(lhs.parameter_arity(), 6);
+
+        let boosted = rhs
+            .clone()
+            .maximum(Level::Parameter(3).successor().unwrap());
+        assert!(level_leq(&lhs, &boosted));
+        assert!(!level_leq(&boosted, &lhs));
+    }
 }

@@ -1,0 +1,928 @@
+// Universe level syntax, constant folding, parameter arity, normal-form
+// equality/inequality, sort equality, and level parameter instantiation.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/term/levels.rs`
+// and `Sort` from `term.rs` 1:1 on a flat node pool with zero heap allocation.
+
+public const U32_MAX: u32 = 4294967295u32;
+
+public const LEVEL_CONSTANT: u8 = 0u8;
+public const LEVEL_PARAMETER: u8 = 1u8;
+public const LEVEL_SUCCESSOR: u8 = 2u8;
+public const LEVEL_MAXIMUM: u8 = 3u8;
+
+public const SORT_TYPE: u8 = 0u8;
+public const SORT_STRICT: u8 = 1u8;
+
+public const LEVEL_OK: u8 = 0u8;
+public const LEVEL_ERR_OVERFLOW: u8 = 1u8;
+public const LEVEL_ERR_ARENA_FULL: u8 = 2u8;
+public const LEVEL_ERR_INVALID_HANDLE: u8 = 3u8;
+public const LEVEL_ERR_STACK_OVERFLOW: u8 = 4u8;
+public const LEVEL_ERR_UNBOUND_PARAMETER: u8 = 5u8;
+
+public const MAX_NORMAL_PARAMS: u64 = 16u64;
+public const MAX_WORK_STACK: u64 = 64u64;
+
+public data LevelNode [copy] {
+    tag: u8;
+    payload: u32;
+    left: u32;
+    right: u32;
+}
+
+public data Sort [copy] {
+    kind: u8;
+    level: u32;
+}
+
+public data LevelAllocResult [copy] {
+    status: u8;
+    handle: u32;
+    next_len: u32;
+    unbound_param: u32;
+}
+
+public data NormalLevel [copy] {
+    ok: bool;
+    constant: u64;
+    max_param_offset: u64;
+    count: u64;
+    params: [u32; 16];
+    offsets: [u64; 16];
+}
+
+public machine level_node_empty(
+) -> LevelNode {
+    LevelNode { tag: LEVEL_CONSTANT, payload: 0u32, left: 0u32, right: 0u32 }
+}
+
+machine push_node(
+    nodes: @mutable [LevelNode],
+    len: u32,
+    node: LevelNode
+) -> LevelAllocResult {
+    let idx: u64 = len as u64;
+    match idx < nodes.length && len < U32_MAX {
+        true -> {
+            nodes[idx] = node;
+            LevelAllocResult {
+                status: LEVEL_OK,
+                handle: len,
+                next_len: len + 1u32,
+                unbound_param: 0u32
+            }
+        },
+        _ -> LevelAllocResult {
+                status: LEVEL_ERR_ARENA_FULL,
+                handle: 0u32,
+                next_len: len,
+                unbound_param: 0u32
+            }
+    }
+}
+
+public machine level_constant(
+    nodes: @mutable [LevelNode],
+    len: u32,
+    value: u32
+) -> LevelAllocResult {
+    push_node(nodes, len, LevelNode { tag: LEVEL_CONSTANT, payload: value, left: 0u32, right: 0u32 })
+}
+
+public machine level_parameter(
+    nodes: @mutable [LevelNode],
+    len: u32,
+    index: u32
+) -> LevelAllocResult {
+    push_node(nodes, len, LevelNode { tag: LEVEL_PARAMETER, payload: index, left: 0u32, right: 0u32 })
+}
+
+// Closed constants fold with checked u32 overflow, matching `Level::successor`.
+public machine level_successor(
+    nodes: @mutable [LevelNode],
+    len: u32,
+    inner: u32
+) -> LevelAllocResult {
+    let idx: u64 = inner as u64;
+    match inner < len && idx < nodes.length {
+        true -> {
+            let n: LevelNode = nodes[idx];
+            match n.tag == LEVEL_CONSTANT {
+                true ->
+                    match n.payload == U32_MAX {
+                        true -> LevelAllocResult {
+                                status: LEVEL_ERR_OVERFLOW,
+                                handle: 0u32,
+                                next_len: len,
+                                unbound_param: 0u32
+                            },
+                        _ -> push_node(nodes, len, LevelNode { tag: LEVEL_CONSTANT, payload: n.payload + 1u32, left: 0u32, right: 0u32 })
+                    },
+                _ -> push_node(nodes, len, LevelNode { tag: LEVEL_SUCCESSOR, payload: 0u32, left: inner, right: 0u32 })
+            }
+        },
+        _ -> LevelAllocResult {
+                status: LEVEL_ERR_INVALID_HANDLE,
+                handle: 0u32,
+                next_len: len,
+                unbound_param: 0u32
+            }
+    }
+}
+
+// Closed constant maxima fold immediately, matching `Level::maximum`.
+public machine level_maximum(
+    nodes: @mutable [LevelNode],
+    len: u32,
+    left: u32,
+    right: u32
+) -> LevelAllocResult {
+    let li: u64 = left as u64;
+    let ri: u64 = right as u64;
+    match left < len && right < len && li < nodes.length && ri < nodes.length {
+        true -> {
+            let ln: LevelNode = nodes[li];
+            let rn: LevelNode = nodes[ri];
+            match ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_CONSTANT {
+                true -> {
+                    let m: u32 = match ln.payload >= rn.payload {
+                        true -> ln.payload,
+                        _ -> rn.payload
+                    };
+                    push_node(nodes, len, LevelNode { tag: LEVEL_CONSTANT, payload: m, left: 0u32, right: 0u32 })
+                },
+                _ -> push_node(nodes, len, LevelNode { tag: LEVEL_MAXIMUM, payload: 0u32, left: left, right: right })
+            }
+        },
+        _ -> LevelAllocResult {
+                status: LEVEL_ERR_INVALID_HANDLE,
+                handle: 0u32,
+                next_len: len,
+                unbound_param: 0u32
+            }
+    }
+}
+
+public machine level_parameter_arity(
+    nodes: @[LevelNode],
+    len: u32,
+    root: u32
+) -> u32
+    terminates?
+{
+    mutable pending: [u32; 64];
+    zero_u32(@mutable pending[..], 0u64);
+    walk(nodes, len, root, @mutable pending, 0u64, 0u32)
+
+    machine zero_u32(
+        buf: @mutable [u32],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u32;
+                zero_u32(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine walk(
+        nodes: @[LevelNode],
+        len: u32,
+        cur: u32,
+        pending: @mutable [u32; 64],
+        sp: u64,
+        arity: u32
+    ) -> u32
+        requires sp <= MAX_WORK_STACK
+        terminates?
+    {
+        let idx: u64 = cur as u64;
+        match cur < len && idx < nodes.length {
+            true -> {
+                let n: LevelNode = nodes[idx];
+                match n.tag {
+                    1u8 -> {
+                        let req: u32 = match n.payload == U32_MAX {
+                            true -> U32_MAX,
+                            _ -> n.payload + 1u32
+                        };
+                        let next_arity: u32 = match req > arity {
+                            true -> req,
+                            _ -> arity
+                        };
+                        pop_next(nodes, len, pending, sp, next_arity)
+                    },
+                    2u8 -> walk(nodes, len, n.left, pending, sp, arity),
+                    3u8 ->
+                        match sp < MAX_WORK_STACK {
+                            true -> {
+                                pending[sp] = n.right;
+                                walk(nodes, len, n.left, pending, sp + 1u64, arity)
+                            },
+                            _ -> arity
+                        },
+                    _ -> pop_next(nodes, len, pending, sp, arity)
+                }
+            },
+            _ -> arity
+        }
+    }
+
+    machine pop_next(
+        nodes: @[LevelNode],
+        len: u32,
+        pending: @mutable [u32; 64],
+        sp: u64,
+        arity: u32
+    ) -> u32
+        requires sp <= MAX_WORK_STACK
+        terminates?
+    {
+        transition sp > 0u64 {
+            true -> {
+                let next_sp: u64 = sp - 1u64;
+                let next_cur: u32 = pending[next_sp];
+                walk(nodes, len, next_cur, pending, next_sp, arity)
+            },
+            _ -> arity
+        }
+    }
+}
+
+machine normal_level_empty(
+) -> NormalLevel {
+    NormalLevel {
+        ok: true,
+        constant: 0u64,
+        max_param_offset: 0u64,
+        count: 0u64,
+        params: [
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32
+        ],
+        offsets: [
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ]
+    }
+}
+
+machine normal_record_param(
+    form: @mutable NormalLevel,
+    param: u32,
+    offset: u64
+)
+    terminates?
+{
+    match offset > form.constant {
+        true -> {
+            form.constant = offset;
+        },
+        _ -> {
+        }
+    };
+    match offset > form.max_param_offset {
+        true -> {
+            form.max_param_offset = offset;
+        },
+        _ -> {
+        }
+    };
+    let n: u64 = form.count;
+    match n <= MAX_NORMAL_PARAMS {
+        true -> insert_sorted(form, param, offset, 0u64, n),
+        _ -> {
+            form.ok = false;
+        }
+    }
+
+    machine insert_sorted(
+        form: @mutable NormalLevel,
+        param: u32,
+        offset: u64,
+        i: u64,
+        n: u64
+    )
+        requires i <= n && n <= MAX_NORMAL_PARAMS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let p: u32 = form.params[i];
+                match p == param {
+                    true ->
+                        match offset > form.offsets[i] {
+                            true -> {
+                                form.offsets[i] = offset;
+                            },
+                            _ -> {
+                            }
+                        },
+                    _ ->
+                        match p > param {
+                            true ->
+                                match n < MAX_NORMAL_PARAMS {
+                                    true -> {
+                                        shift_right(form, n, i);
+                                        form.params[i] = param;
+                                        form.offsets[i] = offset;
+                                        form.count = n + 1u64;
+                                    },
+                                    _ -> {
+                                        form.ok = false;
+                                    }
+                                },
+                            _ -> insert_sorted(form, param, offset, i + 1u64, n)
+                        }
+                }
+            },
+            _ ->
+                match n < MAX_NORMAL_PARAMS {
+                    true -> {
+                        form.params[n] = param;
+                        form.offsets[n] = offset;
+                        form.count = n + 1u64;
+                    },
+                    _ -> {
+                        form.ok = false;
+                    }
+                }
+        }
+    }
+
+    machine shift_right(
+        form: @mutable NormalLevel,
+        pos: u64,
+        stop: u64
+    )
+        requires stop <= pos && pos < MAX_NORMAL_PARAMS
+        terminates?
+    {
+        transition pos > stop {
+            true -> {
+                let prev: u64 = pos - 1u64;
+                form.params[pos] = form.params[prev];
+                form.offsets[pos] = form.offsets[prev];
+                shift_right(form, prev, stop)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine level_normalize(
+    nodes: @[LevelNode],
+    len: u32,
+    root: u32
+) -> NormalLevel
+    terminates?
+{
+    mutable form: NormalLevel = normal_level_empty();
+    mutable pend_h: [u32; 64];
+    mutable pend_off: [u64; 64];
+    zero_u32(@mutable pend_h[..], 0u64);
+    zero_u64(@mutable pend_off[..], 0u64);
+    walk(nodes, len, root, 0u64, @mutable pend_h, @mutable pend_off, 0u64, @mutable form);
+    match form.ok && form.count > 0u64 && form.max_param_offset >= form.constant {
+        true -> {
+            form.constant = 0u64;
+        },
+        _ -> {
+        }
+    };
+    form
+
+    machine zero_u32(
+        buf: @mutable [u32],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u32;
+                zero_u32(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine zero_u64(
+        buf: @mutable [u64],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u64;
+                zero_u64(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine walk(
+        nodes: @[LevelNode],
+        len: u32,
+        cur: u32,
+        off: u64,
+        pend_h: @mutable [u32; 64],
+        pend_off: @mutable [u64; 64],
+        sp: u64,
+        form: @mutable NormalLevel
+    )
+        requires sp <= MAX_WORK_STACK && off <= 1000000u64
+        terminates?
+    {
+        let idx: u64 = cur as u64;
+        match form.ok && cur < len && idx < nodes.length {
+            true -> {
+                let n: LevelNode = nodes[idx];
+                match n.tag {
+                    0u8 -> {
+                        let v: u64 = (n.payload as u64) + off;
+                        match v > form.constant {
+                            true -> {
+                                form.constant = v;
+                            },
+                            _ -> {
+                            }
+                        };
+                        pop_next(nodes, len, pend_h, pend_off, sp, form)
+                    },
+                    1u8 -> {
+                        normal_record_param(form, n.payload, off);
+                        pop_next(nodes, len, pend_h, pend_off, sp, form)
+                    },
+                    2u8 ->
+                        match off < 1000000u64 {
+                            true -> walk(nodes, len, n.left, off + 1u64, pend_h, pend_off, sp, form),
+                            _ -> {
+                                form.ok = false;
+                            }
+                        },
+                    3u8 ->
+                        match sp < MAX_WORK_STACK {
+                            true -> {
+                                pend_h[sp] = n.right;
+                                pend_off[sp] = off;
+                                walk(nodes, len, n.left, off, pend_h, pend_off, sp + 1u64, form)
+                            },
+                            _ -> {
+                                form.ok = false;
+                            }
+                        },
+                    _ -> {
+                        form.ok = false;
+                    }
+                }
+            },
+            _ -> {
+                form.ok = false;
+            }
+        }
+    }
+
+    machine pop_next(
+        nodes: @[LevelNode],
+        len: u32,
+        pend_h: @mutable [u32; 64],
+        pend_off: @mutable [u64; 64],
+        sp: u64,
+        form: @mutable NormalLevel
+    )
+        requires sp <= MAX_WORK_STACK
+        terminates?
+    {
+        transition sp > 0u64 && form.ok {
+            true -> {
+                let next_sp: u64 = sp - 1u64;
+                let nh: u32 = pend_h[next_sp];
+                let noff: u64 = pend_off[next_sp];
+                match noff <= 1000000u64 {
+                    true -> walk(nodes, len, nh, noff, pend_h, pend_off, next_sp, form),
+                    _ -> {
+                        form.ok = false;
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine levels_equal(
+    nodes: @[LevelNode],
+    len: u32,
+    left: u32,
+    right: u32
+) -> bool
+    terminates?
+{
+    let li: u64 = left as u64;
+    let ri: u64 = right as u64;
+    match left < len && right < len && li < nodes.length && ri < nodes.length {
+        true -> {
+            let ln: LevelNode = nodes[li];
+            let rn: LevelNode = nodes[ri];
+            match ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_CONSTANT {
+                true -> ln.payload == rn.payload,
+                _ ->
+                    match ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_PARAMETER {
+                        true -> ln.payload == rn.payload,
+                        _ ->
+                            match (ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_PARAMETER) || (ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_CONSTANT) {
+                                true -> false,
+                                _ -> {
+                                    let lf: NormalLevel = level_normalize(nodes, len, left);
+                                    let rf: NormalLevel = level_normalize(nodes, len, right);
+                                    match lf.ok && rf.ok && lf.constant == rf.constant && lf.count == rf.count && lf.count <= MAX_NORMAL_PARAMS {
+                                        true -> eq_pairs(lf, rf, 0u64),
+                                        _ -> false
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        _ -> false
+    }
+
+    machine eq_pairs(
+        lf: NormalLevel,
+        rf: NormalLevel,
+        i: u64
+    ) -> bool
+        requires lf.count == rf.count && lf.count <= MAX_NORMAL_PARAMS && i <= lf.count
+        terminates?
+    {
+        transition i < lf.count {
+            true ->
+                match lf.params[i] == rf.params[i] && lf.offsets[i] == rf.offsets[i] {
+                    true -> eq_pairs(lf, rf, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine level_leq(
+    nodes: @[LevelNode],
+    len: u32,
+    left: u32,
+    right: u32
+) -> bool
+    terminates?
+{
+    let li: u64 = left as u64;
+    let ri: u64 = right as u64;
+    match left < len && right < len && li < nodes.length && ri < nodes.length {
+        true -> {
+            let ln: LevelNode = nodes[li];
+            let rn: LevelNode = nodes[ri];
+            match ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_CONSTANT {
+                true -> ln.payload <= rn.payload,
+                _ ->
+                    match ln.tag == LEVEL_CONSTANT && ln.payload == 0u32 {
+                        true -> true,
+                        _ ->
+                            match ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_PARAMETER {
+                                true -> ln.payload == rn.payload,
+                                _ -> {
+                                    let lf: NormalLevel = level_normalize(nodes, len, left);
+                                    let rf: NormalLevel = level_normalize(nodes, len, right);
+                                    match lf.ok && rf.ok && lf.count <= MAX_NORMAL_PARAMS && rf.count <= MAX_NORMAL_PARAMS {
+                                        true -> {
+                                            let l_floor: u64 = match lf.constant >= lf.max_param_offset {
+                                                true -> lf.constant,
+                                                _ -> lf.max_param_offset
+                                            };
+                                            let r_floor: u64 = match rf.constant >= rf.max_param_offset {
+                                                true -> rf.constant,
+                                                _ -> rf.max_param_offset
+                                            };
+                                            match l_floor > r_floor {
+                                                true -> false,
+                                                _ -> merge_check(lf, rf, 0u64, 0u64)
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        _ -> false
+    }
+
+    machine merge_check(
+        lf: NormalLevel,
+        rf: NormalLevel,
+        li: u64,
+        ri: u64
+    ) -> bool
+        requires lf.count <= MAX_NORMAL_PARAMS && rf.count <= MAX_NORMAL_PARAMS && li <= lf.count && ri <= rf.count
+        terminates?
+    {
+        transition li < lf.count {
+            true ->
+                match ri < rf.count {
+                    true -> {
+                        let lp: u32 = lf.params[li];
+                        let rp: u32 = rf.params[ri];
+                        match rp < lp {
+                            true -> merge_check(lf, rf, li, ri + 1u64),
+                            _ ->
+                                match rp == lp && lf.offsets[li] <= rf.offsets[ri] {
+                                    true -> merge_check(lf, rf, li + 1u64, ri + 1u64),
+                                    _ -> false
+                                }
+                        }
+                    },
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine sorts_equal(
+    nodes: @[LevelNode],
+    len: u32,
+    left: Sort,
+    right: Sort
+) -> bool
+    terminates?
+{
+    left.kind == right.kind && levels_equal(nodes, len, left.level, right.level)
+}
+
+// Iterative worklist instantiation matching Rust `map_parameters` 1:1.
+public machine level_instantiate(
+    nodes: @mutable [LevelNode],
+    len: u32,
+    root: u32,
+    arguments: @[u32]
+) -> LevelAllocResult
+    terminates?
+{
+    mutable work_kind: [u8; 64];
+    mutable work_handle: [u32; 64];
+    mutable values: [u32; 64];
+    zero_u8(@mutable work_kind[..], 0u64);
+    zero_u32(@mutable work_handle[..], 0u64);
+    zero_u32(@mutable values[..], 0u64);
+    work_kind[0] = 0u8;
+    work_handle[0] = root;
+    step(nodes, len, arguments, @mutable work_kind, @mutable work_handle, 1u64, @mutable values, 0u64)
+
+    machine zero_u8(
+        buf: @mutable [u8],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u8;
+                zero_u8(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine zero_u32(
+        buf: @mutable [u32],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u32;
+                zero_u32(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine step(
+        nodes: @mutable [LevelNode],
+        len: u32,
+        arguments: @[u32],
+        work_kind: @mutable [u8; 64],
+        work_handle: @mutable [u32; 64],
+        wsp: u64,
+        values: @mutable [u32; 64],
+        vsp: u64
+    ) -> LevelAllocResult
+        requires wsp <= MAX_WORK_STACK && vsp <= MAX_WORK_STACK
+        terminates?
+    {
+        transition wsp > 0u64 {
+            true -> {
+                let next_wsp: u64 = wsp - 1u64;
+                let wk: u8 = work_kind[next_wsp];
+                let wh: u32 = work_handle[next_wsp];
+                match wk {
+                    0u8 -> {
+                        let idx: u64 = wh as u64;
+                        match wh < len && idx < nodes.length {
+                            true -> {
+                                let n: LevelNode = nodes[idx];
+                                match n.tag {
+                                    0u8 ->
+                                        match vsp < MAX_WORK_STACK {
+                                            true -> {
+                                                values[vsp] = wh;
+                                                step(nodes, len, arguments, work_kind, work_handle, next_wsp, values, vsp + 1u64)
+                                            },
+                                            _ -> LevelAllocResult {
+                                                    status: LEVEL_ERR_STACK_OVERFLOW,
+                                                    handle: 0u32,
+                                                    next_len: len,
+                                                    unbound_param: 0u32
+                                                }
+                                        },
+                                    1u8 -> {
+                                        let ai: u64 = n.payload as u64;
+                                        match ai < arguments.length {
+                                            true ->
+                                                match vsp < MAX_WORK_STACK {
+                                                    true -> {
+                                                        values[vsp] = arguments[ai];
+                                                        step(nodes, len, arguments, work_kind, work_handle, next_wsp, values, vsp + 1u64)
+                                                    },
+                                                    _ -> LevelAllocResult {
+                                                            status: LEVEL_ERR_STACK_OVERFLOW,
+                                                            handle: 0u32,
+                                                            next_len: len,
+                                                            unbound_param: 0u32
+                                                        }
+                                                },
+                                            _ -> LevelAllocResult {
+                                                    status: LEVEL_ERR_UNBOUND_PARAMETER,
+                                                    handle: 0u32,
+                                                    next_len: len,
+                                                    unbound_param: n.payload
+                                                }
+                                        }
+                                    },
+                                    2u8 ->
+                                        match next_wsp + 2u64 <= MAX_WORK_STACK {
+                                            true -> {
+                                                work_kind[next_wsp] = 1u8;
+                                                work_handle[next_wsp] = 0u32;
+                                                work_kind[next_wsp + 1u64] = 0u8;
+                                                work_handle[next_wsp + 1u64] = n.left;
+                                                step(nodes, len, arguments, work_kind, work_handle, next_wsp + 2u64, values, vsp)
+                                            },
+                                            _ -> LevelAllocResult {
+                                                    status: LEVEL_ERR_STACK_OVERFLOW,
+                                                    handle: 0u32,
+                                                    next_len: len,
+                                                    unbound_param: 0u32
+                                                }
+                                        },
+                                    3u8 ->
+                                        match next_wsp + 3u64 <= MAX_WORK_STACK {
+                                            true -> {
+                                                work_kind[next_wsp] = 2u8;
+                                                work_handle[next_wsp] = 0u32;
+                                                work_kind[next_wsp + 1u64] = 0u8;
+                                                work_handle[next_wsp + 1u64] = n.right;
+                                                work_kind[next_wsp + 2u64] = 0u8;
+                                                work_handle[next_wsp + 2u64] = n.left;
+                                                step(nodes, len, arguments, work_kind, work_handle, next_wsp + 3u64, values, vsp)
+                                            },
+                                            _ -> LevelAllocResult {
+                                                    status: LEVEL_ERR_STACK_OVERFLOW,
+                                                    handle: 0u32,
+                                                    next_len: len,
+                                                    unbound_param: 0u32
+                                                }
+                                        },
+                                    _ -> LevelAllocResult {
+                                            status: LEVEL_ERR_INVALID_HANDLE,
+                                            handle: 0u32,
+                                            next_len: len,
+                                            unbound_param: 0u32
+                                        }
+                                }
+                            },
+                            _ -> LevelAllocResult {
+                                    status: LEVEL_ERR_INVALID_HANDLE,
+                                    handle: 0u32,
+                                    next_len: len,
+                                    unbound_param: 0u32
+                                }
+                        }
+                    },
+                    1u8 ->
+                        match vsp >= 1u64 {
+                            true -> {
+                                let inner: u32 = values[vsp - 1u64];
+                                let built: LevelAllocResult = level_successor(nodes, len, inner);
+                                match built.status != LEVEL_OK {
+                                    true -> built,
+                                    _ -> {
+                                        values[vsp - 1u64] = built.handle;
+                                        step(nodes, built.next_len, arguments, work_kind, work_handle, next_wsp, values, vsp)
+                                    }
+                                }
+                            },
+                            _ -> LevelAllocResult {
+                                    status: LEVEL_ERR_STACK_OVERFLOW,
+                                    handle: 0u32,
+                                    next_len: len,
+                                    unbound_param: 0u32
+                                }
+                        },
+                    _ ->
+                        match vsp >= 2u64 {
+                            true -> {
+                                let right: u32 = values[vsp - 1u64];
+                                let left: u32 = values[vsp - 2u64];
+                                let built: LevelAllocResult = level_maximum(nodes, len, left, right);
+                                match built.status != LEVEL_OK {
+                                    true -> built,
+                                    _ -> {
+                                        values[vsp - 2u64] = built.handle;
+                                        step(nodes, built.next_len, arguments, work_kind, work_handle, next_wsp, values, vsp - 1u64)
+                                    }
+                                }
+                            },
+                            _ -> LevelAllocResult {
+                                    status: LEVEL_ERR_STACK_OVERFLOW,
+                                    handle: 0u32,
+                                    next_len: len,
+                                    unbound_param: 0u32
+                                }
+                        }
+                }
+            },
+            _ ->
+                match vsp == 1u64 {
+                    true -> LevelAllocResult {
+                            status: LEVEL_OK,
+                            handle: values[0],
+                            next_len: len,
+                            unbound_param: 0u32
+                        },
+                    _ -> LevelAllocResult {
+                            status: LEVEL_ERR_STACK_OVERFLOW,
+                            handle: 0u32,
+                            next_len: len,
+                            unbound_param: 0u32
+                        }
+                }
+        }
+    }
+}
