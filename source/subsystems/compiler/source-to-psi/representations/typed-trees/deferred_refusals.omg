@@ -1,0 +1,277 @@
+// Deferred refusal catalog and single-lookup violation selection for typed-trees, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/proofs/deferred_refusals.rs`.
+
+use machine_specializations.omg as ms;
+
+public const DR_MAX_ROWS: u64 = 64u64;
+
+// Closed `DeferredRequest` kinds (0..22).
+public const REQ_RECEIVER_CALL_SELECTION: u8 = 0u8;
+public const REQ_UNRESOLVED_CALL_TARGET: u8 = 1u8;
+public const REQ_UNCALLABLE_CALL_TARGET: u8 = 2u8;
+public const REQ_CALL_RESULT_DOMAIN_MISMATCH: u8 = 3u8;
+public const REQ_ASSIGNMENT_LITERAL_DESTINATION: u8 = 4u8;
+public const REQ_CONSTRUCTOR_FIELD_SELECTION: u8 = 5u8;
+public const REQ_LAYOUT_POLICY_STORAGE: u8 = 6u8;
+public const REQ_TYPE_EXPRESSION_EVALUATION: u8 = 7u8;
+public const REQ_ARRAY_EXTENT_EVALUATION: u8 = 8u8;
+public const REQ_MATERIALIZED_EXPRESSION: u8 = 9u8;
+public const REQ_STATIC_APPLICATION: u8 = 10u8;
+public const REQ_DOMAIN_CAST_OPERAND_TYPE: u8 = 11u8;
+public const REQ_DOMAIN_CAST_UNNAMED_CONSTRAINT: u8 = 12u8;
+public const REQ_MATHEMATICAL_CALL_DESTINATION: u8 = 13u8;
+public const REQ_CALL_PARAMETER_SELECTION: u8 = 14u8;
+public const REQ_CONTRACT_MEMBERSHIP_SELECTION: u8 = 15u8;
+public const REQ_CONST_ARGUMENT_ADMISSION: u8 = 16u8;
+public const REQ_UNDECLARED_CALL_NAME: u8 = 17u8;
+public const REQ_UNDECLARED_VALUE_NAME: u8 = 18u8;
+public const REQ_CASE_CALLED_AS_MACHINE: u8 = 19u8;
+public const REQ_MACHINE_CALLED_ON_DATA: u8 = 20u8;
+public const REQ_INVALID_STATIC_APPLICATION: u8 = 21u8;
+public const REQ_UNDECLARED_TYPE_NAME: u8 = 22u8;
+public const REQ_KIND_COUNT: u8 = 23u8;
+
+public data DeferredRefusalRow [copy] {
+    declaration: |ms|::SymbolKey;
+    request: u8;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data DeferredRefusalTable {
+    len: u64;
+    rows: [DeferredRefusalRow; 64];
+}
+
+// True for the 7 request kinds that are errors in every program of their form.
+public machine deferred_request_is_violation(
+    request: u8
+) -> bool {
+    request == REQ_UNDECLARED_CALL_NAME || request == REQ_UNDECLARED_VALUE_NAME || request == REQ_UNDECLARED_TYPE_NAME || request == REQ_CASE_CALLED_AS_MACHINE
+        || request == REQ_MACHINE_CALLED_ON_DATA || request == REQ_CALL_RESULT_DOMAIN_MISMATCH || request == REQ_INVALID_STATIC_APPLICATION
+}
+
+public machine dr_init(
+    tbl: @mutable DeferredRefusalTable
+) {
+    tbl.len = 0u64;
+}
+
+machine dr_row_lt(
+    a_decl: |ms|::SymbolKey,
+    a_req: u8,
+    b_decl: |ms|::SymbolKey,
+    b_req: u8
+) -> bool {
+    |ms|::symbol_key_lt(a_decl, b_decl) || (|ms|::symbol_key_eq(a_decl, b_decl) && a_req < b_req)
+}
+
+machine dr_row_eq(
+    a_decl: |ms|::SymbolKey,
+    a_req: u8,
+    b_decl: |ms|::SymbolKey,
+    b_req: u8
+) -> bool {
+    |ms|::symbol_key_eq(a_decl, b_decl) && a_req == b_req
+}
+
+machine dr_lower_bound_pair(
+    tbl: @DeferredRefusalTable,
+    lo: u64,
+    hi: u64,
+    decl: |ms|::SymbolKey,
+    req: u8
+) -> u64
+    requires lo <= hi && hi <= DR_MAX_ROWS
+    ensures result <= DR_MAX_ROWS
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let row: DeferredRefusalRow = tbl.rows[mid];
+            transition dr_row_lt(row.declaration, row.request, decl, req) {
+                true -> dr_lower_bound_pair(tbl, mid + 1u64, hi, decl, req),
+                _ -> dr_lower_bound_pair(tbl, lo, mid, decl, req)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine dr_lower_bound_decl(
+    tbl: @DeferredRefusalTable,
+    lo: u64,
+    hi: u64,
+    decl: |ms|::SymbolKey
+) -> u64
+    requires lo <= hi && hi <= DR_MAX_ROWS
+    ensures result <= DR_MAX_ROWS
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let row: DeferredRefusalRow = tbl.rows[mid];
+            transition |ms|::symbol_key_lt(row.declaration, decl) {
+                true -> dr_lower_bound_decl(tbl, mid + 1u64, hi, decl),
+                _ -> dr_lower_bound_decl(tbl, lo, mid, decl)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine dr_shift_right(
+    tbl: @mutable DeferredRefusalTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < DR_MAX_ROWS
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            tbl.rows[cur] = tbl.rows[cur - 1u64];
+            dr_shift_right(tbl, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Records a deferred refusal keeping rows sorted by `(declaration, request)` and retaining
+// the first row recorded for each `(declaration, request)` pair. Returns true on insert or dedup.
+public machine dr_record(
+    tbl: @mutable DeferredRefusalTable,
+    row: DeferredRefusalRow
+) -> bool
+    terminates?
+{
+    transition row.request >= REQ_KIND_COUNT {
+        true -> false,
+        _ -> {
+            let len: u64 = tbl.len;
+            transition len <= DR_MAX_ROWS {
+                false -> false,
+                true -> {
+                    // O(1) monotonic tail fast path.
+                    let at_tail: bool = match len == 0u64 {
+                        true -> true,
+                        _ -> {
+                            let last: DeferredRefusalRow = tbl.rows[len - 1u64];
+                            dr_row_lt(last.declaration, last.request, row.declaration, row.request)
+                        }
+                    };
+                    transition at_tail {
+                        true -> {
+                            transition len < DR_MAX_ROWS {
+                                true -> {
+                                    tbl.rows[len] = row;
+                                    tbl.len = len + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> {
+                            let pos: u64 = dr_lower_bound_pair(tbl, 0u64, len, row.declaration, row.request);
+                            let existing: bool = match pos < len {
+                                true -> {
+                                    let cur: DeferredRefusalRow = tbl.rows[pos];
+                                    dr_row_eq(cur.declaration, cur.request, row.declaration, row.request)
+                                },
+                                _ -> false
+                            };
+                            transition existing {
+                                true -> true,
+                                _ -> {
+                                    transition len < DR_MAX_ROWS && pos <= len {
+                                        true -> {
+                                            dr_shift_right(tbl, pos, len);
+                                            tbl.rows[pos] = row;
+                                            tbl.len = len + 1u64;
+                                            true
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dr_scan_decl_for_violation(
+    tbl: @DeferredRefusalTable,
+    i: u64,
+    lim: u64,
+    decl: |ms|::SymbolKey,
+    fallback: DeferredRefusalRow,
+    out: @mutable DeferredRefusalRow
+)
+    requires i <= lim && lim <= DR_MAX_ROWS
+    terminates?
+{
+    transition i < lim {
+        true -> {
+            let cur: DeferredRefusalRow = tbl.rows[i];
+            transition |ms|::symbol_key_eq(cur.declaration, decl) {
+                true -> {
+                    transition deferred_request_is_violation(cur.request) {
+                        true -> {
+                            $out = cur;
+                        },
+                        _ -> dr_scan_decl_for_violation(tbl, i + 1u64, lim, decl, fallback, out)
+                    }
+                },
+                _ -> {
+                    $out = fallback;
+                }
+            }
+        },
+        _ -> {
+            $out = fallback;
+        }
+    }
+}
+
+// Single-lookup refusal query: raises the first violation on `declaration` if any,
+// otherwise the first refusal recorded on `declaration`.
+public machine dr_deferred_refusal(
+    tbl: @DeferredRefusalTable,
+    declaration: |ms|::SymbolKey,
+    out: @mutable DeferredRefusalRow
+) -> bool
+    terminates?
+{
+    let len: u64 = match tbl.len <= DR_MAX_ROWS {
+        true -> tbl.len,
+        _ -> DR_MAX_ROWS
+    };
+    let start: u64 = dr_lower_bound_decl(tbl, 0u64, len, declaration);
+    transition start < len {
+        true -> {
+            let first: DeferredRefusalRow = tbl.rows[start];
+            transition |ms|::symbol_key_eq(first.declaration, declaration) {
+                true -> {
+                    transition deferred_request_is_violation(first.request) {
+                        true -> {
+                            $out = first;
+                            true
+                        },
+                        _ -> {
+                            dr_scan_decl_for_violation(tbl, start + 1u64, len, declaration, first, out);
+                            true
+                        }
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}

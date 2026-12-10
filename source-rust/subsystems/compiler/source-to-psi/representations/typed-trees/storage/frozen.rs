@@ -17,7 +17,7 @@ impl ProductSourceIdentity {
     }
 
     pub fn is_for(&self, program: &Arc<FrozenTypedTrees>) -> bool {
-        self.same_source(&Self::new(program))
+        std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(program))
     }
 }
 
