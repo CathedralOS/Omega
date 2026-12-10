@@ -2495,30 +2495,30 @@ impl<'a> Printer<'a> {
     fn collect_machine_clause_ranges(
         &mut self,
         first_clause_token_index: usize,
-        header_limit_index: usize,
+        header_token_limit_index: usize,
     ) {
-        if first_clause_token_index >= header_limit_index {
+        if first_clause_token_index >= header_token_limit_index {
             return;
         }
         let mut clause_start_token_index = first_clause_token_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
-        let mut generic_depth = 0usize;
-        for token_index in (first_clause_token_index + 1)..header_limit_index {
-            let token_kind = self.tokens[token_index].kind;
+        let mut generic_bracket_depth = 0usize;
+        for scan_token_index in (first_clause_token_index + 1)..header_token_limit_index {
+            let token_kind = self.tokens[scan_token_index].kind;
             if parenthesis_depth == 0
                 && bracket_depth == 0
                 && brace_depth == 0
-                && generic_depth == 0
+                && generic_bracket_depth == 0
             {
-                let starts_clause = (token_kind == TokenKind::Identifier
-                    && is_machine_clause_keyword(self.tokens[token_index].text)
-                    && !(self.tokens[token_index].text == "satisfies"
-                        && token_index > first_clause_token_index
-                        && self.tokens[token_index - 1].kind == TokenKind::Identifier))
+                let starts_header_clause = (token_kind == TokenKind::Identifier
+                    && is_machine_clause_keyword(self.tokens[scan_token_index].text)
+                    && !(self.tokens[scan_token_index].text == "satisfies"
+                        && scan_token_index > first_clause_token_index
+                        && self.tokens[scan_token_index - 1].kind == TokenKind::Identifier))
                     || token_kind == TokenKind::Punctuation(PunctuationKind::Arrow);
-                if starts_clause {
+                if starts_header_clause {
                     // Don't split on `->` inside `terminates by x -> Nat::Descending`.
                     let is_termination_order_arrow = self.tokens[clause_start_token_index].text
                         == "terminates"
@@ -2526,8 +2526,8 @@ impl<'a> Printer<'a> {
                     // Don't split on `reaches` inside a machine-type parameter.
                     if !is_termination_order_arrow {
                         self.scratch_clause_token_ranges
-                            .push((clause_start_token_index, token_index));
-                        clause_start_token_index = token_index;
+                            .push((clause_start_token_index, scan_token_index));
+                        clause_start_token_index = scan_token_index;
                     }
                 }
             }
@@ -2545,21 +2545,21 @@ impl<'a> Printer<'a> {
                     brace_depth = brace_depth.saturating_sub(1)
                 }
                 TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.matching_generic_bracket_indexes[token_index] != 0 =>
+                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
                 {
-                    generic_depth += 1
+                    generic_bracket_depth += 1
                 }
                 TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.matching_generic_bracket_indexes[token_index] != 0 =>
+                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
                 {
-                    generic_depth = generic_depth.saturating_sub(1)
+                    generic_bracket_depth = generic_bracket_depth.saturating_sub(1)
                 }
                 _ => {}
             }
         }
-        if clause_start_token_index < header_limit_index {
+        if clause_start_token_index < header_token_limit_index {
             self.scratch_clause_token_ranges
-                .push((clause_start_token_index, header_limit_index));
+                .push((clause_start_token_index, header_token_limit_index));
         }
     }
 
@@ -2612,29 +2612,29 @@ impl<'a> Printer<'a> {
     fn collect_declaration_clause_ranges(
         &mut self,
         first_clause_token_index: usize,
-        header_limit_index: usize,
+        header_token_limit_index: usize,
     ) {
-        if first_clause_token_index >= header_limit_index {
+        if first_clause_token_index >= header_token_limit_index {
             return;
         }
         let mut clause_start_token_index = first_clause_token_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
-        let mut generic_depth = 0usize;
-        for token_index in (first_clause_token_index + 1)..header_limit_index {
-            let token_kind = self.tokens[token_index].kind;
+        let mut generic_bracket_depth = 0usize;
+        for scan_token_index in (first_clause_token_index + 1)..header_token_limit_index {
+            let token_kind = self.tokens[scan_token_index].kind;
             if parenthesis_depth == 0
                 && bracket_depth == 0
-                && generic_depth == 0
+                && generic_bracket_depth == 0
                 && token_kind == TokenKind::Identifier
                 && matches!(
-                    self.tokens[token_index].text,
+                    self.tokens[scan_token_index].text,
                     "requires" | "ensures" | "access"
                 )
             {
                 self.scratch_clause_token_ranges
-                    .push((clause_start_token_index, token_index));
-                clause_start_token_index = token_index;
+                    .push((clause_start_token_index, scan_token_index));
+                clause_start_token_index = scan_token_index;
             }
             match token_kind {
                 TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
@@ -2646,21 +2646,21 @@ impl<'a> Printer<'a> {
                     bracket_depth = bracket_depth.saturating_sub(1)
                 }
                 TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.matching_generic_bracket_indexes[token_index] != 0 =>
+                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
                 {
-                    generic_depth += 1
+                    generic_bracket_depth += 1
                 }
                 TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.matching_generic_bracket_indexes[token_index] != 0 =>
+                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
                 {
-                    generic_depth = generic_depth.saturating_sub(1)
+                    generic_bracket_depth = generic_bracket_depth.saturating_sub(1)
                 }
                 _ => {}
             }
         }
-        if clause_start_token_index < header_limit_index {
+        if clause_start_token_index < header_token_limit_index {
             self.scratch_clause_token_ranges
-                .push((clause_start_token_index, header_limit_index));
+                .push((clause_start_token_index, header_token_limit_index));
         }
     }
 
