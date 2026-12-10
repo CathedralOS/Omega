@@ -8,13 +8,12 @@
 
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
 use language_core::PatternComponent;
-use std::collections::BTreeMap;
 
 impl crate::source_state::TypedTrees {
     pub fn pattern_component(&self, expression: ExpressionHandle) -> Option<PatternComponent> {
         Query {
             program: self,
-            visited: BTreeMap::new(),
+            visited: Vec::new(),
         }
         .read(expression)
     }
@@ -22,10 +21,10 @@ impl crate::source_state::TypedTrees {
 
 struct Query<'a> {
     program: &'a crate::source_state::TypedTrees,
-    // Only actual transparent dependencies enter this request-local map.
+    // Only actual transparent dependencies enter this request-local sorted table.
     // Full coordinates retain generations without allocating global ID gaps.
     // The initial None also refuses cycles, and shared aliases are read once.
-    visited: BTreeMap<(u32, u32), Option<PatternComponent>>,
+    visited: Vec<((u32, u32), Option<PatternComponent>)>,
 }
 
 impl Query<'_> {
@@ -91,10 +90,13 @@ impl Query<'_> {
             }
         }
         let coordinate = (expression.arena_index(), expression.generation());
-        if let Some(component) = self.visited.get(&coordinate) {
-            return *component;
+        match self
+            .visited
+            .binary_search_by_key(&coordinate, |&(key, _)| key)
+        {
+            Ok(slot) => return self.visited[slot].1,
+            Err(slot) => self.visited.insert(slot, (coordinate, None)),
         }
-        self.visited.insert(coordinate, None);
         let result = if let Some(source) = source {
             self.read(source)
         } else {
@@ -111,7 +113,12 @@ impl Query<'_> {
             }
             selected
         };
-        self.visited.insert(coordinate, result);
+        if let Ok(slot) = self
+            .visited
+            .binary_search_by_key(&coordinate, |&(key, _)| key)
+        {
+            self.visited[slot].1 = result;
+        }
         result
     }
 }

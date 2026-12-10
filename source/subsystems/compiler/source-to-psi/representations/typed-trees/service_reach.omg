@@ -1,0 +1,447 @@
+/*
+Representations/typed-trees/service_reach.omg:
+1:1 Omega port of applied service reach lineage settlement and environment
+interning from
+`source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/trait_definition/applications/service_reach.rs`.
+Replaces BTreeMap<String> + BTreeSet with sorted flat `(symbol, identity_id)`
+canonicalization and dense `completed` indexing.
+*/
+
+public const SR_OK: u8 = 0u8;
+public const SR_ERR_LOST_IDENTITY: u8 = 1u8;
+public const SR_ERR_OVERFLOW: u8 = 2u8;
+
+public const SR_INVALID_ID: u32 = 4294967295u32;
+public const SR_MAX_ROWS: u64 = 64u64;
+public const SR_MAX_PARENTS: u64 = 128u64;
+public const SR_MAX_PENDING: u64 = 128u64;
+
+public data ServiceReachRow [copy] {
+    has_application: bool;
+    symbol_index: u32;
+    symbol_gen: u32;
+    identity_id: u32;
+    canonical_id: u32;
+    parents_start: u32;
+    parents_len: u32;
+}
+
+public data ServiceParentSpec [copy] {
+    child_symbol_index: u32;
+    child_identity_id: u32;
+    parent_symbol_index: u32;
+    parent_symbol_gen: u32;
+    parent_identity_id: u32;
+    is_boundary: bool;
+}
+
+public data ServiceCanonicalEntry [copy] {
+    symbol_index: u32;
+    symbol_gen: u32;
+    identity_id: u32;
+    canonical_id: u32;
+}
+
+public data ServiceReachTable [copy] {
+    rows: [ServiceReachRow; 64];
+    len: u64;
+    parents: [u32; 128];
+    parents_len: u64;
+    known: [ServiceCanonicalEntry; 64];
+    known_len: u64;
+    completed: [bool; 64];
+    pending: [u32; 128];
+    pending_head: u64;
+    pending_tail: u64;
+}
+
+data CanonicalResult [copy] {
+    ok: bool;
+    canonical_id: u32;
+}
+
+public data InternResult [copy] {
+    status: u8;
+    reach_id: u32;
+}
+
+machine sr_clear_completed(
+    tbl: @mutable ServiceReachTable,
+    i: u64
+)
+    requires i <= SR_MAX_ROWS
+    reaches none
+    terminates?
+{
+    transition i < SR_MAX_ROWS {
+        true -> {
+            tbl.completed[i] = false;
+            sr_clear_completed(tbl, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine sr_reset(
+    tbl: @mutable ServiceReachTable
+)
+    reaches none
+    terminates?
+{
+    tbl.len = 0u64;
+    tbl.parents_len = 0u64;
+    tbl.known_len = 0u64;
+    tbl.pending_head = 0u64;
+    tbl.pending_tail = 0u64;
+    sr_clear_completed(tbl, 0u64);
+}
+
+public machine sr_push_row(
+    tbl: @mutable ServiceReachTable,
+    has_application: bool,
+    symbol_index: u32,
+    symbol_gen: u32,
+    identity_id: u32
+) -> u32
+    reaches none
+    terminates?
+{
+    let len: u64 = tbl.len;
+    transition len < SR_MAX_ROWS {
+        true -> {
+            tbl.rows[len] = ServiceReachRow {
+                has_application: has_application,
+                symbol_index: symbol_index,
+                symbol_gen: symbol_gen,
+                identity_id: identity_id,
+                canonical_id: SR_INVALID_ID,
+                parents_start: 0u32,
+                parents_len: 0u32
+            };
+            tbl.len = len + 1u64;
+            len as u32
+        },
+        _ -> SR_INVALID_ID
+    }
+}
+
+machine sr_key_lt(
+    a_sym: u32,
+    a_gen: u32,
+    a_id: u32,
+    b_sym: u32,
+    b_gen: u32,
+    b_id: u32
+) -> bool
+    reaches none
+    terminates?
+{
+    a_sym < b_sym || (a_sym == b_sym && a_gen < b_gen) || (a_sym == b_sym && a_gen == b_gen && a_id < b_id)
+}
+
+machine sr_known_lower_bound(
+    tbl: @ServiceReachTable,
+    lo: u64,
+    hi: u64,
+    sym: u32,
+    generation: u32,
+    identity_id: u32
+) -> u64
+    requires lo <= hi && hi <= SR_MAX_ROWS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let e: ServiceCanonicalEntry = tbl.known[mid];
+            transition sr_key_lt(e.symbol_index, e.symbol_gen, e.identity_id, sym, generation, identity_id) {
+                true -> sr_known_lower_bound(tbl, mid + 1u64, hi, sym, generation, identity_id),
+                _ -> sr_known_lower_bound(tbl, lo, mid, sym, generation, identity_id)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine sr_known_shift_right(
+    tbl: @mutable ServiceReachTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < SR_MAX_ROWS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            tbl.known[cur] = tbl.known[cur - 1u64];
+            sr_known_shift_right(tbl, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine sr_known_get_or_insert(
+    tbl: @mutable ServiceReachTable,
+    sym: u32,
+    generation: u32,
+    identity_id: u32,
+    reach_id: u32
+) -> CanonicalResult
+    reaches none
+    terminates?
+{
+    let klen: u64 = tbl.known_len;
+    transition klen <= SR_MAX_ROWS {
+        true -> {
+            let pos: u64 = sr_known_lower_bound(tbl, 0u64, klen, sym, generation, identity_id);
+            let hit: bool = match pos < klen {
+                true -> {
+                    let e: ServiceCanonicalEntry = tbl.known[pos];
+                    e.symbol_index == sym && e.symbol_gen == generation && e.identity_id == identity_id
+                },
+                _ -> false
+            };
+            transition hit {
+                true -> CanonicalResult { ok: true, canonical_id: tbl.known[pos].canonical_id },
+                _ -> {
+                    transition klen < SR_MAX_ROWS && pos <= klen {
+                        true -> {
+                            sr_known_shift_right(tbl, pos, klen);
+                            tbl.known[pos] = ServiceCanonicalEntry {
+                                symbol_index: sym,
+                                symbol_gen: generation,
+                                identity_id: identity_id,
+                                canonical_id: reach_id
+                            };
+                            tbl.known_len = klen + 1u64;
+                            CanonicalResult { ok: true, canonical_id: reach_id }
+                        },
+                        _ -> CanonicalResult { ok: false, canonical_id: SR_INVALID_ID }
+                    }
+                }
+            }
+        },
+        _ -> CanonicalResult { ok: false, canonical_id: SR_INVALID_ID }
+    }
+}
+
+machine sr_find_existing_row(
+    tbl: @ServiceReachTable,
+    sym: u32,
+    generation: u32,
+    identity_id: u32,
+    i: u64,
+    n: u64
+) -> u32
+    requires n <= SR_MAX_ROWS && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            let r: ServiceReachRow = tbl.rows[i];
+            transition r.symbol_index == sym && r.symbol_gen == generation && r.identity_id == identity_id {
+                true -> i as u32,
+                _ -> sr_find_existing_row(tbl, sym, generation, identity_id, i + 1u64, n)
+            }
+        },
+        _ -> SR_INVALID_ID
+    }
+}
+
+public machine sr_intern_environment(
+    tbl: @mutable ServiceReachTable,
+    sym: u32,
+    generation: u32,
+    identity_id: u32
+) -> InternResult
+    reaches none
+    terminates?
+{
+    transition identity_id == SR_INVALID_ID {
+        true -> InternResult { status: SR_ERR_LOST_IDENTITY, reach_id: SR_INVALID_ID },
+        _ -> {
+            let n: u64 = tbl.len;
+            transition n <= SR_MAX_ROWS {
+                true -> {
+                    let existing: u32 = sr_find_existing_row(tbl, sym, generation, identity_id, 0u64, n);
+                    transition existing != SR_INVALID_ID {
+                        true -> InternResult { status: SR_OK, reach_id: existing },
+                        _ -> {
+                            let new_id: u32 = sr_push_row(tbl, true, sym, generation, identity_id);
+                            transition new_id != SR_INVALID_ID {
+                                true -> InternResult { status: SR_OK, reach_id: new_id },
+                                _ -> InternResult { status: SR_ERR_OVERFLOW, reach_id: SR_INVALID_ID }
+                            }
+                        }
+                    }
+                },
+                _ -> InternResult { status: SR_ERR_OVERFLOW, reach_id: SR_INVALID_ID }
+            }
+        }
+    }
+}
+
+machine sr_seed_pending(
+    tbl: @mutable ServiceReachTable,
+    i: u64,
+    n: u64
+)
+    requires n <= SR_MAX_ROWS && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            transition tbl.rows[i].has_application && tbl.pending_tail < SR_MAX_PENDING {
+                true -> {
+                    let tail: u64 = tbl.pending_tail;
+                    tbl.pending[tail] = i as u32;
+                    tbl.pending_tail = tail + 1u64;
+                    sr_seed_pending(tbl, i + 1u64, n)
+                },
+                _ -> sr_seed_pending(tbl, i + 1u64, n)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine sr_collect_parents(
+    tbl: @mutable ServiceReachTable,
+    parent_specs: @[ServiceParentSpec],
+    child_sym: u32,
+    child_ident: u32,
+    spec_i: u64
+) -> u8
+    requires spec_i <= parent_specs.length
+    reaches none
+    terminates?
+{
+    transition spec_i < parent_specs.length {
+        true -> {
+            let sp: ServiceParentSpec = parent_specs[spec_i];
+            transition sp.is_boundary && sp.child_symbol_index == child_sym && sp.child_identity_id == child_ident {
+                true -> {
+                    let res: InternResult = sr_intern_environment(tbl, sp.parent_symbol_index, sp.parent_symbol_gen, sp.parent_identity_id);
+                    transition res.status != SR_OK {
+                        true -> res.status,
+                        _ -> {
+                            let plen: u64 = tbl.parents_len;
+                            let tail: u64 = tbl.pending_tail;
+                            transition plen < SR_MAX_PARENTS && tail < SR_MAX_PENDING {
+                                true -> {
+                                    tbl.parents[plen] = res.reach_id;
+                                    tbl.parents_len = plen + 1u64;
+                                    tbl.pending[tail] = res.reach_id;
+                                    tbl.pending_tail = tail + 1u64;
+                                    sr_collect_parents(tbl, parent_specs, child_sym, child_ident, spec_i + 1u64)
+                                },
+                                _ -> SR_ERR_OVERFLOW
+                            }
+                        }
+                    }
+                },
+                _ -> sr_collect_parents(tbl, parent_specs, child_sym, child_ident, spec_i + 1u64)
+            }
+        },
+        _ -> SR_OK
+    }
+}
+
+machine sr_drain_pending(
+    tbl: @mutable ServiceReachTable,
+    parent_specs: @[ServiceParentSpec],
+    fuel: u64
+) -> u8
+    reaches none
+    terminates?
+{
+    let head: u64 = tbl.pending_head;
+    let tail: u64 = tbl.pending_tail;
+    transition head < tail && tail <= SR_MAX_PENDING {
+        true -> {
+            transition fuel > 0u64 {
+                true -> {
+                    let id: u32 = tbl.pending[head];
+                    tbl.pending_head = head + 1u64;
+                    let idx: u64 = id as u64;
+                    let n: u64 = tbl.len;
+                    transition idx < n && n <= SR_MAX_ROWS {
+                        true -> {
+                            transition tbl.completed[idx] {
+                                true -> sr_drain_pending(tbl, parent_specs, fuel - 1u64),
+                                _ -> {
+                                    tbl.completed[idx] = true;
+                                    let row: ServiceReachRow = tbl.rows[idx];
+                                    transition row.identity_id == SR_INVALID_ID {
+                                        true -> SR_ERR_LOST_IDENTITY,
+                                        _ -> {
+                                            let canon: CanonicalResult = sr_known_get_or_insert(tbl, row.symbol_index, row.symbol_gen, row.identity_id, id);
+                                            transition !canon.ok {
+                                                true -> SR_ERR_OVERFLOW,
+                                                _ -> {
+                                                    tbl.rows[idx].canonical_id = canon.canonical_id;
+                                                    let pstart: u64 = tbl.parents_len;
+                                                    let st: u8 = sr_collect_parents(tbl, parent_specs, row.symbol_index, row.identity_id, 0u64);
+                                                    transition st != SR_OK {
+                                                        true -> st,
+                                                        _ -> {
+                                                            let pend: u64 = tbl.parents_len;
+                                                            transition pend >= pstart && pend <= SR_MAX_PARENTS {
+                                                                true -> {
+                                                                    tbl.rows[idx].parents_start = pstart as u32;
+                                                                    tbl.rows[idx].parents_len = (pend - pstart) as u32;
+                                                                    sr_drain_pending(tbl, parent_specs, fuel - 1u64)
+                                                                },
+                                                                _ -> SR_ERR_OVERFLOW
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> SR_ERR_OVERFLOW
+                    }
+                },
+                _ -> SR_ERR_OVERFLOW
+            }
+        },
+        _ -> SR_OK
+    }
+}
+
+public machine sr_settle_applied_lineage(
+    tbl: @mutable ServiceReachTable,
+    parent_specs: @[ServiceParentSpec]
+) -> u8
+    reaches none
+    terminates?
+{
+    let n: u64 = tbl.len;
+    transition n <= SR_MAX_ROWS {
+        true -> {
+            tbl.known_len = 0u64;
+            tbl.parents_len = 0u64;
+            tbl.pending_head = 0u64;
+            tbl.pending_tail = 0u64;
+            sr_clear_completed(tbl, 0u64);
+            sr_seed_pending(tbl, 0u64, n);
+            transition tbl.pending_tail == 0u64 {
+                true -> SR_OK,
+                _ -> sr_drain_pending(tbl, parent_specs, 128u64)
+            }
+        },
+        _ -> SR_ERR_OVERFLOW
+    }
+}

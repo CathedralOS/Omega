@@ -1,0 +1,223 @@
+// Unit & parity tests for `pattern_components.omg` and `service_reach.omg`.
+
+use pattern_components.omg as pc;
+use service_reach.omg as sr;
+
+public data PatternServiceTestBufs {
+    graph: |pc|::PatternExprGraph;
+    visited: |pc|::PatternVisitedTable;
+    reaches: |sr|::ServiceReachTable;
+    parent_specs: [|sr|::ServiceParentSpec; 8];
+}
+
+public trait PatternServiceTests {
+    machine run(
+        bufs: @mutable PatternServiceTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data PatternServiceTestFn = machine(bufs: @mutable PatternServiceTestBufs) crashes? Trap terminates?;
+
+public machine with_pattern_service_bufs<const Test: PatternServiceTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PatternServiceTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_ok(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_node(
+    kind: u8,
+    direct: u8,
+    target: u32
+) -> |pc|::PatternExprNode
+    reaches none
+    terminates?
+{
+    |pc|::PatternExprNode {
+        valid: true,
+        generation: 1u32,
+        kind: kind,
+        direct_component: direct,
+        saved_valid: false,
+        saved_component: |pc|::PC_NONE,
+        local_runtime_binding: true,
+        target_expr: target,
+        arms_start: 0u32,
+        arms_len: 0u32
+    }
+}
+
+public machine test_pattern_component_chains_matches_and_cycles(
+    bufs: @mutable PatternServiceTestBufs
+)
+    satisfies PatternServiceTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: SavedSubject with Case component (valid source).
+    bufs.graph.nodes[0u64] = |pc|::PatternExprNode {
+        valid: true,
+        generation: 1u32,
+        kind: |pc|::EXPR_SAVED_SUBJECT,
+        direct_component: |pc|::PC_FIELDS,
+        saved_valid: true,
+        saved_component: |pc|::PC_CASE,
+        local_runtime_binding: false,
+        target_expr: |pc|::PC_INVALID_EXPR,
+        arms_start: 0u32,
+        arms_len: 0u32
+    };
+    // Node 1: Borrow of node 0 -> Case.
+    bufs.graph.nodes[1u64] = mk_node(|pc|::EXPR_BORROW, |pc|::PC_FIELDS, 0u32);
+    // Node 2: Cast of node 1 -> Case.
+    bufs.graph.nodes[2u64] = mk_node(|pc|::EXPR_CAST, |pc|::PC_FIELDS, 1u32);
+    // Node 3: Local initialized from node 2 -> Case.
+    bufs.graph.nodes[3u64] = mk_node(|pc|::EXPR_NAME_LOCAL, |pc|::PC_FIELDS, 2u32);
+    // Node 4: Ordinary value expression -> Fields.
+    bufs.graph.nodes[4u64] = mk_node(|pc|::EXPR_OTHER, |pc|::PC_FIELDS, |pc|::PC_INVALID_EXPR);
+    // Node 5: Match with two Case arms [2, 3] -> unanimous Case.
+    bufs.graph.arms[0u64] = 2u32;
+    bufs.graph.arms[1u64] = 3u32;
+    // Arms [2, 4] for mixed Match -> PC_NONE (negative twin).
+    bufs.graph.arms[2u64] = 2u32;
+    bufs.graph.arms[3u64] = 4u32;
+    bufs.graph.arms_len = 4u64;
+    bufs.graph.nodes[5u64] = |pc|::PatternExprNode {
+        valid: true,
+        generation: 1u32,
+        kind: |pc|::EXPR_MATCH,
+        direct_component: |pc|::PC_FIELDS,
+        saved_valid: false,
+        saved_component: |pc|::PC_NONE,
+        local_runtime_binding: false,
+        target_expr: |pc|::PC_INVALID_EXPR,
+        arms_start: 0u32,
+        arms_len: 2u32
+    };
+    bufs.graph.nodes[6u64] = |pc|::PatternExprNode {
+        valid: true,
+        generation: 1u32,
+        kind: |pc|::EXPR_MATCH,
+        direct_component: |pc|::PC_FIELDS,
+        saved_valid: false,
+        saved_component: |pc|::PC_NONE,
+        local_runtime_binding: false,
+        target_expr: |pc|::PC_INVALID_EXPR,
+        arms_start: 2u32,
+        arms_len: 2u32
+    };
+    // Nodes 7 <-> 8: cyclic transparent Borrow/Cast -> refused with PC_NONE.
+    bufs.graph.nodes[7u64] = mk_node(|pc|::EXPR_BORROW, |pc|::PC_FIELDS, 8u32);
+    bufs.graph.nodes[8u64] = mk_node(|pc|::EXPR_CAST, |pc|::PC_FIELDS, 7u32);
+    // Node 9: non-runtime local -> refused with PC_NONE.
+    bufs.graph.nodes[9u64] = |pc|::PatternExprNode {
+        valid: true,
+        generation: 1u32,
+        kind: |pc|::EXPR_NAME_LOCAL,
+        direct_component: |pc|::PC_FIELDS,
+        saved_valid: false,
+        saved_component: |pc|::PC_NONE,
+        local_runtime_binding: false,
+        target_expr: 0u32,
+        arms_start: 0u32,
+        arms_len: 0u32
+    };
+    bufs.graph.len = 10u64;
+
+    // Positive twins: saved subject, chained borrow/cast/local, and unanimous match.
+    assert_ok(|pc|::pattern_component_query(@bufs.graph, @mutable bufs.visited, 0u32) == |pc|::PC_CASE);
+    assert_ok(|pc|::pattern_component_query(@bufs.graph, @mutable bufs.visited, 3u32) == |pc|::PC_CASE);
+    assert_ok(|pc|::pattern_component_query(@bufs.graph, @mutable bufs.visited, 4u32) == |pc|::PC_FIELDS);
+    assert_ok(|pc|::pattern_component_query(@bufs.graph, @mutable bufs.visited, 5u32) == |pc|::PC_CASE);
+
+    // Negative twins: disagreeing match arms, cycle, non-runtime local, invalid handle.
+    assert_ok(|pc|::pattern_component_query(@bufs.graph, @mutable bufs.visited, 6u32) == |pc|::PC_NONE);
+    assert_ok(|pc|::pattern_component_query(@bufs.graph, @mutable bufs.visited, 7u32) == |pc|::PC_NONE);
+    assert_ok(|pc|::pattern_component_query(@bufs.graph, @mutable bufs.visited, 9u32) == |pc|::PC_NONE);
+    assert_ok(|pc|::pattern_component_query(@bufs.graph, @mutable bufs.visited, 99u32) == |pc|::PC_NONE);
+}
+
+public machine test_service_reach_lineage_canonicalization_and_cycles(
+    bufs: @mutable PatternServiceTestBufs
+)
+    satisfies PatternServiceTests::run
+    crashes? Trap
+    terminates?
+{
+    |sr|::sr_reset(@mutable bufs.reaches);
+
+    // Fast path: non-applied row only settles cleanly with 0 canonical entries.
+    let r_plain: u32 = |sr|::sr_push_row(@mutable bufs.reaches, false, 1u32, 1u32, 10u32);
+    assert_ok(r_plain == 0u32);
+    assert_ok(|sr|::sr_settle_applied_lineage(@mutable bufs.reaches, @bufs.parent_specs[0u64..0u64]) == |sr|::SR_OK);
+    assert_ok(bufs.reaches.known_len == 0u64);
+
+    // Two distinct applied rows with the same (symbol=2, gen=1, identity=20)
+    // must canonicalize to the first reach ID (1), while closing over boundary
+    // parent (symbol=3, gen=1, identity=30) with a cycle back to (2, 20) and
+    // ignoring a non-boundary parent (symbol=99).
+    let r1: u32 = |sr|::sr_push_row(@mutable bufs.reaches, true, 2u32, 1u32, 20u32);
+    let r2: u32 = |sr|::sr_push_row(@mutable bufs.reaches, true, 2u32, 1u32, 20u32);
+    assert_ok(r1 == 1u32 && r2 == 2u32);
+
+    bufs.parent_specs[0u64] = |sr|::ServiceParentSpec {
+        child_symbol_index: 2u32,
+        child_identity_id: 20u32,
+        parent_symbol_index: 3u32,
+        parent_symbol_gen: 1u32,
+        parent_identity_id: 30u32,
+        is_boundary: true
+    };
+    bufs.parent_specs[1u64] = |sr|::ServiceParentSpec {
+        child_symbol_index: 2u32,
+        child_identity_id: 20u32,
+        parent_symbol_index: 99u32,
+        parent_symbol_gen: 1u32,
+        parent_identity_id: 990u32,
+        is_boundary: false
+    };
+    bufs.parent_specs[2u64] = |sr|::ServiceParentSpec {
+        child_symbol_index: 3u32,
+        child_identity_id: 30u32,
+        parent_symbol_index: 2u32,
+        parent_symbol_gen: 1u32,
+        parent_identity_id: 20u32,
+        is_boundary: true
+    };
+
+    assert_ok(|sr|::sr_settle_applied_lineage(@mutable bufs.reaches, @bufs.parent_specs[0u64..3u64]) == |sr|::SR_OK);
+    // Row 3 was derived for parent (3, 30); row 2 reuses canonical ID 1; cycle back reuses row 1.
+    assert_ok(bufs.reaches.len == 4u64);
+    assert_ok(bufs.reaches.rows[1u64].canonical_id == 1u32);
+    assert_ok(bufs.reaches.rows[2u64].canonical_id == 1u32);
+    assert_ok(bufs.reaches.rows[3u64].canonical_id == 3u32);
+    assert_ok(bufs.reaches.rows[1u64].parents_len == 1u32);
+    assert_ok(bufs.reaches.rows[3u64].parents_len == 1u32);
+    let p_of_1: u64 = bufs.reaches.rows[1u64].parents_start as u64;
+    let p_of_3: u64 = bufs.reaches.rows[3u64].parents_start as u64;
+    assert_ok(p_of_1 < |sr|::SR_MAX_PARENTS && bufs.reaches.parents[p_of_1] == 3u32);
+    assert_ok(p_of_3 < |sr|::SR_MAX_PARENTS && bufs.reaches.parents[p_of_3] == 1u32);
+
+    // Negative twin: applied row with lost identity fails closed with SR_ERR_LOST_IDENTITY.
+    let r_bad: u32 = |sr|::sr_push_row(@mutable bufs.reaches, true, 5u32, 1u32, |sr|::SR_INVALID_ID);
+    assert_ok(r_bad == 4u32);
+    assert_ok(|sr|::sr_settle_applied_lineage(@mutable bufs.reaches, @bufs.parent_specs[0u64..3u64]) == |sr|::SR_ERR_LOST_IDENTITY);
+}
