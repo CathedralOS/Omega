@@ -61,6 +61,13 @@ pub fn encode(
         "reach dependencies",
         application.reach_dependency.parameters.len(),
     )?;
+    writer.reserve(
+        application
+            .reach_dependency
+            .parameters
+            .len()
+            .saturating_mul(4),
+    );
     for binder in &application.reach_dependency.parameters {
         writer.u32(*binder);
     }
@@ -83,6 +90,7 @@ pub fn encode(
         encode_call_site(writer, call.site);
         writer.id(call.callee);
         writer.len("forwarded call bindings", call.bindings.len())?;
+        writer.reserve(call.bindings.len().saturating_mul(8));
         for &(callee_binder, caller_binder) in &call.bindings {
             writer.u32(callee_binder);
             writer.u32(caller_binder);
@@ -113,6 +121,7 @@ fn decode_call_site(reader: &mut Reader<'_>) -> Result<CallSite, CodecError> {
 }
 
 fn encode_kinds(writer: &mut Writer, kinds: &[u8]) -> Result<(), CodecError> {
+    writer.reserve(4 + kinds.len());
     writer.len("reach parameter kinds", kinds.len())?;
     writer.bytes(kinds);
     Ok(())
@@ -120,6 +129,9 @@ fn encode_kinds(writer: &mut Writer, kinds: &[u8]) -> Result<(), CodecError> {
 
 fn decode_kinds(reader: &mut Reader<'_>) -> Result<Vec<u8>, CodecError> {
     let count = bounded_count(reader, 1)?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
     let bytes = reader.take(count)?;
     if let Some(kind) = bytes.iter().copied().find(|&kind| kind > 5) {
         return Err(CodecError::InvalidTag("ReachParameterKind", kind));
@@ -157,6 +169,7 @@ fn encode_telescope(
                     "reach requirement arguments",
                     binding.requirement_arguments.len(),
                 )?;
+                writer.reserve(binding.requirement_arguments.len().saturating_mul(4));
                 for argument in &binding.requirement_arguments {
                     writer.u32(argument.0);
                 }
@@ -301,9 +314,10 @@ pub fn decode_telescope(reader: &mut Reader<'_>) -> Result<Vec<ClosedReachParame
                 ClosedReachParameter::Machine(ClosedReachMachineBinding {
                     nominal_requirement,
                     requirement_parameter_kinds: decode_kinds(reader)?,
-                    requirement_arguments: decode_counted(reader, |reader| {
-                        Ok(TerminalIdentityIndex(reader.u32()?))
-                    })?,
+                    requirement_arguments: decode_identity_vec(
+                        reader,
+                        "reach requirement arguments",
+                    )?,
                     upper_bound: if tag == 3 {
                         Some(decode_ids(reader, "ServiceId")?)
                     } else {
@@ -342,14 +356,36 @@ type Dependency = terminal_psi::ContractDependency<bool, Vec<u32>>;
 fn encode_term(writer: &mut Writer, term: &Dependency) -> Result<(), CodecError> {
     writer.boolean(term.concrete);
     writer.len("callback dependency", term.parameters.len())?;
+    writer.reserve(term.parameters.len().saturating_mul(4));
     for parameter in &term.parameters {
         writer.u32(*parameter);
     }
     Ok(())
 }
 
+fn decode_identity_vec(
+    reader: &mut Reader<'_>,
+    label: &'static str,
+) -> Result<Vec<TerminalIdentityIndex>, CodecError> {
+    let count = bounded_count(reader, 4)?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| CodecError::CollectionTooLong(label))?;
+    for _ in 0..count {
+        values.push(TerminalIdentityIndex(reader.u32()?));
+    }
+    Ok(values)
+}
+
 fn decode_u32_vec(reader: &mut Reader<'_>, label: &'static str) -> Result<Vec<u32>, CodecError> {
     let count = bounded_count(reader, 4)?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
@@ -365,6 +401,9 @@ fn decode_u32_pair_vec(
     label: &'static str,
 ) -> Result<Vec<(u32, u32)>, CodecError> {
     let count = bounded_count(reader, 8)?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)

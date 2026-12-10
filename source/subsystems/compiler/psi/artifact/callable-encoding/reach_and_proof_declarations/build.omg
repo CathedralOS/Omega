@@ -1,0 +1,8 @@
+use reach_and_proof_declarations_test.omg as rpdtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_callable_encoding_reach_and_proof_declarations" };
+    _ = builder.tests.group::<|rpdtest|::ReachAndProofDeclarationsTests::run>();
+}

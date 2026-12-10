@@ -11,13 +11,20 @@ use terminal_psi::{StructuralPathQualification, StructuralResultDeclaration};
 pub fn validate_reference_source_order(
     result: &StructuralResultDeclaration,
 ) -> Result<(), CodecError> {
-    if !strictly_increasing(result.reference_sources.iter().map(|source| &source.path)) {
+    if result.reference_sources.is_empty() {
+        return Ok(());
+    }
+    if result.reference_sources.len() > 1
+        && !strictly_increasing(result.reference_sources.iter().map(|source| &source.path))
+    {
         return psi_declaration_encoding::error::malformed(
             "reference result sources must have unique ordered paths",
         );
     }
     for reference in &result.reference_sources {
-        if reference.sources.is_empty() || !strictly_increasing(reference.sources.iter()) {
+        if reference.sources.is_empty()
+            || (reference.sources.len() > 1 && !strictly_increasing(reference.sources.iter()))
+        {
             return psi_declaration_encoding::error::malformed(
                 "reference result alternatives must be nonempty, unique and ordered",
             );
