@@ -126,8 +126,22 @@ pub(super) fn select(
     application: &PropositionApplication,
     generated: &mut GeneratedDefinitions,
 ) -> Served<(SymbolHandle, Option<ExpressionHandle>)> {
+    select_parts(
+        program,
+        application.proposition,
+        &application.binder_arguments,
+        generated,
+    )
+}
+
+fn select_parts(
+    program: &mut TypedTrees,
+    proposition: SymbolHandle,
+    binder_arguments: &[PropositionBinderArgument],
+    generated: &mut GeneratedDefinitions,
+) -> Served<(SymbolHandle, Option<ExpressionHandle>)> {
     let definition = program
-        .mathematical_definition_by_symbol(application.proposition)
+        .mathematical_definition_by_symbol(proposition)
         .cloned()
         .ok_or(unserved(
             "a generic proposition applied through a parameter has no declaration to copy",
@@ -136,14 +150,14 @@ pub(super) fn select(
         .data_type_parameters
         .span_or_empty(definition.binders)
         .to_vec();
-    if binders.len() != application.binder_arguments.len() {
+    if binders.len() != binder_arguments.len() {
         return Err(Stop::Defect(
             "a proposition application lost its binder arguments",
         ));
     }
     let mut actuals = Vec::with_capacity(binders.len());
     let mut substitutions = Vec::with_capacity(binders.len());
-    for (binder, argument) in binders.iter().zip(&application.binder_arguments) {
+    for (binder, argument) in binders.iter().zip(binder_arguments) {
         if binder.kind != TypeParameterKind::Type
             || argument.kind != PropositionBinderArgumentKind::Type
             || argument.evidence_projection.is_some()
@@ -170,24 +184,23 @@ pub(super) fn select(
     {
         return Ok((*instance, formula.take()));
     }
-    let spelled = binders
-        .iter()
-        .zip(&application.binder_arguments)
-        .map(|(_, argument)| {
-            argument
-                .path
-                .iter()
-                .map(Identifier::as_str)
-                .collect::<Vec<_>>()
-                .join("::")
-        })
-        .collect::<Vec<_>>()
-        .join("$");
-    let name = format!(
-        "{}$specialized${spelled}${}",
-        definition.name.as_str(),
-        program.symbols.symbols().len() + 1
-    );
+    let mut name = String::with_capacity(definition.name.as_str().len() + 32);
+    name.push_str(definition.name.as_str());
+    name.push_str("$specialized$");
+    for (index, argument) in binder_arguments.iter().enumerate() {
+        if index > 0 {
+            name.push('$');
+        }
+        for (segment_index, segment) in argument.path.iter().enumerate() {
+            if segment_index > 0 {
+                name.push_str("::");
+            }
+            name.push_str(segment.as_str());
+        }
+    }
+    name.push('$');
+    use std::fmt::Write as _;
+    let _ = write!(name, "{}", program.symbols.symbols().len() + 1);
     let instance = program.symbols.insert_generated_root_from(
         definition.symbol,
         SymbolKind::MathematicalDefinition,
@@ -253,14 +266,13 @@ fn close_calls(
                 calls.push((
                     handle,
                     call.target_symbol,
-                    call.target.clone(),
                     call.authored_machine_application,
                 ));
             }
         },
     );
     let mut formulas = Vec::new();
-    for (handle, proposition, name, written) in calls {
+    for (handle, proposition, written) in calls {
         if !program
             .expression_table
             .static_machine_application_is_valid(written)
@@ -281,13 +293,7 @@ fn close_calls(
                 symbol: argument.symbol,
             })
             .collect::<Vec<_>>();
-        let application = PropositionApplication {
-            proposition,
-            name,
-            binder_arguments: binder_arguments.into_boxed_slice(),
-            arguments: arena::HandleSpan::empty(),
-        };
-        let (instance, formula) = select(program, &application, generated)?;
+        let (instance, formula) = select_parts(program, proposition, &binder_arguments, generated)?;
         formulas.extend(formula);
         if let ExpressionNode::Call(call) = program.expression_table.expression_mut(handle) {
             call.target_symbol = instance;
@@ -306,17 +312,19 @@ pub(super) fn relation(
     if arguments.is_empty() {
         return Ok(relation);
     }
-    let name = program
+    if program
         .mathematical_definition_by_symbol(relation)
-        .map(|definition| definition.name.clone())
-        .ok_or(unserved(
-            "a generic quotient's relation is no declared proposition",
-        ))?;
-    let mut binder_arguments = Vec::new();
-    for &argument in program
-        .type_reference_table
-        .type_reference_handles(arguments)
+        .is_none()
     {
+        return Err(unserved(
+            "a generic quotient's relation is no declared proposition",
+        ));
+    }
+    let handles = program
+        .type_reference_table
+        .type_reference_handles(arguments);
+    let mut binder_arguments = Vec::with_capacity(handles.len());
+    for &argument in handles {
         let TypeReferenceNode::Named { symbol, name } =
             program.type_reference_table.type_reference(argument)
         else {
@@ -332,13 +340,7 @@ pub(super) fn relation(
             symbol: *symbol,
         });
     }
-    let application = PropositionApplication {
-        proposition: relation,
-        name,
-        binder_arguments: binder_arguments.into_boxed_slice(),
-        arguments: HandleSpan::empty(),
-    };
-    let (instance, formula) = select(program, &application, generated)?;
+    let (instance, formula) = select_parts(program, relation, &binder_arguments, generated)?;
     // The formula's calls are served with the first clause applying it.
     if let Some(formula) = formula {
         generated.defer(instance, formula);

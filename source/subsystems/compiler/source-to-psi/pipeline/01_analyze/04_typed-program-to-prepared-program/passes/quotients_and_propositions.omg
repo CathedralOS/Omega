@@ -1,0 +1,808 @@
+// Stage 04 specialization & preparation helpers:
+// - Proposition/relation specialization deduplication (`select_proposition_instance`)
+// - Generic quotient closing (`close_quotients`)
+// - Trait-default owner lookup & ambiguity rejection (`resolve_default_owner`)
+// - Finite-family callable contract resolution & dense `ContractTable` caching
+// Mirrors `passes/specialization/{quotients.rs, mathematical_definitions.rs,
+// finite_families.rs}` and `passes/default_arguments.rs` 1:1 with zero heap allocation.
+
+use integer_families.omg as ifam;
+
+public const SPEC_OK: u8 = 0u8;
+public const SPEC_ERR_UNKNOWN_TEMPLATE: u8 = 1u8;
+public const SPEC_ERR_ARITY_MISMATCH: u8 = 2u8;
+public const SPEC_ERR_NON_TYPE_BINDER: u8 = 3u8;
+public const SPEC_ERR_NON_CLOSED_NAMED: u8 = 4u8;
+public const SPEC_ERR_HAS_LIFETIMES: u8 = 5u8;
+public const SPEC_ERR_AMBIGUOUS_DEFAULT: u8 = 6u8;
+public const SPEC_ERR_TABLE_FULL: u8 = 7u8;
+
+public const PARAM_KIND_TYPE: u8 = 0u8;
+public const PARAM_KIND_CONST: u8 = 1u8;
+public const PARAM_KIND_VALUE: u8 = 2u8;
+
+public data GenericTemplate [copy] {
+    symbol: u32;
+    binder_count: u32;
+    all_binders_are_type: bool;
+    lifetime_count: u32;
+    has_body: bool;
+    formula_expr: u32;
+}
+
+public data GeneratedSpecEntry [copy] {
+    template: u32;
+    arity: u32;
+    arg0: u32;
+    arg1: u32;
+    instance: u32;
+    has_deferred_formula: bool;
+    deferred_formula: u32;
+}
+
+public data SelectSpecResult [copy] {
+    status: u8;
+    instance: u32;
+    returned_formula: bool;
+    formula_expr: u32;
+    next_table_len: u64;
+    next_gen_sym: u32;
+}
+
+public data QuotientDataRow [copy] {
+    symbol: u32;
+    has_quotient: bool;
+    type_param_count: u32;
+    relation_symbol: u32;
+    relation_arg_start: u32;
+    relation_arg_len: u32;
+    has_equivalence: bool;
+    equiv_relation_symbol: u32;
+    equiv_rel_arg_start: u32;
+    equiv_rel_arg_len: u32;
+    equiv_conformance_symbol: u32;
+    equiv_conf_arg_start: u32;
+    equiv_conf_arg_len: u32;
+}
+
+public data CloseQuotientsResult [copy] {
+    closed_count: u32;
+    left_unserved_count: u32;
+    next_prop_len: u64;
+    next_conf_len: u64;
+    next_gen_sym: u32;
+}
+
+public data DefaultParentEdge [copy] {
+    parent_symbol: u32;
+    is_trait_default: bool;
+    declaring_trait: u32;
+    requirement: u32;
+}
+
+public data DefaultOwnerResult [copy] {
+    status: u8;
+    found: bool;
+    machine_symbol: u32;
+    requirement: u32;
+}
+
+public data CallableContractResult [copy] {
+    found: bool;
+    contract_handle: u32;
+}
+
+public machine generated_spec_empty(
+) -> GeneratedSpecEntry {
+    GeneratedSpecEntry {
+        template: 0u32,
+        arity: 0u32,
+        arg0: 0u32,
+        arg1: 0u32,
+        instance: 0u32,
+        has_deferred_formula: false,
+        deferred_formula: 0u32
+    }
+}
+
+machine find_template(
+    templates: @[GenericTemplate],
+    sym: u32,
+    i: u64
+) -> u64
+    requires i <= templates.length
+    ensures result <= templates.length
+    terminates?
+{
+    transition i < templates.length {
+        true ->
+            match templates[i].symbol == sym {
+                true -> i,
+                _ -> find_template(templates, sym, i + 1u64)
+            },
+        _ -> templates.length
+    }
+}
+
+machine find_existing_spec(
+    table: @[GeneratedSpecEntry],
+    table_len: u64,
+    template: u32,
+    arity: u32,
+    arg0: u32,
+    arg1: u32,
+    i: u64
+) -> u64
+    requires table_len <= table.length && i <= table_len
+    ensures result <= table_len
+    terminates?
+{
+    transition i < table_len {
+        true -> {
+            let e: GeneratedSpecEntry = table[i];
+            match e.template == template && e.arity == arity && e.arg0 == arg0 && e.arg1 == arg1 {
+                true -> i,
+                _ -> find_existing_spec(table, table_len, template, arity, arg0, arg1, i + 1u64)
+            }
+        },
+        _ -> table_len
+    }
+}
+
+// Selects or synthesizes a canonical specialization for a generic proposition /
+// relation or quotient conformance applied to `arg_pool[arg_start..arg_start + arg_len]`
+// (up to arity 2). Enforces exact arity, 0 lifetimes, all-type binders, and closed
+// `TY_NAMED` arguments; deduplicates repeated applications and hands off any
+// deferred formula exactly once on the first consuming clause.
+// Mirrors `mathematical_definitions.rs::select` + `quotients.rs::conformance` 1:1.
+public machine select_specialization_instance(
+    templates: @[GenericTemplate],
+    type_refs: @[|ifam|::TypeRefNode],
+    arg_pool: @[u32],
+    template_sym: u32,
+    arg_start: u32,
+    arg_len: u32,
+    defer_formula: bool,
+    table: @mutable [GeneratedSpecEntry],
+    table_len: u64,
+    next_gen_sym: u32
+) -> SelectSpecResult
+    requires table_len <= table.length
+    ensures result.next_table_len <= table.length
+    terminates?
+{
+    match arg_len == 0u32 {
+        true ->
+            SelectSpecResult {
+                status: SPEC_OK,
+                instance: template_sym,
+                returned_formula: false,
+                formula_expr: 0u32,
+                next_table_len: table_len,
+                next_gen_sym: next_gen_sym
+            },
+        _ -> {
+            let ti: u64 = find_template(templates, template_sym, 0u64);
+            match ti >= templates.length {
+                true ->
+                    SelectSpecResult {
+                        status: SPEC_ERR_UNKNOWN_TEMPLATE,
+                        instance: 0u32,
+                        returned_formula: false,
+                        formula_expr: 0u32,
+                        next_table_len: table_len,
+                        next_gen_sym: next_gen_sym
+                    },
+                _ -> {
+                    let tmpl: GenericTemplate = templates[ti];
+                    match tmpl.lifetime_count != 0u32 {
+                        true ->
+                            SelectSpecResult {
+                                status: SPEC_ERR_HAS_LIFETIMES,
+                                instance: 0u32,
+                                returned_formula: false,
+                                formula_expr: 0u32,
+                                next_table_len: table_len,
+                                next_gen_sym: next_gen_sym
+                            },
+                        _ ->
+                            match tmpl.binder_count != arg_len || arg_len > 2u32 {
+                                true ->
+                                    SelectSpecResult {
+                                        status: SPEC_ERR_ARITY_MISMATCH,
+                                        instance: 0u32,
+                                        returned_formula: false,
+                                        formula_expr: 0u32,
+                                        next_table_len: table_len,
+                                        next_gen_sym: next_gen_sym
+                                    },
+                                _ ->
+                                    match !tmpl.all_binders_are_type {
+                                        true ->
+                                            SelectSpecResult {
+                                                status: SPEC_ERR_NON_TYPE_BINDER,
+                                                instance: 0u32,
+                                                returned_formula: false,
+                                                formula_expr: 0u32,
+                                                next_table_len: table_len,
+                                                next_gen_sym: next_gen_sym
+                                            },
+                                        _ -> {
+                                            let a0_pos: u64 = arg_start as u64;
+                                            match a0_pos >= arg_pool.length {
+                                                true ->
+                                                    SelectSpecResult {
+                                                        status: SPEC_ERR_NON_CLOSED_NAMED,
+                                                        instance: 0u32,
+                                                        returned_formula: false,
+                                                        formula_expr: 0u32,
+                                                        next_table_len: table_len,
+                                                        next_gen_sym: next_gen_sym
+                                                    },
+                                                _ -> {
+                                                    let tr0_idx: u64 = arg_pool[a0_pos] as u64;
+                                                    match tr0_idx >= type_refs.length || type_refs[tr0_idx].tag != |ifam|::TY_NAMED || type_refs[tr0_idx].symbol == 0u32 {
+                                                        true ->
+                                                            SelectSpecResult {
+                                                                status: SPEC_ERR_NON_CLOSED_NAMED,
+                                                                instance: 0u32,
+                                                                returned_formula: false,
+                                                                formula_expr: 0u32,
+                                                                next_table_len: table_len,
+                                                                next_gen_sym: next_gen_sym
+                                                            },
+                                                        _ -> {
+                                                            let s0: u32 = type_refs[tr0_idx].symbol;
+                                                            let ok1: bool = match arg_len == 1u32 {
+                                                                true -> true,
+                                                                _ ->
+                                                                    a0_pos + 1u64 < arg_pool.length && (arg_pool[a0_pos + 1u64] as u64) < type_refs.length
+                                                                        && type_refs[arg_pool[a0_pos + 1u64] as u64].tag == |ifam|::TY_NAMED && type_refs[arg_pool[a0_pos + 1u64] as u64].symbol != 0u32
+                                                            };
+                                                            match !ok1 {
+                                                                true ->
+                                                                    SelectSpecResult {
+                                                                        status: SPEC_ERR_NON_CLOSED_NAMED,
+                                                                        instance: 0u32,
+                                                                        returned_formula: false,
+                                                                        formula_expr: 0u32,
+                                                                        next_table_len: table_len,
+                                                                        next_gen_sym: next_gen_sym
+                                                                    },
+                                                                _ -> {
+                                                                    let s1: u32 = match arg_len == 2u32 && a0_pos + 1u64 < arg_pool.length {
+                                                                        true -> type_refs[arg_pool[a0_pos + 1u64] as u64].symbol,
+                                                                        _ -> 0u32
+                                                                    };
+                                                                    let existing: u64 = find_existing_spec(
+                                                                        @table[..],
+                                                                        table_len,
+                                                                        template_sym,
+                                                                        arg_len,
+                                                                        s0,
+                                                                        s1,
+                                                                        0u64
+                                                                    );
+                                                                    match existing < table_len {
+                                                                        true -> {
+                                                                            let e: GeneratedSpecEntry = table[existing];
+                                                                            let take_f: bool = !defer_formula && e.has_deferred_formula;
+                                                                            match take_f {
+                                                                                true -> {
+                                                                                    table[existing] = GeneratedSpecEntry {
+                                                                                        template: e.template,
+                                                                                        arity: e.arity,
+                                                                                        arg0: e.arg0,
+                                                                                        arg1: e.arg1,
+                                                                                        instance: e.instance,
+                                                                                        has_deferred_formula: false,
+                                                                                        deferred_formula: 0u32
+                                                                                    };
+                                                                                    SelectSpecResult {
+                                                                                        status: SPEC_OK,
+                                                                                        instance: e.instance,
+                                                                                        returned_formula: true,
+                                                                                        formula_expr: e.deferred_formula,
+                                                                                        next_table_len: table_len,
+                                                                                        next_gen_sym: next_gen_sym
+                                                                                    }
+                                                                                },
+                                                                                _ ->
+                                                                                    SelectSpecResult {
+                                                                                        status: SPEC_OK,
+                                                                                        instance: e.instance,
+                                                                                        returned_formula: false,
+                                                                                        formula_expr: 0u32,
+                                                                                        next_table_len: table_len,
+                                                                                        next_gen_sym: next_gen_sym
+                                                                                    }
+                                                                            }
+                                                                        },
+                                                                        _ ->
+                                                                            match table_len >= table.length || next_gen_sym == 4294967295u32 {
+                                                                                true ->
+                                                                                    SelectSpecResult {
+                                                                                        status: SPEC_ERR_TABLE_FULL,
+                                                                                        instance: 0u32,
+                                                                                        returned_formula: false,
+                                                                                        formula_expr: 0u32,
+                                                                                        next_table_len: table_len,
+                                                                                        next_gen_sym: next_gen_sym
+                                                                                    },
+                                                                                _ -> {
+                                                                                    let inst: u32 = next_gen_sym;
+                                                                                    table[table_len] = GeneratedSpecEntry {
+                                                                                        template: template_sym,
+                                                                                        arity: arg_len,
+                                                                                        arg0: s0,
+                                                                                        arg1: s1,
+                                                                                        instance: inst,
+                                                                                        has_deferred_formula: defer_formula && tmpl.has_body,
+                                                                                        deferred_formula: match defer_formula && tmpl.has_body {
+                                                                                            true -> tmpl.formula_expr,
+                                                                                            _ -> 0u32
+                                                                                        }
+                                                                                    };
+                                                                                    SelectSpecResult {
+                                                                                        status: SPEC_OK,
+                                                                                        instance: inst,
+                                                                                        returned_formula: !defer_formula && tmpl.has_body,
+                                                                                        formula_expr: tmpl.formula_expr,
+                                                                                        next_table_len: table_len + 1u64,
+                                                                                        next_gen_sym: next_gen_sym + 1u32
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Closes every eligible generic quotient application in `rows[0..row_len]`.
+// Non-quotient, open-template (`type_param_count > 0`), and already-closed rows
+// are skipped in O(1); failed quotient closures leave the row untouched so
+// lowering refuses it by name. Mirrors `passes/specialization/quotients.rs::close` 1:1.
+public machine close_quotients(
+    prop_templates: @[GenericTemplate],
+    conf_templates: @[GenericTemplate],
+    type_refs: @[|ifam|::TypeRefNode],
+    arg_pool: @[u32],
+    rows: @mutable [QuotientDataRow],
+    row_len: u64,
+    prop_table: @mutable [GeneratedSpecEntry],
+    prop_len: u64,
+    conf_table: @mutable [GeneratedSpecEntry],
+    conf_len: u64,
+    next_gen_sym: u32
+) -> CloseQuotientsResult
+    requires row_len <= rows.length && prop_len <= prop_table.length && conf_len <= conf_table.length
+    ensures result.next_prop_len <= prop_table.length && result.next_conf_len <= conf_table.length
+    terminates?
+{
+    walk(prop_templates, conf_templates, type_refs, arg_pool, rows, row_len, 0u64, prop_table, prop_len, conf_table, conf_len, next_gen_sym, 0u32, 0u32)
+
+    machine walk(
+        prop_templates: @[GenericTemplate],
+        conf_templates: @[GenericTemplate],
+        type_refs: @[|ifam|::TypeRefNode],
+        arg_pool: @[u32],
+        rows: @mutable [QuotientDataRow],
+        row_len: u64,
+        pos: u64,
+        prop_table: @mutable [GeneratedSpecEntry],
+        prop_len: u64,
+        conf_table: @mutable [GeneratedSpecEntry],
+        conf_len: u64,
+        gen_sym: u32,
+        closed_cnt: u32,
+        unserved_cnt: u32
+    ) -> CloseQuotientsResult
+        requires row_len <= rows.length && pos <= row_len && prop_len <= prop_table.length && conf_len <= conf_table.length
+        ensures result.next_prop_len <= prop_table.length && result.next_conf_len <= conf_table.length
+        terminates?
+    {
+        transition pos < row_len {
+            true -> {
+                let row: QuotientDataRow = rows[pos];
+                let needs_close: bool = row.has_quotient && row.type_param_count == 0u32 && (row.relation_arg_len > 0u32 || (row.has_equivalence
+                    && (row.equiv_rel_arg_len > 0u32 || row.equiv_conf_arg_len > 0u32)));
+                match !needs_close {
+                    true ->
+                        walk(
+                            prop_templates,
+                            conf_templates,
+                            type_refs,
+                            arg_pool,
+                            rows,
+                            row_len,
+                            pos + 1u64,
+                            prop_table,
+                            prop_len,
+                            conf_table,
+                            conf_len,
+                            gen_sym,
+                            closed_cnt,
+                            unserved_cnt
+                        ),
+                    _ -> {
+                        let r1: SelectSpecResult = select_specialization_instance(
+                            prop_templates,
+                            type_refs,
+                            arg_pool,
+                            row.relation_symbol,
+                            row.relation_arg_start,
+                            row.relation_arg_len,
+                            true,
+                            prop_table,
+                            prop_len,
+                            gen_sym
+                        );
+                        match r1.status != SPEC_OK {
+                            true -> {
+                                let nu: u32 = match unserved_cnt < 4294967295u32 {
+                                    true -> unserved_cnt + 1u32,
+                                    _ -> unserved_cnt
+                                };
+                                walk(
+                                    prop_templates,
+                                    conf_templates,
+                                    type_refs,
+                                    arg_pool,
+                                    rows,
+                                    row_len,
+                                    pos + 1u64,
+                                    prop_table,
+                                    r1.next_table_len,
+                                    conf_table,
+                                    conf_len,
+                                    r1.next_gen_sym,
+                                    closed_cnt,
+                                    nu
+                                )
+                            },
+                            _ ->
+                                match !row.has_equivalence {
+                                    true -> {
+                                        rows[pos] = QuotientDataRow {
+                                            symbol: row.symbol,
+                                            has_quotient: true,
+                                            type_param_count: 0u32,
+                                            relation_symbol: r1.instance,
+                                            relation_arg_start: 0u32,
+                                            relation_arg_len: 0u32,
+                                            has_equivalence: false,
+                                            equiv_relation_symbol: 0u32,
+                                            equiv_rel_arg_start: 0u32,
+                                            equiv_rel_arg_len: 0u32,
+                                            equiv_conformance_symbol: 0u32,
+                                            equiv_conf_arg_start: 0u32,
+                                            equiv_conf_arg_len: 0u32
+                                        };
+                                        let nc: u32 = match closed_cnt < 4294967295u32 {
+                                            true -> closed_cnt + 1u32,
+                                            _ -> closed_cnt
+                                        };
+                                        walk(
+                                            prop_templates,
+                                            conf_templates,
+                                            type_refs,
+                                            arg_pool,
+                                            rows,
+                                            row_len,
+                                            pos + 1u64,
+                                            prop_table,
+                                            r1.next_table_len,
+                                            conf_table,
+                                            conf_len,
+                                            r1.next_gen_sym,
+                                            nc,
+                                            unserved_cnt
+                                        )
+                                    },
+                                    _ -> {
+                                        let r2: SelectSpecResult = select_specialization_instance(
+                                            prop_templates,
+                                            type_refs,
+                                            arg_pool,
+                                            row.equiv_relation_symbol,
+                                            row.equiv_rel_arg_start,
+                                            row.equiv_rel_arg_len,
+                                            true,
+                                            prop_table,
+                                            r1.next_table_len,
+                                            r1.next_gen_sym
+                                        );
+                                        match r2.status != SPEC_OK {
+                                            true -> {
+                                                let nu: u32 = match unserved_cnt < 4294967295u32 {
+                                                    true -> unserved_cnt + 1u32,
+                                                    _ -> unserved_cnt
+                                                };
+                                                walk(
+                                                    prop_templates,
+                                                    conf_templates,
+                                                    type_refs,
+                                                    arg_pool,
+                                                    rows,
+                                                    row_len,
+                                                    pos + 1u64,
+                                                    prop_table,
+                                                    r2.next_table_len,
+                                                    conf_table,
+                                                    conf_len,
+                                                    r2.next_gen_sym,
+                                                    closed_cnt,
+                                                    nu
+                                                )
+                                            },
+                                            _ -> {
+                                                let r3: SelectSpecResult = select_specialization_instance(
+                                                    conf_templates,
+                                                    type_refs,
+                                                    arg_pool,
+                                                    row.equiv_conformance_symbol,
+                                                    row.equiv_conf_arg_start,
+                                                    row.equiv_conf_arg_len,
+                                                    false,
+                                                    conf_table,
+                                                    conf_len,
+                                                    r2.next_gen_sym
+                                                );
+                                                match r3.status != SPEC_OK {
+                                                    true -> {
+                                                        let nu: u32 = match unserved_cnt < 4294967295u32 {
+                                                            true -> unserved_cnt + 1u32,
+                                                            _ -> unserved_cnt
+                                                        };
+                                                        walk(
+                                                            prop_templates,
+                                                            conf_templates,
+                                                            type_refs,
+                                                            arg_pool,
+                                                            rows,
+                                                            row_len,
+                                                            pos + 1u64,
+                                                            prop_table,
+                                                            r2.next_table_len,
+                                                            conf_table,
+                                                            r3.next_table_len,
+                                                            r3.next_gen_sym,
+                                                            closed_cnt,
+                                                            nu
+                                                        )
+                                                    },
+                                                    _ -> {
+                                                        rows[pos] = QuotientDataRow {
+                                                            symbol: row.symbol,
+                                                            has_quotient: true,
+                                                            type_param_count: 0u32,
+                                                            relation_symbol: r1.instance,
+                                                            relation_arg_start: 0u32,
+                                                            relation_arg_len: 0u32,
+                                                            has_equivalence: true,
+                                                            equiv_relation_symbol: r2.instance,
+                                                            equiv_rel_arg_start: 0u32,
+                                                            equiv_rel_arg_len: 0u32,
+                                                            equiv_conformance_symbol: r3.instance,
+                                                            equiv_conf_arg_start: 0u32,
+                                                            equiv_conf_arg_len: 0u32
+                                                        };
+                                                        let nc: u32 = match closed_cnt < 4294967295u32 {
+                                                            true -> closed_cnt + 1u32,
+                                                            _ -> closed_cnt
+                                                        };
+                                                        walk(
+                                                            prop_templates,
+                                                            conf_templates,
+                                                            type_refs,
+                                                            arg_pool,
+                                                            rows,
+                                                            row_len,
+                                                            pos + 1u64,
+                                                            prop_table,
+                                                            r2.next_table_len,
+                                                            conf_table,
+                                                            r3.next_table_len,
+                                                            r3.next_gen_sym,
+                                                            nc,
+                                                            unserved_cnt
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            },
+            _ ->
+                CloseQuotientsResult {
+                    closed_count: closed_cnt,
+                    left_unserved_count: unserved_cnt,
+                    next_prop_len: prop_len,
+                    next_conf_len: conf_len,
+                    next_gen_sym: gen_sym
+                }
+        }
+    }
+}
+
+// Walks parent edges from each candidate expression owner to find the enclosing
+// `TraitDefault` conformance realization matching `declaring_trait`, rejecting
+// any expression owned by two distinct demanded default implementations.
+// Mirrors `passes/default_arguments.rs::enclosing_default` + ambiguity check 1:1.
+public machine resolve_default_owner(
+    parents: @[DefaultParentEdge],
+    candidate_owners: @[u32],
+    declaring_trait: u32,
+    demanded_mask: u64,
+    has_demand_filter: bool
+) -> DefaultOwnerResult
+    terminates?
+{
+    scan_owners(parents, candidate_owners, declaring_trait, demanded_mask, has_demand_filter, 0u64, false, 0u32, 0u32)
+
+    machine find_enclosing(
+        parents: @[DefaultParentEdge],
+        cur: u32,
+        declaring_trait: u32,
+        fuel: u32
+    ) -> DefaultOwnerResult
+        terminates?
+    {
+        transition fuel == 0u32 || cur == 0u32 {
+            true -> DefaultOwnerResult {
+                    status: SPEC_OK,
+                    found: false,
+                    machine_symbol: 0u32,
+                    requirement: 0u32
+                },
+            _ -> {
+                let ci: u64 = cur as u64;
+                match ci >= parents.length {
+                    true -> DefaultOwnerResult {
+                            status: SPEC_OK,
+                            found: false,
+                            machine_symbol: 0u32,
+                            requirement: 0u32
+                        },
+                    _ -> {
+                        let edge: DefaultParentEdge = parents[ci];
+                        match edge.is_trait_default {
+                            true ->
+                                match edge.declaring_trait == declaring_trait {
+                                    true -> DefaultOwnerResult {
+                                            status: SPEC_OK,
+                                            found: true,
+                                            machine_symbol: cur,
+                                            requirement: edge.requirement
+                                        },
+                                    _ -> DefaultOwnerResult {
+                                            status: SPEC_OK,
+                                            found: false,
+                                            machine_symbol: 0u32,
+                                            requirement: 0u32
+                                        }
+                                },
+                            _ -> find_enclosing(parents, edge.parent_symbol, declaring_trait, fuel - 1u32)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_owners(
+        parents: @[DefaultParentEdge],
+        owners: @[u32],
+        declaring_trait: u32,
+        demanded_mask: u64,
+        has_demand_filter: bool,
+        i: u64,
+        has_sel: bool,
+        sel_machine: u32,
+        sel_req: u32
+    ) -> DefaultOwnerResult
+        requires i <= owners.length
+        terminates?
+    {
+        transition i < owners.length {
+            true -> {
+                let enc: DefaultOwnerResult = find_enclosing(parents, owners[i], declaring_trait, 32u32);
+                let is_demanded: bool = match !has_demand_filter {
+                    true -> true,
+                    _ ->
+                        match (enc.machine_symbol as u64) < 64u64 {
+                            true -> ((demanded_mask >>(enc.machine_symbol as u64)) & 1u64) != 0u64,
+                            _ -> false
+                        }
+                };
+                match enc.found && is_demanded {
+                    false -> scan_owners(parents, owners, declaring_trait, demanded_mask, has_demand_filter, i + 1u64, has_sel, sel_machine, sel_req),
+                    _ ->
+                        match has_sel && (sel_machine != enc.machine_symbol || sel_req != enc.requirement) {
+                            true -> DefaultOwnerResult {
+                                    status: SPEC_ERR_AMBIGUOUS_DEFAULT,
+                                    found: false,
+                                    machine_symbol: 0u32,
+                                    requirement: 0u32
+                                },
+                            _ ->
+                                scan_owners(
+                                    parents,
+                                    owners,
+                                    declaring_trait,
+                                    demanded_mask,
+                                    has_demand_filter,
+                                    i + 1u64,
+                                    true,
+                                    enc.machine_symbol,
+                                    enc.requirement
+                                )
+                        }
+                }
+            },
+            _ -> DefaultOwnerResult {
+                    status: SPEC_OK,
+                    found: has_sel,
+                    machine_symbol: sel_machine,
+                    requirement: sel_req
+                }
+        }
+    }
+}
+
+// Peels `TY_CONSTRAINED` wrappers around a `MachineValue` carrier to locate its
+// underlying `TY_CALLABLE` runtime contract handle without cloning expression nodes.
+// Mirrors `passes/specialization/finite_families.rs::specialize_machine_value` 1:1.
+public machine resolve_callable_contract(
+    type_refs: @[|ifam|::TypeRefNode],
+    carrier: u32
+) -> CallableContractResult
+    terminates?
+{
+    peel(type_refs, carrier, 32u32)
+
+    machine peel(
+        type_refs: @[|ifam|::TypeRefNode],
+        cur: u32,
+        fuel: u32
+    ) -> CallableContractResult
+        terminates?
+    {
+        transition fuel == 0u32 {
+            true -> CallableContractResult { found: false, contract_handle: 0u32 },
+            _ -> {
+                let ci: u64 = cur as u64;
+                match ci >= type_refs.length {
+                    true -> CallableContractResult { found: false, contract_handle: 0u32 },
+                    _ -> {
+                        let tr: |ifam|::TypeRefNode = type_refs[ci];
+                        match tr.tag == |ifam|::TY_CONSTRAINED {
+                            true -> peel(type_refs, tr.inner_ref, fuel - 1u32),
+                            _ ->
+                                match tr.tag == |ifam|::TY_CALLABLE {
+                                    true -> CallableContractResult { found: true, contract_handle: tr.symbol },
+                                    _ -> CallableContractResult { found: false, contract_handle: 0u32 }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

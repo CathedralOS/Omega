@@ -69,12 +69,15 @@ pub(super) fn specialize_machine_value(
     expr_handle: ExpressionHandle,
     generated: &mut GeneratedMachines,
 ) -> Served<bool> {
-    let ExpressionNode::MachineValue(value) =
-        program.expression_table.expression(expr_handle).clone()
+    let ExpressionNode::MachineValue(value) = program.expression_table.expression(expr_handle)
     else {
         return Ok(false);
     };
-    let mut carrier = value.type_reference;
+    let (mut carrier, target, value_application) = (
+        value.type_reference,
+        value.selected.symbol,
+        value.application,
+    );
     let contract = loop {
         if !program
             .type_reference_table
@@ -99,7 +102,6 @@ pub(super) fn specialize_machine_value(
         return Ok(true);
     }
     let row_contracts = ensure_contract_rows(program, contract, &family)?;
-    let target = value.selected.symbol;
     let Some((declaration, _)) = entered_machine(program, target) else {
         return Err(unserved(
             "finite-family machine value target is not a declared machine",
@@ -111,14 +113,14 @@ pub(super) fn specialize_machine_value(
                 || unserved("finite-family machine value lost its target declaration"),
             )?)
             .to_vec();
-    let (outer_args, lexical_owner) = if value.application.is_valid() {
+    let (outer_args, lexical_owner) = if value_application.is_valid() {
         let app = program
             .expression_table
-            .static_machine_application(value.application);
+            .static_machine_application(value_application);
         let owner = app.lexical_owner;
         let args = program
             .expression_table
-            .static_machine_application_arguments(value.application)
+            .static_machine_application_arguments(value_application)
             .to_vec();
         (args, owner)
     } else {
@@ -249,21 +251,28 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     let mut visited = 0usize;
 
     loop {
-        let handles: Vec<RuntimeCallableContractHandle> = program
+        let total = program.runtime_callable_contracts.len();
+        if visited >= total {
+            break;
+        }
+        let handles: Vec<(RuntimeCallableContractHandle, FiniteCallableFamily)> = program
             .runtime_callable_contracts
             .iter()
             .skip(visited)
-            .map(|(handle, _)| handle)
+            .filter_map(|(handle, _)| {
+                program
+                    .finite_callable_family(handle)
+                    .ok()
+                    .flatten()
+                    .map(|family| (handle, family))
+            })
             .collect();
+        visited = total;
         if handles.is_empty() {
             break;
         }
-        visited += handles.len();
 
-        for contract in handles {
-            let Ok(Some(family)) = program.finite_callable_family(contract) else {
-                continue;
-            };
+        for (contract, family) in handles {
             let free_lifetimes = program.collect_finite_family_free_lifetimes(contract);
             let lexical_owner = program
                 .runtime_callable_contracts

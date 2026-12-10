@@ -1,0 +1,401 @@
+// Stage 04 preparation pass: domain schema retention and applied-domain
+// telescope instantiation (`prepare`, `prepare_pending`, `apply`).
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/
+// 04_typed-trees-to-prepared-typed-trees/src/passes/domain_applications.rs` 1:1.
+
+use integer_families.omg as ifam;
+
+public const DOMAIN_STATE_PENDING: u8 = 0u8;
+public const DOMAIN_STATE_READY: u8 = 1u8;
+public const DOMAIN_STATE_REFUSED: u8 = 2u8;
+
+public const DOMAIN_ERR_NONE: u8 = 0u8;
+public const DOMAIN_ERR_LOST_DECL: u8 = 1u8;
+public const DOMAIN_ERR_NOT_DIRECT_TELESCOPE: u8 = 2u8;
+public const DOMAIN_ERR_INCOMPLETE_TELESCOPE: u8 = 3u8;
+
+public data DomainDecl [copy] {
+    symbol: u32;
+    target_type: u32;
+    subject_symbol: u32;
+    param_start: u32;
+    param_len: u32;
+    has_direct_index_telescope: bool;
+    has_predicate_or_facts: bool;
+    semantic_id: u32;
+    has_arithmetic_policy: bool;
+    arithmetic_policy: u32;
+    facts_signature: u32;
+}
+
+public data AppliedDomainRow [copy] {
+    declaration: u32;
+    identity: u32;
+    arg_start: u32;
+    arg_len: u32;
+    state: u8;
+    err_kind: u8;
+    theory_target_type: u32;
+    theory_subject_symbol: u32;
+    theory_semantic_id: u32;
+    theory_arithmetic_policy: u32;
+    theory_param_len: u32;
+    preserved_own_binders: bool;
+}
+
+public data DomainPrepResult [copy] {
+    prepared_count: u32;
+    refused_count: u32;
+    next_generated_symbol: u32;
+}
+
+public machine domain_decl_empty(
+) -> DomainDecl {
+    DomainDecl {
+        symbol: 0u32,
+        target_type: 0u32,
+        subject_symbol: 0u32,
+        param_start: 0u32,
+        param_len: 0u32,
+        has_direct_index_telescope: false,
+        has_predicate_or_facts: false,
+        semantic_id: 0u32,
+        has_arithmetic_policy: false,
+        arithmetic_policy: 0u32,
+        facts_signature: 0u32
+    }
+}
+
+public machine applied_domain_row_empty(
+) -> AppliedDomainRow {
+    AppliedDomainRow {
+        declaration: 0u32,
+        identity: 0u32,
+        arg_start: 0u32,
+        arg_len: 0u32,
+        state: DOMAIN_STATE_PENDING,
+        err_kind: DOMAIN_ERR_NONE,
+        theory_target_type: 0u32,
+        theory_subject_symbol: 0u32,
+        theory_semantic_id: 0u32,
+        theory_arithmetic_policy: 0u32,
+        theory_param_len: 0u32,
+        preserved_own_binders: false
+    }
+}
+
+// Checks whether a domain declaration requires self-schema retention
+// (demanded, has type parameters, has predicate/facts/projections, and
+// owns a direct index telescope). Mirrors `domain_applications.rs::prepare`.
+public machine domain_needs_self_schema(
+    decl: DomainDecl,
+    demanded_mask: u64,
+    has_demand_filter: bool
+) -> bool {
+    let demanded_ok: bool = match has_demand_filter {
+        false -> true,
+        _ ->
+            match (decl.symbol as u64) < 64u64 {
+                true -> ((demanded_mask >>(decl.symbol as u64)) & 1u64) != 0u64,
+                _ -> false
+            }
+    };
+    demanded_ok && decl.param_len > 0u32 && decl.has_predicate_or_facts && decl.has_direct_index_telescope
+}
+
+// Checks whether every argument `args[arg_start + i]` is `TY_NAMED` pointing to
+// the domain's own parameter symbol `param_symbols[param_start + i]`.
+// Identity substitutions preserve original subject symbols and source selections.
+public machine arguments_match_own_binders(
+    type_refs: @[|ifam|::TypeRefNode],
+    param_symbols: @[u32],
+    param_start: u32,
+    arg_pool: @[u32],
+    arg_start: u32,
+    count: u32
+) -> bool
+    terminates?
+{
+    check(type_refs, param_symbols, param_start as u64, arg_pool, arg_start as u64, count as u64, 0u64)
+
+    machine check(
+        type_refs: @[|ifam|::TypeRefNode],
+        param_symbols: @[u32],
+        p_base: u64,
+        arg_pool: @[u32],
+        a_base: u64,
+        count: u64,
+        i: u64
+    ) -> bool
+        requires p_base <= 4294967295u64 && a_base <= 4294967295u64 && count <= 4294967295u64 && i <= count
+        terminates?
+    {
+        transition i < count {
+            true ->
+                match p_base + i < param_symbols.length && a_base + i < arg_pool.length {
+                    false -> false,
+                    _ -> {
+                        let arg_ref: u64 = arg_pool[a_base + i] as u64;
+                        match arg_ref < type_refs.length {
+                            false -> false,
+                            _ -> {
+                                let tr: |ifam|::TypeRefNode = type_refs[arg_ref];
+                                match tr.tag == |ifam|::TY_NAMED && tr.symbol == param_symbols[p_base + i] {
+                                    true -> check(type_refs, param_symbols, p_base, arg_pool, a_base, count, i + 1u64),
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                },
+            _ -> true
+        }
+    }
+}
+
+// Substitutes `target_type`: if `target_type` is `TY_NAMED` matching one of
+// `param_symbols[param_start..param_start + param_len]`, returns the
+// corresponding argument `arg_pool[arg_start + i]`; otherwise returns `target_type`.
+machine substitute_target_type(
+    type_refs: @[|ifam|::TypeRefNode],
+    target_type: u32,
+    param_symbols: @[u32],
+    param_start: u32,
+    arg_pool: @[u32],
+    arg_start: u32,
+    count: u32
+) -> u32
+    terminates?
+{
+    let ti: u64 = target_type as u64;
+    match ti < type_refs.length && type_refs[ti].tag == |ifam|::TY_NAMED {
+        false -> target_type,
+        _ -> find_param(type_refs[ti].symbol, target_type, param_symbols, param_start as u64, arg_pool, arg_start as u64, count as u64, 0u64)
+    }
+
+    machine find_param(
+        sym: u32,
+        fallback: u32,
+        param_symbols: @[u32],
+        p_base: u64,
+        arg_pool: @[u32],
+        a_base: u64,
+        count: u64,
+        i: u64
+    ) -> u32
+        requires p_base <= 4294967295u64 && a_base <= 4294967295u64 && count <= 4294967295u64 && i <= count
+        terminates?
+    {
+        transition i < count {
+            true ->
+                match p_base + i < param_symbols.length && a_base + i < arg_pool.length {
+                    true ->
+                        match param_symbols[p_base + i] == sym {
+                            true -> arg_pool[a_base + i],
+                            _ -> find_param(sym, fallback, param_symbols, p_base, arg_pool, a_base, count, i + 1u64)
+                        },
+                    _ -> fallback
+                },
+            _ -> fallback
+        }
+    }
+}
+
+machine find_domain_decl(
+    decls: @[DomainDecl],
+    symbol: u32,
+    i: u64
+) -> u64
+    requires i <= decls.length
+    ensures result <= decls.length
+    terminates?
+{
+    transition i < decls.length {
+        true ->
+            match decls[i].symbol == symbol {
+                true -> i,
+                _ -> find_domain_decl(decls, symbol, i + 1u64)
+            },
+        _ -> decls.length
+    }
+}
+
+// Processes every `DOMAIN_STATE_PENDING` row in `rows[0..row_len]`.
+// Refused rows record `DOMAIN_STATE_REFUSED` + `err_kind` without blocking
+// subsequent rows, and re-running `prepare_pending_domains` is completely
+// idempotent (already ready/refused rows are untouched).
+// Mirrors `domain_applications.rs::prepare_pending` + `apply` 1:1.
+public machine prepare_pending_domains(
+    decls: @[DomainDecl],
+    type_refs: @[|ifam|::TypeRefNode],
+    param_symbols: @[u32],
+    arg_pool: @[u32],
+    rows: @mutable [AppliedDomainRow],
+    row_len: u64,
+    next_gen_sym: u32
+) -> DomainPrepResult
+    requires row_len <= rows.length
+    terminates?
+{
+    walk(decls, type_refs, param_symbols, arg_pool, rows, row_len, 0u64, next_gen_sym, 0u32, 0u32)
+
+    machine walk(
+        decls: @[DomainDecl],
+        type_refs: @[|ifam|::TypeRefNode],
+        param_symbols: @[u32],
+        arg_pool: @[u32],
+        rows: @mutable [AppliedDomainRow],
+        row_len: u64,
+        pos: u64,
+        gen_sym: u32,
+        prepared: u32,
+        refused: u32
+    ) -> DomainPrepResult
+        requires row_len <= rows.length && pos <= row_len
+        terminates?
+    {
+        transition pos < row_len {
+            true -> {
+                let row: AppliedDomainRow = rows[pos];
+                match row.state != DOMAIN_STATE_PENDING {
+                    true -> walk(decls, type_refs, param_symbols, arg_pool, rows, row_len, pos + 1u64, gen_sym, prepared, refused),
+                    _ -> {
+                        let di: u64 = find_domain_decl(decls, row.declaration, 0u64);
+                        match di >= decls.length {
+                            true -> {
+                                rows[pos] = AppliedDomainRow {
+                                    declaration: row.declaration,
+                                    identity: row.identity,
+                                    arg_start: row.arg_start,
+                                    arg_len: row.arg_len,
+                                    state: DOMAIN_STATE_REFUSED,
+                                    err_kind: DOMAIN_ERR_LOST_DECL,
+                                    theory_target_type: 0u32,
+                                    theory_subject_symbol: 0u32,
+                                    theory_semantic_id: 0u32,
+                                    theory_arithmetic_policy: 0u32,
+                                    theory_param_len: 0u32,
+                                    preserved_own_binders: false
+                                };
+                                let nr: u32 = match refused < 4294967295u32 {
+                                    true -> refused + 1u32,
+                                    _ -> refused
+                                };
+                                walk(decls, type_refs, param_symbols, arg_pool, rows, row_len, pos + 1u64, gen_sym, prepared, nr)
+                            },
+                            _ -> {
+                                let d: DomainDecl = decls[di];
+                                match !d.has_direct_index_telescope {
+                                    true -> {
+                                        rows[pos] = AppliedDomainRow {
+                                            declaration: row.declaration,
+                                            identity: row.identity,
+                                            arg_start: row.arg_start,
+                                            arg_len: row.arg_len,
+                                            state: DOMAIN_STATE_REFUSED,
+                                            err_kind: DOMAIN_ERR_NOT_DIRECT_TELESCOPE,
+                                            theory_target_type: 0u32,
+                                            theory_subject_symbol: 0u32,
+                                            theory_semantic_id: 0u32,
+                                            theory_arithmetic_policy: 0u32,
+                                            theory_param_len: 0u32,
+                                            preserved_own_binders: false
+                                        };
+                                        let nr: u32 = match refused < 4294967295u32 {
+                                            true -> refused + 1u32,
+                                            _ -> refused
+                                        };
+                                        walk(decls, type_refs, param_symbols, arg_pool, rows, row_len, pos + 1u64, gen_sym, prepared, nr)
+                                    },
+                                    _ ->
+                                        match d.param_len != row.arg_len {
+                                            true -> {
+                                                rows[pos] = AppliedDomainRow {
+                                                    declaration: row.declaration,
+                                                    identity: row.identity,
+                                                    arg_start: row.arg_start,
+                                                    arg_len: row.arg_len,
+                                                    state: DOMAIN_STATE_REFUSED,
+                                                    err_kind: DOMAIN_ERR_INCOMPLETE_TELESCOPE,
+                                                    theory_target_type: 0u32,
+                                                    theory_subject_symbol: 0u32,
+                                                    theory_semantic_id: 0u32,
+                                                    theory_arithmetic_policy: 0u32,
+                                                    theory_param_len: 0u32,
+                                                    preserved_own_binders: false
+                                                };
+                                                let nr: u32 = match refused < 4294967295u32 {
+                                                    true -> refused + 1u32,
+                                                    _ -> refused
+                                                };
+                                                walk(decls, type_refs, param_symbols, arg_pool, rows, row_len, pos + 1u64, gen_sym, prepared, nr)
+                                            },
+                                            _ -> {
+                                                let own: bool = arguments_match_own_binders(
+                                                    type_refs,
+                                                    param_symbols,
+                                                    d.param_start,
+                                                    arg_pool,
+                                                    row.arg_start,
+                                                    d.param_len
+                                                );
+                                                let new_target: u32 = match own {
+                                                    true -> d.target_type,
+                                                    _ ->
+                                                        substitute_target_type(
+                                                            type_refs,
+                                                            d.target_type,
+                                                            param_symbols,
+                                                            d.param_start,
+                                                            arg_pool,
+                                                            row.arg_start,
+                                                            d.param_len
+                                                        )
+                                                };
+                                                let new_subj: u32 = match own || d.subject_symbol == 0u32 {
+                                                    true -> d.subject_symbol,
+                                                    _ -> gen_sym
+                                                };
+                                                let next_gs: u32 = match !own && d.subject_symbol != 0u32 && gen_sym < 4294967295u32 {
+                                                    true -> gen_sym + 1u32,
+                                                    _ -> gen_sym
+                                                };
+                                                let new_policy: u32 = match d.has_arithmetic_policy {
+                                                    true -> row.identity,
+                                                    _ -> 0u32
+                                                };
+                                                rows[pos] = AppliedDomainRow {
+                                                    declaration: row.declaration,
+                                                    identity: row.identity,
+                                                    arg_start: row.arg_start,
+                                                    arg_len: row.arg_len,
+                                                    state: DOMAIN_STATE_READY,
+                                                    err_kind: DOMAIN_ERR_NONE,
+                                                    theory_target_type: new_target,
+                                                    theory_subject_symbol: new_subj,
+                                                    theory_semantic_id: row.identity,
+                                                    theory_arithmetic_policy: new_policy,
+                                                    theory_param_len: 0u32,
+                                                    preserved_own_binders: own
+                                                };
+                                                let np: u32 = match prepared < 4294967295u32 {
+                                                    true -> prepared + 1u32,
+                                                    _ -> prepared
+                                                };
+                                                walk(decls, type_refs, param_symbols, arg_pool, rows, row_len, pos + 1u64, next_gs, np, refused)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> DomainPrepResult {
+                    prepared_count: prepared,
+                    refused_count: refused,
+                    next_generated_symbol: gen_sym
+                }
+        }
+    }
+}
