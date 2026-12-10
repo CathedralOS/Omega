@@ -189,9 +189,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                         EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
                             def_count[idx] = def_count[idx].saturating_add(1);
                         }
-                        EdgeRegister::Argument
-                        | EdgeRegister::Case
-                        | EdgeRegister::Structural => {
+                        EdgeRegister::Argument | EdgeRegister::Case | EdgeRegister::Structural => {
                             total_uses[idx] = total_uses[idx].saturating_add(1);
                         }
                     }
@@ -242,18 +240,11 @@ pub(crate) fn optimize_function_aegraph_with_model(
     mem_inst_ids.sort_unstable();
     mem_inst_ids.dedup();
 
-    let mut settlement_inst_ids: Vec<SelectedInstructionId> = Vec::new();
-    for bs in &function.boundary_settlements {
-        // BoundarySettlements reference block instruction indices; if a block has
-        // boundary settlements we conservatively skip rewriting that block so
-        // instruction-index references stay exact.
-        let _ = bs;
-    }
     let has_settlements = !function.boundary_settlements.is_empty();
-    let _ = &mut settlement_inst_ids;
 
     let mut next_vreg_id = vreg_cap as u32;
     let mut new_scratch_vregs: Vec<VirtualRegister> = Vec::new();
+    let mut region_scratch: Option<RegionScratch> = None;
     let mut any_changed = false;
 
     for block_idx in 0..function.blocks.len() {
@@ -270,14 +261,37 @@ pub(crate) fn optimize_function_aegraph_with_model(
             continue;
         }
 
+        // Skip blocks that contain no pure aegraph instructions before computing
+        // implicit-unit liveness or allocating region scratch.
+        let Some(first_pure) = function.blocks[block_idx]
+            .instructions
+            .iter()
+            .position(|inst| {
+                is_pure_aegraph_inst(
+                    inst,
+                    &def_count,
+                    &is_gpr64,
+                    &is_vec128,
+                    &mem_inst_ids,
+                    &protected_foreign_ops,
+                    &emit_rows,
+                )
+            })
+        else {
+            continue;
+        };
+
+        let scratch = region_scratch.get_or_insert_with(|| RegionScratch::new(vreg_cap));
+
         // Backward scan for live implicit register units (e.g. NZCV / RFLAGS /
         // ABI-preserved units) at each instruction.
         let live_implicit = compute_live_implicit_units(&function.blocks[block_idx]);
 
         // Partition block into maximal pure regions separated by barriers.
-        let mut new_block_insts: Vec<SelectedInstruction> = Vec::with_capacity(block_len);
-        let mut block_changed = false;
-        let mut i = 0usize;
+        // Allocate `new_block_insts` lazily on the first rewritten region so
+        // unchanged blocks incur zero instruction clones or Vec allocations.
+        let mut new_block_insts: Option<Vec<SelectedInstruction>> = None;
+        let mut i = first_pure;
 
         while i < block_len {
             if !is_pure_aegraph_inst(
@@ -289,7 +303,9 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &protected_foreign_ops,
                 &emit_rows,
             ) {
-                new_block_insts.push(function.blocks[block_idx].instructions[i].clone());
+                if let Some(out) = &mut new_block_insts {
+                    out.push(function.blocks[block_idx].instructions[i].clone());
+                }
                 i += 1;
                 continue;
             }
@@ -299,8 +315,9 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 function.blocks[block_idx].instructions[i].kind,
                 SelectedInstructionKind::SelectI64 { .. }
             );
-            let mut region_has_clobber =
-                !function.blocks[block_idx].instructions[i].clobbers.is_empty();
+            let mut region_has_clobber = !function.blocks[block_idx].instructions[i]
+                .clobbers
+                .is_empty();
             i += 1;
             while i < block_len
                 && is_pure_aegraph_inst(
@@ -317,7 +334,9 @@ pub(crate) fn optimize_function_aegraph_with_model(
                     function.blocks[block_idx].instructions[i].kind,
                     SelectedInstructionKind::SelectI64 { .. }
                 );
-                let next_clobbers = !function.blocks[block_idx].instructions[i].clobbers.is_empty();
+                let next_clobbers = !function.blocks[block_idx].instructions[i]
+                    .clobbers
+                    .is_empty();
                 // Never mix flag-reading SelectI64 with flag-clobbering instructions
                 // in the same region so scheduling can never reorder across a clobber.
                 if (region_has_select && next_clobbers) || (region_has_clobber && next_is_select) {
@@ -330,18 +349,18 @@ pub(crate) fn optimize_function_aegraph_with_model(
             let end = i;
 
             let region_slice = &function.blocks[block_idx].instructions[start..end];
-            let mut region_live_units: Vec<RegisterUnitId> = Vec::new();
+            scratch.region_live_units.clear();
             for units in &live_implicit[start..end] {
                 for &u in units {
-                    if !region_live_units.contains(&u) {
-                        region_live_units.push(u);
+                    if !scratch.region_live_units.contains(&u) {
+                        scratch.region_live_units.push(u);
                     }
                 }
             }
             for inst in region_slice {
                 for &u in &inst.implicit_uses {
-                    if !region_live_units.contains(&u) {
-                        region_live_units.push(u);
+                    if !scratch.region_live_units.contains(&u) {
+                        scratch.region_live_units.push(u);
                     }
                 }
             }
@@ -357,7 +376,6 @@ pub(crate) fn optimize_function_aegraph_with_model(
 
             if let Some(rewritten) = optimize_pure_region(
                 region_slice,
-                &region_live_units,
                 known_flags,
                 vreg_cap,
                 &total_uses,
@@ -370,16 +388,21 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &mut next_inst_id,
                 &mut next_vreg_id,
                 &mut new_scratch_vregs,
+                scratch,
             ) {
-                new_block_insts.extend(rewritten);
-                block_changed = true;
-            } else {
-                new_block_insts.extend(region_slice.iter().cloned());
+                let out = new_block_insts.get_or_insert_with(|| {
+                    let mut v = Vec::with_capacity(block_len);
+                    v.extend_from_slice(&function.blocks[block_idx].instructions[..start]);
+                    v
+                });
+                out.extend(rewritten);
+            } else if let Some(out) = &mut new_block_insts {
+                out.extend(region_slice.iter().cloned());
             }
         }
 
-        if block_changed {
-            function.blocks[block_idx].instructions = new_block_insts;
+        if let Some(insts) = new_block_insts {
+            function.blocks[block_idx].instructions = insts;
             any_changed = true;
         }
     }
@@ -825,11 +848,12 @@ fn is_pure_aegraph_inst(
     if (!is_select && !inst.implicit_uses.is_empty())
         || !inst.implicit_defs.is_empty()
         || !inst.provenance.edges.is_empty()
-        || mem_inst_ids.binary_search(&inst.id).is_ok()
-        || crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(
-            inst,
-            protected_foreign_ops,
-        )
+        || (!mem_inst_ids.is_empty() && mem_inst_ids.binary_search(&inst.id).is_ok())
+        || (!protected_foreign_ops.is_empty()
+            && crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(
+                inst,
+                protected_foreign_ops,
+            ))
     {
         return false;
     }
@@ -901,9 +925,7 @@ fn is_pure_aegraph_inst(
             SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
                 count,
             } => {
-                n_ops == 2
-                    && (1..=8).contains(&count)
-                    && emit_rows.vec.narrow_i16x8_u8x8.is_some()
+                n_ops == 2 && (1..=8).contains(&count) && emit_rows.vec.narrow_i16x8_u8x8.is_some()
             }
             SelectedInstructionKind::PackedAddU32x4Reg => {
                 n_ops == 3 && emit_rows.vec.add_u32x4.is_some()
@@ -1035,9 +1057,60 @@ fn is_pure_aegraph_inst(
 /// emission for a single maximal pure region. Returns `Some(new_insts)` iff
 /// the region was improved.
 #[allow(clippy::too_many_arguments)]
+/// Hoisted per-function scratch buffers reused across all pure regions, resetting
+/// only the `touched_vregs` indices in O(|region|) instead of O(vreg_cap) per region.
+struct RegionScratch {
+    internal_uses: Vec<u32>,
+    defined_in_region: Vec<bool>,
+    vreg_to_class: Vec<Option<EClassId>>,
+    orig_last_ext_use: Vec<Option<usize>>,
+    new_last_ext_use: Vec<Option<usize>>,
+    peak_rem_uses: Vec<usize>,
+    peak_live: Vec<bool>,
+    touched_vregs: Vec<usize>,
+    live_out_vregs: Vec<(VirtualRegisterId, usize)>,
+    used_ext_vregs: Vec<VirtualRegisterId>,
+    root_classes: Vec<EClassId>,
+    region_live_units: Vec<RegisterUnitId>,
+}
+
+impl RegionScratch {
+    fn new(vreg_cap: usize) -> Self {
+        Self {
+            internal_uses: vec![0u32; vreg_cap],
+            defined_in_region: vec![false; vreg_cap],
+            vreg_to_class: vec![None; vreg_cap],
+            orig_last_ext_use: vec![None; vreg_cap],
+            new_last_ext_use: vec![None; vreg_cap],
+            peak_rem_uses: vec![0usize; vreg_cap],
+            peak_live: vec![false; vreg_cap],
+            touched_vregs: Vec::new(),
+            live_out_vregs: Vec::new(),
+            used_ext_vregs: Vec::new(),
+            root_classes: Vec::new(),
+            region_live_units: Vec::new(),
+        }
+    }
+
+    fn reset_touched(&mut self) {
+        for idx in self.touched_vregs.drain(..) {
+            self.internal_uses[idx] = 0;
+            self.defined_in_region[idx] = false;
+            self.vreg_to_class[idx] = None;
+            self.orig_last_ext_use[idx] = None;
+            self.new_last_ext_use[idx] = None;
+            self.peak_rem_uses[idx] = 0;
+            self.peak_live[idx] = false;
+        }
+        self.live_out_vregs.clear();
+        self.used_ext_vregs.clear();
+        self.root_classes.clear();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn optimize_pure_region(
     region: &[SelectedInstruction],
-    region_live_units: &[RegisterUnitId],
     known_flags: Option<KnownFlagOutcome>,
     vreg_cap: usize,
     total_uses: &[u32],
@@ -1050,37 +1123,42 @@ fn optimize_pure_region(
     next_inst_id: &mut u32,
     next_vreg_id: &mut u32,
     new_scratch_vregs: &mut Vec<VirtualRegister>,
+    scratch: &mut RegionScratch,
 ) -> Option<Vec<SelectedInstruction>> {
+    scratch.reset_touched();
+
     // Count uses internal to this region so we know which defs are live-out.
-    let mut internal_uses = vec![0u32; vreg_cap];
-    let mut defined_in_region = vec![false; vreg_cap];
     for inst in region {
         let dst = inst.operands[inst.operands.len() - 1].virtual_register;
-        defined_in_region[dst.0 as usize] = true;
+        let dst_idx = dst.0 as usize;
+        if dst_idx < vreg_cap {
+            scratch.touched_vregs.push(dst_idx);
+            scratch.defined_in_region[dst_idx] = true;
+        }
         for op in &inst.operands[..inst.operands.len() - 1] {
             let idx = op.virtual_register.0 as usize;
             if idx < vreg_cap {
-                internal_uses[idx] = internal_uses[idx].saturating_add(1);
+                scratch.touched_vregs.push(idx);
+                scratch.internal_uses[idx] = scratch.internal_uses[idx].saturating_add(1);
             }
         }
     }
 
     // Identify live-out roots (defined in region, used outside region).
-    let mut live_out_vregs: Vec<(VirtualRegisterId, usize)> = Vec::new();
     for (pos, inst) in region.iter().enumerate() {
         let dst = inst.operands[inst.operands.len() - 1].virtual_register;
         let idx = dst.0 as usize;
-        if total_uses[idx] > internal_uses[idx] {
-            live_out_vregs.push((dst, pos));
+        if total_uses[idx] > scratch.internal_uses[idx] {
+            scratch.live_out_vregs.push((dst, pos));
         }
     }
-    if live_out_vregs.is_empty() {
+    if scratch.live_out_vregs.is_empty() {
         return None;
     }
 
     // Build AeGraph for this region.
     let mut eg = AeGraph::with_capacity(region.len().saturating_mul(2).max(16));
-    let mut vreg_to_class: Vec<Option<EClassId>> = vec![None; vreg_cap];
+    let vreg_to_class = &mut scratch.vreg_to_class;
 
     let get_or_external = |eg: &mut AeGraph,
                            vreg_to_class: &mut [Option<EClassId>],
@@ -1120,55 +1198,56 @@ fn optimize_pure_region(
         let class = match inst.kind {
             SelectedInstructionKind::MaterializeI64 { value } => {
                 let c = integer_value_to_u64(value)?;
-                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(ENode::Const(c)));
+                baseline_cycles =
+                    baseline_cycles.saturating_add(model.node_latency(ENode::Const(c)));
                 eg.add(ENode::Const(c))
             }
             SelectedInstructionKind::CopyI64 => {
                 baseline_cycles = baseline_cycles.saturating_add(1);
-                get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register)
+                get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register)
             }
             SelectedInstructionKind::WrappingAddI64
             | SelectedInstructionKind::ExactAddI64 { .. } => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::Add(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::WrappingSubtractI64
             | SelectedInstructionKind::ExactSubtractI64 { .. } => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::Sub(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::WrappingMultiplyI64
             | SelectedInstructionKind::ExactMultiplyI64 { .. } => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::Mul(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::WrappingAddI64Immediate { offset } => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::AddImm(a, offset);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::WrappingSubtractI64Immediate { immediate } => {
                 let imm = integer_value_to_u64(immediate)? as u16;
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::SubImm(a, imm);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::AddShiftedLeftI64 { shift } => {
                 let base =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let index =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::AddShiftedLeft { base, index, shift };
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
@@ -1179,9 +1258,9 @@ fn optimize_pure_region(
                 shift,
             } => {
                 let lhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let rhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::ShiftedAlu {
                     op,
                     dir: shift_kind,
@@ -1194,105 +1273,105 @@ fn optimize_pure_region(
             }
             SelectedInstructionKind::MultiplyAddI64 => {
                 let lhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let rhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let addend =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[2].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[2].virtual_register);
                 let n = ENode::Madd { lhs, rhs, addend };
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::ShiftLeftI64Immediate { shift } => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::ShlImm(a, shift);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::ShiftRightU64Immediate { shift } => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::ShrUImm(a, shift);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::ShiftRightI64Immediate { shift } => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::ShrSImm(a, shift);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::BitwiseAndI64 => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::And(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::BitwiseOrI64 => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::Or(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::BitwiseXorI64 => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::Xor(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::BitwiseNotI64 => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::Not(a);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::BitwiseAndI64Mask { width } => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::AndMask(a, width);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::ZeroExtendU8 => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::Zext(a, 8);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::ZeroExtendU16 => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::Zext(a, 16);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::ZeroExtendU32 => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::Zext(a, 32);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::SignExtendI8 => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::Sext(a, 8);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::SignExtendI16 => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::Sext(a, 16);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::SignExtendI32 => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::Sext(a, 32);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::SelectI64 { condition } => {
-                let t = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let f = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let t = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let f = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::Select {
                     cond: condition,
                     true_val: t,
@@ -1308,59 +1387,59 @@ fn optimize_pure_region(
             }
             SelectedInstructionKind::PackedCopy128Reg => {
                 baseline_cycles = baseline_cycles.saturating_add(1);
-                get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register)
+                get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register)
             }
             SelectedInstructionKind::PackedAddI16x8Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecAddI16x8(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedSubI16x8Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecSubI16x8(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedMulI16x8Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecMulI16x8(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedMulAddI16x8Reg => {
                 let lhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let rhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let addend =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[2].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[2].virtual_register);
                 let n = ENode::VecMulAddI16x8 { lhs, rhs, addend };
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedMulSubI16x8Reg => {
                 let lhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let rhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let minuend =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[2].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[2].virtual_register);
                 let n = ENode::VecMulSubI16x8 { lhs, rhs, minuend };
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count } => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::VecSraI16x8(a, count);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::VecNarrowI16x8ToU8x8Sat(a);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
@@ -1368,183 +1447,183 @@ fn optimize_pure_region(
             SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
                 count,
             } => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::VecSraNarrowI16x8ToU8x8Sat(a, count);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedAddU32x4Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecAddU32x4(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedSubI32x4Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecSubI32x4(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedMulI32x4Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecMulI32x4(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedMulAddI32x4Reg => {
                 let lhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let rhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let addend =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[2].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[2].virtual_register);
                 let n = ENode::VecMulAddI32x4 { lhs, rhs, addend };
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedAddF32x4Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecAddF32x4(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedSubF32x4Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecSubF32x4(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedMulF32x4Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecMulF32x4(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedFmaF32x4Reg => {
                 let lhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let rhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let acc =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[2].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[2].virtual_register);
                 let n = ENode::VecFmaF32x4 { lhs, rhs, acc };
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedAddF64x2Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecAddF64x2(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedSubF64x2Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecSubF64x2(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedMulF64x2Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecMulF64x2(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedFmaF64x2Reg => {
                 let lhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let rhs =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let acc =
-                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[2].virtual_register);
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[2].virtual_register);
                 let n = ENode::VecFmaF64x2 { lhs, rhs, acc };
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedBitXorU64x2Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecXorU64x2(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedBitXorU32x4Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecXorU32x4(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedBitAndU32x4Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecAndU32x4(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedBitOrU32x4Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecOrU32x4(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedBitAndI16x8Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecAndI16x8(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::VecWidenU8x8ToI16x8(a);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::VecWidenLowI16x8ToI32x4(a);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::VecWidenHighI16x8ToI32x4(a);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg => {
-                let lo = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let hi = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let lo = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let hi = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecPackI32x4PairToI16x8Sat(lo, hi);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count } => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let n = ENode::VecSraI32x4(a, count);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedSaturatingAddI16x8Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecSatAddI16x8(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
             SelectedInstructionKind::PackedSaturatingSubI16x8Reg => {
-                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::VecSatSubI16x8(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
@@ -1554,15 +1633,16 @@ fn optimize_pure_region(
         vreg_to_class[dst.0 as usize] = Some(class);
     }
 
-    let caps = emit_rows.rewrite_caps(region_live_units, known_flags);
+    let caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);
     rewrites::saturate(&mut eg, caps, MAX_SATURATION_ITERS);
 
     let dp = DpExtraction::solve(&eg, model);
-    let root_classes: Vec<EClassId> = live_out_vregs
-        .iter()
-        .map(|&(v, _)| eg.find_const(vreg_to_class[v.0 as usize].expect("root defined")))
-        .collect();
-    let schedule = dp.schedule_roots(&eg, &root_classes);
+    scratch.root_classes.extend(
+        scratch.live_out_vregs.iter().map(|&(v, _)| {
+            eg.find_const(scratch.vreg_to_class[v.0 as usize].expect("root defined"))
+        }),
+    );
+    let schedule = dp.schedule_roots(&eg, &scratch.root_classes);
 
     // Check whether the extracted schedule is strictly better than the original
     // region (fewer cycles, fewer instructions, or lower peak live pressure).
@@ -1575,7 +1655,7 @@ fn optimize_pure_region(
             continue;
         }
         // Verify we can legally emit this node without clobbering live implicit units.
-        if !emit_rows.can_emit_node(node, region_live_units) {
+        if !emit_rows.can_emit_node(node, &scratch.region_live_units) {
             return None;
         }
         new_cycles = new_cycles.saturating_add(model.node_latency(node));
@@ -1585,23 +1665,20 @@ fn optimize_pure_region(
     // Track original last use of external virtual registers so we never define a
     // live-out root early in the schedule while an external register that
     // originally died at or before that root's definition is still live.
-    let mut orig_last_ext_use: Vec<Option<usize>> = vec![None; vreg_cap];
-    let mut used_ext_vregs: Vec<VirtualRegisterId> = Vec::new();
     for (orig_pos, inst) in region.iter().enumerate() {
         for op in &inst.operands {
             if op.access == RegisterOperandAccess::Def {
                 continue;
             }
             let idx = op.virtual_register.0 as usize;
-            if idx < vreg_cap && !defined_in_region[idx] {
-                if orig_last_ext_use[idx].is_none() {
-                    used_ext_vregs.push(op.virtual_register);
+            if idx < vreg_cap && !scratch.defined_in_region[idx] {
+                if scratch.orig_last_ext_use[idx].is_none() {
+                    scratch.used_ext_vregs.push(op.virtual_register);
                 }
-                orig_last_ext_use[idx] = Some(orig_pos);
+                scratch.orig_last_ext_use[idx] = Some(orig_pos);
             }
         }
     }
-    let mut new_last_ext_use: Vec<Option<usize>> = vec![None; vreg_cap];
     let mut class_sched_pos: Vec<Option<usize>> = vec![None; eg.class_count()];
     for (sched_idx, &c) in schedule.iter().enumerate() {
         let root = eg.find_const(c);
@@ -1615,17 +1692,17 @@ fn optimize_pure_region(
                 && let ENode::External(v) | ENode::ExternalVec(v) = eg.node(child_cost.best_node)
                 && (v.0 as usize) < vreg_cap
             {
-                new_last_ext_use[v.0 as usize] = Some(sched_idx);
+                scratch.new_last_ext_use[v.0 as usize] = Some(sched_idx);
             }
         }
     }
-    for &(dst_vreg, _) in &live_out_vregs {
-        let rc = eg.find_const(vreg_to_class[dst_vreg.0 as usize]?);
+    for &(dst_vreg, _) in &scratch.live_out_vregs {
+        let rc = eg.find_const(scratch.vreg_to_class[dst_vreg.0 as usize]?);
         let cost = dp.class_cost(&eg, rc)?;
         if let ENode::External(v) | ENode::ExternalVec(v) = eg.node(cost.best_node)
             && (v.0 as usize) < vreg_cap
         {
-            new_last_ext_use[v.0 as usize] = Some(schedule.len());
+            scratch.new_last_ext_use[v.0 as usize] = Some(schedule.len());
         }
     }
 
@@ -1634,8 +1711,8 @@ fn optimize_pure_region(
     let mut primary_root_for_class: Vec<Option<(VirtualRegisterId, usize)>> =
         vec![None; eg.class_count()];
     let mut extra_copies = 0usize;
-    for &(dst_vreg, orig_pos) in &live_out_vregs {
-        let rc = eg.find_const(vreg_to_class[dst_vreg.0 as usize]?);
+    for &(dst_vreg, orig_pos) in &scratch.live_out_vregs {
+        let rc = eg.find_const(scratch.vreg_to_class[dst_vreg.0 as usize]?);
         let cost = dp.class_cost(&eg, rc)?;
         let is_external = matches!(
             eg.node(cost.best_node),
@@ -1648,10 +1725,10 @@ fn optimize_pure_region(
             extra_copies += 1;
         } else if primary_root_for_class[rc.0 as usize].is_none()
             && let Some(sched_idx) = class_sched_pos[rc.0 as usize]
-            && !used_ext_vregs.iter().any(|&v| {
+            && !scratch.used_ext_vregs.iter().any(|&v| {
                 let vi = v.0 as usize;
-                orig_last_ext_use[vi].is_some_and(|u| u <= orig_pos)
-                    && new_last_ext_use[vi].is_some_and(|u| u > sched_idx)
+                scratch.orig_last_ext_use[vi].is_some_and(|u| u <= orig_pos)
+                    && scratch.new_last_ext_use[vi].is_some_and(|u| u > sched_idx)
             })
         {
             primary_root_for_class[rc.0 as usize] = Some((dst_vreg, orig_pos));
@@ -1665,14 +1742,26 @@ fn optimize_pure_region(
 
     let total_new_insts = new_inst_count + extra_copies;
     let new_cycles = new_cycles.saturating_add(extra_copies as u32);
-    let old_peak = region_peak_live_regs(region, vreg_cap, &defined_in_region, &live_out_vregs);
-    let new_peak = schedule_peak_live_regs(&eg, &dp, &schedule, &root_classes);
 
-    let strictly_better = new_cycles < baseline_cycles
+    // Lazily evaluate peak live registers only when cycles and instruction count tie.
+    let strictly_better = if new_cycles < baseline_cycles
         || (new_cycles == baseline_cycles && total_new_insts < region.len())
-        || (new_cycles == baseline_cycles
-            && total_new_insts <= region.len()
-            && new_peak < old_peak);
+    {
+        true
+    } else if new_cycles == baseline_cycles && total_new_insts == region.len() {
+        let old_peak = region_peak_live_regs(
+            region,
+            vreg_cap,
+            &scratch.defined_in_region,
+            &scratch.live_out_vregs,
+            &mut scratch.peak_rem_uses,
+            &mut scratch.peak_live,
+        );
+        let new_peak = schedule_peak_live_regs(&eg, &dp, &schedule, &scratch.root_classes);
+        new_peak < old_peak
+    } else {
+        false
+    };
 
     if !strictly_better {
         return None;
@@ -1726,13 +1815,9 @@ fn optimize_pure_region(
             attached_merged_prov = true;
         }
 
-        let inst = emit_rows.build_instruction(
-            node,
-            dst_vreg,
-            inst_id,
-            prov,
-            |child| class_vreg[eg.find_const(child).0 as usize],
-        )?;
+        let inst = emit_rows.build_instruction(node, dst_vreg, inst_id, prov, |child| {
+            class_vreg[eg.find_const(child).0 as usize]
+        })?;
         class_vreg[root.0 as usize] = Some(dst_vreg);
         emitted.push(inst);
     }
@@ -1745,14 +1830,14 @@ fn optimize_pure_region(
     // external register that died earlier in the original region.
     let mut ext_copies: Vec<(VirtualRegisterId, VirtualRegisterId, usize)> = Vec::new();
     let mut internal_copies: Vec<(VirtualRegisterId, VirtualRegisterId, usize)> = Vec::new();
-    for &(dst_vreg, orig_pos) in &live_out_vregs {
-        let rc = eg.find_const(vreg_to_class[dst_vreg.0 as usize]?);
+    for &(dst_vreg, orig_pos) in &scratch.live_out_vregs {
+        let rc = eg.find_const(scratch.vreg_to_class[dst_vreg.0 as usize]?);
         let src_vreg = class_vreg[rc.0 as usize]?;
         if src_vreg == dst_vreg {
             continue;
         }
         let is_ext_src =
-            (src_vreg.0 as usize) < vreg_cap && !defined_in_region[src_vreg.0 as usize];
+            (src_vreg.0 as usize) < vreg_cap && !scratch.defined_in_region[src_vreg.0 as usize];
         if is_ext_src {
             ext_copies.push((src_vreg, dst_vreg, orig_pos));
         } else {
@@ -1765,7 +1850,7 @@ fn optimize_pure_region(
         .any(|(i, &(_, _, orig_pos_i))| {
             ext_copies[i + 1..].iter().any(|&(src_j, _, _)| {
                 let vi = src_j.0 as usize;
-                vi < vreg_cap && orig_last_ext_use[vi].is_some_and(|u| u <= orig_pos_i)
+                vi < vreg_cap && scratch.orig_last_ext_use[vi].is_some_and(|u| u <= orig_pos_i)
             })
         });
     let mut ext_scratch_map: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
@@ -1854,8 +1939,9 @@ fn region_peak_live_regs(
     vreg_cap: usize,
     defined_in_region: &[bool],
     live_out_vregs: &[(VirtualRegisterId, usize)],
+    rem_uses: &mut [usize],
+    live: &mut [bool],
 ) -> usize {
-    let mut rem_uses = vec![0usize; vreg_cap];
     for inst in region {
         for op in &inst.operands[..inst.operands.len() - 1] {
             let idx = op.virtual_register.0 as usize;
@@ -1867,7 +1953,6 @@ fn region_peak_live_regs(
     for &(v, _) in live_out_vregs {
         rem_uses[v.0 as usize] += 1;
     }
-    let mut live = vec![false; vreg_cap];
     let mut cur = 0usize;
     let mut peak = 0usize;
     for inst in region {
@@ -2034,9 +2119,14 @@ impl<'env> EmitRows<'env> {
         keys: &SelectedConstraintKeys,
         arch: Architecture,
     ) -> Option<Self> {
-        let resolve_opt = |key: Option<RegisterConstraintKey>, arity: usize| -> Option<KeyRow<'env>> {
-            key.and_then(|k| env.constraint(k).filter(|r| is_untied(r, arity)).map(|r| (k, r)))
-        };
+        let resolve_opt =
+            |key: Option<RegisterConstraintKey>, arity: usize| -> Option<KeyRow<'env>> {
+                key.and_then(|k| {
+                    env.constraint(k)
+                        .filter(|r| is_untied(r, arity))
+                        .map(|r| (k, r))
+                })
+            };
         let mat_row = env.constraint(keys.materialize_i64)?;
         let copy_row = env.constraint(keys.copy_i64)?;
         let add_row = env.constraint(keys.add_i64)?;
@@ -2639,7 +2729,12 @@ impl<'env> EmitRows<'env> {
             }
             ENode::VecZero => {
                 let (key, row) = self.vec.zero?;
-                make(SelectedInstructionKind::PackedMaterializeZero, key, row, &[dst])
+                make(
+                    SelectedInstructionKind::PackedMaterializeZero,
+                    key,
+                    row,
+                    &[dst],
+                )
             }
             ENode::VecAddI16x8(a, b) => {
                 let (key, row) = self.vec.add_i16x8?;
@@ -2962,10 +3057,22 @@ fn make_operands(
         .collect()
 }
 
-fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {
+const fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {
     match value {
-        IntegerValue::Unsigned(v) => u64::try_from(v).ok(),
-        IntegerValue::Signed(v) => i64::try_from(v).ok().map(|s| s as u64),
+        IntegerValue::Unsigned(v) => {
+            if v <= u64::MAX as u128 {
+                Some(v as u64)
+            } else {
+                None
+            }
+        }
+        IntegerValue::Signed(v) => {
+            if v >= i64::MIN as i128 && v <= i64::MAX as i128 {
+                Some((v as i64) as u64)
+            } else {
+                None
+            }
+        }
     }
 }
 
@@ -3201,7 +3308,10 @@ mod tests {
                     build_single_block_fn(target, 1, 2, insts, VirtualRegisterId(2));
 
                 let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
-                assert!(changed, "expected x * {multiplier} to optimize on {target:?}");
+                assert!(
+                    changed,
+                    "expected x * {multiplier} to optimize on {target:?}"
+                );
                 assert_eq!(func.blocks[0].instructions.len(), 1);
                 assert_eq!(
                     func.blocks[0].instructions[0].kind,
@@ -3264,7 +3374,10 @@ mod tests {
 
             let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
             if target.architecture == Architecture::Aarch64 {
-                assert!(changed, "expected a + b * c to fuse into MultiplyAddI64 on AArch64");
+                assert!(
+                    changed,
+                    "expected a + b * c to fuse into MultiplyAddI64 on AArch64"
+                );
                 assert_eq!(func.blocks[0].instructions.len(), 1);
                 assert_eq!(
                     func.blocks[0].instructions[0].kind,
@@ -3272,11 +3385,12 @@ mod tests {
                 );
             } else {
                 // x86-64 has no MultiplyAddI64 encoding; must NOT emit invalid madd.
-                assert!(!func
-                    .blocks[0]
-                    .instructions
-                    .iter()
-                    .any(|i| i.kind == SelectedInstructionKind::MultiplyAddI64));
+                assert!(
+                    !func.blocks[0]
+                        .instructions
+                        .iter()
+                        .any(|i| i.kind == SelectedInstructionKind::MultiplyAddI64)
+                );
             }
             selected_instructions::verify_selected_function_invariants(&func).unwrap();
         }
@@ -3345,15 +3459,11 @@ mod tests {
 
         // Prove `0 <= v0 <= 200` (fits in u8!).
         let ranges = MachineValueRanges {
-            parameters: vec![(
-                ValueId::new(100).unwrap(),
-                ValueRange::new(0, 200).unwrap(),
-            )],
+            parameters: vec![(ValueId::new(100).unwrap(), ValueRange::new(0, 200).unwrap())],
             return_range: None,
         };
 
-        let changed =
-            optimize_function_aegraph(&mut func, &env, &keys, gpr64, Some(&ranges));
+        let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, Some(&ranges));
         assert!(changed);
         // Entire 3-instruction chain collapses to a single CopyI64(v0 -> v3)!
         assert_eq!(func.blocks[0].instructions.len(), 1);
@@ -3675,7 +3785,10 @@ mod tests {
         let (mut func, env, keys, gpr64) =
             build_single_block_fn(target, 1, 3, insts, VirtualRegisterId(3));
         let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
-        assert!(!changed, "pure regions split by Load64 barrier must remain untouched");
+        assert!(
+            !changed,
+            "pure regions split by Load64 barrier must remain untouched"
+        );
         assert_eq!(
             func.blocks[0].instructions[1].kind,
             SelectedInstructionKind::Load64 { byte_offset: 0 }
@@ -3780,7 +3893,10 @@ mod tests {
 
                 let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
                 if target.architecture == Architecture::Aarch64 {
-                    assert!(changed, "expected {bin_kind:?} with shift to fuse on AArch64");
+                    assert!(
+                        changed,
+                        "expected {bin_kind:?} with shift to fuse on AArch64"
+                    );
                     assert_eq!(func.blocks[0].instructions.len(), 1);
                     assert_eq!(
                         func.blocks[0].instructions[0].kind,
@@ -3791,11 +3907,12 @@ mod tests {
                         }
                     );
                 } else {
-                    assert!(!func
-                        .blocks[0]
-                        .instructions
-                        .iter()
-                        .any(|i| matches!(i.kind, SelectedInstructionKind::ShiftedAluI64 { .. })));
+                    assert!(
+                        !func.blocks[0].instructions.iter().any(|i| matches!(
+                            i.kind,
+                            SelectedInstructionKind::ShiftedAluI64 { .. }
+                        ))
+                    );
                 }
                 selected_instructions::verify_selected_function_invariants(&func).unwrap();
             }
@@ -3912,7 +4029,10 @@ mod tests {
                 let (mut func, env, keys, gpr64) =
                     build_single_block_fn(target, 2, 2, insts_const, VirtualRegisterId(3));
                 let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
-                assert!(changed, "expected constant-cond select({cond:?}) to fold on {target:?}");
+                assert!(
+                    changed,
+                    "expected constant-cond select({cond:?}) to fold on {target:?}"
+                );
                 assert_eq!(
                     func.blocks[0].instructions[2].kind,
                     SelectedInstructionKind::CopyI64
@@ -4034,7 +4154,10 @@ mod tests {
                 id: SelectedInstructionId(0),
                 kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                 constraint: load_vec_key,
-                operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(1)]),
+                operands: make_operands(
+                    load_vec_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                ),
                 implicit_uses: load_vec_row.implicit_uses.clone(),
                 implicit_defs: load_vec_row.implicit_defs.clone(),
                 clobbers: load_vec_row.clobbers.clone(),
@@ -4044,7 +4167,10 @@ mod tests {
                 id: SelectedInstructionId(1),
                 kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
                 constraint: load_vec_key,
-                operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(2)]),
+                operands: make_operands(
+                    load_vec_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(2)],
+                ),
                 implicit_uses: load_vec_row.implicit_uses.clone(),
                 implicit_defs: load_vec_row.implicit_defs.clone(),
                 clobbers: load_vec_row.clobbers.clone(),
@@ -4054,7 +4180,10 @@ mod tests {
                 id: SelectedInstructionId(2),
                 kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 32 },
                 constraint: load_vec_key,
-                operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(3)]),
+                operands: make_operands(
+                    load_vec_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(3)],
+                ),
                 implicit_uses: load_vec_row.implicit_uses.clone(),
                 implicit_defs: load_vec_row.implicit_defs.clone(),
                 clobbers: load_vec_row.clobbers.clone(),
@@ -4139,7 +4268,10 @@ mod tests {
         }
 
         let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64_class, None);
-        assert!(changed, "expected SIMD mls.8h + sqshrun.8b fusion on AArch64");
+        assert!(
+            changed,
+            "expected SIMD mls.8h + sqshrun.8b fusion on AArch64"
+        );
         let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
         assert!(
             kinds.contains(&SelectedInstructionKind::PackedMulSubI16x8Reg),
@@ -4180,7 +4312,10 @@ mod tests {
         let sched = dp.schedule_roots(&eg, &[root]);
         let pos_l = sched.iter().position(|&c| c == left).unwrap();
         let pos_r = sched.iter().position(|&c| c == right).unwrap();
-        assert!(pos_r < pos_l, "vector Sethi-Ullman must schedule heavier right subtree first");
+        assert!(
+            pos_r < pos_l,
+            "vector Sethi-Ullman must schedule heavier right subtree first"
+        );
     }
 
     #[test]
@@ -4306,20 +4441,21 @@ mod tests {
                 // v6 = MulI32x4(v2, v4), v7 = MulI32x4(v3, v5)
                 // v8 = PackI32x4PairToI16x8Sat(v6, v7)
                 // v9 = PackedToGpr64(v8) (return root)
-                let mk = |id: u32,
-                          kind: SelectedInstructionKind,
-                          key: RegisterConstraintKey,
-                          row: &RegisterInstructionConstraint,
-                          regs: &[VirtualRegisterId]| SelectedInstruction {
-                    id: SelectedInstructionId(id),
-                    kind,
-                    constraint: key,
-                    operands: make_operands(row, regs),
-                    implicit_uses: row.implicit_uses.clone(),
-                    implicit_defs: row.implicit_defs.clone(),
-                    clobbers: row.clobbers.clone(),
-                    provenance: SelectedInstructionProvenance::default(),
-                };
+                let mk =
+                    |id: u32,
+                     kind: SelectedInstructionKind,
+                     key: RegisterConstraintKey,
+                     row: &RegisterInstructionConstraint,
+                     regs: &[VirtualRegisterId]| SelectedInstruction {
+                        id: SelectedInstructionId(id),
+                        kind,
+                        constraint: key,
+                        operands: make_operands(row, regs),
+                        implicit_uses: row.implicit_uses.clone(),
+                        implicit_defs: row.implicit_defs.clone(),
+                        clobbers: row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    };
                 let insts = vec![
                     mk(
                         0,
@@ -4482,7 +4618,8 @@ mod tests {
                 "negative twin on {target:?} MUST NOT narrow overflowing mul to i16x8: {neg_kinds:?}"
             );
             assert!(
-                neg_kinds.contains(&SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg),
+                neg_kinds
+                    .contains(&SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg),
                 "negative twin on {target:?} must preserve saturating pack: {neg_kinds:?}"
             );
             selected_instructions::compaction::prune_dead_metadata(&mut neg_func);
@@ -4710,18 +4847,110 @@ mod tests {
         // Entry params: v0 (a in [-100, 100]), v1 (b in [-100, 100]), v2 (c in [-1000, 1000]).
         // 11-op i32x4 widen-mul-add-pack chain -> must collapse to single `PackedMulAddI16x8Reg` (mla.8h)!
         let insts = vec![
-            mk(0, SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_key, widen_lo_row, &[VirtualRegisterId(0), VirtualRegisterId(3)]),
-            mk(1, SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg, widen_hi_key, widen_hi_row, &[VirtualRegisterId(0), VirtualRegisterId(4)]),
-            mk(2, SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_key, widen_lo_row, &[VirtualRegisterId(1), VirtualRegisterId(5)]),
-            mk(3, SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg, widen_hi_key, widen_hi_row, &[VirtualRegisterId(1), VirtualRegisterId(6)]),
-            mk(4, SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_key, widen_lo_row, &[VirtualRegisterId(2), VirtualRegisterId(7)]),
-            mk(5, SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg, widen_hi_key, widen_hi_row, &[VirtualRegisterId(2), VirtualRegisterId(8)]),
-            mk(6, SelectedInstructionKind::PackedMulI32x4Reg, mul32_key, mul32_row, &[VirtualRegisterId(3), VirtualRegisterId(5), VirtualRegisterId(9)]),
-            mk(7, SelectedInstructionKind::PackedMulI32x4Reg, mul32_key, mul32_row, &[VirtualRegisterId(4), VirtualRegisterId(6), VirtualRegisterId(10)]),
-            mk(8, SelectedInstructionKind::PackedAddU32x4Reg, add32_key, add32_row, &[VirtualRegisterId(9), VirtualRegisterId(7), VirtualRegisterId(11)]),
-            mk(9, SelectedInstructionKind::PackedAddU32x4Reg, add32_key, add32_row, &[VirtualRegisterId(10), VirtualRegisterId(8), VirtualRegisterId(12)]),
-            mk(10, SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg, pack_key, pack_row, &[VirtualRegisterId(11), VirtualRegisterId(12), VirtualRegisterId(13)]),
-            mk(11, SelectedInstructionKind::PackedToGpr64, to_gpr_key, to_gpr_row, &[VirtualRegisterId(13), VirtualRegisterId(14)]),
+            mk(
+                0,
+                SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
+                widen_lo_key,
+                widen_lo_row,
+                &[VirtualRegisterId(0), VirtualRegisterId(3)],
+            ),
+            mk(
+                1,
+                SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
+                widen_hi_key,
+                widen_hi_row,
+                &[VirtualRegisterId(0), VirtualRegisterId(4)],
+            ),
+            mk(
+                2,
+                SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
+                widen_lo_key,
+                widen_lo_row,
+                &[VirtualRegisterId(1), VirtualRegisterId(5)],
+            ),
+            mk(
+                3,
+                SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
+                widen_hi_key,
+                widen_hi_row,
+                &[VirtualRegisterId(1), VirtualRegisterId(6)],
+            ),
+            mk(
+                4,
+                SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
+                widen_lo_key,
+                widen_lo_row,
+                &[VirtualRegisterId(2), VirtualRegisterId(7)],
+            ),
+            mk(
+                5,
+                SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
+                widen_hi_key,
+                widen_hi_row,
+                &[VirtualRegisterId(2), VirtualRegisterId(8)],
+            ),
+            mk(
+                6,
+                SelectedInstructionKind::PackedMulI32x4Reg,
+                mul32_key,
+                mul32_row,
+                &[
+                    VirtualRegisterId(3),
+                    VirtualRegisterId(5),
+                    VirtualRegisterId(9),
+                ],
+            ),
+            mk(
+                7,
+                SelectedInstructionKind::PackedMulI32x4Reg,
+                mul32_key,
+                mul32_row,
+                &[
+                    VirtualRegisterId(4),
+                    VirtualRegisterId(6),
+                    VirtualRegisterId(10),
+                ],
+            ),
+            mk(
+                8,
+                SelectedInstructionKind::PackedAddU32x4Reg,
+                add32_key,
+                add32_row,
+                &[
+                    VirtualRegisterId(9),
+                    VirtualRegisterId(7),
+                    VirtualRegisterId(11),
+                ],
+            ),
+            mk(
+                9,
+                SelectedInstructionKind::PackedAddU32x4Reg,
+                add32_key,
+                add32_row,
+                &[
+                    VirtualRegisterId(10),
+                    VirtualRegisterId(8),
+                    VirtualRegisterId(12),
+                ],
+            ),
+            mk(
+                10,
+                SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
+                pack_key,
+                pack_row,
+                &[
+                    VirtualRegisterId(11),
+                    VirtualRegisterId(12),
+                    VirtualRegisterId(13),
+                ],
+            ),
+            mk(
+                11,
+                SelectedInstructionKind::PackedToGpr64,
+                to_gpr_key,
+                to_gpr_row,
+                &[VirtualRegisterId(13), VirtualRegisterId(14)],
+            ),
         ];
 
         let (mut func, env, keys, _) =
@@ -4762,9 +4991,11 @@ mod tests {
             return_range: None,
         };
 
-        let changed =
-            optimize_function_aegraph(&mut func, &env, &keys, gpr64_class, Some(&ranges));
-        assert!(changed, "11-op i32x4 mul-add-pack chain must collapse to mla.8h");
+        let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64_class, Some(&ranges));
+        assert!(
+            changed,
+            "11-op i32x4 mul-add-pack chain must collapse to mla.8h"
+        );
         let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
         assert_eq!(
             kinds,

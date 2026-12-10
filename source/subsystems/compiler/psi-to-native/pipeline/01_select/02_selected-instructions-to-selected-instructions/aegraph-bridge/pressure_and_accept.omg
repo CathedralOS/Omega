@@ -1,0 +1,609 @@
+// Register-pressure measurement, strict cost/size/pressure acceptance, external-liveness
+// overlap guard, and post-rewrite virtual-register origin syncing.
+// 1:1 port of `region_peak_live_regs`, `schedule_peak_live_regs`, external overlap check,
+// and origin syncing from `aegraph/mod.rs`.
+
+use region_partition.omg as rp;
+
+public const NONE_POS: u64 = 18446744073709551615u64;
+
+// VirtualRegisterOrigin kind tags
+public const VO_PARAM: u8 = 0u8;
+public const VO_INST_RESULT: u8 = 1u8;
+public const VO_ABI_TRANSPORT: u8 = 2u8;
+
+public data VregMeta [copy] {
+    id: u32;
+    origin_kind: u8;
+    origin_inst: u32;
+    entry_fixed_view: bool;
+}
+
+public data SchedNode [copy] {
+    is_computed: bool;
+    arity: u8;
+    c0: u32;
+    c1: u32;
+    c2: u32;
+}
+
+data LiveCounters [copy] {
+    cur: u64;
+    peak: u64;
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition a > b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine reset_u64_loop(
+    buf: @mutable [u64],
+    idx: u64,
+    count: u64
+) -> u64
+    requires count <= buf.length
+    terminates?
+{
+    transition idx >= count {
+        true -> 0u64,
+        false -> {
+            buf[idx] = 0u64;
+            reset_u64_loop(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine reset_u8_loop(
+    buf: @mutable [u8],
+    idx: u64,
+    count: u64
+) -> u64
+    requires count <= buf.length
+    terminates?
+{
+    transition idx >= count {
+        true -> 0u64,
+        false -> {
+            buf[idx] = 0u8;
+            reset_u8_loop(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine inc_u64_if_def(
+    rem_uses: @mutable [u64],
+    defined_in_region: @[u8],
+    v: u32
+) -> u64 {
+    let i: u64 = v as u64;
+    let rlen: u64 = rem_uses.length;
+    transition i < rlen && i < defined_in_region.length && defined_in_region[i] != 0u8 {
+        true -> {
+            let cur: u64 = rem_uses[i];
+            transition cur < 18446744073709551615u64 {
+                true -> {
+                    rem_uses[i] = cur + 1u64;
+                    1u64
+                },
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine maybe_inc_u64_if_def(
+    cond: bool,
+    rem_uses: @mutable [u64],
+    defined_in_region: @[u8],
+    v: u32
+) -> u64 {
+    transition cond {
+        true -> inc_u64_if_def(rem_uses, defined_in_region, v),
+        false -> 0u64
+    }
+}
+
+machine region_count_uses_loop(
+    insts: @[|rp|::BridgeInst],
+    i: u64,
+    end: u64,
+    defined_in_region: @[u8],
+    rem_uses: @mutable [u64]
+) -> u64
+    requires end <= insts.length
+    terminates?
+{
+    transition i >= end {
+        true -> 0u64,
+        false -> {
+            let inst: |rp|::BridgeInst = insts[i];
+            _ = maybe_inc_u64_if_def(inst.use_count >= 1u8, rem_uses, defined_in_region, inst.op0);
+            _ = maybe_inc_u64_if_def(inst.use_count >= 2u8, rem_uses, defined_in_region, inst.op1);
+            _ = maybe_inc_u64_if_def(inst.use_count >= 3u8, rem_uses, defined_in_region, inst.op2);
+            region_count_uses_loop(insts, i + 1u64, end, defined_in_region, rem_uses)
+        }
+    }
+}
+
+machine inc_u64_at(
+    rem_uses: @mutable [u64],
+    v: u32
+) -> u64 {
+    let idx: u64 = v as u64;
+    let rlen: u64 = rem_uses.length;
+    transition idx < rlen {
+        true -> {
+            let cur: u64 = rem_uses[idx];
+            transition cur < 18446744073709551615u64 {
+                true -> {
+                    rem_uses[idx] = cur + 1u64;
+                    1u64
+                },
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine add_live_out_uses_loop(
+    live_out_vregs: @[u32],
+    idx: u64,
+    count: u64,
+    rem_uses: @mutable [u64]
+) -> u64
+    requires count <= live_out_vregs.length
+    terminates?
+{
+    transition idx >= count {
+        true -> 0u64,
+        false -> {
+            _ = inc_u64_at(rem_uses, live_out_vregs[idx]);
+            add_live_out_uses_loop(live_out_vregs, idx + 1u64, count, rem_uses)
+        }
+    }
+}
+
+machine consume_live_reg(
+    rem_uses: @mutable [u64],
+    live: @mutable [u8],
+    v: u32,
+    cur: u64
+) -> u64 {
+    let i: u64 = v as u64;
+    let rlen: u64 = rem_uses.length;
+    let llen: u64 = live.length;
+    transition i < rlen && i < llen && live[i] != 0u8 && rem_uses[i] > 0u64 {
+        true -> {
+            let next_rem: u64 = rem_uses[i] - 1u64;
+            rem_uses[i] = next_rem;
+            transition next_rem == 0u64 && cur > 0u64 {
+                true -> {
+                    live[i] = 0u8;
+                    cur - 1u64
+                },
+                false -> cur
+            }
+        },
+        false -> cur
+    }
+}
+
+machine define_live_reg(
+    rem_uses: @[u64],
+    live: @mutable [u8],
+    v: u32,
+    lc: LiveCounters
+) -> LiveCounters {
+    let i: u64 = v as u64;
+    let llen: u64 = live.length;
+    transition i < rem_uses.length && i < llen && rem_uses[i] > 0u64 && live[i] == 0u8 && lc.cur < 18446744073709551615u64 {
+        true -> {
+            live[i] = 1u8;
+            let nc: u64 = lc.cur + 1u64;
+            LiveCounters { cur: nc, peak: max_u64(lc.peak, nc) }
+        },
+        false -> lc
+    }
+}
+
+machine region_peak_step_loop(
+    insts: @[|rp|::BridgeInst],
+    i: u64,
+    end: u64,
+    rem_uses: @mutable [u64],
+    live: @mutable [u8],
+    lc: LiveCounters
+) -> u64
+    requires end <= insts.length
+    terminates?
+{
+    transition i >= end {
+        true -> lc.peak,
+        false -> {
+            let inst: |rp|::BridgeInst = insts[i];
+            let c1: u64 = maybe_consume(inst.use_count >= 1u8, rem_uses, live, inst.op0, lc.cur);
+            let c2: u64 = maybe_consume(inst.use_count >= 2u8, rem_uses, live, inst.op1, c1);
+            let c3: u64 = maybe_consume(inst.use_count >= 3u8, rem_uses, live, inst.op2, c2);
+            let after_use: LiveCounters = LiveCounters { cur: c3, peak: lc.peak };
+            let after_def: LiveCounters = maybe_define(inst.has_dst, rem_uses, live, inst.dst, after_use);
+            region_peak_step_loop(insts, i + 1u64, end, rem_uses, live, after_def)
+        }
+    }
+}
+
+machine maybe_consume(
+    cond: bool,
+    rem_uses: @mutable [u64],
+    live: @mutable [u8],
+    v: u32,
+    cur: u64
+) -> u64 {
+    transition cond {
+        true -> consume_live_reg(rem_uses, live, v, cur),
+        false -> cur
+    }
+}
+
+machine maybe_define(
+    cond: bool,
+    rem_uses: @[u64],
+    live: @mutable [u8],
+    v: u32,
+    lc: LiveCounters
+) -> LiveCounters {
+    transition cond {
+        true -> define_live_reg(rem_uses, live, v, lc),
+        false -> lc
+    }
+}
+
+public machine region_peak_live_regs(
+    insts: @[|rp|::BridgeInst],
+    start: u64,
+    end: u64,
+    defined_in_region: @[u8],
+    live_out_vregs: @[u32],
+    live_out_count: u64,
+    rem_uses: @mutable [u64],
+    live: @mutable [u8]
+) -> u64
+    requires end <= insts.length
+    requires live_out_count <= live_out_vregs.length
+    terminates?
+{
+    let rlen: u64 = rem_uses.length;
+    let llen: u64 = live.length;
+    _ = reset_u64_loop(rem_uses, 0u64, rlen);
+    _ = reset_u8_loop(live, 0u64, llen);
+    _ = region_count_uses_loop(insts, start, end, defined_in_region, rem_uses);
+    _ = add_live_out_uses_loop(live_out_vregs, 0u64, live_out_count, rem_uses);
+    region_peak_step_loop(insts, start, end, rem_uses, live, LiveCounters { cur: 0u64, peak: 0u64 })
+}
+
+machine node_is_computed_at(
+    nodes: @[SchedNode],
+    c: u32
+) -> bool {
+    let i: u64 = c as u64;
+    transition i < nodes.length {
+        true -> nodes[i].is_computed,
+        false -> false
+    }
+}
+
+machine inc_sched_use_if_computed(
+    nodes: @[SchedNode],
+    rem_uses: @mutable [u64],
+    c: u32
+) -> u64 {
+    let i: u64 = c as u64;
+    let rlen: u64 = rem_uses.length;
+    transition i < rlen && node_is_computed_at(nodes, c) {
+        true -> {
+            let cur: u64 = rem_uses[i];
+            transition cur < 18446744073709551615u64 {
+                true -> {
+                    rem_uses[i] = cur + 1u64;
+                    1u64
+                },
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine maybe_inc_sched_use(
+    cond: bool,
+    nodes: @[SchedNode],
+    rem_uses: @mutable [u64],
+    c: u32
+) -> u64 {
+    transition cond {
+        true -> inc_sched_use_if_computed(nodes, rem_uses, c),
+        false -> 0u64
+    }
+}
+
+machine sched_count_one(
+    nodes: @[SchedNode],
+    cid: u64,
+    rem_uses: @mutable [u64]
+) -> u64 {
+    transition cid < nodes.length {
+        true -> {
+            let nd: SchedNode = nodes[cid];
+            let has0: bool = nd.arity >= 1u8;
+            let has1: bool = nd.arity >= 2u8 && nd.c1 != nd.c0;
+            let has2: bool = nd.arity >= 3u8 && nd.c2 != nd.c0 && nd.c2 != nd.c1;
+            _ = maybe_inc_sched_use(has0, nodes, rem_uses, nd.c0);
+            _ = maybe_inc_sched_use(has1, nodes, rem_uses, nd.c1);
+            maybe_inc_sched_use(has2, nodes, rem_uses, nd.c2)
+        },
+        false -> 0u64
+    }
+}
+
+machine sched_count_uses_loop(
+    sched: @[u32],
+    nodes: @[SchedNode],
+    idx: u64,
+    sched_len: u64,
+    rem_uses: @mutable [u64]
+) -> u64
+    requires sched_len <= sched.length
+    terminates?
+{
+    transition idx >= sched_len {
+        true -> 0u64,
+        false -> {
+            let cid: u64 = sched[idx] as u64;
+            _ = sched_count_one(nodes, cid, rem_uses);
+            sched_count_uses_loop(sched, nodes, idx + 1u64, sched_len, rem_uses)
+        }
+    }
+}
+
+machine sched_add_roots_loop(
+    roots: @[u32],
+    nodes: @[SchedNode],
+    idx: u64,
+    root_len: u64,
+    rem_uses: @mutable [u64]
+) -> u64
+    requires root_len <= roots.length
+    terminates?
+{
+    transition idx >= root_len {
+        true -> 0u64,
+        false -> {
+            _ = inc_sched_use_if_computed(nodes, rem_uses, roots[idx]);
+            sched_add_roots_loop(roots, nodes, idx + 1u64, root_len, rem_uses)
+        }
+    }
+}
+
+machine sched_peak_step_loop(
+    sched: @[u32],
+    nodes: @[SchedNode],
+    idx: u64,
+    sched_len: u64,
+    rem_uses: @mutable [u64],
+    live: @mutable [u8],
+    lc: LiveCounters
+) -> u64
+    requires sched_len <= sched.length
+    terminates?
+{
+    transition idx >= sched_len {
+        true -> lc.peak,
+        false -> {
+            let c: u32 = sched[idx];
+            let cid: u64 = c as u64;
+            transition cid < nodes.length && nodes[cid].is_computed {
+                true -> {
+                    let nd: SchedNode = nodes[cid];
+                    let has0: bool = nd.arity >= 1u8;
+                    let has1: bool = nd.arity >= 2u8 && nd.c1 != nd.c0;
+                    let has2: bool = nd.arity >= 3u8 && nd.c2 != nd.c0 && nd.c2 != nd.c1;
+                    let c1: u64 = maybe_consume(has0, rem_uses, live, nd.c0, lc.cur);
+                    let c2: u64 = maybe_consume(has1, rem_uses, live, nd.c1, c1);
+                    let c3: u64 = maybe_consume(has2, rem_uses, live, nd.c2, c2);
+                    let after_use: LiveCounters = LiveCounters { cur: c3, peak: lc.peak };
+                    let after_def: LiveCounters = define_live_reg(rem_uses, live, c, after_use);
+                    sched_peak_step_loop(sched, nodes, idx + 1u64, sched_len, rem_uses, live, after_def)
+                },
+                false -> sched_peak_step_loop(sched, nodes, idx + 1u64, sched_len, rem_uses, live, lc)
+            }
+        }
+    }
+}
+
+public machine schedule_peak_live_regs(
+    sched: @[u32],
+    sched_len: u64,
+    nodes: @[SchedNode],
+    roots: @[u32],
+    root_len: u64,
+    rem_uses: @mutable [u64],
+    live: @mutable [u8]
+) -> u64
+    requires sched_len <= sched.length
+    requires root_len <= roots.length
+    terminates?
+{
+    let rlen: u64 = rem_uses.length;
+    let llen: u64 = live.length;
+    _ = reset_u64_loop(rem_uses, 0u64, rlen);
+    _ = reset_u8_loop(live, 0u64, llen);
+    _ = sched_count_uses_loop(sched, nodes, 0u64, sched_len, rem_uses);
+    _ = sched_add_roots_loop(roots, nodes, 0u64, root_len, rem_uses);
+    sched_peak_step_loop(sched, nodes, 0u64, sched_len, rem_uses, live, LiveCounters { cur: 0u64, peak: 0u64 })
+}
+
+public machine is_schedule_strictly_better(
+    baseline_cycles: u32,
+    orig_len: u64,
+    old_peak: u64,
+    new_cycles: u32,
+    total_new_insts: u64,
+    new_peak: u64
+) -> bool {
+    new_cycles < baseline_cycles || (new_cycles == baseline_cycles && total_new_insts < orig_len) || (new_cycles == baseline_cycles && total_new_insts <= orig_len
+        && new_peak < old_peak)
+}
+
+machine ext_overlap_loop(
+    used_ext: @[u32],
+    idx: u64,
+    count: u64,
+    orig_pos: u64,
+    sched_idx: u64,
+    orig_last_ext_use: @[u64],
+    new_last_ext_use: @[u64]
+) -> bool
+    requires count <= used_ext.length
+    terminates?
+{
+    transition idx >= count {
+        true -> false,
+        false -> {
+            let vi: u64 = used_ext[idx] as u64;
+            let overlaps: bool = check_one_ext_overlap(vi, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use);
+            transition overlaps {
+                true -> true,
+                false -> ext_overlap_loop(used_ext, idx + 1u64, count, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use)
+            }
+        }
+    }
+}
+
+machine check_one_ext_overlap(
+    vi: u64,
+    orig_pos: u64,
+    sched_idx: u64,
+    orig_last_ext_use: @[u64],
+    new_last_ext_use: @[u64]
+) -> bool {
+    transition vi < orig_last_ext_use.length && vi < new_last_ext_use.length {
+        true -> {
+            let ou: u64 = orig_last_ext_use[vi];
+            let nu: u64 = new_last_ext_use[vi];
+            ou != NONE_POS && nu != NONE_POS && ou <= orig_pos && nu > sched_idx
+        },
+        false -> false
+    }
+}
+
+public machine can_assign_primary_root(
+    orig_pos: u64,
+    sched_idx: u64,
+    used_ext: @[u32],
+    used_ext_count: u64,
+    orig_last_ext_use: @[u64],
+    new_last_ext_use: @[u64]
+) -> bool
+    requires used_ext_count <= used_ext.length
+    terminates?
+{
+    !ext_overlap_loop(used_ext, 0u64, used_ext_count, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use)
+}
+
+machine get_u32_at_or_none(
+    buf: @[u32],
+    idx: u32
+) -> u32 {
+    let i: u64 = idx as u64;
+    transition i < buf.length {
+        true -> buf[i],
+        false -> |rp|::NONE_U32
+    }
+}
+
+machine is_inst_surviving(
+    surviving: @[u8],
+    inst_id: u32
+) -> bool {
+    let i: u64 = inst_id as u64;
+    transition i < surviving.length {
+        true -> {
+            surviving[i] != 0u8
+        },
+        false -> false
+    }
+}
+
+machine sync_one_vreg_origin(
+    vr: VregMeta,
+    defining_inst: @[u32],
+    surviving_insts: @[u8],
+    entry_anchor_inst: u32
+) -> VregMeta {
+    transition vr.origin_kind != VO_PARAM {
+        true -> {
+            let def_id: u32 = get_u32_at_or_none(defining_inst, vr.id);
+            transition def_id != |rp|::NONE_U32 {
+                true -> VregMeta {
+                        id: vr.id,
+                        origin_kind: vr.origin_kind,
+                        origin_inst: def_id,
+                        entry_fixed_view: vr.entry_fixed_view
+                    },
+                false -> {
+                    transition vr.entry_fixed_view && !is_inst_surviving(surviving_insts, vr.origin_inst) {
+                        true -> VregMeta {
+                                id: vr.id,
+                                origin_kind: vr.origin_kind,
+                                origin_inst: entry_anchor_inst,
+                                entry_fixed_view: vr.entry_fixed_view
+                            },
+                        false -> vr
+                    }
+                }
+            }
+        },
+        false -> vr
+    }
+}
+
+machine sync_origins_loop(
+    vregs: @mutable [VregMeta],
+    idx: u64,
+    vreg_count: u64,
+    defining_inst: @[u32],
+    surviving_insts: @[u8],
+    entry_anchor_inst: u32
+) -> u64
+    requires vreg_count <= vregs.length
+    terminates?
+{
+    transition idx >= vreg_count {
+        true -> 0u64,
+        false -> {
+            let cur: VregMeta = vregs[idx];
+            vregs[idx] = sync_one_vreg_origin(cur, defining_inst, surviving_insts, entry_anchor_inst);
+            sync_origins_loop(vregs, idx + 1u64, vreg_count, defining_inst, surviving_insts, entry_anchor_inst)
+        }
+    }
+}
+
+public machine sync_vreg_origins(
+    vregs: @mutable [VregMeta],
+    vreg_count: u64,
+    defining_inst: @[u32],
+    surviving_insts: @[u8],
+    entry_anchor_inst: u32
+) -> u64
+    requires vreg_count <= vregs.length
+    terminates?
+{
+    sync_origins_loop(vregs, 0u64, vreg_count, defining_inst, surviving_insts, entry_anchor_inst)
+}
