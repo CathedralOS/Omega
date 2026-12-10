@@ -116,16 +116,32 @@ impl CapturedBuildSourceInput {
             return Err(SourceSnapshotError::NotDirectory);
         }
         let mut children = Vec::new();
-        for (member, entry) in self.retained_entries() {
-            let suffix = if path.is_empty() {
-                member
-            } else if member.starts_with(path) && member.get(path.len()) == Some(&b'/') {
-                &member[path.len() + 1..]
-            } else {
-                continue;
-            };
-            if !suffix.is_empty() && !suffix.contains(&b'/') {
-                children.push((suffix, snapshot_entry(entry)));
+        if path.is_empty() {
+            for (member, entry) in self.retained_entries() {
+                if !member.is_empty() && !member.contains(&b'/') {
+                    children.push((member, snapshot_entry(entry)));
+                }
+            }
+            return Ok(children);
+        }
+        let prefix_len = path.len();
+        for (member, entry) in self
+            .entries
+            .range::<[u8], _>((std::ops::Bound::Excluded(path), std::ops::Bound::Unbounded))
+        {
+            let member = member.as_slice();
+            if !member.starts_with(path) {
+                break;
+            }
+            match member.get(prefix_len) {
+                Some(&b'/') => {
+                    let suffix = &member[prefix_len + 1..];
+                    if !suffix.is_empty() && !suffix.contains(&b'/') {
+                        children.push((suffix, snapshot_entry(entry)));
+                    }
+                }
+                Some(&byte) if byte > b'/' => break,
+                _ => {}
             }
         }
         Ok(children)

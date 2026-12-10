@@ -3,6 +3,7 @@
 
 use portable_paths.omg as pp;
 use staged_output_tree.omg as sot;
+use captured_source.omg as cs;
 
 public trait BuildInputTreesTests {
     machine run()
@@ -226,4 +227,124 @@ public machine test_tree_commitment_and_lookup()
         @mutable s_lens[..]
     );
     require_true(!us_res.ok && us_res.status == |sot|::TREE_NOT_STRICTLY_ORDERED);
+}
+
+public machine test_captured_source_snapshot_and_subset()
+    satisfies BuildInputTreesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted canonical entries including sibling prefixes around '/' (47):
+    //   0: "dir"         (dir)
+    //   1: "dir-a"       (file, "a")        '-' = 45 < '/'
+    //   2: "dir.b"       (file, "b")        '.' = 46 < '/'
+    //   3: "dir/sub"     (dir)              '/' = 47
+    //   4: "dir/sub/d"   (file, "deep")
+    //   5: "dir/top"     (file, "HELLO WORLD")
+    //   6: "dir0"        (file, "0")        '0' = 48 > '/'
+    //   7: "link"        (symlink -> "dir")
+    let paths: [u8; 44] = "dirdir-adir.bdir/subdir/sub/ddir/topdir0link";
+    let payloads: [u8; 21] = "abdeepHELLO WORLD0dir";
+    let entries: [|sot|::TreeEntryRef; 8] = [
+        |sot|::TreeEntryRef {
+            path_start: 0u64,
+            path_len: 3u64,
+            kind: |sot|::ENTRY_DIRECTORY,
+            executable: false,
+            payload_start: 0u64,
+            payload_len: 0u64
+        },
+        |sot|::TreeEntryRef {
+            path_start: 3u64,
+            path_len: 5u64,
+            kind: |sot|::ENTRY_FILE,
+            executable: false,
+            payload_start: 0u64,
+            payload_len: 1u64
+        },
+        |sot|::TreeEntryRef {
+            path_start: 8u64,
+            path_len: 5u64,
+            kind: |sot|::ENTRY_FILE,
+            executable: false,
+            payload_start: 1u64,
+            payload_len: 1u64
+        },
+        |sot|::TreeEntryRef {
+            path_start: 13u64,
+            path_len: 7u64,
+            kind: |sot|::ENTRY_DIRECTORY,
+            executable: false,
+            payload_start: 0u64,
+            payload_len: 0u64
+        },
+        |sot|::TreeEntryRef {
+            path_start: 20u64,
+            path_len: 9u64,
+            kind: |sot|::ENTRY_FILE,
+            executable: false,
+            payload_start: 2u64,
+            payload_len: 4u64
+        },
+        |sot|::TreeEntryRef {
+            path_start: 29u64,
+            path_len: 7u64,
+            kind: |sot|::ENTRY_FILE,
+            executable: false,
+            payload_start: 6u64,
+            payload_len: 11u64
+        },
+        |sot|::TreeEntryRef {
+            path_start: 36u64,
+            path_len: 4u64,
+            kind: |sot|::ENTRY_FILE,
+            executable: true,
+            payload_start: 17u64,
+            payload_len: 1u64
+        },
+        |sot|::TreeEntryRef {
+            path_start: 40u64,
+            path_len: 4u64,
+            kind: |sot|::ENTRY_SYMLINK,
+            executable: false,
+            payload_start: 18u64,
+            payload_len: 3u64
+        }
+    ];
+
+    // Read clamped slice & overflow-checked range.
+    let q_top: [u8; 7] = "dir/top";
+    let rd: |cs|::SnapshotReadResult = |cs|::captured_source_read(@entries[..], @paths[..], @q_top[..], 6u64, 20u64);
+    require_true(rd.status == |cs|::SNAP_OK && rd.start == 12u64 && rd.len == 5u64);
+    let rd_ovf: |cs|::SnapshotReadResult = |cs|::captured_source_read(@entries[..], @paths[..], @q_top[..], 18446744073709551615u64, 1u64);
+    require_true(rd_ovf.status == |cs|::SNAP_ERR_INVALID_RANGE);
+
+    // Symlink metadata, read_link, and non-following traversal rejection.
+    let q_link: [u8; 4] = "link";
+    let meta_link: |cs|::SnapshotMetadataResult = |cs|::captured_source_metadata(@entries[..], @paths[..], @q_link[..]);
+    require_true(meta_link.status == |cs|::SNAP_OK && meta_link.kind == |sot|::ENTRY_SYMLINK && meta_link.byte_length == 3u64);
+    let rl: |cs|::SnapshotReadResult = |cs|::captured_source_read_link(@entries[..], @paths[..], @q_link[..]);
+    require_true(rl.status == |cs|::SNAP_OK && rl.start == 18u64 && rl.len == 3u64);
+    let q_trav: [u8; 8] = "link/top";
+    require_true(|cs|::captured_source_lookup(@entries[..], @paths[..], @q_trav[..]).status == |cs|::SNAP_ERR_SYMLINK_TRAVERSAL);
+    require_true(|cs|::captured_source_read(@entries[..], @paths[..], @q_link[..], 0u64, 1u64).status == |cs|::SNAP_ERR_SYMLINK_TRAVERSAL);
+    let q_bad: [u8; 9] = "dir/../d0";
+    require_true(|cs|::captured_source_lookup(@entries[..], @paths[..], @q_bad[..]).status == |cs|::SNAP_ERR_INVALID_PATH);
+
+    // O(log N + subtree) list across '-', '.', '/', '0' sibling prefixes!
+    mutable list_out: [u64; 8];
+    let q_dir: [u8; 3] = "dir";
+    let l_dir: |cs|::SnapshotListResult = |cs|::captured_source_list(@entries[..], @paths[..], @q_dir[..], @mutable list_out[..]);
+    require_true(l_dir.status == |cs|::SNAP_OK && l_dir.count == 2u64 && list_out[0u64] == 3u64 && list_out[1u64] == 5u64);
+
+    // Root listing returns only top-level entries (0, 1, 2, 6, 7).
+    let l_root: |cs|::SnapshotListResult = |cs|::captured_source_list(@entries[..], @paths[..], @q_dir[0..0], @mutable list_out[..]);
+    require_true(l_root.status == |cs|::SNAP_OK && l_root.count == 5u64 && list_out[0u64] == 0u64 && list_out[4u64] == 7u64);
+
+    // Subset verification checks exact bytes (same length with different bytes is rejected!).
+    let sub_entries: [|sot|::TreeEntryRef; 2] = [entries[0u64], entries[5u64]];
+    require_true(|cs|::captured_source_is_subset_of(@sub_entries[..], @paths[..], @payloads[..], @entries[..], @paths[..], @payloads[..]));
+    let alt_payloads: [u8; 21] = "abdeepOTHER BYTES0dir";
+    require_true(!|cs|::captured_source_is_subset_of(@sub_entries[..], @paths[..], @alt_payloads[..], @entries[..], @paths[..], @payloads[..]));
+    require_true(!|cs|::captured_source_is_subset_of(@entries[..], @paths[..], @payloads[..], @sub_entries[..], @paths[..], @payloads[..]));
 }
