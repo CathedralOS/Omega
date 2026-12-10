@@ -73,7 +73,7 @@ pub(crate) fn translate_aggregate_view_path(
         // Resolving a sum's byte contents needs the live case at the original
         // home. Leave that part to the execution that owns the case selection.
         let mut needs_case = false;
-        let fragments = match scalar_storage_fragments(
+        let mut fragments = match scalar_storage_fragments(
             types,
             backing,
             byte_offset,
@@ -95,8 +95,9 @@ pub(crate) fn translate_aggregate_view_path(
             && reference_storage_byte_width(fragment.scalar.stored_scalar)
                 .is_some_and(|width| u64::from(width) == selected.byte_length)
         {
+            let fragment = fragments.pop().expect("single fragment");
             return Some((
-                fragment.path.clone(),
+                fragment.path,
                 AggregateViewTip::Scalar {
                     view: scalar,
                     backing: fragment.scalar,
@@ -164,7 +165,9 @@ pub(crate) fn scalar_storage_fragments(
         &mut fragments,
         selected_case,
     )?;
-    fragments.sort_by_key(|fragment| fragment.bit_offset);
+    if fragments.len() > 1 {
+        fragments.sort_by_key(|fragment| fragment.bit_offset);
+    }
     let mut covered = start;
     for fragment in &fragments {
         let first = fragment.bit_offset;

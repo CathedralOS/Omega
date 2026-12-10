@@ -1,0 +1,8 @@
+use memory_references_test.omg as mrtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_memory_references" };
+    _ = builder.tests.group::<|mrtest|::InterpreterMemoryReferencesTests::run>();
+}

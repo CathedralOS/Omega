@@ -1,0 +1,202 @@
+// Unit tests for interpreter/memory-references: aggregate view path translation,
+// fragment bit-coverage, captured byte origin indexing, region return windows,
+// and identity-prefix referent counting / return validation.
+
+use aggregate_views.omg as av;
+use origin_backings.omg as ob;
+use reference_returns.omg as rr;
+
+public trait InterpreterMemoryReferencesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_aggregate_view_translation_and_fragments()
+    satisfies InterpreterMemoryReferencesTests::run
+    crashes? Trap
+    terminates?
+{
+    let region: |av|::AggregateViewRegion = |av|::AggregateViewRegion {
+        structural_type: 10u64,
+        byte_offset: 8u64,
+        byte_length: 16u64
+    };
+    assert_true(|av|::region_fits(region, 16u64, 32u64));
+    assert_true(!|av|::region_fits(region, 16u64, 20u64));
+    assert_true(!|av|::region_fits(region, 12u64, 32u64));
+
+    let f_direct: |av|::ScalarFragment = |av|::ScalarFragment {
+        path_tag: 77u64,
+        bit_offset: 96u64,
+        source_bit_offset: 0u64,
+        bit_length: 32u64,
+        addressable_cell: true,
+        stored_byte_width: 4u64
+    };
+    let f_lo: |av|::ScalarFragment = |av|::ScalarFragment {
+        path_tag: 88u64,
+        bit_offset: 96u64,
+        source_bit_offset: 0u64,
+        bit_length: 16u64,
+        addressable_cell: false,
+        stored_byte_width: 2u64
+    };
+    let f_hi: |av|::ScalarFragment = |av|::ScalarFragment {
+        path_tag: 89u64,
+        bit_offset: 112u64,
+        source_bit_offset: 16u64,
+        bit_length: 16u64,
+        addressable_cell: false,
+        stored_byte_width: 2u64
+    };
+    let ef: |av|::ScalarFragment = |av|::empty_fragment();
+
+    let single_frags: [|av|::ScalarFragment; 8] = [f_direct, ef, ef, ef, ef, ef, ef, ef];
+    let split_frags: [|av|::ScalarFragment; 8] = [f_lo, f_hi, ef, ef, ef, ef, ef, ef];
+    let gap_frags: [|av|::ScalarFragment; 8] = [f_lo, ef, ef, ef, ef, ef, ef, ef];
+
+    let t_direct: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path(region, 16u64, 32u64, 4u64, 4u64, true, 11u64, false, single_frags, 1u64);
+    let t_split: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path(region, 16u64, 32u64, 4u64, 4u64, true, 11u64, false, split_frags, 2u64);
+    let t_gap: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path(region, 16u64, 32u64, 4u64, 4u64, true, 11u64, false, gap_frags, 1u64);
+    let t_case: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path(region, 16u64, 32u64, 4u64, 4u64, true, 11u64, true, gap_frags, 0u64);
+    let t_agg: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path(region, 16u64, 32u64, 8u64, 8u64, false, 12u64, false, single_frags, 0u64);
+
+    assert_true(t_direct.kind == |av|::TIP_SCALAR && t_direct.path_tag == 77u64 && t_direct.byte_offset == 12u64);
+    assert_true(t_split.kind == |av|::TIP_SCALAR_REGION && t_split.byte_offset == 12u64 && t_split.byte_length == 4u64);
+    assert_true(t_gap.kind == |av|::TIP_NONE);
+    assert_true(t_case.kind == |av|::TIP_SCALAR_REGION && t_case.byte_offset == 12u64);
+    assert_true(t_agg.kind == |av|::TIP_AGGREGATE && t_agg.structural_type == 12u64 && t_agg.byte_offset == 16u64);
+}
+
+machine test_origin_backings_byte_index_and_region_window()
+    satisfies InterpreterMemoryReferencesTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|ob|::access_covers(|ob|::ACCESS_MUTABLE_BORROW, |ob|::ACCESS_SHARED_BORROW));
+    assert_true(!|ob|::access_covers(|ob|::ACCESS_SHARED_BORROW, |ob|::ACCESS_MUTABLE_BORROW));
+
+    let bi_arr: |ob|::CapturedByteIndexResult = |ob|::resolve_captured_byte_index(
+        |ob|::ACCESS_MUTABLE_BORROW,
+        |ob|::ACCESS_SHARED_BORROW,
+        true,
+        |ob|::ENDPOINT_ARRAY_ELEM,
+        14u64,
+        true,
+        10u64,
+        true,
+        4u64
+    );
+    let bi_mismatch: |ob|::CapturedByteIndexResult = |ob|::resolve_captured_byte_index(
+        |ob|::ACCESS_MUTABLE_BORROW,
+        |ob|::ACCESS_SHARED_BORROW,
+        true,
+        |ob|::ENDPOINT_ARRAY_ELEM,
+        14u64,
+        true,
+        10u64,
+        true,
+        5u64
+    );
+    assert_true(bi_arr.matched && bi_arr.byte_index == 4u64);
+    assert_true(!bi_mismatch.matched);
+
+    let win_ok: |ob|::RegionReturnCheck = |ob|::check_region_return_window(8u64, 16u64, 10u64, 10u64, true, true, 2u64, 6u64);
+    let win_oob: |ob|::RegionReturnCheck = |ob|::check_region_return_window(8u64, 16u64, 10u64, 10u64, true, true, 10u64, 6u64);
+    assert_true(win_ok.matched && win_ok.effective_offset == 12u64 && win_ok.effective_length == 6u64);
+    assert_true(!win_oob.matched);
+}
+
+machine test_reference_returns_prefix_range_and_budget()
+    satisfies InterpreterMemoryReferencesTests::run
+    crashes? Trap
+    terminates?
+{
+    let k0: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 1u64,
+        path_len: 1u64,
+        seg0: 1u64,
+        seg1: 0u64
+    };
+    let k1: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 5u64,
+        path_len: 1u64,
+        seg0: 2u64,
+        seg1: 0u64
+    };
+    let k2: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 5u64,
+        path_len: 2u64,
+        seg0: 2u64,
+        seg1: 7u64
+    };
+    let k3: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 5u64,
+        path_len: 2u64,
+        seg0: 2u64,
+        seg1: 9u64
+    };
+    let k4: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 5u64,
+        path_len: 1u64,
+        seg0: 3u64,
+        seg1: 0u64
+    };
+    let k5: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 9u64,
+        path_len: 0u64,
+        seg0: 0u64,
+        seg1: 0u64
+    };
+    let ek: |rr|::ReferentKey = |rr|::empty_referent_key();
+    let table: [|rr|::ReferentKey; 8] = [k0, k1, k2, k3, k4, k5, ek, ek];
+
+    let prefix_5_2: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 5u64,
+        path_len: 1u64,
+        seg0: 2u64,
+        seg1: 0u64
+    };
+    let prefix_5_all: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 5u64,
+        path_len: 0u64,
+        seg0: 0u64,
+        seg1: 0u64
+    };
+    let prefix_7: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 7u64,
+        path_len: 0u64,
+        seg0: 0u64,
+        seg1: 0u64
+    };
+
+    assert_true(|rr|::count_resident_referents(table, 6u64, prefix_5_2) == 3u64);
+    assert_true(|rr|::count_resident_referents(table, 6u64, prefix_5_all) == 4u64);
+    assert_true(|rr|::count_resident_referents(table, 6u64, prefix_7) == 0u64);
+
+    let r_ok: |rr|::ReturnValidationResult = |rr|::validate_return_counts(table, 6u64, prefix_5_2, 3u64, false, 3u64, 3u64);
+    let r_undecl: |rr|::ReturnValidationResult = |rr|::validate_return_counts(table, 6u64, prefix_5_2, 0u64, false, 0u64, 0u64);
+    let r_extra: |rr|::ReturnValidationResult = |rr|::validate_return_counts(table, 6u64, prefix_5_2, 2u64, false, 2u64, 2u64);
+    assert_true(r_ok.ok && r_ok.resident_count == 3u64);
+    assert_true(!r_undecl.ok && r_undecl.error_code == |rr|::RET_UNDECLARED_SOURCE);
+    assert_true(!r_extra.ok && r_extra.error_code == |rr|::RET_MISSING_OR_EXTRA_LEAVES);
+
+    let lens: [u64; 8] = [2u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|rr|::entry_backing_cell_budget(lens, 2u64, 4u64) == 11u64);
+}

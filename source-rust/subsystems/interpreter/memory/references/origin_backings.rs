@@ -56,14 +56,14 @@ impl TerminalExecution<'_> {
                 .iter()
                 .position(|projection| *projection == ReferenceOriginProjection::Element);
             let prefix_length = family.unwrap_or(remaining.len());
-            let prefix = remaining[..prefix_length]
-                .iter()
-                .map(|projection| match projection {
-                    ReferenceOriginProjection::Exact(segment) => Ok(segment.clone()),
-                    ReferenceOriginProjection::Element => Err(malformed()),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if !prefix.is_empty() {
+            if prefix_length > 0 {
+                let prefix = remaining[..prefix_length]
+                    .iter()
+                    .map(|projection| match projection {
+                        ReferenceOriginProjection::Exact(segment) => Ok(segment.clone()),
+                        ReferenceOriginProjection::Element => Err(malformed()),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 let projected = match (captured_bytes, prefix.as_slice()) {
                     (Some(binding), [StructuralPathSegment::FixedIndex(index)]) => self
                         .resolve_captured_byte_origin(
@@ -217,7 +217,7 @@ impl TerminalExecution<'_> {
             let Some(StructuralPathSegment::FixedIndex(index)) = suffix.first() else {
                 return Ok(None);
             };
-            let projection = vec![StructuralPathSegment::FixedIndex(*index)];
+            let projection = [StructuralPathSegment::FixedIndex(*index)];
             let Some(projected) =
                 self.resolve_origin_projection(&selected, &projection, backing.access)?
             else {

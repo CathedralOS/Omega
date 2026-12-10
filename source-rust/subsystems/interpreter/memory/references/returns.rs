@@ -95,7 +95,8 @@ impl TerminalExecution<'_> {
                             access_occurrences
                                 .values()
                                 .find(|occurrence| {
-                                    occurrence.view == StructuralRuntimePlace::from(owner)
+                                    occurrence.view.opaque_identity == owner.opaque_identity
+                                        && occurrence.view.path == owner.path
                                 })
                                 .and_then(|occurrence| occurrence.ram.clone())
                         }),
@@ -120,30 +121,38 @@ impl TerminalExecution<'_> {
                     let logical = projected.value;
                     if binding.extent == semantic_vocabulary::ReferenceOriginExtent::WithinRegion
                         && parameter.access == StructuralAccess::Owned
+                        && !self.reference_referents.is_empty()
                     {
                         let mut found_resident = false;
-                        for (key, referent) in &self.reference_referents {
-                            if key.opaque_identity == logical.opaque_identity
-                                && key.path.starts_with(&logical.path)
-                            {
-                                found_resident = true;
-                                backings.push(ReferenceBacking {
-                                    package_referent: None,
-                                    byte_binding: None,
-                                    element_view: None,
-                                    array_loan: referent.collection_loan.clone(),
-                                    placed: referent.placed.clone(),
-                                    value: referent.view.clone(),
-                                    aggregate_view: referent.aggregate_view,
-                                    primitive_storage: referent
-                                        .primitive_loan
-                                        .as_ref()
-                                        .map(|loan| loan.storage.clone()),
-                                    suffix: Vec::new(),
-                                    extent: binding.extent,
-                                    access: source.access,
-                                });
-                            }
+                        let start = StructuralRuntimePlace {
+                            opaque_identity: logical.opaque_identity,
+                            path: logical.path.clone(),
+                        };
+                        for (_, referent) in
+                            self.reference_referents.as_map().range(start..).take_while(
+                                |(key, _)| {
+                                    key.opaque_identity == logical.opaque_identity
+                                        && key.path.starts_with(&logical.path)
+                                },
+                            )
+                        {
+                            found_resident = true;
+                            backings.push(ReferenceBacking {
+                                package_referent: None,
+                                byte_binding: None,
+                                element_view: None,
+                                array_loan: referent.collection_loan.clone(),
+                                placed: referent.placed.clone(),
+                                value: referent.view.clone(),
+                                aggregate_view: referent.aggregate_view,
+                                primitive_storage: referent
+                                    .primitive_loan
+                                    .as_ref()
+                                    .map(|loan| loan.storage.clone()),
+                                suffix: Vec::new(),
+                                extent: binding.extent,
+                                access: source.access,
+                            });
                         }
                         if found_resident {
                             continue;
@@ -275,14 +284,22 @@ impl TerminalExecution<'_> {
         signature: &StructuralResultDeclaration,
         carrier: &TerminalStructuralValue,
     ) -> Result<(), TerminalInterpretError> {
-        let resident_count = self
-            .reference_referents
-            .keys()
-            .filter(|key| {
-                key.opaque_identity == carrier.opaque_identity
-                    && key.path.starts_with(&carrier.path)
-            })
-            .count();
+        let resident_count = if self.reference_referents.is_empty() {
+            0
+        } else {
+            let start = StructuralRuntimePlace {
+                opaque_identity: carrier.opaque_identity,
+                path: carrier.path.clone(),
+            };
+            self.reference_referents
+                .as_map()
+                .range(start..)
+                .take_while(|(key, _)| {
+                    key.opaque_identity == carrier.opaque_identity
+                        && key.path.starts_with(&carrier.path)
+                })
+                .count()
+        };
         if signature.reference_sources.is_empty() {
             return if resident_count != 0
                 || matches!(
@@ -465,10 +482,17 @@ impl TerminalExecution<'_> {
                         if machine.producing_operation(*place).is_none() {
                             continue;
                         }
-                        for (ref_key, ref_origin) in self.reference_referents.iter() {
-                            if ref_key.opaque_identity != value.opaque_identity
-                                || ref_key.path.is_empty()
-                            {
+                        let start = StructuralRuntimePlace {
+                            opaque_identity: value.opaque_identity,
+                            path: Vec::new(),
+                        };
+                        for (ref_key, ref_origin) in self
+                            .reference_referents
+                            .as_map()
+                            .range(start..)
+                            .take_while(|(key, _)| key.opaque_identity == value.opaque_identity)
+                        {
+                            if ref_key.path.is_empty() {
                                 continue;
                             }
                             let Ok(active) = crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(

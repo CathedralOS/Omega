@@ -1,0 +1,246 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/references/aggregate_views.rs.
+
+public const TIP_NONE: u8 = 0u8;
+public const TIP_SCALAR: u8 = 1u8;
+public const TIP_SCALAR_REGION: u8 = 2u8;
+public const TIP_AGGREGATE: u8 = 3u8;
+
+public const MAX_FRAGS: u64 = 8u64;
+public const U64_MAX_AV: u64 = 18446744073709551615u64;
+public const U64_MAX_DIV8: u64 = 2305843009213693951u64;
+
+public data AggregateViewRegion [copy] {
+    structural_type: u64;
+    byte_offset: u64;
+    byte_length: u64;
+}
+
+public data ScalarFragment [copy] {
+    path_tag: u64;
+    bit_offset: u64;
+    source_bit_offset: u64;
+    bit_length: u64;
+    addressable_cell: bool;
+    stored_byte_width: u64;
+}
+
+public data TranslatedViewTip [copy] {
+    kind: u8;
+    path_tag: u64;
+    structural_type: u64;
+    byte_offset: u64;
+    byte_length: u64;
+}
+
+public machine empty_fragment(
+) -> ScalarFragment {
+    ScalarFragment {
+        path_tag: 0u64,
+        bit_offset: 0u64,
+        source_bit_offset: 0u64,
+        bit_length: 0u64,
+        addressable_cell: false,
+        stored_byte_width: 0u64
+    }
+}
+
+machine no_tip(
+) -> TranslatedViewTip {
+    TranslatedViewTip {
+        kind: TIP_NONE,
+        path_tag: 0u64,
+        structural_type: 0u64,
+        byte_offset: 0u64,
+        byte_length: 0u64
+    }
+}
+
+// Mirrors `AggregateViewRegion::fits`.
+public machine region_fits(
+    view: AggregateViewRegion,
+    view_type_size: u64,
+    backing_type_size: u64
+) -> bool {
+    let off: u64 = view.byte_offset;
+    let len: u64 = view.byte_length;
+    transition (len != view_type_size || off > U64_MAX_AV - len) {
+        true -> false,
+        false -> {
+            off + len <= backing_type_size
+        }
+    }
+}
+
+machine mul8(
+    x: u64
+) -> u64
+    requires x <= U64_MAX_DIV8
+{
+    let x2: u64 = x + x;
+    let x4: u64 = x2 + x2;
+    x4 + x4
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+// Mirrors the sorted bit-interval coverage verification in `scalar_storage_fragments`.
+machine check_coverage_loop(
+    frags: [ScalarFragment; 8],
+    count: u64,
+    idx: u64,
+    covered: u64,
+    end_bit: u64
+) -> bool
+    requires count <= MAX_FRAGS && idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> {
+            covered == end_bit
+        },
+        false -> {
+            let f: ScalarFragment = frags[idx];
+            let first: u64 = f.bit_offset;
+            let blen: u64 = f.bit_length;
+            transition (first > U64_MAX_AV - blen) {
+                true -> false,
+                false -> {
+                    let next: u64 = first + blen;
+                    transition (first > covered || next <= covered) {
+                        true -> false,
+                        false -> check_coverage_loop(frags, count, idx + 1u64, min_u64(next, end_bit), end_bit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_fragment_coverage(
+    frags: [ScalarFragment; 8],
+    count: u64,
+    byte_offset: u64,
+    byte_length: u64
+) -> bool
+    requires count <= MAX_FRAGS
+    terminates?
+{
+    transition (byte_offset > U64_MAX_AV - byte_length) {
+        true -> false,
+        false -> {
+            let byte_end: u64 = byte_offset + byte_length;
+            transition (byte_offset > U64_MAX_DIV8 || byte_end > U64_MAX_DIV8) {
+                true -> false,
+                false -> {
+                    let start_bit: u64 = mul8(byte_offset);
+                    let end_bit: u64 = mul8(byte_end);
+                    check_coverage_loop(frags, count, 0u64, start_bit, end_bit)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `translate_aggregate_view_path`: distinguishes direct single addressable
+// scalar cell, fragmented/sum scalar region, and nested aggregate sub-region.
+public machine translate_aggregate_view_path(
+    view: AggregateViewRegion,
+    view_type_size: u64,
+    backing_type_size: u64,
+    selected_offset: u64,
+    selected_length: u64,
+    selected_is_scalar: bool,
+    selected_structural_type: u64,
+    needs_case: bool,
+    frags: [ScalarFragment; 8],
+    frag_count: u64
+) -> TranslatedViewTip
+    requires frag_count <= MAX_FRAGS
+    terminates?
+{
+    transition (!region_fits(view, view_type_size, backing_type_size)) {
+        true -> no_tip(),
+        false -> {
+            let v_off: u64 = view.byte_offset;
+            let v_len: u64 = view.byte_length;
+            transition (selected_offset > U64_MAX_AV - selected_length || selected_offset + selected_length > v_len || v_off > U64_MAX_AV - selected_offset) {
+                true -> no_tip(),
+                false -> {
+                    let abs_offset: u64 = v_off + selected_offset;
+                    transition (!selected_is_scalar) {
+                        true ->
+                            TranslatedViewTip {
+                                kind: TIP_AGGREGATE,
+                                path_tag: 0u64,
+                                structural_type: selected_structural_type,
+                                byte_offset: abs_offset,
+                                byte_length: selected_length
+                            },
+                        false -> {
+                            transition (needs_case) {
+                                true ->
+                                    TranslatedViewTip {
+                                        kind: TIP_SCALAR_REGION,
+                                        path_tag: 0u64,
+                                        structural_type: selected_structural_type,
+                                        byte_offset: abs_offset,
+                                        byte_length: selected_length
+                                    },
+                                false -> {
+                                    transition (!verify_fragment_coverage(frags, frag_count, abs_offset, selected_length)) {
+                                        true -> no_tip(),
+                                        false -> {
+                                            transition (frag_count == 1u64 && abs_offset <= U64_MAX_DIV8 && selected_length <= U64_MAX_DIV8) {
+                                                true -> {
+                                                    let f: ScalarFragment = frags[0u64];
+                                                    let expected_bit_off: u64 = mul8(abs_offset);
+                                                    let expected_bit_len: u64 = mul8(selected_length);
+                                                    transition (f.addressable_cell && f.bit_offset == expected_bit_off && f.source_bit_offset == 0u64
+                                                            && f.bit_length == expected_bit_len && f.stored_byte_width == selected_length) {
+                                                        true ->
+                                                            TranslatedViewTip {
+                                                                kind: TIP_SCALAR,
+                                                                path_tag: f.path_tag,
+                                                                structural_type: selected_structural_type,
+                                                                byte_offset: abs_offset,
+                                                                byte_length: selected_length
+                                                            },
+                                                        false ->
+                                                            TranslatedViewTip {
+                                                                kind: TIP_SCALAR_REGION,
+                                                                path_tag: 0u64,
+                                                                structural_type: selected_structural_type,
+                                                                byte_offset: abs_offset,
+                                                                byte_length: selected_length
+                                                            }
+                                                    }
+                                                },
+                                                false ->
+                                                    TranslatedViewTip {
+                                                        kind: TIP_SCALAR_REGION,
+                                                        path_tag: 0u64,
+                                                        structural_type: selected_structural_type,
+                                                        byte_offset: abs_offset,
+                                                        byte_length: selected_length
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

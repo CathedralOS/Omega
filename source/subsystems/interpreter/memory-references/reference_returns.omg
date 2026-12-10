@@ -1,0 +1,266 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/references/returns.rs and entry_returns.rs.
+// Mirrors identity-scoped lower-bound range scans over sorted reference_referents,
+// active-vs-resident return parity validation, and entry-backing cell reservation.
+
+public const MAX_REFERENTS: u64 = 8u64;
+public const U64_MAX_RR: u64 = 18446744073709551615u64;
+
+public data ReferentKey [copy] {
+    opaque_identity: u64;
+    path_len: u64;
+    seg0: u64;
+    seg1: u64;
+}
+
+public data ReturnValidationResult [copy] {
+    ok: bool;
+    resident_count: u64;
+    error_code: u8;
+}
+
+public const RET_OK: u8 = 0u8;
+public const RET_UNDECLARED_SOURCE: u8 = 1u8;
+public const RET_ROSTER_MISMATCH: u8 = 2u8;
+public const RET_MISSING_OR_EXTRA_LEAVES: u8 = 3u8;
+
+public machine empty_referent_key(
+) -> ReferentKey {
+    ReferentKey {
+        opaque_identity: 0u64,
+        path_len: 0u64,
+        seg0: 0u64,
+        seg1: 0u64
+    }
+}
+
+public machine key_starts_with_prefix(
+    key: ReferentKey,
+    prefix: ReferentKey
+) -> bool {
+    transition (key.opaque_identity != prefix.opaque_identity || key.path_len < prefix.path_len) {
+        true -> false,
+        false -> {
+            transition (prefix.path_len == 0u64) {
+                true -> true,
+                false -> {
+                    transition (prefix.path_len == 1u64) {
+                        true -> {
+                            key.seg0 == prefix.seg0
+                        },
+                        false -> {
+                            key.seg0 == prefix.seg0 && key.seg1 == prefix.seg1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine key_lt(
+    a: ReferentKey,
+    b: ReferentKey
+) -> bool {
+    transition (a.opaque_identity != b.opaque_identity) {
+        true -> {
+            a.opaque_identity < b.opaque_identity
+        },
+        false -> {
+            transition (a.path_len == 0u64 && b.path_len == 0u64) {
+                true -> false,
+                false -> {
+                    transition (a.path_len == 0u64) {
+                        true -> true,
+                        false -> {
+                            transition (b.path_len == 0u64) {
+                                true -> false,
+                                false -> {
+                                    transition (a.seg0 != b.seg0) {
+                                        true -> {
+                                            a.seg0 < b.seg0
+                                        },
+                                        false -> {
+                                            transition (a.path_len == 1u64 && b.path_len == 1u64) {
+                                                true -> false,
+                                                false -> {
+                                                    transition (a.path_len == 1u64) {
+                                                        true -> true,
+                                                        false -> {
+                                                            transition (b.path_len == 1u64) {
+                                                                true -> false,
+                                                                false -> {
+                                                                    a.seg1 < b.seg1
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Binary search lower bound matching BTreeMap::range(prefix..).
+machine lower_bound_referent_loop(
+    keys: [ReferentKey; 8],
+    lo: u64,
+    hi: u64,
+    target: ReferentKey
+) -> u64
+    requires hi <= MAX_REFERENTS && lo <= hi
+    terminates?
+{
+    transition (lo == hi) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition (key_lt(keys[mid], target)) {
+                true -> lower_bound_referent_loop(keys, mid + 1u64, hi, target),
+                false -> lower_bound_referent_loop(keys, lo, mid, target)
+            }
+        }
+    }
+}
+
+// Prefix-bounded count matching `range(prefix..).take_while(starts_with(prefix)).count()`.
+machine count_prefix_from_loop(
+    keys: [ReferentKey; 8],
+    count: u64,
+    idx: u64,
+    prefix: ReferentKey,
+    acc: u64
+) -> u64
+    requires count <= MAX_REFERENTS && idx <= count && acc <= idx
+    terminates?
+{
+    transition (idx == count) {
+        true -> acc,
+        false -> {
+            transition (!key_starts_with_prefix(keys[idx], prefix)) {
+                true -> acc,
+                false -> count_prefix_from_loop(keys, count, idx + 1u64, prefix, acc + 1u64)
+            }
+        }
+    }
+}
+
+public machine count_resident_referents(
+    sorted_keys: [ReferentKey; 8],
+    key_count: u64,
+    carrier_prefix: ReferentKey
+) -> u64
+    requires key_count <= MAX_REFERENTS
+    terminates?
+{
+    transition (key_count == 0u64) {
+        true -> 0u64,
+        false -> {
+            let start: u64 = lower_bound_referent_loop(sorted_keys, 0u64, key_count, carrier_prefix);
+            transition (start > key_count) {
+                true -> 0u64,
+                false -> count_prefix_from_loop(sorted_keys, key_count, start, carrier_prefix, 0u64)
+            }
+        }
+    }
+}
+
+// Mirrors `validate_reference_return` structural/roster/leaf-count invariants.
+public machine validate_return_counts(
+    sorted_keys: [ReferentKey; 8],
+    key_count: u64,
+    carrier_prefix: ReferentKey,
+    declared_sources_len: u64,
+    result_is_reference_shape: bool,
+    expected_backings_len: u64,
+    active_matched_count: u64
+) -> ReturnValidationResult
+    requires key_count <= MAX_REFERENTS
+    terminates?
+{
+    let resident: u64 = count_resident_referents(sorted_keys, key_count, carrier_prefix);
+    transition (declared_sources_len == 0u64) {
+        true -> {
+            transition (resident != 0u64 || result_is_reference_shape) {
+                true -> ReturnValidationResult {
+                        ok: false,
+                        resident_count: resident,
+                        error_code: RET_UNDECLARED_SOURCE
+                    },
+                false -> ReturnValidationResult { ok: true, resident_count: 0u64, error_code: RET_OK }
+            }
+        },
+        false -> {
+            transition (expected_backings_len != declared_sources_len) {
+                true -> ReturnValidationResult {
+                        ok: false,
+                        resident_count: resident,
+                        error_code: RET_ROSTER_MISMATCH
+                    },
+                false -> {
+                    transition (active_matched_count != resident) {
+                        true -> ReturnValidationResult {
+                                ok: false,
+                                resident_count: resident,
+                                error_code: RET_MISSING_OR_EXTRA_LEAVES
+                            },
+                        false -> ReturnValidationResult { ok: true, resident_count: resident, error_code: RET_OK }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `capture_entry_reference_backings` storage cell budget accounting.
+machine sum_source_cells_loop(
+    source_lens: [u64; 8],
+    count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires count <= MAX_REFERENTS && idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> acc,
+        false -> {
+            let slen: u64 = source_lens[idx];
+            transition (acc > U64_MAX_RR - 1u64) {
+                true -> U64_MAX_RR,
+                false -> {
+                    let plus_one: u64 = acc + 1u64;
+                    transition (plus_one > U64_MAX_RR - slen) {
+                        true -> U64_MAX_RR,
+                        false -> sum_source_cells_loop(source_lens, count, idx + 1u64, plus_one + slen)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine entry_backing_cell_budget(
+    source_lens: [u64; 8],
+    origin_count: u64,
+    structural_param_count: u64
+) -> u64
+    requires origin_count <= MAX_REFERENTS
+    terminates?
+{
+    let base: u64 = sum_source_cells_loop(source_lens, origin_count, 0u64, 0u64);
+    transition (base == U64_MAX_RR || base > U64_MAX_RR - structural_param_count) {
+        true -> U64_MAX_RR,
+        false -> {
+            base + structural_param_count
+        }
+    }
+}
