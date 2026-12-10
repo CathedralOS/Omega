@@ -1,0 +1,494 @@
+// 1:1 port of `02_allocate/03_selected-instructions-to-bound-framed-machine`
+// runtime spill reload spans & structural chunk-load resolution:
+// 1. `derivation/reload_spans.rs` & `runtime_spill.rs`: surviving-home bitmask check,
+//    unit-write crossing span extension into flat sorted Vecs, and sorted span-close merge.
+// 2. `derivation/structural_uses.rs`: greedy 8/4/2/1 chunk decomposition (`next_chunk`),
+//    flat sorted `(edge, place, byte_offset)` structural load verification, and
+//    `dedicated_reload` decision.
+
+public const POLICY_PER_USE: u8 = 0u8;
+public const POLICY_UNIT_WRITE_BOUNDED: u8 = 1u8;
+public const POLICY_UNIT_WRITE_CROSSING: u8 = 2u8;
+
+public const LOAD_KIND_COPY_BYTES: u8 = 0u8;
+public const LOAD_KIND_LOAD8: u8 = 1u8;
+public const LOAD_KIND_LOAD16: u8 = 2u8;
+public const LOAD_KIND_LOAD32: u8 = 4u8;
+public const LOAD_KIND_LOAD64: u8 = 8u8;
+
+public data AllocatableViewRow [copy] {
+    allocatable: bool;
+    unit_mask: u64;
+}
+
+public data InstUnitSummary [copy] {
+    is_unpinned_use: bool;
+    is_redefinition: bool;
+    written_unit_mask: u64;
+}
+
+public data ChunkLoadRecord [copy] {
+    edge_id: u32;
+    place_id: u32;
+    inst_pos: u64;
+    byte_offset: u32;
+    byte_count: u32;
+    load_kind: u8;
+    pinned: bool;
+    uses_victim_addr: bool;
+}
+
+public data StructuralUseOutcome [copy] {
+    valid: bool;
+    dedicated_reload: bool;
+    matched_loads: u64;
+    first_pos: u64;
+}
+
+machine surviving_home_loop(
+    views: @[AllocatableViewRow],
+    excluded_mask: u64,
+    idx: u64
+) -> bool
+    requires idx <= views.length
+    terminates by views.length - idx
+{
+    match idx < views.length {
+        false -> false,
+        true -> {
+            let v: AllocatableViewRow = views[idx];
+            match v.allocatable && (v.unit_mask & excluded_mask) == 0u64 {
+                true -> true,
+                false -> surviving_home_loop(views, excluded_mask, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine surviving_home_exists_mask(
+    views: @[AllocatableViewRow],
+    excluded_mask: u64
+) -> bool {
+    surviving_home_loop(views, excluded_mask, 0u64)
+}
+
+machine scan_crossed_writes_loop(
+    views: @[AllocatableViewRow],
+    insts: @[InstUnitSummary],
+    class_units_mask: u64,
+    base_excluded_mask: u64,
+    end_limit: u64,
+    idx: u64,
+    open: bool,
+    written_mask: u64,
+    out_crossed: @mutable [u64],
+    written_count: u64
+) -> u64
+    requires end_limit <= insts.length && idx <= end_limit && written_count <= idx && end_limit <= out_crossed.length
+    ensures result <= end_limit
+    terminates by end_limit - idx
+{
+    match idx < end_limit {
+        false -> written_count,
+        true -> {
+            let inst: InstUnitSummary = insts[idx];
+            let next_open: bool = open || inst.is_unpinned_use;
+            match inst.is_redefinition {
+                true ->
+                    scan_crossed_writes_loop(views, insts, class_units_mask, base_excluded_mask, end_limit, idx + 1u64, false, 0u64, out_crossed, written_count),
+                false -> {
+                    let writes_class: bool = (inst.written_unit_mask & class_units_mask) != 0u64;
+                    match !next_open || !writes_class {
+                        true ->
+                            scan_crossed_writes_loop(
+                                views,
+                                insts,
+                                class_units_mask,
+                                base_excluded_mask,
+                                end_limit,
+                                idx + 1u64,
+                                next_open,
+                                written_mask,
+                                out_crossed,
+                                written_count
+                            ),
+                        false -> {
+                            let trial_mask: u64 = written_mask | inst.written_unit_mask;
+                            match surviving_home_exists_mask(views, base_excluded_mask | trial_mask) {
+                                true -> {
+                                    out_crossed[written_count] = idx;
+                                    scan_crossed_writes_loop(
+                                        views,
+                                        insts,
+                                        class_units_mask,
+                                        base_excluded_mask,
+                                        end_limit,
+                                        idx + 1u64,
+                                        true,
+                                        trial_mask,
+                                        out_crossed,
+                                        written_count + 1u64
+                                    )
+                                },
+                                false ->
+                                    scan_crossed_writes_loop(
+                                        views,
+                                        insts,
+                                        class_units_mask,
+                                        base_excluded_mask,
+                                        end_limit,
+                                        idx + 1u64,
+                                        false,
+                                        0u64,
+                                        out_crossed,
+                                        written_count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Computes strictly sorted crossed class-unit write indices in a block under UnitWriteCrossing.
+public machine collect_crossed_unit_writes(
+    views: @[AllocatableViewRow],
+    insts: @[InstUnitSummary],
+    class_units_mask: u64,
+    base_excluded_mask: u64,
+    policy: u8,
+    shared_reload: bool,
+    first_unpinned: u64,
+    last_unpinned: u64,
+    has_structural: bool,
+    out_crossed: @mutable [u64]
+) -> u64
+    requires insts.length <= out_crossed.length && first_unpinned <= insts.length && last_unpinned <= insts.length
+    ensures result <= insts.length
+{
+    match policy == POLICY_UNIT_WRITE_CROSSING && shared_reload && first_unpinned < insts.length {
+        false -> 0u64,
+        true -> {
+            let end_limit: u64 = match has_structural {
+                true -> insts.length,
+                false -> last_unpinned
+            };
+            match first_unpinned < end_limit {
+                false -> 0u64,
+                true -> scan_crossed_writes_loop(views, insts, class_units_mask, base_excluded_mask, end_limit, first_unpinned, false, 0u64, out_crossed, 0u64)
+            }
+        }
+    }
+}
+
+machine binary_search_u64_loop(
+    buf: @[u64],
+    len: u64,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    budget: u64
+) -> bool
+    requires len <= buf.length && lo <= hi && hi <= len
+    terminates by budget
+{
+    match lo < hi && budget > 0u64 {
+        false -> false,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> false,
+                true -> {
+                    let cur: u64 = buf[mid];
+                    match cur == target {
+                        true -> true,
+                        false -> {
+                            match cur < target {
+                                true -> binary_search_u64_loop(buf, len, target, mid + 1u64, hi, budget - 1u64),
+                                false -> binary_search_u64_loop(buf, len, target, lo, mid, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_span_closes_loop(
+    insts: @[InstUnitSummary],
+    class_units_mask: u64,
+    crossed: @[u64],
+    crossed_len: u64,
+    idx: u64,
+    out_closes: @mutable [u64],
+    written: u64
+) -> u64
+    requires crossed_len <= crossed.length && insts.length <= out_closes.length && idx <= insts.length && written <= idx
+    ensures result <= insts.length
+    terminates by insts.length - idx
+{
+    match idx < insts.length {
+        false -> written,
+        true -> {
+            let inst: InstUnitSummary = insts[idx];
+            let writes_class: bool = (inst.written_unit_mask & class_units_mask) != 0u64;
+            let is_crossed: bool = binary_search_u64_loop(crossed, crossed_len, idx, 0u64, crossed_len, crossed_len);
+            let closes_here: bool = inst.is_redefinition || (writes_class && !is_crossed);
+            match closes_here {
+                true -> {
+                    out_closes[written] = idx;
+                    build_span_closes_loop(insts, class_units_mask, crossed, crossed_len, idx + 1u64, out_closes, written + 1u64)
+                },
+                false -> build_span_closes_loop(insts, class_units_mask, crossed, crossed_len, idx + 1u64, out_closes, written)
+            }
+        }
+    }
+}
+
+public machine build_block_span_closes(
+    insts: @[InstUnitSummary],
+    class_units_mask: u64,
+    crossed: @[u64],
+    crossed_len: u64,
+    out_closes: @mutable [u64]
+) -> u64
+    requires crossed_len <= crossed.length && insts.length <= out_closes.length
+    ensures result <= insts.length
+{
+    build_span_closes_loop(insts, class_units_mask, crossed, crossed_len, 0u64, out_closes, 0u64)
+}
+
+// Greedy 8/4/2/1 chunk width matching `runtime_spill::next_chunk`.
+public machine next_chunk_width(
+    byte_size: u32,
+    offset: u32
+) -> u8
+    requires offset <= byte_size
+{
+    let rem: u32 = byte_size - offset;
+    match rem >= 8u32 {
+        true -> 8u8,
+        false -> {
+            match rem >= 4u32 {
+                true -> 4u8,
+                false -> {
+                    match rem >= 2u32 {
+                        true -> 2u8,
+                        false -> {
+                            match rem >= 1u32 {
+                                true -> 1u8,
+                                false -> 0u8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_chunk_loads_loop(
+    records: @[ChunkLoadRecord],
+    edge_id: u32,
+    place_id: u32,
+    source_byte_offset: u32,
+    byte_size: u32,
+    idx: u64,
+    cur_offset: u32,
+    matched: u64,
+    has_first: bool,
+    first_pos: u64,
+    any_pinned: bool,
+    shared_reload: bool,
+    has_last_close: bool,
+    last_close: u64
+) -> StructuralUseOutcome
+    requires idx <= records.length && cur_offset <= byte_size && matched <= idx
+    terminates by records.length - idx
+{
+    match idx < records.length {
+        false -> {
+            match cur_offset == byte_size && has_first {
+                false -> StructuralUseOutcome {
+                        valid: false,
+                        dedicated_reload: false,
+                        matched_loads: matched,
+                        first_pos: 0u64
+                    },
+                true -> {
+                    let close_after_first: bool = has_last_close && last_close >= first_pos;
+                    let dedicated: bool = close_after_first || (matched > 1u64 && (!shared_reload || any_pinned));
+                    StructuralUseOutcome {
+                        valid: true,
+                        dedicated_reload: dedicated,
+                        matched_loads: matched,
+                        first_pos: first_pos
+                    }
+                }
+            }
+        },
+        true -> {
+            let rec: ChunkLoadRecord = records[idx];
+            let in_window: bool = rec.edge_id == edge_id && rec.place_id == place_id && rec.byte_offset >= source_byte_offset && rec.byte_offset - source_byte_offset < byte_size;
+            match in_window {
+                false ->
+                    verify_chunk_loads_loop(
+                        records,
+                        edge_id,
+                        place_id,
+                        source_byte_offset,
+                        byte_size,
+                        idx + 1u64,
+                        cur_offset,
+                        matched,
+                        has_first,
+                        first_pos,
+                        any_pinned,
+                        shared_reload,
+                        has_last_close,
+                        last_close
+                    ),
+                true -> {
+                    match rec.load_kind == LOAD_KIND_COPY_BYTES {
+                        true -> {
+                            match cur_offset == 0u32 && rec.byte_offset == source_byte_offset && rec.byte_count == byte_size {
+                                false -> StructuralUseOutcome {
+                                        valid: false,
+                                        dedicated_reload: false,
+                                        matched_loads: matched,
+                                        first_pos: 0u64
+                                    },
+                                true -> {
+                                    let next_first: u64 = match has_first && first_pos < rec.inst_pos {
+                                        true -> first_pos,
+                                        false -> rec.inst_pos
+                                    };
+                                    verify_chunk_loads_loop(
+                                        records,
+                                        edge_id,
+                                        place_id,
+                                        source_byte_offset,
+                                        byte_size,
+                                        idx + 1u64,
+                                        byte_size,
+                                        matched + 1u64,
+                                        true,
+                                        next_first,
+                                        any_pinned || rec.pinned,
+                                        shared_reload,
+                                        has_last_close,
+                                        last_close
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            match !rec.uses_victim_addr {
+                                true ->
+                                    verify_chunk_loads_loop(
+                                        records,
+                                        edge_id,
+                                        place_id,
+                                        source_byte_offset,
+                                        byte_size,
+                                        idx + 1u64,
+                                        cur_offset,
+                                        matched,
+                                        has_first,
+                                        first_pos,
+                                        any_pinned,
+                                        shared_reload,
+                                        has_last_close,
+                                        last_close
+                                    ),
+                                false -> {
+                                    let width: u8 = next_chunk_width(byte_size, cur_offset);
+                                    let width32: u32 = width as u32;
+                                    match width > 0u8 && rec.load_kind == width && rec.byte_count == width32 && rec.byte_offset >= source_byte_offset
+                                            && rec.byte_offset - source_byte_offset == cur_offset && width32 <= byte_size - cur_offset {
+                                        false -> StructuralUseOutcome {
+                                                valid: false,
+                                                dedicated_reload: false,
+                                                matched_loads: matched,
+                                                first_pos: 0u64
+                                            },
+                                        true -> {
+                                            let next_first: u64 = match has_first && first_pos < rec.inst_pos {
+                                                true -> first_pos,
+                                                false -> rec.inst_pos
+                                            };
+                                            verify_chunk_loads_loop(
+                                                records,
+                                                edge_id,
+                                                place_id,
+                                                source_byte_offset,
+                                                byte_size,
+                                                idx + 1u64,
+                                                cur_offset + width32,
+                                                matched + 1u64,
+                                                true,
+                                                next_first,
+                                                any_pinned || rec.pinned,
+                                                shared_reload,
+                                                has_last_close,
+                                                last_close
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_structural_use_chunks(
+    records: @[ChunkLoadRecord],
+    edge_id: u32,
+    place_id: u32,
+    source_byte_offset: u32,
+    byte_size: u32,
+    shared_reload: bool,
+    span_closes: @[u64],
+    span_closes_len: u64
+) -> StructuralUseOutcome
+    requires span_closes_len <= span_closes.length
+{
+    match byte_size == 0u32 {
+        true -> StructuralUseOutcome {
+                valid: true,
+                dedicated_reload: true,
+                matched_loads: 0u64,
+                first_pos: 0u64
+            },
+        false -> {
+            let has_last_close: bool = span_closes_len > 0u64;
+            let last_close: u64 = match span_closes_len > 0u64 {
+                true -> span_closes[span_closes_len - 1u64],
+                false -> 0u64
+            };
+            verify_chunk_loads_loop(
+                records,
+                edge_id,
+                place_id,
+                source_byte_offset,
+                byte_size,
+                0u64,
+                0u32,
+                0u64,
+                false,
+                0u64,
+                false,
+                shared_reload,
+                has_last_close,
+                last_close
+            )
+        }
+    }
+}

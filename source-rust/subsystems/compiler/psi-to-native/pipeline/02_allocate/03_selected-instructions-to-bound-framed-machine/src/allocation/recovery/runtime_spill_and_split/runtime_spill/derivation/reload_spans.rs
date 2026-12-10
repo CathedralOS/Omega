@@ -6,7 +6,6 @@ use super::uses::VictimUses;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterUnitId;
 use selected_instructions::SelectedFunction;
-use std::collections::BTreeSet;
 
 pub(super) struct ReloadSpanPlan {
     pub shared_reload: Vec<bool>,
@@ -33,8 +32,8 @@ pub(super) fn plan_reload_spans(
     let bits_conversion = &constraints.bits_conversion;
     let allow_shared = span_policy != RuntimeSpillSpanPolicy::PerUse;
     let any_flexible = allow_shared && flexible_uses.iter().any(|&flexible| flexible);
-    let mut implicit_use_units = BTreeSet::new();
-    let mut pinned_units = BTreeSet::new();
+    let mut implicit_use_units: Vec<RegisterUnitId> = Vec::new();
+    let mut pinned_units: Vec<RegisterUnitId> = Vec::new();
     let mut base_excluded_mask = 0u128;
     let mut can_use_unit_mask = false;
     if any_flexible {
@@ -157,11 +156,11 @@ pub(super) fn plan_reload_spans(
             while um != 0 {
                 let bit = um.trailing_zeros() as u16;
                 um &= um - 1;
-                implicit_use_units.insert(RegisterUnitId(bit));
+                implicit_use_units.push(RegisterUnitId(bit));
             }
             for (idx, &seen) in seen_units.iter().enumerate() {
                 if seen && let Ok(id) = u16::try_from(idx) {
-                    implicit_use_units.insert(RegisterUnitId(id));
+                    implicit_use_units.push(RegisterUnitId(id));
                 }
             }
             let mut pinned_mask = 0u128;
@@ -174,7 +173,7 @@ pub(super) fn plan_reload_spans(
                         if (u.0 as usize) < 128 {
                             pinned_mask |= 1u128 << u.0;
                         } else {
-                            pinned_units.insert(u);
+                            pinned_units.push(u);
                         }
                     }
                 }
@@ -182,15 +181,17 @@ pub(super) fn plan_reload_spans(
             while pinned_mask != 0 {
                 let bit = pinned_mask.trailing_zeros() as u16;
                 pinned_mask &= pinned_mask - 1;
-                pinned_units.insert(RegisterUnitId(bit));
+                pinned_units.push(RegisterUnitId(bit));
             }
             for (idx, &seen) in seen_views.iter().enumerate() {
                 if seen && let Some(view) = model.views.get(idx) {
                     for &u in view.units.iter().chain(&view.write_units) {
-                        pinned_units.insert(u);
+                        pinned_units.push(u);
                     }
                 }
             }
+            pinned_units.sort_unstable();
+            pinned_units.dedup();
         }
     }
     let surviving_home_exists_mask = |excluded_mask: u128| -> bool {
@@ -216,7 +217,6 @@ pub(super) fn plan_reload_spans(
                 })
             })
     };
-    let empty_writes = BTreeSet::new();
     let base_surviving_home = any_flexible
         && if can_use_unit_mask {
             surviving_home_exists_mask(base_excluded_mask)
@@ -226,7 +226,7 @@ pub(super) fn plan_reload_spans(
                 victim.class,
                 &implicit_use_units,
                 &pinned_units,
-                &empty_writes,
+                &[],
             )
         };
     let shared_reload: Vec<bool> = flexible_uses
@@ -234,7 +234,7 @@ pub(super) fn plan_reload_spans(
         .map(|&flexible| flexible && base_surviving_home)
         .collect();
     let mut class_units_mask = 0u128;
-    let mut class_units_set = BTreeSet::new();
+    let mut class_units_high: Vec<RegisterUnitId> = Vec::new();
     let mut class_units_fit_mask = true;
     {
         let physical = environment.physical().model();
@@ -249,12 +249,16 @@ pub(super) fn plan_reload_spans(
                             class_units_mask |= 1u128 << unit.0;
                         } else {
                             class_units_fit_mask = false;
-                            class_units_set.insert(unit);
+                            class_units_high.push(unit);
                         }
                     }
                 }
             }
         }
+    }
+    if !class_units_fit_mask {
+        class_units_high.sort_unstable();
+        class_units_high.dedup();
     }
     let writes_class_unit = |instruction: &selected_instructions::SelectedInstruction| -> bool {
         instruction
@@ -266,12 +270,11 @@ pub(super) fn plan_reload_spans(
                 if idx < 128 {
                     (class_units_mask & (1u128 << idx)) != 0
                 } else {
-                    !class_units_fit_mask && class_units_set.contains(unit)
+                    !class_units_fit_mask && class_units_high.binary_search(unit).is_ok()
                 }
             })
     };
-    let mut crossed_unit_writes: Vec<BTreeSet<usize>> =
-        function.blocks.iter().map(|_| BTreeSet::new()).collect();
+    let mut crossed_unit_writes: Vec<Vec<usize>> = vec![Vec::new(); function.blocks.len()];
     if span_policy == RuntimeSpillSpanPolicy::UnitWriteCrossing {
         for &block_index in use_blocks {
             if !shared_reload[block_index] {
@@ -289,7 +292,7 @@ pub(super) fn plan_reload_spans(
                 .copied();
             let mut open = false;
             let mut written_mask = 0u128;
-            let mut written = BTreeSet::new();
+            let mut written: Vec<RegisterUnitId> = Vec::new();
             if let Some(start_idx) = first_unpinned {
                 for (offset, instruction) in block.instructions[start_idx..].iter().enumerate() {
                     let index = start_idx + offset;
@@ -329,7 +332,7 @@ pub(super) fn plan_reload_spans(
                         }
                         if surviving_home_exists_mask(base_excluded_mask | trial_mask) {
                             written_mask = trial_mask;
-                            crossed_unit_writes[block_index].insert(index);
+                            crossed_unit_writes[block_index].push(index);
                         } else {
                             open = false;
                             written_mask = 0;
@@ -338,6 +341,8 @@ pub(super) fn plan_reload_spans(
                         let mut trial = written.clone();
                         trial.extend(instruction.clobbers.iter().copied());
                         trial.extend(instruction.implicit_defs.iter().copied());
+                        trial.sort_unstable();
+                        trial.dedup();
                         if surviving_home_exists(
                             environment,
                             victim.class,
@@ -346,7 +351,7 @@ pub(super) fn plan_reload_spans(
                             &trial,
                         ) {
                             written = trial;
-                            crossed_unit_writes[block_index].insert(index);
+                            crossed_unit_writes[block_index].push(index);
                         } else {
                             open = false;
                             written.clear();
@@ -372,7 +377,7 @@ pub(super) fn plan_reload_spans(
             let crossed = &crossed_unit_writes[block_index];
             let mut closes: Vec<usize> = redefinitions[block_index].iter().copied().collect();
             for &index in writers {
-                if !crossed.contains(&index)
+                if crossed.binary_search(&index).is_err()
                     && block
                         .instructions
                         .get(index)
@@ -392,7 +397,9 @@ pub(super) fn plan_reload_spans(
                 .filter_map(|(index, instruction)| {
                     (redefinitions[block_index].contains(&index)
                         || (writes_class_unit(instruction)
-                            && !crossed_unit_writes[block_index].contains(&index)))
+                            && crossed_unit_writes[block_index]
+                                .binary_search(&index)
+                                .is_err()))
                     .then_some(index)
                 })
                 .collect();
