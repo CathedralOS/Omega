@@ -89,17 +89,22 @@ pub(super) fn discover<'artifact>(
                         }
                         _ => None,
                     };
-                    let unrealized = requirements
-                        .imports
-                        .iter()
-                        .copied()
-                        .filter(|boundary| {
-                            realized_imports
-                                .as_ref()
-                                .is_none_or(|realized| !realized.realizes(*boundary))
-                        })
-                        .collect::<Vec<_>>();
-                    if !requirements.missing_providers.is_empty() || !unrealized.is_empty() {
+                    let has_unrealized = requirements.imports.iter().any(|boundary| {
+                        realized_imports
+                            .as_ref()
+                            .is_none_or(|realized| !realized.realizes(*boundary))
+                    });
+                    if !requirements.missing_providers.is_empty() || has_unrealized {
+                        let unrealized = requirements
+                            .imports
+                            .iter()
+                            .copied()
+                            .filter(|boundary| {
+                                realized_imports
+                                    .as_ref()
+                                    .is_none_or(|realized| !realized.realizes(*boundary))
+                            })
+                            .collect::<Vec<_>>();
                         let module = observations.artifact().module();
                         let names = |boundaries: &[_]| boundary_names(module, boundaries);
                         return Err(format!(
@@ -177,6 +182,9 @@ fn boundary_names(
 }
 
 pub(super) fn execution_order(jobs: &[Job]) -> Result<Vec<usize>, String> {
+    if jobs.is_empty() {
+        return Ok(Vec::new());
+    }
     const UNVISITED: u8 = 0;
     const VISITING: u8 = 1;
     const COMPLETED: u8 = 2;

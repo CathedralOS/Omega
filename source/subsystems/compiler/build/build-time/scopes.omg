@@ -1,0 +1,211 @@
+// Multi-scope scalar application preparation, immutable target-input retention,
+// and extension scope selection/demand routing.
+// Mirrors `source-rust/subsystems/compiler/build/build-time/scalars/scopes.rs` 1:1.
+
+public const SCOPE_OK: u8 = 0u8;
+public const SCOPE_ERR_UNKNOWN_ROOT_TARGET: u8 = 1u8;
+public const SCOPE_ERR_NO_RETAINED_SCOPE: u8 = 2u8;
+public const SCOPE_ERR_SCOPE_MISMATCH: u8 = 3u8;
+
+public data ScopeTargetKey [copy] {
+    has_target: bool;
+    target_hash: u64;
+}
+
+public data RetainedScopeSlot [copy] {
+    key: ScopeTargetKey;
+    taken: bool;
+    providers_hash: u64;
+    carrier_layout_hash: u64;
+    address_model_hash: u64;
+    has_application_roots: bool;
+    application_roots_hash: u64;
+}
+
+public data ExtensionRootOverride [copy] {
+    target_hash: u64;
+    roots_hash: u64;
+}
+
+public data TakeScopeResult [copy] {
+    status: u8;
+    slot: RetainedScopeSlot;
+}
+
+public machine unscoped_key(
+) -> ScopeTargetKey {
+    ScopeTargetKey { has_target: false, target_hash: 0u64 }
+}
+
+public machine target_scope_key(
+    target_hash: u64
+) -> ScopeTargetKey {
+    ScopeTargetKey { has_target: true, target_hash: target_hash }
+}
+
+public machine scope_key_eq(
+    a: ScopeTargetKey,
+    b: ScopeTargetKey
+) -> bool {
+    a.has_target == b.has_target && (!a.has_target || a.target_hash == b.target_hash)
+}
+
+// Mirrors `scopes.rs::ScalarApplicationCompletion::extend` root-target admission:
+// every extension root must name a target present in the retained scopes.
+public machine validate_extension_root_targets(
+    retained: @[RetainedScopeSlot],
+    roots: @[ExtensionRootOverride]
+) -> u8
+    terminates?
+{
+    check_roots(retained, roots, 0u64)
+
+    machine has_target(
+        slots: @[RetainedScopeSlot],
+        target_hash: u64,
+        j: u64
+    ) -> bool
+        requires j <= slots.length
+        terminates?
+    {
+        transition j < slots.length {
+            true ->
+                match slots[j].key.has_target && slots[j].key.target_hash == target_hash {
+                    true -> true,
+                    _ -> has_target(slots, target_hash, j + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine check_roots(
+        slots: @[RetainedScopeSlot],
+        rs: @[ExtensionRootOverride],
+        i: u64
+    ) -> u8
+        requires i <= rs.length
+        terminates?
+    {
+        transition i < rs.length {
+            true ->
+                match has_target(slots, rs[i].target_hash, 0u64) {
+                    true -> check_roots(slots, rs, i + 1u64),
+                    _ -> SCOPE_ERR_UNKNOWN_ROOT_TARGET
+                },
+            _ -> SCOPE_OK
+        }
+    }
+}
+
+// Mirrors `scopes.rs::ScalarApplicationCompletion::extend` retained-scope lookup & root override:
+// consumes the matching retained scope once, preserves its providers/carrier/address-model hashes,
+// and replaces `application_roots` only when an override names the same target.
+public machine take_retained_scope_for_extension(
+    retained: @mutable [RetainedScopeSlot],
+    requested: ScopeTargetKey,
+    roots: @[ExtensionRootOverride]
+) -> TakeScopeResult
+    terminates?
+{
+    let empty_slot: RetainedScopeSlot = RetainedScopeSlot {
+        key: unscoped_key(),
+        taken: false,
+        providers_hash: 0u64,
+        carrier_layout_hash: 0u64,
+        address_model_hash: 0u64,
+        has_application_roots: false,
+        application_roots_hash: 0u64
+    };
+    let idx: u64 = find_untaken(retained, requested, 0u64);
+    match idx >= retained.length {
+        true -> TakeScopeResult { status: SCOPE_ERR_NO_RETAINED_SCOPE, slot: empty_slot },
+        _ -> {
+            let base: RetainedScopeSlot = retained[idx];
+            retained[idx].taken = true;
+            match requested.has_target {
+                false -> TakeScopeResult { status: SCOPE_OK, slot: base },
+                true -> {
+                    let r_idx: u64 = find_root_override(roots, requested.target_hash, 0u64);
+                    match r_idx < roots.length {
+                        true ->
+                            TakeScopeResult {
+                                status: SCOPE_OK,
+                                slot: RetainedScopeSlot {
+                                    key: base.key,
+                                    taken: true,
+                                    providers_hash: base.providers_hash,
+                                    carrier_layout_hash: base.carrier_layout_hash,
+                                    address_model_hash: base.address_model_hash,
+                                    has_application_roots: true,
+                                    application_roots_hash: roots[r_idx].roots_hash
+                                }
+                            },
+                        _ -> TakeScopeResult { status: SCOPE_OK, slot: base }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_untaken(
+        slots: @mutable [RetainedScopeSlot],
+        req: ScopeTargetKey,
+        i: u64
+    ) -> u64
+        requires i <= slots.length
+        terminates?
+    {
+        transition i < slots.length {
+            true ->
+                match !slots[i].taken && scope_key_eq(slots[i].key, req) {
+                    true -> i,
+                    _ -> find_untaken(slots, req, i + 1u64)
+                },
+            _ -> slots.length
+        }
+    }
+
+    machine find_root_override(
+        rs: @[ExtensionRootOverride],
+        target_hash: u64,
+        i: u64
+    ) -> u64
+        requires i <= rs.length
+        terminates?
+    {
+        transition i < rs.length {
+            true ->
+                match rs[i].target_hash == target_hash {
+                    true -> i,
+                    _ -> find_root_override(rs, target_hash, i + 1u64)
+                },
+            _ -> rs.length
+        }
+    }
+}
+
+// Mirrors `scopes.rs::complete_scopes` guard refusing a selector that returned a different scope.
+public machine verify_selected_scope_matches(
+    expected: ScopeTargetKey,
+    selected: ScopeTargetKey
+) -> u8 {
+    match scope_key_eq(expected, selected) {
+        true -> SCOPE_OK,
+        _ -> SCOPE_ERR_SCOPE_MISMATCH
+    }
+}
+
+// Mirrors `scopes.rs::complete_scopes`: only the primary scope receives the caller's explicit `requested` demand.
+public machine scope_receives_requested_demand(
+    scope: ScopeTargetKey,
+    primary: ScopeTargetKey
+) -> bool {
+    scope_key_eq(scope, primary)
+}
+
+// Deferred `CanonicalScalarScope::capture` guard: capture accounting scope only when entries executed.
+public machine needs_canonical_scope_capture(
+    executed_entry_count: u64
+) -> bool {
+    executed_entry_count > 0u64
+}
