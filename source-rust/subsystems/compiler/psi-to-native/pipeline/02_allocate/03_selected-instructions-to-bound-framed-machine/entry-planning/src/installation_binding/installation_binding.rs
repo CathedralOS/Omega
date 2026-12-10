@@ -12,19 +12,23 @@ pub mod entries;
 pub mod installed_handlers;
 use frame_planning::PhysicalFrameProgram;
 use installed_handlers::MeasuredInstalledHandler;
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
+
+type HandlerKey = (
+    semantic_vocabulary::MachineId,
+    semantic_vocabulary::OperationId,
+    usize,
+);
+
+#[inline]
+fn handler_key(row: &InstalledInterruptStackRequirement) -> HandlerKey {
+    (row.installation_machine, row.operation, row.placement_index)
+}
 
 /// One canonical measurement per actually demanded handler in the final body roster.
 #[derive(Debug, Default)]
 pub struct RetainedHandlerMeasurements {
-    rows: BTreeMap<
-        (
-            semantic_vocabulary::MachineId,
-            semantic_vocabulary::OperationId,
-            usize,
-        ),
-        InstalledInterruptStackRequirement,
-    >,
+    rows: Vec<InstalledInterruptStackRequirement>,
 }
 impl RetainedHandlerMeasurements {
     pub fn new(
@@ -38,40 +42,36 @@ impl RetainedHandlerMeasurements {
     fn from_rows(
         rows: impl IntoIterator<Item = InstalledInterruptStackRequirement>,
     ) -> Result<Self, &'static str> {
-        let mut measured = Self::default();
-        for row in rows {
+        let iter = rows.into_iter();
+        let mut collected = Vec::with_capacity(iter.size_hint().0);
+        for row in iter {
             if row.arrival.is_some()
                 || row.own_bytes().is_none()
                 || !row.alignment.is_power_of_two()
             {
                 return Err("retained handler measurement is not a finite uncomposed stack demand");
             }
-            if measured
-                .rows
-                .insert(
-                    (row.installation_machine, row.operation, row.placement_index),
-                    row,
-                )
-                .is_some()
-            {
-                return Err("retained installed handler measurement is duplicated");
-            }
+            collected.push(row);
         }
-        Ok(measured)
+        collected.sort_unstable_by_key(handler_key);
+        if collected
+            .windows(2)
+            .any(|pair| handler_key(&pair[0]) == handler_key(&pair[1]))
+        {
+            return Err("retained installed handler measurement is duplicated");
+        }
+        Ok(Self { rows: collected })
     }
     fn measure_guard(
         &self,
         guard: &InstalledInterruptStackRequirement,
     ) -> Result<InstalledInterruptStackRequirement, &'static str> {
-        let mut measured = self
+        let key = handler_key(guard);
+        let index = self
             .rows
-            .get(&(
-                guard.installation_machine,
-                guard.operation,
-                guard.placement_index,
-            ))
-            .ok_or("installed stack guard has no retained physical handler")?
-            .clone();
+            .binary_search_by_key(&key, handler_key)
+            .map_err(|_| "installed stack guard has no retained physical handler")?;
+        let mut measured = self.rows[index].clone();
         // Composition is checked below against the complete admitted scope.
         // Every other field must already match the retained handler itself.
         measured.arrival.clone_from(&guard.arrival);

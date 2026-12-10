@@ -113,7 +113,7 @@ pub(crate) fn value_pieces(
     placement: &ValuePlacement,
     byte_size: u32,
 ) -> Result<Vec<ValuePiece>, Error> {
-    let mut pieces = Vec::new();
+    let mut pieces = Vec::with_capacity(placement.locations.len());
     for location in &placement.locations {
         match *location {
             ValueLocation::Register {
@@ -169,7 +169,7 @@ pub(crate) fn value_pieces(
             }
         }
     }
-    pieces.sort_by_key(|piece| piece.value_byte_offset);
+    pieces.sort_unstable_by_key(|piece| piece.value_byte_offset);
     let mut end = 0_u32;
     for piece in &pieces {
         if piece.value_byte_offset != end {

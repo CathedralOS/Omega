@@ -55,7 +55,10 @@ pub fn plan_function_body(
     let mut import_locators = Vec::new();
     let mut instruction_ids = Vec::new();
     for function in &frame.instructions.functions {
-        instruction_ids.clear();
+        let has_foreign_calls = !function.normalized_foreign_calls.is_empty();
+        if has_foreign_calls {
+            instruction_ids.clear();
+        }
         for instruction in function.instructions_and_terminators() {
             if let SelectedInstructionKind::ImageAddress {
                 reference: SelectedImageAddressReference::PrivateFunction { identity },
@@ -63,9 +66,12 @@ pub fn plan_function_body(
             {
                 private_references.push(identity);
             }
-            if !function.normalized_foreign_calls.is_empty() {
+            if has_foreign_calls {
                 instruction_ids.push(instruction.id);
             }
+        }
+        if !has_foreign_calls {
+            continue;
         }
         instruction_ids.sort_unstable();
         for call in &function.normalized_foreign_calls {

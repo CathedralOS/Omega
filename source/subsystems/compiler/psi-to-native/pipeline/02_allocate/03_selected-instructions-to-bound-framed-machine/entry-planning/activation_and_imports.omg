@@ -1,0 +1,560 @@
+// Fixed/Split activation layout, transitive may-suspend bitset closure,
+// physical import recipe/resource planning, flat sorted retained handler
+// measurement table, and physical entry stack-demand arithmetic.
+// Mirrors `entry-planning/src/{fixed_activation/,imports.rs,installation_binding/,physical/}`.
+
+use {backend_target}/target_profile.omg as tp;
+use bridge_values.omg as bv;
+
+public const FMT_ELF: u8 = 0u8;
+public const FMT_MACHO: u8 = 1u8;
+public const FMT_COFF: u8 = 2u8;
+public const FMT_WASM_MODULE: u8 = 3u8;
+public const FMT_WASM_COMPONENT: u8 = 4u8;
+
+public const RECIPE_INVALID: u8 = 0u8;
+public const RECIPE_EMPTY: u8 = 1u8;
+public const RECIPE_X86_INDIRECT: u8 = 2u8;
+public const RECIPE_AARCH64_INDIRECT: u8 = 3u8;
+public const RECIPE_X86_ELF: u8 = 4u8;
+public const RECIPE_AARCH64_ELF: u8 = 5u8;
+
+public const PLAN_OK: u8 = 0u8;
+public const PLAN_ERR_INVALID_ALIGNMENT: u8 = 1u8;
+public const PLAN_ERR_OVERFLOW: u8 = 2u8;
+public const PLAN_ERR_DUPLICATE: u8 = 3u8;
+public const PLAN_ERR_CAPACITY: u8 = 4u8;
+public const PLAN_ERR_UNADMITTED: u8 = 5u8;
+
+public const MAX_HANDLERS: u64 = 32u64;
+public const MAX_GRAPH_NODES: u64 = 64u64;
+
+public data ImportRecipeResources [copy] {
+    entry_stack_bytes: u64;
+    has_resolver: bool;
+    resolver_stack_bytes: u64;
+}
+
+public data FixedActivationLayout [copy] {
+    status: u8;
+    argument_offset: u64;
+    result_offset: u64;
+    stack_bottom: u64;
+    stack_top: u64;
+    alignment: u64;
+}
+
+public data CallEdge [copy] {
+    caller: u64;
+    callee: u64;
+}
+
+public data HandlerMeasurement [copy] {
+    installation_machine: u32;
+    operation: u32;
+    placement_index: u64;
+    own_bytes: u64;
+    alignment: u64;
+}
+
+public data RetainedHandlerTable {
+    count: u64;
+    rows: [HandlerMeasurement; 32];
+}
+
+public data OptHandler [copy] {
+    found: bool;
+    row: HandlerMeasurement;
+}
+
+public data StackDemandResult [copy] {
+    status: u8;
+    stack_bytes: u64;
+}
+
+public machine select_import_recipe(
+    object_format: u8,
+    arch: u8,
+    has_imports: bool
+) -> u8 {
+    match !has_imports {
+        true -> RECIPE_EMPTY,
+        _ ->
+            match object_format == FMT_COFF || object_format == FMT_MACHO {
+                true ->
+                    match arch == |tp|::ARCH_X86_64 {
+                        true -> RECIPE_X86_INDIRECT,
+                        _ ->
+                            match arch == |tp|::ARCH_AARCH64 {
+                                true -> RECIPE_AARCH64_INDIRECT,
+                                _ -> RECIPE_INVALID
+                            }
+                    },
+                _ ->
+                    match object_format == FMT_ELF {
+                        true ->
+                            match arch == |tp|::ARCH_X86_64 {
+                                true -> RECIPE_X86_ELF,
+                                _ ->
+                                    match arch == |tp|::ARCH_AARCH64 {
+                                        true -> RECIPE_AARCH64_ELF,
+                                        _ -> RECIPE_INVALID
+                                    }
+                            },
+                        _ -> RECIPE_INVALID
+                    }
+            }
+    }
+}
+
+public machine import_recipe_resources(
+    recipe: u8
+) -> ImportRecipeResources {
+    match recipe == RECIPE_X86_ELF {
+        true -> ImportRecipeResources {
+                entry_stack_bytes: 8u64,
+                has_resolver: true,
+                resolver_stack_bytes: 8u64
+            },
+        _ ->
+            match recipe == RECIPE_AARCH64_ELF {
+                true -> ImportRecipeResources {
+                        entry_stack_bytes: 0u64,
+                        has_resolver: true,
+                        resolver_stack_bytes: 16u64
+                    },
+                _ -> ImportRecipeResources {
+                        entry_stack_bytes: 0u64,
+                        has_resolver: false,
+                        resolver_stack_bytes: 0u64
+                    }
+            }
+    }
+}
+
+data ReserveStep [copy] {
+    status: u8;
+    offset: u64;
+    end: u64;
+    alignment: u64;
+}
+
+machine reserve_region(
+    end: u64,
+    cur_align: u64,
+    bytes: u64,
+    align: u64
+) -> ReserveStep {
+    match align == 0u64 || !|bv|::is_pow2_u64(align) {
+        true -> ReserveStep {
+                status: PLAN_ERR_INVALID_ALIGNMENT,
+                offset: 0u64,
+                end: 0u64,
+                alignment: 0u64
+            },
+        _ -> {
+            let next_align: u64 = match align > cur_align {
+                true -> align,
+                _ -> cur_align
+            };
+            let rem: u64 = end % align;
+            let add: u64 = match rem == 0u64 {
+                true -> 0u64,
+                _ -> align - rem
+            };
+            match add > 18446744073709551615u64 - end {
+                true -> ReserveStep {
+                        status: PLAN_ERR_OVERFLOW,
+                        offset: 0u64,
+                        end: 0u64,
+                        alignment: 0u64
+                    },
+                _ -> {
+                    let off: u64 = end + add;
+                    match bytes > 18446744073709551615u64 - off {
+                        true -> ReserveStep {
+                                status: PLAN_ERR_OVERFLOW,
+                                offset: 0u64,
+                                end: 0u64,
+                                alignment: 0u64
+                            },
+                        _ -> ReserveStep {
+                                status: PLAN_OK,
+                                offset: off,
+                                end: off + bytes,
+                                alignment: next_align
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reserve_home(
+    end: u64,
+    cur_align: u64,
+    shape: |bv|::ValueShape
+) -> ReserveStep {
+    match !shape.present {
+        true -> reserve_region(end, cur_align, 0u64, 1u64),
+        _ ->
+            match |bv|::is_borrowed_class(shape.class) {
+                true -> reserve_region(end, cur_align, 8u64, 8u64),
+                _ -> reserve_region(end, cur_align, shape.byte_size as u64, shape.alignment as u64)
+            }
+    }
+}
+
+public machine pack_fixed_activation_layout(
+    control_bytes: u32,
+    argument: |bv|::ValueShape,
+    result: |bv|::ValueShape,
+    stack: u64,
+    stack_alignment: u64
+) -> FixedActivationLayout {
+    let fail_empty: FixedActivationLayout = FixedActivationLayout {
+        status: PLAN_ERR_OVERFLOW,
+        argument_offset: 0u64,
+        result_offset: 0u64,
+        stack_bottom: 0u64,
+        stack_top: 0u64,
+        alignment: 0u64
+    };
+    let s_arg: ReserveStep = reserve_home(control_bytes as u64, 16u64, argument);
+    match s_arg.status != PLAN_OK {
+        true -> FixedActivationLayout {
+                status: s_arg.status,
+                argument_offset: 0u64,
+                result_offset: 0u64,
+                stack_bottom: 0u64,
+                stack_top: 0u64,
+                alignment: 0u64
+            },
+        _ -> {
+            let s_res: ReserveStep = reserve_home(s_arg.end, s_arg.alignment, result);
+            match s_res.status != PLAN_OK {
+                true ->
+                    FixedActivationLayout {
+                        status: s_res.status,
+                        argument_offset: 0u64,
+                        result_offset: 0u64,
+                        stack_bottom: 0u64,
+                        stack_top: 0u64,
+                        alignment: 0u64
+                    },
+                _ -> {
+                    let s_stk: ReserveStep = reserve_region(s_res.end, s_res.alignment, stack, stack_alignment);
+                    match s_stk.status != PLAN_OK {
+                        true ->
+                            FixedActivationLayout {
+                                status: s_stk.status,
+                                argument_offset: 0u64,
+                                result_offset: 0u64,
+                                stack_bottom: 0u64,
+                                stack_top: 0u64,
+                                alignment: 0u64
+                            },
+                        _ -> {
+                            let s_top: ReserveStep = reserve_region(s_stk.end, s_stk.alignment, 0u64, stack_alignment);
+                            match s_top.status != PLAN_OK {
+                                true -> fail_empty,
+                                _ ->
+                                    FixedActivationLayout {
+                                        status: PLAN_OK,
+                                        argument_offset: s_arg.offset,
+                                        result_offset: s_res.offset,
+                                        stack_bottom: s_stk.offset,
+                                        stack_top: s_top.offset,
+                                        alignment: s_stk.alignment
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fixed_activation_fits(
+    layout: FixedActivationLayout,
+    base: u64,
+    available: u64
+) -> bool {
+    match base == 0u64 || layout.alignment == 0u64 || !|bv|::is_pow2_u64(layout.alignment) {
+        true -> false,
+        _ -> {
+            let rem: u64 = base % layout.alignment;
+            let pad: u64 = match rem == 0u64 {
+                true -> 0u64,
+                _ -> layout.alignment - rem
+            };
+            match available > 18446744073709551615u64 - base || pad > available {
+                true -> false,
+                _ -> layout.stack_top <= available - pad
+            }
+        }
+    }
+}
+
+// Fixed-point bitset propagation of `may_suspend` over up to 64 machines.
+public machine compute_may_suspend(
+    initial_mask: u64,
+    edges: @[CallEdge]
+) -> u64 {
+    propagate(initial_mask, edges, MAX_GRAPH_NODES)
+
+    machine scan_edges(
+        mask: u64,
+        edges: @[CallEdge],
+        i: u64
+    ) -> u64
+        requires i <= edges.length
+        terminates by edges.length - i
+    {
+        transition i < edges.length {
+            true -> {
+                let e: CallEdge = edges[i];
+                let next_mask: u64 = match e.caller < MAX_GRAPH_NODES && e.callee < MAX_GRAPH_NODES {
+                    true ->
+                        match ((mask >> e.callee) & 1u64) != 0u64 {
+                            true -> mask | (1u64 << e.caller),
+                            _ -> mask
+                        },
+                    _ -> mask
+                };
+                scan_edges(next_mask, edges, i + 1u64)
+            },
+            _ -> mask
+        }
+    }
+
+    machine propagate(
+        mask: u64,
+        edges: @[CallEdge],
+        rem: u64
+    ) -> u64
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let updated: u64 = scan_edges(mask, edges, 0u64);
+                match updated == mask {
+                    true -> mask,
+                    _ -> propagate(updated, edges, rem - 1u64)
+                }
+            },
+            _ -> mask
+        }
+    }
+}
+
+machine handler_key_cmp(
+    a_m: u32,
+    a_op: u32,
+    a_idx: u64,
+    b_m: u32,
+    b_op: u32,
+    b_idx: u64
+) -> i8 {
+    match a_m < b_m {
+        true -> -1i8,
+        _ ->
+            match a_m > b_m {
+                true -> 1i8,
+                _ ->
+                    match a_op < b_op {
+                        true -> -1i8,
+                        _ ->
+                            match a_op > b_op {
+                                true -> 1i8,
+                                _ ->
+                                    match a_idx < b_idx {
+                                        true -> -1i8,
+                                        _ ->
+                                            match a_idx > b_idx {
+                                                true -> 1i8,
+                                                _ -> 0i8
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine insert_handler_measurement(
+    table: @mutable RetainedHandlerTable,
+    row: HandlerMeasurement
+) -> u8 {
+    match !|bv|::is_pow2_u64(row.alignment) {
+        true -> PLAN_ERR_INVALID_ALIGNMENT,
+        _ ->
+            match table.count >= MAX_HANDLERS {
+                true -> PLAN_ERR_CAPACITY,
+                _ -> {
+                    let n: u64 = table.count;
+                    let slot: u64 = find_pos(table, 0u64, n, row);
+                    let dup: bool = match slot < n {
+                        true ->
+                            handler_key_cmp(
+                                table.rows[slot].installation_machine,
+                                table.rows[slot].operation,
+                                table.rows[slot].placement_index,
+                                row.installation_machine,
+                                row.operation,
+                                row.placement_index
+                            ) == 0i8,
+                        _ -> false
+                    };
+                    match dup {
+                        true -> PLAN_ERR_DUPLICATE,
+                        _ -> {
+                            shift_right(table, slot, n);
+                            table.rows[slot] = row;
+                            table.count = n + 1u64;
+                            PLAN_OK
+                        }
+                    }
+                }
+            }
+    }
+
+    machine find_pos(
+        table: @RetainedHandlerTable,
+        i: u64,
+        n: u64,
+        row: HandlerMeasurement
+    ) -> u64
+        requires n < MAX_HANDLERS && i <= n
+        ensures result <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let c: i8 = handler_key_cmp(
+                    table.rows[i].installation_machine,
+                    table.rows[i].operation,
+                    table.rows[i].placement_index,
+                    row.installation_machine,
+                    row.operation,
+                    row.placement_index
+                );
+                match c >= 0i8 {
+                    true -> i,
+                    _ -> find_pos(table, i + 1u64, n, row)
+                }
+            },
+            _ -> n
+        }
+    }
+
+    machine shift_right(
+        table: @mutable RetainedHandlerTable,
+        slot: u64,
+        pos: u64
+    )
+        requires slot <= pos && pos < MAX_HANDLERS
+        terminates by pos - slot
+    {
+        transition pos > slot {
+            true -> {
+                table.rows[pos] = table.rows[pos - 1u64];
+                shift_right(table, slot, pos - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine lookup_handler_measurement(
+    table: @RetainedHandlerTable,
+    machine_id: u32,
+    operation: u32,
+    placement_index: u64
+) -> OptHandler {
+    let empty: HandlerMeasurement = HandlerMeasurement {
+        installation_machine: 0u32,
+        operation: 0u32,
+        placement_index: 0u64,
+        own_bytes: 0u64,
+        alignment: 0u64
+    };
+    match table.count > MAX_HANDLERS {
+        true -> OptHandler { found: false, row: empty },
+        _ -> bsearch(table, 0u64, table.count, 7u64, machine_id, operation, placement_index, empty)
+    }
+
+    machine bsearch(
+        table: @RetainedHandlerTable,
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        machine_id: u32,
+        operation: u32,
+        placement_index: u64,
+        empty: HandlerMeasurement
+    ) -> OptHandler
+        requires lo <= hi && hi <= MAX_HANDLERS
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let r: HandlerMeasurement = table.rows[mid];
+                let c: i8 = handler_key_cmp(r.installation_machine, r.operation, r.placement_index, machine_id, operation, placement_index);
+                match c == 0i8 {
+                    true -> OptHandler { found: true, row: r },
+                    _ ->
+                        match c < 0i8 {
+                            true -> bsearch(table, mid + 1u64, hi, rem - 1u64, machine_id, operation, placement_index, empty),
+                            _ -> bsearch(table, lo, mid, rem - 1u64, machine_id, operation, placement_index, empty)
+                        }
+                }
+            },
+            _ -> OptHandler { found: false, row: empty }
+        }
+    }
+}
+
+public machine plan_physical_entry_stack_bytes(
+    body_ceiling_bytes: u64,
+    bridge_frame_bytes: u32,
+    bridge_call_bias: u32,
+    switch_overhead_bytes: u64,
+    arrival_reserve_bytes: u64,
+    installed_reserve_bytes: u64
+) -> StackDemandResult {
+    let f_u64: u64 = bridge_frame_bytes as u64;
+    let b_u64: u64 = bridge_call_bias as u64;
+    match f_u64 > 18446744073709551615u64 - body_ceiling_bytes {
+        true -> StackDemandResult { status: PLAN_ERR_OVERFLOW, stack_bytes: 0u64 },
+        _ -> {
+            let s1: u64 = body_ceiling_bytes + f_u64;
+            match b_u64 > 18446744073709551615u64 - s1 {
+                true -> StackDemandResult { status: PLAN_ERR_OVERFLOW, stack_bytes: 0u64 },
+                _ -> {
+                    let s2: u64 = s1 + b_u64;
+                    match switch_overhead_bytes > 18446744073709551615u64 - s2 {
+                        true -> StackDemandResult { status: PLAN_ERR_OVERFLOW, stack_bytes: 0u64 },
+                        _ -> {
+                            let s3: u64 = s2 + switch_overhead_bytes;
+                            match arrival_reserve_bytes > 18446744073709551615u64 - s3 {
+                                true -> StackDemandResult { status: PLAN_ERR_OVERFLOW, stack_bytes: 0u64 },
+                                _ -> {
+                                    let s4: u64 = s3 + arrival_reserve_bytes;
+                                    match installed_reserve_bytes > 18446744073709551615u64 - s4 {
+                                        true -> StackDemandResult { status: PLAN_ERR_OVERFLOW, stack_bytes: 0u64 },
+                                        _ -> StackDemandResult { status: PLAN_OK, stack_bytes: s4 + installed_reserve_bytes }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

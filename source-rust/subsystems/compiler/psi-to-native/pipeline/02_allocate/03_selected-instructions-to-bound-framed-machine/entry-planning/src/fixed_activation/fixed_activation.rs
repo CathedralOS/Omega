@@ -13,7 +13,6 @@ pub use wrapper::plan_call;
 use physical_recipes::fixed_activation::{
     FixedControlLayout, FixedTransfer, FixedTransferPlan, SplitSwitchSite,
 };
-use std::collections::BTreeSet;
 use terminal_psi::TerminalActivationStorage;
 const WORD: u32 = 8;
 
@@ -200,7 +199,7 @@ impl FixedActivationLayout {
             }
             TerminalActivationStorage::Split => {
                 let may_suspend = compute_may_suspend(frame, &program);
-                let root_may_suspend = may_suspend.contains(&entry.context.entry);
+                let root_may_suspend = may_suspend.contains(entry.context.entry);
                 if !root_may_suspend {
                     let exec_bytes = full_stack
                         .checked_next_multiple_of(stack_alignment)
@@ -219,8 +218,8 @@ impl FixedActivationLayout {
                 } else {
                     let mut retained_program = program.clone();
                     for func in &mut retained_program.functions {
-                        if may_suspend.contains(&func.machine) {
-                            func.calls.retain(|c| may_suspend.contains(&c.target));
+                        if may_suspend.contains(func.machine) {
+                            func.calls.retain(|c| may_suspend.contains(c.target));
                         }
                     }
                     let retained_body = derive_physical_stack_demand(
@@ -238,12 +237,12 @@ impl FixedActivationLayout {
                         .max(u64::from(call.stack_alignment));
 
                     let shared_frame = frame.frame.shared_plan();
-                    let mut seen_edges = BTreeSet::new();
+                    let mut seen_callees = Vec::new();
                     let mut switches = Vec::new();
                     let mut max_exec: u64 = 0;
                     let mut exec_align: u64 = u64::from(call.stack_alignment);
                     for &caller in retained_body.contributing_machines() {
-                        if !may_suspend.contains(&caller) {
+                        if !may_suspend.contains(caller) {
                             continue;
                         }
                         let outgoing_copy = shared_frame
@@ -280,12 +279,13 @@ impl FixedActivationLayout {
                         else {
                             continue;
                         };
+                        seen_callees.clear();
                         for c in calls {
                             let callee = c.target;
-                            if may_suspend.contains(&callee) || !seen_edges.insert((caller, callee))
-                            {
+                            if may_suspend.contains(callee) || seen_callees.contains(&callee) {
                                 continue;
                             }
+                            seen_callees.push(callee);
                             let mut callee_program = program.clone();
                             callee_program.entry = callee;
                             let callee_body =
@@ -425,26 +425,25 @@ impl FixedActivationLayout {
 fn compute_may_suspend(
     frame: &frame_planning::PhysicalFrameProgram,
     program: &machine_code::physical_stack::PhysicalStackProgram,
-) -> Vec<semantic_vocabulary::MachineId> {
+) -> arena::IdSet<semantic_vocabulary::MachineId> {
     use target_vocabulary::FixedActivationAction as Action;
-    let mut may_suspend = Vec::new();
+    let mut may_suspend = arena::IdSet::<semantic_vocabulary::MachineId>::default();
     for func in &frame.instructions.functions {
         if func.normalized_foreign_calls.iter().any(|call| {
             call.call.binding.fixed_activation().is_some_and(|fixed| {
                 matches!(fixed.action, Action::Park { .. } | Action::ParkLease { .. })
             })
-        }) && !may_suspend.contains(&func.machine)
-        {
-            may_suspend.push(func.machine);
+        }) {
+            may_suspend.insert(func.machine);
         }
     }
     loop {
         let mut changed = false;
         for func in &program.functions {
-            if !may_suspend.contains(&func.machine)
-                && func.calls.iter().any(|c| may_suspend.contains(&c.target))
+            if !may_suspend.contains(func.machine)
+                && func.calls.iter().any(|c| may_suspend.contains(c.target))
             {
-                may_suspend.push(func.machine);
+                may_suspend.insert(func.machine);
                 changed = true;
             }
         }

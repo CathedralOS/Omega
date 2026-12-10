@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use entry_planning_test.omg as eptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_entry_planning" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
+    _ = builder.tests.group::<|eptest|::EntryPlanningTests::run, |eptest|::with_entry_bufs>();
+}

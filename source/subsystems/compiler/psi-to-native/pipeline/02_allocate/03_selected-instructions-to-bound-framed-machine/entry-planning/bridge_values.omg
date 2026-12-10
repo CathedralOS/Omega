@@ -1,0 +1,435 @@
+// Shared bridge value piece decomposition, over-aligned frame home allocation,
+// target memory access validation, and inline ReturningJobHomes packing.
+// Mirrors `entry-planning/src/{bridges/bridge_values.rs,retained_call.rs}`.
+
+use {backend_target}/target_profile.omg as tp;
+
+public const VAL_CLASS_INTEGER: u8 = 0u8;
+public const VAL_CLASS_FLOAT: u8 = 1u8;
+public const VAL_CLASS_AGGREGATE: u8 = 2u8;
+public const VAL_CLASS_BORROWED_REF: u8 = 3u8;
+public const VAL_CLASS_BORROWED_SCALAR_REF: u8 = 4u8;
+
+public const LOC_REGISTER: u8 = 0u8;
+public const LOC_STACK: u8 = 1u8;
+
+public const BRIDGE_OK: u8 = 0u8;
+public const BRIDGE_ERR_UNSUPPORTED: u8 = 1u8;
+public const BRIDGE_ERR_FRAME_OVERFLOW: u8 = 2u8;
+public const BRIDGE_ERR_ENCODING: u8 = 3u8;
+
+public const MAX_ALIGNED_HOMES: u64 = 16u64;
+public const MAX_VALUE_PIECES: u64 = 32u64;
+
+public data ValueShape [copy] {
+    present: bool;
+    class: u8;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data ValuePiece [copy] {
+    loc_kind: u8;
+    reg_id: u16;
+    stack_offset: u32;
+    value_byte_offset: u32;
+    byte_size: u8;
+}
+
+public data AlignedHome [copy] {
+    offset: u32;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data FrameAllocator {
+    cursor: u32;
+    aligned_count: u64;
+    aligned_homes: [AlignedHome; 16];
+}
+
+public data AllocResult [copy] {
+    status: u8;
+    offset: u32;
+}
+
+public data ReturningJobHomes [copy] {
+    status: u8;
+    argument_offset: u32;
+    result_offset: u32;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public machine is_pow2_u16(
+    v: u16
+) -> bool {
+    match v == 0u16 {
+        true -> false,
+        _ -> (v & (v - 1u16)) == 0u16
+    }
+}
+
+public machine is_pow2_u64(
+    v: u64
+) -> bool {
+    match v == 0u64 {
+        true -> false,
+        _ -> (v & (v - 1u64)) == 0u64
+    }
+}
+
+public machine is_borrowed_class(
+    class: u8
+) -> bool {
+    class == VAL_CLASS_BORROWED_REF || class == VAL_CLASS_BORROWED_SCALAR_REF
+}
+
+public machine widest_word(
+    remaining: u32
+) -> u32 {
+    match remaining >= 8u32 {
+        true -> 8u32,
+        _ ->
+            match remaining >= 4u32 {
+                true -> 4u32,
+                _ ->
+                    match remaining >= 2u32 {
+                        true -> 2u32,
+                        _ ->
+                            match remaining >= 1u32 {
+                                true -> 1u32,
+                                _ -> 0u32
+                            }
+                    }
+            }
+    }
+}
+
+public machine allocate_value(
+    alloc: @mutable FrameAllocator,
+    byte_size: u32
+) -> AllocResult {
+    let cur: u64 = alloc.cursor as u64;
+    let rem: u64 = cur % 8u64;
+    let aligned: u64 = match rem == 0u64 {
+        true -> cur,
+        _ -> cur + (8u64 - rem)
+    };
+    let end: u64 = aligned + (byte_size as u64);
+    match end <= 4294967295u64 {
+        true -> {
+            alloc.cursor = end as u32;
+            AllocResult { status: BRIDGE_OK, offset: aligned as u32 }
+        },
+        _ -> AllocResult { status: BRIDGE_ERR_FRAME_OVERFLOW, offset: 0u32 }
+    }
+}
+
+public machine allocate_word(
+    alloc: @mutable FrameAllocator
+) -> AllocResult {
+    allocate_value(alloc, 8u32)
+}
+
+public machine allocate_home(
+    alloc: @mutable FrameAllocator,
+    byte_size: u32,
+    alignment: u16
+) -> AllocResult {
+    match alignment == 0u16 || !is_pow2_u16(alignment) {
+        true -> AllocResult { status: BRIDGE_ERR_UNSUPPORTED, offset: 0u32 },
+        _ -> {
+            let base_align: u64 = match alignment < 8u16 {
+                true -> 8u64,
+                _ ->
+                    match alignment > 16u16 {
+                        true -> 16u64,
+                        _ -> alignment as u64
+                    }
+            };
+            let cur: u64 = alloc.cursor as u64;
+            let rem: u64 = cur % base_align;
+            let offset: u64 = match rem == 0u64 {
+                true -> cur,
+                _ -> cur + (base_align - rem)
+            };
+            let extra: u64 = match alignment > 16u16 {
+                true -> (alignment - 16u16) as u64,
+                _ -> 0u64
+            };
+            let end: u64 = offset + (byte_size as u64) + extra;
+            match end <= 4294967295u64 {
+                false -> AllocResult { status: BRIDGE_ERR_FRAME_OVERFLOW, offset: 0u32 },
+                _ ->
+                    match alignment > 16u16 {
+                        true ->
+                            match alloc.aligned_count < MAX_ALIGNED_HOMES {
+                                true -> {
+                                    let idx: u64 = alloc.aligned_count;
+                                    alloc.aligned_homes[idx] = AlignedHome {
+                                        offset: offset as u32,
+                                        byte_size: byte_size,
+                                        alignment: alignment
+                                    };
+                                    alloc.aligned_count = idx + 1u64;
+                                    alloc.cursor = end as u32;
+                                    AllocResult { status: BRIDGE_OK, offset: offset as u32 }
+                                },
+                                _ -> AllocResult { status: BRIDGE_ERR_FRAME_OVERFLOW, offset: 0u32 }
+                            },
+                        _ -> {
+                            alloc.cursor = end as u32;
+                            AllocResult { status: BRIDGE_OK, offset: offset as u32 }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_memory_access(
+    arch: u8,
+    is_vector: bool,
+    offset: u32,
+    size: u8
+) -> bool {
+    let valid_width: bool = match is_vector {
+        true -> size == 4u8 || size == 8u8 || size == 16u8,
+        _ -> size == 1u8 || size == 2u8 || size == 4u8 || size == 8u8
+    };
+    match !valid_width {
+        true -> false,
+        _ ->
+            match arch == |tp|::ARCH_X86_64 {
+                true -> offset <= 2147483647u32,
+                _ ->
+                    match arch == |tp|::ARCH_AARCH64 {
+                        true ->
+                            match size == 16u8 {
+                                true -> (offset % 16u32) == 0u32,
+                                _ -> true
+                            },
+                        _ -> false
+                    }
+            }
+    }
+}
+
+public machine validate_contiguous_pieces(
+    pieces: @[ValuePiece],
+    expected_byte_size: u32
+) -> u8 {
+    match pieces.length > MAX_VALUE_PIECES {
+        true -> BRIDGE_ERR_UNSUPPORTED,
+        _ -> {
+            mutable sorted: [ValuePiece; 32];
+            insert_all(@mutable sorted, pieces, 0u64);
+            check_cover(@sorted, 0u64, pieces.length, 0u32, expected_byte_size)
+        }
+    }
+
+    machine find_slot(
+        sorted: @[ValuePiece; 32],
+        i: u64,
+        n: u64,
+        voff: u32
+    ) -> u64
+        requires n <= MAX_VALUE_PIECES && i <= n
+        ensures result <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match sorted[i].value_byte_offset > voff {
+                    true -> i,
+                    _ -> find_slot(sorted, i + 1u64, n, voff)
+                },
+            _ -> n
+        }
+    }
+
+    machine shift_right(
+        sorted: @mutable [ValuePiece; 32],
+        slot: u64,
+        pos: u64
+    )
+        requires slot <= pos && pos < MAX_VALUE_PIECES
+        terminates by pos - slot
+    {
+        transition pos > slot {
+            true -> {
+                sorted[pos] = sorted[pos - 1u64];
+                shift_right(sorted, slot, pos - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine insert_all(
+        sorted: @mutable [ValuePiece; 32],
+        pieces: @[ValuePiece],
+        i: u64
+    )
+        requires pieces.length <= MAX_VALUE_PIECES && i <= pieces.length
+        terminates by pieces.length - i
+    {
+        transition i < pieces.length {
+            true -> {
+                let p: ValuePiece = pieces[i];
+                let slot: u64 = find_slot(sorted, 0u64, i, p.value_byte_offset);
+                shift_right(sorted, slot, i);
+                sorted[slot] = p;
+                insert_all(sorted, pieces, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine check_cover(
+        sorted: @[ValuePiece; 32],
+        i: u64,
+        n: u64,
+        end: u32,
+        expected: u32
+    ) -> u8
+        requires n <= MAX_VALUE_PIECES && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let p: ValuePiece = sorted[i];
+                let sz: u32 = p.byte_size as u32;
+                match p.value_byte_offset != end {
+                    true -> BRIDGE_ERR_UNSUPPORTED,
+                    _ ->
+                        match sz > 4294967295u32 - end {
+                            true -> BRIDGE_ERR_FRAME_OVERFLOW,
+                            _ -> check_cover(sorted, i + 1u64, n, end + sz, expected)
+                        }
+                }
+            },
+            _ ->
+                match end == expected {
+                    true -> BRIDGE_OK,
+                    _ -> BRIDGE_ERR_UNSUPPORTED
+                }
+        }
+    }
+}
+
+public machine pack_returning_job_homes(
+    argument: ValueShape,
+    result: ValueShape
+) -> ReturningJobHomes {
+    let err_unsup: ReturningJobHomes = ReturningJobHomes {
+        status: BRIDGE_ERR_UNSUPPORTED,
+        argument_offset: 0u32,
+        result_offset: 0u32,
+        byte_size: 0u32,
+        alignment: 0u16
+    };
+    let s1: PackStep = add_shape(8u32, 8u16, argument);
+    match s1.status != BRIDGE_OK {
+        true -> ReturningJobHomes {
+                status: s1.status,
+                argument_offset: 0u32,
+                result_offset: 0u32,
+                byte_size: 0u32,
+                alignment: 0u16
+            },
+        _ -> {
+            let s2: PackStep = add_shape(s1.end, s1.alignment, result);
+            match s2.status != BRIDGE_OK {
+                true -> ReturningJobHomes {
+                        status: s2.status,
+                        argument_offset: 0u32,
+                        result_offset: 0u32,
+                        byte_size: 0u32,
+                        alignment: 0u16
+                    },
+                _ -> ReturningJobHomes {
+                        status: BRIDGE_OK,
+                        argument_offset: s1.offset,
+                        result_offset: s2.offset,
+                        byte_size: s2.end,
+                        alignment: s2.alignment
+                    }
+            }
+        }
+    }
+
+    machine add_shape(
+        end: u32,
+        cur_align: u16,
+        shape: ValueShape
+    ) -> PackStep {
+        match !shape.present {
+            true -> PackStep {
+                    status: BRIDGE_OK,
+                    offset: end,
+                    end: end,
+                    alignment: cur_align
+                },
+            _ ->
+                match (shape.class != VAL_CLASS_INTEGER && shape.class != VAL_CLASS_FLOAT) || shape.alignment == 0u16 || !is_pow2_u16(shape.alignment)
+                        || shape.byte_size == 0u32 {
+                    true -> PackStep {
+                            status: BRIDGE_ERR_UNSUPPORTED,
+                            offset: 0u32,
+                            end: 0u32,
+                            alignment: 0u16
+                        },
+                    _ -> {
+                        let next_align: u16 = match shape.alignment > cur_align {
+                            true -> shape.alignment,
+                            _ -> cur_align
+                        };
+                        let align_u64: u64 = shape.alignment as u64;
+                        let end_u64: u64 = end as u64;
+                        let rem: u64 = end_u64 % align_u64;
+                        let off: u64 = match rem == 0u64 {
+                            true -> end_u64,
+                            _ -> end_u64 + (align_u64 - rem)
+                        };
+                        let next_end: u64 = off + (shape.byte_size as u64);
+                        match next_end <= 4294967295u64 {
+                            true -> PackStep {
+                                    status: BRIDGE_OK,
+                                    offset: off as u32,
+                                    end: next_end as u32,
+                                    alignment: next_align
+                                },
+                            _ -> PackStep {
+                                    status: BRIDGE_ERR_FRAME_OVERFLOW,
+                                    offset: 0u32,
+                                    end: 0u32,
+                                    alignment: 0u16
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+data PackStep [copy] {
+    status: u8;
+    offset: u32;
+    end: u32;
+    alignment: u16;
+}
+
+public machine returning_job_homes_fit(
+    homes: ReturningJobHomes,
+    base: u64,
+    length: u64
+) -> bool {
+    let align_u64: u64 = homes.alignment as u64;
+    match base == 0u64 || align_u64 == 0u64 {
+        true -> false,
+        _ -> (base % align_u64) == 0u64 && (homes.byte_size as u64) <= length && length <= 18446744073709551615u64 - base
+    }
+}
