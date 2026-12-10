@@ -1,0 +1,2274 @@
+/*
+Stage 00_ingest/00_source-bytes-to-token-stream:
+Zero-Unsafe multi-core parallel SIMD corpus lexer built over `{system}` OS
+threads (`StripThreadHost` / `ThreadHost`), OS virtual memory (`OsPageMemory` +
+`Run<StripWorkerSlot>`), Apple Silicon P/E topology (`performance_concurrency`),
+and `QOS_CLASS_USER_INTERACTIVE` priority hints (`set_current_thread_high_priority`).
+
+Architecture:
+- `ParallelLexPool [linear]` owns 16 heap-allocated `StripWorkerSlot` buffers
+  (36 MiB total, allocated once via `create_pool`, reused across any number of
+  corpus dispatches with zero heap allocations and `minflt = 0/0` in steady state).
+- Supports 1..=16 workers (including 4T P-cores and 10T all-cores on Apple M4):
+  worker 0 runs inline on the calling thread (`worker_count == 1` spawns zero OS
+  threads) and workers `1..workers` inherit the caller's high-priority QoS hint.
+- Each wave partitions files contiguously by byte budget into active worker
+  slots using 64-byte SIMD copies (`u8x16::from_slice` / `store_slice`):
+  - `JOB_DRAIN_COUNT` (0): runs `cursor_drain_count` per file in parallel (up to
+    1 MiB source per worker per wave; 10 MiB/wave at 10T).
+  - `JOB_COMPACT_SOA` (1): runs `lex_compact_soa_packed` per file in parallel,
+    writing `kinds: [u8]` to `scr_buf[0..131072]` and packed `(start | len<<32)`
+    spans to `out_buf[0..1048576]` (up to 131,072 tokens per worker per wave),
+    plus optional parallel per-file FNV-1a token fingerprinting.
+- Produces 100% deterministic, bit-exact per-file token counts, FNV-1a
+  fingerprints, and compact SoA `(kinds, starts, lens)` streams identical to
+  single-threaded `cursor_drain_count` and `lex_compact_soa`.
+*/
+
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+use {system}/strip_pool_state.omg as strip_state;
+use {system}/thread.omg as thread;
+use {system}/virtual_memory.omg as vmem;
+use {system}/worker_pool.omg as worker_pool;
+use representations/ingest.omg as ing;
+use pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as cur00;
+
+public const MAX_PARALLEL_WORKERS: u64 = 16u64;
+public const SLOT_IN_CAP: u64 = 1048576u64;
+public const SLOT_SOA_TOK_CAP: u64 = 131072u64;
+public const SLOT_SOA_SAFE_IN_CAP: u64 = 393216u64;
+public const FILE_TABLE_BASE: u64 = 131072u64;
+public const FILE_RESULT_BASE: u64 = 163840u64;
+public const MAX_FILES_PER_SLOT: u64 = 4096u64;
+
+public const JOB_DRAIN_COUNT: u64 = 0u64;
+public const JOB_COMPACT_SOA: u64 = 1u64;
+
+public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
+public const FNV1A_PRIME: u64 = 1099511628211u64;
+
+public data ParallelLexPool [linear] {
+    s0: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s1: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s2: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s3: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s4: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s5: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s6: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s7: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s8: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s9: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s10: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s11: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s12: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s13: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s14: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s15: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+}
+
+public data ParallelLexSummary [copy] {
+    ok: bool;
+    total_tokens: u64;
+    files_processed: u64;
+    waves: u64;
+    workers_used: u64;
+    fnv1a_fingerprint: u64;
+    err_file: u64;
+    err_pos: u64;
+    overflow: bool;
+}
+
+data WaveState [copy] {
+    cur_file: u64;
+    summary: ParallelLexSummary;
+}
+
+// ---------------------------------------------------------------------------
+// FNV-1a 64-bit token stream fingerprinting (deterministic across 1T / MT)
+// ---------------------------------------------------------------------------
+
+public machine fnv1a_mix_u64(h: u64, v: u64) -> u64 reaches none terminates? {
+    (h ^ v) *% FNV1A_PRIME
+}
+
+public machine fnv1a_token(h: u64, kind: u8, start: u32, len: u32) -> u64 reaches none terminates? {
+    let h1: u64 = (h ^ (kind as u64)) *% FNV1A_PRIME;
+    let h2: u64 = (h1 ^ (start as u64)) *% FNV1A_PRIME;
+    (h2 ^ (len as u64)) *% FNV1A_PRIME
+}
+
+public machine fnv1a_soa_range(
+    kinds: @[u8],
+    starts: @[u32],
+    lens: @[u32],
+    from: u64,
+    count: u64,
+    seed: u64
+) -> u64
+requires from <= kinds.length, count <= kinds.length - from,
+         from <= starts.length, count <= starts.length - from,
+         from <= lens.length, count <= lens.length - from
+reaches none terminates? {
+    walk(kinds, starts, lens, from, from + count, seed)
+
+    machine walk(
+        kinds: @[u8],
+        starts: @[u32],
+        lens: @[u32],
+        i: u64,
+        end: u64,
+        h: u64
+    ) -> u64
+    requires i <= end, end <= kinds.length, end <= starts.length, end <= lens.length
+    reaches none terminates? {
+        transition i < end {
+            true -> step(kinds, starts, lens, i, end, h),
+            _ -> h
+        }
+    }
+
+    machine step(
+        kinds: @[u8],
+        starts: @[u32],
+        lens: @[u32],
+        i: u64,
+        end: u64,
+        h: u64
+    ) -> u64
+    requires i < end, end <= kinds.length, end <= starts.length, end <= lens.length
+    reaches none terminates? {
+        let nh: u64 = fnv1a_token(h, kinds[i], starts[i], lens[i]);
+        walk(kinds, starts, lens, i + 1u64, end, nh)
+    }
+}
+
+public machine fnv1a_packed_range(
+    kinds: @[u8],
+    packed_spans: @[u8],
+    from: u64,
+    count: u64,
+    seed: u64
+) -> u64
+requires from <= kinds.length, count <= kinds.length - from
+reaches none terminates? {
+    let start_off: u64 = from *% 8u64;
+    walk(kinds, packed_spans, from, from + count, start_off, seed)
+
+    machine walk(
+        kinds: @[u8],
+        packed_spans: @[u8],
+        i: u64,
+        end: u64,
+        off: u64,
+        h: u64
+    ) -> u64
+    requires i <= end, end <= kinds.length
+    reaches none terminates? {
+        transition i < end && packed_spans.length >= 8u64 && off <= packed_spans.length - 8u64 {
+            true -> step(kinds, packed_spans, i, end, off, h),
+            _ -> h
+        }
+    }
+
+    machine step(
+        kinds: @[u8],
+        packed_spans: @[u8],
+        i: u64,
+        end: u64,
+        off: u64,
+        h: u64
+    ) -> u64
+    requires i < end, end <= kinds.length, packed_spans.length >= 8u64, off <= packed_spans.length - 8u64
+    reaches none terminates? {
+        let sp: u64 = |bytes|::load_u64_le(packed_spans, off);
+        let st: u32 = (sp % 4294967296u64) as u32;
+        let ln: u32 = ((sp >> 32u64) % 4294967296u64) as u32;
+        let nh: u64 = fnv1a_token(h, kinds[i], st, ln);
+        walk(kinds, packed_spans, i + 1u64, end, off + 8u64, nh)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fast 64-byte SIMD slice copy (zero Unsafe, statically proved bounds)
+// ---------------------------------------------------------------------------
+
+public machine copy_bytes_simd(
+    dst: @mutable [u8],
+    dst_off: u64,
+    src: @[u8],
+    src_off: u64,
+    n: u64
+)
+requires dst_off <= dst.length, n <= dst.length - dst_off,
+         src_off <= src.length, n <= src.length - src_off
+reaches none terminates? {
+    loop64(dst, src, dst_off, src_off, n)
+
+    machine loop64(
+        dst: @mutable [u8],
+        src: @[u8],
+        doff: u64,
+        soff: u64,
+        rem: u64
+    )
+    requires doff <= dst.length, rem <= dst.length - doff,
+             soff <= src.length, rem <= src.length - soff
+    reaches none terminates? {
+        transition rem >= 64u64 && dst.length >= 64u64 && doff <= dst.length - 64u64 && src.length >= 64u64 && soff <= src.length - 64u64 {
+            true -> step64(dst, src, doff, soff, rem),
+            _ -> loop16(dst, src, doff, soff, rem)
+        }
+    }
+
+    machine step64(
+        dst: @mutable [u8],
+        src: @[u8],
+        doff: u64,
+        soff: u64,
+        rem: u64
+    )
+    requires rem >= 64u64, dst.length >= 64u64, doff <= dst.length - 64u64, rem <= dst.length - doff,
+             src.length >= 64u64, soff <= src.length - 64u64, rem <= src.length - soff
+    reaches none terminates? {
+        let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, soff);
+        let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, soff + 16u64);
+        let v2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, soff + 32u64);
+        let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, soff + 48u64);
+        |u8x16|::store_slice(dst, doff, @v0);
+        |u8x16|::store_slice(dst, doff + 16u64, @v1);
+        |u8x16|::store_slice(dst, doff + 32u64, @v2);
+        |u8x16|::store_slice(dst, doff + 48u64, @v3);
+        loop64(dst, src, doff + 64u64, soff + 64u64, rem - 64u64)
+    }
+
+    machine loop16(
+        dst: @mutable [u8],
+        src: @[u8],
+        doff: u64,
+        soff: u64,
+        rem: u64
+    )
+    requires doff <= dst.length, rem <= dst.length - doff,
+             soff <= src.length, rem <= src.length - soff
+    reaches none terminates? {
+        transition rem >= 16u64 && dst.length >= 16u64 && doff <= dst.length - 16u64 && src.length >= 16u64 && soff <= src.length - 16u64 {
+            true -> step16(dst, src, doff, soff, rem),
+            _ -> tail1(dst, src, doff, soff, rem)
+        }
+    }
+
+    machine step16(
+        dst: @mutable [u8],
+        src: @[u8],
+        doff: u64,
+        soff: u64,
+        rem: u64
+    )
+    requires rem >= 16u64, dst.length >= 16u64, doff <= dst.length - 16u64, rem <= dst.length - doff,
+             src.length >= 16u64, soff <= src.length - 16u64, rem <= src.length - soff
+    reaches none terminates? {
+        let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, soff);
+        |u8x16|::store_slice(dst, doff, @v);
+        loop16(dst, src, doff + 16u64, soff + 16u64, rem - 16u64)
+    }
+
+    machine tail1(
+        dst: @mutable [u8],
+        src: @[u8],
+        doff: u64,
+        soff: u64,
+        rem: u64
+    )
+    requires doff <= dst.length, rem <= dst.length - doff,
+             soff <= src.length, rem <= src.length - soff
+    reaches none terminates? {
+        transition rem > 0u64 && doff < dst.length && soff < src.length {
+            true -> step1(dst, src, doff, soff, rem),
+            _ -> noop()
+        }
+    }
+
+    machine step1(
+        dst: @mutable [u8],
+        src: @[u8],
+        doff: u64,
+        soff: u64,
+        rem: u64
+    )
+    requires rem > 0u64, doff < dst.length, rem <= dst.length - doff,
+             soff < src.length, rem <= src.length - soff
+    reaches none terminates? {
+        dst[doff] = src[soff];
+        tail1(dst, src, doff + 1u64, soff + 1u64, rem - 1u64)
+    }
+
+    machine noop() reaches none {}
+}
+
+// ---------------------------------------------------------------------------
+// Per-worker slot execution (reaches none — callable on OS threads or inline)
+// ---------------------------------------------------------------------------
+
+public machine execute_lex_slot(slot: @mutable |strip_state|::StripWorkerSlot)
+reaches none terminates? {
+    let raw_files: u64 = slot.params[0u64];
+    let file_count: u64 = match raw_files <= MAX_FILES_PER_SLOT {
+        true -> raw_files,
+        _ -> MAX_FILES_PER_SLOT
+    };
+    let compute_hash: bool = slot.params[1u64] != 0u64;
+    slot.result_len = 0u64;
+    slot.status = 0u64;
+    slot.params[2u64] = 0u64;
+    slot.params[3u64] = 0u64;
+    transition slot.job_kind == JOB_COMPACT_SOA {
+        true -> run_soa_files(slot, file_count, compute_hash, 0u64, 0u64),
+        _ -> run_drain_files(slot, file_count, 0u64, 0u64)
+    }
+
+    machine run_drain_files(
+        slot: @mutable |strip_state|::StripWorkerSlot,
+        file_count: u64,
+        f: u64,
+        total_toks: u64
+    )
+    requires file_count <= MAX_FILES_PER_SLOT, f <= file_count
+    reaches none terminates? {
+        transition f < file_count {
+            true -> step_drain(slot, file_count, f, total_toks),
+            _ -> finish_slot(slot, total_toks)
+        }
+    }
+
+    machine step_drain(
+        slot: @mutable |strip_state|::StripWorkerSlot,
+        file_count: u64,
+        f: u64,
+        total_toks: u64
+    )
+    requires file_count <= MAX_FILES_PER_SLOT, f < file_count
+    reaches none terminates? {
+        let entry: u64 = |bytes|::load_u64_le(@slot.scr_buf[..], FILE_TABLE_BASE + f * 8u64);
+        let lstart: u64 = entry % 4294967296u64;
+        let flen: u64 = (entry >> 32u64) % 4294967296u64;
+        let res_off: u64 = FILE_RESULT_BASE + f * 24u64;
+        transition lstart <= SLOT_IN_CAP && flen <= SLOT_IN_CAP - lstart {
+            true -> {
+                let c: |ing|::TokenCursor = |cur00|::cursor_drain_count(@slot.in_buf[..], lstart, lstart + flen);
+                let cnt: u64 = c.tokens_yielded as u64;
+                let rel_err: u64 = match c.err && c.err_pos >= lstart {
+                    true -> c.err_pos - lstart,
+                    _ -> 0u64
+                };
+                let flag: u64 = match c.err { true -> 1u64, _ -> 0u64 };
+                let scr: @mutable [u8] = @mutable slot.scr_buf[..];
+                |bytes|::store_u64_le(scr, res_off, cnt);
+                |bytes|::store_u64_le(scr, res_off + 8u64, rel_err);
+                |bytes|::store_u64_le(scr, res_off + 16u64, flag);
+                record_err(slot, flag, f, rel_err);
+                run_drain_files(slot, file_count, f + 1u64, total_toks +% cnt)
+            },
+            _ -> {
+                let scr: @mutable [u8] = @mutable slot.scr_buf[..];
+                |bytes|::store_u64_le(scr, res_off, 0u64);
+                |bytes|::store_u64_le(scr, res_off + 8u64, 0u64);
+                |bytes|::store_u64_le(scr, res_off + 16u64, 1u64);
+                record_err(slot, 1u64, f, 0u64);
+                run_drain_files(slot, file_count, f + 1u64, total_toks)
+            }
+        }
+    }
+
+    machine run_soa_files(
+        slot: @mutable |strip_state|::StripWorkerSlot,
+        file_count: u64,
+        compute_hash: bool,
+        f: u64,
+        tok_off: u64
+    )
+    requires file_count <= MAX_FILES_PER_SLOT, f <= file_count, tok_off <= SLOT_SOA_TOK_CAP
+    reaches none terminates? {
+        transition f < file_count {
+            true -> step_soa(slot, file_count, compute_hash, f, tok_off),
+            _ -> finish_slot(slot, tok_off)
+        }
+    }
+
+    machine step_soa(
+        slot: @mutable |strip_state|::StripWorkerSlot,
+        file_count: u64,
+        compute_hash: bool,
+        f: u64,
+        tok_off: u64
+    )
+    requires file_count <= MAX_FILES_PER_SLOT, f < file_count, tok_off <= SLOT_SOA_TOK_CAP
+    reaches none terminates? {
+        let entry: u64 = |bytes|::load_u64_le(@slot.scr_buf[..], FILE_TABLE_BASE + f * 8u64);
+        let lstart: u64 = entry % 4294967296u64;
+        let flen: u64 = (entry >> 32u64) % 4294967296u64;
+        let res_off: u64 = FILE_RESULT_BASE + f * 24u64;
+        transition lstart <= SLOT_IN_CAP && flen <= SLOT_IN_CAP - lstart {
+            true -> lex_one_soa(slot, file_count, compute_hash, f, tok_off, lstart, flen, res_off),
+            _ -> {
+                let scr: @mutable [u8] = @mutable slot.scr_buf[..];
+                |bytes|::store_u64_le(scr, res_off, 0u64);
+                |bytes|::store_u64_le(scr, res_off + 8u64, 0u64);
+                |bytes|::store_u64_le(scr, res_off + 16u64, 1u64);
+                record_err(slot, 1u64, f, 0u64);
+                run_soa_files(slot, file_count, compute_hash, f + 1u64, tok_off)
+            }
+        }
+    }
+
+    machine lex_one_soa(
+        slot: @mutable |strip_state|::StripWorkerSlot,
+        file_count: u64,
+        compute_hash: bool,
+        f: u64,
+        tok_off: u64,
+        lstart: u64,
+        flen: u64,
+        res_off: u64
+    )
+    requires file_count <= MAX_FILES_PER_SLOT, f < file_count,
+             tok_off <= SLOT_SOA_TOK_CAP,
+             lstart <= SLOT_IN_CAP, flen <= SLOT_IN_CAP - lstart,
+             res_off <= 262120u64
+    reaches none terminates? {
+        let span_byte_off: u64 = tok_off * 8u64;
+        let r: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(
+            @slot.in_buf[lstart..(lstart + flen)],
+            0u64,
+            flen,
+            @mutable slot.scr_buf[tok_off..SLOT_SOA_TOK_CAP],
+            @mutable slot.out_buf[span_byte_off..SLOT_IN_CAP]
+        );
+        let safe_cnt: u64 = match r.count <= SLOT_SOA_TOK_CAP - tok_off {
+            true -> r.count,
+            _ -> SLOT_SOA_TOK_CAP - tok_off
+        };
+        let scr_ro: @[u8] = @slot.scr_buf[..];
+        let fhash: u64 = match r.ok && compute_hash && tok_off <= scr_ro.length && safe_cnt <= scr_ro.length - tok_off {
+            true -> fnv1a_packed_range(scr_ro, @slot.out_buf[..], tok_off, safe_cnt, FNV1A_OFFSET_BASIS),
+            _ -> match r.ok {
+                true -> FNV1A_OFFSET_BASIS,
+                _ -> r.err_pos
+            }
+        };
+        let flag: u64 = match r.ok {
+            true -> 0u64,
+            _ -> match r.overflow { true -> 2u64, _ -> 1u64 }
+        };
+        let scr: @mutable [u8] = @mutable slot.scr_buf[..];
+        |bytes|::store_u64_le(scr, res_off, safe_cnt);
+        |bytes|::store_u64_le(scr, res_off + 8u64, fhash);
+        |bytes|::store_u64_le(scr, res_off + 16u64, flag);
+        record_err(slot, flag, f, r.err_pos);
+        run_soa_files(slot, file_count, compute_hash, f + 1u64, tok_off + safe_cnt)
+    }
+
+    machine record_err(
+        slot: @mutable |strip_state|::StripWorkerSlot,
+        flag: u64,
+        f: u64,
+        err_pos: u64
+    ) reaches none {
+        transition flag != 0u64 && slot.status == 0u64 {
+            true -> {
+                slot.status = flag;
+                slot.params[2u64] = f;
+                slot.params[3u64] = err_pos;
+            },
+            _ -> noop()
+        }
+    }
+
+    machine finish_slot(slot: @mutable |strip_state|::StripWorkerSlot, total_toks: u64) reaches none {
+        slot.result_len = total_toks;
+    }
+
+    machine noop() reaches none {}
+}
+
+// Concrete `{system}` `StripWorkerTask` provider for multi-core SIMD lexing.
+// Applications and tests select this provider in `build.omg`:
+//   Build::select_provider::<|strip_state|::StripWorkerTask, |par_lex|::ParallelLexStripTask>(builder, target);
+public ParallelLexStripTask satisfies |strip_state|::StripWorkerTask {
+    machine run(slot: @mutable |strip_state|::StripWorkerSlot)
+    reaches none terminates? {
+        execute_lex_slot(slot);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pool lifecycle & core topology queries
+// ---------------------------------------------------------------------------
+
+public machine default_worker_count() -> u64
+reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
+crashes? Trap crashes? Abort {
+    let raw: u64 = |worker_pool|::performance_concurrency();
+    clamp_workers(raw)
+}
+
+public machine all_cores_worker_count() -> u64
+reaches |core_wait|::WaitWake
+crashes? Trap crashes? Abort {
+    let raw: u64 = |worker_pool|::hardware_concurrency();
+    clamp_workers(raw)
+}
+
+machine clamp_workers(req: u64) -> u64
+ensures result >= 1u64 && result <= MAX_PARALLEL_WORKERS
+reaches none {
+    let lo: u64 = match req == 0u64 { true -> 1u64, _ -> req };
+    match lo > MAX_PARALLEL_WORKERS { true -> MAX_PARALLEL_WORKERS, _ -> lo }
+}
+
+public machine create_pool() -> ParallelLexPool
+reaches |vmem|::OsPageMemory
+crashes? Trap crashes? Abort {
+    let slot_bytes: u64 = size_of::<|strip_state|::StripWorkerSlot>();
+    let r0: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r1: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r2: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r3: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r4: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r5: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r6: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r7: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r8: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r9: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r10: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r11: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r12: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r13: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r14: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r15: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    ParallelLexPool {
+        s0: move r0, s1: move r1, s2: move r2, s3: move r3,
+        s4: move r4, s5: move r5, s6: move r6, s7: move r7,
+        s8: move r8, s9: move r9, s10: move r10, s11: move r11,
+        s12: move r12, s13: move r13, s14: move r14, s15: move r15
+    }
+
+    machine alloc_slot(slot_bytes: u64)
+        -> |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>
+    reaches |vmem|::OsPageMemory
+    crashes? Trap crashes? Abort {
+        transition |vmem|::VirtualMemoryHost::try_allocate(slot_bytes) {
+            |vmem|::VirtualMemoryResult::Ok { extent } -> |run|::Run::initialize_zeroed::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(move extent),
+            _ -> { crash Trap; }
+        }
+    }
+}
+
+public machine destroy_pool(pool: ParallelLexPool)
+reaches |vmem|::OsPageMemory
+crashes? Trap crashes? Abort {
+    let { s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15 } = move pool;
+    free_slot(move s0); free_slot(move s1); free_slot(move s2); free_slot(move s3);
+    free_slot(move s4); free_slot(move s5); free_slot(move s6); free_slot(move s7);
+    free_slot(move s8); free_slot(move s9); free_slot(move s10); free_slot(move s11);
+    free_slot(move s12); free_slot(move s13); free_slot(move s14); free_slot(move s15);
+
+    machine free_slot(
+        r: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>
+    )
+    reaches |vmem|::OsPageMemory
+    crashes? Trap crashes? Abort {
+        let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+            |run|::Run::retire_plain::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(move r);
+        |vmem|::VirtualMemoryHost::deallocate(move ext);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Wave staging and parallel dispatch helpers
+// ---------------------------------------------------------------------------
+
+// Packs a contiguous range of files `[next_file, ...)` into `slot` up to
+// `byte_budget` bytes (never exceeding `max_slot_bytes` or `MAX_FILES_PER_SLOT`),
+// always taking at least 1 file if it fits in `max_slot_bytes`.
+// Returns the updated `next_file` index.
+public machine pack_files_into_slot(
+    slot: @mutable |strip_state|::StripWorkerSlot,
+    corpus: @[u8],
+    file_starts: @[u64],
+    file_lens: @[u64],
+    file_count: u64,
+    next_file: u64,
+    byte_budget: u64,
+    max_slot_bytes: u64,
+    job_kind: u64,
+    compute_hash: bool
+) -> u64
+requires file_count <= file_starts.length, file_count <= file_lens.length,
+         next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
+ensures result >= next_file && result <= file_count
+reaches none terminates? {
+    slot.job_kind = job_kind;
+    slot.params[0u64] = 0u64;
+    slot.params[1u64] = match compute_hash { true -> 1u64, _ -> 0u64 };
+    slot.in_len = 0u64;
+    slot.result_len = 0u64;
+    slot.status = 0u64;
+    pack_loop(slot, corpus, file_starts, file_lens, file_count, next_file, 0u64, 0u64, byte_budget, max_slot_bytes)
+
+    machine pack_loop(
+        slot: @mutable |strip_state|::StripWorkerSlot,
+        corpus: @[u8],
+        file_starts: @[u64],
+        file_lens: @[u64],
+        file_count: u64,
+        idx: u64,
+        packed_files: u64,
+        used_bytes: u64,
+        byte_budget: u64,
+        max_slot_bytes: u64
+    ) -> u64
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             idx <= file_count, packed_files <= MAX_FILES_PER_SLOT,
+             used_bytes <= max_slot_bytes, max_slot_bytes <= SLOT_IN_CAP
+    ensures result >= idx && result <= file_count
+    reaches none terminates? {
+        transition idx < file_count && packed_files < MAX_FILES_PER_SLOT {
+            true -> try_pack_one(slot, corpus, file_starts, file_lens, file_count, idx, packed_files, used_bytes, byte_budget, max_slot_bytes),
+            _ -> finish_pack(slot, idx, packed_files, used_bytes)
+        }
+    }
+
+    machine try_pack_one(
+        slot: @mutable |strip_state|::StripWorkerSlot,
+        corpus: @[u8],
+        file_starts: @[u64],
+        file_lens: @[u64],
+        file_count: u64,
+        idx: u64,
+        packed_files: u64,
+        used_bytes: u64,
+        byte_budget: u64,
+        max_slot_bytes: u64
+    ) -> u64
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             idx < file_count, packed_files < MAX_FILES_PER_SLOT,
+             used_bytes <= max_slot_bytes, max_slot_bytes <= SLOT_IN_CAP
+    ensures result >= idx && result <= file_count
+    reaches none terminates? {
+        let fstart: u64 = file_starts[idx];
+        let flen: u64 = file_lens[idx];
+        let fits_cap: bool = flen <= max_slot_bytes - used_bytes
+            && flen <= SLOT_IN_CAP - used_bytes
+            && fstart <= corpus.length
+            && flen <= corpus.length - fstart;
+        let fits_budget: bool = packed_files == 0u64 || (used_bytes <= byte_budget && flen <= byte_budget - used_bytes);
+        transition fits_cap && fits_budget {
+            true -> {
+                copy_bytes_simd(@mutable slot.in_buf[..], used_bytes, corpus, fstart, flen);
+                let entry: u64 = (used_bytes % 4294967296u64) | ((flen % 4294967296u64) <<% 32u64);
+                let scr: @mutable [u8] = @mutable slot.scr_buf[..];
+                |bytes|::store_u64_le(scr, FILE_TABLE_BASE + packed_files * 8u64, entry);
+                pack_loop(slot, corpus, file_starts, file_lens, file_count, idx + 1u64, packed_files + 1u64, used_bytes + flen, byte_budget, max_slot_bytes)
+            },
+            _ -> finish_pack(slot, idx, packed_files, used_bytes)
+        }
+    }
+
+    machine finish_pack(
+        slot: @mutable |strip_state|::StripWorkerSlot,
+        idx: u64,
+        packed_files: u64,
+        used_bytes: u64
+    ) -> u64
+    ensures result == idx
+    reaches none {
+        slot.params[0u64] = packed_files;
+        slot.in_len = used_bytes;
+        idx
+    }
+}
+
+// Compute the remaining byte volume starting at `from_file` (capped to
+// `workers * max_slot_bytes`) so a wave divides bytes evenly across `workers`.
+machine wave_byte_budget(
+    file_lens: @[u64],
+    file_count: u64,
+    from_file: u64,
+    workers: u64,
+    max_slot_bytes: u64
+) -> u64
+requires file_count <= file_lens.length, from_file <= file_count, workers >= 1u64, max_slot_bytes <= SLOT_IN_CAP
+reaches none terminates? {
+    let cap_total: u64 = workers *% max_slot_bytes;
+    let total: u64 = sum_rem(file_lens, file_count, from_file, 0u64, cap_total);
+    let raw: u64 = (total +% (workers - 1u64)) / workers;
+    match raw > max_slot_bytes {
+        true -> max_slot_bytes,
+        _ -> match raw == 0u64 { true -> 1u64, _ -> raw }
+    }
+
+    machine sum_rem(
+        file_lens: @[u64],
+        file_count: u64,
+        i: u64,
+        acc: u64,
+        cap_total: u64
+    ) -> u64
+    requires file_count <= file_lens.length, i <= file_count
+    reaches none terminates? {
+        transition i < file_count && acc < cap_total {
+            true -> sum_rem(file_lens, file_count, i + 1u64, acc +% file_lens[i], cap_total),
+            _ -> match acc > cap_total { true -> cap_total, _ -> acc }
+        }
+    }
+}
+
+// Dispatches all active pre-staged slots `0..active_workers` in parallel:
+// workers `1..active_workers` run on OS threads (inheriting the caller's
+// `QOS_CLASS_USER_INTERACTIVE` priority hint on Darwin), worker 0 runs inline
+// on the calling thread, and all spawned workers are joined before returning.
+public machine dispatch_staged_wave(
+    pool: @mutable ParallelLexPool,
+    active_workers: u64
+)
+blocks?
+terminates?
+reaches |core_wait|::WaitWake
+crashes? Trap crashes? Abort {
+    let _qos: bool = |thread|::set_current_thread_high_priority();
+    let w: u64 = match active_workers > MAX_PARALLEL_WORKERS {
+        true -> MAX_PARALLEL_WORKERS,
+        _ -> active_workers
+    };
+    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s15);
+
+    let h1: u64 = maybe_spawn(sl1, 1u64, w);
+    let h2: u64 = maybe_spawn(sl2, 2u64, w);
+    let h3: u64 = maybe_spawn(sl3, 3u64, w);
+    let h4: u64 = maybe_spawn(sl4, 4u64, w);
+    let h5: u64 = maybe_spawn(sl5, 5u64, w);
+    let h6: u64 = maybe_spawn(sl6, 6u64, w);
+    let h7: u64 = maybe_spawn(sl7, 7u64, w);
+    let h8: u64 = maybe_spawn(sl8, 8u64, w);
+    let h9: u64 = maybe_spawn(sl9, 9u64, w);
+    let h10: u64 = maybe_spawn(sl10, 10u64, w);
+    let h11: u64 = maybe_spawn(sl11, 11u64, w);
+    let h12: u64 = maybe_spawn(sl12, 12u64, w);
+    let h13: u64 = maybe_spawn(sl13, 13u64, w);
+    let h14: u64 = maybe_spawn(sl14, 14u64, w);
+    let h15: u64 = maybe_spawn(sl15, 15u64, w);
+
+    // Run worker 0 inline on the calling thread.
+    run_inline_slot(sl0, 0u64, w);
+
+    // Join all spawned worker threads before returning.
+    blocks? |thread|::ThreadHost::join_worker(h1);
+    blocks? |thread|::ThreadHost::join_worker(h2);
+    blocks? |thread|::ThreadHost::join_worker(h3);
+    blocks? |thread|::ThreadHost::join_worker(h4);
+    blocks? |thread|::ThreadHost::join_worker(h5);
+    blocks? |thread|::ThreadHost::join_worker(h6);
+    blocks? |thread|::ThreadHost::join_worker(h7);
+    blocks? |thread|::ThreadHost::join_worker(h8);
+    blocks? |thread|::ThreadHost::join_worker(h9);
+    blocks? |thread|::ThreadHost::join_worker(h10);
+    blocks? |thread|::ThreadHost::join_worker(h11);
+    blocks? |thread|::ThreadHost::join_worker(h12);
+    blocks? |thread|::ThreadHost::join_worker(h13);
+    blocks? |thread|::ThreadHost::join_worker(h14);
+    blocks? |thread|::ThreadHost::join_worker(h15);
+
+    machine maybe_spawn(
+        sl: @mutable [|strip_state|::StripWorkerSlot],
+        wid: u64,
+        active: u64
+    ) -> u64
+    terminates?
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        transition wid < active && sl.length > 0u64 {
+            true -> spawn_active(@mutable sl[0u64]),
+            _ -> 0u64
+        }
+
+        machine spawn_active(slot: @mutable |strip_state|::StripWorkerSlot) -> u64
+        terminates?
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            transition slot.params[0u64] > 0u64 {
+                true -> do_spawn(slot),
+                _ -> 0u64
+            }
+        }
+
+        machine do_spawn(slot: @mutable |strip_state|::StripWorkerSlot) -> u64
+        terminates?
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            let h: u64 = |thread|::StripThreadHost::spawn_strip_worker(slot);
+            transition h == 0u64 {
+                true -> run_fallback(slot),
+                _ -> h
+            }
+        }
+
+        machine run_fallback(slot: @mutable |strip_state|::StripWorkerSlot) -> u64
+        reaches none terminates? {
+            |strip_state|::run_strip_worker(slot);
+            0u64
+        }
+    }
+
+    machine run_inline_slot(
+        sl: @mutable [|strip_state|::StripWorkerSlot],
+        wid: u64,
+        active: u64
+    )
+    reaches none terminates? {
+        transition wid < active && sl.length > 0u64 {
+            true -> run_if_nonempty(@mutable sl[0u64]),
+            _ -> noop()
+        }
+
+        machine run_if_nonempty(slot: @mutable |strip_state|::StripWorkerSlot)
+        reaches none terminates? {
+            |strip_state|::run_strip_worker(slot);
+        }
+
+        machine noop() reaches none {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public corpus parallel lexing APIs (drain-count & compact SoA)
+// ---------------------------------------------------------------------------
+
+// Parallel SIMD drain-count across `file_count` files in `corpus`.
+// Writes exact per-file token counts into `out_counts[0..file_count]` and
+// returns aggregate `ParallelLexSummary`.
+public machine lex_corpus_drain_parallel(
+    pool: @mutable ParallelLexPool,
+    corpus: @[u8],
+    file_starts: @[u64],
+    file_lens: @[u64],
+    file_count: u64,
+    requested_workers: u64,
+    out_counts: @mutable [u64]
+) -> ParallelLexSummary
+requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length
+blocks?
+terminates?
+reaches |core_wait|::WaitWake
+crashes? Trap crashes? Abort {
+    let workers: u64 = clamp_workers(requested_workers);
+    let init: WaveState = WaveState { cur_file: 0u64, summary: ParallelLexSummary {
+        ok: true,
+        total_tokens: 0u64,
+        files_processed: file_count,
+        waves: 0u64,
+        workers_used: workers,
+        fnv1a_fingerprint: FNV1A_OFFSET_BASIS,
+        err_file: 0u64,
+        err_pos: 0u64,
+        overflow: false
+    } };
+    let done: WaveState = blocks? run64(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, init);
+    done.summary
+
+    machine run64(
+        pool: @mutable ParallelLexPool, corpus: @[u8], file_starts: @[u64], file_lens: @[u64],
+        file_count: u64, workers: u64, out_counts: @mutable [u64], st: WaveState
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks? terminates? reaches |core_wait|::WaitWake crashes? Trap crashes? Abort {
+        let s1: WaveState = blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, st);
+        let s2: WaveState = blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s1);
+        let s3: WaveState = blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s2);
+        blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s3)
+    }
+
+    machine run16(
+        pool: @mutable ParallelLexPool, corpus: @[u8], file_starts: @[u64], file_lens: @[u64],
+        file_count: u64, workers: u64, out_counts: @mutable [u64], st: WaveState
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks? terminates? reaches |core_wait|::WaitWake crashes? Trap crashes? Abort {
+        let s1: WaveState = blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, st);
+        let s2: WaveState = blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s1);
+        let s3: WaveState = blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s2);
+        blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s3)
+    }
+
+    machine run4(
+        pool: @mutable ParallelLexPool, corpus: @[u8], file_starts: @[u64], file_lens: @[u64],
+        file_count: u64, workers: u64, out_counts: @mutable [u64], st: WaveState
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks? terminates? reaches |core_wait|::WaitWake crashes? Trap crashes? Abort {
+        let s1: WaveState = blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, st);
+        let s2: WaveState = blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s1);
+        let s3: WaveState = blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s2);
+        blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s3)
+    }
+
+    machine run1(
+        pool: @mutable ParallelLexPool, corpus: @[u8], file_starts: @[u64], file_lens: @[u64],
+        file_count: u64, workers: u64, out_counts: @mutable [u64], st: WaveState
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks? terminates? reaches |core_wait|::WaitWake crashes? Trap crashes? Abort {
+        transition st.cur_file < file_count {
+            true -> blocks? dispatch_one_drain(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, st.cur_file, st.summary),
+            _ -> st
+        }
+    }
+
+    machine dispatch_one_drain(
+        pool: @mutable ParallelLexPool,
+        corpus: @[u8],
+        file_starts: @[u64],
+        file_lens: @[u64],
+        file_count: u64,
+        workers: u64,
+        out_counts: @mutable [u64],
+        cur_file: u64,
+        acc: ParallelLexSummary
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, cur_file < file_count,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks?
+    terminates?
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, SLOT_IN_CAP);
+        mutable w_starts: [u64; 16];
+        let next_f: u64 = stage_all_workers(pool, 0u64, workers, corpus, file_starts, file_lens, file_count, cur_file, budget, SLOT_IN_CAP, JOB_DRAIN_COUNT, false, @mutable w_starts);
+
+        blocks? dispatch_staged_wave(pool, workers);
+
+        mutable total_toks: u64 = acc.total_tokens;
+        mutable ok: bool = acc.ok;
+        mutable err_file: u64 = acc.err_file;
+        mutable err_pos: u64 = acc.err_pos;
+        gather_drain_all(pool, workers, @w_starts, file_count, out_counts, @mutable total_toks, @mutable ok, @mutable err_file, @mutable err_pos);
+        let next_acc: ParallelLexSummary = ParallelLexSummary {
+            ok: ok,
+            total_tokens: total_toks,
+            files_processed: acc.files_processed,
+            waves: acc.waves +% 1u64,
+            workers_used: acc.workers_used,
+            fnv1a_fingerprint: acc.fnv1a_fingerprint,
+            err_file: err_file,
+            err_pos: err_pos,
+            overflow: acc.overflow
+        };
+        let adv: u64 = match next_f > cur_file { true -> next_f, _ -> cur_file + 1u64 };
+        WaveState { cur_file: adv, summary: next_acc }
+    }
+}
+
+// Parallel SIMD compact SoA lexer across `file_count` files in `corpus`.
+// Writes per-file token counts to `out_counts[0..file_count]`, per-file FNV-1a
+// hashes to `out_hashes[0..file_count]` (when `compute_hash == true`), and
+// contiguous token streams to `(out_kinds, out_starts, out_lens)` in exact
+// file order. Also returns the corpus-wide sequential FNV-1a fingerprint
+// identical to single-threaded `lex_compact_soa`.
+public machine lex_corpus_soa_parallel(
+    pool: @mutable ParallelLexPool,
+    corpus: @[u8],
+    file_starts: @[u64],
+    file_lens: @[u64],
+    file_count: u64,
+    requested_workers: u64,
+    compute_hash: bool,
+    out_counts: @mutable [u64],
+    out_hashes: @mutable [u64],
+    out_kinds: @mutable [u8],
+    out_starts: @mutable [u32],
+    out_lens: @mutable [u32]
+) -> ParallelLexSummary
+requires file_count <= file_starts.length, file_count <= file_lens.length,
+         file_count <= out_counts.length, file_count <= out_hashes.length
+blocks?
+terminates?
+reaches |core_wait|::WaitWake
+crashes? Trap crashes? Abort {
+    let workers: u64 = clamp_workers(requested_workers);
+    let c1: u64 = match out_kinds.length < out_starts.length { true -> out_kinds.length, _ -> out_starts.length };
+    let tok_cap: u64 = match c1 < out_lens.length { true -> c1, _ -> out_lens.length };
+    let init: WaveState = WaveState { cur_file: 0u64, summary: ParallelLexSummary {
+        ok: true,
+        total_tokens: 0u64,
+        files_processed: file_count,
+        waves: 0u64,
+        workers_used: workers,
+        fnv1a_fingerprint: FNV1A_OFFSET_BASIS,
+        err_file: 0u64,
+        err_pos: 0u64,
+        overflow: false
+    } };
+    let done_ws: WaveState = blocks? run64(
+        pool, corpus, file_starts, file_lens, file_count, workers, compute_hash,
+        out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, init
+    );
+    let done: ParallelLexSummary = done_ws.summary;
+    let corpus_hash: u64 = match done.ok && compute_hash && done.total_tokens <= tok_cap {
+        true -> fnv1a_soa_range(@out_kinds[..], @out_starts[..], @out_lens[..], 0u64, done.total_tokens, FNV1A_OFFSET_BASIS),
+        _ -> FNV1A_OFFSET_BASIS
+    };
+    ParallelLexSummary {
+        ok: done.ok,
+        total_tokens: done.total_tokens,
+        files_processed: done.files_processed,
+        waves: done.waves,
+        workers_used: done.workers_used,
+        fnv1a_fingerprint: corpus_hash,
+        err_file: done.err_file,
+        err_pos: done.err_pos,
+        overflow: done.overflow
+    }
+
+    machine run64(
+        pool: @mutable ParallelLexPool, corpus: @[u8], file_starts: @[u64], file_lens: @[u64],
+        file_count: u64, workers: u64, compute_hash: bool,
+        out_counts: @mutable [u64], out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8], out_starts: @mutable [u32], out_lens: @mutable [u32],
+        tok_cap: u64, st: WaveState
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, file_count <= out_hashes.length,
+             tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks? terminates? reaches |core_wait|::WaitWake crashes? Trap crashes? Abort {
+        let s1: WaveState = blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, st);
+        let s2: WaveState = blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, s1);
+        let s3: WaveState = blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, s2);
+        blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, s3)
+    }
+
+    machine run16(
+        pool: @mutable ParallelLexPool, corpus: @[u8], file_starts: @[u64], file_lens: @[u64],
+        file_count: u64, workers: u64, compute_hash: bool,
+        out_counts: @mutable [u64], out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8], out_starts: @mutable [u32], out_lens: @mutable [u32],
+        tok_cap: u64, st: WaveState
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, file_count <= out_hashes.length,
+             tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks? terminates? reaches |core_wait|::WaitWake crashes? Trap crashes? Abort {
+        let s1: WaveState = blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, st);
+        let s2: WaveState = blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, s1);
+        let s3: WaveState = blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, s2);
+        blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, s3)
+    }
+
+    machine run4(
+        pool: @mutable ParallelLexPool, corpus: @[u8], file_starts: @[u64], file_lens: @[u64],
+        file_count: u64, workers: u64, compute_hash: bool,
+        out_counts: @mutable [u64], out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8], out_starts: @mutable [u32], out_lens: @mutable [u32],
+        tok_cap: u64, st: WaveState
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, file_count <= out_hashes.length,
+             tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks? terminates? reaches |core_wait|::WaitWake crashes? Trap crashes? Abort {
+        let s1: WaveState = blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, st);
+        let s2: WaveState = blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, s1);
+        let s3: WaveState = blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, s2);
+        blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, s3)
+    }
+
+    machine run1(
+        pool: @mutable ParallelLexPool, corpus: @[u8], file_starts: @[u64], file_lens: @[u64],
+        file_count: u64, workers: u64, compute_hash: bool,
+        out_counts: @mutable [u64], out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8], out_starts: @mutable [u32], out_lens: @mutable [u32],
+        tok_cap: u64, st: WaveState
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, file_count <= out_hashes.length,
+             tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks? terminates? reaches |core_wait|::WaitWake crashes? Trap crashes? Abort {
+        transition st.cur_file < file_count && st.summary.ok {
+            true -> blocks? run_one_wave(
+                pool, corpus, file_starts, file_lens, file_count, workers, compute_hash,
+                out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap,
+                st.cur_file, st.summary
+            ),
+            _ -> st
+        }
+    }
+
+    machine run_one_wave(
+        pool: @mutable ParallelLexPool,
+        corpus: @[u8],
+        file_starts: @[u64],
+        file_lens: @[u64],
+        file_count: u64,
+        workers: u64,
+        compute_hash: bool,
+        out_counts: @mutable [u64],
+        out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8],
+        out_starts: @mutable [u32],
+        out_lens: @mutable [u32],
+        tok_cap: u64,
+        cur_file: u64,
+        acc: ParallelLexSummary
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, file_count <= out_hashes.length,
+             tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length,
+             cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks?
+    terminates?
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let flen0: u64 = file_lens[cur_file];
+        let fstart0: u64 = file_starts[cur_file];
+        transition flen0 > SLOT_SOA_SAFE_IN_CAP {
+            true -> blocks? handle_oversized_soa(
+                pool, corpus, file_starts, file_lens, file_count, workers, compute_hash,
+                out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap,
+                cur_file, fstart0, flen0, acc
+            ),
+            _ -> blocks? dispatch_wave_soa(
+                pool, corpus, file_starts, file_lens, file_count, workers, compute_hash,
+                out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap,
+                cur_file, acc
+            )
+        }
+    }
+
+    machine handle_oversized_soa(
+        pool: @mutable ParallelLexPool,
+        corpus: @[u8],
+        file_starts: @[u64],
+        file_lens: @[u64],
+        file_count: u64,
+        workers: u64,
+        compute_hash: bool,
+        out_counts: @mutable [u64],
+        out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8],
+        out_starts: @mutable [u32],
+        out_lens: @mutable [u32],
+        tok_cap: u64,
+        cur_file: u64,
+        fstart0: u64,
+        flen0: u64,
+        acc: ParallelLexSummary
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, file_count <= out_hashes.length,
+             tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length,
+             cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks?
+    terminates?
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        mutable total_toks: u64 = acc.total_tokens;
+        mutable ok: bool = acc.ok;
+        mutable overflow: bool = acc.overflow;
+        mutable err_file: u64 = acc.err_file;
+        mutable err_pos: u64 = acc.err_pos;
+        run_oversized_soa_once(
+            corpus, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap,
+            cur_file, fstart0, flen0, @mutable total_toks, @mutable ok, @mutable overflow, @mutable err_file, @mutable err_pos
+        );
+        let next_acc: ParallelLexSummary = ParallelLexSummary {
+            ok: ok,
+            total_tokens: total_toks,
+            files_processed: acc.files_processed,
+            waves: acc.waves +% 1u64,
+            workers_used: acc.workers_used,
+            fnv1a_fingerprint: acc.fnv1a_fingerprint,
+            err_file: err_file,
+            err_pos: err_pos,
+            overflow: overflow
+        };
+        WaveState { cur_file: cur_file + 1u64, summary: next_acc }
+
+        machine run_oversized_soa_once(
+            corpus: @[u8],
+            compute_hash: bool,
+            out_counts: @mutable [u64],
+            out_hashes: @mutable [u64],
+            out_kinds: @mutable [u8],
+            out_starts: @mutable [u32],
+            out_lens: @mutable [u32],
+            tok_cap: u64,
+            cur_file: u64,
+            fstart0: u64,
+            flen0: u64,
+            total_toks: @mutable u64,
+            ok: @mutable bool,
+            overflow: @mutable bool,
+            err_file: @mutable u64,
+            err_pos: @mutable u64
+        )
+        requires cur_file < out_counts.length, cur_file < out_hashes.length,
+                 tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length
+        reaches none terminates? {
+            let cur_t: u64 = $total_toks;
+            transition fstart0 <= corpus.length && flen0 <= corpus.length - fstart0 && cur_t <= tok_cap {
+                true -> do_valid_soa(
+                    corpus, compute_hash, out_counts, out_hashes, out_kinds, out_starts, out_lens,
+                    tok_cap, cur_file, fstart0, flen0, cur_t, total_toks, ok, overflow, err_file, err_pos
+                ),
+                _ -> do_oob_soa(out_counts, out_hashes, cur_file, ok, err_file, err_pos)
+            }
+
+            machine do_valid_soa(
+                corpus: @[u8],
+                compute_hash: bool,
+                out_counts: @mutable [u64],
+                out_hashes: @mutable [u64],
+                out_kinds: @mutable [u8],
+                out_starts: @mutable [u32],
+                out_lens: @mutable [u32],
+                tok_cap: u64,
+                cur_file: u64,
+                fstart0: u64,
+                flen0: u64,
+                cur_t: u64,
+                total_toks: @mutable u64,
+                ok: @mutable bool,
+                overflow: @mutable bool,
+                err_file: @mutable u64,
+                err_pos: @mutable u64
+            )
+            requires cur_file < out_counts.length, cur_file < out_hashes.length,
+                     tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length,
+                     fstart0 <= corpus.length, flen0 <= corpus.length - fstart0, cur_t <= tok_cap
+            reaches none terminates? {
+                let r: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
+                    @corpus[fstart0..(fstart0 + flen0)], 0u64, flen0,
+                    @mutable out_kinds[cur_t..tok_cap],
+                    @mutable out_starts[cur_t..tok_cap],
+                    @mutable out_lens[cur_t..tok_cap]
+                );
+                out_counts[cur_file] = r.count;
+                let fits_out: bool = r.ok && cur_t <= out_kinds.length && r.count <= out_kinds.length - cur_t
+                    && cur_t <= out_starts.length && r.count <= out_starts.length - cur_t
+                    && cur_t <= out_lens.length && r.count <= out_lens.length - cur_t;
+                transition fits_out {
+                    true -> {
+                        let kh: @[u8] = @out_kinds[..];
+                        let sh: @[u32] = @out_starts[..];
+                        let lh: @[u32] = @out_lens[..];
+                        out_hashes[cur_file] = match compute_hash && cur_t <= kh.length && r.count <= kh.length - cur_t && cur_t <= sh.length && r.count <= sh.length - cur_t && cur_t <= lh.length && r.count <= lh.length - cur_t {
+                            true -> fnv1a_soa_range(kh, sh, lh, cur_t, r.count, FNV1A_OFFSET_BASIS),
+                            _ -> FNV1A_OFFSET_BASIS
+                        };
+                        $total_toks = cur_t + r.count;
+                    },
+                    _ -> {
+                        out_hashes[cur_file] = FNV1A_OFFSET_BASIS;
+                        $ok = false;
+                        $overflow = r.overflow;
+                        $err_file = cur_file;
+                        $err_pos = r.err_pos;
+                    }
+                }
+            }
+
+            machine do_oob_soa(
+                out_counts: @mutable [u64],
+                out_hashes: @mutable [u64],
+                cur_file: u64,
+                ok: @mutable bool,
+                err_file: @mutable u64,
+                err_pos: @mutable u64
+            )
+            requires cur_file < out_counts.length, cur_file < out_hashes.length
+            reaches none {
+                out_counts[cur_file] = 0u64;
+                out_hashes[cur_file] = FNV1A_OFFSET_BASIS;
+                $ok = false;
+                $err_file = cur_file;
+                $err_pos = 0u64;
+            }
+        }
+    }
+
+    machine dispatch_wave_soa(
+        pool: @mutable ParallelLexPool,
+        corpus: @[u8],
+        file_starts: @[u64],
+        file_lens: @[u64],
+        file_count: u64,
+        workers: u64,
+        compute_hash: bool,
+        out_counts: @mutable [u64],
+        out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8],
+        out_starts: @mutable [u32],
+        out_lens: @mutable [u32],
+        tok_cap: u64,
+        cur_file: u64,
+        acc: ParallelLexSummary
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, file_count <= out_hashes.length,
+             tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length,
+             cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks?
+    terminates?
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, SLOT_SOA_SAFE_IN_CAP);
+        mutable w_starts: [u64; 16];
+        let next_f: u64 = stage_all_workers(pool, 0u64, workers, corpus, file_starts, file_lens, file_count, cur_file, budget, SLOT_SOA_SAFE_IN_CAP, JOB_COMPACT_SOA, compute_hash, @mutable w_starts);
+
+        blocks? dispatch_staged_wave(pool, workers);
+
+        mutable total_toks: u64 = acc.total_tokens;
+        mutable ok: bool = acc.ok;
+        mutable overflow: bool = acc.overflow;
+        mutable err_file: u64 = acc.err_file;
+        mutable err_pos: u64 = acc.err_pos;
+        gather_soa_all(
+            pool, workers, @w_starts, file_count, out_counts, out_hashes,
+            out_kinds, out_starts, out_lens, tok_cap, @mutable total_toks, @mutable ok, @mutable overflow, @mutable err_file, @mutable err_pos
+        );
+        let next_acc: ParallelLexSummary = ParallelLexSummary {
+            ok: ok,
+            total_tokens: total_toks,
+            files_processed: acc.files_processed,
+            waves: acc.waves +% 1u64,
+            workers_used: acc.workers_used,
+            fnv1a_fingerprint: acc.fnv1a_fingerprint,
+            err_file: err_file,
+            err_pos: err_pos,
+            overflow: overflow
+        };
+        let adv: u64 = match next_f > cur_file { true -> next_f, _ -> cur_file + 1u64 };
+        WaveState { cur_file: adv, summary: next_acc }
+    }
+
+    machine noop() reaches none {}
+}
+
+// ---------------------------------------------------------------------------
+// Internal slot dispatchers & gatherers
+// ---------------------------------------------------------------------------
+
+machine stage_all_workers(
+    pool: @mutable ParallelLexPool,
+    wid: u64,
+    workers: u64,
+    corpus: @[u8],
+    file_starts: @[u64],
+    file_lens: @[u64],
+    file_count: u64,
+    next_file: u64,
+    budget: u64,
+    max_slot_bytes: u64,
+    job_kind: u64,
+    compute_hash: bool,
+    w_starts: @mutable [u64; 16]
+) -> u64
+requires wid <= MAX_PARALLEL_WORKERS, file_count <= file_starts.length, file_count <= file_lens.length,
+         next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
+ensures result <= file_count
+reaches none terminates? {
+    transition wid < MAX_PARALLEL_WORKERS {
+        true -> {
+            let nf: u64 = stage_one(pool, wid, workers, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash, w_starts);
+            stage_all_workers(pool, wid + 1u64, workers, corpus, file_starts, file_lens, file_count, nf, budget, max_slot_bytes, job_kind, compute_hash, w_starts)
+        },
+        _ -> next_file
+    }
+}
+
+machine stage_one(
+    pool: @mutable ParallelLexPool,
+    wid: u64,
+    workers: u64,
+    corpus: @[u8],
+    file_starts: @[u64],
+    file_lens: @[u64],
+    file_count: u64,
+    next_file: u64,
+    budget: u64,
+    max_slot_bytes: u64,
+    job_kind: u64,
+    compute_hash: bool,
+    w_starts: @mutable [u64; 16]
+) -> u64
+requires wid < MAX_PARALLEL_WORKERS, file_count <= file_starts.length, file_count <= file_lens.length,
+         next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
+ensures result >= next_file && result <= file_count
+reaches none terminates? {
+    w_starts[wid] = next_file;
+    transition wid < workers {
+        true -> pack_by_wid(pool, wid, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+        _ -> next_file
+    }
+
+    machine pack_by_wid(
+        pool: @mutable ParallelLexPool,
+        wid: u64,
+        corpus: @[u8],
+        file_starts: @[u64],
+        file_lens: @[u64],
+        file_count: u64,
+        next_file: u64,
+        budget: u64,
+        max_slot_bytes: u64,
+        job_kind: u64,
+        compute_hash: bool
+    ) -> u64
+    requires wid < MAX_PARALLEL_WORKERS, file_count <= file_starts.length, file_count <= file_lens.length,
+             next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
+    ensures result >= next_file && result <= file_count
+    reaches none terminates? {
+        let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
+        let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
+        let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
+        let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
+        let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
+        let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
+        let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
+        let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
+        let sl8: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s8);
+        let sl9: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s9);
+        let sl10: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s10);
+        let sl11: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s11);
+        let sl12: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s12);
+        let sl13: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s13);
+        let sl14: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s14);
+        let sl15: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s15);
+        transition wid {
+            0u64 -> pack_sl(sl0, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            1u64 -> pack_sl(sl1, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            2u64 -> pack_sl(sl2, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            3u64 -> pack_sl(sl3, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            4u64 -> pack_sl(sl4, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            5u64 -> pack_sl(sl5, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            6u64 -> pack_sl(sl6, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            7u64 -> pack_sl(sl7, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            8u64 -> pack_sl(sl8, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            9u64 -> pack_sl(sl9, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            10u64 -> pack_sl(sl10, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            11u64 -> pack_sl(sl11, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            12u64 -> pack_sl(sl12, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            13u64 -> pack_sl(sl13, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            14u64 -> pack_sl(sl14, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            _ -> pack_sl(sl15, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash)
+        }
+    }
+
+    machine pack_sl(
+        sl: @mutable [|strip_state|::StripWorkerSlot],
+        corpus: @[u8],
+        file_starts: @[u64],
+        file_lens: @[u64],
+        file_count: u64,
+        next_file: u64,
+        budget: u64,
+        max_slot_bytes: u64,
+        job_kind: u64,
+        compute_hash: bool
+    ) -> u64
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
+    ensures result >= next_file && result <= file_count
+    reaches none terminates? {
+        transition sl.length > 0u64 {
+            true -> pack_files_into_slot(@mutable sl[0u64], corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            _ -> next_file
+        }
+    }
+}
+
+machine gather_drain_slot(
+    sl: @mutable [|strip_state|::StripWorkerSlot],
+    wid: u64,
+    workers: u64,
+    base_file: u64,
+    file_count: u64,
+    out_counts: @mutable [u64],
+    total_toks: @mutable u64,
+    ok: @mutable bool,
+    err_file: @mutable u64,
+    err_pos: @mutable u64
+)
+requires file_count <= out_counts.length
+reaches none terminates? {
+    transition wid < workers && sl.length > 0u64 {
+        true -> gather_active(@sl[0u64], base_file, file_count, out_counts, total_toks, ok, err_file, err_pos),
+        _ -> noop()
+    }
+
+    machine gather_active(
+        slot: @|strip_state|::StripWorkerSlot,
+        base_file: u64,
+        file_count: u64,
+        out_counts: @mutable [u64],
+        total_toks: @mutable u64,
+        ok: @mutable bool,
+        err_file: @mutable u64,
+        err_pos: @mutable u64
+    )
+    requires file_count <= out_counts.length
+    reaches none terminates? {
+        let nf: u64 = match slot.params[0u64] <= MAX_FILES_PER_SLOT { true -> slot.params[0u64], _ -> MAX_FILES_PER_SLOT };
+        let prev_toks: u64 = $total_toks;
+        $total_toks = prev_toks +% slot.result_len;
+        record_slot_err(slot, base_file, ok, err_file, err_pos);
+        copy_counts(slot, base_file, file_count, out_counts, nf, 0u64)
+    }
+
+    machine record_slot_err(
+        slot: @|strip_state|::StripWorkerSlot,
+        base_file: u64,
+        ok: @mutable bool,
+        err_file: @mutable u64,
+        err_pos: @mutable u64
+    ) reaches none {
+        let was_ok: bool = $ok;
+        transition slot.status != 0u64 && was_ok {
+            true -> {
+                $ok = false;
+                $err_file = base_file +% slot.params[2u64];
+                $err_pos = slot.params[3u64];
+            },
+            _ -> noop()
+        }
+    }
+
+    machine copy_counts(
+        slot: @|strip_state|::StripWorkerSlot,
+        base_file: u64,
+        file_count: u64,
+        out_counts: @mutable [u64],
+        nf: u64,
+        f: u64
+    )
+    requires file_count <= out_counts.length, nf <= MAX_FILES_PER_SLOT, f <= nf
+    reaches none terminates? {
+        transition f < nf && base_file <= file_count && f < file_count - base_file {
+            true -> {
+                let cnt: u64 = |bytes|::load_u64_le(@slot.scr_buf[..], FILE_RESULT_BASE + f * 24u64);
+                out_counts[base_file + f] = cnt;
+                copy_counts(slot, base_file, file_count, out_counts, nf, f + 1u64)
+            },
+            _ -> noop()
+        }
+    }
+
+    machine noop() reaches none {}
+}
+
+machine gather_drain_all(
+    pool: @mutable ParallelLexPool,
+    workers: u64,
+    w_starts: @[u64; 16],
+    file_count: u64,
+    out_counts: @mutable [u64],
+    total_toks: @mutable u64,
+    ok: @mutable bool,
+    err_file: @mutable u64,
+    err_pos: @mutable u64
+)
+requires file_count <= out_counts.length
+reaches none terminates? {
+    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    gather_drain_slot(sl0, 0u64, workers, w_starts[0u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl1, 1u64, workers, w_starts[1u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl2, 2u64, workers, w_starts[2u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl3, 3u64, workers, w_starts[3u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl4, 4u64, workers, w_starts[4u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl5, 5u64, workers, w_starts[5u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl6, 6u64, workers, w_starts[6u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl7, 7u64, workers, w_starts[7u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl8, 8u64, workers, w_starts[8u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl9, 9u64, workers, w_starts[9u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl10, 10u64, workers, w_starts[10u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl11, 11u64, workers, w_starts[11u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl12, 12u64, workers, w_starts[12u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl13, 13u64, workers, w_starts[13u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl14, 14u64, workers, w_starts[14u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(sl15, 15u64, workers, w_starts[15u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+}
+
+machine gather_soa_slot(
+    sl: @mutable [|strip_state|::StripWorkerSlot],
+    wid: u64,
+    workers: u64,
+    base_file: u64,
+    file_count: u64,
+    out_counts: @mutable [u64],
+    out_hashes: @mutable [u64],
+    out_kinds: @mutable [u8],
+    out_starts: @mutable [u32],
+    out_lens: @mutable [u32],
+    tok_cap: u64,
+    total_toks: @mutable u64,
+    ok: @mutable bool,
+    overflow: @mutable bool,
+    err_file: @mutable u64,
+    err_pos: @mutable u64
+)
+requires file_count <= out_counts.length, file_count <= out_hashes.length,
+         tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length
+reaches none terminates? {
+    transition wid < workers && sl.length > 0u64 {
+        true -> gather_active(
+            @sl[0u64], base_file, file_count, out_counts, out_hashes,
+            out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos
+        ),
+        _ -> noop()
+    }
+
+    machine gather_active(
+        slot: @|strip_state|::StripWorkerSlot,
+        base_file: u64,
+        file_count: u64,
+        out_counts: @mutable [u64],
+        out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8],
+        out_starts: @mutable [u32],
+        out_lens: @mutable [u32],
+        tok_cap: u64,
+        total_toks: @mutable u64,
+        ok: @mutable bool,
+        overflow: @mutable bool,
+        err_file: @mutable u64,
+        err_pos: @mutable u64
+    )
+    requires file_count <= out_counts.length, file_count <= out_hashes.length,
+             tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length
+    reaches none terminates? {
+        let nf: u64 = match slot.params[0u64] <= MAX_FILES_PER_SLOT { true -> slot.params[0u64], _ -> MAX_FILES_PER_SLOT };
+        copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, 0u64);
+        record_soa_err(slot, base_file, ok, overflow, err_file, err_pos);
+        let ntok: u64 = match slot.result_len <= SLOT_SOA_TOK_CAP { true -> slot.result_len, _ -> SLOT_SOA_TOK_CAP };
+        let dst_t: u64 = $total_toks;
+        let fits_dst: bool = dst_t <= out_kinds.length && ntok <= out_kinds.length - dst_t
+            && dst_t <= out_starts.length && ntok <= out_starts.length - dst_t
+            && dst_t <= out_lens.length && ntok <= out_lens.length - dst_t;
+        transition fits_dst {
+            true -> copy_and_unpack(slot, out_kinds, out_starts, out_lens, dst_t, ntok, total_toks),
+            _ -> mark_overflow(base_file, ok, overflow, err_file, err_pos)
+        }
+    }
+
+    machine copy_and_unpack(
+        slot: @|strip_state|::StripWorkerSlot,
+        out_kinds: @mutable [u8],
+        out_starts: @mutable [u32],
+        out_lens: @mutable [u32],
+        dst_t: u64,
+        ntok: u64,
+        total_toks: @mutable u64
+    )
+    requires ntok <= SLOT_SOA_TOK_CAP,
+             dst_t <= out_kinds.length, ntok <= out_kinds.length - dst_t,
+             dst_t <= out_starts.length, ntok <= out_starts.length - dst_t,
+             dst_t <= out_lens.length, ntok <= out_lens.length - dst_t
+    reaches none terminates? {
+        copy_bytes_simd(out_kinds, dst_t, @slot.scr_buf[..], 0u64, ntok);
+        unpack_spans(@slot.out_buf[..], out_starts, out_lens, dst_t, ntok, 0u64, 0u64);
+        $total_toks = dst_t + ntok;
+    }
+
+    machine mark_overflow(
+        base_file: u64,
+        ok: @mutable bool,
+        overflow: @mutable bool,
+        err_file: @mutable u64,
+        err_pos: @mutable u64
+    ) reaches none {
+        let was_ok: bool = $ok;
+        transition was_ok {
+            true -> { $ok = false; $overflow = true; $err_file = base_file; $err_pos = 0u64; },
+            _ -> noop()
+        }
+    }
+
+    machine record_soa_err(
+        slot: @|strip_state|::StripWorkerSlot,
+        base_file: u64,
+        ok: @mutable bool,
+        overflow: @mutable bool,
+        err_file: @mutable u64,
+        err_pos: @mutable u64
+    ) reaches none {
+        let was_ok: bool = $ok;
+        transition slot.status != 0u64 && was_ok {
+            true -> {
+                $ok = false;
+                $overflow = slot.status == 2u64;
+                $err_file = base_file +% slot.params[2u64];
+                $err_pos = slot.params[3u64];
+            },
+            _ -> noop()
+        }
+    }
+
+    machine copy_meta(
+        slot: @|strip_state|::StripWorkerSlot,
+        base_file: u64,
+        file_count: u64,
+        out_counts: @mutable [u64],
+        out_hashes: @mutable [u64],
+        nf: u64,
+        f: u64
+    )
+    requires file_count <= out_counts.length, file_count <= out_hashes.length,
+             nf <= MAX_FILES_PER_SLOT, f <= nf
+    reaches none terminates? {
+        transition f < nf && base_file <= file_count && f < file_count - base_file {
+            true -> {
+                let res_off: u64 = FILE_RESULT_BASE + f * 24u64;
+                out_counts[base_file + f] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off);
+                out_hashes[base_file + f] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off + 8u64);
+                copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, f + 1u64)
+            },
+            _ -> noop()
+        }
+    }
+
+    machine unpack_spans(
+        packed: @[u8],
+        out_starts: @mutable [u32],
+        out_lens: @mutable [u32],
+        dst_off: u64,
+        n: u64,
+        i: u64,
+        byte_off: u64
+    )
+    requires dst_off <= out_starts.length, n <= out_starts.length - dst_off,
+             dst_off <= out_lens.length, n <= out_lens.length - dst_off, i <= n
+    reaches none terminates? {
+        transition i < n && packed.length >= 8u64 && byte_off <= packed.length - 8u64 {
+            true -> {
+                let sp: u64 = |bytes|::load_u64_le(packed, byte_off);
+                out_starts[dst_off + i] = (sp % 4294967296u64) as u32;
+                out_lens[dst_off + i] = ((sp >> 32u64) % 4294967296u64) as u32;
+                unpack_spans(packed, out_starts, out_lens, dst_off, n, i + 1u64, byte_off + 8u64)
+            },
+            _ -> noop()
+        }
+    }
+
+    machine noop() reaches none {}
+}
+
+machine gather_soa_all(
+    pool: @mutable ParallelLexPool,
+    workers: u64,
+    w_starts: @[u64; 16],
+    file_count: u64,
+    out_counts: @mutable [u64],
+    out_hashes: @mutable [u64],
+    out_kinds: @mutable [u8],
+    out_starts: @mutable [u32],
+    out_lens: @mutable [u32],
+    tok_cap: u64,
+    total_toks: @mutable u64,
+    ok: @mutable bool,
+    overflow: @mutable bool,
+    err_file: @mutable u64,
+    err_pos: @mutable u64
+)
+requires file_count <= out_counts.length, file_count <= out_hashes.length,
+         tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length
+reaches none terminates? {
+    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    gather_soa_slot(sl0, 0u64, workers, w_starts[0u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl1, 1u64, workers, w_starts[1u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl2, 2u64, workers, w_starts[2u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl3, 3u64, workers, w_starts[3u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl4, 4u64, workers, w_starts[4u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl5, 5u64, workers, w_starts[5u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl6, 6u64, workers, w_starts[6u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl7, 7u64, workers, w_starts[7u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl8, 8u64, workers, w_starts[8u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl9, 9u64, workers, w_starts[9u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl10, 10u64, workers, w_starts[10u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl11, 11u64, workers, w_starts[11u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl12, 12u64, workers, w_starts[12u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl13, 13u64, workers, w_starts[13u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl14, 14u64, workers, w_starts[14u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+    gather_soa_slot(sl15, 15u64, workers, w_starts[15u64], file_count, out_counts, out_hashes, out_kinds, out_starts, out_lens, tok_cap, total_toks, ok, overflow, err_file, err_pos);
+}
+
+// Parallel SIMD compact SoA lexer writing flat `out_kinds: [u8]` and packed
+// 8-byte little-endian `(start | len<<32)` `out_packed_spans: [u8]`.
+// Uses 64-byte SIMD copies on both staging and gather (zero scalar unpack loop).
+public machine lex_corpus_soa_packed_parallel(
+    pool: @mutable ParallelLexPool,
+    corpus: @[u8],
+    file_starts: @[u64],
+    file_lens: @[u64],
+    file_count: u64,
+    requested_workers: u64,
+    compute_hash: bool,
+    out_counts: @mutable [u64],
+    out_hashes: @mutable [u64],
+    out_kinds: @mutable [u8],
+    out_packed_spans: @mutable [u8]
+) -> ParallelLexSummary
+requires file_count <= file_starts.length, file_count <= file_lens.length,
+         file_count <= out_counts.length, file_count <= out_hashes.length
+blocks?
+terminates?
+reaches |core_wait|::WaitWake
+crashes? Trap crashes? Abort {
+    let workers: u64 = clamp_workers(requested_workers);
+    let init: WaveState = WaveState { cur_file: 0u64, summary: ParallelLexSummary {
+        ok: true,
+        total_tokens: 0u64,
+        files_processed: file_count,
+        waves: 0u64,
+        workers_used: workers,
+        fnv1a_fingerprint: FNV1A_OFFSET_BASIS,
+        err_file: 0u64,
+        err_pos: 0u64,
+        overflow: false
+    } };
+    let done: WaveState = blocks? run64(
+        pool, corpus, file_starts, file_lens, file_count, workers, compute_hash,
+        out_counts, out_hashes, out_kinds, out_packed_spans, init
+    );
+    done.summary
+
+    machine run64(
+        pool: @mutable ParallelLexPool, corpus: @[u8], file_starts: @[u64], file_lens: @[u64],
+        file_count: u64, workers: u64, compute_hash: bool,
+        out_counts: @mutable [u64], out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8], out_packed_spans: @mutable [u8], st: WaveState
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, file_count <= out_hashes.length,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks? terminates? reaches |core_wait|::WaitWake crashes? Trap crashes? Abort {
+        let s1: WaveState = blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, st);
+        let s2: WaveState = blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, s1);
+        let s3: WaveState = blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, s2);
+        blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, s3)
+    }
+
+    machine run16(
+        pool: @mutable ParallelLexPool, corpus: @[u8], file_starts: @[u64], file_lens: @[u64],
+        file_count: u64, workers: u64, compute_hash: bool,
+        out_counts: @mutable [u64], out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8], out_packed_spans: @mutable [u8], st: WaveState
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, file_count <= out_hashes.length,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks? terminates? reaches |core_wait|::WaitWake crashes? Trap crashes? Abort {
+        let s1: WaveState = blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, st);
+        let s2: WaveState = blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, s1);
+        let s3: WaveState = blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, s2);
+        blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, s3)
+    }
+
+    machine run4(
+        pool: @mutable ParallelLexPool, corpus: @[u8], file_starts: @[u64], file_lens: @[u64],
+        file_count: u64, workers: u64, compute_hash: bool,
+        out_counts: @mutable [u64], out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8], out_packed_spans: @mutable [u8], st: WaveState
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, file_count <= out_hashes.length,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks? terminates? reaches |core_wait|::WaitWake crashes? Trap crashes? Abort {
+        let s1: WaveState = blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, st);
+        let s2: WaveState = blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, s1);
+        let s3: WaveState = blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, s2);
+        blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, s3)
+    }
+
+    machine run1(
+        pool: @mutable ParallelLexPool, corpus: @[u8], file_starts: @[u64], file_lens: @[u64],
+        file_count: u64, workers: u64, compute_hash: bool,
+        out_counts: @mutable [u64], out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8], out_packed_spans: @mutable [u8], st: WaveState
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, file_count <= out_hashes.length,
+             workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks? terminates? reaches |core_wait|::WaitWake crashes? Trap crashes? Abort {
+        transition st.cur_file < file_count {
+            true -> blocks? dispatch_wave_packed(
+                pool, corpus, file_starts, file_lens, file_count, workers, compute_hash,
+                out_counts, out_hashes, out_kinds, out_packed_spans, st.cur_file, st.summary
+            ),
+            _ -> st
+        }
+    }
+
+    machine dispatch_wave_packed(
+        pool: @mutable ParallelLexPool,
+        corpus: @[u8],
+        file_starts: @[u64],
+        file_lens: @[u64],
+        file_count: u64,
+        workers: u64,
+        compute_hash: bool,
+        out_counts: @mutable [u64],
+        out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8],
+        out_packed_spans: @mutable [u8],
+        cur_file: u64,
+        acc: ParallelLexSummary
+    ) -> WaveState
+    requires file_count <= file_starts.length, file_count <= file_lens.length,
+             file_count <= out_counts.length, file_count <= out_hashes.length,
+             cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+    blocks?
+    terminates?
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, SLOT_SOA_SAFE_IN_CAP);
+        mutable w_starts: [u64; 16];
+        let next_f: u64 = stage_all_workers(pool, 0u64, workers, corpus, file_starts, file_lens, file_count, cur_file, budget, SLOT_SOA_SAFE_IN_CAP, JOB_COMPACT_SOA, compute_hash, @mutable w_starts);
+
+        blocks? dispatch_staged_wave(pool, workers);
+
+        mutable total_toks: u64 = acc.total_tokens;
+        mutable ok: bool = acc.ok;
+        mutable overflow: bool = acc.overflow;
+        mutable err_file: u64 = acc.err_file;
+        mutable err_pos: u64 = acc.err_pos;
+        gather_packed_all(
+            pool, workers, @w_starts, file_count, out_counts, out_hashes,
+            out_kinds, out_packed_spans, @mutable total_toks, @mutable ok, @mutable overflow, @mutable err_file, @mutable err_pos
+        );
+        let next_acc: ParallelLexSummary = ParallelLexSummary {
+            ok: ok,
+            total_tokens: total_toks,
+            files_processed: acc.files_processed,
+            waves: acc.waves +% 1u64,
+            workers_used: acc.workers_used,
+            fnv1a_fingerprint: acc.fnv1a_fingerprint,
+            err_file: err_file,
+            err_pos: err_pos,
+            overflow: overflow
+        };
+        let adv: u64 = match next_f > cur_file { true -> next_f, _ -> cur_file + 1u64 };
+        WaveState { cur_file: adv, summary: next_acc }
+    }
+}
+
+machine gather_packed_slot(
+    sl: @mutable [|strip_state|::StripWorkerSlot],
+    wid: u64,
+    workers: u64,
+    base_file: u64,
+    file_count: u64,
+    out_counts: @mutable [u64],
+    out_hashes: @mutable [u64],
+    out_kinds: @mutable [u8],
+    out_packed_spans: @mutable [u8],
+    total_toks: @mutable u64,
+    ok: @mutable bool,
+    overflow: @mutable bool,
+    err_file: @mutable u64,
+    err_pos: @mutable u64
+)
+requires file_count <= out_counts.length, file_count <= out_hashes.length
+reaches none terminates? {
+    transition wid < workers && sl.length > 0u64 {
+        true -> gather_active(@sl[0u64], base_file, file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos),
+        _ -> noop()
+    }
+
+    machine gather_active(
+        slot: @|strip_state|::StripWorkerSlot,
+        base_file: u64,
+        file_count: u64,
+        out_counts: @mutable [u64],
+        out_hashes: @mutable [u64],
+        out_kinds: @mutable [u8],
+        out_packed_spans: @mutable [u8],
+        total_toks: @mutable u64,
+        ok: @mutable bool,
+        overflow: @mutable bool,
+        err_file: @mutable u64,
+        err_pos: @mutable u64
+    )
+    requires file_count <= out_counts.length, file_count <= out_hashes.length
+    reaches none terminates? {
+        let nf: u64 = match slot.params[0u64] <= MAX_FILES_PER_SLOT { true -> slot.params[0u64], _ -> MAX_FILES_PER_SLOT };
+        copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, 0u64);
+        let was_ok: bool = $ok;
+        record_err(slot, base_file, was_ok, ok, overflow, err_file, err_pos);
+        let ntok: u64 = match slot.result_len <= SLOT_SOA_TOK_CAP { true -> slot.result_len, _ -> SLOT_SOA_TOK_CAP };
+        let dst_t: u64 = $total_toks;
+        let span_bytes: u64 = ntok * 8u64;
+        let dst_span_off: u64 = dst_t *% 8u64;
+        let fits: bool = dst_t <= out_kinds.length && ntok <= out_kinds.length - dst_t
+            && dst_span_off <= out_packed_spans.length && span_bytes <= out_packed_spans.length - dst_span_off;
+        transition fits {
+            true -> {
+                copy_bytes_simd(out_kinds, dst_t, @slot.scr_buf[..], 0u64, ntok);
+                copy_bytes_simd(out_packed_spans, dst_span_off, @slot.out_buf[..], 0u64, span_bytes);
+                $total_toks = dst_t + ntok;
+            },
+            _ -> mark_ovf(base_file, ok, overflow, err_file, err_pos)
+        }
+    }
+
+    machine copy_meta(
+        slot: @|strip_state|::StripWorkerSlot,
+        base_file: u64,
+        file_count: u64,
+        out_counts: @mutable [u64],
+        out_hashes: @mutable [u64],
+        nf: u64,
+        f: u64
+    )
+    requires file_count <= out_counts.length, file_count <= out_hashes.length, nf <= MAX_FILES_PER_SLOT, f <= nf
+    reaches none terminates? {
+        transition f < nf && base_file <= file_count && f < file_count - base_file {
+            true -> {
+                let res_off: u64 = FILE_RESULT_BASE + f * 24u64;
+                out_counts[base_file + f] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off);
+                out_hashes[base_file + f] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off + 8u64);
+                copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, f + 1u64)
+            },
+            _ -> noop()
+        }
+    }
+
+    machine record_err(
+        slot: @|strip_state|::StripWorkerSlot,
+        base_file: u64,
+        was_ok: bool,
+        ok: @mutable bool,
+        overflow: @mutable bool,
+        err_file: @mutable u64,
+        err_pos: @mutable u64
+    ) reaches none {
+        transition slot.status != 0u64 && was_ok {
+            true -> {
+                $ok = false;
+                $overflow = slot.status == 2u64;
+                $err_file = base_file +% slot.params[2u64];
+                $err_pos = slot.params[3u64];
+            },
+            _ -> noop()
+        }
+    }
+
+    machine mark_ovf(
+        base_file: u64,
+        ok: @mutable bool,
+        overflow: @mutable bool,
+        err_file: @mutable u64,
+        err_pos: @mutable u64
+    ) reaches none {
+        let was_ok: bool = $ok;
+        transition was_ok {
+            true -> { $ok = false; $overflow = true; $err_file = base_file; $err_pos = 0u64; },
+            _ -> noop()
+        }
+    }
+
+    machine noop() reaches none {}
+}
+
+machine gather_packed_all(
+    pool: @mutable ParallelLexPool,
+    workers: u64,
+    w_starts: @[u64; 16],
+    file_count: u64,
+    out_counts: @mutable [u64],
+    out_hashes: @mutable [u64],
+    out_kinds: @mutable [u8],
+    out_packed_spans: @mutable [u8],
+    total_toks: @mutable u64,
+    ok: @mutable bool,
+    overflow: @mutable bool,
+    err_file: @mutable u64,
+    err_pos: @mutable u64
+)
+requires file_count <= out_counts.length, file_count <= out_hashes.length
+reaches none terminates? {
+    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    gather_packed_slot(sl0, 0u64, workers, w_starts[0u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl1, 1u64, workers, w_starts[1u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl2, 2u64, workers, w_starts[2u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl3, 3u64, workers, w_starts[3u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl4, 4u64, workers, w_starts[4u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl5, 5u64, workers, w_starts[5u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl6, 6u64, workers, w_starts[6u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl7, 7u64, workers, w_starts[7u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl8, 8u64, workers, w_starts[8u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl9, 9u64, workers, w_starts[9u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl10, 10u64, workers, w_starts[10u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl11, 11u64, workers, w_starts[11u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl12, 12u64, workers, w_starts[12u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl13, 13u64, workers, w_starts[13u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl14, 14u64, workers, w_starts[14u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+    gather_packed_slot(sl15, 15u64, workers, w_starts[15u64], file_count, out_counts, out_hashes, out_kinds, out_packed_spans, total_toks, ok, overflow, err_file, err_pos);
+}
+
+// ---------------------------------------------------------------------------
+// Pre-staged wave helpers (zero-copy benchmarking / direct slot loading)
+// ---------------------------------------------------------------------------
+
+// Stages up to `workers` slots from `corpus` starting at `cur_file`, returning
+// the next file index after this wave. Call `dispatch_staged_wave(pool, workers)`
+// repeatedly to measure pure parallel lexing without host copy overhead.
+public machine stage_wave_from_corpus(
+    pool: @mutable ParallelLexPool,
+    corpus: @[u8],
+    file_starts: @[u64],
+    file_lens: @[u64],
+    file_count: u64,
+    cur_file: u64,
+    requested_workers: u64,
+    job_kind: u64,
+    compute_hash: bool
+) -> u64
+requires file_count <= file_starts.length, file_count <= file_lens.length, cur_file <= file_count
+ensures result >= cur_file && result <= file_count
+reaches none terminates? {
+    let workers: u64 = clamp_workers(requested_workers);
+    let max_bytes: u64 = match job_kind == JOB_COMPACT_SOA { true -> SLOT_SOA_SAFE_IN_CAP, _ -> SLOT_IN_CAP };
+    let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, max_bytes);
+    mutable w_starts: [u64; 16];
+    let res: u64 = stage_all_workers(pool, 0u64, workers, corpus, file_starts, file_lens, file_count, cur_file, budget, max_bytes, job_kind, compute_hash, @mutable w_starts);
+    match res >= cur_file { true -> res, _ -> cur_file }
+}
+
+// Sums `slot.result_len` across active slots `0..workers`.
+public machine sum_staged_wave_tokens(pool: @mutable ParallelLexPool, requested_workers: u64) -> u64
+reaches none terminates? {
+    let w: u64 = clamp_workers(requested_workers);
+    mutable acc: u64 = 0u64;
+    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    add_slot(sl0, 0u64, w, @mutable acc);
+    add_slot(sl1, 1u64, w, @mutable acc);
+    add_slot(sl2, 2u64, w, @mutable acc);
+    add_slot(sl3, 3u64, w, @mutable acc);
+    add_slot(sl4, 4u64, w, @mutable acc);
+    add_slot(sl5, 5u64, w, @mutable acc);
+    add_slot(sl6, 6u64, w, @mutable acc);
+    add_slot(sl7, 7u64, w, @mutable acc);
+    add_slot(sl8, 8u64, w, @mutable acc);
+    add_slot(sl9, 9u64, w, @mutable acc);
+    add_slot(sl10, 10u64, w, @mutable acc);
+    add_slot(sl11, 11u64, w, @mutable acc);
+    add_slot(sl12, 12u64, w, @mutable acc);
+    add_slot(sl13, 13u64, w, @mutable acc);
+    add_slot(sl14, 14u64, w, @mutable acc);
+    add_slot(sl15, 15u64, w, @mutable acc);
+    acc
+
+    machine add_slot(
+        sl: @mutable [|strip_state|::StripWorkerSlot],
+        wid: u64,
+        w: u64,
+        acc: @mutable u64
+    ) reaches none {
+        transition wid < w && sl.length > 0u64 {
+            true -> {
+                let prev_acc: u64 = $acc;
+                $acc = prev_acc +% sl[0u64].result_len;
+            },
+            _ -> noop()
+        }
+    }
+
+    machine noop() reaches none {}
+}
