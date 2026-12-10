@@ -1,0 +1,363 @@
+use ccmp_model.omg as cm;
+use ccmp_fold.omg as cf;
+
+public data TestBufs {
+    insts: [|cm|::InstRec; 16];
+    is_multi_def: [bool; 16];
+    use_counts: [u64; 16];
+    const_01: [u8; 16];
+    bool_chains: [|cm|::ActiveBoolChain; 16];
+    metas: [|cm|::ChainMeta; 16];
+    delete_flags: [bool; 16];
+}
+
+public trait CcmpTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine reset_bufs(
+    bufs: @mutable TestBufs
+) -> u64
+    terminates?
+{
+    _ = reset_bool_loop(@mutable bufs.is_multi_def[..], 0u64);
+    reset_u64_loop(@mutable bufs.use_counts[..], 0u64)
+}
+
+machine reset_bool_loop(
+    buf: @mutable [bool],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = false;
+            reset_bool_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine reset_u64_loop(
+    buf: @mutable [u64],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = 0u64;
+            reset_u64_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine make_cmp_imm(
+    id: u64,
+    lhs: u64,
+    imm: u64
+) -> |cm|::InstRec {
+    |cm|::InstRec {
+        id: id,
+        kind: |cm|::INST_CMP_IMM,
+        cond: |cm|::COND_NONE,
+        nzcv: 0u8,
+        imm_val: imm,
+        op_count: 1u8,
+        op0: lhs,
+        op0_access: |cm|::ACCESS_USE,
+        op1: 0u64,
+        op1_access: |cm|::ACCESS_NONE,
+        op2: 0u64,
+        op2_access: |cm|::ACCESS_NONE,
+        reads_nzcv: false,
+        writes_nzcv: true,
+        simple: true,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+machine make_cmp_pair(
+    id: u64,
+    lhs: u64,
+    rhs: u64
+) -> |cm|::InstRec {
+    |cm|::InstRec {
+        id: id,
+        kind: |cm|::INST_CMP_PAIR,
+        cond: |cm|::COND_NONE,
+        nzcv: 0u8,
+        imm_val: 0u64,
+        op_count: 2u8,
+        op0: lhs,
+        op0_access: |cm|::ACCESS_USE,
+        op1: rhs,
+        op1_access: |cm|::ACCESS_USE,
+        op2: 0u64,
+        op2_access: |cm|::ACCESS_NONE,
+        reads_nzcv: false,
+        writes_nzcv: true,
+        simple: true,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+machine make_mat_bool(
+    id: u64,
+    dst: u64,
+    cond: u8
+) -> |cm|::InstRec {
+    |cm|::InstRec {
+        id: id,
+        kind: |cm|::INST_MAT_BOOL,
+        cond: cond,
+        nzcv: 0u8,
+        imm_val: 0u64,
+        op_count: 1u8,
+        op0: dst,
+        op0_access: |cm|::ACCESS_DEF,
+        op1: 0u64,
+        op1_access: |cm|::ACCESS_NONE,
+        op2: 0u64,
+        op2_access: |cm|::ACCESS_NONE,
+        reads_nzcv: true,
+        writes_nzcv: false,
+        simple: true,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+machine make_mat_i64(
+    id: u64,
+    dst: u64,
+    val: u64
+) -> |cm|::InstRec {
+    |cm|::InstRec {
+        id: id,
+        kind: |cm|::INST_MAT_I64,
+        cond: |cm|::COND_NONE,
+        nzcv: 0u8,
+        imm_val: val,
+        op_count: 1u8,
+        op0: dst,
+        op0_access: |cm|::ACCESS_DEF,
+        op1: 0u64,
+        op1_access: |cm|::ACCESS_NONE,
+        op2: 0u64,
+        op2_access: |cm|::ACCESS_NONE,
+        reads_nzcv: false,
+        writes_nzcv: false,
+        simple: true,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+machine make_select(
+    id: u64,
+    t: u64,
+    f: u64,
+    dst: u64,
+    cond: u8
+) -> |cm|::InstRec {
+    |cm|::InstRec {
+        id: id,
+        kind: |cm|::INST_SELECT_I64,
+        cond: cond,
+        nzcv: 0u8,
+        imm_val: 0u64,
+        op_count: 3u8,
+        op0: t,
+        op0_access: |cm|::ACCESS_USE,
+        op1: f,
+        op1_access: |cm|::ACCESS_USE,
+        op2: dst,
+        op2_access: |cm|::ACCESS_DEF,
+        reads_nzcv: true,
+        writes_nzcv: false,
+        simple: true,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+public machine test_ccmp_case_a_3step_chain_and_dce(
+    bufs: @mutable TestBufs
+)
+    satisfies CcmpTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = reset_bufs(bufs);
+    // 0: cmp v0, #0
+    // 1: cset v3, EQ
+    // 2: mov v4, #1
+    // 3: cmp v1, #5
+    // 4: csel v5, v4, v3, ULT     -> OR: cmp v0,#0; ccmp v1,#5,#0,NE; cset v5, ULT
+    // 5: mov v6, #0
+    // 6: cmp v2, #7
+    // 7: csel v7, v5, v6, ILE     -> AND: ccmp v2,#7,#0(false for ILE=GT->0),ULT; cset v7, ILE
+    bufs.insts[0u64] = make_cmp_imm(10u64, 0u64, 0u64);
+    bufs.insts[1u64] = make_mat_bool(11u64, 3u64, |cm|::COND_EQ);
+    bufs.insts[2u64] = make_mat_i64(12u64, 4u64, 1u64);
+    bufs.insts[3u64] = make_cmp_imm(13u64, 1u64, 5u64);
+    bufs.insts[4u64] = make_select(14u64, 4u64, 3u64, 5u64, |cm|::COND_ULT);
+    bufs.insts[5u64] = make_mat_i64(15u64, 6u64, 0u64);
+    bufs.insts[6u64] = make_cmp_imm(16u64, 2u64, 7u64);
+    bufs.insts[7u64] = make_select(17u64, 5u64, 6u64, 7u64, |cm|::COND_ILE);
+
+    bufs.use_counts[3u64] = 1u64;
+    bufs.use_counts[4u64] = 1u64;
+    bufs.use_counts[5u64] = 1u64;
+    bufs.use_counts[6u64] = 1u64;
+    bufs.use_counts[7u64] = 1u64;
+
+    let res: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+        @mutable bufs.insts[..],
+        8u64,
+        false,
+        true,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(res.changed && res.fold_count == 2u64);
+    // Final 4 instructions: cmp v0,#0; ccmp v1,#5; ccmp v2,#7; cset v7, ILE (both mov #1/#0 and both inner cset removed!)
+    require_true(res.kept_len == 4u64);
+    require_true(bufs.insts[0u64].kind == |cm|::INST_CMP_IMM && bufs.insts[0u64].imm_val == 0u64);
+    require_true(bufs.insts[1u64].kind == |cm|::INST_CCMP_IMM && bufs.insts[1u64].cond == |cm|::COND_NE && bufs.insts[1u64].imm_val == 5u64);
+    require_true(bufs.insts[2u64].kind == |cm|::INST_CCMP_IMM && bufs.insts[2u64].cond == |cm|::COND_ULT && bufs.insts[2u64].imm_val == 7u64);
+    require_true(bufs.insts[3u64].kind == |cm|::INST_MAT_BOOL && bufs.insts[3u64].cond == |cm|::COND_ILE && bufs.insts[3u64].op0 == 7u64);
+}
+
+public machine test_ccmp_case_b_reorder_for_large_imm(
+    bufs: @mutable TestBufs
+)
+    satisfies CcmpTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = reset_bufs(bufs);
+    // cmp1 has small imm 3 (valid ccmp imm5), cmp2 has large imm 100 (>31, cannot be ccmp imm5).
+    // Case A declines -> Case B hoists cmp2(v1, #100) before cmp1(v0, #3) and converts cmp1 to ccmp!
+    bufs.insts[0u64] = make_cmp_imm(20u64, 0u64, 3u64);
+    bufs.insts[1u64] = make_mat_bool(21u64, 3u64, |cm|::COND_EQ);
+    bufs.insts[2u64] = make_mat_i64(22u64, 4u64, 0u64);
+    bufs.insts[3u64] = make_cmp_imm(23u64, 1u64, 100u64);
+    bufs.insts[4u64] = make_select(24u64, 3u64, 4u64, 5u64, |cm|::COND_UGE);
+
+    bufs.use_counts[3u64] = 1u64;
+    bufs.use_counts[4u64] = 1u64;
+    bufs.use_counts[5u64] = 1u64;
+
+    let res: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+        @mutable bufs.insts[..],
+        5u64,
+        false,
+        true,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(res.changed && res.fold_count == 1u64 && res.kept_len == 3u64);
+    // Expected: cmp v1, #100; ccmp v0, #3, #nzcv_false(EQ)=0, UGE; cset v5, EQ
+    require_true(bufs.insts[0u64].kind == |cm|::INST_CMP_IMM && bufs.insts[0u64].op0 == 1u64 && bufs.insts[0u64].imm_val == 100u64);
+    require_true(bufs.insts[1u64].kind == |cm|::INST_CCMP_IMM && bufs.insts[1u64].op0 == 0u64 && bufs.insts[1u64].imm_val == 3u64 && bufs.insts[1u64].cond == |cm|::COND_UGE);
+    require_true(bufs.insts[2u64].kind == |cm|::INST_MAT_BOOL && bufs.insts[2u64].cond == |cm|::COND_EQ && bufs.insts[2u64].op0 == 5u64);
+}
+
+public machine test_ccmp_reg_operand_swap_and_live_nzcv_guard(
+    bufs: @mutable TestBufs
+)
+    satisfies CcmpTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = reset_bufs(bufs);
+    // CompareI64(v1, v2) with U64GreaterThan -> swaps to (v2, v1) with U64LessThan (materializable!).
+    bufs.insts[0u64] = make_cmp_imm(30u64, 0u64, 0u64);
+    bufs.insts[1u64] = make_mat_bool(31u64, 3u64, |cm|::COND_EQ);
+    bufs.insts[2u64] = make_mat_i64(32u64, 4u64, 1u64);
+    bufs.insts[3u64] = make_cmp_pair(33u64, 1u64, 2u64);
+    bufs.insts[4u64] = make_select(34u64, 4u64, 3u64, 5u64, |cm|::COND_UGT);
+
+    bufs.use_counts[3u64] = 1u64;
+    bufs.use_counts[4u64] = 1u64;
+    bufs.use_counts[5u64] = 1u64;
+
+    // First verify live terminator NZCV blocks folding.
+    let blocked: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+        @mutable bufs.insts[..],
+        5u64,
+        true,
+        true,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(!blocked.changed && blocked.kept_len == 5u64);
+
+    // With dead terminator NZCV, folds with swapped operands (v2, v1) and cset ULT!
+    let res: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+        @mutable bufs.insts[..],
+        5u64,
+        false,
+        true,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(res.changed && res.kept_len == 3u64);
+    require_true(bufs.insts[1u64].kind == |cm|::INST_CCMP_REG && bufs.insts[1u64].op0 == 2u64 && bufs.insts[1u64].op1 == 1u64);
+    require_true(bufs.insts[2u64].kind == |cm|::INST_MAT_BOOL && bufs.insts[2u64].cond == |cm|::COND_ULT);
+}

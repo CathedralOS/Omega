@@ -1,0 +1,1125 @@
+// Single-block AArch64 `ccmp` chain folding and dead `MaterializeI64` cleanup.
+//
+// 1:1 port of `fold_select_chains_to_ccmp`, `fold_one_select_in_block`, and
+// `cleanup_dead_materialize_i64` from
+// `source-rust/.../src/selected_rewrites/vector_promotion/ccmp.rs`.
+
+use ccmp_model.omg as cm;
+
+public data BlockFoldResult [copy] {
+    changed: bool;
+    kept_len: u64;
+    fold_count: u64;
+}
+
+machine clear_u8_val(
+    buf: @mutable [u8],
+    val: u8,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = val;
+            clear_u8_val(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine clear_chains_loop(
+    buf: @mutable [|cm|::ActiveBoolChain],
+    idx: u64
+) -> u64
+    terminates?
+{
+    let empty_m: |cm|::ChainMeta = |cm|::ChainMeta {
+        inst_id: 0u64,
+        head_cond: |cm|::COND_NONE,
+        out_cond: |cm|::COND_NONE,
+        uniform_op: |cm|::OP_NONE,
+        chain_len: 0u64
+    };
+    let empty_c: |cm|::ActiveBoolChain = |cm|::ActiveBoolChain {
+        valid: false,
+        vreg: 0u64,
+        mat_idx: 0u64,
+        first_idx: 0u64,
+        last_idx: 0u64,
+        meta: empty_m
+    };
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = empty_c;
+            clear_chains_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine get_u8_at(
+    buf: @[u8],
+    idx: u64,
+    fallback: u8
+) -> u8 {
+    transition idx < buf.length {
+        true -> buf[idx],
+        false -> fallback
+    }
+}
+
+machine set_u8_if(
+    buf: @mutable [u8],
+    idx: u64,
+    val: u8
+) -> u64 {
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = val;
+            1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine use_count_at(
+    use_counts: @[u64],
+    v: u64
+) -> u64 {
+    transition v < use_counts.length {
+        true -> use_counts[v],
+        false -> 0u64
+    }
+}
+
+machine dec_use_count(
+    use_counts: @mutable [u64],
+    v: u64
+) -> u64 {
+    transition v < use_counts.length && use_counts[v] > 0u64 {
+        true -> {
+            use_counts[v] = use_counts[v] - 1u64;
+            1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine is_multi_def_at(
+    is_multi_def: @[bool],
+    v: u64
+) -> bool {
+    transition v < is_multi_def.length {
+        true -> is_multi_def[v],
+        false -> false
+    }
+}
+
+machine find_chain_meta(
+    metas: @[|cm|::ChainMeta],
+    meta_len: u64,
+    inst_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= meta_len || idx >= metas.length {
+        true -> |cm|::EMPTY_IDX,
+        false -> {
+            transition metas[idx].inst_id == inst_id {
+                true -> idx,
+                false -> find_chain_meta(metas, meta_len, inst_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine upsert_chain_meta(
+    metas: @mutable [|cm|::ChainMeta],
+    meta_len: u64,
+    m: |cm|::ChainMeta
+) -> u64
+    terminates?
+{
+    let pos: u64 = find_chain_meta(metas, meta_len, m.inst_id, 0u64);
+    transition pos != |cm|::EMPTY_IDX && pos < metas.length {
+        true -> {
+            metas[pos] = m;
+            meta_len
+        },
+        false -> {
+            transition meta_len < metas.length {
+                true -> {
+                    metas[meta_len] = m;
+                    meta_len + 1u64
+                },
+                false -> meta_len
+            }
+        }
+    }
+}
+
+machine remove_inst_at(
+    insts: @mutable [|cm|::InstRec],
+    inst_count: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= inst_count || inst_count == 0u64 || idx >= insts.length {
+        true -> inst_count,
+        false -> {
+            _ = shift_left_loop(insts, idx, inst_count - 1u64);
+            inst_count - 1u64
+        }
+    }
+}
+
+machine shift_left_loop(
+    insts: @mutable [|cm|::InstRec],
+    idx: u64,
+    last: u64
+) -> u64
+    terminates?
+{
+    transition idx >= last || idx + 1u64 >= insts.length {
+        true -> 0u64,
+        false -> {
+            insts[idx] = insts[idx + 1u64];
+            shift_left_loop(insts, idx + 1u64, last)
+        }
+    }
+}
+
+// Rotates `insts[head_idx..=cmp2_idx]` right by 1 so `cmp2` moves to `head_idx`.
+machine hoist_inst_before(
+    insts: @mutable [|cm|::InstRec],
+    head_idx: u64,
+    cmp2_idx: u64
+) -> u64
+    terminates?
+{
+    transition head_idx >= cmp2_idx || cmp2_idx >= insts.length {
+        true -> 0u64,
+        false -> {
+            let saved: |cm|::InstRec = insts[cmp2_idx];
+            _ = shift_right_loop(insts, head_idx, cmp2_idx);
+            insts[head_idx] = saved;
+            1u64
+        }
+    }
+}
+
+machine shift_right_loop(
+    insts: @mutable [|cm|::InstRec],
+    head_idx: u64,
+    cur: u64
+) -> u64
+    terminates?
+{
+    transition cur <= head_idx || cur >= insts.length {
+        true -> 0u64,
+        false -> {
+            insts[cur] = insts[cur - 1u64];
+            shift_right_loop(insts, head_idx, cur - 1u64)
+        }
+    }
+}
+
+machine rewrite_compare_to_ccmp(
+    insts: @mutable [|cm|::InstRec],
+    idx: u64,
+    form: |cm|::CcmpFormMatch,
+    ccmp_cond: u8,
+    nzcv: u8
+) -> u64 {
+    transition idx >= insts.length {
+        true -> 0u64,
+        false -> {
+            let old: |cm|::InstRec = insts[idx];
+            transition form.form_kind == |cm|::FORM_IMM {
+                true -> {
+                    insts[idx] = |cm|::InstRec {
+                        id: old.id,
+                        kind: |cm|::INST_CCMP_IMM,
+                        cond: ccmp_cond,
+                        nzcv: nzcv,
+                        imm_val: form.imm5 as u64,
+                        op_count: 1u8,
+                        op0: old.op0,
+                        op0_access: |cm|::ACCESS_USE,
+                        op1: 0u64,
+                        op1_access: |cm|::ACCESS_NONE,
+                        op2: 0u64,
+                        op2_access: |cm|::ACCESS_NONE,
+                        reads_nzcv: true,
+                        writes_nzcv: true,
+                        simple: old.simple,
+                        other_origin_dep: old.other_origin_dep,
+                        has_work_prov: old.has_work_prov,
+                        has_edge_prov: old.has_edge_prov
+                    };
+                    1u64
+                },
+                false -> {
+                    let o0: u64 = select_u64(form.swap, old.op1, old.op0);
+                    let o1: u64 = select_u64(form.swap, old.op0, old.op1);
+                    insts[idx] = |cm|::InstRec {
+                        id: old.id,
+                        kind: |cm|::INST_CCMP_REG,
+                        cond: ccmp_cond,
+                        nzcv: nzcv,
+                        imm_val: 0u64,
+                        op_count: 2u8,
+                        op0: o0,
+                        op0_access: |cm|::ACCESS_USE,
+                        op1: o1,
+                        op1_access: |cm|::ACCESS_USE,
+                        op2: 0u64,
+                        op2_access: |cm|::ACCESS_NONE,
+                        reads_nzcv: true,
+                        writes_nzcv: true,
+                        simple: old.simple,
+                        other_origin_dep: old.other_origin_dep,
+                        has_work_prov: old.has_work_prov,
+                        has_edge_prov: old.has_edge_prov
+                    };
+                    1u64
+                }
+            }
+        }
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    t: u64,
+    f: u64
+) -> u64 {
+    transition cond {
+        true -> t,
+        false -> f
+    }
+}
+
+machine rewrite_select_to_mat_bool(
+    insts: @mutable [|cm|::InstRec],
+    idx: u64,
+    out_cond: u8,
+    dst: u64
+) -> u64 {
+    transition idx >= insts.length {
+        true -> 0u64,
+        false -> {
+            let old: |cm|::InstRec = insts[idx];
+            insts[idx] = |cm|::InstRec {
+                id: old.id,
+                kind: |cm|::INST_MAT_BOOL,
+                cond: out_cond,
+                nzcv: 0u8,
+                imm_val: 0u64,
+                op_count: 1u8,
+                op0: dst,
+                op0_access: |cm|::ACCESS_DEF,
+                op1: 0u64,
+                op1_access: |cm|::ACCESS_NONE,
+                op2: 0u64,
+                op2_access: |cm|::ACCESS_NONE,
+                reads_nzcv: true,
+                writes_nzcv: false,
+                simple: old.simple,
+                other_origin_dep: old.other_origin_dep,
+                has_work_prov: old.has_work_prov,
+                has_edge_prov: old.has_edge_prov
+            };
+            1u64
+        }
+    }
+}
+
+data SelectCand [copy] {
+    valid: bool;
+    op: u8;
+    c2: u8;
+    inner_vreg: u64;
+    const_vreg: u64;
+}
+
+machine classify_bool_select(
+    const_01: @[u8],
+    sel_cond: u8,
+    t_vreg: u64,
+    f_vreg: u64
+) -> SelectCand {
+    let tc: u8 = get_u8_at(const_01, t_vreg, |cm|::CONST_NONE);
+    let fc: u8 = get_u8_at(const_01, f_vreg, |cm|::CONST_NONE);
+    transition tc == 1u8 && fc == |cm|::CONST_NONE {
+        true -> SelectCand {
+                valid: true,
+                op: |cm|::OP_OR,
+                c2: sel_cond,
+                inner_vreg: f_vreg,
+                const_vreg: t_vreg
+            },
+        false -> {
+            transition tc == |cm|::CONST_NONE && fc == 1u8 {
+                true -> SelectCand {
+                        valid: true,
+                        op: |cm|::OP_OR,
+                        c2: |cm|::cond_invert(sel_cond),
+                        inner_vreg: t_vreg,
+                        const_vreg: f_vreg
+                    },
+                false -> {
+                    transition tc == |cm|::CONST_NONE && fc == 0u8 {
+                        true -> SelectCand {
+                                valid: true,
+                                op: |cm|::OP_AND,
+                                c2: sel_cond,
+                                inner_vreg: t_vreg,
+                                const_vreg: f_vreg
+                            },
+                        false -> {
+                            transition tc == 0u8 && fc == |cm|::CONST_NONE {
+                                true -> SelectCand {
+                                        valid: true,
+                                        op: |cm|::OP_AND,
+                                        c2: |cm|::cond_invert(sel_cond),
+                                        inner_vreg: f_vreg,
+                                        const_vreg: t_vreg
+                                    },
+                                false -> SelectCand {
+                                        valid: false,
+                                        op: |cm|::OP_NONE,
+                                        c2: |cm|::COND_NONE,
+                                        inner_vreg: 0u64,
+                                        const_vreg: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine gap_flags_clean(
+    insts: @[|cm|::InstRec],
+    start: u64,
+    end: u64,
+    skip_idx: u64
+) -> bool
+    terminates?
+{
+    transition start >= end || start >= insts.length {
+        true -> true,
+        false -> {
+            let ins: |cm|::InstRec = insts[start];
+            let ok: bool = start == skip_idx || (!ins.reads_nzcv && !ins.writes_nzcv);
+            transition ok {
+                true -> gap_flags_clean(insts, start + 1u64, end, skip_idx),
+                false -> false
+            }
+        }
+    }
+}
+
+machine span_flags_clean_case_b(
+    insts: @[|cm|::InstRec],
+    start: u64,
+    end: u64,
+    mat_idx: u64,
+    last_idx: u64
+) -> bool
+    terminates?
+{
+    transition start >= end || start >= insts.length {
+        true -> true,
+        false -> {
+            let ins: |cm|::InstRec = insts[start];
+            let ok: bool = start == mat_idx || (start <= last_idx && |cm|::is_ccmp(ins.kind)) || (!ins.reads_nzcv && !ins.writes_nzcv);
+            transition ok {
+                true -> span_flags_clean_case_b(insts, start + 1u64, end, mat_idx, last_idx),
+                false -> false
+            }
+        }
+    }
+}
+
+machine inst_writes_vreg(
+    ins: |cm|::InstRec,
+    v: u64
+) -> bool {
+    let w0: bool = (ins.op0_access == |cm|::ACCESS_DEF || ins.op0_access == |cm|::ACCESS_USE_DEF) && ins.op0 == v;
+    let w1: bool = (ins.op1_access == |cm|::ACCESS_DEF || ins.op1_access == |cm|::ACCESS_USE_DEF) && ins.op1 == v;
+    let w2: bool = (ins.op2_access == |cm|::ACCESS_DEF || ins.op2_access == |cm|::ACCESS_USE_DEF) && ins.op2 == v;
+    w0 || w1 || w2
+}
+
+machine range_avoids_write_vreg(
+    insts: @[|cm|::InstRec],
+    start: u64,
+    end: u64,
+    v: u64
+) -> bool
+    terminates?
+{
+    transition start >= end || start >= insts.length {
+        true -> true,
+        false -> {
+            transition inst_writes_vreg(insts[start], v) {
+                true -> false,
+                false -> range_avoids_write_vreg(insts, start + 1u64, end, v)
+            }
+        }
+    }
+}
+
+machine cmp2_inputs_safe_to_hoist(
+    insts: @[|cm|::InstRec],
+    head_idx: u64,
+    cmp2_idx: u64
+) -> bool
+    terminates?
+{
+    transition cmp2_idx >= insts.length {
+        true -> false,
+        false -> {
+            let c2: |cm|::InstRec = insts[cmp2_idx];
+            let ok0: bool = c2.op_count < 1u8 || range_avoids_write_vreg(insts, head_idx, cmp2_idx, c2.op0);
+            let ok1: bool = c2.op_count < 2u8 || range_avoids_write_vreg(insts, head_idx, cmp2_idx, c2.op1);
+            ok0 && ok1
+        }
+    }
+}
+
+data StepOutcome [copy] {
+    folded: bool;
+    new_inst_count: u64;
+    new_meta_len: u64;
+}
+
+data FlagTrack [copy] {
+    first_idx: u64;
+    last_idx: u64;
+    chain_len: u64;
+    live_plain_cmp: u64;
+}
+
+machine invalidate_vreg_on_write(
+    v: u64,
+    access: u8,
+    const_01: @mutable [u8],
+    bool_chains: @mutable [|cm|::ActiveBoolChain]
+) -> u64 {
+    transition access == |cm|::ACCESS_DEF || access == |cm|::ACCESS_USE_DEF {
+        false -> 0u64,
+        true -> {
+            _ = set_u8_if(const_01, v, |cm|::CONST_NONE);
+            clear_one_chain_if(bool_chains, v)
+        }
+    }
+}
+
+machine clear_one_chain_if(
+    bool_chains: @mutable [|cm|::ActiveBoolChain],
+    v: u64
+) -> u64 {
+    transition v < bool_chains.length {
+        true -> {
+            let old: |cm|::ActiveBoolChain = bool_chains[v];
+            bool_chains[v] = |cm|::ActiveBoolChain {
+                valid: false,
+                vreg: old.vreg,
+                mat_idx: old.mat_idx,
+                first_idx: old.first_idx,
+                last_idx: old.last_idx,
+                meta: old.meta
+            };
+            1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine advance_flag_track(
+    ins: |cm|::InstRec,
+    idx: u64,
+    ft: FlagTrack
+) -> FlagTrack {
+    transition !ins.writes_nzcv {
+        true -> ft,
+        false -> {
+            transition |cm|::is_plain_compare(ins.kind) {
+                true -> FlagTrack {
+                        first_idx: idx,
+                        last_idx: idx,
+                        chain_len: 1u64,
+                        live_plain_cmp: idx
+                    },
+                false -> {
+                    transition |cm|::is_ccmp(ins.kind) && ft.chain_len > 0u64 && ft.chain_len < 18446744073709551615u64 {
+                        true -> FlagTrack {
+                                first_idx: ft.first_idx,
+                                last_idx: idx,
+                                chain_len: ft.chain_len + 1u64,
+                                live_plain_cmp: |cm|::EMPTY_IDX
+                            },
+                        false -> FlagTrack {
+                                first_idx: |cm|::EMPTY_IDX,
+                                last_idx: |cm|::EMPTY_IDX,
+                                chain_len: 0u64,
+                                live_plain_cmp: |cm|::EMPTY_IDX
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_chain_or_const(
+    ins: |cm|::InstRec,
+    idx: u64,
+    ft: FlagTrack,
+    metas: @[|cm|::ChainMeta],
+    meta_len: u64,
+    const_01: @mutable [u8],
+    bool_chains: @mutable [|cm|::ActiveBoolChain]
+) -> u64
+    terminates?
+{
+    transition !ins.simple {
+        true -> 0u64,
+        false -> {
+            transition ins.kind == |cm|::INST_MAT_I64 && ins.op_count == 1u8 && ins.op0_access == |cm|::ACCESS_DEF {
+                true -> {
+                    transition ins.imm_val == 0u64 {
+                        true -> set_u8_if(const_01, ins.op0, 0u8),
+                        false -> {
+                            transition ins.imm_val == 1u64 {
+                                true -> set_u8_if(const_01, ins.op0, 1u8),
+                                false -> 0u64
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition ins.kind == |cm|::INST_MAT_BOOL && |cm|::cond_can_materialize_boolean(ins.cond) && ins.op_count == 1u8 && ins.op0_access == |cm|::ACCESS_DEF
+                            && ins.reads_nzcv && ft.chain_len > 0u64 && ins.op0 < bool_chains.length {
+                        false -> 0u64,
+                        true -> {
+                            let pos: u64 = find_chain_meta(metas, meta_len, ins.id, 0u64);
+                            transition pos != |cm|::EMPTY_IDX && pos < metas.length && metas[pos].chain_len == ft.chain_len {
+                                true -> {
+                                    bool_chains[ins.op0] = |cm|::ActiveBoolChain {
+                                        valid: true,
+                                        vreg: ins.op0,
+                                        mat_idx: idx,
+                                        first_idx: ft.first_idx,
+                                        last_idx: ft.last_idx,
+                                        meta: metas[pos]
+                                    };
+                                    1u64
+                                },
+                                false -> {
+                                    transition ft.chain_len == 1u64 {
+                                        true -> {
+                                            let m: |cm|::ChainMeta = |cm|::ChainMeta {
+                                                inst_id: ins.id,
+                                                head_cond: ins.cond,
+                                                out_cond: ins.cond,
+                                                uniform_op: |cm|::OP_NONE,
+                                                chain_len: 1u64
+                                            };
+                                            bool_chains[ins.op0] = |cm|::ActiveBoolChain {
+                                                valid: true,
+                                                vreg: ins.op0,
+                                                mat_idx: idx,
+                                                first_idx: ft.first_idx,
+                                                last_idx: ft.last_idx,
+                                                meta: m
+                                            };
+                                            1u64
+                                        },
+                                        false -> 0u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine try_fold_select_at(
+    i: u64,
+    inst_count: u64,
+    term_reads_nzcv: bool,
+    ft: FlagTrack,
+    insts: @mutable [|cm|::InstRec],
+    is_multi_def: @[bool],
+    use_counts: @mutable [u64],
+    const_01: @[u8],
+    bool_chains: @[|cm|::ActiveBoolChain],
+    metas: @mutable [|cm|::ChainMeta],
+    meta_len: u64
+) -> StepOutcome
+    terminates?
+{
+    let no_fold: StepOutcome = StepOutcome {
+        folded: false,
+        new_inst_count: inst_count,
+        new_meta_len: meta_len
+    };
+    transition i >= inst_count || i >= insts.length || ft.live_plain_cmp == |cm|::EMPTY_IDX || ft.live_plain_cmp >= insts.length {
+        true -> no_fold,
+        false -> {
+            let ins: |cm|::InstRec = insts[i];
+            let sel_ok: bool = ins.kind == |cm|::INST_SELECT_I64 && ins.op_count == 3u8 && ins.op0_access == |cm|::ACCESS_USE && ins.op1_access == |cm|::ACCESS_USE
+                && ins.op2_access == |cm|::ACCESS_DEF && ins.reads_nzcv && ins.simple && !|cm|::nzcv_live_after(insts, inst_count, i, term_reads_nzcv);
+            transition !sel_ok {
+                true -> no_fold,
+                false -> {
+                    let cand: SelectCand = classify_bool_select(const_01, ins.cond, ins.op0, ins.op1);
+                    transition !cand.valid || cand.inner_vreg >= bool_chains.length {
+                        true -> no_fold,
+                        false -> {
+                            let chain1: |cm|::ActiveBoolChain = bool_chains[cand.inner_vreg];
+                            let cmp2_idx: u64 = ft.live_plain_cmp;
+                            let last_i: u64 = chain1.last_idx;
+                            let elig: bool = chain1.valid && chain1.mat_idx < cmp2_idx && cmp2_idx < i && chain1.mat_idx < insts.length && chain1.first_idx < insts.length
+                                && last_i < cmp2_idx && use_count_at(use_counts, cand.inner_vreg) == 1u64 && !is_multi_def_at(is_multi_def, cand.inner_vreg)
+                                && !ins.other_origin_dep && !insts[chain1.mat_idx].other_origin_dep && !insts[cmp2_idx].other_origin_dep && insts[chain1.mat_idx].simple
+                                && insts[cmp2_idx].simple;
+                            transition !elig {
+                                true -> no_fold,
+                                false -> {
+                                    let ga: bool = gap_flags_clean(insts, last_i + 1u64, cmp2_idx, chain1.mat_idx);
+                                    let gb: bool = gap_flags_clean(insts, cmp2_idx + 1u64, i, |cm|::EMPTY_IDX);
+                                    transition !(ga && gb) {
+                                        true -> no_fold,
+                                        false -> try_case_a_then_b(i, cmp2_idx, inst_count, ins.id, ins.op2, cand, chain1, insts, use_counts, metas, meta_len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ccmp_cond_for_op(
+    op: u8,
+    prev_cond: u8
+) -> u8 {
+    transition op == |cm|::OP_OR {
+        true -> |cm|::cond_invert(prev_cond),
+        false -> prev_cond
+    }
+}
+
+machine ccmp_nzcv_for_op(
+    op: u8,
+    eff_cond: u8
+) -> u8 {
+    transition op == |cm|::OP_OR {
+        true -> |cm|::cond_aarch64_nzcv_true(eff_cond),
+        false -> |cm|::cond_aarch64_nzcv_false(eff_cond)
+    }
+}
+
+machine try_case_a_then_b(
+    i: u64,
+    cmp2_idx: u64,
+    inst_count: u64,
+    sel_id: u64,
+    dst_vreg: u64,
+    cand: SelectCand,
+    chain1: |cm|::ActiveBoolChain,
+    insts: @mutable [|cm|::InstRec],
+    use_counts: @mutable [u64],
+    metas: @mutable [|cm|::ChainMeta],
+    meta_len: u64
+) -> StepOutcome
+    terminates?
+{
+    let no_fold: StepOutcome = StepOutcome {
+        folded: false,
+        new_inst_count: inst_count,
+        new_meta_len: meta_len
+    };
+    transition cmp2_idx >= insts.length || chain1.first_idx >= insts.length {
+        true -> no_fold,
+        false -> {
+            let form_a: |cm|::CcmpFormMatch = |cm|::ccmp_form_for(insts[cmp2_idx], cand.c2, true);
+            transition form_a.form_kind != |cm|::FORM_NONE && |cm|::cond_can_materialize_boolean(form_a.eff_cond) {
+                true -> {
+                    let ccmp_cond: u8 = ccmp_cond_for_op(cand.op, chain1.meta.out_cond);
+                    let nzcv: u8 = ccmp_nzcv_for_op(cand.op, form_a.eff_cond);
+                    _ = rewrite_compare_to_ccmp(insts, cmp2_idx, form_a, ccmp_cond, nzcv);
+                    _ = rewrite_select_to_mat_bool(insts, i, form_a.eff_cond, dst_vreg);
+                    let new_cnt: u64 = remove_inst_at(insts, inst_count, chain1.mat_idx);
+                    _ = dec_use_count(use_counts, cand.inner_vreg);
+                    _ = dec_use_count(use_counts, cand.const_vreg);
+                    let next_clen: u64 = sat_inc_u64(chain1.meta.chain_len);
+                    let nm: |cm|::ChainMeta = |cm|::ChainMeta {
+                        inst_id: sel_id,
+                        head_cond: chain1.meta.head_cond,
+                        out_cond: form_a.eff_cond,
+                        uniform_op: |cm|::combine_uniform_op(chain1.meta.chain_len, chain1.meta.uniform_op, cand.op),
+                        chain_len: next_clen
+                    };
+                    let new_ml: u64 = upsert_chain_meta(metas, meta_len, nm);
+                    StepOutcome { folded: true, new_inst_count: new_cnt, new_meta_len: new_ml }
+                },
+                false -> {
+                    // Case B: hoist `cmp2` before `chain1.first_idx` and turn head compare into `ccmp`.
+                    let head_idx: u64 = chain1.first_idx;
+                    let uniform_ok: bool = chain1.meta.chain_len == 1u64 || chain1.meta.uniform_op == cand.op;
+                    let form_b: |cm|::CcmpFormMatch = |cm|::ccmp_form_for(insts[head_idx], chain1.meta.head_cond, false);
+                    let b_pre_ok: bool = uniform_ok && |cm|::cond_can_materialize_boolean(chain1.meta.out_cond) && insts[head_idx].simple && form_b.form_kind != |cm|::FORM_NONE
+                        && head_idx < cmp2_idx && cmp2_inputs_safe_to_hoist(insts, head_idx, cmp2_idx) && span_flags_clean_case_b(
+                        insts,
+                        head_idx + 1u64,
+                        cmp2_idx,
+                        chain1.mat_idx,
+                        chain1.last_idx
+                    );
+                    transition b_pre_ok && chain1.mat_idx < 18446744073709551615u64 {
+                        false -> no_fold,
+                        true -> {
+                            let ccmp_cond: u8 = ccmp_cond_for_op(cand.op, cand.c2);
+                            let nzcv: u8 = ccmp_nzcv_for_op(cand.op, chain1.meta.head_cond);
+                            _ = hoist_inst_before(insts, head_idx, cmp2_idx);
+                            _ = rewrite_compare_to_ccmp(insts, head_idx + 1u64, form_b, ccmp_cond, nzcv);
+                            _ = rewrite_select_to_mat_bool(insts, i, chain1.meta.out_cond, dst_vreg);
+                            let new_cnt: u64 = remove_inst_at(insts, inst_count, chain1.mat_idx + 1u64);
+                            _ = dec_use_count(use_counts, cand.inner_vreg);
+                            _ = dec_use_count(use_counts, cand.const_vreg);
+                            let next_clen: u64 = sat_inc_u64(chain1.meta.chain_len);
+                            let nm: |cm|::ChainMeta = |cm|::ChainMeta {
+                                inst_id: sel_id,
+                                head_cond: cand.c2,
+                                out_cond: chain1.meta.out_cond,
+                                uniform_op: cand.op,
+                                chain_len: next_clen
+                            };
+                            let new_ml: u64 = upsert_chain_meta(metas, meta_len, nm);
+                            StepOutcome { folded: true, new_inst_count: new_cnt, new_meta_len: new_ml }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sat_inc_u64(
+    x: u64
+) -> u64 {
+    transition x < 18446744073709551615u64 {
+        true -> {
+            x + 1u64
+        },
+        false -> x
+    }
+}
+
+machine scan_one_select_loop(
+    i: u64,
+    inst_count: u64,
+    term_reads_nzcv: bool,
+    ft: FlagTrack,
+    insts: @mutable [|cm|::InstRec],
+    is_multi_def: @[bool],
+    use_counts: @mutable [u64],
+    const_01: @mutable [u8],
+    bool_chains: @mutable [|cm|::ActiveBoolChain],
+    metas: @mutable [|cm|::ChainMeta],
+    meta_len: u64
+) -> StepOutcome
+    terminates?
+{
+    transition i >= inst_count || i >= insts.length {
+        true -> StepOutcome {
+                folded: false,
+                new_inst_count: inst_count,
+                new_meta_len: meta_len
+            },
+        false -> {
+            let out: StepOutcome = try_fold_select_at(
+                i,
+                inst_count,
+                term_reads_nzcv,
+                ft,
+                insts,
+                is_multi_def,
+                use_counts,
+                const_01,
+                bool_chains,
+                metas,
+                meta_len
+            );
+            transition out.folded {
+                true -> out,
+                false -> {
+                    let ins: |cm|::InstRec = insts[i];
+                    let ft1: FlagTrack = advance_flag_track(ins, i, ft);
+                    _ = invalidate_vreg_on_write(ins.op0, ins.op0_access, const_01, bool_chains);
+                    _ = invalidate_vreg_on_write(ins.op1, ins.op1_access, const_01, bool_chains);
+                    _ = invalidate_vreg_on_write(ins.op2, ins.op2_access, const_01, bool_chains);
+                    _ = seed_chain_or_const(ins, i, ft1, metas, meta_len, const_01, bool_chains);
+                    scan_one_select_loop(i + 1u64, inst_count, term_reads_nzcv, ft1, insts, is_multi_def, use_counts, const_01, bool_chains, metas, meta_len)
+                }
+            }
+        }
+    }
+}
+
+// ---------- Dead MaterializeI64 Cleanup ----------
+
+machine clear_bool_limit(
+    buf: @mutable [bool],
+    idx: u64,
+    limit: u64
+) -> u64
+    terminates?
+{
+    transition idx >= limit || idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = false;
+            clear_bool_limit(buf, idx + 1u64, limit)
+        }
+    }
+}
+
+machine has_later_kept(
+    delete_flags: @[bool],
+    idx: u64,
+    limit: u64
+) -> bool
+    terminates?
+{
+    transition idx >= limit || idx >= delete_flags.length {
+        true -> false,
+        false -> {
+            transition !delete_flags[idx] {
+                true -> true,
+                false -> has_later_kept(delete_flags, idx + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine cleanup_dead_mat_loop(
+    rem: u64,
+    inst_count: u64,
+    can_transfer_work: bool,
+    insts: @[|cm|::InstRec],
+    is_multi_def: @[bool],
+    use_counts: @[u64],
+    delete_flags: @mutable [bool]
+) -> u64
+    terminates?
+{
+    transition rem == 0u64 {
+        true -> 0u64,
+        false -> {
+            let i: u64 = rem - 1u64;
+            transition i >= insts.length || i >= delete_flags.length {
+                true -> cleanup_dead_mat_loop(i, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags),
+                false -> {
+                    let ins: |cm|::InstRec = insts[i];
+                    let ok: bool = ins.kind == |cm|::INST_MAT_I64 && ins.simple && !ins.writes_nzcv && ins.op_count == 1u8 && ins.op0_access == |cm|::ACCESS_DEF
+                        && !ins.other_origin_dep && use_count_at(use_counts, ins.op0) == 0u64 && !is_multi_def_at(is_multi_def, ins.op0);
+                    let host_ok: bool = has_later_kept(delete_flags, i + 1u64, inst_count) || (!ins.has_edge_prov && (can_transfer_work || !ins.has_work_prov));
+                    _ = set_delete_if(ok && host_ok, delete_flags, i);
+                    cleanup_dead_mat_loop(i, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags)
+                }
+            }
+        }
+    }
+}
+
+machine set_delete_if(
+    cond: bool,
+    buf: @mutable [bool],
+    idx: u64
+) -> u64 {
+    transition cond && idx < buf.length {
+        true -> {
+            buf[idx] = true;
+            1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine compact_insts_loop(
+    insts: @mutable [|cm|::InstRec],
+    delete_flags: @[bool],
+    inst_count: u64,
+    r: u64,
+    w: u64
+) -> u64
+    terminates?
+{
+    transition r >= inst_count || r >= insts.length || r >= delete_flags.length {
+        true -> w,
+        false -> {
+            transition delete_flags[r] {
+                true -> compact_insts_loop(insts, delete_flags, inst_count, r + 1u64, w),
+                false -> {
+                    let cur: |cm|::InstRec = insts[r];
+                    let next_w: u64 = write_inst_if(insts, w, cur);
+                    compact_insts_loop(insts, delete_flags, inst_count, r + 1u64, next_w)
+                }
+            }
+        }
+    }
+}
+
+machine write_inst_if(
+    insts: @mutable [|cm|::InstRec],
+    w: u64,
+    v: |cm|::InstRec
+) -> u64 {
+    transition w < insts.length {
+        true -> {
+            insts[w] = v;
+            w + 1u64
+        },
+        false -> w
+    }
+}
+
+// ---------- Block-Level Fixpoint Driver ----------
+
+public machine fold_block_ccmp_chains(
+    insts: @mutable [|cm|::InstRec],
+    inst_count: u64,
+    term_reads_nzcv: bool,
+    can_transfer_work: bool,
+    is_multi_def: @[bool],
+    use_counts: @mutable [u64],
+    const_01: @mutable [u8],
+    bool_chains: @mutable [|cm|::ActiveBoolChain],
+    metas: @mutable [|cm|::ChainMeta],
+    delete_flags: @mutable [bool]
+) -> BlockFoldResult
+    terminates?
+{
+    transition inst_count < 4u64 {
+        true -> BlockFoldResult { changed: false, kept_len: inst_count, fold_count: 0u64 },
+        false ->
+            fixpoint_loop(
+                insts,
+                inst_count,
+                term_reads_nzcv,
+                can_transfer_work,
+                is_multi_def,
+                use_counts,
+                const_01,
+                bool_chains,
+                metas,
+                delete_flags,
+                0u64,
+                0u64,
+                inst_count
+            )
+    }
+}
+
+machine fixpoint_loop(
+    insts: @mutable [|cm|::InstRec],
+    inst_count: u64,
+    term_reads_nzcv: bool,
+    can_transfer_work: bool,
+    is_multi_def: @[bool],
+    use_counts: @mutable [u64],
+    const_01: @mutable [u8],
+    bool_chains: @mutable [|cm|::ActiveBoolChain],
+    metas: @mutable [|cm|::ChainMeta],
+    delete_flags: @mutable [bool],
+    meta_len: u64,
+    folds: u64,
+    fuel: u64
+) -> BlockFoldResult
+    terminates?
+{
+    transition fuel == 0u64 || inst_count < 4u64 {
+        true -> finish_block_fold(insts, inst_count, can_transfer_work, is_multi_def, use_counts, delete_flags, folds),
+        false -> {
+            _ = clear_u8_val(const_01, |cm|::CONST_NONE, 0u64);
+            _ = clear_chains_loop(bool_chains, 0u64);
+            let ft0: FlagTrack = FlagTrack {
+                first_idx: |cm|::EMPTY_IDX,
+                last_idx: |cm|::EMPTY_IDX,
+                chain_len: 0u64,
+                live_plain_cmp: |cm|::EMPTY_IDX
+            };
+            let out: StepOutcome = scan_one_select_loop(
+                0u64,
+                inst_count,
+                term_reads_nzcv,
+                ft0,
+                insts,
+                is_multi_def,
+                use_counts,
+                const_01,
+                bool_chains,
+                metas,
+                meta_len
+            );
+            transition out.folded {
+                true ->
+                    fixpoint_loop(
+                        insts,
+                        out.new_inst_count,
+                        term_reads_nzcv,
+                        can_transfer_work,
+                        is_multi_def,
+                        use_counts,
+                        const_01,
+                        bool_chains,
+                        metas,
+                        delete_flags,
+                        out.new_meta_len,
+                        sat_inc_u64(folds),
+                        fuel - 1u64
+                    ),
+                false -> finish_block_fold(insts, inst_count, can_transfer_work, is_multi_def, use_counts, delete_flags, folds)
+            }
+        }
+    }
+}
+
+machine finish_block_fold(
+    insts: @mutable [|cm|::InstRec],
+    inst_count: u64,
+    can_transfer_work: bool,
+    is_multi_def: @[bool],
+    use_counts: @[u64],
+    delete_flags: @mutable [bool],
+    folds: u64
+) -> BlockFoldResult
+    terminates?
+{
+    transition folds == 0u64 {
+        true -> BlockFoldResult { changed: false, kept_len: inst_count, fold_count: 0u64 },
+        false -> {
+            _ = clear_bool_limit(delete_flags, 0u64, inst_count);
+            _ = cleanup_dead_mat_loop(inst_count, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags);
+            let kept: u64 = compact_insts_loop(insts, delete_flags, inst_count, 0u64, 0u64);
+            BlockFoldResult { changed: true, kept_len: kept, fold_count: folds }
+        }
+    }
+}
