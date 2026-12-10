@@ -1,0 +1,252 @@
+// 1:1 Omega port of `bind_constructor_claims` and `stage_constructor_claims`
+// from source-rust/subsystems/interpreter/memory/records_and_arrays/record/operands.rs.
+// Ensures transported sibling claims stay linear, nominal roots never subsume
+// transported children or mint on transfer, and inactive case bindings cannot
+// hide a transported or live claim.
+
+public const MAX_OP_CLAIMS: u64 = 8u64;
+
+public const ORIGIN_CONSTRUCTION: u64 = 1u64;
+public const ORIGIN_TRANSFER: u64 = 2u64;
+
+public const CLAIM_OK: u64 = 0u64;
+public const CLAIM_MISMATCH: u64 = 1u64;
+
+public data ClaimBindingSpec [copy] {
+    claim_id: u64;
+    path_tag: u64;
+    is_active: bool;
+    already_live: bool;
+}
+
+public data TransportedClaim [copy] {
+    claim_id: u64;
+    path_tag: u64;
+    consumed: bool;
+}
+
+public data BoundClaimResult [copy] {
+    status: u64;
+    bound_count: u64;
+    bound_ids: [u64; 8];
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine pick_trans(
+    cond: bool,
+    a: TransportedClaim,
+    b: TransportedClaim
+) -> TransportedClaim {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    idx: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(idx == 0u64, val, arr[0u64]),
+        pick_u64(idx == 1u64, val, arr[1u64]),
+        pick_u64(idx == 2u64, val, arr[2u64]),
+        pick_u64(idx == 3u64, val, arr[3u64]),
+        pick_u64(idx == 4u64, val, arr[4u64]),
+        pick_u64(idx == 5u64, val, arr[5u64]),
+        pick_u64(idx == 6u64, val, arr[6u64]),
+        pick_u64(idx == 7u64, val, arr[7u64])
+    ]
+}
+
+machine set_trans_8(
+    arr: [TransportedClaim; 8],
+    idx: u64,
+    val: TransportedClaim
+) -> [TransportedClaim; 8] {
+    [
+        pick_trans(idx == 0u64, val, arr[0u64]),
+        pick_trans(idx == 1u64, val, arr[1u64]),
+        pick_trans(idx == 2u64, val, arr[2u64]),
+        pick_trans(idx == 3u64, val, arr[3u64]),
+        pick_trans(idx == 4u64, val, arr[4u64]),
+        pick_trans(idx == 5u64, val, arr[5u64]),
+        pick_trans(idx == 6u64, val, arr[6u64]),
+        pick_trans(idx == 7u64, val, arr[7u64])
+    ]
+}
+
+machine find_transported(
+    trans: [TransportedClaim; 8],
+    idx: u64,
+    len: u64,
+    claim_id: u64
+) -> u64
+    requires idx <= MAX_OP_CLAIMS
+    terminates by MAX_OP_CLAIMS - idx
+{
+    transition (idx >= len || idx >= MAX_OP_CLAIMS) {
+        true -> MAX_OP_CLAIMS,
+        false -> {
+            let t: TransportedClaim = trans[idx];
+            transition (!t.consumed && t.claim_id == claim_id) {
+                true -> idx,
+                false -> find_transported(trans, idx + 1u64, len, claim_id)
+            }
+        }
+    }
+}
+
+machine any_unconsumed(
+    trans: [TransportedClaim; 8],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= MAX_OP_CLAIMS
+    terminates by MAX_OP_CLAIMS - idx
+{
+    transition (idx >= len || idx >= MAX_OP_CLAIMS) {
+        true -> false,
+        false -> {
+            transition (!trans[idx].consumed) {
+                true -> true,
+                false -> any_unconsumed(trans, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+machine contains_bound_id(
+    ids: [u64; 8],
+    idx: u64,
+    len: u64,
+    claim_id: u64
+) -> bool
+    requires idx <= MAX_OP_CLAIMS
+    terminates by MAX_OP_CLAIMS - idx
+{
+    transition (idx >= len || idx >= MAX_OP_CLAIMS) {
+        true -> false,
+        false -> {
+            transition (ids[idx] == claim_id) {
+                true -> true,
+                false -> contains_bound_id(ids, idx + 1u64, len, claim_id)
+            }
+        }
+    }
+}
+
+// Mirrors `bind_constructor_claims`.
+public machine bind_constructor_claims(
+    origin: u64,
+    has_nominal_root: bool,
+    nominal_root_id: u64,
+    bindings: [ClaimBindingSpec; 8],
+    binding_count: u64,
+    transported: [TransportedClaim; 8],
+    transported_count: u64
+) -> BoundClaimResult {
+    let z: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    transition ((origin == ORIGIN_TRANSFER && has_nominal_root) || binding_count > MAX_OP_CLAIMS || transported_count > MAX_OP_CLAIMS) {
+        true -> BoundClaimResult { status: CLAIM_MISMATCH, bound_count: 0u64, bound_ids: z },
+        false -> bind_loop(has_nominal_root, nominal_root_id, bindings, 0u64, binding_count, transported, transported_count, z, 0u64)
+    }
+}
+
+machine bind_loop(
+    has_nominal_root: bool,
+    nominal_root_id: u64,
+    bindings: [ClaimBindingSpec; 8],
+    idx: u64,
+    count: u64,
+    trans: [TransportedClaim; 8],
+    t_len: u64,
+    bound_ids: [u64; 8],
+    b_len: u64
+) -> BoundClaimResult
+    requires idx <= MAX_OP_CLAIMS
+    requires b_len <= MAX_OP_CLAIMS
+    terminates by MAX_OP_CLAIMS - idx
+{
+    transition (idx >= count || idx >= MAX_OP_CLAIMS) {
+        true -> {
+            transition (any_unconsumed(trans, 0u64, t_len)) {
+                true -> BoundClaimResult {
+                        status: CLAIM_MISMATCH,
+                        bound_count: 0u64,
+                        bound_ids: bound_ids
+                    },
+                false -> BoundClaimResult { status: CLAIM_OK, bound_count: b_len, bound_ids: bound_ids }
+            }
+        },
+        false -> {
+            let b: ClaimBindingSpec = bindings[idx];
+            let pos: u64 = find_transported(trans, 0u64, t_len, b.claim_id);
+            transition (!b.is_active) {
+                true -> {
+                    transition (pos < MAX_OP_CLAIMS || b.already_live) {
+                        true -> BoundClaimResult {
+                                status: CLAIM_MISMATCH,
+                                bound_count: 0u64,
+                                bound_ids: bound_ids
+                            },
+                        false -> bind_loop(has_nominal_root, nominal_root_id, bindings, idx + 1u64, count, trans, t_len, bound_ids, b_len)
+                    }
+                },
+                false -> {
+                    transition (contains_bound_id(bound_ids, 0u64, b_len, b.claim_id) || b_len >= MAX_OP_CLAIMS) {
+                        true -> BoundClaimResult {
+                                status: CLAIM_MISMATCH,
+                                bound_count: 0u64,
+                                bound_ids: bound_ids
+                            },
+                        false -> {
+                            transition (pos < MAX_OP_CLAIMS) {
+                                true -> {
+                                    let t: TransportedClaim = trans[pos];
+                                    transition (t.path_tag != b.path_tag) {
+                                        true -> BoundClaimResult {
+                                                status: CLAIM_MISMATCH,
+                                                bound_count: 0u64,
+                                                bound_ids: bound_ids
+                                            },
+                                        false -> {
+                                            let marked: TransportedClaim = TransportedClaim { claim_id: t.claim_id, path_tag: t.path_tag, consumed: true };
+                                            let next_trans: [TransportedClaim; 8] = set_trans_8(trans, pos, marked);
+                                            let next_ids: [u64; 8] = set_u64_8(bound_ids, b_len, b.claim_id);
+                                            bind_loop(has_nominal_root, nominal_root_id, bindings, idx + 1u64, count, next_trans, t_len, next_ids, b_len + 1u64)
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (has_nominal_root && nominal_root_id == b.claim_id) {
+                                        true -> {
+                                            let next_ids: [u64; 8] = set_u64_8(bound_ids, b_len, b.claim_id);
+                                            bind_loop(has_nominal_root, nominal_root_id, bindings, idx + 1u64, count, trans, t_len, next_ids, b_len + 1u64)
+                                        },
+                                        false -> BoundClaimResult {
+                                                status: CLAIM_MISMATCH,
+                                                bound_count: 0u64,
+                                                bound_ids: bound_ids
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

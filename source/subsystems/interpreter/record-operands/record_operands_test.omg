@@ -1,0 +1,182 @@
+// Unit tests for interpreter/record-operands: constructor claim binding
+// (mirroring Rust `claim_binding_tests`) and range-scoped operand staging.
+
+use constructor_claims.omg as cc;
+use operand_frontier.omg as ofr;
+
+public trait RecordOperandsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_transported_claims_and_nominal_root()
+    satisfies RecordOperandsTests::run
+    crashes? Trap
+    terminates?
+{
+    let zb: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
+        claim_id: 0u64,
+        path_tag: 0u64,
+        is_active: false,
+        already_live: false
+    };
+    let zt: |cc|::TransportedClaim = |cc|::TransportedClaim { claim_id: 0u64, path_tag: 0u64, consumed: true };
+
+    // Transported sibling claims stay linear in an affine result.
+    let b1: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
+        claim_id: 1u64,
+        path_tag: 10u64,
+        is_active: true,
+        already_live: false
+    };
+    let b2: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
+        claim_id: 2u64,
+        path_tag: 20u64,
+        is_active: true,
+        already_live: false
+    };
+    let t1: |cc|::TransportedClaim = |cc|::TransportedClaim { claim_id: 1u64, path_tag: 10u64, consumed: false };
+    let t2: |cc|::TransportedClaim = |cc|::TransportedClaim { claim_id: 2u64, path_tag: 20u64, consumed: false };
+    let sibs: |cc|::BoundClaimResult = |cc|::bind_constructor_claims(
+        |cc|::ORIGIN_TRANSFER,
+        false,
+        0u64,
+        [b1, b2, zb, zb, zb, zb, zb, zb],
+        2u64,
+        [t1, t2, zt, zt, zt, zt, zt, zt],
+        2u64
+    );
+    assert_true(sibs.status == |cc|::CLAIM_OK && sibs.bound_count == 2u64);
+
+    // Fresh nominal root mints on Construction, refused on Transfer, and never subsumes children.
+    let root_b: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
+        claim_id: 3u64,
+        path_tag: 0u64,
+        is_active: true,
+        already_live: false
+    };
+    let fresh: |cc|::BoundClaimResult = |cc|::bind_constructor_claims(
+        |cc|::ORIGIN_CONSTRUCTION,
+        true,
+        3u64,
+        [root_b, zb, zb, zb, zb, zb, zb, zb],
+        1u64,
+        [zt, zt, zt, zt, zt, zt, zt, zt],
+        0u64
+    );
+    assert_true(fresh.status == |cc|::CLAIM_OK && fresh.bound_count == 1u64 && fresh.bound_ids[0u64] == 3u64);
+
+    let bad_xfer: |cc|::BoundClaimResult = |cc|::bind_constructor_claims(
+        |cc|::ORIGIN_TRANSFER,
+        true,
+        3u64,
+        [root_b, zb, zb, zb, zb, zb, zb, zb],
+        1u64,
+        [zt, zt, zt, zt, zt, zt, zt, zt],
+        0u64
+    );
+    assert_true(bad_xfer.status == |cc|::CLAIM_MISMATCH);
+
+    let bad_subsume: |cc|::BoundClaimResult = |cc|::bind_constructor_claims(
+        |cc|::ORIGIN_CONSTRUCTION,
+        true,
+        3u64,
+        [root_b, zb, zb, zb, zb, zb, zb, zb],
+        1u64,
+        [t1, zt, zt, zt, zt, zt, zt, zt],
+        1u64
+    );
+    assert_true(bad_subsume.status == |cc|::CLAIM_MISMATCH);
+}
+
+machine test_inactive_case_cannot_hide_transported_claim()
+    satisfies RecordOperandsTests::run
+    crashes? Trap
+    terminates?
+{
+    let zb: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
+        claim_id: 0u64,
+        path_tag: 0u64,
+        is_active: false,
+        already_live: false
+    };
+    let zt: |cc|::TransportedClaim = |cc|::TransportedClaim { claim_id: 0u64, path_tag: 0u64, consumed: true };
+
+    let active_b: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
+        claim_id: 1u64,
+        path_tag: 10u64,
+        is_active: true,
+        already_live: false
+    };
+    let inactive_b: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
+        claim_id: 2u64,
+        path_tag: 20u64,
+        is_active: false,
+        already_live: false
+    };
+    let t1: |cc|::TransportedClaim = |cc|::TransportedClaim { claim_id: 1u64, path_tag: 10u64, consumed: false };
+    let t2: |cc|::TransportedClaim = |cc|::TransportedClaim { claim_id: 2u64, path_tag: 20u64, consumed: false };
+
+    let ok: |cc|::BoundClaimResult = |cc|::bind_constructor_claims(
+        |cc|::ORIGIN_TRANSFER,
+        false,
+        0u64,
+        [active_b, inactive_b, zb, zb, zb, zb, zb, zb],
+        2u64,
+        [t1, zt, zt, zt, zt, zt, zt, zt],
+        1u64
+    );
+    assert_true(ok.status == |cc|::CLAIM_OK && ok.bound_count == 1u64);
+
+    let hidden: |cc|::BoundClaimResult = |cc|::bind_constructor_claims(
+        |cc|::ORIGIN_TRANSFER,
+        false,
+        0u64,
+        [active_b, inactive_b, zb, zb, zb, zb, zb, zb],
+        2u64,
+        [t1, t2, zt, zt, zt, zt, zt, zt],
+        2u64
+    );
+    assert_true(hidden.status == |cc|::CLAIM_MISMATCH);
+}
+
+machine test_range_scoped_operand_frontier_staging()
+    satisfies RecordOperandsTests::run
+    crashes? Trap
+    terminates?
+{
+    let r0: |ofr|::OperandFrontierRow = |ofr|::OperandFrontierRow { place_id: 1u64, overlaps_arg: true };
+    let r1: |ofr|::OperandFrontierRow = |ofr|::OperandFrontierRow { place_id: 6u64, overlaps_arg: false };
+    let r2: |ofr|::OperandFrontierRow = |ofr|::OperandFrontierRow { place_id: 6u64, overlaps_arg: true };
+    let r3: |ofr|::OperandFrontierRow = |ofr|::OperandFrontierRow { place_id: 12u64, overlaps_arg: true };
+    let z: |ofr|::OperandFrontierRow = |ofr|::OperandFrontierRow { place_id: 0u64, overlaps_arg: false };
+    let frontier: [|ofr|::OperandFrontierRow; 8] = [r0, r1, r2, r3, z, z, z, z];
+
+    // Range scan for place 6 skips r0, inspects r1 & r2, finds affine overlap before r3.
+    let hit: |ofr|::OperandStageResult = |ofr|::stage_constructor_operand_check(frontier, 4u64, 6u64, false, false, false);
+    assert_true(hit.status == |ofr|::OP_STAGE_OK && hit.transfers_custody && hit.rows_inspected == 2u64);
+
+    // Non-empty path operand with neither affine nor claim is rejected.
+    let bad_path: |ofr|::OperandStageResult = |ofr|::stage_constructor_operand_check(frontier, 4u64, 5u64, false, false, false);
+    assert_true(bad_path.status == |ofr|::OP_STAGE_AFFINE_MISMATCH);
+
+    // Overlapping double-consumed claim without affine custody is rejected.
+    let dup_claim: |ofr|::OperandStageResult = |ofr|::stage_constructor_operand_check(frontier, 4u64, 5u64, true, true, true);
+    assert_true(dup_claim.status == |ofr|::OP_STAGE_CLAIM_MISMATCH);
+}

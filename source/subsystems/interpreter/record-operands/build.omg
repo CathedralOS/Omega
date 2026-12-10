@@ -1,0 +1,8 @@
+use record_operands_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_record_operands" };
+    _ = builder.tests.group::<|tests|::RecordOperandsTests::run>();
+}
