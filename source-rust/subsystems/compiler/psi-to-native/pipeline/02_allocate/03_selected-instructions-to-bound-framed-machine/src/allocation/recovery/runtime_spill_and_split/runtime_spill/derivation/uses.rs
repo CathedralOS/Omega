@@ -16,7 +16,6 @@ use selected_instructions::{
     VirtualRegisterOrigin,
 };
 use semantic_vocabulary::{EdgeId, OperationId, PlaceId, ScalarType, ValueId};
-use std::collections::BTreeSet;
 
 pub(super) struct VictimUses<'source> {
     pub victim: &'source VirtualRegister,
@@ -26,15 +25,15 @@ pub(super) struct VictimUses<'source> {
     pub block_index: usize,
     pub definitions: Vec<StorageDefinition>,
     pub self_pass_edges: Vec<SelfPassBackEdge>,
-    pub redefinitions: Vec<BTreeSet<usize>>,
-    pub dedicated_tie_uses: Vec<BTreeSet<(usize, u16)>>,
+    pub redefinitions: Vec<Vec<usize>>,
+    pub dedicated_tie_uses: Vec<Vec<(usize, u16)>>,
     pub uses: usize,
     pub use_blocks: Vec<usize>,
     pub flexible_uses: Vec<bool>,
     pub use_positions: Vec<slot::BlockUsePositions>,
     pub structural_uses: Vec<StructuralArgumentUse>,
-    pub resident_bindings: BTreeSet<(EdgeId, usize)>,
-    pub retained_uses: BTreeSet<(SelectedInstructionId, u16)>,
+    pub resident_bindings: Vec<(EdgeId, usize)>,
+    pub retained_uses: Vec<(SelectedInstructionId, u16)>,
     pub register_instruction_spans: Vec<Option<(usize, usize, bool)>>,
 }
 
@@ -309,12 +308,8 @@ pub(super) fn collect_victim_uses<'source>(
             dominance,
         )?
     };
-    let mut redefinitions: Vec<BTreeSet<usize>> =
-        function.blocks.iter().map(|_| BTreeSet::new()).collect();
-    let mut usedef_writes: Vec<BTreeSet<usize>> =
-        function.blocks.iter().map(|_| BTreeSet::new()).collect();
-    let mut dedicated_tie_uses: Vec<BTreeSet<(usize, u16)>> =
-        function.blocks.iter().map(|_| BTreeSet::new()).collect();
+    let mut redefinitions: Vec<Vec<usize>> = vec![Vec::new(); function.blocks.len()];
+    let mut dedicated_tie_uses: Vec<Vec<(usize, u16)>> = vec![Vec::new(); function.blocks.len()];
     let mut defined = definition.is_none();
     let mut uses = 0usize;
     let mut use_blocks = Vec::new();
@@ -326,7 +321,7 @@ pub(super) fn collect_victim_uses<'source>(
         .map(|_| slot::BlockUsePositions::default())
         .collect();
     let mut structural_uses: Vec<StructuralArgumentUse> = Vec::new();
-    let mut resident_bindings = BTreeSet::new();
+    let mut resident_bindings: Vec<(EdgeId, usize)> = Vec::new();
     let block_parameter_address = definition_kind.filter(|kind| {
         matches!(
             kind,
@@ -386,7 +381,7 @@ pub(super) fn collect_victim_uses<'source>(
         established_stores.sort_unstable();
     }
     established_stores.dedup();
-    let mut retained_uses = BTreeSet::new();
+    let mut retained_uses: Vec<(SelectedInstructionId, u16)> = Vec::new();
     for (current_block_index, block) in function.blocks.iter().enumerate() {
         if !function
             .blocks
@@ -527,7 +522,7 @@ pub(super) fn collect_victim_uses<'source>(
                         .flat_map(|instruction| &instruction.operands)
                         .all(|operand| operand.virtual_register != register)
                 {
-                    resident_bindings.insert((edge, binding_index));
+                    resident_bindings.push((edge, binding_index));
                     continue;
                 }
                 structural_uses.push(StructuralArgumentUse {
@@ -602,6 +597,7 @@ pub(super) fn collect_victim_uses<'source>(
                     if block_removed.contains(&instruction.id) {
                         return Ok(());
                     }
+                    let mut instruction_has_usedef = false;
                     for operand in &instruction.operands {
                         if operand.virtual_register != register {
                             continue;
@@ -619,15 +615,15 @@ pub(super) fn collect_victim_uses<'source>(
                                     && Some(instruction.id) != definition
                                     && operand.class == victim.class =>
                             {
-                                if redefinitions[current_block_index].insert(instruction_index) {
+                                let block_redefs = &mut redefinitions[current_block_index];
+                                if block_redefs.last() != Some(&instruction_index) {
+                                    block_redefs.push(instruction_index);
                                     definitions.push(StorageDefinition {
                                         block_index: current_block_index,
                                         position: StoragePosition::AfterInstruction(instruction.id),
                                         register,
                                     });
-                                } else if usedef_writes[current_block_index]
-                                    .contains(&instruction_index)
-                                {
+                                } else if instruction_has_usedef {
                                     return Err(RuntimeSpillError::UnsupportedUse);
                                 }
                             }
@@ -655,7 +651,7 @@ pub(super) fn collect_victim_uses<'source>(
                                     {
                                         return Err(RuntimeSpillError::UnsupportedUse);
                                     }
-                                    retained_uses.insert((instruction.id, operand.operand));
+                                    retained_uses.push((instruction.id, operand.operand));
                                     continue;
                                 }
                                 let mut tied_writes = instruction
@@ -685,7 +681,7 @@ pub(super) fn collect_victim_uses<'source>(
                                     })
                                 {
                                     dedicated_tie_uses[current_block_index]
-                                        .insert((instruction_index, operand.operand));
+                                        .push((instruction_index, operand.operand));
                                     let dedicated =
                                         &mut use_positions[current_block_index].dedicated;
                                     if dedicated.last() != Some(&instruction_index) {
@@ -708,16 +704,18 @@ pub(super) fn collect_victim_uses<'source>(
                                     && !operand.early_clobber
                                     && operand.class == victim.class =>
                             {
+                                let block_redefs = &mut redefinitions[current_block_index];
                                 if established_stores.binary_search(&instruction.id).is_ok()
                                     || instruction
                                         .operands
                                         .iter()
                                         .any(|other| other.tied_to == Some(operand.operand))
-                                    || !redefinitions[current_block_index].insert(instruction_index)
+                                    || block_redefs.last() == Some(&instruction_index)
                                 {
                                     return Err(RuntimeSpillError::UnsupportedUse);
                                 }
-                                usedef_writes[current_block_index].insert(instruction_index);
+                                block_redefs.push(instruction_index);
+                                instruction_has_usedef = true;
                                 definitions.push(StorageDefinition {
                                     block_index: current_block_index,
                                     position: StoragePosition::AfterUseDef {
@@ -753,12 +751,25 @@ pub(super) fn collect_victim_uses<'source>(
                 }
             }
         }
+        let block_ties = &mut dedicated_tie_uses[current_block_index];
+        if block_ties.len() > 1 {
+            block_ties.sort_unstable();
+            block_ties.dedup();
+        }
         if uses != previous_uses {
             use_blocks.push(current_block_index);
         }
     }
     if !defined || (uses == 0 && self_pass_edges.is_empty()) {
         return Err(RuntimeSpillError::UnsupportedValue);
+    }
+    if resident_bindings.len() > 1 {
+        resident_bindings.sort_unstable();
+        resident_bindings.dedup();
+    }
+    if retained_uses.len() > 1 {
+        retained_uses.sort_unstable();
+        retained_uses.dedup();
     }
     Ok(VictimUses {
         victim,

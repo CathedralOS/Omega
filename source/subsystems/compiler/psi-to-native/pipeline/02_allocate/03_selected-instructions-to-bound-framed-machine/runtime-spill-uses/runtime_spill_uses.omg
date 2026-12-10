@@ -1,0 +1,350 @@
+// 1:1 port of `02_allocate/03_selected-instructions-to-bound-framed-machine`
+// runtime spill operand scanning & post-def use retention
+// (`runtime_spill/derivation/{uses.rs, derivation.rs}`):
+// 1. `uses.rs`: operand Def/Use/UseDef scanning with single-instruction stack
+//    `instruction_has_usedef` conflict tracking (replacing a per-block BTreeSet),
+//    established-store retention, and early-clobber tied dedicated-use detection.
+// 2. `derivation.rs`: `retain_immediate_post_def_uses` extending retention across
+//    unbroken `shared_reload` spans while preserving >= 1 reloaded use.
+
+public const ACCESS_DEF: u8 = 0u8;
+public const ACCESS_USE: u8 = 1u8;
+public const ACCESS_USE_DEF: u8 = 2u8;
+
+public const SCAN_OK: u32 = 0u32;
+public const SCAN_UNSUPPORTED_USE: u32 = 1u32;
+
+public data OperandEvent [copy] {
+    inst_idx: u64;
+    operand_idx: u16;
+    access: u8;
+    matches_victim_class: bool;
+    is_primary_def: bool;
+    is_established_store: bool;
+    is_valid_established_store_kind: bool;
+    is_fixed_view: bool;
+    has_tied_to: bool;
+    is_early_clobber: bool;
+    has_tied_def_early_clobber_with_co_use: bool;
+    has_invalid_tied_def: bool;
+}
+
+public data InstScanSummary [copy] {
+    verdict: u32;
+    defined_after: bool;
+    redef_added: bool;
+    usedef_added: bool;
+    retained_count: u64;
+    dedicated_tie_count: u64;
+    reloaded_use_count: u64;
+}
+
+public data RetainableUseRow [copy] {
+    inst_idx: u64;
+    op_count: u64;
+    retainable: bool;
+}
+
+public data PostDefRetainResult [copy] {
+    retained_inst_count: u64;
+    remaining_reloaded: u64;
+}
+
+// Scans all victim operands belonging to a single instruction, using a local stack
+// `inst_has_redef` + `inst_has_usedef` pair instead of allocating per-block BTreeSets.
+machine scan_single_inst_loop(
+    ops: @[OperandEvent],
+    idx: u64,
+    defined: bool,
+    inst_has_redef: bool,
+    inst_has_usedef: bool,
+    retained: u64,
+    dedicated: u64,
+    reloaded: u64
+) -> InstScanSummary
+    requires idx <= ops.length && retained <= idx && dedicated <= idx && reloaded <= idx
+    terminates by ops.length - idx
+{
+    match idx < ops.length {
+        false ->
+            InstScanSummary {
+                verdict: SCAN_OK,
+                defined_after: defined,
+                redef_added: inst_has_redef,
+                usedef_added: inst_has_usedef,
+                retained_count: retained,
+                dedicated_tie_count: dedicated,
+                reloaded_use_count: reloaded
+            },
+        true -> {
+            let op: OperandEvent = ops[idx];
+            match op.access == ACCESS_DEF {
+                true -> {
+                    match !defined && op.is_primary_def {
+                        true -> scan_single_inst_loop(ops, idx + 1u64, true, inst_has_redef, inst_has_usedef, retained, dedicated, reloaded),
+                        false -> {
+                            match defined && !op.is_primary_def && op.matches_victim_class {
+                                false ->
+                                    InstScanSummary {
+                                        verdict: SCAN_UNSUPPORTED_USE,
+                                        defined_after: defined,
+                                        redef_added: inst_has_redef,
+                                        usedef_added: inst_has_usedef,
+                                        retained_count: retained,
+                                        dedicated_tie_count: dedicated,
+                                        reloaded_use_count: reloaded
+                                    },
+                                true -> {
+                                    match !inst_has_redef {
+                                        true -> scan_single_inst_loop(ops, idx + 1u64, defined, true, inst_has_usedef, retained, dedicated, reloaded),
+                                        false -> {
+                                            match inst_has_usedef {
+                                                true ->
+                                                    InstScanSummary {
+                                                        verdict: SCAN_UNSUPPORTED_USE,
+                                                        defined_after: defined,
+                                                        redef_added: inst_has_redef,
+                                                        usedef_added: inst_has_usedef,
+                                                        retained_count: retained,
+                                                        dedicated_tie_count: dedicated,
+                                                        reloaded_use_count: reloaded
+                                                    },
+                                                false ->
+                                                    scan_single_inst_loop(
+                                                        ops,
+                                                        idx + 1u64,
+                                                        defined,
+                                                        inst_has_redef,
+                                                        inst_has_usedef,
+                                                        retained,
+                                                        dedicated,
+                                                        reloaded
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    match op.access == ACCESS_USE {
+                        true -> {
+                            match defined && !op.is_primary_def && !op.has_tied_to && !op.is_early_clobber && op.matches_victim_class {
+                                false ->
+                                    InstScanSummary {
+                                        verdict: SCAN_UNSUPPORTED_USE,
+                                        defined_after: defined,
+                                        redef_added: inst_has_redef,
+                                        usedef_added: inst_has_usedef,
+                                        retained_count: retained,
+                                        dedicated_tie_count: dedicated,
+                                        reloaded_use_count: reloaded
+                                    },
+                                true -> {
+                                    match op.is_established_store {
+                                        true -> {
+                                            match op.operand_idx == 0u16 && op.is_valid_established_store_kind {
+                                                true ->
+                                                    scan_single_inst_loop(
+                                                        ops,
+                                                        idx + 1u64,
+                                                        defined,
+                                                        inst_has_redef,
+                                                        inst_has_usedef,
+                                                        retained + 1u64,
+                                                        dedicated,
+                                                        reloaded
+                                                    ),
+                                                false ->
+                                                    InstScanSummary {
+                                                        verdict: SCAN_UNSUPPORTED_USE,
+                                                        defined_after: defined,
+                                                        redef_added: inst_has_redef,
+                                                        usedef_added: inst_has_usedef,
+                                                        retained_count: retained,
+                                                        dedicated_tie_count: dedicated,
+                                                        reloaded_use_count: reloaded
+                                                    }
+                                            }
+                                        },
+                                        false -> {
+                                            match op.has_invalid_tied_def {
+                                                true ->
+                                                    InstScanSummary {
+                                                        verdict: SCAN_UNSUPPORTED_USE,
+                                                        defined_after: defined,
+                                                        redef_added: inst_has_redef,
+                                                        usedef_added: inst_has_usedef,
+                                                        retained_count: retained,
+                                                        dedicated_tie_count: dedicated,
+                                                        reloaded_use_count: reloaded
+                                                    },
+                                                false -> {
+                                                    let next_ded: u64 = match op.has_tied_def_early_clobber_with_co_use && !op.is_fixed_view {
+                                                        true -> dedicated + 1u64,
+                                                        false -> dedicated
+                                                    };
+                                                    scan_single_inst_loop(
+                                                        ops,
+                                                        idx + 1u64,
+                                                        defined,
+                                                        inst_has_redef,
+                                                        inst_has_usedef,
+                                                        retained,
+                                                        next_ded,
+                                                        reloaded + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            // ACCESS_USE_DEF
+                            match defined && !op.is_primary_def && !op.has_tied_to && !op.is_early_clobber && op.matches_victim_class && !op.is_established_store
+                                    && !op.has_invalid_tied_def && !inst_has_redef {
+                                false ->
+                                    InstScanSummary {
+                                        verdict: SCAN_UNSUPPORTED_USE,
+                                        defined_after: defined,
+                                        redef_added: inst_has_redef,
+                                        usedef_added: inst_has_usedef,
+                                        retained_count: retained,
+                                        dedicated_tie_count: dedicated,
+                                        reloaded_use_count: reloaded
+                                    },
+                                true -> scan_single_inst_loop(ops, idx + 1u64, defined, true, true, retained, dedicated, reloaded + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scan_instruction_victim_operands(
+    ops: @[OperandEvent],
+    defined_before: bool
+) -> InstScanSummary {
+    scan_single_inst_loop(ops, 0u64, defined_before, false, false, 0u64, 0u64, 0u64)
+}
+
+machine any_in_half_open_range_loop(
+    sorted_vals: @[u64],
+    lo_exclusive: u64,
+    hi_inclusive: u64,
+    idx: u64
+) -> bool
+    requires idx <= sorted_vals.length
+    terminates by sorted_vals.length - idx
+{
+    match idx < sorted_vals.length {
+        false -> false,
+        true -> {
+            let v: u64 = sorted_vals[idx];
+            match v > lo_exclusive && v <= hi_inclusive {
+                true -> true,
+                false -> any_in_half_open_range_loop(sorted_vals, lo_exclusive, hi_inclusive, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine any_close_in_range_loop(
+    closes: @[u64],
+    prev_idx: u64,
+    next_idx: u64,
+    idx: u64
+) -> bool
+    requires idx <= closes.length
+    terminates by closes.length - idx
+{
+    match idx < closes.length {
+        false -> false,
+        true -> {
+            let c: u64 = closes[idx];
+            match c >= prev_idx && c < next_idx {
+                true -> true,
+                false -> any_close_in_range_loop(closes, prev_idx, next_idx, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine retain_span_tail_loop(
+    unpinned: @[RetainableUseRow],
+    closes: @[u64],
+    pinned_or_dedicated: @[u64],
+    idx: u64,
+    prev_idx: u64,
+    retained_insts: u64,
+    remaining_reloaded: u64
+) -> PostDefRetainResult
+    requires idx <= unpinned.length
+    terminates by unpinned.length - idx
+{
+    match idx < unpinned.length {
+        false -> PostDefRetainResult {
+                retained_inst_count: retained_insts,
+                remaining_reloaded: remaining_reloaded
+            },
+        true -> {
+            let row: RetainableUseRow = unpinned[idx];
+            match row.inst_idx <= prev_idx {
+                true -> retain_span_tail_loop(unpinned, closes, pinned_or_dedicated, idx + 1u64, prev_idx, retained_insts, remaining_reloaded),
+                false -> {
+                    let blocked_close: bool = any_close_in_range_loop(closes, prev_idx, row.inst_idx, 0u64);
+                    let blocked_pin: bool = any_in_half_open_range_loop(pinned_or_dedicated, prev_idx, row.inst_idx, 0u64);
+                    match blocked_close || blocked_pin || !row.retainable || remaining_reloaded <= row.op_count || retained_insts >= 1000000000u64 {
+                        true -> PostDefRetainResult {
+                                retained_inst_count: retained_insts,
+                                remaining_reloaded: remaining_reloaded
+                            },
+                        false ->
+                            retain_span_tail_loop(
+                                unpinned,
+                                closes,
+                                pinned_or_dedicated,
+                                idx + 1u64,
+                                row.inst_idx,
+                                retained_insts + 1u64,
+                                remaining_reloaded - row.op_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Ports `retain_immediate_post_def_uses` for one definition anchor.
+public machine plan_post_def_retention(
+    first_use_idx: u64,
+    first_use_retainable: bool,
+    first_use_ops: u64,
+    def_is_fixed: bool,
+    shared_reload: bool,
+    unpinned: @[RetainableUseRow],
+    closes: @[u64],
+    pinned_or_dedicated: @[u64],
+    total_reloaded_uses: u64
+) -> PostDefRetainResult {
+    match total_reloaded_uses <= 1u64 || !first_use_retainable || total_reloaded_uses <= first_use_ops {
+        true -> PostDefRetainResult {
+                retained_inst_count: 0u64,
+                remaining_reloaded: total_reloaded_uses
+            },
+        false -> {
+            let after_first: u64 = total_reloaded_uses - first_use_ops;
+            match !def_is_fixed && shared_reload {
+                false -> PostDefRetainResult { retained_inst_count: 1u64, remaining_reloaded: after_first },
+                true -> retain_span_tail_loop(unpinned, closes, pinned_or_dedicated, 0u64, first_use_idx, 1u64, after_first)
+            }
+        }
+    }
+}
