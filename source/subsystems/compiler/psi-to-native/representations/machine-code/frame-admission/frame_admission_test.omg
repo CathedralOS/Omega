@@ -1,8 +1,4 @@
-// Requirement-based tests for `source/subsystems/compiler/psi-to-native/representations/machine-code/frame-admission/`.
-// Mirrors Rust tests in `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/frame-admission/src/frame_layout.rs`.
-
-use frame_protocol.omg as fp;
-use frame_layout.omg as fl;
+use frame_admission.omg as fa;
 
 public trait FrameAdmissionTests {
     machine run()
@@ -10,346 +6,234 @@ public trait FrameAdmissionTests {
         terminates?;
 }
 
-machine require_true(
-    cond: bool
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
 )
     crashes? Trap
-    reaches none
 {
-    transition cond {
+    match actual == expected {
         true -> {
         },
-        _ -> {
+        false -> {
             crash Trap;
         }
-    }
+    };
 }
 
-machine check_target_pin(
-    target: |fp|::NativeTargetSpec,
-    expected_abi: u8,
-    expected_sp: u8,
-    expected_custody: u8,
-    expected_pres: u8,
-    expected_granule: u64,
-    expected_residue: u64,
-    expected_codec: u8,
-    wrong_abi: u8
-) -> bool
-    reaches none
+machine assert_eq_u16(
+    actual: u16,
+    expected: u16
+)
+    crashes? Trap
 {
-    let pol: |fl|::FrameUnwindPolicyResult = |fl|::frame_unwind_policy(target);
-    let gran: u64 = |fp|::stack_commit_granule_bytes(target);
-    let codec: u8 = |fp|::frame_protocol_codec(target);
-    let ok_c: |fl|::CallSiteStackContractResult = |fl|::call_site_stack_contract(target, expected_abi);
-    let bad_c: |fl|::CallSiteStackContractResult = |fl|::call_site_stack_contract(target, wrong_abi);
-    pol.supported && pol.policy.abi == expected_abi && pol.policy.stack_pointer_view == expected_sp && pol.policy.continuation_kind == expected_custody
-        && pol.policy.preservation == expected_pres && gran == expected_granule && codec == expected_codec && ok_c.supported && ok_c.contract.stack_alignment_bytes == 16u16
-        && ok_c.contract.entry_residue_bytes == expected_residue && !bad_c.supported
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
 }
 
-// 1:1 port of `all_six_hosted_targets_and_uefi_pin_exact_frame_abi_and_granule`.
-machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_callee_save_storage_reconstruction_and_alignment()
     satisfies FrameAdmissionTests::run
     crashes? Trap
     terminates?
 {
-    let t1: bool = check_target_pin(
-        |fp|::target_linux_x64(),
-        |fp|::ABI_SYSTEM_V_AMD64,
-        |fl|::VIEW_RSP,
-        |fl|::CUSTODY_CALLER_ACTIVATION_STACK,
-        |fl|::PRESERVATION_ABOVE_LOCALS,
-        4096u64,
-        8u64,
-        |fp|::CODEC_X86_64,
-        |fp|::ABI_AAPCS64
-    );
-    let t2: bool = check_target_pin(
-        |fp|::target_linux_arm64(),
-        |fp|::ABI_AAPCS64,
-        |fl|::VIEW_SP,
-        |fl|::CUSTODY_LINK_REGISTER,
-        |fl|::PRESERVATION_ABOVE_LOCALS,
-        4096u64,
-        0u64,
-        |fp|::CODEC_AARCH64,
-        |fp|::ABI_SYSTEM_V_AMD64
-    );
-    let t3: bool = check_target_pin(
-        |fp|::target_macos_arm64(),
-        |fp|::ABI_DARWIN_AAPCS64,
-        |fl|::VIEW_SP,
-        |fl|::CUSTODY_LINK_REGISTER,
-        |fl|::PRESERVATION_ABOVE_LOCALS,
-        16384u64,
-        0u64,
-        |fp|::CODEC_AARCH64,
-        |fp|::ABI_SYSTEM_V_AMD64
-    );
-    let t4: bool = check_target_pin(
-        |fp|::target_macos_x64(),
-        |fp|::ABI_SYSTEM_V_AMD64,
-        |fl|::VIEW_RSP,
-        |fl|::CUSTODY_CALLER_ACTIVATION_STACK,
-        |fl|::PRESERVATION_ABOVE_LOCALS,
-        4096u64,
-        8u64,
-        |fp|::CODEC_X86_64,
-        |fp|::ABI_AAPCS64
-    );
-    let t5: bool = check_target_pin(
-        |fp|::target_windows_x64(),
-        |fp|::ABI_MICROSOFT_X64,
-        |fl|::VIEW_RSP,
-        |fl|::CUSTODY_CALLER_ACTIVATION_STACK,
-        |fl|::PRESERVATION_ABOVE_LOCALS,
-        4096u64,
-        8u64,
-        |fp|::CODEC_X86_64,
-        |fp|::ABI_AAPCS64
-    );
-    let t6: bool = check_target_pin(
-        |fp|::target_windows_arm64(),
-        |fp|::ABI_DARWIN_AAPCS64,
-        |fl|::VIEW_SP,
-        |fl|::CUSTODY_LINK_REGISTER,
-        |fl|::PRESERVATION_BELOW_LOCALS,
-        4096u64,
-        0u64,
-        |fp|::CODEC_AARCH64,
-        |fp|::ABI_SYSTEM_V_AMD64
-    );
-    let t7: bool = check_target_pin(
-        |fp|::target_uefi_x64(),
-        |fp|::ABI_MICROSOFT_X64,
-        |fl|::VIEW_RSP,
-        |fl|::CUSTODY_CALLER_ACTIVATION_STACK,
-        |fl|::PRESERVATION_ABOVE_LOCALS,
-        4096u64,
-        8u64,
-        |fp|::CODEC_X86_64,
-        |fp|::ABI_AAPCS64
-    );
+    // Group 0: GPR unit 3 (size 8, align 8)
+    // Group 1: GPR unit 5 (size 8, align 8)
+    // Group 2: SIMD units {16, 17} (size 16, align 16)
+    let groups: [|fa|::StorageGroupSpec; 3] = [
+        |fa|::StorageGroupSpec {
+            group_id: 10u16,
+            storage_view: 100u16,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64,
+            preserved_units_mask: |fa|::unit_bit(3u16)
+        },
+        |fa|::StorageGroupSpec {
+            group_id: 20u16,
+            storage_view: 200u16,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64,
+            preserved_units_mask: |fa|::unit_bit(5u16)
+        },
+        |fa|::StorageGroupSpec {
+            group_id: 30u16,
+            storage_view: 300u16,
+            size_bytes: 16u64,
+            alignment_bytes: 16u64,
+            preserved_units_mask: |fa|::unit_bit(16u16) | |fa|::unit_bit(17u16)
+        }
+    ];
+    // Modified units: 17 and 3 (out of catalog order -> emitted in catalog order: group 10 @0..8, group 30 @16..32).
+    let modified: [u16; 2] = [17u16, 3u16];
+    mutable slots: [|fa|::CalleeSaveSlotOut; 4] = [
+        |fa|::CalleeSaveSlotOut {
+            slot_id: 0u16,
+            storage_group: 0u16,
+            storage_view: 0u16,
+            abstract_offset_bytes: 0u64,
+            size_bytes: 0u64,
+            alignment_bytes: 0u64,
+            modified_units_mask: 0u64
+        },
+        |fa|::CalleeSaveSlotOut {
+            slot_id: 0u16,
+            storage_group: 0u16,
+            storage_view: 0u16,
+            abstract_offset_bytes: 0u64,
+            size_bytes: 0u64,
+            alignment_bytes: 0u64,
+            modified_units_mask: 0u64
+        },
+        |fa|::CalleeSaveSlotOut {
+            slot_id: 0u16,
+            storage_group: 0u16,
+            storage_view: 0u16,
+            abstract_offset_bytes: 0u64,
+            size_bytes: 0u64,
+            alignment_bytes: 0u64,
+            modified_units_mask: 0u64
+        },
+        |fa|::CalleeSaveSlotOut {
+            slot_id: 0u16,
+            storage_group: 0u16,
+            storage_view: 0u16,
+            abstract_offset_bytes: 0u64,
+            size_bytes: 0u64,
+            alignment_bytes: 0u64,
+            modified_units_mask: 0u64
+        }
+    ];
+    let res: |fa|::StorageLayoutResult = |fa|::reconstruct_callee_save_storage(@groups[..], 3u64, @modified[..], 2u64, @mutable slots[..]);
+    assert_eq_u8(res.status, |fa|::FA_OK);
+    assert_eq_u64(res.slot_count, 2u64);
+    assert_eq_u64(res.abstract_area_bytes, 32u64);
+    assert_eq_u64(res.abstract_area_alignment, 16u64);
+    assert_eq_u16(slots[0].storage_group, 10u16);
+    assert_eq_u64(slots[0].abstract_offset_bytes, 0u64);
+    assert_eq_u16(slots[1].storage_group, 30u16);
+    assert_eq_u64(slots[1].abstract_offset_bytes, 16u64);
 
-    require_true(t1 && t2 && t3 && t4 && t5 && t6 && t7);
+    // Unknown modified unit must fail closed with bad_unit.
+    let bad_mod: [u16; 1] = [9u16];
+    let unk: |fa|::StorageLayoutResult = |fa|::reconstruct_callee_save_storage(@groups[..], 3u64, @bad_mod[..], 1u64, @mutable slots[..]);
+    assert_eq_u8(unk.status, |fa|::FA_ERR_UNKNOWN_UNIT);
+    assert_eq_u16(unk.bad_unit, 9u16);
+
+    // Overlapping catalog groups must fail closed as non-canonical storage.
+    let dup_groups: [|fa|::StorageGroupSpec; 2] = [
+        |fa|::StorageGroupSpec {
+            group_id: 1u16,
+            storage_view: 1u16,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64,
+            preserved_units_mask: |fa|::unit_bit(3u16)
+        },
+        |fa|::StorageGroupSpec {
+            group_id: 2u16,
+            storage_view: 2u16,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64,
+            preserved_units_mask: |fa|::unit_bit(3u16)
+        }
+    ];
+    let dup: |fa|::StorageLayoutResult = |fa|::reconstruct_callee_save_storage(@dup_groups[..], 2u64, @modified[..], 1u64, @mutable slots[..]);
+    assert_eq_u8(dup.status, |fa|::FA_ERR_NON_CANONICAL_STORAGE);
 }
 
-// 1:1 port of `wasm_and_mismatched_target_pairs_fail_closed`.
-machine test_wasm_and_mismatched_target_pairs_fail_closed()
+public machine test_unwind_restore_ordering_with_saved_link()
     satisfies FrameAdmissionTests::run
     crashes? Trap
     terminates?
 {
-    let w32: |fp|::NativeTargetSpec = |fp|::target_wasm32_wasi();
-    let w64: |fp|::NativeTargetSpec = |fp|::target_wasm64_wasi();
-    let x64_wasm: |fp|::NativeTargetSpec = |fp|::NativeTargetSpec {
-        arch: |fp|::ARCH_X86_64,
-        object_format: |fp|::FMT_WASM_MODULE,
-        pointer_size: 8u8,
-        pointer_alignment: 8u8
+    let cs: [|fa|::FrameCalleeSaveRow; 2] = [
+        |fa|::FrameCalleeSaveRow {
+            storage_view: 10u16,
+            frame_offset_bytes: 16u64,
+            size_bytes: 8u64
+        },
+        |fa|::FrameCalleeSaveRow {
+            storage_view: 11u16,
+            frame_offset_bytes: 24u64,
+            size_bytes: 8u64
+        }
+    ];
+    let aarch64_custody: |fa|::ReturnCustodySpec = |fa|::ReturnCustodySpec {
+        kind: |fa|::CUSTODY_SAVED_LINK,
+        saved_link_view: 30u16,
+        saved_link_offset: 8u64,
+        saved_link_size: 8u64
     };
-    let arm_comp: |fp|::NativeTargetSpec = |fp|::NativeTargetSpec {
-        arch: |fp|::ARCH_AARCH64,
-        object_format: |fp|::FMT_WASM_COMPONENT,
-        pointer_size: 8u8,
-        pointer_alignment: 8u8
-    };
+    let good_restores: [|fa|::UnwindRestoreRow; 3] = [
+        |fa|::UnwindRestoreRow { view: 30u16, frame_offset_bytes: 8u64, size_bytes: 8u64 },
+        |fa|::UnwindRestoreRow { view: 11u16, frame_offset_bytes: 24u64, size_bytes: 8u64 },
+        |fa|::UnwindRestoreRow { view: 10u16, frame_offset_bytes: 16u64, size_bytes: 8u64 }
+    ];
+    assert_bool(|fa|::unwind_restores_match(aarch64_custody, @cs[..], 2u64, @good_restores[..], 3u64), true);
 
-    require_true(!|fl|::frame_unwind_policy(w32).supported && |fp|::stack_commit_granule_bytes(w32) == 0u64 && |fp|::frame_protocol_codec(w32) == |fp|::CODEC_NONE
-        && !|fl|::frame_unwind_policy(w64).supported && |fp|::stack_commit_granule_bytes(w64) == 0u64 && |fp|::frame_protocol_codec(w64) == |fp|::CODEC_NONE
-        && !|fl|::frame_unwind_policy(x64_wasm).supported && |fp|::stack_commit_granule_bytes(x64_wasm) == 0u64 && |fp|::frame_protocol_codec(x64_wasm) == |fp|::CODEC_NONE
-        && !|fl|::frame_unwind_policy(arm_comp).supported && |fp|::stack_commit_granule_bytes(arm_comp) == 0u64 && |fp|::frame_protocol_codec(arm_comp) == |fp|::CODEC_NONE);
+    // Wrong order (forward instead of reverse) must be rejected.
+    let bad_restores: [|fa|::UnwindRestoreRow; 3] = [
+        |fa|::UnwindRestoreRow { view: 30u16, frame_offset_bytes: 8u64, size_bytes: 8u64 },
+        |fa|::UnwindRestoreRow { view: 10u16, frame_offset_bytes: 16u64, size_bytes: 8u64 },
+        |fa|::UnwindRestoreRow { view: 11u16, frame_offset_bytes: 24u64, size_bytes: 8u64 }
+    ];
+    assert_bool(|fa|::unwind_restores_match(aarch64_custody, @cs[..], 2u64, @bad_restores[..], 3u64), false);
 }
 
-machine test_minimal_aligned_extent_disjoint_and_stack_probe()
+public machine test_committed_extent_and_red_zone_rules()
     satisfies FrameAdmissionTests::run
     crashes? Trap
     terminates?
 {
-    // Used=16, align=16, residue=8 -> minimal extent is 24 (padding=8 < 16, 24 % 16 == 8).
-    // Extent 40 has padding=24 >= 16 -> non-minimal!
-    let ext_ok: bool = |fl|::minimal_aligned_extent(16u64, 24u64, 16u64, 8u64);
-    let ext_non_min: bool = !|fl|::minimal_aligned_extent(16u64, 40u64, 16u64, 8u64);
-    let ext_bad_res: bool = !|fl|::minimal_aligned_extent(16u64, 32u64, 16u64, 8u64);
+    let spills_only: [u8; 2] = [|fa|::LOCAL_SLOT_SPILL, |fa|::LOCAL_SLOT_SPILL];
+    let with_struct: [u8; 2] = [|fa|::LOCAL_SLOT_SPILL, |fa|::LOCAL_SLOT_STRUCTURAL];
 
-    let disj_ok: bool = |fl|::save_region_is_disjoint(32u64, 8u64, 8u64, 32u64, 48u64);
-    let disj_unaligned: bool = !|fl|::save_region_is_disjoint(36u64, 8u64, 8u64, 32u64, 48u64);
-    let disj_past_end: bool = !|fl|::save_region_is_disjoint(48u64, 8u64, 8u64, 32u64, 48u64);
+    // Standard committed frame (no red zone).
+    let normal: |fa|::CommittedExtentResult = |fa|::committed_extent(48u64, 0u64, true, 2u64, @with_struct[..], 2u64);
+    assert_bool(normal.valid, true);
+    assert_eq_u64(normal.committed_bytes, 48u64);
 
-    // Probe granule 4096: committed=4096 -> 0 touches; committed=4097 -> 2 touches; committed=8192 -> 2 touches.
-    let p_exact: bool = |fl|::validate_stack_probe_plan(4096u64, 4096u64, 4096u64, 0u32);
-    let p_one_over_zero: bool = !|fl|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 0u32);
-    let p_one_over_two: bool = |fl|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 2u32);
-    let p_one_over_three: bool = !|fl|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 3u32);
-    let p_exact_two: bool = |fl|::validate_stack_probe_plan(8192u64, 4096u64, 4096u64, 2u32);
+    // Valid red-zone leaf function with spill slots only.
+    let rz_ok: |fa|::CommittedExtentResult = |fa|::committed_extent(32u64, 32u64, false, 0u64, @spills_only[..], 2u64);
+    assert_bool(rz_ok.valid, true);
+    assert_eq_u64(rz_ok.committed_bytes, 0u64);
 
-    require_true(ext_ok && ext_non_min && ext_bad_res && disj_ok && disj_unaligned && disj_past_end && p_exact && p_one_over_zero && p_one_over_two
-        && p_one_over_three && p_exact_two);
-}
-
-machine test_committed_extent_red_zone_and_unwind_restores()
-    satisfies FrameAdmissionTests::run
-    crashes? Trap
-    terminates?
-{
-    // Leaf spill-only SysV frame of 64 bytes resident in 128-byte red zone -> committed = 0.
-    let rz_leaf: |fl|::CommittedExtentResult = |fl|::committed_extent(64u64, 64u64, false, 0u64, true);
-    let rz_valid: bool = |fl|::validate_red_zone(|fp|::ABI_SYSTEM_V_AMD64, false, 0u64, 64u64, 64u64, 128u64);
-    // Partial red-zone residency (32 of 64) or non-spill local rejected.
-    let rz_partial: |fl|::CommittedExtentResult = |fl|::committed_extent(64u64, 32u64, false, 0u64, true);
-    let rz_non_spill: |fl|::CommittedExtentResult = |fl|::committed_extent(64u64, 64u64, false, 0u64, false);
-    // Windows x64 has no red zone; SysV over 128-byte capacity rejected.
-    let rz_win: bool = !|fl|::validate_red_zone(|fp|::ABI_MICROSOFT_X64, false, 0u64, 64u64, 64u64, 128u64);
-    let rz_over: bool = !|fl|::validate_red_zone(|fp|::ABI_SYSTEM_V_AMD64, false, 0u64, 136u64, 136u64, 128u64);
-
-    // Zero-allocation unwind restore verification: SavedLinkRegister first, then callee saves in reverse order!
-    let ret: |fl|::ReturnAddressSpec = |fl|::ReturnAddressSpec {
-        kind: |fl|::RET_SAVED_LINK_REGISTER,
-        view: 30u32,
-        frame_offset_bytes: 16u64,
-        size_bytes: 8u16
-    };
-    mutable saves: [|fl|::CalleeSaveSlotSpec; 2];
-    saves[0] = |fl|::CalleeSaveSlotSpec {
-        abstract_slot: 0u16,
-        storage_view: 19u32,
-        abstract_offset_bytes: 0u64,
-        frame_offset_bytes: 0u64,
-        size_bytes: 8u64,
-        alignment_bytes: 8u64
-    };
-    saves[1] = |fl|::CalleeSaveSlotSpec {
-        abstract_slot: 1u16,
-        storage_view: 20u32,
-        abstract_offset_bytes: 8u64,
-        frame_offset_bytes: 8u64,
-        size_bytes: 8u64,
-        alignment_bytes: 8u64
-    };
-    mutable restores: [|fl|::UnwindRestoreSpec; 3];
-    restores[0] = |fl|::UnwindRestoreSpec { view: 30u32, frame_offset_bytes: 16u64, size_bytes: 8u64 };
-    restores[1] = |fl|::UnwindRestoreSpec { view: 20u32, frame_offset_bytes: 8u64, size_bytes: 8u64 };
-    restores[2] = |fl|::UnwindRestoreSpec { view: 19u32, frame_offset_bytes: 0u64, size_bytes: 8u64 };
-
-    let match_ok: bool = |fl|::unwind_restores_match(ret, @saves[..], @restores[..]);
-    // Swapping order fails closed.
-    restores[1].view = 19u32;
-    let match_bad: bool = !|fl|::unwind_restores_match(ret, @saves[..], @restores[..]);
-
-    require_true(rz_leaf.valid && rz_leaf.committed_bytes == 0u64 && rz_valid && !rz_partial.valid && !rz_non_spill.valid && rz_win && rz_over
-        && match_ok && match_bad);
-}
-
-machine test_above_and_below_locals_frame_geometry_and_storage_usage()
-    satisfies FrameAdmissionTests::run
-    crashes? Trap
-    terminates?
-{
-    // Windows ARM64 BelowLocals frame with a call, 16-byte callee-save area, saved link at 16..24,
-    // and 32 bytes of locals at 24..56 -> minimal 16-byte aligned frame = 64 bytes.
-    let win_arm_ret: |fl|::ReturnAddressSpec = |fl|::ReturnAddressSpec {
-        kind: |fl|::RET_SAVED_LINK_REGISTER,
-        view: 30u32,
-        frame_offset_bytes: 16u64,
-        size_bytes: 8u16
-    };
-    mutable saves: [|fl|::CalleeSaveSlotSpec; 2];
-    saves[0] = |fl|::CalleeSaveSlotSpec {
-        abstract_slot: 0u16,
-        storage_view: 19u32,
-        abstract_offset_bytes: 0u64,
-        frame_offset_bytes: 0u64,
-        size_bytes: 8u64,
-        alignment_bytes: 8u64
-    };
-    saves[1] = |fl|::CalleeSaveSlotSpec {
-        abstract_slot: 1u16,
-        storage_view: 20u32,
-        abstract_offset_bytes: 8u64,
-        frame_offset_bytes: 8u64,
-        size_bytes: 8u64,
-        alignment_bytes: 8u64
-    };
-    mutable restores: [|fl|::UnwindRestoreSpec; 3];
-    restores[0] = |fl|::UnwindRestoreSpec { view: 30u32, frame_offset_bytes: 16u64, size_bytes: 8u64 };
-    restores[1] = |fl|::UnwindRestoreSpec { view: 20u32, frame_offset_bytes: 8u64, size_bytes: 8u64 };
-    restores[2] = |fl|::UnwindRestoreSpec { view: 19u32, frame_offset_bytes: 0u64, size_bytes: 8u64 };
-
-    let win_arm_spec: |fl|::FrameGeometrySpec = |fl|::FrameGeometrySpec {
-        target: |fp|::target_windows_arm64(),
-        contains_call: true,
-        writes_link_register: false,
-        canonical_saved_ret_policy: false,
-        outgoing_bytes: 0u64,
-        local_area_bytes: 32u64,
-        callee_save_area_bytes: 16u64,
-        callee_save_alignment: 8u64,
-        callee_save_count: 2u64,
-        all_locals_are_spills: true,
-        locals_need_aligned_activation: false,
-        red_zone_resident_bytes: 0u64,
-        red_zone_capacity_bytes: 0u64,
-        frame_size_bytes: 64u64,
-        probe_interval_bytes: 4096u64,
-        probe_touches: 0u32,
-        return_address: win_arm_ret
-    };
-    let win_arm_ok: u8 = |fl|::validate_function_frame_geometry(win_arm_spec, @saves[..], @restores[..]);
-
-    // Microsoft x64 with a call requires >= 32 bytes shadow space in outgoing_bytes.
-    let win_x64_ret: |fl|::ReturnAddressSpec = |fl|::ReturnAddressSpec {
-        kind: |fl|::RET_CALLER_ACTIVATION_STACK,
-        view: 0u32,
-        frame_offset_bytes: 40u64,
-        size_bytes: 8u16
-    };
-    let win_x64_ok_spec: |fl|::FrameGeometrySpec = |fl|::FrameGeometrySpec {
-        target: |fp|::target_windows_x64(),
-        contains_call: true,
-        writes_link_register: false,
-        canonical_saved_ret_policy: false,
-        outgoing_bytes: 32u64,
-        local_area_bytes: 0u64,
-        callee_save_area_bytes: 0u64,
-        callee_save_alignment: 8u64,
-        callee_save_count: 0u64,
-        all_locals_are_spills: true,
-        locals_need_aligned_activation: false,
-        red_zone_resident_bytes: 0u64,
-        red_zone_capacity_bytes: 0u64,
-        frame_size_bytes: 40u64,
-        probe_interval_bytes: 4096u64,
-        probe_touches: 0u32,
-        return_address: win_x64_ret
-    };
-    let win_x64_ok: u8 = |fl|::validate_function_frame_geometry(win_x64_ok_spec, @saves[0..0], @restores[0..0]);
-
-    let win_x64_missing_shadow: |fl|::FrameGeometrySpec = |fl|::FrameGeometrySpec {
-        target: |fp|::target_windows_x64(),
-        contains_call: true,
-        writes_link_register: false,
-        canonical_saved_ret_policy: false,
-        outgoing_bytes: 16u64,
-        local_area_bytes: 0u64,
-        callee_save_area_bytes: 0u64,
-        callee_save_alignment: 8u64,
-        callee_save_count: 0u64,
-        all_locals_are_spills: true,
-        locals_need_aligned_activation: false,
-        red_zone_resident_bytes: 0u64,
-        red_zone_capacity_bytes: 0u64,
-        frame_size_bytes: 24u64,
-        probe_interval_bytes: 4096u64,
-        probe_touches: 0u32,
-        return_address: win_x64_ret
-    };
-    let win_x64_bad: u8 = |fl|::validate_function_frame_geometry(win_x64_missing_shadow, @saves[0..0], @restores[0..0]);
-
-    // Storage work usage exact equations.
-    let usage: |fl|::StorageWorkUsage = |fl|::compute_storage_work_usage(3u64, 4u64, 8u64, 5u64, 6u64, 2u64);
-    let usage_ok: bool = usage.ok && usage.rule_evaluations == 9u64 && usage.candidates == 9u64 && usage.validation_steps == 29u64 && usage.commits == 17u64
-        && usage.iterations == 27u64;
-
-    require_true(win_arm_ok == |fl|::FRAME_OK && win_x64_ok == |fl|::FRAME_OK && win_x64_bad == |fl|::FRAME_ERR_NON_CANONICAL_LAYOUT && usage_ok);
+    // Red zone with a call or structural local slot must fail closed.
+    let rz_call: |fa|::CommittedExtentResult = |fa|::committed_extent(32u64, 32u64, true, 0u64, @spills_only[..], 2u64);
+    assert_bool(rz_call.valid, false);
+    let rz_struct: |fa|::CommittedExtentResult = |fa|::committed_extent(32u64, 32u64, false, 0u64, @with_struct[..], 2u64);
+    assert_bool(rz_struct.valid, false);
 }

@@ -1,0 +1,449 @@
+// Self-host Omega port of `representations/machine-code/frame-admission/src/frame_layout.rs`:
+// canonical callee-save preservation storage reconstruction, unwind restore ordering
+// verification, and red-zone committed-extent admission using flat tables and dense
+// group-indexed masks without tree maps.
+
+public const FA_OK: u8 = 0u8;
+public const FA_ERR_NON_CANONICAL_STORAGE: u8 = 1u8;
+public const FA_ERR_UNKNOWN_UNIT: u8 = 2u8;
+public const FA_ERR_GEOMETRY_OVERFLOW: u8 = 3u8;
+public const FA_ERR_CAPACITY: u8 = 4u8;
+
+public const CUSTODY_CALLER_STACK: u8 = 0u8;
+public const CUSTODY_LIVE_LINK: u8 = 1u8;
+public const CUSTODY_SAVED_LINK: u8 = 2u8;
+
+public const LOCAL_SLOT_SPILL: u8 = 0u8;
+public const LOCAL_SLOT_STRUCTURAL: u8 = 1u8;
+
+public data StorageGroupSpec [copy] {
+    group_id: u16;
+    storage_view: u16;
+    size_bytes: u64;
+    alignment_bytes: u64;
+    // Bitmask of preserved register units (0..63) covered by this storage group.
+    preserved_units_mask: u64;
+}
+
+public data CalleeSaveSlotOut [copy] {
+    slot_id: u16;
+    storage_group: u16;
+    storage_view: u16;
+    abstract_offset_bytes: u64;
+    size_bytes: u64;
+    alignment_bytes: u64;
+    modified_units_mask: u64;
+}
+
+public data StorageLayoutResult [copy] {
+    status: u8;
+    slot_count: u64;
+    abstract_area_bytes: u64;
+    abstract_area_alignment: u64;
+    bad_unit: u16;
+}
+
+public data UnwindRestoreRow [copy] {
+    view: u16;
+    frame_offset_bytes: u64;
+    size_bytes: u64;
+}
+
+public data ReturnCustodySpec [copy] {
+    kind: u8;
+    saved_link_view: u16;
+    saved_link_offset: u64;
+    saved_link_size: u64;
+}
+
+public data FrameCalleeSaveRow [copy] {
+    storage_view: u16;
+    frame_offset_bytes: u64;
+    size_bytes: u64;
+}
+
+public data CommittedExtentResult [copy] {
+    valid: bool;
+    committed_bytes: u64;
+}
+
+public machine unit_bit(
+    unit: u16
+) -> u64 {
+    match unit < 64u16 {
+        true -> 1u64 << ((unit as u64) & 63u64),
+        false -> 0u64
+    }
+}
+
+machine safe_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= 1000000000000u64 && b <= 1000000000000u64 {
+        true -> a + b,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine is_power_of_two(
+    value: u64
+) -> bool {
+    match value == 0u64 {
+        true -> false,
+        false -> (value & (value - 1u64)) == 0u64
+    }
+}
+
+// =========================================================================
+// Callee-save storage reconstruction (mirrors reconstruct_storage_functions)
+// =========================================================================
+
+machine check_catalog_disjoint_loop(
+    groups: @[StorageGroupSpec],
+    group_count: u64,
+    idx: u64,
+    seen_mask: u64
+) -> bool
+    requires idx <= group_count
+    terminates by group_count - idx
+{
+    transition (idx < group_count && idx < groups.length) {
+        false -> true,
+        true -> {
+            let m: u64 = groups[idx].preserved_units_mask;
+            match (seen_mask & m) != 0u64 {
+                true -> false,
+                false -> check_catalog_disjoint_loop(groups, group_count, idx + 1u64, seen_mask | m)
+            }
+        }
+    }
+}
+
+machine catalog_union_mask(
+    groups: @[StorageGroupSpec],
+    group_count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= group_count
+    terminates by group_count - idx
+{
+    transition (idx < group_count && idx < groups.length) {
+        false -> acc,
+        true -> catalog_union_mask(groups, group_count, idx + 1u64, acc | groups[idx].preserved_units_mask)
+    }
+}
+
+machine find_first_unknown_unit(
+    modified_units: @[u16],
+    mod_count: u64,
+    catalog_mask: u64,
+    idx: u64
+) -> u16
+    requires idx <= mod_count
+    terminates by mod_count - idx
+{
+    // Returns 65535u16 when all modified units belong to the catalog.
+    transition (idx < mod_count && idx < modified_units.length) {
+        false -> 65535u16,
+        true -> {
+            let u: u16 = modified_units[idx];
+            match (catalog_mask & unit_bit(u)) == 0u64 {
+                true -> u,
+                false -> find_first_unknown_unit(modified_units, mod_count, catalog_mask, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine build_modified_mask(
+    modified_units: @[u16],
+    mod_count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= mod_count
+    terminates by mod_count - idx
+{
+    transition (idx < mod_count && idx < modified_units.length) {
+        false -> acc,
+        true -> build_modified_mask(modified_units, mod_count, idx + 1u64, acc | unit_bit(modified_units[idx]))
+    }
+}
+
+machine emit_storage_slots_loop(
+    groups: @[StorageGroupSpec],
+    group_count: u64,
+    modified_mask: u64,
+    slots_out: @mutable [CalleeSaveSlotOut],
+    idx: u64,
+    slot_count: u64,
+    extent: u64,
+    max_align: u64
+) -> StorageLayoutResult
+    requires idx <= group_count
+    terminates by group_count - idx
+{
+    transition (idx < group_count && idx < groups.length) {
+        false -> StorageLayoutResult {
+                status: FA_OK,
+                slot_count: slot_count,
+                abstract_area_bytes: extent,
+                abstract_area_alignment: max_align,
+                bad_unit: 0u16
+            },
+        true -> {
+            let g: StorageGroupSpec = groups[idx];
+            let hit: u64 = g.preserved_units_mask & modified_mask;
+            match hit == 0u64 {
+                true -> emit_storage_slots_loop(groups, group_count, modified_mask, slots_out, idx + 1u64, slot_count, extent, max_align),
+                false -> {
+                    let align: u64 = g.alignment_bytes;
+                    match align == 0u64 || !is_power_of_two(align) || align > 4096u64 {
+                        true ->
+                            StorageLayoutResult {
+                                status: FA_ERR_GEOMETRY_OVERFLOW,
+                                slot_count: 0u64,
+                                abstract_area_bytes: 0u64,
+                                abstract_area_alignment: 0u64,
+                                bad_unit: 0u16
+                            },
+                        false -> {
+                            let mask: u64 = align - 1u64;
+                            let rounded_sum: u64 = safe_add_u64(extent, mask);
+                            match rounded_sum == 18446744073709551615u64 {
+                                true ->
+                                    StorageLayoutResult {
+                                        status: FA_ERR_GEOMETRY_OVERFLOW,
+                                        slot_count: 0u64,
+                                        abstract_area_bytes: 0u64,
+                                        abstract_area_alignment: 0u64,
+                                        bad_unit: 0u16
+                                    },
+                                false -> {
+                                    let offset: u64 = rounded_sum & (~mask);
+                                    let next_extent: u64 = safe_add_u64(offset, g.size_bytes);
+                                    match next_extent == 18446744073709551615u64 {
+                                        true ->
+                                            StorageLayoutResult {
+                                                status: FA_ERR_GEOMETRY_OVERFLOW,
+                                                slot_count: 0u64,
+                                                abstract_area_bytes: 0u64,
+                                                abstract_area_alignment: 0u64,
+                                                bad_unit: 0u16
+                                            },
+                                        false ->
+                                            match slot_count < slots_out.length && slot_count < 65535u64 {
+                                                false ->
+                                                    StorageLayoutResult {
+                                                        status: FA_ERR_CAPACITY,
+                                                        slot_count: 0u64,
+                                                        abstract_area_bytes: 0u64,
+                                                        abstract_area_alignment: 0u64,
+                                                        bad_unit: 0u16
+                                                    },
+                                                true -> {
+                                                    let next_align: u64 = match align > max_align {
+                                                        true -> align,
+                                                        false -> max_align
+                                                    };
+                                                    slots_out[slot_count] = CalleeSaveSlotOut {
+                                                        slot_id: slot_count as u16,
+                                                        storage_group: g.group_id,
+                                                        storage_view: g.storage_view,
+                                                        abstract_offset_bytes: offset,
+                                                        size_bytes: g.size_bytes,
+                                                        alignment_bytes: align,
+                                                        modified_units_mask: hit
+                                                    };
+                                                    emit_storage_slots_loop(
+                                                        groups,
+                                                        group_count,
+                                                        modified_mask,
+                                                        slots_out,
+                                                        idx + 1u64,
+                                                        slot_count + 1u64,
+                                                        next_extent,
+                                                        next_align
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reconstruct_callee_save_storage(
+    groups: @[StorageGroupSpec],
+    group_count: u64,
+    modified_units: @[u16],
+    mod_count: u64,
+    slots_out: @mutable [CalleeSaveSlotOut]
+) -> StorageLayoutResult {
+    match !check_catalog_disjoint_loop(groups, group_count, 0u64, 0u64) {
+        true ->
+            StorageLayoutResult {
+                status: FA_ERR_NON_CANONICAL_STORAGE,
+                slot_count: 0u64,
+                abstract_area_bytes: 0u64,
+                abstract_area_alignment: 0u64,
+                bad_unit: 0u16
+            },
+        false ->
+            match mod_count == 0u64 {
+                true -> StorageLayoutResult {
+                        status: FA_OK,
+                        slot_count: 0u64,
+                        abstract_area_bytes: 0u64,
+                        abstract_area_alignment: 1u64,
+                        bad_unit: 0u16
+                    },
+                false -> {
+                    let union_m: u64 = catalog_union_mask(groups, group_count, 0u64, 0u64);
+                    let unknown: u16 = find_first_unknown_unit(modified_units, mod_count, union_m, 0u64);
+                    match unknown != 65535u16 {
+                        true ->
+                            StorageLayoutResult {
+                                status: FA_ERR_UNKNOWN_UNIT,
+                                slot_count: 0u64,
+                                abstract_area_bytes: 0u64,
+                                abstract_area_alignment: 0u64,
+                                bad_unit: unknown
+                            },
+                        false -> {
+                            let mod_mask: u64 = build_modified_mask(modified_units, mod_count, 0u64, 0u64);
+                            emit_storage_slots_loop(groups, group_count, mod_mask, slots_out, 0u64, 0u64, 0u64, 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// =========================================================================
+// Unwind restore ordering verification (mirrors unwind_restores_match)
+// =========================================================================
+
+machine check_reverse_restores_loop(
+    callee_saves: @[FrameCalleeSaveRow],
+    cs_count: u64,
+    actual: @[UnwindRestoreRow],
+    actual_offset: u64,
+    idx: u64
+) -> bool
+    requires idx <= cs_count
+    terminates by cs_count - idx
+{
+    transition (idx < cs_count) {
+        false -> true,
+        true -> {
+            let cs_idx: u64 = (cs_count - 1u64) - idx;
+            let act_idx: u64 = safe_add_u64(actual_offset, idx);
+            match cs_idx < callee_saves.length && act_idx < actual.length {
+                false -> false,
+                true -> {
+                    let s: FrameCalleeSaveRow = callee_saves[cs_idx];
+                    let r: UnwindRestoreRow = actual[act_idx];
+                    let eq: bool = r.view == s.storage_view && r.frame_offset_bytes == s.frame_offset_bytes && r.size_bytes == s.size_bytes;
+                    match eq {
+                        false -> false,
+                        true -> check_reverse_restores_loop(callee_saves, cs_count, actual, actual_offset, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unwind_restores_match(
+    custody: ReturnCustodySpec,
+    callee_saves: @[FrameCalleeSaveRow],
+    cs_count: u64,
+    actual: @[UnwindRestoreRow],
+    actual_count: u64
+) -> bool {
+    let has_saved_link: bool = custody.kind == CUSTODY_SAVED_LINK;
+    let extra: u64 = match has_saved_link {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let expected_len: u64 = safe_add_u64(cs_count, extra);
+    match actual_count != expected_len || actual_count > actual.length || cs_count > callee_saves.length {
+        true -> false,
+        false ->
+            match has_saved_link {
+                true ->
+                    match actual.length > 0u64 {
+                        false -> false,
+                        true -> {
+                            let head: UnwindRestoreRow = actual[0];
+                            let link_ok: bool = head.view == custody.saved_link_view && head.frame_offset_bytes == custody.saved_link_offset && head.size_bytes == custody.saved_link_size;
+                            match link_ok {
+                                false -> false,
+                                true -> check_reverse_restores_loop(callee_saves, cs_count, actual, 1u64, 0u64)
+                            }
+                        }
+                    },
+                false -> check_reverse_restores_loop(callee_saves, cs_count, actual, 0u64, 0u64)
+            }
+    }
+}
+
+// =========================================================================
+// Committed extent & red-zone admission (mirrors committed_extent)
+// =========================================================================
+
+machine all_locals_are_spills_loop(
+    local_slot_kinds: @[u8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx < count && idx < local_slot_kinds.length) {
+        false -> true,
+        true ->
+            match local_slot_kinds[idx] == LOCAL_SLOT_SPILL {
+                false -> false,
+                true -> all_locals_are_spills_loop(local_slot_kinds, count, idx + 1u64)
+            }
+    }
+}
+
+public machine committed_extent(
+    frame_size_bytes: u64,
+    red_zone_resident_bytes: u64,
+    contains_call: bool,
+    callee_save_count: u64,
+    local_slot_kinds: @[u8],
+    local_slot_count: u64
+) -> CommittedExtentResult {
+    match frame_size_bytes < red_zone_resident_bytes {
+        true -> CommittedExtentResult { valid: false, committed_bytes: 0u64 },
+        false -> {
+            let committed: u64 = frame_size_bytes - red_zone_resident_bytes;
+            match red_zone_resident_bytes == 0u64 {
+                true -> CommittedExtentResult { valid: true, committed_bytes: committed },
+                false -> {
+                    let ok: bool = red_zone_resident_bytes == frame_size_bytes && !contains_call && callee_save_count == 0u64 && all_locals_are_spills_loop(
+                        local_slot_kinds,
+                        local_slot_count,
+                        0u64
+                    );
+                    match ok {
+                        true -> CommittedExtentResult { valid: true, committed_bytes: committed },
+                        false -> CommittedExtentResult { valid: false, committed_bytes: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}

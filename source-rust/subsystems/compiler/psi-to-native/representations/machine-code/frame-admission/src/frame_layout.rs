@@ -5,7 +5,6 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub use machine_code::{
@@ -26,9 +25,7 @@ use register_homes::{
     AllocatedCalleeSavedRequirementPlan, AllocatedCalleeSavedRequirements,
     AllocatedCalleeSavedUnitRequirement,
 };
-use register_model::{
-    PreservationStorageGroupId, RegisterUnitId, ValidatedPreservationStorageCatalog,
-};
+use register_model::{RegisterUnitId, ValidatedPreservationStorageCatalog};
 use selected_instructions::{FrameStorageSlotId, LocalStorageSlotId, MachineAlternativeFamily};
 use target::{Architecture, NativeTarget, ObjectFormat};
 
@@ -533,14 +530,21 @@ fn reconstruct_storage_functions(
     catalog: &ValidatedPreservationStorageCatalog,
 ) -> Result<Vec<FunctionNonAuthoritativeCalleeSaveStorage>, NonAuthoritativeCalleeSaveStorageError>
 {
-    let mut unit_groups = BTreeMap::<RegisterUnitId, PreservationStorageGroupId>::new();
-    for group in &catalog.catalog().groups {
-        for unit in &group.preserved_units {
-            if unit_groups.insert(*unit, group.id).is_some() {
-                return Err(NonAuthoritativeCalleeSaveStorageError::NonCanonicalStorage);
-            }
+    let groups = &catalog.catalog().groups;
+    let mut unit_groups = Vec::new();
+    for (group_index, group) in groups.iter().enumerate() {
+        for &unit in &group.preserved_units {
+            unit_groups.push((unit, group_index));
         }
     }
+    if unit_groups.len() > 1 {
+        unit_groups.sort_unstable_by_key(|&(unit, _)| unit);
+        if unit_groups.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(NonAuthoritativeCalleeSaveStorageError::NonCanonicalStorage);
+        }
+    }
+    let mut modified_by_group: Vec<Vec<AllocatedCalleeSavedUnitRequirement>> =
+        vec![Vec::new(); groups.len()];
     source
         .functions
         .iter()
@@ -553,23 +557,32 @@ fn reconstruct_storage_functions(
                     slots: Vec::new(),
                 });
             }
-            let mut modified = BTreeMap::<
-                PreservationStorageGroupId,
-                Vec<AllocatedCalleeSavedUnitRequirement>,
-            >::new();
-            for requirement in &function.modified_units {
-                let group = unit_groups.get(&requirement.unit).copied().ok_or(
-                    NonAuthoritativeCalleeSaveStorageError::UnknownPreservedUnit(requirement.unit),
-                )?;
-                modified.entry(group).or_default().push(requirement.clone());
+            for bucket in &mut modified_by_group {
+                bucket.clear();
             }
-            let mut slots = Vec::with_capacity(modified.len());
+            let mut active_groups = 0usize;
+            for requirement in &function.modified_units {
+                let pos = unit_groups
+                    .binary_search_by_key(&requirement.unit, |&(unit, _)| unit)
+                    .map_err(|_| {
+                        NonAuthoritativeCalleeSaveStorageError::UnknownPreservedUnit(
+                            requirement.unit,
+                        )
+                    })?;
+                let bucket = &mut modified_by_group[unit_groups[pos].1];
+                if bucket.is_empty() {
+                    active_groups += 1;
+                }
+                bucket.push(requirement.clone());
+            }
+            let mut slots = Vec::with_capacity(active_groups);
             let mut extent = 0_u64;
             let mut max_alignment = 1_u64;
-            for group in &catalog.catalog().groups {
-                let Some(modified_units) = modified.remove(&group.id) else {
+            for (group, bucket) in groups.iter().zip(&mut modified_by_group) {
+                if bucket.is_empty() {
                     continue;
-                };
+                }
+                let modified_units = std::mem::take(bucket);
                 let alignment = group.alignment_bytes;
                 let mask = alignment
                     .checked_sub(1)
@@ -594,9 +607,6 @@ fn reconstruct_storage_functions(
                     size_bytes: group.size_bytes,
                     alignment_bytes: group.alignment_bytes,
                 });
-            }
-            if !modified.is_empty() {
-                return Err(NonAuthoritativeCalleeSaveStorageError::NonCanonicalStorage);
             }
             Ok(FunctionNonAuthoritativeCalleeSaveStorage {
                 machine: function.machine,
