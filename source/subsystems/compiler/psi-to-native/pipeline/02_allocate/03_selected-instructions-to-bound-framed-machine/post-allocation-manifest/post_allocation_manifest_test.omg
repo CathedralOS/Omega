@@ -1,0 +1,132 @@
+use post_allocation_manifest.omg as pm;
+
+public trait PostAllocationManifestTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_manifest_distinct_views_and_spill_status()
+    satisfies PostAllocationManifestTests::run
+    crashes? Trap
+    terminates?
+{
+    let roots: |pm|::ManifestRoots = |pm|::ManifestRoots {
+        legality_selected_id: 10u64,
+        ranges_selected_id: 10u64,
+        homes_selected_id: 10u64,
+        homes_env_id: 20u64,
+        legality_env_id: 20u64,
+        homes_avail_id: 30u64,
+        legality_avail_id: 30u64,
+        homes_func_count: 3u64,
+        ranges_func_count: 3u64,
+        legality_func_count: 3u64,
+        entry_transition_count: 0u64,
+        interference_count: 14u64
+    };
+    // Mix of low (<64), mid (64..128), and overflow (>=128) view IDs with duplicates.
+    // Distinct set: {0, 3, 64, 127, 200} = 5 views.
+    let views: [u16; 8] = [0u16, 3u16, 0u16, 64u16, 127u16, 64u16, 200u16, 200u16];
+    let trans_with_spill: [u8; 2] = [|pm|::TRANS_FIXED_OCCURRENCES, |pm|::TRANS_RUNTIME_SPILL];
+    mutable scratch: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
+    let stats: |pm|::ManifestStatistics = |pm|::reconstruct_manifest_statistics(roots, @trans_with_spill[..], @views[..], @mutable scratch[..]);
+    require_ok(stats.verdict == |pm|::MANIFEST_OK);
+    require_ok(stats.functions == 3u64);
+    require_ok(stats.assignments == 8u64);
+    require_ok(stats.distinct_physical_views == 5u64);
+    require_ok(stats.virtual_interferences == 14u64);
+    require_ok(stats.spill_status == |pm|::SPILL_REALIZED);
+
+    // Without a RuntimeSpill transformation, spill_status is SPILL_NOT_REQUIRED.
+    let trans_no_spill: [u8; 1] = [|pm|::TRANS_RUNTIME_SPLIT];
+    let stats2: |pm|::ManifestStatistics = |pm|::reconstruct_manifest_statistics(roots, @trans_no_spill[..], @views[..], @mutable scratch[..]);
+    require_ok(stats2.verdict == |pm|::MANIFEST_OK);
+    require_ok(stats2.spill_status == |pm|::SPILL_NOT_REQUIRED);
+}
+
+public machine test_manifest_root_mismatch_and_transition_rejection()
+    satisfies PostAllocationManifestTests::run
+    crashes? Trap
+    terminates?
+{
+    let bad_roots: |pm|::ManifestRoots = |pm|::ManifestRoots {
+        legality_selected_id: 10u64,
+        ranges_selected_id: 11u64,
+        homes_selected_id: 10u64,
+        homes_env_id: 20u64,
+        legality_env_id: 20u64,
+        homes_avail_id: 30u64,
+        legality_avail_id: 30u64,
+        homes_func_count: 1u64,
+        ranges_func_count: 1u64,
+        legality_func_count: 1u64,
+        entry_transition_count: 0u64,
+        interference_count: 0u64
+    };
+    let trans: [u8; 0] = [];
+    let views: [u16; 0] = [];
+    mutable scratch: [u16; 2] = [0u16, 0u16];
+    let r1: |pm|::ManifestStatistics = |pm|::reconstruct_manifest_statistics(bad_roots, @trans[..], @views[..], @mutable scratch[..]);
+    require_ok(r1.verdict == |pm|::MANIFEST_ROOT_MISMATCH);
+
+    let unresolved: |pm|::ManifestRoots = |pm|::ManifestRoots {
+        legality_selected_id: 10u64,
+        ranges_selected_id: 10u64,
+        homes_selected_id: 10u64,
+        homes_env_id: 20u64,
+        legality_env_id: 20u64,
+        homes_avail_id: 30u64,
+        legality_avail_id: 30u64,
+        homes_func_count: 1u64,
+        ranges_func_count: 1u64,
+        legality_func_count: 1u64,
+        entry_transition_count: 2u64,
+        interference_count: 0u64
+    };
+    let r2: |pm|::ManifestStatistics = |pm|::reconstruct_manifest_statistics(unresolved, @trans[..], @views[..], @mutable scratch[..]);
+    require_ok(r2.verdict == |pm|::MANIFEST_UNRESOLVED_TRANSITIONS);
+}
+
+public machine test_flat_use_reloads_resolution()
+    satisfies PostAllocationManifestTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable entries: [|pm|::UseReloadEntry; 4] = [
+        |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 },
+        |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 },
+        |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 },
+        |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 }
+    ];
+    let n1: u64 = |pm|::record_first_use_reload(@mutable entries[..], 0u64, 10u32, 50u32);
+    // Duplicate inst_id keeps first reload_vreg (or_insert semantics).
+    let n2: u64 = |pm|::record_first_use_reload(@mutable entries[..], n1, 10u32, 99u32);
+    let n3: u64 = |pm|::record_first_use_reload(@mutable entries[..], n2, 11u32, 50u32);
+    let n4: u64 = |pm|::record_first_use_reload(@mutable entries[..], n3, 12u32, 51u32);
+    require_ok(n4 == 3u64);
+
+    let same_loads: [u32; 2] = [10u32, 11u32];
+    let ok: |pm|::SlotLookupOutcome = |pm|::resolve_structural_use_reload(@entries[..], n4, @same_loads[..]);
+    require_ok(ok.found);
+    require_ok(ok.reload_vreg == 50u32);
+
+    // Mismatched reload_vreg across chunk loads must fail closed.
+    let diff_loads: [u32; 2] = [10u32, 12u32];
+    let bad: |pm|::SlotLookupOutcome = |pm|::resolve_structural_use_reload(@entries[..], n4, @diff_loads[..]);
+    require_ok(!bad.found);
+}

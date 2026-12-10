@@ -460,6 +460,17 @@ pub(crate) fn apply_runtime_spills_batch(
     Ok(transformed)
 }
 
+fn slot_entries_mut<T>(
+    entries: &mut Vec<(LocalStorageSlotId, Vec<T>)>,
+    slot: LocalStorageSlotId,
+) -> &mut Vec<T> {
+    if let Some(pos) = entries.iter().position(|(existing, _)| *existing == slot) {
+        return &mut entries[pos].1;
+    }
+    entries.push((slot, Vec::new()));
+    &mut entries.last_mut().unwrap().1
+}
+
 /// Apply an already-derived runtime spill in place on an owned
 /// `SelectedInstructionPlan`, avoiding `Arc` cloning of `SelectedFunctionContracts`
 /// and unchanged `SelectedInstruction`s when the caller holds the unique reference.
@@ -470,14 +481,14 @@ pub(crate) fn apply_runtime_spill(
     admitted: RuntimeSpillDerivation<'_>,
 ) -> Result<selected_instructions::SelectedInstructionPlan, RuntimeSpillError> {
     let private_slot = admitted.assignment.private;
-    let mut reused_boundaries: std::collections::BTreeMap<
+    let mut reused_boundaries: Vec<(
         LocalStorageSlotId,
         Vec<selected_instructions::SelectedInstructionId>,
-    > = std::collections::BTreeMap::new();
-    let mut reused_reloads: std::collections::BTreeMap<
+    )> = Vec::new();
+    let mut reused_reloads: Vec<(
         LocalStorageSlotId,
         Vec<(usize, selected_instructions::SelectedInstructionId)>,
-    > = std::collections::BTreeMap::new();
+    )> = Vec::new();
     transformed
         .functions
         .function_parts_mut(
@@ -519,7 +530,14 @@ pub(crate) fn apply_runtime_spill(
                     }
                     let shared = admitted.shared_reload[block_index];
                     let mut open_reload = None;
-                    let mut use_reloads = std::collections::BTreeMap::new();
+                    let needs_use_reloads = admitted
+                        .structural_uses
+                        .iter()
+                        .any(|pending| pending.block == block_index && !pending.dedicated_reload);
+                    let mut use_reloads: Vec<(
+                        selected_instructions::SelectedInstructionId,
+                        VirtualRegisterId,
+                    )> = Vec::new();
                     let (block_id, old_instructions, mut terminator) =
                         blocks.take_block_contents(block_index);
                     let terminator_id = super::control(&terminator).0.id;
@@ -554,7 +572,7 @@ pub(crate) fn apply_runtime_spill(
                         )?;
                         let (registers, sequence) = store.into_streams();
                         if store_slot != private_slot {
-                            let entry = reused_boundaries.entry(store_slot).or_default();
+                            let entry = slot_entries_mut(&mut reused_boundaries, store_slot);
                             for emitted in &sequence {
                                 entry.push(emitted.id);
                             }
@@ -676,10 +694,11 @@ pub(crate) fn apply_runtime_spill(
                                                     .last()
                                                     .map(|inst| inst.id)
                                                     .unwrap_or(terminator_id);
-                                                reused_boundaries
-                                                    .entry(store_slot)
-                                                    .or_default()
-                                                    .push(boundary_id);
+                                                slot_entries_mut(
+                                                    &mut reused_boundaries,
+                                                    store_slot,
+                                                )
+                                                .push(boundary_id);
                                             }
                                         }
                                     }
@@ -731,12 +750,16 @@ pub(crate) fn apply_runtime_spill(
                                     )?;
                                     if load_slot != private_slot && instructions.len() > before_len
                                     {
-                                        reused_reloads
-                                            .entry(load_slot)
-                                            .or_default()
+                                        slot_entries_mut(&mut reused_reloads, load_slot)
                                             .push((block_index, instructions[before_len].id));
                                     }
-                                    use_reloads.entry(original_id).or_insert(reloaded);
+                                    if needs_use_reloads
+                                        && use_reloads
+                                            .last()
+                                            .is_none_or(|&(id, _)| id != original_id)
+                                    {
+                                        use_reloads.push((original_id, reloaded));
+                                    }
                                     operand.virtual_register = reloaded;
                                 }
                                 push_position(&mut positions, has_settlements, instructions.len())
@@ -782,10 +805,11 @@ pub(crate) fn apply_runtime_spill(
                                                     .last()
                                                     .map(|inst| inst.id)
                                                     .unwrap_or(terminator_id);
-                                                reused_boundaries
-                                                    .entry(store_slot)
-                                                    .or_default()
-                                                    .push(boundary_id);
+                                                slot_entries_mut(
+                                                    &mut reused_boundaries,
+                                                    store_slot,
+                                                )
+                                                .push(boundary_id);
                                             }
                                             continue;
                                         }
@@ -810,10 +834,11 @@ pub(crate) fn apply_runtime_spill(
                                                     .last()
                                                     .map(|inst| inst.id)
                                                     .unwrap_or(terminator_id);
-                                                reused_boundaries
-                                                    .entry(store_slot)
-                                                    .or_default()
-                                                    .push(boundary_id);
+                                                slot_entries_mut(
+                                                    &mut reused_boundaries,
+                                                    store_slot,
+                                                )
+                                                .push(boundary_id);
                                             }
                                             continue;
                                         }
@@ -826,8 +851,10 @@ pub(crate) fn apply_runtime_spill(
                                         )?;
                                         let (registers, sequence) = store.into_streams();
                                         if store_slot != private_slot {
-                                            let entry =
-                                                reused_boundaries.entry(store_slot).or_default();
+                                            let entry = slot_entries_mut(
+                                                &mut reused_boundaries,
+                                                store_slot,
+                                            );
                                             for emitted in &sequence {
                                                 entry.push(emitted.id);
                                             }
@@ -925,9 +952,7 @@ pub(crate) fn apply_runtime_spill(
                                 &mut next_register,
                             )?;
                             if load_slot != private_slot && instructions.len() > before_len {
-                                reused_reloads
-                                    .entry(load_slot)
-                                    .or_default()
+                                slot_entries_mut(&mut reused_reloads, load_slot)
                                     .push((block_index, instructions[before_len].id));
                             }
                             Ok(reloaded)
@@ -1044,8 +1069,9 @@ pub(crate) fn apply_runtime_spill(
                                     .iter()
                                     .try_fold(None, |found: Option<VirtualRegisterId>, load| {
                                         let named = use_reloads
-                                            .get(load)
-                                            .copied()
+                                            .iter()
+                                            .find(|&&(id, _)| id == *load)
+                                            .map(|&(_, reg)| reg)
                                             .ok_or(RuntimeSpillError::SourceMismatch)?;
                                         match found {
                                             None => Ok(Some(named)),
@@ -1091,8 +1117,9 @@ pub(crate) fn apply_runtime_spill(
         )?;
     for (slot, reloads) in &reused_reloads {
         let boundaries = reused_boundaries
-            .get(slot)
-            .map(Vec::as_slice)
+            .iter()
+            .find(|(existing, _)| existing == slot)
+            .map(|(_, entries)| entries.as_slice())
             .unwrap_or(&[]);
         crate::allocation::verify_spill_reload_not_clobbered(
             &transformed.functions[function_index],
