@@ -1,7 +1,5 @@
 //! Check the complete component profile and every retained row against the published artifact.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use terminal_psi::{TerminalModule, TerminalPsiIdentity};
 
 use crate::inventory::{
@@ -24,7 +22,7 @@ const VERIFICATION_PROFILE_DOMAIN: &[u8] = b"omega-component-verification-profil
 #[derive(Debug, Clone)]
 pub struct ComponentVerificationRequest {
     pub expected_subject: TerminalPsiIdentity,
-    pub accepted_schemas: BTreeSet<u32>,
+    pub accepted_schemas: Vec<u32>,
     pub accepted_assumptions: AcceptedComponentAssumptions,
 }
 
@@ -40,7 +38,7 @@ comparison to the owner that holds the consumer's reviewed rows.
 */
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AcceptedComponentAssumptions {
-    Exact(BTreeSet<[u8; 32]>),
+    Exact(Vec<[u8; 32]>),
     PendingConsumerAcceptance,
 }
 
@@ -49,20 +47,21 @@ impl ComponentVerificationRequest {
         let mut digest = digest_encoder::DomainDigestEncoder::new(VERIFICATION_PROFILE_DOMAIN);
         digest.raw(&self.expected_subject.vocabulary_marker.get().to_le_bytes());
         digest.raw(self.expected_subject.program_fingerprint.as_bytes());
-        digest.u64(self.accepted_schemas.len() as u64);
-        for schema in &self.accepted_schemas {
+        let mut schemas = self.accepted_schemas.clone();
+        schemas.sort_unstable();
+        schemas.dedup();
+        digest.u64(schemas.len() as u64);
+        for schema in &schemas {
             digest.raw(&schema.to_le_bytes());
         }
-        let pending: BTreeSet<[u8; 32]>;
-        let accepted = match &self.accepted_assumptions {
-            AcceptedComponentAssumptions::Exact(accepted) => accepted,
-            AcceptedComponentAssumptions::PendingConsumerAcceptance => {
-                pending = roster.iter().copied().collect();
-                &pending
-            }
+        let mut accepted: Vec<[u8; 32]> = match &self.accepted_assumptions {
+            AcceptedComponentAssumptions::Exact(accepted) => accepted.clone(),
+            AcceptedComponentAssumptions::PendingConsumerAcceptance => roster.to_vec(),
         };
+        accepted.sort_unstable();
+        accepted.dedup();
         digest.u64(accepted.len() as u64);
-        for assumption in accepted {
+        for assumption in &accepted {
             digest.raw(assumption);
         }
         digest.finish()
@@ -307,10 +306,8 @@ impl VerifiedComponent {
     ) -> Result<(), String> {
         let request = ComponentVerificationRequest {
             expected_subject: self.subject(),
-            accepted_schemas: BTreeSet::from([self.description.schema]),
-            accepted_assumptions: AcceptedComponentAssumptions::Exact(
-                self.assumptions().iter().copied().collect(),
-            ),
+            accepted_schemas: vec![self.description.schema],
+            accepted_assumptions: AcceptedComponentAssumptions::Exact(self.assumptions().to_vec()),
         };
         let mut physical = verify_component(bytes, &request)
             .map_err(|reason| reason.to_string())?
@@ -336,21 +333,23 @@ impl VerifiedComponent {
 
     /// Complete coordinates of the rows that rely on each environmental premise.
     /// The closure commits to the exact subject, description and verification profile.
-    pub fn assumption_rows(&self) -> Result<BTreeMap<[u8; 32], Vec<String>>, &'static str> {
-        let mut rows: BTreeMap<[u8; 32], Vec<String>> = self
+    pub fn assumption_rows(&self) -> Result<Vec<([u8; 32], Vec<String>)>, &'static str> {
+        let mut rows: Vec<([u8; 32], Vec<String>)> = self
             .assumptions()
             .iter()
             .map(|&digest| (digest, Vec::new()))
             .collect();
         if rows.is_empty() {
-            return Ok(BTreeMap::new());
+            return Ok(Vec::new());
         }
+        rows.sort_unstable_by_key(|row| row.0);
+        rows.dedup_by_key(|row| row.0);
         let closure = hex(self.closure());
         let mut bind = |digest, family, kind, identity: &str| {
-            let list = rows
-                .get_mut(&digest)
-                .ok_or("component evidence uses an undeclared assumption")?;
-            list.push(format!(
+            let slot = rows
+                .binary_search_by_key(&digest, |row| row.0)
+                .map_err(|_| "component evidence uses an undeclared assumption")?;
+            rows[slot].1.push(format!(
                 "{family} {kind} {identity} in verified closure {closure}"
             ));
             Ok::<_, &'static str>(())
@@ -382,7 +381,7 @@ impl VerifiedComponent {
                 bind(digest, "custody", custody.kind.tag(), &custody.identity)?;
             }
         }
-        for coordinates in rows.values_mut() {
+        for (_, coordinates) in &mut rows {
             if coordinates.is_empty() {
                 return Err("a component assumption has no bound review row");
             }
@@ -1070,7 +1069,7 @@ mod outgoing_premises {
                 .unwrap();
         let mut inventory = derive_component_inventory(artifact.semantic_module()).unwrap();
         let service = semantic_vocabulary::ServiceId::new(1).unwrap();
-        inventory.port_writes.insert((service, 7, 1));
+        inventory.port_writes.push((service, 7, 1));
         let exact = crate::inventory::port_mechanism_assumption(service, 7, 1);
         let other = crate::inventory::port_mechanism_assumption(service, 7, 2);
         description.assumptions.extend([exact, other]);

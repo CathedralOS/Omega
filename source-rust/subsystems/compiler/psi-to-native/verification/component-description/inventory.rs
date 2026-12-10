@@ -2,7 +2,6 @@
 use crate::records::*;
 use ::wire::digest_encoder::hex;
 use semantic_vocabulary::{BoundaryMachineId, ServiceId};
-use std::collections::BTreeSet;
 use terminal_psi::{OperationKind, TerminalIdentityIndex, TerminalModule};
 
 const DESCRIPTION_IDENTITY_DOMAIN: &[u8] = b"omega-component-description-v1";
@@ -95,8 +94,8 @@ pub struct DerivedInventory {
     pub entries: Vec<ComponentEntry>,
     pub export_contracts: Vec<ExportContract>,
     pub custody: Vec<CustodyConstraint>,
-    pub port_writes: BTreeSet<(ServiceId, u16, u8)>,
-    pub register_accesses: BTreeSet<(ServiceId, terminal_psi::RegisterOperation)>,
+    pub port_writes: Vec<(ServiceId, u16, u8)>,
+    pub register_accesses: Vec<(ServiceId, terminal_psi::RegisterOperation)>,
     pub concrete_service_reach: Vec<ServiceId>,
     pub service_bounds: Vec<InstallationServiceBound>,
 }
@@ -104,9 +103,9 @@ pub struct DerivedInventory {
 pub fn derive_component_inventory(
     module: &TerminalModule,
 ) -> Result<DerivedInventory, DescribeError> {
-    let mut called_boundaries = BTreeSet::new();
-    let mut port_writes = BTreeSet::new();
-    let mut register_accesses = BTreeSet::new();
+    let mut called_boundaries = Vec::new();
+    let mut port_writes = Vec::new();
+    let mut register_accesses = Vec::new();
     let mut custody = Vec::new();
 
     for machine in &module.machines {
@@ -121,7 +120,7 @@ pub fn derive_component_inventory(
                         completion_receipts,
                         ..
                     } => {
-                        called_boundaries.insert(*boundary);
+                        called_boundaries.push(*boundary);
                         for receipt in completion_receipts {
                             custody.push(CustodyConstraint {
                                 kind: CustodyKind::CompletionReceipt,
@@ -141,34 +140,34 @@ pub fn derive_component_inventory(
                         port,
                         value,
                     } => {
-                        port_writes.insert((*service, *port, *value));
+                        port_writes.push((*service, *port, *value));
                     }
                     OperationKind::ActivateTaskRegister { service, .. } => {
-                        register_accesses.insert((
+                        register_accesses.push((
                             *service,
                             terminal_psi::RegisterOperation::TaskRegisterActivate,
                         ));
                     }
                     OperationKind::ReloadSegmentDescriptors { service, kind, .. } => {
-                        register_accesses.insert((
+                        register_accesses.push((
                             *service,
                             terminal_psi::RegisterOperation::SegmentReload(*kind),
                         ));
                     }
                     OperationKind::ReadSegmentSelector { service, register } => {
-                        register_accesses.insert((
+                        register_accesses.push((
                             *service,
                             terminal_psi::RegisterOperation::SegmentRead(*register),
                         ));
                     }
                     OperationKind::ReadTaskRegister { service } => {
                         register_accesses
-                            .insert((*service, terminal_psi::RegisterOperation::TaskRegisterRead));
+                            .push((*service, terminal_psi::RegisterOperation::TaskRegisterRead));
                     }
                     OperationKind::GlobalDescriptorTable {
                         service, operation, ..
                     } => {
-                        register_accesses.insert((
+                        register_accesses.push((
                             *service,
                             terminal_psi::RegisterOperation::GlobalDescriptorTable(*operation),
                         ));
@@ -176,7 +175,7 @@ pub fn derive_component_inventory(
                     OperationKind::FxState { .. } => {}
                     OperationKind::RegisterAccess { service, event } => {
                         if let Some(service) = service {
-                            register_accesses.insert((*service, event.operation()));
+                            register_accesses.push((*service, event.operation()));
                         }
                     }
                     OperationKind::Call { .. }
@@ -294,11 +293,17 @@ pub fn derive_component_inventory(
             } = block.terminator
             {
                 let op = terminal_psi::RegisterOperation::PrivilegeExit(kind);
-                register_accesses.insert((machine_control, op));
-                register_accesses.insert((interrupt_control, op));
+                register_accesses.push((machine_control, op));
+                register_accesses.push((interrupt_control, op));
             }
         }
     }
+    called_boundaries.sort_unstable();
+    called_boundaries.dedup();
+    port_writes.sort_unstable();
+    port_writes.dedup();
+    register_accesses.sort_unstable();
+    register_accesses.dedup();
 
     let mut declarations: Vec<(BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration)> =
         module

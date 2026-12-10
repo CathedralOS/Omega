@@ -10,7 +10,6 @@ use semantic_vocabulary::{TerminalAuthorityDisposition, provider_identity::Servi
 use source_compiler::representations::source_state::{
     TypedTrees, trait_definition::TraitDefinition,
 };
-use std::collections::BTreeMap;
 
 /// Review and locked execution resolve the same Product declaration. Core declares
 /// ProcessExit even when a dependency supplies its selected implementation.
@@ -90,7 +89,11 @@ pub fn reviewed_nominal_identity(
 /// physical operations implementing them. Only supplied permissions appear in
 /// a package lock. Each one must have its exact authority on this target.
 pub struct RealizedServicePermissions<'a> {
-    rows: BTreeMap<(ServiceSchemaDigest, &'a str), &'a TerminalAuthorityDisposition>,
+    rows: Vec<(
+        ServiceSchemaDigest,
+        &'a str,
+        &'a TerminalAuthorityDisposition,
+    )>,
 }
 
 impl<'a> RealizedServicePermissions<'a> {
@@ -98,18 +101,20 @@ impl<'a> RealizedServicePermissions<'a> {
         rows: &'a [ServiceTerminalAuthorityPermission],
         identities: &'a terminal_psi::TerminalIdentityTable,
     ) -> Result<Self, &'static str> {
-        let mut realized = BTreeMap::new();
+        let mut realized = Vec::with_capacity(rows.len());
         for row in rows {
             let requirement = identities
                 .text(row.requirement_identity())
                 .filter(|name| !name.is_empty())
                 .ok_or("permission is missing its requirement ID")?;
-            if realized
-                .insert((row.service_schema(), requirement), row.permitted())
-                .is_some()
-            {
-                return Err("requirement has duplicate receiver permissions");
-            }
+            realized.push((row.service_schema(), requirement, row.permitted()));
+        }
+        realized.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+        if realized
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0 && pair[0].1 == pair[1].1)
+        {
+            return Err("requirement has duplicate receiver permissions");
         }
         Ok(Self { rows: realized })
     }
@@ -127,12 +132,16 @@ impl<'a> RealizedServicePermissions<'a> {
             .text(grant.requirement_identity())
             .filter(|name| !name.is_empty())
             .ok_or("a supplied receiver permission has no requirement identity")?;
-        if self
+        let realized = self
             .rows
-            .get(&(grant.service_schema(), requirement))
-            .copied()
-            != Some(grant.permitted())
-        {
+            .binary_search_by(|&(schema, req, _)| {
+                schema
+                    .cmp(&grant.service_schema())
+                    .then_with(|| req.cmp(requirement))
+            })
+            .ok()
+            .map(|slot| self.rows[slot].2);
+        if realized != Some(grant.permitted()) {
             return Err(
                 "the selected target does not realize the supplied requirement's exact disposition",
             );

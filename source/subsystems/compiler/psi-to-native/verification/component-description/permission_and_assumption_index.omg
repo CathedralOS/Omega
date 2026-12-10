@@ -1,0 +1,243 @@
+// Data-oriented sorted lookups for realized service permissions and verified
+// component assumption-row binding without tree maps.
+// Mirrors `source-rust/subsystems/compiler/runtime_consent.rs::RealizedServicePermissions`
+// and `source-rust/subsystems/compiler/psi-to-native/verification/component-description/verification.rs::assumption_rows`.
+
+public const CMP_LESS: i8 = -1i8;
+public const CMP_EQUAL: i8 = 0i8;
+public const CMP_GREATER: i8 = 1i8;
+
+public data RealizedPermissionRow [copy] {
+    schema_tag: u64;
+    requirement_tag: u64;
+    disposition: u8;
+}
+
+public data OptDisposition [copy] {
+    found: bool;
+    disposition: u8;
+}
+
+public data AssumptionBindingSlot [copy] {
+    digest_hi: u64;
+    digest_lo: u64;
+    bound_count: u32;
+}
+
+public machine perm_key_cmp(
+    a_schema: u64,
+    a_req: u64,
+    b_schema: u64,
+    b_req: u64
+) -> i8 {
+    match a_schema < b_schema {
+        true -> CMP_LESS,
+        false ->
+            match a_schema > b_schema {
+                true -> CMP_GREATER,
+                false ->
+                    match a_req < b_req {
+                        true -> CMP_LESS,
+                        false ->
+                            match a_req > b_req {
+                                true -> CMP_GREATER,
+                                false -> CMP_EQUAL
+                            }
+                    }
+            }
+    }
+}
+
+public machine digest_pair_cmp(
+    a_hi: u64,
+    a_lo: u64,
+    b_hi: u64,
+    b_lo: u64
+) -> i8 {
+    match a_hi < b_hi {
+        true -> CMP_LESS,
+        false ->
+            match a_hi > b_hi {
+                true -> CMP_GREATER,
+                false ->
+                    match a_lo < b_lo {
+                        true -> CMP_LESS,
+                        false ->
+                            match a_lo > b_lo {
+                                true -> CMP_GREATER,
+                                false -> CMP_EQUAL
+                            }
+                    }
+            }
+    }
+}
+
+// Verify sorted realized-permission rows contain no duplicate `(schema_tag, requirement_tag)` pairs.
+// Mirrors `runtime_consent.rs::RealizedServicePermissions::new`.
+public machine realized_permissions_strictly_sorted(
+    rows: @[RealizedPermissionRow]
+) -> bool {
+    match rows.length <= 1u64 {
+        true -> true,
+        false -> check_strict_order_loop(rows, 1u64)
+    }
+}
+
+machine check_strict_order_loop(
+    rows: @[RealizedPermissionRow],
+    idx: u64
+) -> bool
+    requires idx >= 1u64
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> true,
+        true -> {
+            let prev: RealizedPermissionRow = rows[idx - 1u64];
+            let cur: RealizedPermissionRow = rows[idx];
+            match perm_key_cmp(prev.schema_tag, prev.requirement_tag, cur.schema_tag, cur.requirement_tag) == CMP_LESS {
+                false -> false,
+                true -> check_strict_order_loop(rows, idx + 1u64)
+            }
+        }
+    }
+}
+
+// O(log N) binary search for realized service permission disposition.
+// Mirrors `runtime_consent.rs::RealizedServicePermissions::supplied_requirement`.
+public machine lookup_realized_permission(
+    rows: @[RealizedPermissionRow],
+    schema_tag: u64,
+    requirement_tag: u64
+) -> OptDisposition {
+    lookup_realized_permission_range(rows, schema_tag, requirement_tag, 0u64, rows.length)
+}
+
+machine lookup_realized_permission_range(
+    rows: @[RealizedPermissionRow],
+    schema_tag: u64,
+    requirement_tag: u64,
+    lo: u64,
+    len: u64
+) -> OptDisposition
+    requires lo <= rows.length
+    requires len <= rows.length - lo
+    terminates by len
+{
+    match len > 0u64 {
+        false -> OptDisposition { found: false, disposition: 0u8 },
+        true -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= rows.length - lo {
+                false -> OptDisposition { found: false, disposition: 0u8 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = len - half;
+                    match rem >= 1u64 {
+                        false -> OptDisposition { found: false, disposition: 0u8 },
+                        true -> {
+                            let row: RealizedPermissionRow = rows[mid];
+                            let ord: i8 = perm_key_cmp(row.schema_tag, row.requirement_tag, schema_tag, requirement_tag);
+                            match ord == CMP_EQUAL {
+                                true -> OptDisposition { found: true, disposition: row.disposition },
+                                false ->
+                                    match ord == CMP_LESS {
+                                        true -> lookup_realized_permission_range(rows, schema_tag, requirement_tag, mid + 1u64, rem - 1u64),
+                                        false -> lookup_realized_permission_range(rows, schema_tag, requirement_tag, lo, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(log N) binary search and bind count increment over a sorted assumption roster.
+// Mirrors `verification.rs::VerifiedComponent::assumption_rows`.
+public machine record_assumption_binding(
+    slots: @mutable [AssumptionBindingSlot],
+    digest_hi: u64,
+    digest_lo: u64
+) -> bool {
+    let n: u64 = slots.length;
+    record_assumption_binding_range(slots, digest_hi, digest_lo, 0u64, n)
+}
+
+machine record_assumption_binding_range(
+    slots: @mutable [AssumptionBindingSlot],
+    digest_hi: u64,
+    digest_lo: u64,
+    lo: u64,
+    len: u64
+) -> bool
+    requires lo <= slots.length
+    requires len <= slots.length - lo
+    terminates by len
+{
+    match len > 0u64 {
+        false -> false,
+        true -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= slots.length - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = len - half;
+                    match rem >= 1u64 {
+                        false -> false,
+                        true -> {
+                            let cur: AssumptionBindingSlot = slots[mid];
+                            let ord: i8 = digest_pair_cmp(cur.digest_hi, cur.digest_lo, digest_hi, digest_lo);
+                            match ord == CMP_EQUAL {
+                                true ->
+                                    match cur.bound_count < 4294967295u32 {
+                                        false -> false,
+                                        true -> {
+                                            slots[mid] = AssumptionBindingSlot {
+                                                digest_hi: cur.digest_hi,
+                                                digest_lo: cur.digest_lo,
+                                                bound_count: cur.bound_count + 1u32
+                                            };
+                                            true
+                                        }
+                                    },
+                                false ->
+                                    match ord == CMP_LESS {
+                                        true -> record_assumption_binding_range(slots, digest_hi, digest_lo, mid + 1u64, rem - 1u64),
+                                        false -> record_assumption_binding_range(slots, digest_hi, digest_lo, lo, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Confirm every declared assumption has at least one bound review row.
+public machine all_assumptions_have_bound_rows(
+    slots: @[AssumptionBindingSlot]
+) -> bool {
+    all_assumptions_bound_loop(slots, 0u64)
+}
+
+machine all_assumptions_bound_loop(
+    slots: @[AssumptionBindingSlot],
+    idx: u64
+) -> bool
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    match idx < slots.length {
+        false -> true,
+        true ->
+            match slots[idx].bound_count == 0u32 {
+                true -> false,
+                false -> all_assumptions_bound_loop(slots, idx + 1u64)
+            }
+    }
+}
