@@ -1,0 +1,126 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/history/replay_cut.rs`.
+// Classifies invocation write-effect actions, private-grant retention modes,
+// derivation skipping (with empty `storage_derivations` fast path), and cut extraction.
+
+public const CUT_BEFORE_OP: u8 = 0u8;
+public const CUT_NORMAL_COMPLETION: u8 = 1u8;
+
+public const EFFECT_EXACT_WRITES: u8 = 0u8;
+public const EFFECT_RETAIN_UNEXPOSED_LOCALS: u8 = 1u8;
+public const EFFECT_RETAIN_ALL_PRIVATE: u8 = 2u8;
+public const EFFECT_CLEAR_EXCEPT_PRIVATE: u8 = 3u8;
+
+public const REPLAY_OK: u8 = 0u8;
+public const REPLAY_ERR_BUDGET: u8 = 1u8;
+public const REPLAY_ERR_MISSING: u8 = 2u8;
+
+public data CallEffectQuery [copy] {
+    has_exact_writes: bool;
+    typed_memory: bool;
+    is_direct_machine_call: bool;
+    is_read_only_boundary_call: bool;
+    all_providers_effectless: bool;
+}
+
+public data ReplayStepAction [copy] {
+    relevant: bool;
+    redefines_scalar_mask: u64;
+    retire_qual_mask: u64;
+    content_independent_mask: u64;
+    add_ambient_req_mask: u64;
+}
+
+public data CutReplayResult [copy] {
+    error: u8;
+    qual_mask: u64;
+    req_mask: u64;
+}
+
+public machine classify_call_write_effect(
+    q: CallEffectQuery
+) -> u8
+    terminates?
+{
+    transition (q.has_exact_writes) {
+        true -> EFFECT_EXACT_WRITES,
+        false -> {
+            transition (q.typed_memory && q.is_direct_machine_call) {
+                true -> EFFECT_RETAIN_UNEXPOSED_LOCALS,
+                false -> {
+                    transition (q.is_read_only_boundary_call && q.all_providers_effectless) {
+                        true -> EFFECT_RETAIN_ALL_PRIVATE,
+                        false -> EFFECT_CLEAR_EXCEPT_PRIVATE
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine should_skip_derivation(
+    has_storage_derivations: bool,
+    is_storage_derivation_hit: bool,
+    is_producer_dest: bool
+) -> bool
+    terminates?
+{
+    is_producer_dest || (has_storage_derivations && is_storage_derivation_hit)
+}
+
+machine replay_linear_steps_loop(
+    steps: @[ReplayStepAction],
+    cut_pos: u64,
+    cut_kind: u8,
+    idx: u64,
+    qual_mask: u64,
+    req_mask: u64,
+    budget: u64
+) -> CutReplayResult
+    requires idx <= steps.length
+    terminates?
+{
+    transition (idx == steps.length) {
+        true -> CutReplayResult { error: REPLAY_ERR_MISSING, qual_mask: 0u64, req_mask: 0u64 },
+        false -> {
+            transition (budget == 0u64) {
+                true -> CutReplayResult { error: REPLAY_ERR_BUDGET, qual_mask: 0u64, req_mask: 0u64 },
+                false -> {
+                    let s: ReplayStepAction = steps[idx];
+                    transition (!s.relevant) {
+                        true -> replay_linear_steps_loop(steps, cut_pos, cut_kind, idx + 1u64, qual_mask, req_mask, budget - 1u64),
+                        false -> {
+                            // Retire scalar instances redefined at entry to this step.
+                            let before_req: u64 = req_mask & ~s.redefines_scalar_mask;
+                            transition (idx == cut_pos && cut_kind == CUT_BEFORE_OP) {
+                                true -> CutReplayResult { error: REPLAY_OK, qual_mask: qual_mask, req_mask: before_req },
+                                false -> {
+                                    // Apply step retirement (preserving content-independent memberships) and ambient additions.
+                                    let retired: u64 = s.retire_qual_mask & ~s.content_independent_mask;
+                                    let after_qual: u64 = qual_mask & ~retired;
+                                    let after_req: u64 = before_req | s.add_ambient_req_mask;
+                                    transition (idx == cut_pos && cut_kind == CUT_NORMAL_COMPLETION) {
+                                        true -> CutReplayResult { error: REPLAY_OK, qual_mask: after_qual, req_mask: after_req },
+                                        false -> replay_linear_steps_loop(steps, cut_pos, cut_kind, idx + 1u64, after_qual, after_req, budget - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine replay_payload_to_cut(
+    steps: @[ReplayStepAction],
+    cut_pos: u64,
+    cut_kind: u8,
+    initial_qual_mask: u64,
+    initial_req_mask: u64,
+    budget: u64
+) -> CutReplayResult
+    terminates?
+{
+    replay_linear_steps_loop(steps, cut_pos, cut_kind, 0u64, initial_qual_mask, initial_req_mask, budget)
+}

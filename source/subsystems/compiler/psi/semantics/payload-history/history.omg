@@ -1,0 +1,273 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/history/history.rs`.
+// Models payload history `State` operations: `publish_requirements`, `contract`
+// materialization, and `meet` lattice intersection over shared ambient premises,
+// per-place contracts, qualifications, and scalar observations.
+
+public data ContractSlot [copy] {
+    present: bool;
+    place_id: u64;
+    carrier_id: u64;
+    revision_id: u64;
+    req_mask: u64;
+    qual_mask: u64;
+    obs_mask: u64;
+}
+
+public data HistoryState [copy] {
+    scalar_req_mask: u64;
+    shared_req_mask: u64;
+    slot_count: u64;
+}
+
+public data MeetResult [copy] {
+    changed: bool;
+    state: HistoryState;
+}
+
+public machine empty_slot(
+) -> ContractSlot {
+    ContractSlot {
+        present: false,
+        place_id: 0u64,
+        carrier_id: 0u64,
+        revision_id: 0u64,
+        req_mask: 0u64,
+        qual_mask: 0u64,
+        obs_mask: 0u64
+    }
+}
+
+machine publish_slots_loop(
+    slots: @mutable [ContractSlot],
+    count: u64,
+    ambient_mask: u64,
+    idx: u64
+)
+    requires count <= slots.length
+    requires idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> {
+        },
+        false -> {
+            let s: ContractSlot = slots[idx];
+            transition (s.present && (s.req_mask & ambient_mask) != 0u64) {
+                true -> {
+                    slots[idx] = ContractSlot {
+                        present: s.present,
+                        place_id: s.place_id,
+                        carrier_id: s.carrier_id,
+                        revision_id: s.revision_id,
+                        req_mask: s.req_mask & ~ambient_mask,
+                        qual_mask: s.qual_mask,
+                        obs_mask: s.obs_mask
+                    };
+                    publish_slots_loop(slots, count, ambient_mask, idx + 1u64)
+                },
+                false -> publish_slots_loop(slots, count, ambient_mask, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine state_publish_requirements(
+    state: HistoryState,
+    slots: @mutable [ContractSlot]
+) -> HistoryState
+    requires state.slot_count <= slots.length
+    ensures result.slot_count <= slots.length
+    terminates?
+{
+    // Empty ambient requirements fast path: skip scanning contracts.
+    transition (state.scalar_req_mask == 0u64) {
+        true -> HistoryState {
+                scalar_req_mask: 0u64,
+                shared_req_mask: 0u64,
+                slot_count: state.slot_count
+            },
+        false -> {
+            publish_slots_loop(slots, state.slot_count, state.scalar_req_mask, 0u64);
+            HistoryState {
+                scalar_req_mask: state.scalar_req_mask,
+                shared_req_mask: state.scalar_req_mask,
+                slot_count: state.slot_count
+            }
+        }
+    }
+}
+
+machine find_slot_loop(
+    slots: @[ContractSlot],
+    count: u64,
+    place_id: u64,
+    idx: u64
+) -> u64
+    requires count <= slots.length
+    requires idx <= count
+    ensures result <= slots.length
+    terminates?
+{
+    transition (idx == count) {
+        true -> slots.length,
+        false -> {
+            let s: ContractSlot = slots[idx];
+            transition (s.present && s.place_id == place_id) {
+                true -> idx,
+                false -> find_slot_loop(slots, count, place_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine state_materialize_contract(
+    state: HistoryState,
+    slots: @[ContractSlot],
+    place_id: u64,
+    extra_pred_mask: u64
+) -> ContractSlot
+    requires state.slot_count <= slots.length
+    terminates?
+{
+    let idx: u64 = find_slot_loop(slots, state.slot_count, place_id, 0u64);
+    transition (idx >= state.slot_count) {
+        true -> empty_slot(),
+        false -> {
+            let s: ContractSlot = slots[idx];
+            ContractSlot {
+                present: true,
+                place_id: s.place_id,
+                carrier_id: s.carrier_id,
+                revision_id: s.revision_id,
+                req_mask: s.req_mask | state.shared_req_mask | extra_pred_mask,
+                qual_mask: s.qual_mask,
+                obs_mask: s.obs_mask
+            }
+        }
+    }
+}
+
+machine meet_slots_loop(
+    dst_slots: @mutable [ContractSlot],
+    dst_count: u64,
+    arr_slots: @[ContractSlot],
+    arr_count: u64,
+    prev_shared: u64,
+    arr_shared: u64,
+    common_shared: u64,
+    idx: u64,
+    changed: bool
+) -> bool
+    requires dst_count <= dst_slots.length
+    requires arr_count <= arr_slots.length
+    requires idx <= dst_count
+    terminates?
+{
+    transition (idx == dst_count) {
+        true -> changed,
+        false -> {
+            let cur: ContractSlot = dst_slots[idx];
+            transition (!cur.present) {
+                true -> meet_slots_loop(dst_slots, dst_count, arr_slots, arr_count, prev_shared, arr_shared, common_shared, idx + 1u64, changed),
+                false -> {
+                    let aidx: u64 = find_slot_loop(arr_slots, arr_count, cur.place_id, 0u64);
+                    transition (aidx >= arr_count) {
+                        true -> {
+                            dst_slots[idx] = empty_slot();
+                            meet_slots_loop(dst_slots, dst_count, arr_slots, arr_count, prev_shared, arr_shared, common_shared, idx + 1u64, true)
+                        },
+                        false -> {
+                            let inc: ContractSlot = arr_slots[aidx];
+                            transition (cur.carrier_id != inc.carrier_id) {
+                                true -> {
+                                    dst_slots[idx] = empty_slot();
+                                    meet_slots_loop(dst_slots, dst_count, arr_slots, arr_count, prev_shared, arr_shared, common_shared, idx + 1u64, true)
+                                },
+                                false -> {
+                                    // Fast path: identical contract revision + identical shared premises.
+                                    transition (cur.revision_id != 0u64 && cur.revision_id == inc.revision_id && prev_shared == arr_shared) {
+                                        true ->
+                                            meet_slots_loop(
+                                                dst_slots,
+                                                dst_count,
+                                                arr_slots,
+                                                arr_count,
+                                                prev_shared,
+                                                arr_shared,
+                                                common_shared,
+                                                idx + 1u64,
+                                                changed
+                                            ),
+                                        false -> {
+                                            let cur_total_req: u64 = cur.req_mask | prev_shared;
+                                            let inc_total_req: u64 = inc.req_mask | arr_shared;
+                                            let met_total_req: u64 = cur_total_req & inc_total_req;
+                                            let new_local_req: u64 = met_total_req & ~common_shared;
+                                            let new_qual: u64 = cur.qual_mask & inc.qual_mask;
+                                            let new_obs: u64 = cur.obs_mask & inc.obs_mask;
+                                            let slot_changed: bool = met_total_req != cur_total_req || new_qual != cur.qual_mask || new_obs != cur.obs_mask;
+                                            dst_slots[idx] = ContractSlot {
+                                                present: true,
+                                                place_id: cur.place_id,
+                                                carrier_id: cur.carrier_id,
+                                                revision_id: 0u64,
+                                                req_mask: new_local_req,
+                                                qual_mask: new_qual,
+                                                obs_mask: new_obs
+                                            };
+                                            meet_slots_loop(
+                                                dst_slots,
+                                                dst_count,
+                                                arr_slots,
+                                                arr_count,
+                                                prev_shared,
+                                                arr_shared,
+                                                common_shared,
+                                                idx + 1u64,
+                                                changed || slot_changed
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine state_meet(
+    dst_state: HistoryState,
+    dst_slots: @mutable [ContractSlot],
+    arr_state: HistoryState,
+    arr_slots: @[ContractSlot]
+) -> MeetResult
+    requires dst_state.slot_count <= dst_slots.length
+    requires arr_state.slot_count <= arr_slots.length
+    terminates?
+{
+    let common_shared: u64 = dst_state.shared_req_mask & arr_state.shared_req_mask;
+    let common_scalar: u64 = dst_state.scalar_req_mask & arr_state.scalar_req_mask;
+    let scalar_changed: bool = common_scalar != dst_state.scalar_req_mask;
+    let slots_changed: bool = meet_slots_loop(
+        dst_slots,
+        dst_state.slot_count,
+        arr_slots,
+        arr_state.slot_count,
+        dst_state.shared_req_mask,
+        arr_state.shared_req_mask,
+        common_shared,
+        0u64,
+        scalar_changed
+    );
+    MeetResult {
+        changed: slots_changed,
+        state: HistoryState {
+            scalar_req_mask: common_scalar,
+            shared_req_mask: common_shared,
+            slot_count: dst_state.slot_count
+        }
+    }
+}

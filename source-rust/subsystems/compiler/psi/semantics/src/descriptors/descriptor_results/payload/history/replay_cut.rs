@@ -69,8 +69,10 @@ pub(super) fn payload_contract_at_cut(
                         place.place,
                         &mut contract,
                     );
-                    contract.scalar_requirements.sort();
-                    contract.scalar_requirements.dedup();
+                    if contract.scalar_requirements.len() > 1 {
+                        contract.scalar_requirements.sort();
+                        contract.scalar_requirements.dedup();
+                    }
                     initial.values.insert(place.place, contract);
                 }
             }
@@ -99,11 +101,13 @@ pub(super) fn payload_contract_at_cut(
             let step = machine.flow.get(&current)?;
             let mut source_values = BTreeMap::new();
             for (actual, destination) in &step.derivations {
-                if machine.storage_derivations.contains(&(
-                    current,
-                    actual.clone(),
-                    destination.clone(),
-                )) {
+                if !machine.storage_derivations.is_empty()
+                    && machine.storage_derivations.contains(&(
+                        current,
+                        actual.clone(),
+                        destination.clone(),
+                    ))
+                {
                     continue;
                 }
                 if let Some(contract) = before.values.get(&actual.root) {
@@ -279,11 +283,12 @@ pub(super) fn payload_contract_at_cut(
             stores.clear();
             for (actual, destination) in &step.derivations {
                 if machine.payload_producers.get(&current) == Some(&destination.root)
-                    || machine.storage_derivations.contains(&(
-                        current,
-                        actual.clone(),
-                        destination.clone(),
-                    ))
+                    || (!machine.storage_derivations.is_empty()
+                        && machine.storage_derivations.contains(&(
+                            current,
+                            actual.clone(),
+                            destination.clone(),
+                        )))
                 {
                     continue;
                 }

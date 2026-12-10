@@ -68,12 +68,18 @@ struct State {
 
 impl State {
     fn publish_requirements(&mut self) {
+        if self.scalar_requirements.is_empty() {
+            self.shared_requirements = self.scalar_requirements.clone();
+            return;
+        }
         for contract in self.values.values_mut() {
-            if !contract.scalar_requirements.iter().any(|premise| {
-                self.scalar_requirements
-                    .binary_search_by(|candidate| candidate.as_ref().cmp(premise))
-                    .is_ok()
-            }) {
+            if contract.scalar_requirements.is_empty()
+                || !contract.scalar_requirements.iter().any(|premise| {
+                    self.scalar_requirements
+                        .binary_search_by(|candidate| candidate.as_ref().cmp(premise))
+                        .is_ok()
+                })
+            {
                 continue;
             }
             let contract = Arc::make_mut(contract);
@@ -109,8 +115,12 @@ impl State {
 
     fn meet(&mut self, mut arrival: State) -> bool {
         let previous_shared = std::mem::take(&mut self.shared_requirements);
+        let same_shared = Arc::ptr_eq(&previous_shared, &arrival.shared_requirements)
+            || (previous_shared.is_empty() && arrival.shared_requirements.is_empty());
         let mut shared = previous_shared.clone();
-        retain_common_snapshot(&mut shared, &arrival.shared_requirements);
+        if !same_shared {
+            retain_common_snapshot(&mut shared, &arrival.shared_requirements);
+        }
         let mut changed =
             retain_common_snapshot(&mut self.scalar_requirements, &arrival.scalar_requirements);
         let previous_values = self.values.len();
@@ -121,6 +131,12 @@ impl State {
             if contract.carrier != incoming.carrier {
                 return false;
             }
+            if Arc::ptr_eq(contract, &incoming)
+                && same_shared
+                && contract.scalar_observations.is_empty()
+            {
+                return true;
+            }
             let contract = Arc::make_mut(contract);
             let previous_premises = contract.scalar_requirements.len() + previous_shared.len();
             retain_captured_premises(
@@ -128,9 +144,11 @@ impl State {
                 &incoming.scalar_requirements,
                 &arrival.shared_requirements,
             );
-            let mut incoming_premises = incoming.scalar_requirements.clone();
-            retain_common_premises(&mut incoming_premises, &previous_shared);
-            extend_canonical_premises(&mut contract.scalar_requirements, &incoming_premises);
+            if !previous_shared.is_empty() && !incoming.scalar_requirements.is_empty() {
+                let mut incoming_premises = incoming.scalar_requirements.clone();
+                retain_common_premises(&mut incoming_premises, &previous_shared);
+                extend_canonical_premises(&mut contract.scalar_requirements, &incoming_premises);
+            }
             changed |= contract.scalar_requirements.len() + shared.len() != previous_premises;
             let previous_counts = (
                 contract.qualifications.len(),
@@ -140,11 +158,15 @@ impl State {
                 &mut contract.scalar_observations,
                 &incoming.scalar_observations,
             );
-            retain_common_memberships(&mut contract.qualifications, &incoming.qualifications);
-            retain_common_memberships(
-                &mut contract.projected_qualifications,
-                &incoming.projected_qualifications,
-            );
+            if !contract.qualifications.is_empty() {
+                retain_common_memberships(&mut contract.qualifications, &incoming.qualifications);
+            }
+            if !contract.projected_qualifications.is_empty() {
+                retain_common_memberships(
+                    &mut contract.projected_qualifications,
+                    &incoming.projected_qualifications,
+                );
+            }
             changed |= previous_counts
                 != (
                     contract.qualifications.len(),

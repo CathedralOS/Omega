@@ -1,0 +1,140 @@
+use history.omg as hist;
+use replay_cut.omg as cut;
+
+public trait PsiSemanticsPayloadHistoryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine history_publish_and_materialize_test()
+    satisfies PsiSemanticsPayloadHistoryTests::run
+    crashes? Trap
+    terminates?
+{
+    let es: |hist|::ContractSlot = |hist|::empty_slot();
+    mutable slots: [|hist|::ContractSlot; 2] = [
+        |hist|::ContractSlot {
+            present: true,
+            place_id: 1u64,
+            carrier_id: 10u64,
+            revision_id: 7u64,
+            req_mask: 15u64,
+            qual_mask: 3u64,
+            obs_mask: 5u64
+        },
+        es
+    ];
+    let st0: |hist|::HistoryState = |hist|::HistoryState {
+        scalar_req_mask: 5u64,
+        shared_req_mask: 0u64,
+        slot_count: 1u64
+    };
+    let st1: |hist|::HistoryState = |hist|::state_publish_requirements(st0, @mutable slots[..]);
+    // Ambient bits (5 = 0b0101) stripped from per-place req_mask (15 -> 10) and stored in shared_req_mask.
+    assert_true(st1.shared_req_mask == 5u64);
+    assert_true(slots[0u64].req_mask == 10u64);
+
+    // Materializing restores local | shared | extra_pred (10 | 5 | 16 = 31).
+    let mat: |hist|::ContractSlot = |hist|::state_materialize_contract(st1, @slots[..], 1u64, 16u64);
+    assert_true(mat.present && mat.req_mask == 31u64);
+}
+
+machine history_state_meet_test()
+    satisfies PsiSemanticsPayloadHistoryTests::run
+    crashes? Trap
+    terminates?
+{
+    // Identical revision + identical shared_req_mask takes unchanged fast path!
+    mutable dst_same: [|hist|::ContractSlot; 1] = [|hist|::ContractSlot { present: true, place_id: 1u64, carrier_id: 10u64, revision_id: 42u64, req_mask: 8u64, qual_mask: 7u64, obs_mask: 3u64 }];
+    let arr_same: [|hist|::ContractSlot; 1] = [|hist|::ContractSlot { present: true, place_id: 1u64, carrier_id: 10u64, revision_id: 42u64, req_mask: 8u64, qual_mask: 7u64, obs_mask: 3u64 }];
+    let s_same: |hist|::HistoryState = |hist|::HistoryState {
+        scalar_req_mask: 3u64,
+        shared_req_mask: 3u64,
+        slot_count: 1u64
+    };
+    let res_same: |hist|::MeetResult = |hist|::state_meet(s_same, @mutable dst_same[..], s_same, @arr_same[..]);
+    assert_true(!res_same.changed && dst_same[0u64].revision_id == 42u64);
+
+    // Asymmetric shared premises: dst has shared=0b0011, local=0b0100 (total 0b0111);
+    // arrival has shared=0b0001, local=0b0010 (total 0b0011).
+    // Meet keeps common_shared=0b0001 and total_req=0b0011 -> new local=0b0010!
+    mutable dst_mix: [|hist|::ContractSlot; 1] = [|hist|::ContractSlot { present: true, place_id: 1u64, carrier_id: 10u64, revision_id: 1u64, req_mask: 4u64, qual_mask: 7u64, obs_mask: 5u64 }];
+    let arr_mix: [|hist|::ContractSlot; 1] = [|hist|::ContractSlot { present: true, place_id: 1u64, carrier_id: 10u64, revision_id: 2u64, req_mask: 2u64, qual_mask: 3u64, obs_mask: 6u64 }];
+    let d_st: |hist|::HistoryState = |hist|::HistoryState {
+        scalar_req_mask: 3u64,
+        shared_req_mask: 3u64,
+        slot_count: 1u64
+    };
+    let a_st: |hist|::HistoryState = |hist|::HistoryState {
+        scalar_req_mask: 1u64,
+        shared_req_mask: 1u64,
+        slot_count: 1u64
+    };
+    let res_mix: |hist|::MeetResult = |hist|::state_meet(d_st, @mutable dst_mix[..], a_st, @arr_mix[..]);
+    assert_true(res_mix.changed);
+    assert_true(res_mix.state.shared_req_mask == 1u64);
+    assert_true(dst_mix[0u64].req_mask == 2u64 && dst_mix[0u64].qual_mask == 3u64 && dst_mix[0u64].obs_mask == 4u64);
+}
+
+machine replay_cut_dispatch_and_retire_test()
+    satisfies PsiSemanticsPayloadHistoryTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|cut|::classify_call_write_effect(|cut|::CallEffectQuery {
+        has_exact_writes: false,
+        typed_memory: true,
+        is_direct_machine_call: true,
+        is_read_only_boundary_call: false,
+        all_providers_effectless: false
+    }) == |cut|::EFFECT_RETAIN_UNEXPOSED_LOCALS);
+    assert_true(|cut|::classify_call_write_effect(|cut|::CallEffectQuery {
+        has_exact_writes: false,
+        typed_memory: false,
+        is_direct_machine_call: false,
+        is_read_only_boundary_call: true,
+        all_providers_effectless: true
+    }) == |cut|::EFFECT_RETAIN_ALL_PRIVATE);
+    assert_true(!|cut|::should_skip_derivation(false, true, false));
+    assert_true(|cut|::should_skip_derivation(true, true, false));
+
+    let steps: [|cut|::ReplayStepAction; 2] = [
+        |cut|::ReplayStepAction {
+            relevant: true,
+            redefines_scalar_mask: 1u64,
+            retire_qual_mask: 6u64,
+            content_independent_mask: 2u64,
+            add_ambient_req_mask: 8u64
+        },
+        |cut|::ReplayStepAction {
+            relevant: true,
+            redefines_scalar_mask: 0u64,
+            retire_qual_mask: 0u64,
+            content_independent_mask: 0u64,
+            add_ambient_req_mask: 0u64
+        }
+    ];
+    // BeforeOperation at step 0 retires scalar mask 1 from req (3 -> 2), keeps qual 7 intact.
+    let before0: |cut|::CutReplayResult = |cut|::replay_payload_to_cut(@steps[..], 0u64, |cut|::CUT_BEFORE_OP, 7u64, 3u64, 16u64);
+    assert_true(before0.error == |cut|::REPLAY_OK && before0.qual_mask == 7u64 && before0.req_mask == 2u64);
+
+    // NormalCompletion at step 0 retires qual bit 4 (bit 2 is content-independent -> preserved!), adds req bit 8 (2 | 8 = 10).
+    let after0: |cut|::CutReplayResult = |cut|::replay_payload_to_cut(@steps[..], 0u64, |cut|::CUT_NORMAL_COMPLETION, 7u64, 3u64, 16u64);
+    assert_true(after0.error == |cut|::REPLAY_OK && after0.qual_mask == 3u64 && after0.req_mask == 10u64);
+}
