@@ -1,0 +1,658 @@
+// Architecture-checked relocation patching and sorted-span relocation envelope
+// verification shared by ELF, Mach-O, and PE emitters.
+// Mirrors `patch_bytes.rs`, `relocations.rs`, and `relocation_envelope.rs`
+// in the self-host Omega subset with zero heap allocations.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+
+public const REL_OK: u8 = 0u8;
+public const REL_ERR_OOB: u8 = 1u8;
+public const REL_ERR_ARCH_MISMATCH: u8 = 2u8;
+public const REL_ERR_SECTION_MISMATCH: u8 = 3u8;
+public const REL_ERR_RANGE: u8 = 4u8;
+public const REL_ERR_ALIGNMENT: u8 = 5u8;
+public const REL_ERR_WIDTH: u8 = 6u8;
+public const REL_ERR_OVERLAP: u8 = 7u8;
+public const REL_ERR_OUTSIDE_ENVELOPE: u8 = 8u8;
+public const REL_ERR_LENGTH_MISMATCH: u8 = 9u8;
+public const REL_ERR_TARGET_MISMATCH: u8 = 10u8;
+
+public const REL_KIND_ABSOLUTE64: u8 = 0u8;
+public const REL_KIND_X86_64_RELATIVE32: u8 = 1u8;
+public const REL_KIND_AARCH64_PAGE21: u8 = 2u8;
+public const REL_KIND_AARCH64_PAGE_OFFSET12: u8 = 3u8;
+public const REL_KIND_AARCH64_BRANCH26: u8 = 4u8;
+
+public const SEC_NONE: u8 = 0u8;
+public const SEC_TEXT: u8 = 1u8;
+public const SEC_DATA: u8 = 2u8;
+public const SEC_BSS: u8 = 3u8;
+
+public const MAX_ENVELOPE_RELOCS: u64 = 64u64;
+
+public data RelocationFieldGeometry [copy] {
+    byte_width: u64;
+    mask: u64;
+}
+
+public data RelocationRecord [copy] {
+    section: u8;
+    offset: u64;
+    byte_width: u64;
+    kind: u8;
+}
+
+public machine relocation_field_geometry(
+    kind: u8
+) -> RelocationFieldGeometry {
+    match kind {
+        2u8 -> RelocationFieldGeometry { byte_width: 4u64, mask: 1627389920u64 },
+        3u8 -> RelocationFieldGeometry { byte_width: 4u64, mask: 4193280u64 },
+        4u8 -> RelocationFieldGeometry { byte_width: 4u64, mask: 67108863u64 },
+        0u8 -> RelocationFieldGeometry { byte_width: 8u64, mask: 18446744073709551615u64 },
+        _ -> RelocationFieldGeometry { byte_width: 4u64, mask: 4294967295u64 }
+    }
+}
+
+public machine relocation_kind_arch_ok(
+    kind: u8,
+    arch: u8
+) -> bool {
+    match kind {
+        0u8 -> true,
+        1u8 -> arch == |tp|::ARCH_X86_64,
+        2u8 -> arch == |tp|::ARCH_AARCH64,
+        3u8 -> arch == |tp|::ARCH_AARCH64,
+        4u8 -> arch == |tp|::ARCH_AARCH64,
+        _ -> false
+    }
+}
+
+machine read_u32_le(
+    bytes: @[u8],
+    offset: u64
+) -> |cb|::OptU32 {
+    match offset <= bytes.length && bytes.length - offset >= 4u64 {
+        true -> {
+            let s: @[u8] = @bytes[offset..offset + 4u64];
+            |cb|::OptU32 {
+                some: true,
+                value: |cb|::u32_from_le_bytes(s[0u64], s[1u64], s[2u64], s[3u64])
+            }
+        },
+        _ -> |cb|::OptU32 { some: false, value: 0u32 }
+    }
+}
+
+machine write_u32_le(
+    bytes: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> u8
+    terminates?
+{
+    let enc: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    let wr: |cb|::WriteResult = |cb|::write_bytes(bytes, offset, @enc[..]);
+    match wr.ok {
+        true -> REL_OK,
+        _ -> REL_ERR_OOB
+    }
+}
+
+public machine patch_absolute64(
+    section: @mutable [u8],
+    offset: u64,
+    target_addr: u64
+) -> u8
+    terminates?
+{
+    let enc: [u8; 8] = |cb|::u64_to_le_bytes(target_addr);
+    let wr: |cb|::WriteResult = |cb|::write_bytes(section, offset, @enc[..]);
+    match wr.ok {
+        true -> REL_OK,
+        _ -> REL_ERR_OOB
+    }
+}
+
+public machine patch_x86_64_relative32(
+    section: @mutable [u8],
+    offset: u64,
+    section_addr: u64,
+    target_addr: u64
+) -> u8
+    terminates?
+{
+    match offset <= section.length && section.length - offset >= 4u64 && section_addr <= 18446744073709551611u64 && offset <= 18446744073709551611u64 - section_addr {
+        false -> REL_ERR_OOB,
+        _ -> {
+            let origin: u64 = section_addr + offset + 4u64;
+            match target_addr >= origin {
+                true -> {
+                    let pos: u64 = target_addr - origin;
+                    match pos <= 2147483647u64 {
+                        true -> write_u32_le(section, offset, pos as u32),
+                        _ -> REL_ERR_RANGE
+                    }
+                },
+                _ -> {
+                    let neg: u64 = origin - target_addr;
+                    match neg <= 2147483648u64 {
+                        true -> {
+                            let enc_u32: u32 = ((4294967296u64 - neg) & 4294967295u64) as u32;
+                            write_u32_le(section, offset, enc_u32)
+                        },
+                        _ -> REL_ERR_RANGE
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine patch_aarch64_adrp(
+    text: @mutable [u8],
+    offset: u64,
+    instruction_addr: u64,
+    symbol_addr: u64
+) -> u8
+    terminates?
+{
+    let inst_page: u64 = instruction_addr / 4096u64;
+    let sym_page: u64 = symbol_addr / 4096u64;
+    let in_range: bool = match sym_page >= inst_page {
+        true -> sym_page - inst_page < 1048576u64,
+        _ -> inst_page - sym_page <= 1048576u64
+    };
+    match !in_range {
+        true -> REL_ERR_RANGE,
+        _ -> {
+            let imm21: u32 = match sym_page >= inst_page {
+                true -> (sym_page - inst_page) as u32,
+                _ -> (2097152u64 - (inst_page - sym_page)) as u32
+            };
+            let imm_lo: u32 = imm21 & 3u32;
+            let imm_hi: u32 = (imm21 >> 2u32) & 524287u32;
+            let cur: |cb|::OptU32 = read_u32_le(text, offset);
+            match !cur.some {
+                true -> REL_ERR_OOB,
+                _ -> {
+                    let mask: u32 = 1627389920u32;
+                    let patched: u32 = (cur.value & (mask ^ 4294967295u32)) | (imm_lo << 29u32) | (imm_hi << 5u32);
+                    write_u32_le(text, offset, patched)
+                }
+            }
+        }
+    }
+}
+
+public machine patch_aarch64_add_page_offset(
+    text: @mutable [u8],
+    offset: u64,
+    symbol_addr: u64
+) -> u8
+    terminates?
+{
+    let page_off: u32 = (symbol_addr & 4095u64) as u32;
+    let cur: |cb|::OptU32 = read_u32_le(text, offset);
+    match !cur.some {
+        true -> REL_ERR_OOB,
+        _ -> {
+            let mask: u32 = 4193280u32;
+            let patched: u32 = (cur.value & (mask ^ 4294967295u32)) | (page_off << 10u32);
+            write_u32_le(text, offset, patched)
+        }
+    }
+}
+
+public machine patch_aarch64_branch26(
+    text: @mutable [u8],
+    offset: u64,
+    instruction_addr: u64,
+    symbol_addr: u64
+) -> u8
+    terminates?
+{
+    let delta_aligned: bool = match symbol_addr >= instruction_addr {
+        true -> (symbol_addr - instruction_addr) % 4u64 == 0u64,
+        _ -> (instruction_addr - symbol_addr) % 4u64 == 0u64
+    };
+    match !delta_aligned {
+        true -> REL_ERR_ALIGNMENT,
+        _ -> {
+            let in_range: bool = match symbol_addr >= instruction_addr {
+                true -> (symbol_addr - instruction_addr) / 4u64 < 33554432u64,
+                _ -> (instruction_addr - symbol_addr) / 4u64 <= 33554432u64
+            };
+            match !in_range {
+                true -> REL_ERR_RANGE,
+                _ -> {
+                    let imm26: u32 = match symbol_addr >= instruction_addr {
+                        true -> ((symbol_addr - instruction_addr) / 4u64) as u32,
+                        _ -> (67108864u64 - ((instruction_addr - symbol_addr) / 4u64)) as u32
+                    };
+                    let cur: |cb|::OptU32 = read_u32_le(text, offset);
+                    match !cur.some {
+                        true -> REL_ERR_OOB,
+                        _ -> {
+                            let mask: u32 = 67108863u32;
+                            let patched: u32 = (cur.value & (mask ^ 4294967295u32)) | (imm26 & mask);
+                            write_u32_le(text, offset, patched)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_relative_relocation_target(
+    kind: u8,
+    section_bytes: @[u8],
+    field_offset: u64,
+    section_addr: u64,
+    expected_target: u64
+) -> u8 {
+    let cur: |cb|::OptU32 = read_u32_le(section_bytes, field_offset);
+    match !cur.some {
+        true -> REL_ERR_OOB,
+        _ ->
+            match kind {
+                1u8 -> {
+                    match section_addr <= 18446744073709551611u64 && field_offset <= 18446744073709551611u64 - section_addr {
+                        false -> REL_ERR_RANGE,
+                        _ -> {
+                            let origin: u64 = section_addr + field_offset + 4u64;
+                            let w: u32 = cur.value;
+                            match w < 2147483648u32 {
+                                true ->
+                                    match origin <= 18446744073709551615u64 - (w as u64) && origin + (w as u64) == expected_target {
+                                        true -> REL_OK,
+                                        _ -> REL_ERR_TARGET_MISMATCH
+                                    },
+                                _ -> {
+                                    let mag: u64 = 4294967296u64 - (w as u64);
+                                    match origin >= mag && origin - mag == expected_target {
+                                        true -> REL_OK,
+                                        _ -> REL_ERR_TARGET_MISMATCH
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                4u8 -> {
+                    match section_addr <= 18446744073709551615u64 - field_offset {
+                        false -> REL_ERR_RANGE,
+                        _ -> {
+                            let origin: u64 = section_addr + field_offset;
+                            let imm26: u32 = cur.value & 67108863u32;
+                            match imm26 < 33554432u32 {
+                                true -> {
+                                    let disp: u64 = (imm26 as u64) * 4u64;
+                                    match expected_target >= origin {
+                                        true ->
+                                            match expected_target - origin == disp {
+                                                true -> REL_OK,
+                                                _ -> REL_ERR_TARGET_MISMATCH
+                                            },
+                                        _ -> REL_ERR_TARGET_MISMATCH
+                                    }
+                                },
+                                _ -> {
+                                    let mag: u64 = (67108864u64 - (imm26 as u64)) * 4u64;
+                                    match origin >= mag {
+                                        true ->
+                                            match origin - mag == expected_target {
+                                                true -> REL_OK,
+                                                _ -> REL_ERR_TARGET_MISMATCH
+                                            },
+                                        _ -> REL_ERR_TARGET_MISMATCH
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> REL_ERR_ARCH_MISMATCH
+            }
+    }
+}
+
+machine bytes_range_eq(
+    a: @[u8],
+    b: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end && end <= a.length && end <= b.length
+{
+    let sa: @[u8] = @a[start..end];
+    let sb: @[u8] = @b[start..end];
+    cmp(sa, sb, 0u64)
+
+    machine cmp(
+        sa: @[u8],
+        sb: @[u8],
+        i: u64
+    ) -> bool
+        requires sa.length == sb.length && i <= sa.length
+        terminates by sa.length - i
+    {
+        transition i < sa.length {
+            true ->
+                match sa[i] == sb[i] {
+                    true -> cmp(sa, sb, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+data SpanEntry [copy] {
+    offset: u64;
+    end: u64;
+    mask: u64;
+}
+
+machine insert_span_sorted(
+    spans: @mutable [SpanEntry; 64],
+    count: u64,
+    entry: SpanEntry
+) -> u64
+    requires count <= MAX_ENVELOPE_RELOCS
+{
+    match count < MAX_ENVELOPE_RELOCS {
+        false -> MAX_ENVELOPE_RELOCS + 1u64,
+        _ -> {
+            let slot: u64 = find_pos(spans, 0u64, count, entry.offset);
+            shift_right(spans, slot, count);
+            spans[slot] = entry;
+            count + 1u64
+        }
+    }
+
+    machine find_pos(
+        spans: @[SpanEntry; 64],
+        i: u64,
+        n: u64,
+        offset: u64
+    ) -> u64
+        requires n <= MAX_ENVELOPE_RELOCS && i <= n
+        ensures result <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match spans[i].offset <= offset {
+                    true -> find_pos(spans, i + 1u64, n, offset),
+                    _ -> i
+                },
+            _ -> n
+        }
+    }
+
+    machine shift_right(
+        spans: @mutable [SpanEntry; 64],
+        slot: u64,
+        pos: u64
+    )
+        requires slot <= pos && pos < MAX_ENVELOPE_RELOCS
+        terminates by pos - slot
+    {
+        transition pos > slot {
+            true -> {
+                spans[pos] = spans[pos - 1u64];
+                shift_right(spans, slot, pos - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Sorted-span initialized-data relocation envelope verifier (zero full-section mask buffer).
+public machine validate_final_initialized_data_relocation_envelope(
+    encoded: @[u8],
+    final_bytes: @[u8],
+    relocations: @[RelocationRecord]
+) -> u8 {
+    match final_bytes.length != encoded.length {
+        true -> REL_ERR_LENGTH_MISMATCH,
+        _ -> {
+            mutable spans: [SpanEntry; 64];
+            let col: CollectRes = collect_data(encoded.length, relocations, 0u64, @mutable spans, 0u64);
+            match col.status != REL_OK {
+                true -> col.status,
+                _ ->
+                    match col.count <= MAX_ENVELOPE_RELOCS {
+                        true -> verify_data_spans(encoded, final_bytes, @spans, 0u64, col.count, 0u64),
+                        _ -> REL_ERR_RANGE
+                    }
+            }
+        }
+    }
+
+    machine collect_data(
+        sec_len: u64,
+        relocs: @[RelocationRecord],
+        i: u64,
+        spans: @mutable [SpanEntry; 64],
+        count: u64
+    ) -> CollectRes
+        requires i <= relocs.length && count <= MAX_ENVELOPE_RELOCS
+        terminates by relocs.length - i
+    {
+        transition i < relocs.length {
+            true -> {
+                let r: RelocationRecord = relocs[i];
+                match r.section != SEC_DATA {
+                    true -> collect_data(sec_len, relocs, i + 1u64, spans, count),
+                    _ ->
+                        match r.kind != REL_KIND_ABSOLUTE64 || r.byte_width != 8u64 {
+                            true -> CollectRes { status: REL_ERR_WIDTH, count: count },
+                            _ ->
+                                match r.offset % 8u64 != 0u64 {
+                                    true -> CollectRes { status: REL_ERR_ALIGNMENT, count: count },
+                                    _ ->
+                                        match r.offset <= sec_len && sec_len - r.offset >= 8u64 {
+                                            false -> CollectRes { status: REL_ERR_OOB, count: count },
+                                            _ -> {
+                                                let next_c: u64 = insert_span_sorted(
+                                                    spans,
+                                                    count,
+                                                    SpanEntry {
+                                                        offset: r.offset,
+                                                        end: r.offset + 8u64,
+                                                        mask: 18446744073709551615u64
+                                                    }
+                                                );
+                                                match next_c <= MAX_ENVELOPE_RELOCS {
+                                                    true -> collect_data(sec_len, relocs, i + 1u64, spans, next_c),
+                                                    _ -> CollectRes { status: REL_ERR_RANGE, count: count }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            },
+            _ -> CollectRes { status: REL_OK, count: count }
+        }
+    }
+
+    machine verify_data_spans(
+        encoded: @[u8],
+        final_bytes: @[u8],
+        spans: @[SpanEntry; 64],
+        i: u64,
+        n: u64,
+        cursor: u64
+    ) -> u8
+        requires encoded.length == final_bytes.length && n <= MAX_ENVELOPE_RELOCS && i <= n && cursor <= encoded.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let sp: SpanEntry = spans[i];
+                match sp.offset < cursor {
+                    true -> REL_ERR_OVERLAP,
+                    _ ->
+                        match sp.offset <= sp.end && sp.end <= encoded.length {
+                            false -> REL_ERR_OOB,
+                            _ ->
+                                match !bytes_range_eq(encoded, final_bytes, cursor, sp.offset) {
+                                    true -> REL_ERR_OUTSIDE_ENVELOPE,
+                                    _ -> verify_data_spans(encoded, final_bytes, spans, i + 1u64, n, sp.end)
+                                }
+                        }
+                }
+            },
+            _ ->
+                match bytes_range_eq(encoded, final_bytes, cursor, encoded.length) {
+                    true -> REL_OK,
+                    _ -> REL_ERR_OUTSIDE_ENVELOPE
+                }
+        }
+    }
+}
+
+data CollectRes [copy] {
+    status: u8;
+    count: u64;
+}
+
+// Sorted-span `.text` relocation envelope verifier (zero full-section mask buffer).
+public machine validate_final_text_relocation_envelope(
+    encoded: @[u8],
+    final_bytes: @[u8],
+    relocations: @[RelocationRecord]
+) -> u8 {
+    match final_bytes.length < encoded.length {
+        true -> REL_ERR_LENGTH_MISMATCH,
+        _ -> {
+            let final_prefix: @[u8] = @final_bytes[0u64..encoded.length];
+            mutable spans: [SpanEntry; 64];
+            let col: CollectRes = collect_text(encoded.length, relocations, 0u64, @mutable spans, 0u64);
+            match col.status != REL_OK {
+                true -> col.status,
+                _ ->
+                    match col.count <= MAX_ENVELOPE_RELOCS {
+                        true -> verify_text_spans(encoded, final_prefix, @spans, 0u64, col.count, 0u64),
+                        _ -> REL_ERR_RANGE
+                    }
+            }
+        }
+    }
+
+    machine collect_text(
+        sec_len: u64,
+        relocs: @[RelocationRecord],
+        i: u64,
+        spans: @mutable [SpanEntry; 64],
+        count: u64
+    ) -> CollectRes
+        requires i <= relocs.length && count <= MAX_ENVELOPE_RELOCS
+        terminates by relocs.length - i
+    {
+        transition i < relocs.length {
+            true -> {
+                let r: RelocationRecord = relocs[i];
+                match r.section != SEC_TEXT {
+                    true -> collect_text(sec_len, relocs, i + 1u64, spans, count),
+                    _ -> {
+                        let geom: RelocationFieldGeometry = relocation_field_geometry(r.kind);
+                        match r.byte_width != geom.byte_width {
+                            true -> CollectRes { status: REL_ERR_WIDTH, count: count },
+                            _ ->
+                                match r.offset <= sec_len && sec_len - r.offset >= geom.byte_width {
+                                    false -> CollectRes { status: REL_ERR_OOB, count: count },
+                                    _ -> {
+                                        let next_c: u64 = insert_span_sorted(
+                                            spans,
+                                            count,
+                                            SpanEntry {
+                                                offset: r.offset,
+                                                end: r.offset + geom.byte_width,
+                                                mask: geom.mask
+                                            }
+                                        );
+                                        match next_c <= MAX_ENVELOPE_RELOCS {
+                                            true -> collect_text(sec_len, relocs, i + 1u64, spans, next_c),
+                                            _ -> CollectRes { status: REL_ERR_RANGE, count: count }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> CollectRes { status: REL_OK, count: count }
+        }
+    }
+
+    machine check_masked_field(
+        encoded: @[u8],
+        final_prefix: @[u8],
+        mask_bytes: @[u8; 8],
+        i: u64,
+        width: u64
+    ) -> bool
+        requires encoded.length == final_prefix.length && width <= 8u64 && width <= encoded.length && i <= width
+        terminates by width - i
+    {
+        transition i < width {
+            true -> {
+                let changed: u8 = encoded[i] ^ final_prefix[i];
+                match (changed & (mask_bytes[i] ^ 255u8)) == 0u8 {
+                    true -> check_masked_field(encoded, final_prefix, mask_bytes, i + 1u64, width),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine verify_text_spans(
+        encoded: @[u8],
+        final_prefix: @[u8],
+        spans: @[SpanEntry; 64],
+        i: u64,
+        n: u64,
+        cursor: u64
+    ) -> u8
+        requires encoded.length == final_prefix.length && n <= MAX_ENVELOPE_RELOCS && i <= n && cursor <= encoded.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let sp: SpanEntry = spans[i];
+                match sp.offset < cursor {
+                    true -> REL_ERR_OVERLAP,
+                    _ ->
+                        match sp.offset <= sp.end && sp.end <= encoded.length && sp.end - sp.offset <= 8u64 {
+                            false -> REL_ERR_OOB,
+                            _ ->
+                                match !bytes_range_eq(encoded, final_prefix, cursor, sp.offset) {
+                                    true -> REL_ERR_OUTSIDE_ENVELOPE,
+                                    _ -> {
+                                        let mask_bytes: [u8; 8] = |cb|::u64_to_le_bytes(sp.mask);
+                                        let w: u64 = sp.end - sp.offset;
+                                        match !check_masked_field(@encoded[sp.offset..sp.end], @final_prefix[sp.offset..sp.end], @mask_bytes, 0u64, w) {
+                                            true -> REL_ERR_OUTSIDE_ENVELOPE,
+                                            _ -> verify_text_spans(encoded, final_prefix, spans, i + 1u64, n, sp.end)
+                                        }
+                                    }
+                                }
+                        }
+                }
+            },
+            _ ->
+                match bytes_range_eq(encoded, final_prefix, cursor, encoded.length) {
+                    true -> REL_OK,
+                    _ -> REL_ERR_OUTSIDE_ENVELOPE
+                }
+        }
+    }
+}
