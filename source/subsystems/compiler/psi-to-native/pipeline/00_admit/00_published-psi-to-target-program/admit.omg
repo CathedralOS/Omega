@@ -12,13 +12,19 @@ use {compiler_foundation}/check_state.omg as chk;
 use representations/target_program.omg as tp;
 use representations/operation-evidence/value_ranges.omg as vr;
 use pipeline/00_admit/00_published-psi-to-target-program/value_ranges_extract.omg as vre;
+use pipeline/00_admit/00_published-psi-to-target-program/loop_fusion.omg as lf;
 
 // Regalloc architecture IDs matching `02_allocate/03/regalloc.omg`:
-const RA_ARCH_X64_WIN: u8  = 1;
+const RA_ARCH_X64_WIN: u8 = 1;
 const RA_ARCH_X64_SYSV: u8 = 2;
-const RA_ARCH_A64: u8      = 3;
+const RA_ARCH_A64: u8 = 3;
 
-machine fail_hdr(code: u8, target: u8) -> |tp|::TargetProgramHeader terminates? {
+machine fail_hdr(
+    code: u8,
+    target: u8
+) -> |tp|::TargetProgramHeader
+    terminates?
+{
     |tp|::TargetProgramHeader {
         ok: false,
         err_code: code,
@@ -40,17 +46,22 @@ public machine admit_target_program(
     prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState
-) -> |tp|::TargetProgramHeader terminates? {
+) -> |tp|::TargetProgramHeader
+    terminates?
+{
     transition !ir.ok || !cs.ok {
         true -> fail_hdr(|tp|::NATIVE_ERR_UNCHECKED, target),
         _ -> check_body(target, prog, ir)
     }
 
-    machine check_body(target: u8, prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR) -> |tp|::TargetProgramHeader terminates? {
-        let empty: bool = ir.block_count == 0 || ir.inst_count == 0
-            || ir.place_count > |fir|::MAX_PLACES
-            || ir.val_count > |fir|::MAX_VALS
-            || ir.block_count >= |fir|::MAX_BLOCKS;
+    machine check_body(
+        target: u8,
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR
+    ) -> |tp|::TargetProgramHeader
+        terminates?
+    {
+        let empty: bool = ir.block_count == 0 || ir.inst_count == 0 || ir.place_count > |fir|::MAX_PLACES || ir.val_count > |fir|::MAX_VALS || ir.block_count >= |fir|::MAX_BLOCKS;
         let bad_decl: bool = prog.decl_count > 0 && ir.decl_id > prog.decl_count;
         transition {
             empty || bad_decl -> fail_hdr(|tp|::NATIVE_ERR_EMPTY_BODY, target),
@@ -59,7 +70,13 @@ public machine admit_target_program(
         }
     }
 
-    machine check_wasm_body(target: u8, prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR) -> |tp|::TargetProgramHeader terminates? {
+    machine check_wasm_body(
+        target: u8,
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR
+    ) -> |tp|::TargetProgramHeader
+        terminates?
+    {
         let disallowed: bool = ir.has_device_op != 0 || scan_wasm_insts(target, prog, ir, 1);
         transition disallowed {
             true -> fail_hdr(|tp|::NATIVE_ERR_WASM_UNSUPPORTED, target),
@@ -67,13 +84,27 @@ public machine admit_target_program(
         }
     }
 
-    machine scan_wasm_insts(target: u8, prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64) -> bool terminates? {
+    machine scan_wasm_insts(
+        target: u8,
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        idx: u64
+    ) -> bool
+        terminates?
+    {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_inst(target, prog, ir, idx),
             _ -> false
         }
-        machine step_inst(target: u8, prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64) -> bool
-        requires idx < |fir|::MAX_INSTS terminates? {
+        machine step_inst(
+            target: u8,
+            prog: @|pops|::ProgramArena,
+            ir: @|fir|::FlatIR,
+            idx: u64
+        ) -> bool
+            requires idx < |fir|::MAX_INSTS
+            terminates?
+        {
             let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
             let inst: |fir|::Inst = ir.insts[idx];
             let bad: bool = !erased && inst_disallowed_for_wasm(target, prog, inst);
@@ -84,95 +115,213 @@ public machine admit_target_program(
         }
     }
 
-    machine inst_disallowed_for_wasm(target: u8, prog: @|pops|::ProgramArena, inst: |fir|::Inst) -> bool terminates? {
+    machine inst_disallowed_for_wasm(
+        target: u8,
+        prog: @|pops|::ProgramArena,
+        inst: |fir|::Inst
+    ) -> bool
+        terminates?
+    {
         let op: u8 = inst.op;
-        let is_hw_or_asm: bool = (op >= |fir|::OP_ASM_BEGIN && op <= |fir|::OP_UEFI_IMAGE)
-            || op == |fir|::OP_EXT_ROOT_INSTALL
-            || op == |fir|::OP_AP_TRANSITION
-            || op == |fir|::OP_ASM_HALT
-            || op == |fir|::OP_DMA_LOAN
-            || op == |fir|::OP_DMA_BARRIER
-            || op == |fir|::OP_IRQ_LOCK_USE;
+        let is_hw_or_asm: bool = (op >= |fir|::OP_ASM_BEGIN && op <= |fir|::OP_UEFI_IMAGE) || op == |fir|::OP_EXT_ROOT_INSTALL || op == |fir|::OP_AP_TRANSITION
+            || op == |fir|::OP_ASM_HALT || op == |fir|::OP_DMA_LOAN || op == |fir|::OP_DMA_BARRIER || op == |fir|::OP_IRQ_LOCK_USE;
         let freest_io: bool = |tp|::target_is_wasm_freestanding(target) && op == |fir|::OP_IO_CALL;
-        let bad_syscall: bool = op == |fir|::OP_FOREIGN_CALL
-            && inst.arg0 < 64
-            && prog.foreign_binds.kind[inst.arg0] == |arena|::FBIND_SYSCALL;
+        let bad_syscall: bool = op == |fir|::OP_FOREIGN_CALL && inst.arg0 < 64 && prog.foreign_binds.kind[inst.arg0] == |arena|::FBIND_SYSCALL;
         is_hw_or_asm || freest_io || bad_syscall
     }
 
-    machine resolve_target(target: u8, ir: @|fir|::FlatIR) -> |tp|::TargetProgramHeader terminates? {
-        let did32: u32 = match ir.decl_id <= 4294967295u64 { true -> ir.decl_id as u32, _ -> 4294967295u32 };
-        let pc32: u32 = match ir.place_count <= 4294967295u64 { true -> ir.place_count as u32, _ -> 4294967295u32 };
-        let vc32: u32 = match ir.val_count <= 4294967295u64 { true -> ir.val_count as u32, _ -> 4294967295u32 };
-        let bc32: u32 = match ir.block_count <= 4294967295u64 { true -> ir.block_count as u32, _ -> 4294967295u32 };
-        let ic32: u32 = match ir.inst_count <= 4294967295u64 { true -> ir.inst_count as u32, _ -> 4294967295u32 };
+    machine resolve_target(
+        target: u8,
+        ir: @|fir|::FlatIR
+    ) -> |tp|::TargetProgramHeader
+        terminates?
+    {
+        let did32: u32 = match ir.decl_id <= 4294967295u64 {
+            true -> ir.decl_id as u32,
+            _ -> 4294967295u32
+        };
+        let pc32: u32 = match ir.place_count <= 4294967295u64 {
+            true -> ir.place_count as u32,
+            _ -> 4294967295u32
+        };
+        let vc32: u32 = match ir.val_count <= 4294967295u64 {
+            true -> ir.val_count as u32,
+            _ -> 4294967295u32
+        };
+        let bc32: u32 = match ir.block_count <= 4294967295u64 {
+            true -> ir.block_count as u32,
+            _ -> 4294967295u32
+        };
+        let ic32: u32 = match ir.inst_count <= 4294967295u64 {
+            true -> ir.inst_count as u32,
+            _ -> 4294967295u32
+        };
         transition target {
-            1 -> |tp|::TargetProgramHeader {
-                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
-                arch: |tp|::ARCH_X86_64, abi: |tp|::ABI_SYSV64,
-                image_format: |tp|::IMG_FMT_ELF64, regalloc_arch: RA_ARCH_X64_SYSV,
-                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
-            },
-            2 -> |tp|::TargetProgramHeader {
-                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
-                arch: |tp|::ARCH_AARCH64, abi: |tp|::ABI_AAPCS64,
-                image_format: |tp|::IMG_FMT_ELF64, regalloc_arch: RA_ARCH_A64,
-                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
-            },
-            3 -> |tp|::TargetProgramHeader {
-                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
-                arch: |tp|::ARCH_AARCH64, abi: |tp|::ABI_MACOS_ARM64,
-                image_format: |tp|::IMG_FMT_MACHO64, regalloc_arch: RA_ARCH_A64,
-                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
-            },
-            4 -> |tp|::TargetProgramHeader {
-                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
-                arch: |tp|::ARCH_X86_64, abi: |tp|::ABI_WIN64,
-                image_format: |tp|::IMG_FMT_PE64, regalloc_arch: RA_ARCH_X64_WIN,
-                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
-            },
-            5 -> |tp|::TargetProgramHeader {
-                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
-                arch: |tp|::ARCH_AARCH64, abi: |tp|::ABI_WIN_ARM64,
-                image_format: |tp|::IMG_FMT_PE64, regalloc_arch: RA_ARCH_A64,
-                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
-            },
-            6 -> |tp|::TargetProgramHeader {
-                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
-                arch: |tp|::ARCH_X86_64, abi: |tp|::ABI_SYSV64,
-                image_format: |tp|::IMG_FMT_MACHO64, regalloc_arch: RA_ARCH_X64_SYSV,
-                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
-            },
-            7 -> |tp|::TargetProgramHeader {
-                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
-                arch: |tp|::ARCH_WASM32, abi: |tp|::ABI_WASM32_CORE,
-                image_format: |tp|::IMG_FMT_WASM_MODULE, regalloc_arch: 0,
-                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
-            },
-            8 -> |tp|::TargetProgramHeader {
-                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
-                arch: |tp|::ARCH_WASM32, abi: |tp|::ABI_WASM32_CORE,
-                image_format: |tp|::IMG_FMT_WASM_MODULE, regalloc_arch: 0,
-                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
-            },
-            9 -> |tp|::TargetProgramHeader {
-                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
-                arch: |tp|::ARCH_WASM32, abi: |tp|::ABI_WASM_CANONICAL,
-                image_format: |tp|::IMG_FMT_WASM_COMPONENT, regalloc_arch: 0,
-                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
-            },
-            10 -> |tp|::TargetProgramHeader {
-                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
-                arch: |tp|::ARCH_WASM64, abi: |tp|::ABI_WASM64_CORE,
-                image_format: |tp|::IMG_FMT_WASM_MODULE, regalloc_arch: 0,
-                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
-            },
-            11 -> |tp|::TargetProgramHeader {
-                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
-                arch: |tp|::ARCH_WASM64, abi: |tp|::ABI_WASM64_CORE,
-                image_format: |tp|::IMG_FMT_WASM_MODULE, regalloc_arch: 0,
-                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
-            },
+            1 ->
+                |tp|::TargetProgramHeader {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: target,
+                    arch: |tp|::ARCH_X86_64,
+                    abi: |tp|::ABI_SYSV64,
+                    image_format: |tp|::IMG_FMT_ELF64,
+                    regalloc_arch: RA_ARCH_X64_SYSV,
+                    decl_id: did32,
+                    place_count: pc32,
+                    val_count: vc32,
+                    block_count: bc32,
+                    inst_count: ic32
+                },
+            2 ->
+                |tp|::TargetProgramHeader {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: target,
+                    arch: |tp|::ARCH_AARCH64,
+                    abi: |tp|::ABI_AAPCS64,
+                    image_format: |tp|::IMG_FMT_ELF64,
+                    regalloc_arch: RA_ARCH_A64,
+                    decl_id: did32,
+                    place_count: pc32,
+                    val_count: vc32,
+                    block_count: bc32,
+                    inst_count: ic32
+                },
+            3 ->
+                |tp|::TargetProgramHeader {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: target,
+                    arch: |tp|::ARCH_AARCH64,
+                    abi: |tp|::ABI_MACOS_ARM64,
+                    image_format: |tp|::IMG_FMT_MACHO64,
+                    regalloc_arch: RA_ARCH_A64,
+                    decl_id: did32,
+                    place_count: pc32,
+                    val_count: vc32,
+                    block_count: bc32,
+                    inst_count: ic32
+                },
+            4 ->
+                |tp|::TargetProgramHeader {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: target,
+                    arch: |tp|::ARCH_X86_64,
+                    abi: |tp|::ABI_WIN64,
+                    image_format: |tp|::IMG_FMT_PE64,
+                    regalloc_arch: RA_ARCH_X64_WIN,
+                    decl_id: did32,
+                    place_count: pc32,
+                    val_count: vc32,
+                    block_count: bc32,
+                    inst_count: ic32
+                },
+            5 ->
+                |tp|::TargetProgramHeader {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: target,
+                    arch: |tp|::ARCH_AARCH64,
+                    abi: |tp|::ABI_WIN_ARM64,
+                    image_format: |tp|::IMG_FMT_PE64,
+                    regalloc_arch: RA_ARCH_A64,
+                    decl_id: did32,
+                    place_count: pc32,
+                    val_count: vc32,
+                    block_count: bc32,
+                    inst_count: ic32
+                },
+            6 ->
+                |tp|::TargetProgramHeader {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: target,
+                    arch: |tp|::ARCH_X86_64,
+                    abi: |tp|::ABI_SYSV64,
+                    image_format: |tp|::IMG_FMT_MACHO64,
+                    regalloc_arch: RA_ARCH_X64_SYSV,
+                    decl_id: did32,
+                    place_count: pc32,
+                    val_count: vc32,
+                    block_count: bc32,
+                    inst_count: ic32
+                },
+            7 ->
+                |tp|::TargetProgramHeader {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: target,
+                    arch: |tp|::ARCH_WASM32,
+                    abi: |tp|::ABI_WASM32_CORE,
+                    image_format: |tp|::IMG_FMT_WASM_MODULE,
+                    regalloc_arch: 0,
+                    decl_id: did32,
+                    place_count: pc32,
+                    val_count: vc32,
+                    block_count: bc32,
+                    inst_count: ic32
+                },
+            8 ->
+                |tp|::TargetProgramHeader {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: target,
+                    arch: |tp|::ARCH_WASM32,
+                    abi: |tp|::ABI_WASM32_CORE,
+                    image_format: |tp|::IMG_FMT_WASM_MODULE,
+                    regalloc_arch: 0,
+                    decl_id: did32,
+                    place_count: pc32,
+                    val_count: vc32,
+                    block_count: bc32,
+                    inst_count: ic32
+                },
+            9 ->
+                |tp|::TargetProgramHeader {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: target,
+                    arch: |tp|::ARCH_WASM32,
+                    abi: |tp|::ABI_WASM_CANONICAL,
+                    image_format: |tp|::IMG_FMT_WASM_COMPONENT,
+                    regalloc_arch: 0,
+                    decl_id: did32,
+                    place_count: pc32,
+                    val_count: vc32,
+                    block_count: bc32,
+                    inst_count: ic32
+                },
+            10 ->
+                |tp|::TargetProgramHeader {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: target,
+                    arch: |tp|::ARCH_WASM64,
+                    abi: |tp|::ABI_WASM64_CORE,
+                    image_format: |tp|::IMG_FMT_WASM_MODULE,
+                    regalloc_arch: 0,
+                    decl_id: did32,
+                    place_count: pc32,
+                    val_count: vc32,
+                    block_count: bc32,
+                    inst_count: ic32
+                },
+            11 ->
+                |tp|::TargetProgramHeader {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: target,
+                    arch: |tp|::ARCH_WASM64,
+                    abi: |tp|::ABI_WASM64_CORE,
+                    image_format: |tp|::IMG_FMT_WASM_MODULE,
+                    regalloc_arch: 0,
+                    decl_id: did32,
+                    place_count: pc32,
+                    val_count: vc32,
+                    block_count: bc32,
+                    inst_count: ic32
+                },
             _ -> fail_hdr(|tp|::NATIVE_ERR_INVALID_TARGET, target)
         }
     }
@@ -185,6 +334,37 @@ public machine admit_value_ranges(
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     out: @mutable |vr|::MachineValueRanges
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     |vre|::admit_value_ranges(hdr, ir, cs, out)
+}
+
+// Re-export Proof-Driven Automatic Loop Fusion v1 (`#11028`, `8394dbae6b6`) at the
+// `00_admit` boundary. Fails closed on unchecked or un-admitted bodies.
+public machine admit_fuse_counted_loops(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @mutable |fir|::FlatIR,
+    cs: @|chk|::CheckState
+) -> |lf|::LoopFusionStats
+    terminates?
+{
+    transition !hdr.ok || !ir.ok || !cs.ok {
+        true -> |lf|::empty_stats(),
+        _ -> |lf|::fuse_adjacent_counted_loops(ir)
+    }
+}
+
+public machine admit_fuse_counted_loops_with_scratch(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @mutable |fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    sc: @mutable |lf|::LoopFusionScratch
+) -> |lf|::LoopFusionStats
+    terminates?
+{
+    transition !hdr.ok || !ir.ok || !cs.ok {
+        true -> |lf|::empty_stats(),
+        _ -> |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc)
+    }
 }

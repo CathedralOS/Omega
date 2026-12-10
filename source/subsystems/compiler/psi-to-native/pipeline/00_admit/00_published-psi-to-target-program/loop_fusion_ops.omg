@@ -1,0 +1,771 @@
+/*
+Stage 00_admit/00_published-psi-to-target-program — Loop Fusion IR & Opcode Helpers:
+Stateless `FlatIR` opcode allowlists, value-use queries, SSA remapping, block
+predicates, and instruction copy/elimination helpers shared by `loop_fusion.omg`.
+Zero `Unsafe`, zero heap allocations.
+*/
+
+use {compiler_foundation}/flat_ir.omg as fir;
+
+public machine to_u16(
+    x: u64
+) -> u16
+    terminates?
+{
+    match x <= 65535 {
+        true -> x as u16,
+        _ -> 0u16
+    }
+}
+
+public machine inc_u32(
+    x: u32
+) -> u32
+    terminates?
+{
+    match x < 4294967295u32 {
+        true -> x + 1u32,
+        _ -> x
+    }
+}
+
+public machine add_u32(
+    a: u32,
+    b: u32
+) -> u32
+    terminates?
+{
+    match a <= 2147483647u32 && b <= 2147483647u32 {
+        true -> a + b,
+        _ -> a
+    }
+}
+
+public machine inc_bounded_u64(
+    x: u64
+) -> u64
+    terminates?
+{
+    match x < 1000000 {
+        true -> x + 1,
+        _ -> x
+    }
+}
+
+public machine next_inst_pos(
+    ir: @|fir|::FlatIR
+) -> u64
+    terminates?
+{
+    match ir.inst_count < |fir|::MAX_INSTS {
+        true -> ir.inst_count + 1,
+        _ -> |fir|::MAX_INSTS
+    }
+}
+
+public machine is_int_iv_type(
+    ty: u16
+) -> bool
+    terminates?
+{
+    ty != |fir|::TY_BOOL && |fir|::int_bit_width(ty) > 0
+}
+
+public machine inst_produces_val(
+    op: u8
+) -> bool
+    terminates?
+{
+    transition op {
+        1 -> true,
+        2 -> true,
+        4 -> true,
+        5 -> true,
+        7 -> true,
+        8 -> true,
+        9 -> true,
+        10 -> true,
+        16 -> true,
+        19 -> true,
+        22 -> true,
+        23 -> true,
+        24 -> true,
+        25 -> true,
+        26 -> true,
+        27 -> true,
+        28 -> true,
+        29 -> true,
+        30 -> true,
+        33 -> true,
+        34 -> true,
+        35 -> true,
+        36 -> true,
+        39 -> true,
+        40 -> true,
+        41 -> true,
+        59 -> true,
+        60 -> true,
+        88 -> true,
+        120 -> true,
+        179 -> true,
+        _ -> false
+    }
+}
+
+// Pure scalar / length ops allowed in loop headers, pure bridges, and loop bodies.
+// Zero calls, zero foreign/IO ops, zero traps (no ARITH_TRAP, no div/mod), zero atomics/barriers.
+public machine is_pure_scalar_op(
+    ins: |fir|::Inst
+) -> bool
+    terminates?
+{
+    let op: u8 = ins.op;
+    let non_trap: bool = ins.imm == |fir|::ARITH_EXACT || ins.imm == |fir|::ARITH_WRAP;
+    match op {
+        0 -> true,
+        1 -> true,
+        2 -> true,
+        4 -> non_trap,
+        5 -> non_trap,
+        7 -> true,
+        8 -> true,
+        9 -> true,
+        10 -> true,
+        19 -> non_trap,
+        22 -> true,
+        23 -> true,
+        24 -> true,
+        25 -> true,
+        26 -> non_trap,
+        27 -> non_trap,
+        28 -> true,
+        29 -> true,
+        30 -> true,
+        33 -> true,
+        34 -> true,
+        35 -> true,
+        39 -> non_trap,
+        40 -> true,
+        41 -> true,
+        59 -> true,
+        60 -> true,
+        88 -> true,
+        120 -> true,
+        179 -> true,
+        _ -> false
+    }
+}
+
+public machine is_indexed_mem_read(
+    op: u8
+) -> bool
+    terminates?
+{
+    op == |fir|::OP_SLICE_READ || op == |fir|::OP_INDEX_READ
+}
+
+public machine is_indexed_mem_write(
+    op: u8
+) -> bool
+    terminates?
+{
+    op == |fir|::OP_SLICE_WRITE || op == |fir|::OP_INDEX_WRITE
+}
+
+public machine is_allowed_body_op(
+    ins: |fir|::Inst
+) -> bool
+    terminates?
+{
+    is_pure_scalar_op(ins) || is_indexed_mem_read(ins.op) || is_indexed_mem_write(ins.op)
+}
+
+public machine is_const_int_eq(
+    ir: @|fir|::FlatIR,
+    vid: u64,
+    target: u64
+) -> bool
+    terminates?
+{
+    transition vid > 0 && vid <= ir.val_count && vid < |fir|::MAX_VALS {
+        true -> chk_def(ir, vid, target),
+        _ -> false
+    }
+    machine chk_def(
+        ir: @|fir|::FlatIR,
+        vid: u64,
+        target: u64
+    ) -> bool
+        requires vid < |fir|::MAX_VALS
+        terminates?
+    {
+        let di: u64 = ir.vals[vid].def_inst;
+        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+            true -> chk_ins(ir, di, target),
+            _ -> false
+        }
+    }
+    machine chk_ins(
+        ir: @|fir|::FlatIR,
+        di: u64,
+        target: u64
+    ) -> bool
+        requires di < |fir|::MAX_INSTS
+        terminates?
+    {
+        let ins: |fir|::Inst = ir.insts[di];
+        ins.op == |fir|::OP_CONST_INT && ins.imm == target
+    }
+}
+
+public machine is_unit_add_op(
+    ins: |fir|::Inst,
+    iv_ty: u16
+) -> bool
+    terminates?
+{
+    ins.type_id == iv_ty && (ins.op == |fir|::OP_ADD_WRAP || (ins.op == |fir|::OP_ADD_TRAP && (ins.imm == |fir|::ARITH_EXACT || ins.imm == |fir|::ARITH_WRAP)))
+}
+
+public machine inst_uses_val(
+    ins: |fir|::Inst,
+    vid: u64
+) -> bool
+    terminates?
+{
+    transition vid == 0 {
+        true -> false,
+        _ -> chk_op(ins, vid)
+    }
+    machine chk_op(
+        ins: |fir|::Inst,
+        vid: u64
+    ) -> bool
+        terminates?
+    {
+        let op: u8 = ins.op;
+        let a0: bool = ins.arg0 == vid;
+        let a1: bool = ins.arg1 == vid;
+        let a01: bool = a0 || a1;
+        match op {
+            3 -> a0,
+            6 -> a0,
+            11 -> a0,
+            16 -> a1,
+            17 -> a01,
+            36 -> a1,
+            42 -> a01,
+            24 -> a0,
+            25 -> a01 || ins.imm == vid,
+            30 -> a0,
+            39 -> a0,
+            40 -> a0,
+            59 -> a0,
+            60 -> a0,
+            179 -> a0,
+            4 -> a01,
+            5 -> a01,
+            7 -> a01,
+            8 -> a01,
+            9 -> a01,
+            10 -> a01,
+            19 -> a01,
+            20 -> a01,
+            21 -> a01,
+            22 -> a01,
+            23 -> a01,
+            26 -> a01,
+            27 -> a01,
+            28 -> a01,
+            29 -> a01,
+            33 -> a01,
+            34 -> a01,
+            41 -> a01,
+            48 -> a0,
+            49 -> a0,
+            50 -> a0,
+            _ -> false
+        }
+    }
+}
+
+public machine remap_val_id(
+    v: u64,
+    map: @[u16; 1024]
+) -> u64
+    terminates?
+{
+    transition v > 0 && v < |fir|::MAX_VALS {
+        true -> read_map(v, map),
+        _ -> v
+    }
+    machine read_map(
+        v: u64,
+        map: @[u16; 1024]
+    ) -> u64
+        requires v < |fir|::MAX_VALS
+        terminates?
+    {
+        let m: u64 = map[v] as u64;
+        match m > 0 {
+            true -> m,
+            _ -> v
+        }
+    }
+}
+
+public machine remap_inst_vals(
+    ins: |fir|::Inst,
+    map: @[u16; 1024]
+) -> |fir|::Inst
+    terminates?
+{
+    let op: u8 = ins.op;
+    let map_a0: bool = match op {
+        3 -> true,
+        17 -> true,
+        42 -> true,
+        24 -> true,
+        25 -> true,
+        30 -> true,
+        39 -> true,
+        40 -> true,
+        59 -> true,
+        60 -> true,
+        179 -> true,
+        4 -> true,
+        5 -> true,
+        7 -> true,
+        8 -> true,
+        9 -> true,
+        10 -> true,
+        19 -> true,
+        22 -> true,
+        23 -> true,
+        26 -> true,
+        27 -> true,
+        28 -> true,
+        29 -> true,
+        33 -> true,
+        34 -> true,
+        41 -> true,
+        _ -> false
+    };
+    let map_a1: bool = match op {
+        16 -> true,
+        17 -> true,
+        36 -> true,
+        42 -> true,
+        25 -> true,
+        4 -> true,
+        5 -> true,
+        7 -> true,
+        8 -> true,
+        9 -> true,
+        10 -> true,
+        19 -> true,
+        22 -> true,
+        23 -> true,
+        26 -> true,
+        27 -> true,
+        28 -> true,
+        29 -> true,
+        33 -> true,
+        34 -> true,
+        41 -> true,
+        _ -> false
+    };
+    let new_a0: u64 = match map_a0 {
+        true -> remap_val_id(ins.arg0, map),
+        _ -> ins.arg0
+    };
+    let new_a1: u64 = match map_a1 {
+        true -> remap_val_id(ins.arg1, map),
+        _ -> ins.arg1
+    };
+    let new_im: u64 = match op == |fir|::OP_SELECT {
+        true -> remap_val_id(ins.imm, map),
+        _ -> ins.imm
+    };
+    |fir|::Inst {
+        op: op,
+        type_id: ins.type_id,
+        dst: ins.dst,
+        arg0: new_a0,
+        arg1: new_a1,
+        imm: new_im,
+        src_tok: ins.src_tok
+    }
+}
+
+public machine block_inits_place_to_zero(
+    ir: @|fir|::FlatIR,
+    blk_id: u64,
+    iv_place: u64
+) -> bool
+    terminates?
+{
+    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
+        true -> run(ir, blk_id, iv_place),
+        _ -> false
+    }
+    machine run(
+        ir: @|fir|::FlatIR,
+        blk_id: u64,
+        iv_place: u64
+    ) -> bool
+        requires blk_id < |fir|::MAX_BLOCKS
+        terminates?
+    {
+        let blk: |fir|::Block = ir.blocks[blk_id];
+        transition blk.inst_count > 0 && blk.first_inst > 0 && blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS && blk.first_inst + blk.inst_count <= |fir|::MAX_INSTS {
+            true -> scan(ir, blk.first_inst, blk.first_inst + blk.inst_count, iv_place, 0),
+            _ -> false
+        }
+    }
+    machine scan(
+        ir: @|fir|::FlatIR,
+        i: u64,
+        end_excl: u64,
+        iv_place: u64,
+        last_val: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < end_excl && i < |fir|::MAX_INSTS {
+            true -> step(ir, i, end_excl, iv_place, last_val),
+            _ -> {
+                last_val > 0 && is_const_int_eq(ir, last_val, 0)
+            }
+        }
+    }
+    machine step(
+        ir: @|fir|::FlatIR,
+        i: u64,
+        end_excl: u64,
+        iv_place: u64,
+        last_val: u64
+    ) -> bool
+        requires i < |fir|::MAX_INSTS
+        terminates?
+    {
+        let ins: |fir|::Inst = ir.insts[i];
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let next_v: u64 = match !erased && ins.op == |fir|::OP_STORE && ins.dst == iv_place {
+            true -> ins.arg0,
+            _ -> last_val
+        };
+        transition {
+            _ -> scan(ir, i + 1, end_excl, iv_place, next_v)
+        }
+    }
+}
+
+public machine block_stores_place(
+    ir: @|fir|::FlatIR,
+    blk_id: u64,
+    place: u64
+) -> bool
+    terminates?
+{
+    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
+        true -> run(ir, blk_id, place),
+        _ -> false
+    }
+    machine run(
+        ir: @|fir|::FlatIR,
+        blk_id: u64,
+        place: u64
+    ) -> bool
+        requires blk_id < |fir|::MAX_BLOCKS
+        terminates?
+    {
+        let blk: |fir|::Block = ir.blocks[blk_id];
+        transition blk.inst_count > 0 && blk.first_inst > 0 && blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS && blk.first_inst + blk.inst_count <= |fir|::MAX_INSTS {
+            true -> scan(ir, blk.first_inst, blk.first_inst + blk.inst_count, place),
+            _ -> false
+        }
+    }
+    machine scan(
+        ir: @|fir|::FlatIR,
+        i: u64,
+        end_excl: u64,
+        place: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < end_excl && i < |fir|::MAX_INSTS {
+            true -> step(ir, i, end_excl, place),
+            _ -> false
+        }
+    }
+    machine step(
+        ir: @|fir|::FlatIR,
+        i: u64,
+        end_excl: u64,
+        place: u64
+    ) -> bool
+        requires i < |fir|::MAX_INSTS
+        terminates?
+    {
+        let ins: |fir|::Inst = ir.insts[i];
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        transition !erased && ins.op == |fir|::OP_STORE && ins.dst == place {
+            true -> true,
+            _ -> scan(ir, i + 1, end_excl, place)
+        }
+    }
+}
+
+public machine block_reads_place(
+    ir: @|fir|::FlatIR,
+    blk_id: u64,
+    place: u64
+) -> bool
+    terminates?
+{
+    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
+        true -> run(ir, blk_id, place),
+        _ -> false
+    }
+    machine run(
+        ir: @|fir|::FlatIR,
+        blk_id: u64,
+        place: u64
+    ) -> bool
+        requires blk_id < |fir|::MAX_BLOCKS
+        terminates?
+    {
+        let blk: |fir|::Block = ir.blocks[blk_id];
+        transition blk.inst_count > 0 && blk.first_inst > 0 && blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS && blk.first_inst + blk.inst_count <= |fir|::MAX_INSTS {
+            true -> scan(ir, blk.first_inst, blk.first_inst + blk.inst_count, place),
+            _ -> false
+        }
+    }
+    machine scan(
+        ir: @|fir|::FlatIR,
+        i: u64,
+        end_excl: u64,
+        place: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < end_excl && i < |fir|::MAX_INSTS {
+            true -> step(ir, i, end_excl, place),
+            _ -> false
+        }
+    }
+    machine step(
+        ir: @|fir|::FlatIR,
+        i: u64,
+        end_excl: u64,
+        place: u64
+    ) -> bool
+        requires i < |fir|::MAX_INSTS
+        terminates?
+    {
+        let ins: |fir|::Inst = ir.insts[i];
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        transition !erased && ins.op == |fir|::OP_READ && ins.arg0 == place {
+            true -> true,
+            _ -> scan(ir, i + 1, end_excl, place)
+        }
+    }
+}
+
+public machine val_used_outside_inst(
+    ir: @|fir|::FlatIR,
+    vid: u64,
+    except_inst: u64
+) -> bool
+    terminates?
+{
+    scan_blks(ir, 1, vid, except_inst)
+
+    machine scan_blks(
+        ir: @|fir|::FlatIR,
+        b: u64,
+        vid: u64,
+        except_inst: u64
+    ) -> bool
+        terminates?
+    {
+        transition b <= ir.block_count && b < |fir|::MAX_BLOCKS {
+            true -> step_b(ir, b, vid, except_inst),
+            _ -> false
+        }
+    }
+    machine step_b(
+        ir: @|fir|::FlatIR,
+        b: u64,
+        vid: u64,
+        except_inst: u64
+    ) -> bool
+        requires b < |fir|::MAX_BLOCKS
+        terminates?
+    {
+        let blk: |fir|::Block = ir.blocks[b];
+        let hit: bool = match blk.inst_count > 0 && blk.first_inst > 0 && blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS
+                && blk.first_inst + blk.inst_count <= |fir|::MAX_INSTS {
+            true -> scan_is(ir, blk.first_inst, blk.first_inst + blk.inst_count, vid, except_inst),
+            _ -> false
+        };
+        transition hit {
+            true -> true,
+            _ -> scan_blks(ir, b + 1, vid, except_inst)
+        }
+    }
+    machine scan_is(
+        ir: @|fir|::FlatIR,
+        i: u64,
+        end_excl: u64,
+        vid: u64,
+        except_inst: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < end_excl && i < |fir|::MAX_INSTS {
+            true -> step_i(ir, i, end_excl, vid, except_inst),
+            _ -> false
+        }
+    }
+    machine step_i(
+        ir: @|fir|::FlatIR,
+        i: u64,
+        end_excl: u64,
+        vid: u64,
+        except_inst: u64
+    ) -> bool
+        requires i < |fir|::MAX_INSTS
+        terminates?
+    {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let used: bool = !erased && i != except_inst && inst_uses_val(ir.insts[i], vid);
+        transition used {
+            true -> true,
+            _ -> scan_is(ir, i + 1, end_excl, vid, except_inst)
+        }
+    }
+}
+
+public machine emit_copied_inst(
+    ir: @mutable |fir|::FlatIR,
+    ins: |fir|::Inst,
+    flags: u8
+) -> u64
+    terminates?
+{
+    let id: u64 = |fir|::push_inst(ir, ins, 0);
+    match id > 0 && id < |fir|::MAX_INSTS {
+        true -> {
+            set_flag_and_def(ir, id, ins, flags);
+        },
+        _ -> {
+        }
+    };
+    id
+
+    machine set_flag_and_def(
+        ir: @mutable |fir|::FlatIR,
+        id: u64,
+        ins: |fir|::Inst,
+        flags: u8
+    )
+        requires id < |fir|::MAX_INSTS
+        terminates?
+    {
+        ir.inst_flags[id] = flags;
+        match inst_produces_val(ins.op) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
+            true -> {
+                upd_def(ir, ins.dst, id);
+            },
+            _ -> {
+            }
+        };
+    }
+
+    machine upd_def(
+        ir: @mutable |fir|::FlatIR,
+        vid: u64,
+        id: u64
+    )
+        requires vid < |fir|::MAX_VALS
+        terminates?
+    {
+        ir.vals[vid].def_inst = id;
+    }
+}
+
+public machine nop_block_range(
+    ir: @mutable |fir|::FlatIR,
+    first: u64,
+    count: u64
+)
+    terminates?
+{
+    let end_excl: u64 = match first <= |fir|::MAX_INSTS && count <= |fir|::MAX_INSTS && first + count <= |fir|::MAX_INSTS {
+        true -> first + count,
+        _ -> 0
+    };
+    loop_nop(ir, first, end_excl);
+
+    machine loop_nop(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        end_excl: u64
+    )
+        terminates?
+    {
+        transition i < end_excl && i < |fir|::MAX_INSTS {
+            true -> step(ir, i, end_excl),
+            _ -> {
+            }
+        }
+    }
+    machine step(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        end_excl: u64
+    )
+        requires i < |fir|::MAX_INSTS
+        terminates?
+    {
+        ir.insts[i] = |fir|::Inst {
+            op: |fir|::OP_NOP,
+            type_id: 0u16,
+            dst: 0,
+            arg0: 0,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        };
+        ir.inst_flags[i] = 0u8;
+        transition {
+            _ -> loop_nop(ir, i + 1, end_excl)
+        }
+    }
+}
+
+public machine eliminate_block(
+    ir: @mutable |fir|::FlatIR,
+    blk_id: u64
+)
+    terminates?
+{
+    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
+        true -> do_elim(ir, blk_id),
+        _ -> {
+        }
+    }
+    machine do_elim(
+        ir: @mutable |fir|::FlatIR,
+        blk_id: u64
+    )
+        requires blk_id < |fir|::MAX_BLOCKS
+        terminates?
+    {
+        let blk: |fir|::Block = ir.blocks[blk_id];
+        nop_block_range(ir, blk.first_inst, blk.inst_count);
+        ir.blocks[blk_id] = |fir|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
+    }
+}
