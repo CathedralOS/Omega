@@ -35,7 +35,37 @@ pub fn aarch64_reserves_platform_register(target: NativeTarget) -> bool {
     aarch64_selected_abi(target) == Some(Aarch64SelectedAbi::Darwin)
 }
 
+use std::sync::OnceLock;
+
 pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedConstraintKeys> {
+    if target == NativeTarget::linux_arm64() {
+        static CACHE: OnceLock<SelectedConstraintKeys> = OnceLock::new();
+        return Some(
+            CACHE
+                .get_or_init(|| build_aarch64_selected_constraint_keys(target).unwrap())
+                .clone(),
+        );
+    }
+    if target == NativeTarget::macos_arm64() {
+        static CACHE: OnceLock<SelectedConstraintKeys> = OnceLock::new();
+        return Some(
+            CACHE
+                .get_or_init(|| build_aarch64_selected_constraint_keys(target).unwrap())
+                .clone(),
+        );
+    }
+    if target == NativeTarget::windows_arm64() {
+        static CACHE: OnceLock<SelectedConstraintKeys> = OnceLock::new();
+        return Some(
+            CACHE
+                .get_or_init(|| build_aarch64_selected_constraint_keys(target).unwrap())
+                .clone(),
+        );
+    }
+    build_aarch64_selected_constraint_keys(target)
+}
+
+fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedConstraintKeys> {
     let abi = aarch64_selected_abi(target)?;
     let darwin = abi == Aarch64SelectedAbi::Darwin;
     let return_i64 = match abi {
