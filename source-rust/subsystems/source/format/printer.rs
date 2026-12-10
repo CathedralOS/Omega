@@ -396,10 +396,10 @@ impl<'a> Printer<'a> {
         {
             token_index += 1;
         }
-        if token_index < end_token_index && self.is_ident(token_index, "boundary") {
+        if token_index < end_token_index && self.is_identifier_named(token_index, "boundary") {
             token_index += 1;
         }
-        if token_index < end_token_index && self.is_ident(token_index, "asm") {
+        if token_index < end_token_index && self.is_identifier_named(token_index, "asm") {
             token_index += 1;
         }
         if token_index < end_token_index
@@ -553,7 +553,7 @@ impl<'a> Printer<'a> {
             .truncate(first_scratch_clause_index);
 
         let has_assembly_body_modifier = (declaration_start_index..machine_keyword_index)
-            .any(|token_index| self.is_ident(token_index, "asm"));
+            .any(|token_index| self.is_identifier_named(token_index, "asm"));
 
         match body_or_semicolon_index {
             Some(semicolon_index)
@@ -1134,7 +1134,7 @@ impl<'a> Printer<'a> {
 
     fn is_assembly_statement(&self, token_index: usize, end_token_index: usize) -> bool {
         token_index < end_token_index
-            && self.is_ident(token_index, "asm")
+            && self.is_identifier_named(token_index, "asm")
             && self
                 .find_top_level_punctuation(
                     token_index + 1,
@@ -1276,7 +1276,7 @@ impl<'a> Printer<'a> {
             declaration_keyword_index += 1;
         }
         if declaration_keyword_index < item_limit_index
-            && self.is_ident(declaration_keyword_index, "boundary")
+            && self.is_identifier_named(declaration_keyword_index, "boundary")
         {
             declaration_keyword_index += 1;
         }
@@ -1286,11 +1286,12 @@ impl<'a> Printer<'a> {
         let is_declaration_keyword = matches!(
             self.tokens[declaration_keyword_index].kind,
             TokenKind::Keyword(KeywordKind::Data | KeywordKind::State | KeywordKind::Struct)
-        ) || self.is_ident(declaration_keyword_index, "trait")
-            || self.is_ident(declaration_keyword_index, "namespace")
-            || self.is_ident(declaration_keyword_index, "proposition")
-            || self.is_ident(declaration_keyword_index, "proof")
-            || self.is_ident(declaration_keyword_index, "lemma");
+        ) || self
+            .is_identifier_named(declaration_keyword_index, "trait")
+            || self.is_identifier_named(declaration_keyword_index, "namespace")
+            || self.is_identifier_named(declaration_keyword_index, "proposition")
+            || self.is_identifier_named(declaration_keyword_index, "proof")
+            || self.is_identifier_named(declaration_keyword_index, "lemma");
 
         let body_delimiter_index =
             self.find_declaration_body_or_semicolon(declaration_start_index, item_limit_index);
@@ -2213,19 +2214,19 @@ impl<'a> Printer<'a> {
 
     // --- Scanning helpers ---------------------------------------------------
 
-    fn is_ident(&self, token_index: usize, name: &str) -> bool {
+    fn is_identifier_named(&self, token_index: usize, identifier_name: &str) -> bool {
         self.tokens[token_index].kind == TokenKind::Identifier
-            && self.tokens[token_index].text == name
+            && self.tokens[token_index].text == identifier_name
     }
 
     #[inline]
     fn find_matching_closing_delimiter(
         &self,
-        opening_delimiter_index: usize,
-        end_token_index: usize,
+        opening_delimiter_token_index: usize,
+        token_limit_index: usize,
     ) -> Option<usize> {
         if !matches!(
-            self.tokens[opening_delimiter_index].kind,
+            self.tokens[opening_delimiter_token_index].kind,
             TokenKind::Punctuation(
                 PunctuationKind::LeftParen
                     | PunctuationKind::LeftBracket
@@ -2234,11 +2235,12 @@ impl<'a> Printer<'a> {
         ) {
             return None;
         }
-        let one_based_closing_index = self.matching_delimiter_indexes[opening_delimiter_index];
-        if one_based_closing_index != 0 {
-            let closing_delimiter_index = (one_based_closing_index - 1) as usize;
-            if closing_delimiter_index < end_token_index {
-                return Some(closing_delimiter_index);
+        let one_based_closing_token_index =
+            self.matching_delimiter_indexes[opening_delimiter_token_index];
+        if one_based_closing_token_index != 0 {
+            let closing_delimiter_token_index = (one_based_closing_token_index - 1) as usize;
+            if closing_delimiter_token_index < token_limit_index {
+                return Some(closing_delimiter_token_index);
             }
         }
         None
