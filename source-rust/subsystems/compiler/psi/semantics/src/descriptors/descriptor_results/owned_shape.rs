@@ -1,3 +1,4 @@
+use arena::IdSet;
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::ByteSequenceCarrier;
 use terminal_psi::{StructuralFieldType, StructuralTypeShape};
@@ -126,9 +127,11 @@ pub(crate) fn owned_plain_referent_shape<'a>(
         types: impl crate::StructuralDeclarations<'a>,
         root: StructuralTypeId,
         active: &mut Vec<StructuralTypeId>,
-        complete: &mut Vec<StructuralTypeId>,
+        complete: &mut IdSet<StructuralTypeId>,
+        plain_active: &mut Vec<StructuralTypeId>,
+        plain_complete: &mut IdSet<StructuralTypeId>,
     ) -> bool {
-        if complete.contains(&root) {
+        if complete.contains(root) {
             return true;
         }
         if active.contains(&root) {
@@ -149,9 +152,14 @@ pub(crate) fn owned_plain_referent_shape<'a>(
                 | StructuralFieldType::BoundedInteger(_)
                 | StructuralFieldType::RefinedScalar(_)
                 | StructuralFieldType::IeeeFloat(_) => true,
-                StructuralFieldType::Structural(child) => {
-                    visit(types.clone(), *child, active, complete)
-                }
+                StructuralFieldType::Structural(child) => visit(
+                    types.clone(),
+                    *child,
+                    active,
+                    complete,
+                    plain_active,
+                    plain_complete,
+                ),
                 StructuralFieldType::ByteSequence(carrier)
                 | StructuralFieldType::PredicateByteSequence { carrier, .. } => {
                     matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. })
@@ -170,23 +178,43 @@ pub(crate) fn owned_plain_referent_shape<'a>(
                 matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. }) || carrier.is_borrowed()
             }
             StructuralTypeShape::Reference { referent, access } => match access {
-                terminal_psi::StructuralAccess::SharedBorrow => {
-                    visit(types.clone(), *referent, active, complete)
-                }
+                terminal_psi::StructuralAccess::SharedBorrow => visit(
+                    types.clone(),
+                    *referent,
+                    active,
+                    complete,
+                    plain_active,
+                    plain_complete,
+                ),
                 terminal_psi::StructuralAccess::MutableBorrow
                 | terminal_psi::StructuralAccess::WriteOnlyBorrow => {
-                    plain_owned_shape(types.clone(), *referent)
+                    plain_active.clear();
+                    owned_shape_visit(
+                        types.clone(),
+                        *referent,
+                        plain_active,
+                        plain_complete,
+                        false,
+                    )
                 }
                 terminal_psi::StructuralAccess::Owned => false,
             },
             StructuralTypeShape::ElementView { element, access } => match access {
-                Some(terminal_psi::StructuralAccess::SharedBorrow) => {
-                    visit(types.clone(), *element, active, complete)
-                }
+                Some(terminal_psi::StructuralAccess::SharedBorrow) => visit(
+                    types.clone(),
+                    *element,
+                    active,
+                    complete,
+                    plain_active,
+                    plain_complete,
+                ),
                 Some(
                     terminal_psi::StructuralAccess::MutableBorrow
                     | terminal_psi::StructuralAccess::WriteOnlyBorrow,
-                ) => plain_owned_shape(types.clone(), *element),
+                ) => {
+                    plain_active.clear();
+                    owned_shape_visit(types.clone(), *element, plain_active, plain_complete, false)
+                }
                 Some(terminal_psi::StructuralAccess::Owned) | None => false,
             },
             StructuralTypeShape::Record { fields, .. } => fields.iter().all(&mut field_ok),
@@ -199,110 +227,18 @@ pub(crate) fn owned_plain_referent_shape<'a>(
                 .iter()
                 .chain(cases.iter().flat_map(|case| &case.fields))
                 .all(&mut field_ok),
-            StructuralTypeShape::FixedArray { element, .. } => {
-                visit(types.clone(), *element, active, complete)
-            }
+            StructuralTypeShape::FixedArray { element, .. } => visit(
+                types.clone(),
+                *element,
+                active,
+                complete,
+                plain_active,
+                plain_complete,
+            ),
         };
         active.pop();
         if supported {
-            complete.push(root);
-        }
-        supported
-    }
-    visit(types, root, &mut Vec::new(), &mut Vec::new())
-}
-
-fn owned_shape<'a>(
-    types: impl crate::StructuralDeclarations<'a>,
-    root: StructuralTypeId,
-    shared_byte_slots: bool,
-) -> bool {
-    fn visit<'a>(
-        types: impl crate::StructuralDeclarations<'a>,
-        root: StructuralTypeId,
-        active: &mut Vec<StructuralTypeId>,
-        complete: &mut Vec<StructuralTypeId>,
-        shared_byte_slots: bool,
-    ) -> bool {
-        if complete.contains(&root) {
-            return true;
-        }
-        if active.contains(&root) {
-            return false;
-        }
-        let Some(declaration) = types.unique(root) else {
-            return false;
-        };
-        if declaration.has_erased_lifetimes && !shared_byte_slots {
-            return false;
-        }
-        active.push(root);
-        let mut field_is_owned = |field: &terminal_psi::StructuralFieldDeclaration| {
-            if field.relevance.is_erased() {
-                return matches!(field.field_type, StructuralFieldType::Erased { .. });
-            }
-            match &field.field_type {
-                StructuralFieldType::Scalar(_)
-                | StructuralFieldType::Atomic(_)
-                | StructuralFieldType::AtomicBoundedInteger(_)
-                | StructuralFieldType::BoundedInteger(_)
-                | StructuralFieldType::RefinedScalar(_)
-                | StructuralFieldType::IeeeFloat(_) => true,
-                StructuralFieldType::Structural(child) => {
-                    visit(types.clone(), *child, active, complete, shared_byte_slots)
-                }
-                StructuralFieldType::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. })
-                | StructuralFieldType::PredicateByteSequence {
-                    carrier: ByteSequenceCarrier::BoundedOwned { .. },
-                    ..
-                } => true,
-                StructuralFieldType::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                    access: Some(terminal_psi::StructuralAccess::SharedBorrow),
-                })
-                | StructuralFieldType::PredicateByteSequence {
-                    carrier:
-                        ByteSequenceCarrier::BorrowedView {
-                            access: Some(terminal_psi::StructuralAccess::SharedBorrow),
-                        },
-                    ..
-                } => shared_byte_slots,
-                StructuralFieldType::ByteSequence(_)
-                | StructuralFieldType::PredicateByteSequence { .. }
-                | StructuralFieldType::Erased { .. } => false,
-            }
-        };
-        let supported = match &declaration.shape {
-            StructuralTypeShape::TypeParameter => false,
-            // Moving opaque contents exposes no nested references.
-            // Their claim and boundary contracts remain separate.
-            StructuralTypeShape::Opaque => true,
-            StructuralTypeShape::BorrowingOpaque { .. } => false,
-            StructuralTypeShape::PrimitiveScalar(_) => true,
-            StructuralTypeShape::AtomicCell(_) => true,
-            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. }) => true,
-            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                access: Some(terminal_psi::StructuralAccess::SharedBorrow),
-            }) => shared_byte_slots,
-            StructuralTypeShape::ByteSequence(_) => false,
-            StructuralTypeShape::ElementView { .. } => false,
-            StructuralTypeShape::Reference { .. } => false,
-            StructuralTypeShape::Record { fields, .. } => fields.iter().all(&mut field_is_owned),
-            StructuralTypeShape::Sum { cases } => cases
-                .iter()
-                .flat_map(|case| &case.fields)
-                .all(&mut field_is_owned),
-            StructuralTypeShape::Mixed { fields, cases }
-            | StructuralTypeShape::TargetSum { fields, cases, .. } => fields
-                .iter()
-                .chain(cases.iter().flat_map(|case| &case.fields))
-                .all(&mut field_is_owned),
-            StructuralTypeShape::FixedArray { element, .. } => {
-                visit(types.clone(), *element, active, complete, shared_byte_slots)
-            }
-        };
-        active.pop();
-        if supported {
-            complete.push(root);
+            complete.insert(root);
         }
         supported
     }
@@ -310,7 +246,112 @@ fn owned_shape<'a>(
         types,
         root,
         &mut Vec::new(),
+        &mut IdSet::new(),
         &mut Vec::new(),
+        &mut IdSet::new(),
+    )
+}
+
+fn owned_shape_visit<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    root: StructuralTypeId,
+    active: &mut Vec<StructuralTypeId>,
+    complete: &mut IdSet<StructuralTypeId>,
+    shared_byte_slots: bool,
+) -> bool {
+    if complete.contains(root) {
+        return true;
+    }
+    if active.contains(&root) {
+        return false;
+    }
+    let Some(declaration) = types.unique(root) else {
+        return false;
+    };
+    if declaration.has_erased_lifetimes && !shared_byte_slots {
+        return false;
+    }
+    active.push(root);
+    let mut field_is_owned = |field: &terminal_psi::StructuralFieldDeclaration| {
+        if field.relevance.is_erased() {
+            return matches!(field.field_type, StructuralFieldType::Erased { .. });
+        }
+        match &field.field_type {
+            StructuralFieldType::Scalar(_)
+            | StructuralFieldType::Atomic(_)
+            | StructuralFieldType::AtomicBoundedInteger(_)
+            | StructuralFieldType::BoundedInteger(_)
+            | StructuralFieldType::RefinedScalar(_)
+            | StructuralFieldType::IeeeFloat(_) => true,
+            StructuralFieldType::Structural(child) => {
+                owned_shape_visit(types.clone(), *child, active, complete, shared_byte_slots)
+            }
+            StructuralFieldType::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. })
+            | StructuralFieldType::PredicateByteSequence {
+                carrier: ByteSequenceCarrier::BoundedOwned { .. },
+                ..
+            } => true,
+            StructuralFieldType::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+            })
+            | StructuralFieldType::PredicateByteSequence {
+                carrier:
+                    ByteSequenceCarrier::BorrowedView {
+                        access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                    },
+                ..
+            } => shared_byte_slots,
+            StructuralFieldType::ByteSequence(_)
+            | StructuralFieldType::PredicateByteSequence { .. }
+            | StructuralFieldType::Erased { .. } => false,
+        }
+    };
+    let supported = match &declaration.shape {
+        StructuralTypeShape::TypeParameter => false,
+        // Moving opaque contents exposes no nested references.
+        // Their claim and boundary contracts remain separate.
+        StructuralTypeShape::Opaque => true,
+        StructuralTypeShape::BorrowingOpaque { .. } => false,
+        StructuralTypeShape::PrimitiveScalar(_) => true,
+        StructuralTypeShape::AtomicCell(_) => true,
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. }) => true,
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+            access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+        }) => shared_byte_slots,
+        StructuralTypeShape::ByteSequence(_) => false,
+        StructuralTypeShape::ElementView { .. } => false,
+        StructuralTypeShape::Reference { .. } => false,
+        StructuralTypeShape::Record { fields, .. } => fields.iter().all(&mut field_is_owned),
+        StructuralTypeShape::Sum { cases } => cases
+            .iter()
+            .flat_map(|case| &case.fields)
+            .all(&mut field_is_owned),
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => fields
+            .iter()
+            .chain(cases.iter().flat_map(|case| &case.fields))
+            .all(&mut field_is_owned),
+        StructuralTypeShape::FixedArray { element, .. } => {
+            owned_shape_visit(types.clone(), *element, active, complete, shared_byte_slots)
+        }
+    };
+    active.pop();
+    if supported {
+        complete.insert(root);
+    }
+    supported
+}
+
+fn owned_shape<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    root: StructuralTypeId,
+    shared_byte_slots: bool,
+) -> bool {
+    owned_shape_visit(
+        types,
+        root,
+        &mut Vec::new(),
+        &mut IdSet::new(),
         shared_byte_slots,
     )
 }
