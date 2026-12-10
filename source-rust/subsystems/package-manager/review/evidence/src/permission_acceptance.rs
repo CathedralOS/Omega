@@ -75,10 +75,9 @@ impl TerminalPermissionAcceptance {
                 let key = ::wire::digest_encoder::content_identity(row.key_bytes());
                 let text = row.into_canonical_text();
                 if component
-                    && !self
-                        .rows
-                        .iter()
-                        .any(|accepted| accepted == &(key, text.clone()))
+                    && !self.rows.iter().any(|(accepted_key, accepted_text)| {
+                        *accepted_key == key && accepted_text == &text
+                    })
                 {
                     unaccepted_components.push(text.clone());
                 }
@@ -99,9 +98,14 @@ impl TerminalPermissionAcceptance {
                 })
                 .collect());
         }
-        rows.sort_unstable_by_key(|(key, _)| *key);
+        if rows.len() != self.rows.len() {
+            return Err(vec![Diagnostic::error(
+                "checked runtime policy differs from accepted root Product permissions and component assumptions; run omega packages update",
+            ).with_refusal_kind(diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid)]);
+        }
+        rows.sort_unstable();
         let mut accepted: Vec<_> = self.rows.iter().collect();
-        accepted.sort_unstable_by_key(|(key, _)| *key);
+        accepted.sort_unstable();
         if !rows.iter().eq(accepted) {
             return Err(vec![Diagnostic::error(
                 "checked runtime policy differs from accepted root Product permissions and component assumptions; run omega packages update",

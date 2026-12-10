@@ -1,0 +1,128 @@
+// Canonical package policy row schema version, kinds, tags, and consent predicates.
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/policy_rows/policy_rows.rs` 1:1.
+
+public const PACKAGE_POLICY_ROW_VERSION: u16 = 12u16;
+
+// Canonical PackagePolicyRowKind wire tags (exact values from tag_and_name).
+public const ROW_KIND_HEADER: u8 = 0u8;
+public const ROW_KIND_PUBLIC_TRAIT: u8 = 1u8;
+public const ROW_KIND_PUBLIC_CONFORMANCE: u8 = 2u8;
+public const ROW_KIND_PUBLIC_DOMAIN: u8 = 3u8;
+public const ROW_KIND_PUBLIC_PROPOSITION: u8 = 4u8;
+public const ROW_KIND_PUBLIC_CONST: u8 = 5u8;
+public const ROW_KIND_PUBLIC_OPERATOR: u8 = 6u8;
+public const ROW_KIND_PUBLIC_DATA: u8 = 7u8;
+public const ROW_KIND_CALLABLE: u8 = 8u8;
+public const ROW_KIND_SELECTED_PROVIDER_ASSOCIATION: u8 = 9u8;
+public const ROW_KIND_TERMINAL_SERVICE: u8 = 10u8;
+public const ROW_KIND_TERMINAL_PERMISSION: u8 = 11u8;
+public const ROW_KIND_REPRESENTATION_TARGET: u8 = 12u8;
+public const ROW_KIND_REPRESENTATION_DECLARATION: u8 = 13u8;
+public const ROW_KIND_REPRESENTATION_AVAILABILITY: u8 = 14u8;
+public const ROW_KIND_REPRESENTATION_SELECTION: u8 = 15u8;
+public const ROW_KIND_REPRESENTATION_DEMAND: u8 = 16u8;
+public const ROW_KIND_EXTERNAL_SUPPLY: u8 = 17u8;
+public const ROW_KIND_DANGEROUS_CAPABILITY: u8 = 18u8;
+public const ROW_KIND_DANGEROUS_SLACK: u8 = 19u8;
+public const ROW_KIND_SEMANTIC_DEPENDENCY: u8 = 20u8;
+public const ROW_KIND_SYMBOLIC_BOUNDARY_DEMAND: u8 = 21u8;
+public const ROW_KIND_RESTRICTED_BUILD_REQUEST: u8 = 22u8;
+public const ROW_KIND_SERVICE_AUDIT: u8 = 24u8;
+public const ROW_KIND_NATIVE_BINDING: u8 = 25u8;
+public const ROW_KIND_COMPONENT_ASSUMPTION: u8 = 26u8;
+public const ROW_KIND_PUBLIC_TYPE_ALIAS: u8 = 27u8;
+public const ROW_KIND_DOMAIN_ISSUANCE: u8 = 28u8;
+public const ROW_KIND_PUBLIC_MATHEMATICAL_DEFINITION: u8 = 29u8;
+
+public data TextRange [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data PackagePolicyRow [copy] {
+    kind: u8;
+    key_bytes: TextRange;
+    canonical_text: TextRange;
+    initial_requires_decision: bool;
+    audit_recommended_when_present: bool;
+}
+
+// The runtime decisions retained for a locked root Product occurrence.
+public machine row_kind_requires_runtime_consent(
+    kind: u8
+) -> bool
+    reaches none
+{
+    kind == ROW_KIND_TERMINAL_PERMISSION || kind == ROW_KIND_COMPONENT_ASSUMPTION
+}
+
+// Whether a row is retained in `omega.lock` acceptance rows.
+public machine row_kind_retained_in_acceptance(
+    kind: u8,
+    initial: bool
+) -> bool
+    reaches none
+{
+    initial || kind == ROW_KIND_DOMAIN_ISSUANCE
+}
+
+public machine row_kind_audit_recommended_on_change(
+    kind: u8
+) -> bool
+    reaches none
+{
+    match kind {
+        13u8 -> true,
+        14u8 -> true,
+        15u8 -> true,
+        16u8 -> true,
+        17u8 -> true,
+        18u8 -> true,
+        19u8 -> true,
+        22u8 -> true,
+        24u8 -> true,
+        25u8 -> true,
+        26u8 -> true,
+        28u8 -> true,
+        _ -> false
+    }
+}
+
+public machine row_kind_name(
+    kind: u8
+) -> @[u8]
+    reaches none
+{
+    match kind {
+        0u8 -> "header",
+        1u8 -> "public_trait",
+        2u8 -> "public_conformance",
+        3u8 -> "public_domain",
+        4u8 -> "public_proposition",
+        5u8 -> "public_const",
+        6u8 -> "public_operator",
+        7u8 -> "public_data",
+        8u8 -> "callable",
+        9u8 -> "selected_provider_association",
+        10u8 -> "terminal_service",
+        11u8 -> "terminal_permission",
+        12u8 -> "representation_target",
+        13u8 -> "representation_declaration",
+        14u8 -> "representation_availability",
+        15u8 -> "representation_selection",
+        16u8 -> "representation_demand",
+        17u8 -> "external_supply",
+        18u8 -> "dangerous_capability",
+        19u8 -> "dangerous_slack",
+        20u8 -> "semantic_dependency",
+        21u8 -> "symbolic_boundary_demand",
+        22u8 -> "restricted_build_request",
+        24u8 -> "service_audit",
+        25u8 -> "native_binding",
+        26u8 -> "component_assumption",
+        27u8 -> "public_type_alias",
+        28u8 -> "domain_issuance",
+        29u8 -> "public_mathematical_definition",
+        _ -> ""
+    }
+}

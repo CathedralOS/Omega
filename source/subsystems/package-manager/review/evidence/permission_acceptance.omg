@@ -1,0 +1,456 @@
+// Compare a retained lock decision with the runtime permissions a program selects.
+// Uses BLAKE3 content_identity digests and zero-allocation in-place sorted matching.
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/permission_acceptance.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+use policy_rows.omg as pr;
+
+const MAX_POOL_LEN: u64 = 1048576u64;
+
+// --- Acceptance comparison status codes -------------------------------------
+
+public const ACCEPT_OK: u8 = 0u8;
+public const ACCEPT_ERR_OBSOLETE_SCHEMA: u8 = 1u8;
+public const ACCEPT_ERR_SUBJECT_MISMATCH: u8 = 2u8;
+public const ACCEPT_ERR_UNACCEPTED_COMPONENT: u8 = 3u8;
+public const ACCEPT_ERR_POLICY_DIFFERS: u8 = 4u8;
+public const ACCEPT_ERR_SCRATCH_OVERFLOW: u8 = 5u8;
+
+public data AcceptedPermissionRow [copy] {
+    key_digest: [u8; 32];
+    canonical_text: |pr|::TextRange;
+}
+
+public data TerminalPermissionAcceptanceHeader [copy] {
+    schema_version: u16;
+    package: |sp|::PackageKeyIdentity;
+    target: u8;
+}
+
+public data CompareRowsResult [copy] {
+    status: u8;
+    unaccepted_component_count: u64;
+    first_unaccepted_row_idx: u64;
+}
+
+// --- Digest and text comparison helpers -------------------------------------
+
+machine digest_cmp(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> u8
+    reaches none
+{
+    cmp(a, b, 0u64)
+
+    machine cmp(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> u8
+        requires i <= 32u64
+        reaches none
+        terminates by 32u64 - i
+    {
+        transition {
+            i >= 32u64 -> 0u8,
+            a[i] < b[i] -> 1u8,
+            a[i] > b[i] -> 2u8,
+            _ -> cmp(a, b, i + 1u64)
+        }
+    }
+}
+
+machine bytes_cmp(
+    a: @[u8],
+    b: @[u8]
+) -> u8
+    reaches none
+{
+    cmp(a, b, 0u64)
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> u8
+        requires i <= a.length && i <= b.length
+        reaches none
+        terminates by a.length - i
+    {
+        transition {
+            i >= a.length ->
+                match a.length < b.length {
+                    true -> 1u8,
+                    _ -> 0u8
+                },
+            i >= b.length -> 2u8,
+            a[i] < b[i] -> 1u8,
+            a[i] > b[i] -> 2u8,
+            _ -> cmp(a, b, i + 1u64)
+        }
+    }
+}
+
+machine text_cmp(
+    pool_a: @[u8],
+    a: |pr|::TextRange,
+    pool_b: @[u8],
+    b: |pr|::TextRange
+) -> u8
+    reaches none
+{
+    match a.start <= MAX_POOL_LEN && a.len <= MAX_POOL_LEN && a.start + a.len <= pool_a.length && b.start <= MAX_POOL_LEN && b.len <= MAX_POOL_LEN
+            && b.start + b.len <= pool_b.length {
+        true -> {
+            let a_end: u64 = a.start + a.len;
+            let b_end: u64 = b.start + b.len;
+            bytes_cmp(@pool_a[a.start..a_end], @pool_b[b.start..b_end])
+        },
+        _ -> 2u8
+    }
+}
+
+machine row_cmp(
+    a: AcceptedPermissionRow,
+    pool_a: @[u8],
+    b: AcceptedPermissionRow,
+    pool_b: @[u8]
+) -> u8
+    reaches none
+{
+    let dk: u8 = digest_cmp(a.key_digest, b.key_digest);
+    match dk != 0u8 {
+        true -> dk,
+        false -> text_cmp(pool_a, a.canonical_text, pool_b, b.canonical_text)
+    }
+}
+
+// --- Public API -------------------------------------------------------------
+
+public machine check_acceptance_subject(
+    header: TerminalPermissionAcceptanceHeader,
+    package: |sp|::PackageKeyIdentity,
+    target: u8
+) -> u8
+    reaches none
+    terminates?
+{
+    match header.schema_version != |pr|::PACKAGE_POLICY_ROW_VERSION {
+        true -> ACCEPT_ERR_OBSOLETE_SCHEMA,
+        false ->
+            match !|sp|::package_key_eq(package, header.package) || target != header.target {
+                true -> ACCEPT_ERR_SUBJECT_MISMATCH,
+                false -> ACCEPT_OK
+            }
+    }
+}
+
+public machine policy_row_accepted_entry(
+    row: |pr|::PackagePolicyRow,
+    key_pool: @[u8]
+) -> AcceptedPermissionRow
+    reaches none
+    terminates?
+{
+    mutable zero_key: [u8; 32];
+    match row.key_bytes.start <= MAX_POOL_LEN && row.key_bytes.len <= MAX_POOL_LEN && row.key_bytes.start + row.key_bytes.len <= key_pool.length {
+        true -> {
+            let end: u64 = row.key_bytes.start + row.key_bytes.len;
+            AcceptedPermissionRow {
+                key_digest: |dde|::content_identity(@key_pool[row.key_bytes.start..end]),
+                canonical_text: row.canonical_text
+            }
+        },
+        _ -> AcceptedPermissionRow { key_digest: zero_key, canonical_text: row.canonical_text }
+    }
+}
+
+// Compares candidate `rows` against lock `accepted_rows` across arbitrary lock order:
+// 1. Filters to `requires_runtime_consent` rows (`TerminalPermission` | `ComponentAssumption`).
+// 2. Reports any unaccepted `ComponentAssumption` (exact digest + canonical text match).
+// 3. Rejects count mismatches before sorting.
+// 4. Sorts both sides in-place by `(key_digest, canonical_text)` and verifies 1:1 equality.
+public machine compare_permission_rows(
+    accepted_rows: @[AcceptedPermissionRow],
+    accepted_text_pool: @[u8],
+    candidate_rows: @[|pr|::PackagePolicyRow],
+    candidate_key_pool: @[u8],
+    candidate_text_pool: @[u8],
+    scratch_cand: @mutable [AcceptedPermissionRow],
+    scratch_acc: @mutable [AcceptedPermissionRow]
+) -> CompareRowsResult
+    reaches none
+    terminates?
+{
+    let col: CollectResult = collect_consent_rows(
+        accepted_rows,
+        accepted_text_pool,
+        candidate_rows,
+        candidate_key_pool,
+        candidate_text_pool,
+        scratch_cand,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    );
+    match col.overflow {
+        true -> CompareRowsResult {
+                status: ACCEPT_ERR_SCRATCH_OVERFLOW,
+                unaccepted_component_count: 0u64,
+                first_unaccepted_row_idx: 0u64
+            },
+        false ->
+            match col.unaccepted_components > 0u64 {
+                true ->
+                    CompareRowsResult {
+                        status: ACCEPT_ERR_UNACCEPTED_COMPONENT,
+                        unaccepted_component_count: col.unaccepted_components,
+                        first_unaccepted_row_idx: col.first_unaccepted_idx
+                    },
+                false ->
+                    match col.written != accepted_rows.length {
+                        true -> CompareRowsResult {
+                                status: ACCEPT_ERR_POLICY_DIFFERS,
+                                unaccepted_component_count: 0u64,
+                                first_unaccepted_row_idx: 0u64
+                            },
+                        false ->
+                            match accepted_rows.length > scratch_acc.length {
+                                true ->
+                                    CompareRowsResult {
+                                        status: ACCEPT_ERR_SCRATCH_OVERFLOW,
+                                        unaccepted_component_count: 0u64,
+                                        first_unaccepted_row_idx: 0u64
+                                    },
+                                false -> {
+                                    let count: u64 = accepted_rows.length;
+                                    match count == 0u64 {
+                                        true -> CompareRowsResult {
+                                                status: ACCEPT_OK,
+                                                unaccepted_component_count: 0u64,
+                                                first_unaccepted_row_idx: 0u64
+                                            },
+                                        false -> {
+                                            copy_accepted(accepted_rows, scratch_acc, 0u64);
+                                            sort_rows(@mutable scratch_cand[0..count], candidate_text_pool, 1u64);
+                                            sort_rows(@mutable scratch_acc[0..count], accepted_text_pool, 1u64);
+                                            match rows_equal(@scratch_cand[0..count], candidate_text_pool, @scratch_acc[0..count], accepted_text_pool, 0u64) {
+                                                true ->
+                                                    CompareRowsResult {
+                                                        status: ACCEPT_OK,
+                                                        unaccepted_component_count: 0u64,
+                                                        first_unaccepted_row_idx: 0u64
+                                                    },
+                                                false ->
+                                                    CompareRowsResult {
+                                                        status: ACCEPT_ERR_POLICY_DIFFERS,
+                                                        unaccepted_component_count: 0u64,
+                                                        first_unaccepted_row_idx: 0u64
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine accepted_contains(
+        accepted: @[AcceptedPermissionRow],
+        acc_pool: @[u8],
+        cand: AcceptedPermissionRow,
+        cand_pool: @[u8],
+        pos: u64
+    ) -> bool
+        requires pos <= accepted.length
+        reaches none
+        terminates by accepted.length - pos
+    {
+        transition pos < accepted.length {
+            true ->
+                match row_cmp(accepted[pos], acc_pool, cand, cand_pool) == 0u8 {
+                    true -> true,
+                    false -> accepted_contains(accepted, acc_pool, cand, cand_pool, pos + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine collect_consent_rows(
+        accepted: @[AcceptedPermissionRow],
+        acc_pool: @[u8],
+        cands: @[|pr|::PackagePolicyRow],
+        key_pool: @[u8],
+        cand_pool: @[u8],
+        out: @mutable [AcceptedPermissionRow],
+        idx: u64,
+        written: u64,
+        unacc_count: u64,
+        first_unacc: u64
+    ) -> CollectResult
+        requires idx <= cands.length && written <= out.length && unacc_count <= idx
+        ensures result.written <= out.length
+        reaches none
+        terminates?
+    {
+        transition idx < cands.length {
+            true -> {
+                let row: |pr|::PackagePolicyRow = cands[idx];
+                match |pr|::row_kind_requires_runtime_consent(row.kind) {
+                    false -> collect_consent_rows(accepted, acc_pool, cands, key_pool, cand_pool, out, idx + 1u64, written, unacc_count, first_unacc),
+                    true ->
+                        match written < out.length {
+                            false -> CollectResult {
+                                    overflow: true,
+                                    written: written,
+                                    unaccepted_components: unacc_count,
+                                    first_unaccepted_idx: first_unacc
+                                },
+                            true -> {
+                                let entry: AcceptedPermissionRow = policy_row_accepted_entry(row, key_pool);
+                                out[written] = entry;
+                                match row.kind == |pr|::ROW_KIND_COMPONENT_ASSUMPTION && !accepted_contains(accepted, acc_pool, entry, cand_pool, 0u64) {
+                                    true -> {
+                                        let next_first: u64 = match unacc_count == 0u64 {
+                                            true -> idx,
+                                            false -> first_unacc
+                                        };
+                                        collect_consent_rows(
+                                            accepted,
+                                            acc_pool,
+                                            cands,
+                                            key_pool,
+                                            cand_pool,
+                                            out,
+                                            idx + 1u64,
+                                            written + 1u64,
+                                            unacc_count + 1u64,
+                                            next_first
+                                        )
+                                    },
+                                    false ->
+                                        collect_consent_rows(
+                                            accepted,
+                                            acc_pool,
+                                            cands,
+                                            key_pool,
+                                            cand_pool,
+                                            out,
+                                            idx + 1u64,
+                                            written + 1u64,
+                                            unacc_count,
+                                            first_unacc
+                                        )
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> CollectResult {
+                    overflow: false,
+                    written: written,
+                    unaccepted_components: unacc_count,
+                    first_unaccepted_idx: first_unacc
+                }
+        }
+    }
+
+    machine copy_accepted(
+        src: @[AcceptedPermissionRow],
+        dst: @mutable [AcceptedPermissionRow],
+        i: u64
+    )
+        requires src.length <= dst.length && i <= src.length
+        reaches none
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_accepted(src, dst, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift_down(
+        rows: @mutable [AcceptedPermissionRow],
+        pool: @[u8],
+        j: u64
+    )
+        requires j < rows.length
+        reaches none
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                let left: AcceptedPermissionRow = rows[prev];
+                let right: AcceptedPermissionRow = rows[j];
+                match row_cmp(left, pool, right, pool) == 2u8 {
+                    true -> {
+                        rows[prev] = right;
+                        rows[j] = left;
+                        shift_down(rows, pool, prev)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine sort_rows(
+        rows: @mutable [AcceptedPermissionRow],
+        pool: @[u8],
+        i: u64
+    )
+        requires i <= rows.length
+        reaches none
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            true -> {
+                shift_down(rows, pool, i);
+                sort_rows(rows, pool, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine rows_equal(
+        a: @[AcceptedPermissionRow],
+        pool_a: @[u8],
+        b: @[AcceptedPermissionRow],
+        pool_b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length && i <= a.length
+        reaches none
+        terminates by a.length - i
+    {
+        transition i < a.length {
+            true ->
+                match row_cmp(a[i], pool_a, b[i], pool_b) == 0u8 {
+                    true -> rows_equal(a, pool_a, b, pool_b, i + 1u64),
+                    false -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+data CollectResult [copy] {
+    overflow: bool;
+    written: u64;
+    unaccepted_components: u64;
+    first_unaccepted_idx: u64;
+}
