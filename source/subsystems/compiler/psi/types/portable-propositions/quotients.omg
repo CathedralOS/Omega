@@ -1,0 +1,93 @@
+// Port of `source-rust/subsystems/compiler/psi/types/quotients.rs`.
+
+public const RELATION_QUOTIENT: u8 = 1u8;
+public const RELATION_EXACT_EQUALITY: u8 = 2u8;
+
+public const LICENSE_MINT: u8 = 1u8;
+public const LICENSE_INPUT: u8 = 2u8;
+public const LICENSE_RESULT: u8 = 3u8;
+
+public data QuotientRelationIdentity [copy] {
+    quotient_declaration: u64;
+    quotient_type: u64;
+    carrier_type: u64;
+    relation: u64;
+}
+
+public data TerminalQuotientRepresentation [copy] {
+    quotient: u64;
+    carrier: u64;
+    quotient_storage_identity: u64;
+    carrier_storage_identity: u64;
+    formation: QuotientRelationIdentity;
+}
+
+public data TerminalQuotientOperation [copy] {
+    public_machine: u64;
+    representative_machine: u64;
+    call_operation: u64;
+    input_relations_len: u64;
+    result_relation_kind: u8;
+}
+
+public data TerminalQuotientAdaptation [copy] {
+    machine: u64;
+    copy_operation: u64;
+    source_place: u64;
+    result_place: u64;
+    source_type: u64;
+    result_type: u64;
+    representation: u32;
+    license_kind: u8;
+    license_operation: u32;
+    license_position: u32;
+}
+
+machine find_rep_by_quotient_step(
+    reps: @[TerminalQuotientRepresentation],
+    idx: u64,
+    len: u64,
+    quotient_id: u64
+) -> u64
+    requires idx <= len
+    requires len <= reps.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition reps[idx].quotient == quotient_id {
+                true -> idx,
+                false -> find_rep_by_quotient_step(reps, idx + 1u64, len, quotient_id)
+            }
+        }
+    }
+}
+
+public machine find_quotient_representation(
+    reps: @[TerminalQuotientRepresentation],
+    len: u64,
+    quotient_id: u64
+) -> u64
+    requires len <= reps.length
+    terminates?
+{
+    find_rep_by_quotient_step(reps, 0u64, len, quotient_id)
+}
+
+public machine adaptation_matches_representation(
+    adaptation: TerminalQuotientAdaptation,
+    reps: @[TerminalQuotientRepresentation],
+    reps_len: u64
+) -> bool
+    requires reps_len <= reps.length
+{
+    let rep_idx: u64 = adaptation.representation as u64;
+    transition rep_idx < reps_len {
+        false -> false,
+        true -> {
+            let rep: TerminalQuotientRepresentation = reps[rep_idx];
+            (adaptation.source_type == rep.quotient && adaptation.result_type == rep.carrier) || (adaptation.source_type == rep.carrier && adaptation.result_type == rep.quotient)
+        }
+    }
+}

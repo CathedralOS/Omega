@@ -1,0 +1,442 @@
+use portable_propositions.omg as pp;
+use quotients.omg as qt;
+use queries.omg as q;
+
+public trait PsiTypesPortablePropositionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine portable_proposition_digest_ignores_local_ids_test()
+    satisfies PsiTypesPortablePropositionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Identities: 0=absent, 1="pkg::Pair", 2="first", 3="second", 4="pkg::Choice", 5="Left", 6="Right"
+    let ids: [|pp|::IdentityText; 7] = [
+        |pp|::IdentityText { present: false, non_empty: false, digest: 0u64 },
+        |pp|::IdentityText { present: true, non_empty: true, digest: 111u64 },
+        |pp|::IdentityText { present: true, non_empty: true, digest: 222u64 },
+        |pp|::IdentityText { present: true, non_empty: true, digest: 333u64 },
+        |pp|::IdentityText { present: true, non_empty: true, digest: 444u64 },
+        |pp|::IdentityText { present: true, non_empty: true, digest: 555u64 },
+        |pp|::IdentityText { present: true, non_empty: true, digest: 666u64 }
+    ];
+
+    // Left module local IDs: record=1, fields=10,11; sum=2, cases=20,21
+    let left_types: [|pp|::StructuralTypeEntry; 2] = [
+        |pp|::StructuralTypeEntry { id: 1u64, identity: 1u64 },
+        |pp|::StructuralTypeEntry { id: 2u64, identity: 4u64 }
+    ];
+    let left_fields: [|pp|::StructuralFieldEntry; 2] = [
+        |pp|::StructuralFieldEntry {
+            id: 10u64,
+            owner_identity: 1u64,
+            has_case: false,
+            case_identity: 0u64,
+            field_identity: 2u64
+        },
+        |pp|::StructuralFieldEntry {
+            id: 11u64,
+            owner_identity: 1u64,
+            has_case: false,
+            case_identity: 0u64,
+            field_identity: 3u64
+        }
+    ];
+    let left_cases: [|pp|::StructuralCaseEntry; 2] = [
+        |pp|::StructuralCaseEntry { id: 20u64, owner_identity: 4u64, case_identity: 5u64 },
+        |pp|::StructuralCaseEntry { id: 21u64, owner_identity: 4u64, case_identity: 6u64 }
+    ];
+
+    // Right module local IDs: record=77, fields=456,457; sum=88, cases=900,901
+    let right_types: [|pp|::StructuralTypeEntry; 2] = [
+        |pp|::StructuralTypeEntry { id: 77u64, identity: 1u64 },
+        |pp|::StructuralTypeEntry { id: 88u64, identity: 4u64 }
+    ];
+    let right_fields: [|pp|::StructuralFieldEntry; 2] = [
+        |pp|::StructuralFieldEntry {
+            id: 456u64,
+            owner_identity: 1u64,
+            has_case: false,
+            case_identity: 0u64,
+            field_identity: 2u64
+        },
+        |pp|::StructuralFieldEntry {
+            id: 457u64,
+            owner_identity: 1u64,
+            has_case: false,
+            case_identity: 0u64,
+            field_identity: 3u64
+        }
+    ];
+    let right_cases: [|pp|::StructuralCaseEntry; 2] = [
+        |pp|::StructuralCaseEntry { id: 900u64, owner_identity: 4u64, case_identity: 5u64 },
+        |pp|::StructuralCaseEntry { id: 901u64, owner_identity: 4u64, case_identity: 6u64 }
+    ];
+
+    // Anonymous module (owner_identity = 0 absent)
+    let anon_fields: [|pp|::StructuralFieldEntry; 1] = [|pp|::StructuralFieldEntry { id: 10u64, owner_identity: 0u64, has_case: false, case_identity: 0u64, field_identity: 2u64 }];
+
+    let segs: [|pp|::CanonicalPathSegment; 3] = [
+        |pp|::CanonicalPathSegment { kind: |pp|::SEG_FIELD, value: 10u64 },
+        |pp|::CanonicalPathSegment { kind: |pp|::SEG_FIELD, value: 456u64 },
+        |pp|::CanonicalPathSegment { kind: |pp|::SEG_FIELD, value: 457u64 }
+    ];
+    let terms: [|pp|::PortableScalarTerm; 4] = [
+        |pp|::PortableScalarTerm {
+            kind: |pp|::TERM_INTEGER_FIELD,
+            root_or_value: 1u64,
+            scalar_type_kind: |pp|::SCALAR_INTEGER,
+            scalar_type_detail: 8u64,
+            path_start: 0u64,
+            path_len: 1u64
+        },
+        |pp|::PortableScalarTerm {
+            kind: |pp|::TERM_INTEGER_LITERAL,
+            root_or_value: 100u64,
+            scalar_type_kind: |pp|::SCALAR_INTEGER,
+            scalar_type_detail: 8u64,
+            path_start: 0u64,
+            path_len: 0u64
+        },
+        |pp|::PortableScalarTerm {
+            kind: |pp|::TERM_INTEGER_FIELD,
+            root_or_value: 1u64,
+            scalar_type_kind: |pp|::SCALAR_INTEGER,
+            scalar_type_detail: 8u64,
+            path_start: 1u64,
+            path_len: 1u64
+        },
+        |pp|::PortableScalarTerm {
+            kind: |pp|::TERM_INTEGER_FIELD,
+            root_or_value: 1u64,
+            scalar_type_kind: |pp|::SCALAR_INTEGER,
+            scalar_type_detail: 8u64,
+            path_start: 2u64,
+            path_len: 1u64
+        }
+    ];
+
+    let left_field_prop: |pp|::PortableProposition = |pp|::PortableProposition {
+        kind: |pp|::PROP_LESS_THAN,
+        primary: 0u64,
+        secondary: 1u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let right_field_prop_same: |pp|::PortableProposition = |pp|::PortableProposition {
+        kind: |pp|::PROP_LESS_THAN,
+        primary: 2u64,
+        secondary: 1u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let right_field_prop_diff: |pp|::PortableProposition = |pp|::PortableProposition {
+        kind: |pp|::PROP_LESS_THAN,
+        primary: 3u64,
+        secondary: 1u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+
+    let d_left: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @left_types[..],
+        2u64,
+        @left_fields[..],
+        2u64,
+        @left_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @terms[..],
+        true,
+        left_field_prop
+    );
+    let d_right_same: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @right_types[..],
+        2u64,
+        @right_fields[..],
+        2u64,
+        @right_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @terms[..],
+        true,
+        right_field_prop_same
+    );
+    let d_right_diff: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @right_types[..],
+        2u64,
+        @right_fields[..],
+        2u64,
+        @right_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @terms[..],
+        true,
+        right_field_prop_diff
+    );
+    expect(d_left.ok && d_right_same.ok && d_left.digest == d_right_same.digest);
+    expect(d_right_diff.ok && d_left.digest != d_right_diff.digest);
+
+    // Case membership under different local IDs matches; distinct cases differ
+    let left_case_prop: |pp|::PortableProposition = |pp|::PortableProposition {
+        kind: |pp|::PROP_CASE_MEMBERSHIP,
+        primary: 1u64,
+        secondary: 20u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let right_case_same: |pp|::PortableProposition = |pp|::PortableProposition {
+        kind: |pp|::PROP_CASE_MEMBERSHIP,
+        primary: 1u64,
+        secondary: 900u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let right_case_diff: |pp|::PortableProposition = |pp|::PortableProposition {
+        kind: |pp|::PROP_CASE_MEMBERSHIP,
+        primary: 1u64,
+        secondary: 901u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let dc_l: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @left_types[..],
+        2u64,
+        @left_fields[..],
+        2u64,
+        @left_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @terms[..],
+        true,
+        left_case_prop
+    );
+    let dc_rs: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @right_types[..],
+        2u64,
+        @right_fields[..],
+        2u64,
+        @right_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @terms[..],
+        true,
+        right_case_same
+    );
+    let dc_rd: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @right_types[..],
+        2u64,
+        @right_fields[..],
+        2u64,
+        @right_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @terms[..],
+        true,
+        right_case_diff
+    );
+    expect(dc_l.ok && dc_rs.ok && dc_l.digest == dc_rs.digest);
+    expect(dc_rd.ok && dc_l.digest != dc_rd.digest);
+
+    // Missing identity and Atom fail closed in strict mode, succeed in non-strict mode
+    let d_anon_strict: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @left_types[..],
+        2u64,
+        @anon_fields[..],
+        1u64,
+        @left_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @terms[..],
+        true,
+        left_field_prop
+    );
+    let d_anon_lax: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @left_types[..],
+        2u64,
+        @anon_fields[..],
+        1u64,
+        @left_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @terms[..],
+        false,
+        left_field_prop
+    );
+    expect(!d_anon_strict.ok && d_anon_lax.ok);
+
+    let atom_prop: |pp|::PortableProposition = |pp|::PortableProposition {
+        kind: |pp|::PROP_ATOM,
+        primary: 1u64,
+        secondary: 0u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let d_atom_strict: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @left_types[..],
+        2u64,
+        @left_fields[..],
+        2u64,
+        @left_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @terms[..],
+        true,
+        atom_prop
+    );
+    let d_atom_lax: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @left_types[..],
+        2u64,
+        @left_fields[..],
+        2u64,
+        @left_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @terms[..],
+        false,
+        atom_prop
+    );
+    expect(!d_atom_strict.ok && d_atom_lax.ok);
+}
+
+machine quotients_catalog_test()
+    satisfies PsiTypesPortablePropositionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let reps: [|qt|::TerminalQuotientRepresentation; 2] = [
+        |qt|::TerminalQuotientRepresentation {
+            quotient: 10u64,
+            carrier: 11u64,
+            quotient_storage_identity: 100u64,
+            carrier_storage_identity: 101u64,
+            formation: |qt|::QuotientRelationIdentity {
+                quotient_declaration: 1u64,
+                quotient_type: 10u64,
+                carrier_type: 11u64,
+                relation: 2u64
+            }
+        },
+        |qt|::TerminalQuotientRepresentation {
+            quotient: 20u64,
+            carrier: 21u64,
+            quotient_storage_identity: 200u64,
+            carrier_storage_identity: 201u64,
+            formation: |qt|::QuotientRelationIdentity {
+                quotient_declaration: 3u64,
+                quotient_type: 20u64,
+                carrier_type: 21u64,
+                relation: 4u64
+            }
+        }
+    ];
+    expect(|qt|::find_quotient_representation(@reps[..], 2u64, 20u64) == 1u64);
+    expect(|qt|::find_quotient_representation(@reps[..], 2u64, 99u64) == 2u64);
+
+    let adapt_ok: |qt|::TerminalQuotientAdaptation = |qt|::TerminalQuotientAdaptation {
+        machine: 1u64,
+        copy_operation: 2u64,
+        source_place: 3u64,
+        result_place: 4u64,
+        source_type: 11u64,
+        result_type: 10u64,
+        representation: 0u32,
+        license_kind: |qt|::LICENSE_MINT,
+        license_operation: 0u32,
+        license_position: 0u32
+    };
+    let adapt_bad: |qt|::TerminalQuotientAdaptation = |qt|::TerminalQuotientAdaptation {
+        machine: 1u64,
+        copy_operation: 2u64,
+        source_place: 3u64,
+        result_place: 4u64,
+        source_type: 11u64,
+        result_type: 20u64,
+        representation: 0u32,
+        license_kind: |qt|::LICENSE_INPUT,
+        license_operation: 1u32,
+        license_position: 0u32
+    };
+    expect(|qt|::adaptation_matches_representation(adapt_ok, @reps[..], 2u64));
+    expect(!|qt|::adaptation_matches_representation(adapt_bad, @reps[..], 2u64));
+}
+
+machine type_queries_and_find_by_identity_test()
+    satisfies PsiTypesPortablePropositionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted table uses partition_point fast path
+    let sorted: [|q|::IdRow; 3] = [
+        |q|::IdRow { id: 5u64, shape_kind: |q|::SHAPE_OTHER },
+        |q|::IdRow { id: 10u64, shape_kind: |q|::SHAPE_BYTE_SEQUENCE },
+        |q|::IdRow { id: 20u64, shape_kind: |q|::SHAPE_ELEMENT_VIEW }
+    ];
+    // Unsorted table falls back to linear scan
+    let unsorted: [|q|::IdRow; 3] = [
+        |q|::IdRow { id: 20u64, shape_kind: |q|::SHAPE_ELEMENT_VIEW },
+        |q|::IdRow { id: 5u64, shape_kind: |q|::SHAPE_OTHER },
+        |q|::IdRow { id: 10u64, shape_kind: |q|::SHAPE_BYTE_SEQUENCE }
+    ];
+    expect(|q|::find_by_identity(@sorted[..], 3u64, 10u64) == 1u64);
+    expect(|q|::find_by_identity(@sorted[..], 3u64, 99u64) == 3u64);
+    expect(|q|::find_by_identity(@unsorted[..], 3u64, 5u64) == 1u64);
+    expect(|q|::find_by_identity(@unsorted[..], 3u64, 10u64) == 2u64);
+
+    // foreign_reference_descriptor checks structural_types then falls back to structural_referents
+    let refs: [|q|::StructuralReferentRow; 2] = [
+        |q|::StructuralReferentRow { id: 30u64, foreign_descriptor: true },
+        |q|::StructuralReferentRow { id: 40u64, foreign_descriptor: false }
+    ];
+    let r_other: |q|::BoolLookup = |q|::foreign_reference_descriptor(@sorted[..], 3u64, @refs[..], 2u64, 5u64);
+    let r_bytes: |q|::BoolLookup = |q|::foreign_reference_descriptor(@sorted[..], 3u64, @refs[..], 2u64, 10u64);
+    let r_ref_true: |q|::BoolLookup = |q|::foreign_reference_descriptor(@sorted[..], 3u64, @refs[..], 2u64, 30u64);
+    let r_ref_false: |q|::BoolLookup = |q|::foreign_reference_descriptor(@sorted[..], 3u64, @refs[..], 2u64, 40u64);
+    let r_miss: |q|::BoolLookup = |q|::foreign_reference_descriptor(@sorted[..], 3u64, @refs[..], 2u64, 99u64);
+    expect(r_other.found && !r_other.value);
+    expect(r_bytes.found && r_bytes.value);
+    expect(r_ref_true.found && r_ref_true.value);
+    expect(r_ref_false.found && !r_ref_false.value);
+    expect(!r_miss.found);
+
+    // module_operation_count
+    let counts: [u64; 4] = [3u64, 0u64, 12u64, 5u64];
+    expect(|q|::module_operation_count(@counts[..], 4u64) == 20u64);
+}

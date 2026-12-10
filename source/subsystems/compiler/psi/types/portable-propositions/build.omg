@@ -1,0 +1,8 @@
+use portable_propositions_test.omg as pptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_types_portable_propositions" };
+    _ = builder.tests.group::<|pptest|::PsiTypesPortablePropositionsTests::run>();
+}
