@@ -30,10 +30,14 @@ impl OptimizationRollback {
 
     /// Request rollback of every optimization in the closed catalog (`--no-opt`).
     pub fn disable_all() -> Self {
-        Self {
-            requested_disabled: OptimizationSelections::new(Optimization::ALL)
-                .expect("closed optimization catalog has no duplicates"),
-        }
+        static ALL: std::sync::OnceLock<OptimizationSelections> = std::sync::OnceLock::new();
+        let requested_disabled = ALL
+            .get_or_init(|| {
+                OptimizationSelections::new(Optimization::ALL)
+                    .expect("closed optimization catalog has no duplicates")
+            })
+            .clone();
+        Self { requested_disabled }
     }
 
     pub fn is_empty(&self) -> bool {
