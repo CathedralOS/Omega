@@ -1,0 +1,494 @@
+// 1:1 port of `02_allocate/03_selected-instructions-to-bound-framed-machine`
+// true cold-call live-range splitting (`cold_call_split.rs`):
+// 1. `find_conditional_cold_call_blocks`: natural-loop detection and non-latch-dominating cold call blocks.
+// 2. `build_block_call_intervals`: coalescing adjacent cold calls into minimal save/reload intervals.
+// 3. `check_cold_split_eligibility`: class-unit bitmask clobber intersection and same-home non-cold guard.
+
+public const INTERVAL_OK: u32 = 0u32;
+public const INTERVAL_REJECTED: u32 = 1u32;
+
+public data CfgEdge [copy] {
+    src: u32;
+    dst: u32;
+}
+
+public data CallInterval [copy] {
+    start_inst: u64;
+    end_inst: u64;
+}
+
+public data IntervalResult [copy] {
+    status: u32;
+    count: u64;
+}
+
+public data UnitMask128 [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+public machine unit_mask_intersects(
+    a: UnitMask128,
+    b: UnitMask128
+) -> bool {
+    (a.lo & b.lo) != 0u64 || (a.hi & b.hi) != 0u64
+}
+
+machine bit_dominates(
+    dominates_mask: @[u64],
+    a: u64,
+    b: u64
+) -> bool
+    requires a < dominates_mask.length
+{
+    match b < 64u64 {
+        true -> (dominates_mask[a] & (1u64 << b)) != 0u64,
+        _ -> false
+    }
+}
+
+machine mark_latches_loop(
+    block_count: u64,
+    edges: @[CfgEdge],
+    dominates_mask: @[u64],
+    idx: u64,
+    is_latch: @mutable [bool]
+)
+    requires idx <= edges.length && block_count <= dominates_mask.length && block_count <= is_latch.length
+    terminates by edges.length - idx
+{
+    transition idx < edges.length {
+        true -> {
+            let e: CfgEdge = edges[idx];
+            let latch: u64 = e.src as u64;
+            let header: u64 = e.dst as u64;
+            match latch < block_count && header < block_count {
+                true -> {
+                    match bit_dominates(dominates_mask, header, latch) {
+                        true -> {
+                            is_latch[latch] = true;
+                        },
+                        _ -> {
+                        }
+                    }
+                },
+                _ -> {
+                }
+            };
+            mark_latches_loop(block_count, edges, dominates_mask, idx + 1u64, is_latch)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine push_preds_loop(
+    block_count: u64,
+    edges: @[CfgEdge],
+    node: u32,
+    idx: u64,
+    seen: @mutable [bool],
+    in_loop: @mutable [bool],
+    stack: @mutable [u32],
+    stack_len: u64
+) -> u64
+    requires idx <= edges.length && block_count <= seen.length && block_count <= in_loop.length && stack_len <= stack.length
+    ensures result <= stack.length
+    terminates by edges.length - idx
+{
+    transition idx < edges.length {
+        true -> {
+            let e: CfgEdge = edges[idx];
+            let pred: u64 = e.src as u64;
+            match e.dst == node && pred < block_count {
+                true -> {
+                    match !seen[pred] && stack_len < stack.length {
+                        true -> {
+                            seen[pred] = true;
+                            in_loop[pred] = true;
+                            stack[stack_len] = e.src;
+                            push_preds_loop(block_count, edges, node, idx + 1u64, seen, in_loop, stack, stack_len + 1u64)
+                        },
+                        _ -> push_preds_loop(block_count, edges, node, idx + 1u64, seen, in_loop, stack, stack_len)
+                    }
+                },
+                _ -> push_preds_loop(block_count, edges, node, idx + 1u64, seen, in_loop, stack, stack_len)
+            }
+        },
+        _ -> stack_len
+    }
+}
+
+machine walk_loop_preds(
+    block_count: u64,
+    edges: @[CfgEdge],
+    seen: @mutable [bool],
+    in_loop: @mutable [bool],
+    stack: @mutable [u32],
+    stack_len: u64,
+    budget: u64
+)
+    requires block_count <= seen.length && block_count <= in_loop.length && stack_len <= stack.length
+    terminates by budget
+{
+    transition budget > 0u64 && stack_len > 0u64 {
+        true -> {
+            let top: u64 = stack_len - 1u64;
+            let node: u32 = stack[top];
+            let next_len: u64 = push_preds_loop(block_count, edges, node, 0u64, seen, in_loop, stack, top);
+            walk_loop_preds(block_count, edges, seen, in_loop, stack, next_len, budget - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine clear_bools(
+    buf: @mutable [bool],
+    len: u64,
+    idx: u64
+)
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            buf[idx] = false;
+            clear_bools(buf, len, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mark_loops_from_back_edges(
+    block_count: u64,
+    edges: @[CfgEdge],
+    dominates_mask: @[u64],
+    idx: u64,
+    seen: @mutable [bool],
+    in_loop: @mutable [bool],
+    stack: @mutable [u32]
+)
+    requires idx <= edges.length && block_count <= dominates_mask.length && block_count <= seen.length && block_count <= in_loop.length && stack.length > 0u64
+    terminates by edges.length - idx
+{
+    transition idx < edges.length {
+        true -> {
+            let e: CfgEdge = edges[idx];
+            let latch: u64 = e.src as u64;
+            let header: u64 = e.dst as u64;
+            match latch < block_count && header < block_count {
+                true -> {
+                    match bit_dominates(dominates_mask, header, latch) {
+                        true -> {
+                            clear_bools(seen, block_count, 0u64);
+                            seen[header] = true;
+                            in_loop[header] = true;
+                            match !seen[latch] {
+                                true -> {
+                                    seen[latch] = true;
+                                    in_loop[latch] = true;
+                                    stack[0u64] = e.src;
+                                    walk_loop_preds(block_count, edges, seen, in_loop, stack, 1u64, 64u64);
+                                },
+                                _ -> {
+                                }
+                            }
+                        },
+                        _ -> {
+                        }
+                    }
+                },
+                _ -> {
+                }
+            };
+            mark_loops_from_back_edges(block_count, edges, dominates_mask, idx + 1u64, seen, in_loop, stack)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dominates_any_latch_loop(
+    block_count: u64,
+    block_idx: u64,
+    dominates_mask: @[u64],
+    is_latch: @[bool],
+    scan: u64
+) -> bool
+    requires block_idx < dominates_mask.length && block_count <= is_latch.length && scan <= block_count
+    terminates by block_count - scan
+{
+    transition scan < block_count {
+        true -> {
+            match is_latch[scan] && bit_dominates(dominates_mask, block_idx, scan) {
+                true -> true,
+                _ -> dominates_any_latch_loop(block_count, block_idx, dominates_mask, is_latch, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine classify_cold_blocks_loop(
+    block_count: u64,
+    dominates_mask: @[u64],
+    in_loop: @[bool],
+    is_latch: @[bool],
+    has_clobber_call: @[bool],
+    cold_out: @mutable [bool],
+    idx: u64
+)
+    requires idx <= block_count
+        && block_count <= dominates_mask.length
+        && block_count <= in_loop.length
+        && block_count <= is_latch.length
+        && block_count <= has_clobber_call.length
+        && block_count <= cold_out.length
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        true -> {
+            let is_cold: bool = in_loop[idx] && has_clobber_call[idx] && !dominates_any_latch_loop(block_count, idx, dominates_mask, is_latch, 0u64);
+            cold_out[idx] = is_cold;
+            classify_cold_blocks_loop(block_count, dominates_mask, in_loop, is_latch, has_clobber_call, cold_out, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine find_conditional_cold_call_blocks(
+    block_count: u64,
+    edges: @[CfgEdge],
+    dominates_mask: @[u64],
+    has_clobber_call: @[bool],
+    cold_out: @mutable [bool]
+)
+    requires block_count <= 16u64 && block_count <= dominates_mask.length && block_count <= has_clobber_call.length && block_count <= cold_out.length
+{
+    mutable is_latch: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable in_loop: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable seen: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable stack: [u32; 16] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mark_latches_loop(block_count, edges, dominates_mask, 0u64, @mutable is_latch[..]);
+    mark_loops_from_back_edges(block_count, edges, dominates_mask, 0u64, @mutable seen[..], @mutable in_loop[..], @mutable stack[..]);
+    classify_cold_blocks_loop(block_count, dominates_mask, @in_loop[..], @is_latch[..], has_clobber_call, cold_out, 0u64);
+}
+
+// =========================================================================
+// build_block_call_intervals — merge adjacent cold calls into save/reload spans
+// =========================================================================
+
+machine any_touched_in_range(
+    touches: @[bool],
+    start: u64,
+    end_inclusive: u64
+) -> bool
+    requires start <= touches.length && end_inclusive < touches.length
+    terminates by touches.length - start
+{
+    transition start <= end_inclusive && start < touches.length {
+        true -> {
+            match touches[start] {
+                true -> true,
+                _ -> any_touched_in_range(touches, start + 1u64, end_inclusive)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine build_intervals_loop(
+    touches: @[bool],
+    defs_or_pins: @[bool],
+    call_indices: @[u64],
+    idx: u64,
+    out: @mutable [CallInterval],
+    written: u64
+) -> IntervalResult
+    requires idx <= call_indices.length && touches.length == defs_or_pins.length && written <= out.length
+    ensures result.count <= out.length
+    terminates by call_indices.length - idx
+{
+    transition idx < call_indices.length {
+        true -> {
+            let call_idx: u64 = call_indices[idx];
+            match call_idx < defs_or_pins.length {
+                true -> {
+                    match defs_or_pins[call_idx] {
+                        true -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 },
+                        _ -> {
+                            match written > 0u64 {
+                                true -> {
+                                    let prev_pos: u64 = written - 1u64;
+                                    let prev: CallInterval = out[prev_pos];
+                                    let can_merge: bool = prev.end_inst < call_idx && prev.end_inst < touches.length && !any_touched_in_range(
+                                        touches,
+                                        prev.end_inst + 1u64,
+                                        call_idx
+                                    );
+                                    match can_merge {
+                                        true -> {
+                                            out[prev_pos] = CallInterval { start_inst: prev.start_inst, end_inst: call_idx };
+                                            build_intervals_loop(touches, defs_or_pins, call_indices, idx + 1u64, out, written)
+                                        },
+                                        _ -> {
+                                            match written < out.length {
+                                                true -> {
+                                                    out[written] = CallInterval { start_inst: call_idx, end_inst: call_idx };
+                                                    build_intervals_loop(touches, defs_or_pins, call_indices, idx + 1u64, out, written + 1u64)
+                                                },
+                                                _ -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    match written < out.length {
+                                        true -> {
+                                            out[written] = CallInterval { start_inst: call_idx, end_inst: call_idx };
+                                            build_intervals_loop(touches, defs_or_pins, call_indices, idx + 1u64, out, written + 1u64)
+                                        },
+                                        _ -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
+            }
+        },
+        _ -> {
+            match written > 0u64 {
+                true -> IntervalResult { status: INTERVAL_OK, count: written },
+                _ -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
+            }
+        }
+    }
+}
+
+public machine build_block_call_intervals(
+    touches: @[bool],
+    defs_or_pins: @[bool],
+    call_indices: @[u64],
+    out: @mutable [CallInterval]
+) -> IntervalResult
+    requires touches.length == defs_or_pins.length
+    ensures result.count <= out.length
+{
+    build_intervals_loop(touches, defs_or_pins, call_indices, 0u64, out, 0u64)
+}
+
+// =========================================================================
+// Candidate cold-call eligibility (`try_split_cold_call_register`)
+// =========================================================================
+
+public data CallSiteSummary [copy] {
+    is_cold: bool;
+    component_live_across: bool;
+    candidate_live_across: bool;
+    clobbers: UnitMask128;
+}
+
+machine scan_eligibility_loop(
+    sites: @[CallSiteSummary],
+    class_units: UnitMask128,
+    idx: u64,
+    has_cold_cross: bool
+) -> bool
+    requires idx <= sites.length
+    terminates by sites.length - idx
+{
+    transition idx < sites.length {
+        true -> {
+            let s: CallSiteSummary = sites[idx];
+            let hits_class: bool = unit_mask_intersects(s.clobbers, class_units);
+            match !s.is_cold && hits_class && s.component_live_across {
+                true -> false,
+                _ -> {
+                    let next_cold: bool = has_cold_cross || (s.is_cold && hits_class && s.candidate_live_across);
+                    scan_eligibility_loop(sites, class_units, idx + 1u64, next_cold)
+                }
+            }
+        },
+        _ -> has_cold_cross
+    }
+}
+
+public machine candidate_eligible_for_cold_split(
+    sites: @[CallSiteSummary],
+    class_units: UnitMask128
+) -> bool {
+    scan_eligibility_loop(sites, class_units, 0u64, false)
+}

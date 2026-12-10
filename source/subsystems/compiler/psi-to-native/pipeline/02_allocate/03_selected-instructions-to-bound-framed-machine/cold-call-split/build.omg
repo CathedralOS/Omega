@@ -1,0 +1,8 @@
+use cold_call_split_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "cold_call_split" };
+    _ = builder.tests.group::<|test|::ColdCallSplitTests::run>();
+}

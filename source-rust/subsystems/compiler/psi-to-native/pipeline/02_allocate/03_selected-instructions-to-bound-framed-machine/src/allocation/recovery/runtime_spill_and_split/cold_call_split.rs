@@ -15,7 +15,6 @@
 //! all caller-saved registers for `v` while keeping the hot loop path 100%
 //! spill-free.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -35,6 +34,49 @@ use super::runtime_spill::{BlockDominance, SpillWidth, next_instruction_id, next
 use crate::allocation::ValidatedSelectedAnalysis;
 use crate::allocation::assignment::same_home::SameHomeComponents;
 use crate::allocation::rewrites::settlement_gaps;
+
+#[derive(Debug, Clone, Default)]
+struct UnitBitSet {
+    inline: [u64; 2],
+    overflow: Vec<u64>,
+}
+
+impl UnitBitSet {
+    #[inline]
+    fn insert(&mut self, unit: RegisterUnitId) {
+        let idx = usize::from(unit.0);
+        let word = idx >> 6;
+        let bit = 1u64 << (idx & 63);
+        if word < 2 {
+            self.inline[word] |= bit;
+        } else {
+            let overflow_idx = word - 2;
+            if self.overflow.len() <= overflow_idx {
+                self.overflow.resize(overflow_idx + 1, 0);
+            }
+            self.overflow[overflow_idx] |= bit;
+        }
+    }
+
+    #[inline]
+    fn contains(&self, unit: RegisterUnitId) -> bool {
+        let idx = usize::from(unit.0);
+        let word = idx >> 6;
+        let bit = 1u64 << (idx & 63);
+        if word < 2 {
+            (self.inline[word] & bit) != 0
+        } else {
+            self.overflow.get(word - 2).is_some_and(|&w| (w & bit) != 0)
+        }
+    }
+
+    #[inline]
+    fn extend_slice(&mut self, units: &[RegisterUnitId]) {
+        for &unit in units {
+            self.insert(unit);
+        }
+    }
+}
 
 fn is_body_call_with_clobbers(inst: &SelectedInstruction) -> bool {
     !inst.clobbers.is_empty()
@@ -142,11 +184,8 @@ struct CallSiteInfo<'a> {
     inst: &'a SelectedInstruction,
 }
 
-fn clobbers_intersect_class(
-    clobbers: &[RegisterUnitId],
-    class_units: &BTreeSet<RegisterUnitId>,
-) -> bool {
-    clobbers.iter().any(|unit| class_units.contains(unit))
+fn clobbers_intersect_class(clobbers: &[RegisterUnitId], class_units: &UnitBitSet) -> bool {
+    clobbers.iter().any(|&unit| class_units.contains(unit))
 }
 
 fn is_live_across_call(
@@ -596,13 +635,18 @@ pub(crate) fn try_split_cold_call_register(
         return None;
     }
 
-    // Precompute allocatable units per register class.
+    // Precompute allocatable units per register class in a dense Vec indexed by class ID.
     let model = environment.physical().model();
     let reserved = environment.reservations().reserved_units();
-    let mut class_units: BTreeMap<register_model::RegisterClassId, BTreeSet<RegisterUnitId>> =
-        BTreeMap::new();
+    let max_class_id = model
+        .classes
+        .iter()
+        .map(|c| usize::from(c.id.0))
+        .max()
+        .unwrap_or(0);
+    let mut class_units: Vec<Option<UnitBitSet>> = vec![None; max_class_id + 1];
     for class in &model.classes {
-        let mut units = BTreeSet::new();
+        let mut units = UnitBitSet::default();
         for &view_id in &class.views {
             if let Some(view) = model.views.get(usize::from(view_id.0))
                 && view.allocatable
@@ -612,11 +656,11 @@ pub(crate) fn try_split_cold_call_register(
                     .chain(&view.write_units)
                     .all(|u| reserved.binary_search(u).is_err())
             {
-                units.extend(view.units.iter().copied());
-                units.extend(view.write_units.iter().copied());
+                units.extend_slice(&view.units);
+                units.extend_slice(&view.write_units);
             }
         }
-        class_units.insert(class.id, units);
+        class_units[usize::from(class.id.0)] = Some(units);
     }
 
     // Index ranges by virtual register ID for O(1) lookup.
@@ -643,7 +687,10 @@ pub(crate) fn try_split_cold_call_register(
         {
             continue;
         }
-        let Some(units) = class_units.get(&vreg.class) else {
+        let Some(units) = class_units
+            .get(usize::from(vreg.class.0))
+            .and_then(Option::as_ref)
+        else {
             continue;
         };
         let Some(width) = spill_width_for_register(vreg) else {
@@ -686,8 +733,10 @@ pub(crate) fn try_split_cold_call_register(
         }
         let cand_range = &ranges.virtual_registers[cand_r_idx as usize];
 
-        // Collect all cold-block calls crossed by `candidate`.
-        let mut cold_calls_by_block: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        // Collect all cold-block calls crossed by `candidate`. Because
+        // `call_sites` is emitted in strictly ascending `(block_idx, inst_idx)`
+        // order, adjacent sites in the same block group linearly with no map.
+        let mut cold_calls_by_block: Vec<(usize, Vec<usize>)> = Vec::new();
         for site in &call_sites {
             if site.is_cold
                 && clobbers_intersect_class(site.clobbers, units)
@@ -699,10 +748,13 @@ pub(crate) fn try_split_cold_call_register(
                     candidate,
                 )
             {
-                cold_calls_by_block
-                    .entry(site.block_idx)
-                    .or_default()
-                    .push(site.inst_idx);
+                if let Some(last) = cold_calls_by_block.last_mut()
+                    && last.0 == site.block_idx
+                {
+                    last.1.push(site.inst_idx);
+                } else {
+                    cold_calls_by_block.push((site.block_idx, vec![site.inst_idx]));
+                }
             }
         }
         if cold_calls_by_block.is_empty() {
@@ -754,9 +806,8 @@ pub(crate) fn try_split_cold_call_register(
                 for (block_idx, intervals) in intervals_by_block {
                     let block = &blocks[block_idx];
                     let block_id = block.id;
-                    let carries_settlements = boundary_settlements
-                        .iter()
-                        .any(|s| s.block == block_id);
+                    let carries_settlements =
+                        boundary_settlements.iter().any(|s| s.block == block_id);
                     let (mut boundaries, mut positions) =
                         settlement_gaps::gap_tables(carries_settlements, block);
                     let mut new_insts =
@@ -847,6 +898,8 @@ pub(crate) fn try_split_cold_call_register(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::allocation::assignment::runtime_spill::recovery::recover_single_function;
     use crate::allocation::home_assignment::compute::compute_function;
@@ -872,11 +925,7 @@ mod tests {
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
     }
 
-    fn make_vreg(
-        id: u32,
-        class: register_model::RegisterClassId,
-        inst: u32,
-    ) -> VirtualRegister {
+    fn make_vreg(id: u32, class: register_model::RegisterClassId, inst: u32) -> VirtualRegister {
         VirtualRegister {
             id: VirtualRegisterId(id),
             class,
@@ -936,10 +985,7 @@ mod tests {
 
         // Block 0 (entry): derive `live_count` non-rematerializable runtime
         // loop-carried values from an entry parameter via WrappingAddI64.
-        let arg0_view = env
-            .constraint(keys.call_unit[1])
-            .unwrap()
-            .operands[0]
+        let arg0_view = env.constraint(keys.call_unit[1]).unwrap().operands[0]
             .fixed_view
             .unwrap();
         let seed_id = VirtualRegisterId(next_reg);
@@ -1328,10 +1374,9 @@ mod tests {
 
             // 4. Full post-allocation invariants must pass cleanly.
             let mut final_plan = (*program.plan).clone();
-            final_plan.functions =
-                selected_instructions::SelectedFunctions::from_single_shared(Arc::clone(
-                    &recovered.function,
-                ));
+            final_plan.functions = selected_instructions::SelectedFunctions::from_single_shared(
+                Arc::clone(&recovered.function),
+            );
             let range_plan = selected_instructions::LiveRangePlan {
                 selected: Arc::new(final_plan.clone()),
                 optimization_unit: program.optimization_unit,
