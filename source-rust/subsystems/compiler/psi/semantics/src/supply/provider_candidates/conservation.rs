@@ -79,6 +79,7 @@ fn formal_places(
         return Err("content provider mapping does not cover its structural parameters");
     }
     let mut places = Vec::with_capacity(inputs.len() + 1);
+    let mut strictly_increasing = true;
     for (index, row) in candidate
         .refinement
         .positional_parameters
@@ -96,6 +97,9 @@ fn formal_places(
         {
             return Err("content provider input differs from the required carrier or position");
         }
+        if let Some((previous, _)) = places.last() {
+            strictly_increasing &= *previous < inputs[index].place;
+        }
         places.push((inputs[index].place, (actual.place, Vec::new())));
     }
     let (formal, carrier) = boundary
@@ -106,8 +110,11 @@ fn formal_places(
         .structural()
         .filter(|result| result.structural_type == carrier)
         .ok_or("content provider result has a different carrier")?;
+    if let Some((previous, _)) = places.last() {
+        strictly_increasing &= *previous < formal;
+    }
     places.push((formal, (actual.place, Vec::new())));
-    if places.len() > 1 {
+    if !strictly_increasing && places.len() > 1 {
         places.sort_unstable_by_key(|(formal, _)| *formal);
         if places.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err("content provider repeats a declared structural place");
