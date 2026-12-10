@@ -1,0 +1,284 @@
+// Unit tests for review_evidence policy rows and TerminalPermissionAcceptance
+// mirroring Rust tests in `package-manager/review/evidence/src/permission_acceptance.rs`.
+
+use {compiler_foundation}/semantic-records/source_selections.omg as ssel;
+use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+use policy_rows.omg as pr;
+use permission_acceptance.omg as pa;
+
+public data ReviewEvidenceTestBufs {
+    accepted: [|pa|::AcceptedPermissionRow; 8];
+    candidates: [|pr|::PackagePolicyRow; 8];
+    scratch_cand: [|pa|::AcceptedPermissionRow; 8];
+    scratch_acc: [|pa|::AcceptedPermissionRow; 8];
+    key_pool: [u8; 64];
+    text_pool: [u8; 256];
+}
+
+public data ReviewEvidenceTestFn = machine(bufs: @mutable ReviewEvidenceTestBufs) crashes? Trap terminates?;
+
+public machine with_review_evidence_bufs<const Test: ReviewEvidenceTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ReviewEvidenceTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine copy_bytes(
+    src: @[u8],
+    dst: @mutable [u8],
+    offset: u64
+) -> |pr|::TextRange
+    requires offset <= dst.length && src.length <= dst.length - offset
+    terminates?
+{
+    loop (src, dst, offset, 0u64);
+    |pr|::TextRange { start: offset, len: src.length }
+
+    machine loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        offset: u64,
+        idx: u64
+    )
+        requires offset <= dst.length && src.length <= dst.length - offset && idx <= src.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            true -> {
+                dst[offset + idx] = src[idx];
+                loop (src, dst, offset, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine pkg_key(
+    tag: u8
+) -> |sp|::PackageKeyIdentity
+    reaches none
+{
+    mutable d: [u8; 32];
+    d[0] = tag;
+    |sp|::PackageKeyIdentity { digest: d }
+}
+
+machine make_row(
+    kind: u8,
+    key_byte: u8,
+    key_offset: u64,
+    text: @[u8],
+    text_offset: u64,
+    key_pool: @mutable [u8],
+    text_pool: @mutable [u8]
+) -> |pr|::PackagePolicyRow
+    requires key_offset < key_pool.length && text_offset <= text_pool.length && text.length <= text_pool.length - text_offset
+    terminates?
+{
+    key_pool[key_offset] = key_byte;
+    let tr: |pr|::TextRange = copy_bytes(text, text_pool, text_offset);
+    |pr|::PackagePolicyRow {
+        kind: kind,
+        key_bytes: |pr|::TextRange { start: key_offset, len: 1u64 },
+        canonical_text: tr,
+        initial_requires_decision: true,
+        audit_recommended_when_present: true
+    }
+}
+
+public trait ReviewEvidenceTests {
+    machine run(
+        bufs: @mutable ReviewEvidenceTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public machine test_policy_row_predicates_and_subject_check(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _unused: u64 = bufs.key_pool.length;
+    assert_true(|pr|::row_kind_requires_runtime_consent(|pr|::ROW_KIND_TERMINAL_PERMISSION));
+    assert_true(|pr|::row_kind_requires_runtime_consent(|pr|::ROW_KIND_COMPONENT_ASSUMPTION));
+    assert_true(!|pr|::row_kind_requires_runtime_consent(|pr|::ROW_KIND_CALLABLE));
+    assert_true(|pr|::row_kind_retained_in_acceptance(|pr|::ROW_KIND_DOMAIN_ISSUANCE, false));
+    assert_true(!|pr|::row_kind_retained_in_acceptance(|pr|::ROW_KIND_CALLABLE, false));
+    assert_true(|pr|::row_kind_audit_recommended_on_change(|pr|::ROW_KIND_NATIVE_BINDING));
+    assert_true(!|pr|::row_kind_audit_recommended_on_change(|pr|::ROW_KIND_HEADER));
+
+    let root: |sp|::PackageKeyIdentity = pkg_key(1u8);
+    let other: |sp|::PackageKeyIdentity = pkg_key(2u8);
+    let header: |pa|::TerminalPermissionAcceptanceHeader = |pa|::TerminalPermissionAcceptanceHeader {
+        schema_version: |pr|::PACKAGE_POLICY_ROW_VERSION,
+        package: root,
+        target: |ssel|::TARGET_LINUX_X86_64
+    };
+    assert_true(|pa|::check_acceptance_subject(header, root, |ssel|::TARGET_LINUX_X86_64) == |pa|::ACCEPT_OK);
+    assert_true(|pa|::check_acceptance_subject(header, other, |ssel|::TARGET_LINUX_X86_64) == |pa|::ACCEPT_ERR_SUBJECT_MISMATCH);
+    assert_true(|pa|::check_acceptance_subject(header, root, |ssel|::TARGET_WINDOWS_X86_64) == |pa|::ACCEPT_ERR_SUBJECT_MISMATCH);
+
+    mutable old_header: |pa|::TerminalPermissionAcceptanceHeader = header;
+    old_header.schema_version = 11u16;
+    assert_true(|pa|::check_acceptance_subject(old_header, root, |ssel|::TARGET_LINUX_X86_64) == |pa|::ACCEPT_ERR_OBSOLETE_SCHEMA);
+}
+
+public machine test_runtime_consent_matches_across_lock_order(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors Rust `runtime_consent_matches_each_exact_coordinate_and_meaning_across_lock_order`.
+    let perm1: |pr|::PackagePolicyRow = make_row(
+        |pr|::ROW_KIND_TERMINAL_PERMISSION,
+        1u8,
+        0u64,
+        "terminal permission",
+        0u64,
+        @mutable bufs.key_pool[..],
+        @mutable bufs.text_pool[..]
+    );
+    let perm2: |pr|::PackagePolicyRow = make_row(
+        |pr|::ROW_KIND_TERMINAL_PERMISSION,
+        2u8,
+        1u64,
+        "second permission",
+        32u64,
+        @mutable bufs.key_pool[..],
+        @mutable bufs.text_pool[..]
+    );
+    let comp: |pr|::PackagePolicyRow = make_row(
+        |pr|::ROW_KIND_COMPONENT_ASSUMPTION,
+        3u8,
+        2u64,
+        "component premise",
+        64u64,
+        @mutable bufs.key_pool[..],
+        @mutable bufs.text_pool[..]
+    );
+    let callable: |pr|::PackagePolicyRow = make_row(
+        |pr|::ROW_KIND_CALLABLE,
+        4u8,
+        3u64,
+        "regular callable",
+        96u64,
+        @mutable bufs.key_pool[..],
+        @mutable bufs.text_pool[..]
+    );
+
+    // Lock order: [perm2, comp, perm1].
+    bufs.accepted[0] = |pa|::policy_row_accepted_entry(perm2, @bufs.key_pool[..]);
+    bufs.accepted[1] = |pa|::policy_row_accepted_entry(comp, @bufs.key_pool[..]);
+    bufs.accepted[2] = |pa|::policy_row_accepted_entry(perm1, @bufs.key_pool[..]);
+
+    // Candidate order: [comp, perm1, perm2] -> matches!
+    bufs.candidates[0] = comp;
+    bufs.candidates[1] = perm1;
+    bufs.candidates[2] = perm2;
+    let r1: |pa|::CompareRowsResult = |pa|::compare_permission_rows(
+        @bufs.accepted[0..3],
+        @bufs.text_pool[..],
+        @bufs.candidates[0..3],
+        @bufs.key_pool[..],
+        @bufs.text_pool[..],
+        @mutable bufs.scratch_cand[..],
+        @mutable bufs.scratch_acc[..]
+    );
+    assert_true(r1.status == |pa|::ACCEPT_OK);
+
+    // Extra non-consent Callable row is ignored -> still matches!
+    bufs.candidates[3] = callable;
+    let r2: |pa|::CompareRowsResult = |pa|::compare_permission_rows(
+        @bufs.accepted[0..3],
+        @bufs.text_pool[..],
+        @bufs.candidates[0..4],
+        @bufs.key_pool[..],
+        @bufs.text_pool[..],
+        @mutable bufs.scratch_cand[..],
+        @mutable bufs.scratch_acc[..]
+    );
+    assert_true(r2.status == |pa|::ACCEPT_OK);
+
+    // Missing one accepted permission -> ACCEPT_ERR_POLICY_DIFFERS.
+    bufs.candidates[0] = comp;
+    bufs.candidates[1] = perm2;
+    let r3: |pa|::CompareRowsResult = |pa|::compare_permission_rows(
+        @bufs.accepted[0..3],
+        @bufs.text_pool[..],
+        @bufs.candidates[0..2],
+        @bufs.key_pool[..],
+        @bufs.text_pool[..],
+        @mutable bufs.scratch_cand[..],
+        @mutable bufs.scratch_acc[..]
+    );
+    assert_true(r3.status == |pa|::ACCEPT_ERR_POLICY_DIFFERS);
+
+    // Changed component text -> ACCEPT_ERR_UNACCEPTED_COMPONENT pointing at row 0.
+    let diff_text: |pr|::PackagePolicyRow = make_row(
+        |pr|::ROW_KIND_COMPONENT_ASSUMPTION,
+        3u8,
+        4u64,
+        "different premise",
+        128u64,
+        @mutable bufs.key_pool[..],
+        @mutable bufs.text_pool[..]
+    );
+    bufs.candidates[0] = diff_text;
+    bufs.candidates[1] = perm1;
+    bufs.candidates[2] = perm2;
+    let r4: |pa|::CompareRowsResult = |pa|::compare_permission_rows(
+        @bufs.accepted[0..3],
+        @bufs.text_pool[..],
+        @bufs.candidates[0..3],
+        @bufs.key_pool[..],
+        @bufs.text_pool[..],
+        @mutable bufs.scratch_cand[..],
+        @mutable bufs.scratch_acc[..]
+    );
+    assert_true(r4.status == |pa|::ACCEPT_ERR_UNACCEPTED_COMPONENT && r4.unaccepted_component_count == 1u64 && r4.first_unaccepted_row_idx == 0u64);
+
+    // Changed component key digest -> ACCEPT_ERR_UNACCEPTED_COMPONENT.
+    let diff_key: |pr|::PackagePolicyRow = make_row(
+        |pr|::ROW_KIND_COMPONENT_ASSUMPTION,
+        4u8,
+        5u64,
+        "component premise",
+        160u64,
+        @mutable bufs.key_pool[..],
+        @mutable bufs.text_pool[..]
+    );
+    bufs.candidates[0] = diff_key;
+    let r5: |pa|::CompareRowsResult = |pa|::compare_permission_rows(
+        @bufs.accepted[0..3],
+        @bufs.text_pool[..],
+        @bufs.candidates[0..3],
+        @bufs.key_pool[..],
+        @bufs.text_pool[..],
+        @mutable bufs.scratch_cand[..],
+        @mutable bufs.scratch_acc[..]
+    );
+    assert_true(r5.status == |pa|::ACCEPT_ERR_UNACCEPTED_COMPONENT && r5.unaccepted_component_count == 1u64);
+}

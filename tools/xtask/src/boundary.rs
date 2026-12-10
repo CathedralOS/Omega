@@ -1567,7 +1567,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
     ),
     (
         "source/subsystems/package-manager",
-        &["omega", "compiler_foundation", "omega_source"],
+        &["omega", "wire", "compiler_foundation", "omega_source"],
         "omega_package_manager must not depend on compiler pipelines or interpreter",
     ),
 ];
@@ -1685,6 +1685,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "interpreter_numeric_imports",
     ),
     ("source/subsystems/package-manager", "omega_package_manager"),
+    (
+        "source/subsystems/package-manager/review/evidence",
+        "review_evidence",
+    ),
     ("source/foundation/bignum", "omega_bignum"),
     ("source/foundation/source-text", "omega_source_text"),
     ("source/foundation/wire", "wire"),
