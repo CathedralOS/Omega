@@ -1,0 +1,8 @@
+use replay_summaries_test.omg as rstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_replay_summaries" };
+    _ = builder.tests.group::<|rstest|::PsiSemanticsReplaySummariesTests::run>();
+}

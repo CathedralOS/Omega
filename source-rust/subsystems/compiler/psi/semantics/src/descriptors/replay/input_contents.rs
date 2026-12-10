@@ -13,6 +13,9 @@ pub(crate) fn retained_input_debts_indexed(
     types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
     parameters: &[StructuralParameterDeclaration],
 ) -> Option<Vec<DescriptorLifetimeDebt<DescriptorStoredOrigin>>> {
+    if parameters.is_empty() {
+        return Some(Vec::new());
+    }
     let mut debts = Vec::new();
     for (position, formal) in parameters.iter().enumerate() {
         let ty = types.find(formal.structural_type)?;
@@ -91,7 +94,8 @@ impl DescriptorSlotKind {
                 origins.push(if prefix.is_empty() {
                     DescriptorStoredOrigin::IncomingSlot { position, path }
                 } else {
-                    let mut steps = prefix.clone();
+                    let mut steps = Vec::with_capacity(prefix.len() + path.len());
+                    steps.extend_from_slice(&prefix);
                     steps.extend(path.into_iter().map(DescriptorContentsStep::Address));
                     DescriptorStoredOrigin::IncomingContents {
                         position,
@@ -120,7 +124,8 @@ impl DescriptorSlotKind {
                 else {
                     return None;
                 };
-                let mut steps = prefix.clone();
+                let mut steps = Vec::with_capacity(prefix.len() + path.len() + 1);
+                steps.extend_from_slice(&prefix);
                 steps.extend(path.into_iter().map(DescriptorContentsStep::Address));
                 steps.push(DescriptorContentsStep::any_element(element));
                 pending.push((element, steps, ancestors.clone()));
@@ -156,7 +161,8 @@ impl DescriptorSlotKind {
                 origins.push(if prefix.is_empty() {
                     DescriptorStoredOrigin::IncomingSlot { position, path }
                 } else {
-                    let mut steps = prefix.clone();
+                    let mut steps = Vec::with_capacity(prefix.len() + path.len());
+                    steps.extend_from_slice(&prefix);
                     steps.extend(path.into_iter().map(DescriptorContentsStep::Address));
                     DescriptorStoredOrigin::IncomingContents {
                         position,
@@ -184,7 +190,8 @@ impl DescriptorSlotKind {
                 else {
                     return None;
                 };
-                let mut steps = prefix.clone();
+                let mut steps = Vec::with_capacity(prefix.len() + path.len() + 1);
+                steps.extend_from_slice(&prefix);
                 steps.extend(path.into_iter().map(DescriptorContentsStep::Address));
                 steps.push(DescriptorContentsStep::any_element(element));
                 pending.push((element, steps, ancestors.clone()));

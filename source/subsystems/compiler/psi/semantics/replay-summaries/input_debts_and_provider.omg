@@ -1,0 +1,121 @@
+// 1:1 Omega port of input debt retention, symbolic array unknown-contents checks,
+// and provider invocation chain substitution from
+// `source-rust/subsystems/compiler/psi/semantics/src/descriptors/replay/{input_contents.rs, provider.rs}`.
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+public const UNKNOWN_OTHER: u64 = 0u64;
+public const UNKNOWN_SYMBOLIC_ARRAY: u64 = 1u64;
+
+public const SYM_APPEND_DIRECT: u64 = 0u64;
+public const SYM_EXPAND_ELEMENT: u64 = 1u64;
+public const SYM_REJECT: u64 = 2u64;
+
+public data InputDebtFlags [copy] {
+    add_direct_parameter_debt: bool;
+    collect_borrowed_contents: bool;
+}
+
+public data ProviderChain [copy] {
+    len: u64;
+    sites: [u64; 8];
+    dep_mask: u64;
+}
+
+// Mirrors `retained_input_debts_indexed` per-parameter debt selection.
+public machine retained_input_debt_flags(
+    access: u64,
+    is_view_descriptor: bool
+) -> InputDebtFlags {
+    InputDebtFlags {
+        add_direct_parameter_debt: access != ACCESS_OWNED && !is_view_descriptor,
+        collect_borrowed_contents: access != ACCESS_WRITE_ONLY
+    }
+}
+
+// Mirrors `input_contents_origins` handling of `unknown_contents` entries.
+public machine symbolic_array_unknown_check(
+    unknown_kind: u64,
+    formal_access: u64,
+    ends_with_unknown_contents: bool,
+    is_fixed_array: bool
+) -> u64 {
+    transition (unknown_kind != UNKNOWN_SYMBOLIC_ARRAY) {
+        true -> SYM_APPEND_DIRECT,
+        false -> {
+            let can_expand: bool = formal_access == ACCESS_SHARED && ends_with_unknown_contents && is_fixed_array;
+            transition (can_expand) {
+                true -> SYM_EXPAND_ELEMENT,
+                false -> SYM_REJECT
+            }
+        }
+    }
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    slot: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(slot == 0u64, val, arr[0u64]),
+        pick_u64(slot == 1u64, val, arr[1u64]),
+        pick_u64(slot == 2u64, val, arr[2u64]),
+        pick_u64(slot == 3u64, val, arr[3u64]),
+        pick_u64(slot == 4u64, val, arr[4u64]),
+        pick_u64(slot == 5u64, val, arr[5u64]),
+        pick_u64(slot == 6u64, val, arr[6u64]),
+        pick_u64(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+machine prepend_site_step(
+    src: [u64; 8],
+    src_len: u64,
+    idx: u64,
+    dst: [u64; 8]
+) -> [u64; 8]
+    requires src_len <= 7u64
+    requires idx <= 7u64
+    terminates by 7u64 - idx
+{
+    transition (idx >= src_len) {
+        true -> dst,
+        false -> {
+            let next_dst: [u64; 8] = set_u64_8(dst, idx + 1u64, src[idx]);
+            prepend_site_step(src, src_len, idx + 1u64, next_dst)
+        }
+    }
+}
+
+// Mirrors `substitute_provider_with_depth`: prepends caller site before callee
+// invocations and unions flattened substituted lifetime dependencies.
+public machine substitute_provider_chain(
+    caller_site: u64,
+    callee_chain: ProviderChain,
+    substituted_dep_mask: u64
+) -> ProviderChain
+    requires callee_chain.len <= 7u64
+{
+    let init: [u64; 8] = [caller_site, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let merged: [u64; 8] = prepend_site_step(callee_chain.sites, callee_chain.len, 0u64, init);
+    ProviderChain {
+        len: callee_chain.len + 1u64,
+        sites: merged,
+        dep_mask: substituted_dep_mask
+    }
+}
