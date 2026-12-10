@@ -16,7 +16,7 @@ impl PartialEq for ProofRule {
     }
 }
 
-fn is_leaf_rule(rule: &ProofRule) -> bool {
+const fn is_leaf_rule(rule: &ProofRule) -> bool {
     matches!(
         rule,
         ProofRule::IntegerFloatExact
@@ -209,19 +209,21 @@ fn proof_nodes_equal(left: &ProofNode, right: &ProofNode) -> bool {
     if std::ptr::eq(left, right) {
         return true;
     }
-    let mut stack = vec![(left, right)];
-    while let Some((left, right)) = stack.pop() {
-        if std::ptr::eq(left, right) {
-            continue;
-        }
-        if left.conclusion != right.conclusion {
-            return false;
-        }
-        if !compare_rules_step(&left.rule, &right.rule, &mut stack) {
-            return false;
-        }
+    if left.conclusion != right.conclusion {
+        return false;
     }
-    true
+    proof_rules_equal(&left.rule, &right.rule)
+}
+
+#[inline]
+fn push_pair<'a>(
+    stack: &mut Vec<(&'a ProofNode, &'a ProofNode)>,
+    left: &'a Arc<ProofNode>,
+    right: &'a Arc<ProofNode>,
+) {
+    if !Arc::ptr_eq(left, right) {
+        stack.push((left, right));
+    }
 }
 
 fn proof_rules_equal(left: &ProofRule, right: &ProofRule) -> bool {
@@ -266,12 +268,12 @@ fn compare_rules_step<'a>(
         ) => {
             match (left_computed, right_computed) {
                 (Some(left_computed), Some(right_computed)) => {
-                    stack.push((left_computed, right_computed));
+                    push_pair(stack, left_computed, right_computed);
                 }
                 (None, None) => {}
                 _ => return false,
             }
-            stack.push((left_premise, right_premise));
+            push_pair(stack, left_premise, right_premise);
             true
         }
         (
@@ -288,13 +290,9 @@ fn compare_rules_step<'a>(
                 return false;
             }
             for (left_eq, right_eq) in left_equalities.iter().zip(right_equalities.iter()).rev() {
-                if !Arc::ptr_eq(left_eq, right_eq) {
-                    stack.push((left_eq, right_eq));
-                }
+                push_pair(stack, left_eq, right_eq);
             }
-            if !Arc::ptr_eq(left_premise, right_premise) {
-                stack.push((left_premise, right_premise));
-            }
+            push_pair(stack, left_premise, right_premise);
             true
         }
         (
@@ -343,7 +341,7 @@ fn compare_rules_step<'a>(
                 order: right_premise,
             },
         ) => {
-            stack.push((left_premise, right_premise));
+            push_pair(stack, left_premise, right_premise);
             true
         }
         (ProofRule::Primitive(left), ProofRule::Primitive(right)) => left == right,
@@ -361,7 +359,7 @@ fn compare_rules_step<'a>(
                 return false;
             }
             for (left_node, right_node) in left.iter().zip(right.iter()).rev() {
-                stack.push((left_node, right_node));
+                push_pair(stack, left_node, right_node);
             }
             true
         }
@@ -378,9 +376,7 @@ fn compare_rules_step<'a>(
             if left_index != right_index {
                 return false;
             }
-            if !Arc::ptr_eq(left_conj, right_conj) {
-                stack.push((left_conj, right_conj));
-            }
+            push_pair(stack, left_conj, right_conj);
             true
         }
         (
@@ -396,7 +392,7 @@ fn compare_rules_step<'a>(
             if left_index != right_index {
                 return false;
             }
-            stack.push((left_disjunct, right_disjunct));
+            push_pair(stack, left_disjunct, right_disjunct);
             true
         }
         (
@@ -414,9 +410,9 @@ fn compare_rules_step<'a>(
             }
             for (left_branch, right_branch) in left_branches.iter().zip(right_branches.iter()).rev()
             {
-                stack.push((left_branch, right_branch));
+                push_pair(stack, left_branch, right_branch);
             }
-            stack.push((left_disj, right_disj));
+            push_pair(stack, left_disj, right_disj);
             true
         }
         (
@@ -499,8 +495,8 @@ fn compare_rules_step<'a>(
                 middle_to_right: right_b,
             },
         ) => {
-            stack.push((left_b, right_b));
-            stack.push((left_a, right_a));
+            push_pair(stack, left_b, right_b);
+            push_pair(stack, left_a, right_a);
             true
         }
         (
@@ -516,7 +512,7 @@ fn compare_rules_step<'a>(
             if left_addend != right_addend {
                 return false;
             }
-            stack.push((left_relation, right_relation));
+            push_pair(stack, left_relation, right_relation);
             true
         }
         (
@@ -531,9 +527,9 @@ fn compare_rules_step<'a>(
                 order: right_order,
             },
         ) => {
-            stack.push((left_order, right_order));
-            stack.push((left_larger, right_larger));
-            stack.push((left_smaller, right_smaller));
+            push_pair(stack, left_order, right_order);
+            push_pair(stack, left_larger, right_larger);
+            push_pair(stack, left_smaller, right_smaller);
             true
         }
         (
@@ -551,8 +547,8 @@ fn compare_rules_step<'a>(
             if left_endpoint != right_endpoint {
                 return false;
             }
-            stack.push((left_equality, right_equality));
-            stack.push((left_relation, right_relation));
+            push_pair(stack, left_equality, right_equality);
+            push_pair(stack, left_relation, right_relation);
             true
         }
         (
@@ -568,7 +564,7 @@ fn compare_rules_step<'a>(
             if left_witness != right_witness {
                 return false;
             }
-            stack.push((left_root, right_root));
+            push_pair(stack, left_root, right_root);
             true
         }
         (
@@ -598,8 +594,8 @@ fn compare_rules_step<'a>(
             if left_axiom != right_axiom {
                 return false;
             }
-            stack.push((left_b, right_b));
-            stack.push((left_a, right_a));
+            push_pair(stack, left_b, right_b);
+            push_pair(stack, left_a, right_a);
             true
         }
         (
@@ -615,7 +611,7 @@ fn compare_rules_step<'a>(
             if left_witness != right_witness {
                 return false;
             }
-            stack.push((left_root, right_root));
+            push_pair(stack, left_root, right_root);
             true
         }
         (

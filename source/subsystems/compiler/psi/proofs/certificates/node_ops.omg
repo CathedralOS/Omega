@@ -1,0 +1,250 @@
+// Port of `source-rust/subsystems/compiler/psi/proofs/certificates/node_ops.rs`.
+// Iterative, pointer/index-identity-short-circuiting equality and DAG walk over proof nodes.
+
+use certificates.omg as cert;
+
+data PairStack [copy] {
+    left: [u64; 128];
+    right: [u64; 128];
+    len: u64;
+}
+
+machine push_pair(
+    st: @mutable PairStack,
+    l: u64,
+    r: u64
+) -> bool {
+    transition l == r {
+        true -> true,
+        false -> {
+            let n: u64 = st.len;
+            transition n < 128u64 {
+                false -> false,
+                true -> {
+                    st.left[n] = l;
+                    st.right[n] = r;
+                    st.len = n + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine push_optional_pair(
+    st: @mutable PairStack,
+    l: u64,
+    r: u64
+) -> bool {
+    let l_none: bool = l == |cert|::NO_CHILD;
+    let r_none: bool = r == |cert|::NO_CHILD;
+    transition l_none && r_none {
+        true -> true,
+        false -> {
+            transition l_none || r_none {
+                true -> false,
+                false -> push_pair(st, l, r)
+            }
+        }
+    }
+}
+
+machine push_children_slice_step(
+    children: @[u64],
+    l_start: u64,
+    r_start: u64,
+    remaining: u64,
+    st: @mutable PairStack
+) -> bool
+    requires l_start <= children.length
+    requires remaining <= children.length - l_start
+    requires r_start <= children.length
+    requires remaining <= children.length - r_start
+    terminates?
+{
+    transition remaining == 0u64 {
+        true -> true,
+        false -> {
+            let off: u64 = remaining - 1u64;
+            let lc: u64 = children[l_start + off];
+            let rc: u64 = children[r_start + off];
+            transition push_pair(st, lc, rc) {
+                false -> false,
+                true -> push_children_slice_step(children, l_start, r_start, off, st)
+            }
+        }
+    }
+}
+
+machine push_children_slice(
+    children: @[u64],
+    l_start: u64,
+    l_len: u64,
+    r_start: u64,
+    r_len: u64,
+    st: @mutable PairStack
+) -> bool
+    terminates?
+{
+    transition l_len != r_len {
+        true -> false,
+        false -> {
+            transition l_len == 0u64 {
+                true -> true,
+                false -> {
+                    transition l_start <= children.length {
+                        false -> false,
+                        true -> {
+                            transition l_len <= children.length - l_start {
+                                false -> false,
+                                true -> {
+                                    transition r_start <= children.length {
+                                        false -> false,
+                                        true -> {
+                                            transition l_len <= children.length - r_start {
+                                                false -> false,
+                                                true -> push_children_slice_step(children, l_start, r_start, l_len, st)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_rules_step(
+    l: |cert|::ProofNode,
+    r: |cert|::ProofNode,
+    children: @[u64],
+    st: @mutable PairStack
+) -> bool
+    terminates?
+{
+    transition l.rule_kind != r.rule_kind || l.aux0 != r.aux0 || l.aux1 != r.aux1 {
+        true -> false,
+        false -> {
+            transition |cert|::is_leaf_rule(l.rule_kind) {
+                true -> true,
+                false -> {
+                    transition push_children_slice(children, l.children_start, l.children_len, r.children_start, r.children_len, st) {
+                        false -> false,
+                        true -> {
+                            transition push_optional_pair(st, l.child2, r.child2) {
+                                false -> false,
+                                true -> {
+                                    transition push_optional_pair(st, l.child1, r.child1) {
+                                        false -> false,
+                                        true -> push_optional_pair(st, l.child0, r.child0)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine equal_loop(
+    nodes: @[|cert|::ProofNode],
+    nodes_len: u64,
+    children: @[u64],
+    st: @mutable PairStack,
+    fuel: u64
+) -> bool
+    requires nodes_len <= nodes.length
+    terminates?
+{
+    let n: u64 = st.len;
+    transition n == 0u64 {
+        true -> true,
+        false -> {
+            transition fuel == 0u64 {
+                true -> false,
+                false -> {
+                    transition n <= 128u64 {
+                        false -> false,
+                        true -> {
+                            let top: u64 = n - 1u64;
+                            let li: u64 = st.left[top];
+                            let ri: u64 = st.right[top];
+                            st.len = top;
+                            transition li == ri {
+                                true -> equal_loop(nodes, nodes_len, children, st, fuel - 1u64),
+                                false -> {
+                                    transition li < nodes_len {
+                                        false -> false,
+                                        true -> {
+                                            transition ri < nodes_len {
+                                                false -> false,
+                                                true -> {
+                                                    let ln: |cert|::ProofNode = nodes[li];
+                                                    let rn: |cert|::ProofNode = nodes[ri];
+                                                    transition ln.conclusion_id != rn.conclusion_id {
+                                                        true -> false,
+                                                        false -> {
+                                                            transition compare_rules_step(ln, rn, children, st) {
+                                                                false -> false,
+                                                                true -> equal_loop(nodes, nodes_len, children, st, fuel - 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `node_ops.rs::proof_nodes_equal`: short-circuits on identity and conclusion before touching the stack.
+public machine proof_nodes_equal(
+    nodes: @[|cert|::ProofNode],
+    nodes_len: u64,
+    children: @[u64],
+    left_idx: u64,
+    right_idx: u64
+) -> bool
+    requires nodes_len <= nodes.length
+    terminates?
+{
+    transition left_idx == right_idx {
+        true -> true,
+        false -> {
+            transition left_idx < nodes_len {
+                false -> false,
+                true -> {
+                    transition right_idx < nodes_len {
+                        false -> false,
+                        true -> {
+                            let ln: |cert|::ProofNode = nodes[left_idx];
+                            let rn: |cert|::ProofNode = nodes[right_idx];
+                            transition ln.conclusion_id != rn.conclusion_id {
+                                true -> false,
+                                false -> {
+                                    mutable st: PairStack;
+                                    transition compare_rules_step(ln, rn, children, @mutable st) {
+                                        false -> false,
+                                        true -> equal_loop(nodes, nodes_len, children, @mutable st, 4096u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

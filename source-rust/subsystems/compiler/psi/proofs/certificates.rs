@@ -37,7 +37,7 @@ pub(crate) mod admission {
 
     impl<Proof> CertificateEnvelope<Proof> {
         /// Verification reads the proof; the stored envelope keeps owning it.
-        pub fn as_ref(&self) -> CertificateEnvelope<&Proof> {
+        pub const fn as_ref(&self) -> CertificateEnvelope<&Proof> {
             CertificateEnvelope {
                 identity: self.identity,
                 proof_system_marker: self.proof_system_marker,
@@ -64,7 +64,7 @@ pub(crate) mod admission {
     }
 
     impl<Proof> EvidenceRoute<Proof> {
-        pub fn as_ref(&self) -> EvidenceRoute<&Proof> {
+        pub const fn as_ref(&self) -> EvidenceRoute<&Proof> {
             match self {
                 Self::KernelDerived(judgment) => EvidenceRoute::KernelDerived(*judgment),
                 Self::CertificateDerived(certificate) => {
