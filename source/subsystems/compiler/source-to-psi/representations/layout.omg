@@ -1371,22 +1371,9 @@ public machine lookup_decl_qual_or_scoped(
     terminates?
 {
     let qn: NameArgsSpan = strip_qual_span(src, s, l);
-    let d_qual: u64 = match qn.args_l > 0 && afid > 0 {
+    transition qn.args_l > 0 && afid > 0 {
         true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.args_s, qn.args_l, qn.name_s, qn.name_l, want_kind),
-        _ -> 0
-    };
-    let d_any_file: u64 = match d_qual == 0 && qn.args_l > 0 {
-        true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, want_kind, false, qn.name_s, qn.name_l),
-        _ -> 0
-    };
-    let d_scoped: u64 = match d_qual == 0 && qn.args_l == 0 {
-        true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, want_kind, false, qn.name_s, qn.name_l),
-        _ -> 0
-    };
-    transition {
-        d_qual > 0 -> d_qual,
-        d_any_file > 0 -> d_any_file,
-        _ -> d_scoped
+        _ -> |arena|::lookup_decl_scoped(src, prog, 0, afid, want_kind, false, qn.name_s, qn.name_l)
     }
 }
 
