@@ -2081,7 +2081,10 @@ public machine resolve_receiver_record(
     let d: |ptab|::Decl = prog.decls[entry];
     let formal: u64 = d.first_param;
     transition formal > 0 && formal < |arena|::MAX_PARAMS {
-        true -> resolve_formal(src, prog, entry, prog.params[formal]),
+        true -> {
+            let parameter: |ptab|::Param = prog.params[formal];
+            resolve_formal(src, prog, entry, parameter)
+        },
         _ -> BuildReceiverRecord::InvalidSource
     }
 }
