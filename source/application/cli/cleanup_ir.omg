@@ -679,7 +679,7 @@ public machine rewrite_psi_mod_nat_ffi(
         };
         let service: u64 = match {
             sym == |sa_cor|::NAT_SYM_LLDIV ->
-                match is_division_signature(prog, pm.op_arg0[o], pm.op_res_ty[o]) {
+                match is_division_result(prog, pm.op_res_ty[o]) {
                     true -> |pw_cod|::HOST_SVC_FOREIGN_LLDIV,
                     _ -> 0
                 },
@@ -716,33 +716,15 @@ public machine rewrite_psi_mod_nat_ffi(
 }
 
 // The C carrier of lldiv has two signed 64-bit fields at offsets 0 and 8.
-machine is_division_signature(
+machine is_division_result(
     prog: @|pops|::ProgramArena,
-    req: u64,
     result_ty: u16
 ) -> bool
     terminates?
 {
-    transition req > 0 && req < |arena|::MAX_DECLS && |fir|::is_data_type(result_ty) {
-        true -> check_parameters(prog, req, |fir|::data_decl_id(result_ty)),
+    transition |fir|::is_data_type(result_ty) {
+        true -> check_record(prog, |fir|::data_decl_id(result_ty)),
         _ -> false
-    }
-    machine check_parameters(
-        prog: @|pops|::ProgramArena,
-        req: u64,
-        result_decl: u64
-    ) -> bool
-        requires req < |arena|::MAX_DECLS
-        terminates?
-    {
-        let sig: |ptab|::Decl = prog.decls[req];
-        let p: u64 = sig.first_param;
-        transition sig.param_count == 2 && p < |arena|::MAX_PARAMS - 1 {
-            true -> {
-                prog.params[p].type_id == |fir|::TY_I64 && prog.params[p + 1].type_id == |fir|::TY_I64 && check_record(prog, result_decl)
-            },
-            _ -> false
-        }
     }
     machine check_record(
         prog: @|pops|::ProgramArena,
