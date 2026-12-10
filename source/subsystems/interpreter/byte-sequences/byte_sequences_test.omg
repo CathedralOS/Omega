@@ -1,0 +1,148 @@
+// Unit tests for interpreter byte sequences: storage budgets, direct copy &
+// concat, view subslice/CoW, and contiguous/cell byte reads.
+
+use storage.omg as st;
+use byte_sequences.omg as bs;
+use read.omg as rd;
+
+public trait InterpreterByteSequencesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_storage_budget_replace_and_concat()
+    satisfies InterpreterByteSequencesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors `staged_growth_shares_the_budget_and_refuses_without_replacing_contents`.
+    let init: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 0u64, peak_bytes: 0u64, limit_bytes: 8u64 };
+    let abc: [u8; 3] = [97u8, 98u8, 99u8];
+    mutable buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let c1: |st|::StorageCopyResult = |st|::storage_copy_into(init, @abc[..], 3u64, @mutable buf[..]);
+    assert_true(c1.status == |st|::BS_OK && c1.new_len == 3u64 && c1.ledger.live_bytes == 3u64);
+
+    // Sibling reserves 4 bytes -> live=7, limit=8.
+    let sib: |st|::BudgetOpResult = |st|::budget_grow(c1.ledger, 4u64);
+    assert_true(sib.status == |st|::BS_OK && sib.ledger.live_bytes == 7u64);
+
+    // Replace with 5 bytes fails without altering contents or live budget.
+    let five: [u8; 5] = [49u8, 50u8, 51u8, 52u8, 53u8];
+    let r_fail: |st|::StorageCopyResult = |st|::storage_replace_into(sib.ledger, c1.new_len, @five[..], 5u64, @mutable buf[..]);
+    assert_true(r_fail.status == |st|::BS_ERR_BUDGET_EXCEEDED && r_fail.new_len == 3u64 && r_fail.ledger.live_bytes == 7u64);
+    assert_true(buf[0u64] == 97u8 && buf[1u64] == 98u8 && buf[2u64] == 99u8);
+
+    // Drop sibling -> live=3; now replace with 5 bytes succeeds (live=5).
+    let after_drop: |st|::BudgetOpResult = |st|::budget_shrink(r_fail.ledger, 4u64);
+    assert_true(after_drop.status == |st|::BS_OK && after_drop.ledger.live_bytes == 3u64);
+    let r_ok: |st|::StorageCopyResult = |st|::storage_replace_into(after_drop.ledger, 3u64, @five[..], 5u64, @mutable buf[..]);
+    assert_true(r_ok.status == |st|::BS_OK && r_ok.new_len == 5u64 && r_ok.ledger.live_bytes == 5u64);
+    assert_true(buf[0u64] == 49u8 && buf[4u64] == 53u8);
+
+    // Shrink to 1 byte releases 4 bytes of budget (live=1).
+    let one: [u8; 1] = [120u8];
+    let r_shrink: |st|::StorageCopyResult = |st|::storage_replace_into(r_ok.ledger, r_ok.new_len, @one[..], 1u64, @mutable buf[..]);
+    assert_true(r_shrink.status == |st|::BS_OK && r_shrink.new_len == 1u64 && r_shrink.ledger.live_bytes == 1u64);
+
+    // Direct concatenation without pre-zeroing.
+    let left: [u8; 2] = [10u8, 20u8];
+    let right: [u8; 3] = [30u8, 40u8, 50u8];
+    mutable cat: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let cat_res: |st|::StorageCopyResult = |st|::storage_concat_into(r_shrink.ledger, 6u64, @left[..], 2u64, @right[..], 3u64, @mutable cat[..]);
+    assert_true(cat_res.status == |st|::BS_OK && cat_res.new_len == 5u64 && cat_res.ledger.live_bytes == 6u64);
+    assert_true(cat[0u64] == 10u8 && cat[1u64] == 20u8 && cat[2u64] == 30u8 && cat[4u64] == 50u8);
+}
+
+machine test_view_subslice_cow_and_coordinates()
+    satisfies InterpreterByteSequencesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors `copy_on_write_reserves_the_overlapping_window_before_mutation`.
+    mutable backing: [u8; 4] = [97u8, 98u8, 99u8, 100u8];
+    mutable cow_buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let orig: |bs|::ByteSequenceViewMeta = |bs|::ByteSequenceViewMeta {
+        backing_id: 1u64,
+        has_namespace: true,
+        exposure_namespace: 11u64,
+        backing_len: 4u64,
+        window_start: 0u64,
+        window_end: 4u64,
+        ref_count: 2u64,
+        has_descriptor_home: true,
+        home_identity: 7u64,
+        home_type: 9u64,
+        has_original_array: false,
+        array_offset: 0u64,
+        array_len: 0u64
+    };
+    let sub: |bs|::SubsliceResult = |bs|::view_subslice(orig, 1u64, 3u64);
+    assert_true(sub.status == |st|::BS_OK && |bs|::view_len(sub.view) == 2u64 && !sub.view.has_descriptor_home);
+
+    let coord: |bs|::AddressCoordinateResult = |bs|::view_storage_address_coordinate(sub.view, 1u64);
+    assert_true(coord.valid && coord.namespace_id == 11u64 && coord.byte_index == 2u64);
+
+    // Limit=5, live=4: CoW of 2-byte window fails without mutating backing.
+    let tight: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 4u64, peak_bytes: 4u64, limit_bytes: 5u64 };
+    let fail_cow: |bs|::ReplaceByteResult = |bs|::view_replace_byte(tight, sub.view, @mutable backing[..], @mutable cow_buf[..], 2u64, 0u64, 88u8);
+    assert_true(fail_cow.status == |st|::BS_ERR_BUDGET_EXCEEDED && backing[1u64] == 98u8 && fail_cow.ledger.live_bytes == 4u64);
+
+    // Limit=6, live=4: CoW succeeds (live=6), then unique in-place mutation allocates 0 (live stays 6).
+    let room: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 4u64, peak_bytes: 4u64, limit_bytes: 6u64 };
+    let ok_cow: |bs|::ReplaceByteResult = |bs|::view_replace_byte(room, sub.view, @mutable backing[..], @mutable cow_buf[..], 2u64, 0u64, 88u8);
+    assert_true(ok_cow.status == |st|::BS_OK && ok_cow.copied_on_write && ok_cow.ledger.live_bytes == 6u64);
+    assert_true(backing[1u64] == 98u8 && cow_buf[0u64] == 88u8 && cow_buf[1u64] == 99u8);
+
+    mutable dummy: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let uniq: |bs|::ReplaceByteResult = |bs|::view_replace_byte(ok_cow.ledger, ok_cow.view, @mutable cow_buf[..], @mutable dummy[..], 3u64, 1u64, 89u8);
+    assert_true(uniq.status == |st|::BS_OK && !uniq.copied_on_write && uniq.ledger.live_bytes == 6u64);
+    assert_true(cow_buf[0u64] == 88u8 && cow_buf[1u64] == 89u8);
+}
+
+machine test_byte_read_contiguous_and_cells()
+    satisfies InterpreterByteSequencesTests::run
+    crashes? Trap
+    terminates?
+{
+    let backing: [u8; 4] = [4u8, 8u8, 15u8, 16u8];
+    let cells: [|rd|::ScalarByteCell; 4] = [
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 4u64 },
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 8u64 },
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 15u64 },
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 16u64 }
+    ];
+    assert_true(|rd|::validate_cells_window(@cells[..], 1u64, 3u64));
+    assert_true(|rd|::contiguous_bytes_equal_loop(@backing[..], 1u64, @backing[..], 1u64, 2u64, 0u64));
+    assert_true(|rd|::contiguous_equals_cells_loop(@backing[..], 1u64, @cells[..], 1u64, 2u64, 0u64));
+
+    mutable out: [u8; 2] = [0u8, 0u8];
+    assert_true(|rd|::copy_cells_to(@cells[..], 1u64, 2u64, @mutable out[..]) == |st|::BS_OK);
+    assert_true(out[0u64] == 8u8 && out[1u64] == 15u8);
+
+    // Out-of-range scalar cell (>255) rejected on whole-window validation.
+    let bad_cells: [|rd|::ScalarByteCell; 2] = [
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 8u64 },
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 256u64 }
+    ];
+    assert_true(!|rd|::validate_cells_window(@bad_cells[..], 0u64, 2u64));
+
+    // Component byte loan window validation.
+    assert_true(|rd|::validate_component_loan_window(16u64, 4u64, 2u64, 10u64));
+    assert_true(!|rd|::validate_component_loan_window(16u64, 4u64, 2u64, 11u64));
+}

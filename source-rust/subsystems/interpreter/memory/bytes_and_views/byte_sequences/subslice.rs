@@ -33,9 +33,8 @@ impl TerminalExecution<'_> {
         let binding = self.byte_descriptor_binding(source, &source_value)?;
         let source_length = self.byte_descriptor_length(&binding, &source_value)?;
         let machine = self.program.verified_machine(self.current_machine)?;
-        if !machine.structural_places.iter().any(|place| {
-            place.id == result.place
-                && place.kind.as_operation_result() == Some((operation.id, result.structural_type))
+        if !machine.structural_place(result.place).is_some_and(|place| {
+            place.kind.as_operation_result() == Some((operation.id, result.structural_type))
         }) || !matches!(
             self.structural_types().get(&result.structural_type),
             Some(declaration)
@@ -189,11 +188,16 @@ impl TerminalExecution<'_> {
                     return Err(malformed());
                 }
                 if access == StructuralAccess::MutableBorrow {
-                    let mut referent = referent.clone();
-                    referent.path = array.referent.path.clone();
-                    referent
-                        .path
-                        .push(terminal_psi::StructuralPathSegment::FixedRange { start, end });
+                    let mut path = Vec::with_capacity(array.referent.path.len() + 1);
+                    path.extend_from_slice(&array.referent.path);
+                    path.push(terminal_psi::StructuralPathSegment::FixedRange { start, end });
+                    let referent = TerminalStructuralValue {
+                        opaque_identity: referent.opaque_identity,
+                        structural_type: referent.structural_type,
+                        qualifications: referent.qualifications.clone(),
+                        projected_qualifications: referent.projected_qualifications.clone(),
+                        path,
+                    };
                     let narrowed = ByteSequenceBinding::MutableArray {
                         array: array.clone(),
                         array_type: *array_type,

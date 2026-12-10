@@ -77,48 +77,65 @@ impl TerminalExecution<'_> {
         } else {
             0
         };
-        let cells = ScalarArrayStorage::collect(
-            count,
-            (window.offset..end).map(|index| match array.home {
+        let cells = if count == 0 {
+            ScalarArrayStorage::collect(0, std::iter::empty(), account.as_ref())?
+        } else {
+            match array.home {
                 ArrayStorageHome::Component => {
-                    let mut original = self
-                        .component_byte_arrays
-                        .require(&array.referent)?
+                    let backing = self.component_byte_arrays.require(&array.referent)?;
+                    let slice = backing
                         .cells
                         .cells()
-                        .get(index)
-                        .ok_or(malformed())?
-                        .clone();
-                    scope.lend(&mut original, access)
+                        .get(window.offset..end)
+                        .ok_or(malformed())?;
+                    ScalarArrayStorage::collect(
+                        count,
+                        slice.iter().map(|cell| {
+                            let mut original = cell.clone();
+                            scope.lend(&mut original, access)
+                        }),
+                        account.as_ref(),
+                    )?
                 }
                 ArrayStorageHome::Runtime => {
                     let bytes = self
                         .structural_byte_storage
                         .get_mut(&array.referent)
                         .ok_or(malformed())?;
-                    let (value, backing) = bytes.capture_scalar(index)?;
-                    let mut original = match backing {
-                        Some(backing) => ScalarCell::resident(value, backing)?,
-                        None => ScalarCell::Local(value),
-                    };
-                    let loan = scope.lend(&mut original, access)?;
-                    bytes.prepare_resident_install(index, &original, account.as_ref())?;
-                    bytes.install_resident(index, original)?;
-                    Ok(loan)
+                    ScalarArrayStorage::collect(
+                        count,
+                        (window.offset..end).map(|index| {
+                            let (value, backing) = bytes.capture_scalar(index)?;
+                            let mut original = match backing {
+                                Some(backing) => ScalarCell::resident(value, backing)?,
+                                None => ScalarCell::Local(value),
+                            };
+                            let loan = scope.lend(&mut original, access)?;
+                            bytes.prepare_resident_install(index, &original, account.as_ref())?;
+                            bytes.install_resident(index, original)?;
+                            Ok(loan)
+                        }),
+                        account.as_ref(),
+                    )?
                 }
                 ArrayStorageHome::Frame { depth, place, .. } => {
-                    let index = base.checked_add(index).ok_or(malformed())?;
                     let bytes = frame_field_mut!(self, depth, scalar_array_values)
                         .backing_mut(&place)
                         .ok_or(malformed())?;
-                    let mut original = bytes.cell(index).ok_or(malformed())?.clone();
-                    let loan = scope.lend(&mut original, access)?;
-                    bytes.install_resident(index, original)?;
-                    Ok(loan)
+                    ScalarArrayStorage::collect(
+                        count,
+                        (window.offset..end).map(|index| {
+                            let index = base.checked_add(index).ok_or(malformed())?;
+                            let mut original = bytes.cell(index).ok_or(malformed())?.clone();
+                            let loan = scope.lend(&mut original, access)?;
+                            bytes.install_resident(index, original)?;
+                            Ok(loan)
+                        }),
+                        account.as_ref(),
+                    )?
                 }
-            }),
-            account.as_ref(),
-        )?;
+            }
+        };
         Ok(ComponentByteArray {
             cells: Rc::new(cells),
             first,

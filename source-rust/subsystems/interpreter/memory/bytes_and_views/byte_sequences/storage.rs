@@ -15,7 +15,7 @@ impl AsRef<[u8]> for ByteSequenceStorage {
 }
 
 impl ByteSequenceStorage {
-    pub(crate) fn zeroed(
+    fn allocate_unfilled(
         length: usize,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<Self, TerminalInterpretError> {
@@ -31,7 +31,6 @@ impl ByteSequenceStorage {
                 reason: reason.to_string(),
             }
         })?;
-        bytes.resize(length, 0);
         Ok(Self {
             bytes,
             lease,
@@ -39,12 +38,33 @@ impl ByteSequenceStorage {
         })
     }
 
+    pub(crate) fn zeroed(
+        length: usize,
+        account: Option<&EvaluationInvocationAccount>,
+    ) -> Result<Self, TerminalInterpretError> {
+        let mut storage = Self::allocate_unfilled(length, account)?;
+        storage.bytes.resize(length, 0);
+        Ok(storage)
+    }
+
     pub(crate) fn copy(
         bytes: &[u8],
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<Self, TerminalInterpretError> {
-        let mut storage = Self::zeroed(bytes.len(), account)?;
-        storage.bytes.copy_from_slice(bytes);
+        let mut storage = Self::allocate_unfilled(bytes.len(), account)?;
+        storage.bytes.extend_from_slice(bytes);
+        Ok(storage)
+    }
+
+    pub(crate) fn concat(
+        left: &[u8],
+        right: &[u8],
+        account: Option<&EvaluationInvocationAccount>,
+    ) -> Result<Self, TerminalInterpretError> {
+        let length = left.len().checked_add(right.len()).ok_or(malformed())?;
+        let mut storage = Self::allocate_unfilled(length, account)?;
+        storage.bytes.extend_from_slice(left);
+        storage.bytes.extend_from_slice(right);
         Ok(storage)
     }
 
@@ -100,10 +120,10 @@ impl ByteSequenceStorage {
         values: impl IntoIterator<Item = Result<u8, TerminalInterpretError>>,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<Self, TerminalInterpretError> {
-        let mut storage = Self::zeroed(length, account)?;
+        let mut storage = Self::allocate_unfilled(length, account)?;
         let mut values = values.into_iter();
-        for byte in &mut storage.bytes {
-            *byte = values.next().ok_or(malformed())??;
+        for _ in 0..length {
+            storage.bytes.push(values.next().ok_or(malformed())??);
         }
         if values.next().is_some() {
             return Err(malformed());
