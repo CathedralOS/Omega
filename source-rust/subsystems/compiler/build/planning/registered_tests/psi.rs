@@ -7,7 +7,6 @@ use product_publication::{
     CompletedProduct, LoadedPsiProgram, RetainedPsiProgram, SpilledPsiProgram,
 };
 use source_compiler::registered_tests::{TestExpectations, TestInvocationInputs};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use target::TargetProfile;
 use terminal_runtime::{
@@ -489,13 +488,13 @@ fn validate_windows_private_path(path: &[u8]) -> Result<std::path::PathBuf, Engi
 fn collect_windows_private_files(
     directory: platform_custody::temporary_directory::TemporaryDirectory,
     expected: &TestExpectations,
-) -> Result<BTreeMap<Vec<u8>, FileObservation>, EngineError> {
+) -> Result<Vec<(Vec<u8>, FileObservation)>, EngineError> {
     use std::io::Read;
     use std::os::windows::fs::MetadataExt;
 
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     let mut remaining = TEST_FILE_CAPTURE_BYTES;
-    let mut observed = BTreeMap::new();
+    let mut observed = Vec::with_capacity(expected.files.len());
     for path in expected.files.keys() {
         let relative = validate_windows_private_path(path).map_err(|err| match err {
             EngineError::Failed(reason)
@@ -547,7 +546,7 @@ fn collect_windows_private_files(
             }
         }
         if absent {
-            observed.insert(path.clone(), FileObservation::Absent);
+            observed.push((path.clone(), FileObservation::Absent));
             continue;
         }
         let file = std::fs::File::open(&current).map_err(|error| {
@@ -584,7 +583,7 @@ fn collect_windows_private_files(
                     .into(),
             )
         })?;
-        observed.insert(path.clone(), FileObservation::Present(bytes));
+        observed.push((path.clone(), FileObservation::Present(bytes)));
     }
     Ok(observed)
 }
@@ -593,6 +592,6 @@ fn collect_windows_private_files(
 fn collect_windows_private_files(
     _directory: platform_custody::temporary_directory::TemporaryDirectory,
     _expected: &TestExpectations,
-) -> Result<BTreeMap<Vec<u8>, FileObservation>, EngineError> {
+) -> Result<Vec<(Vec<u8>, FileObservation)>, EngineError> {
     unreachable!("Windows private test directory is only created on Windows hosts")
 }

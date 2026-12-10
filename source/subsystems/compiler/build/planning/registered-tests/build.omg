@@ -1,0 +1,8 @@
+use file_observations_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_registered_tests_observations" };
+    _ = builder.tests.group::<|test|::FileObservationsTests::run>();
+}

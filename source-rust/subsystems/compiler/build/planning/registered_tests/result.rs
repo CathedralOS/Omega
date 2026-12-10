@@ -41,7 +41,12 @@ fn check_expectations(run: &EngineRun, expected: &TestExpectations) -> Result<()
     }
     for (path, wanted) in &expected.files {
         let name = String::from_utf8_lossy(path);
-        let Some(actual) = observed.files.get(path) else {
+        let Some(actual) = observed
+            .files
+            .binary_search_by(|(entry_path, _)| entry_path.as_slice().cmp(path.as_slice()))
+            .ok()
+            .map(|index| &observed.files[index].1)
+        else {
             mismatches.push(format!("file `{name}` has no observation"));
             continue;
         };
@@ -140,7 +145,13 @@ fn compare_observations(psi: &TestObservation, native: &TestObservation) -> Resu
             offset
         ));
     }
-    if psi.files.len() != native.files.len() || psi.files.keys().ne(native.files.keys()) {
+    if psi.files.len() != native.files.len()
+        || psi
+            .files
+            .iter()
+            .zip(&native.files)
+            .any(|((psi_path, _), (native_path, _))| psi_path != native_path)
+    {
         return Err(
             "native/Psi comparison unavailable because the observed file names differ".into(),
         );
@@ -240,14 +251,16 @@ mod tests {
         stderr: &[u8],
         files: impl IntoIterator<Item = (&'static [u8], FileObservation)>,
     ) -> EngineRun {
+        let mut files: Vec<_> = files
+            .into_iter()
+            .map(|(path, state)| (path.to_vec(), state))
+            .collect();
+        files.sort_by(|left, right| left.0.cmp(&right.0));
         Ok(TestObservation {
             termination: TestTermination::Psi(termination),
             stdout: stdout.to_vec(),
             stderr: stderr.to_vec(),
-            files: files
-                .into_iter()
-                .map(|(path, state)| (path.to_vec(), state))
-                .collect(),
+            files,
         })
     }
 
@@ -258,6 +271,11 @@ mod tests {
         stderr: &[u8],
         files: impl IntoIterator<Item = (&'static [u8], FileObservation)>,
     ) -> EngineRun {
+        let mut files: Vec<_> = files
+            .into_iter()
+            .map(|(path, state)| (path.to_vec(), state))
+            .collect();
+        files.sort_by(|left, right| left.0.cmp(&right.0));
         Ok(TestObservation {
             termination: TestTermination::Native(NativeTermination {
                 target: target::TargetProfile::LinuxX64,
@@ -266,10 +284,7 @@ mod tests {
             }),
             stdout: stdout.to_vec(),
             stderr: stderr.to_vec(),
-            files: files
-                .into_iter()
-                .map(|(path, state)| (path.to_vec(), state))
-                .collect(),
+            files,
         })
     }
 

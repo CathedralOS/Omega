@@ -1,6 +1,5 @@
 //! Single-engine observation model shared by Psi and native test execution.
 use crate::observations::ProcessExitObservation;
-use std::collections::BTreeMap;
 use terminal_psi::CrashCause;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,7 +133,7 @@ pub(super) struct TestObservation {
     pub termination: TestTermination,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
-    pub files: BTreeMap<Vec<u8>, FileObservation>,
+    pub files: Vec<(Vec<u8>, FileObservation)>,
 }
 
 pub(super) type EngineRun = Result<TestObservation, EngineError>;
