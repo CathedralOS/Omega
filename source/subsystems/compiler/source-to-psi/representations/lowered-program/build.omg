@@ -1,6 +1,7 @@
 use names_test.omg as ntest;
 use machine_values_test.omg as mvtest;
 use tables_test.omg as ttest;
+use propositions_edges_test.omg as petest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -9,4 +10,5 @@ machine build(
     _ = builder.tests.group::<|ntest|::NamesTests::run, |ntest|::with_names_bufs>();
     _ = builder.tests.group::<|mvtest|::MachineValuesTests::run, |mvtest|::with_machine_values_bufs>();
     _ = builder.tests.group::<|ttest|::TablesTests::run, |ttest|::with_tables_bufs>();
+    _ = builder.tests.group::<|petest|::PropositionsEdgesTests::run, |petest|::with_prop_edge_bufs>();
 }

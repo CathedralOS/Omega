@@ -1,0 +1,268 @@
+// Edges and invocations for lowered-program checking, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/edges.rs`.
+
+public const EDGE_MAX_DISPOSITIONS: u64 = 16u64;
+public const INVOCATION_MAX_ACTUALS: u64 = 16u64;
+public const INVOCATION_MAX_REQUIREMENTS: u64 = 16u64;
+
+public const DEST_BLOCK: u8 = 0u8;
+public const DEST_RETURN: u8 = 1u8;
+public const DEST_NO_NORMAL: u8 = 2u8;
+
+public const FATE_CONTINUES: u8 = 0u8;
+public const FATE_CONSUMED: u8 = 1u8;
+public const FATE_CLEANED_UP: u8 = 2u8;
+public const FATE_DISCARDED: u8 = 3u8;
+public const FATE_ABANDONED: u8 = 4u8;
+
+public const CALLEE_DECLARED: u8 = 0u8;
+public const CALLEE_SELECTED: u8 = 1u8;
+
+public const ACTUAL_VALUE: u8 = 0u8;
+public const ACTUAL_PLACE: u8 = 1u8;
+
+public data Destination [copy] {
+    kind: u8;
+    block_id: u64;
+}
+
+public data Fate [copy] {
+    kind: u8;
+    home: u64;
+}
+
+public data Disposition [copy] {
+    obligation: u64;
+    fate: Fate;
+}
+
+public data EdgeRow {
+    source: u64;
+    destination: Destination;
+    disposition_len: u64;
+    dispositions: [Disposition; 16];
+}
+
+public data Callee [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data Actual [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data InvocationRow {
+    site_block: u64;
+    site_step: u64;
+    callee: Callee;
+    has_required_contract: bool;
+    required_contract: u64;
+    actual_len: u64;
+    actuals: [Actual; 16];
+    requirement_len: u64;
+    requirements: [u64; 16];
+}
+
+public machine edge_row_init(
+    row: @mutable EdgeRow,
+    source: u64,
+    destination: Destination
+) {
+    row.source = source;
+    row.destination = destination;
+    row.disposition_len = 0u64;
+}
+
+public machine edge_push_disposition(
+    row: @mutable EdgeRow,
+    obligation: u64,
+    fate: Fate
+) -> bool {
+    let idx: u64 = row.disposition_len;
+    match idx < EDGE_MAX_DISPOSITIONS {
+        true -> {
+            row.dispositions[idx] = Disposition { obligation: obligation, fate: fate };
+            row.disposition_len = idx + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine edge_contains_obligation(
+    row: @EdgeRow,
+    obligation: u64
+) -> bool
+    terminates?
+{
+    let limit: u64 = match row.disposition_len <= EDGE_MAX_DISPOSITIONS {
+        true -> row.disposition_len,
+        _ -> EDGE_MAX_DISPOSITIONS
+    };
+    scan(row, 0u64, limit, obligation)
+
+    machine scan(
+        row: @EdgeRow,
+        i: u64,
+        limit: u64,
+        obligation: u64
+    ) -> bool
+        requires limit <= EDGE_MAX_DISPOSITIONS
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                transition row.dispositions[i].obligation == obligation {
+                    true -> true,
+                    _ -> scan(row, i + 1u64, limit, obligation)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine edge_has_duplicate_obligation(
+    row: @EdgeRow
+) -> bool
+    terminates?
+{
+    let limit: u64 = match row.disposition_len <= EDGE_MAX_DISPOSITIONS {
+        true -> row.disposition_len,
+        _ -> EDGE_MAX_DISPOSITIONS
+    };
+    outer(row, 0u64, limit)
+
+    machine outer(
+        row: @EdgeRow,
+        i: u64,
+        limit: u64
+    ) -> bool
+        requires limit <= EDGE_MAX_DISPOSITIONS
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                let ob: u64 = row.dispositions[i].obligation;
+                transition inner(row, i + 1u64, limit, ob) {
+                    true -> true,
+                    _ -> outer(row, i + 1u64, limit)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine inner(
+        row: @EdgeRow,
+        j: u64,
+        limit: u64,
+        target: u64
+    ) -> bool
+        requires limit <= EDGE_MAX_DISPOSITIONS
+        terminates?
+    {
+        transition j < limit {
+            true -> {
+                transition row.dispositions[j].obligation == target {
+                    true -> true,
+                    _ -> inner(row, j + 1u64, limit, target)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Enforce destination/fate compatibility from `edges.rs`:
+// `Abandoned` is only valid on `NoNormal` exits, and `Continues` cannot cross `NoNormal`.
+public machine edge_dispositions_match_destination(
+    row: @EdgeRow
+) -> bool
+    terminates?
+{
+    let is_no_normal: bool = row.destination.kind == DEST_NO_NORMAL;
+    let limit: u64 = match row.disposition_len <= EDGE_MAX_DISPOSITIONS {
+        true -> row.disposition_len,
+        _ -> EDGE_MAX_DISPOSITIONS
+    };
+    check(row, 0u64, limit, is_no_normal)
+
+    machine check(
+        row: @EdgeRow,
+        i: u64,
+        limit: u64,
+        is_no_normal: bool
+    ) -> bool
+        requires limit <= EDGE_MAX_DISPOSITIONS
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                let fk: u8 = row.dispositions[i].fate.kind;
+                let ok: bool = match fk == FATE_ABANDONED {
+                    true -> is_no_normal,
+                    _ ->
+                        match fk == FATE_CONTINUES {
+                            true -> !is_no_normal,
+                            _ -> true
+                        }
+                };
+                transition ok {
+                    true -> check(row, i + 1u64, limit, is_no_normal),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine invocation_row_init(
+    row: @mutable InvocationRow,
+    site_block: u64,
+    site_step: u64,
+    callee: Callee,
+    has_required_contract: bool,
+    required_contract: u64
+) {
+    row.site_block = site_block;
+    row.site_step = site_step;
+    row.callee = callee;
+    row.has_required_contract = has_required_contract;
+    row.required_contract = required_contract;
+    row.actual_len = 0u64;
+    row.requirement_len = 0u64;
+}
+
+public machine invocation_push_actual(
+    row: @mutable InvocationRow,
+    actual: Actual
+) -> bool {
+    let idx: u64 = row.actual_len;
+    match idx < INVOCATION_MAX_ACTUALS {
+        true -> {
+            row.actuals[idx] = actual;
+            row.actual_len = idx + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine invocation_push_requirement(
+    row: @mutable InvocationRow,
+    obligation: u64
+) -> bool {
+    let idx: u64 = row.requirement_len;
+    match idx < INVOCATION_MAX_REQUIREMENTS {
+        true -> {
+            row.requirements[idx] = obligation;
+            row.requirement_len = idx + 1u64;
+            true
+        },
+        _ -> false
+    }
+}

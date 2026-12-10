@@ -260,11 +260,43 @@ impl MachinePropositions {
                         | P::StructuralCaseMembership { .. }
                         | P::ContentConservation(_) => (Span::EMPTY, false),
                         _ => {
-                            scratch.clear();
-                            let complete = term.visit_value_ids(|id| scratch.push(id));
-                            scratch.sort_unstable();
-                            scratch.dedup();
-                            (self.input_values.intern(&scratch), complete)
+                            let mut inline = [ValueId::new(1).unwrap(); 4];
+                            let mut inline_len = 0usize;
+                            let mut spilled = false;
+                            let complete = term.visit_value_ids(|id| {
+                                if spilled {
+                                    scratch.push(id);
+                                } else if inline_len < inline.len() {
+                                    inline[inline_len] = id;
+                                    inline_len += 1;
+                                } else {
+                                    scratch.clear();
+                                    scratch.extend_from_slice(&inline);
+                                    scratch.push(id);
+                                    spilled = true;
+                                }
+                            });
+                            let span = if spilled {
+                                scratch.sort_unstable();
+                                scratch.dedup();
+                                self.input_values.intern(&scratch)
+                            } else {
+                                let slice = &mut inline[..inline_len];
+                                if slice.len() > 1 {
+                                    slice.sort_unstable();
+                                    let mut unique = 1usize;
+                                    for i in 1..slice.len() {
+                                        if slice[i] != slice[unique - 1] {
+                                            slice[unique] = slice[i];
+                                            unique += 1;
+                                        }
+                                    }
+                                    self.input_values.intern(&slice[..unique])
+                                } else {
+                                    self.input_values.intern(slice)
+                                }
+                            };
+                            (span, complete)
                         }
                     };
                     self.inputs.push(entry);
@@ -396,7 +428,13 @@ impl MachinePropositions {
         if id.0 as usize >= self.rows.len() {
             return false;
         }
-        let mut pending = vec![id];
+        let Node::Conjunction(root_span) = *self.rows.get(id.0) else {
+            output.push(self.get(id).expect("interned conjunct"));
+            return true;
+        };
+        let root_members = self.members.get(root_span);
+        let mut pending = Vec::with_capacity(root_members.len());
+        pending.extend(root_members.iter().rev().copied());
         while let Some(id) = pending.pop() {
             match *self.rows.get(id.0) {
                 Node::Conjunction(span) => pending.extend(self.members.get(span).iter().rev()),
@@ -561,5 +599,54 @@ mod tests {
             &[ValueId::new(10).unwrap(), ValueId::new(20).unwrap()]
         );
         assert!(body_complete);
+    }
+
+    #[test]
+    fn conjuncts_fast_path_nesting_and_spill_inputs_preserve_exact_semantics() {
+        let mut table = MachinePropositions::default();
+        let leaf_a = Proposition::Equal(val(5), val(2));
+        let leaf_b = Proposition::LessThan(val(2), val(9));
+        let leaf_c = Proposition::Truth;
+        let a_id = table.intern_ref(&leaf_a);
+        let nested = Proposition::Conjunction(vec![
+            Proposition::Conjunction(vec![leaf_a.clone(), leaf_b.clone()]),
+            leaf_c.clone(),
+        ]);
+        let nested_id = table.intern_ref(&nested);
+
+        // Leaf fast path avoids conjunction expansion and preserves identity.
+        let mut out = Vec::new();
+        assert!(table.conjuncts(a_id, &mut out));
+        assert_eq!(out, vec![leaf_a.clone()]);
+
+        // Nested conjunction preserves left-to-right conjunct order.
+        out.clear();
+        assert!(table.conjuncts(nested_id, &mut out));
+        assert_eq!(out, vec![leaf_a, leaf_b, leaf_c]);
+
+        // Out-of-range FactId is refused.
+        assert!(!table.conjuncts(FactId(999), &mut out));
+
+        // Leaf proposition with >4 distinct ValueIds exercises spill-to-scratch path.
+        let sum_left = IntegerMathTerm::Add(
+            Box::new(IntegerMathTerm::Add(
+                Box::new(IntegerMathTerm::embed(val(50)).unwrap()),
+                Box::new(IntegerMathTerm::embed(val(10)).unwrap()),
+            )),
+            Box::new(IntegerMathTerm::embed(val(30)).unwrap()),
+        );
+        let sum_right = IntegerMathTerm::Add(
+            Box::new(IntegerMathTerm::Add(
+                Box::new(IntegerMathTerm::embed(val(20)).unwrap()),
+                Box::new(IntegerMathTerm::embed(val(40)).unwrap()),
+            )),
+            Box::new(IntegerMathTerm::embed(val(10)).unwrap()),
+        );
+        let wide = Proposition::IntegerMathEqual(sum_left, sum_right);
+        let wide_id = table.intern_ref(&wide);
+        let (actual, complete) = table.value_inputs(wide_id).expect("wide inputs");
+        let (expected, expected_complete) = expected_inputs(&wide);
+        assert_eq!(actual, expected.as_slice());
+        assert_eq!(complete, expected_complete);
     }
 }

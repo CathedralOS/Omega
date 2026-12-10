@@ -66,7 +66,9 @@ impl<T: Eq + Hash> Rows<T> {
             return;
         }
         assert!(self.body.is_none(), "body rows already shared");
-        let block = std::mem::take(&mut self.phase);
+        let mut block = std::mem::take(&mut self.phase);
+        block.values.shrink_to_fit();
+        block.index.previous.shrink_to_fit();
         self.body = Some(std::sync::Arc::new(block));
     }
     pub fn intern(&mut self, value: T) -> u32 {
@@ -82,14 +84,18 @@ impl<T: Eq + Hash> Rows<T> {
         } else {
             0
         };
-        let local = self
-            .phase
-            .index
-            .find(hash, |id| self.phase.values[id as usize] == value)
-            .unwrap_or_else(|| {
-                self.phase.values.push(value);
-                self.phase.index.append(hash)
-            });
+        let local = if self.phase.values.is_empty() {
+            self.phase.values.push(value);
+            self.phase.index.append(hash)
+        } else {
+            self.phase
+                .index
+                .find(hash, |id| self.phase.values[id as usize] == value)
+                .unwrap_or_else(|| {
+                    self.phase.values.push(value);
+                    self.phase.index.append(hash)
+                })
+        };
         u32::try_from(offset + local as usize)
             .expect("machine proof arena exceeds 32-bit addressing")
     }
@@ -143,7 +149,8 @@ impl<T: Copy> SharedColumn<T> {
             return;
         }
         assert!(self.body.is_none(), "body column already shared");
-        let block = std::mem::take(&mut self.phase);
+        let mut block = std::mem::take(&mut self.phase);
+        block.shrink_to_fit();
         self.body = Some(std::sync::Arc::new(block));
     }
 
@@ -206,7 +213,10 @@ impl<T: Eq + Hash + Clone> Slices<T> {
             return;
         }
         assert!(self.body.is_none(), "body operands already shared");
-        let block = std::mem::take(&mut self.phase);
+        let mut block = std::mem::take(&mut self.phase);
+        block.elements.shrink_to_fit();
+        block.spans.shrink_to_fit();
+        block.index.previous.shrink_to_fit();
         self.body = Some(std::sync::Arc::new(block));
     }
     pub fn get(&self, span: Span) -> &[T] {
@@ -235,9 +245,11 @@ impl<T: Eq + Hash + Clone> Slices<T> {
         } else {
             0
         };
-        if let Some(id) = self.phase.index.find(hash, |id| {
-            self.phase.get(self.phase.spans[id as usize], offset) == elements
-        }) {
+        if !self.phase.spans.is_empty()
+            && let Some(id) = self.phase.index.find(hash, |id| {
+                self.phase.get(self.phase.spans[id as usize], offset) == elements
+            })
+        {
             return self.phase.spans[id as usize];
         }
         let span = Span {
@@ -269,7 +281,8 @@ pub(super) fn postorder<T: Copy, R>(
     if next.is_empty() {
         return finish(root, &mut result, 0);
     }
-    let mut work = vec![Work::Finish(root, next.len())];
+    let mut work = Vec::with_capacity(1 + next.len());
+    work.push(Work::Finish(root, next.len()));
     work.extend(next.drain(..).rev().map(Work::Visit));
     while let Some(job) = work.pop() {
         match job {

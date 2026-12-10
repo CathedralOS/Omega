@@ -5,13 +5,18 @@
 use std::collections::HashSet;
 use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use arena::IdTable;
 #[cfg(test)]
 use semantic_vocabulary::ValueId;
 
 use super::{ExactPlaceId, MachineTables, bindings::PlaceRow, values::ValueRow};
+
+fn empty_places_arc() -> Arc<IdTable<ExactPlaceId, PlaceRow>> {
+    static EMPTY: OnceLock<Arc<IdTable<ExactPlaceId, PlaceRow>>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::new(IdTable::default())))
+}
 
 #[derive(Debug, Clone)]
 pub struct CheckingRows<Id, T>(Arc<IdTable<Id, T>>);
@@ -84,7 +89,11 @@ pub struct LoopCheckingRows {
 impl LoopCheckingRows {
     pub fn retain(&mut self, machine: &mut MachineTables) {
         machine.values.share(&mut self.values);
-        machine.places.share(&mut self.places);
+        if machine.places.0.is_empty() {
+            machine.places.0 = empty_places_arc();
+        } else {
+            machine.places.share(&mut self.places);
+        }
     }
 }
 
