@@ -130,7 +130,11 @@ pub(super) fn execute(
             (
                 working.as_path(),
                 bounded_process::PrivateFilesystemFiles {
-                    initial: inputs.files.clone(),
+                    initial: inputs
+                        .files
+                        .iter()
+                        .map(|(path, bytes)| (path.clone(), std::sync::Arc::clone(bytes)))
+                        .collect(),
                     outputs: expected.files.keys().cloned().collect(),
                 },
             )
