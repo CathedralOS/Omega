@@ -3,7 +3,6 @@ use semantic_vocabulary::{
     IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, StructuralCaseId,
     StructuralFieldId, StructuralPlaceKind,
 };
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
     BindingRelevance, StructuralAccess, StructuralCaseDeclaration, StructuralFieldDeclaration,
     StructuralMultiplicity, StructuralParameterDeclaration, StructuralPathSegment,
@@ -219,17 +218,16 @@ fn replay(
     let operation = operation(edge);
     let blocks = [(entry, Vec::new()), (repeated, vec![&operation])];
     let predecessors = [(repeated, vec![entry, repeated])];
-    let dominators = BTreeMap::from([
-        (entry, BTreeSet::from([entry])),
-        (repeated, BTreeSet::from([entry, repeated])),
-    ]);
+    let dominators: [(BlockId, &[BlockId]); 2] =
+        [(entry, &[entry]), (repeated, &[entry, repeated])];
     happens_before_atomic_coherence_violation(
         &blocks,
         &predecessors,
         |producer, consumer| {
             dominators
-                .get(&consumer)
-                .is_some_and(|set| set.contains(&producer))
+                .iter()
+                .find(|(block, _)| *block == consumer)
+                .is_some_and(|(_, set)| set.contains(&producer))
         },
         entry,
         |source, _, root| {
@@ -324,11 +322,11 @@ fn alternatives_reject_a_defined_writer_that_cannot_reach_the_loop() {
         }),
     };
     let predecessors = [(repeated, vec![entry, repeated]), (exit, vec![repeated])];
-    let dominators = BTreeMap::from([
-        (entry, BTreeSet::from([entry])),
-        (repeated, BTreeSet::from([entry, repeated])),
-        (exit, BTreeSet::from([entry, repeated, exit])),
-    ]);
+    let dominators: [(BlockId, &[BlockId]); 3] = [
+        (entry, &[entry]),
+        (repeated, &[entry, repeated]),
+        (exit, &[entry, repeated, exit]),
+    ];
     let check = |edge| {
         let repeated_operation = operation(edge);
         let blocks = [
@@ -341,8 +339,9 @@ fn alternatives_reject_a_defined_writer_that_cannot_reach_the_loop() {
             &predecessors,
             |producer, consumer| {
                 dominators
-                    .get(&consumer)
-                    .is_some_and(|set| set.contains(&producer))
+                    .iter()
+                    .find(|(block, _)| *block == consumer)
+                    .is_some_and(|(_, set)| set.contains(&producer))
             },
             entry,
             |_, _, root| Some((root, Vec::new())),

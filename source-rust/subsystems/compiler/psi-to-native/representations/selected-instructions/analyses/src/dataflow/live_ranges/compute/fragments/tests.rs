@@ -6,7 +6,7 @@ fn ordered_membership_matches_point_set_fragments() {
         let points = (0..10)
             .filter(|point| membership & (1 << point) != 0)
             .map(LiveRangePoint)
-            .collect::<std::collections::BTreeSet<_>>();
+            .collect::<Vec<_>>();
         let mut actual = Vec::new();
         let mut expected = Vec::new();
         for block in [SelectedBlockId(9), SelectedBlockId(2)] {
@@ -14,7 +14,7 @@ fn ordered_membership_matches_point_set_fragments() {
                 super::append_point(0, &mut actual, block, *point).unwrap();
                 super::append_point(0, &mut actual, block, *point).unwrap();
             }
-            expected.extend(super::fragments_from_points(block, points.clone()));
+            expected.extend(super::fragments_from_points(block, &points));
         }
         assert_eq!(actual, expected);
     }
