@@ -20,7 +20,6 @@ use selected_instructions::{
 use semantic_vocabulary::IntegerValue;
 
 use super::cleanup::{make_operands, merge_provenance_into as merge_provenance_data};
-use super::slot_analysis::collect_multi_def_vregs;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BoolCombineOp {
@@ -51,7 +50,7 @@ enum CcmpForm {
     Reg { swap: bool },
 }
 
-fn materialize_boolean_kind(cond: SelectI64Condition) -> Option<SelectedInstructionKind> {
+const fn materialize_boolean_kind(cond: SelectI64Condition) -> Option<SelectedInstructionKind> {
     match cond {
         SelectI64Condition::Equal => Some(SelectedInstructionKind::MaterializeBooleanEqual),
         SelectI64Condition::U64LessThan => {
@@ -83,7 +82,7 @@ fn inst_writes_nzcv(inst: &SelectedInstruction, nzcv_units: &[RegisterUnitId]) -
         || inst.clobbers.iter().any(|u| nzcv_units.contains(u))
 }
 
-fn is_plain_compare(kind: SelectedInstructionKind) -> bool {
+const fn is_plain_compare(kind: SelectedInstructionKind) -> bool {
     matches!(
         kind,
         SelectedInstructionKind::CompareI64
@@ -92,7 +91,7 @@ fn is_plain_compare(kind: SelectedInstructionKind) -> bool {
     )
 }
 
-fn is_ccmp(kind: SelectedInstructionKind) -> bool {
+const fn is_ccmp(kind: SelectedInstructionKind) -> bool {
     matches!(
         kind,
         SelectedInstructionKind::ConditionalCompareI64 { .. }
@@ -101,7 +100,7 @@ fn is_ccmp(kind: SelectedInstructionKind) -> bool {
 }
 
 fn is_simple_inst(inst: &SelectedInstruction, mem_access_insts: &[SelectedInstructionId]) -> bool {
-    mem_access_insts.binary_search(&inst.id).is_err()
+    (mem_access_insts.is_empty() || mem_access_insts.binary_search(&inst.id).is_err())
         && inst.provenance.obligations.is_empty()
         && inst
             .operands
@@ -109,7 +108,7 @@ fn is_simple_inst(inst: &SelectedInstruction, mem_access_insts: &[SelectedInstru
             .all(|op| op.fixed_view.is_none() && op.tied_to.is_none())
 }
 
-fn origin_instruction(origin: VirtualRegisterOrigin) -> Option<SelectedInstructionId> {
+const fn origin_instruction(origin: VirtualRegisterOrigin) -> Option<SelectedInstructionId> {
     match origin {
         VirtualRegisterOrigin::InstructionScratch { instruction, .. }
         | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
@@ -221,19 +220,28 @@ fn nzcv_live_after(block: &SelectedBlock, after_idx: usize, nzcv_units: &[Regist
     inst_reads_nzcv(terminator_instruction(&block.terminator), nzcv_units)
 }
 
-fn combine_uniform_op(
+const fn combine_uniform_op(
     chain_len: usize,
     prev: Option<BoolCombineOp>,
     op: BoolCombineOp,
 ) -> Option<BoolCombineOp> {
-    if chain_len == 1 || prev == Some(op) {
+    if chain_len == 1 {
         Some(op)
+    } else if let Some(prev_op) = prev {
+        match (prev_op, op) {
+            (BoolCombineOp::Or, BoolCombineOp::Or) | (BoolCombineOp::And, BoolCombineOp::And) => {
+                Some(op)
+            }
+            (BoolCombineOp::Or, BoolCombineOp::And) | (BoolCombineOp::And, BoolCombineOp::Or) => {
+                None
+            }
+        }
     } else {
         None
     }
 }
 
-fn count_vreg_uses(function: &SelectedFunction) -> Vec<usize> {
+fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Vec<bool>) {
     let max_id = function
         .virtual_registers
         .iter()
@@ -241,7 +249,25 @@ fn count_vreg_uses(function: &SelectedFunction) -> Vec<usize> {
         .max()
         .unwrap_or(0);
     let mut uses = vec![0usize; max_id + 1];
-    let mut bump = |v: VirtualRegisterId| {
+    let mut def_counts = vec![0u8; max_id + 1];
+    let bump_def = |defs: &mut Vec<u8>, v: VirtualRegisterId| {
+        let idx = v.0 as usize;
+        if idx >= defs.len() {
+            defs.resize(idx + 1, 0);
+        }
+        defs[idx] = defs[idx].saturating_add(1);
+    };
+    for reg in &function.virtual_registers {
+        if matches!(
+            reg.origin,
+            VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. }
+        ) {
+            bump_def(&mut def_counts, reg.id);
+        }
+    }
+    let mut bump_use = |v: VirtualRegisterId| {
         let idx = v.0 as usize;
         if idx >= uses.len() {
             uses.resize(idx + 1, 0);
@@ -252,24 +278,51 @@ fn count_vreg_uses(function: &SelectedFunction) -> Vec<usize> {
         for inst in &block.instructions {
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def) {
-                    bump(op.virtual_register);
+                    bump_use(op.virtual_register);
+                }
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    bump_def(&mut def_counts, op.virtual_register);
                 }
             }
         }
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def) {
-                bump(op.virtual_register);
+                bump_use(op.virtual_register);
+            }
+            if matches!(
+                op.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            ) {
+                bump_def(&mut def_counts, op.virtual_register);
             }
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
                 if matches!(role, EdgeRegister::Argument) {
-                    bump(reg);
+                    bump_use(reg);
                 }
             });
         }
     }
-    uses
+    let is_multi_def = def_counts.into_iter().map(|c| c > 1).collect();
+    (uses, is_multi_def)
+}
+
+#[inline]
+fn is_multi_def_vreg(is_multi_def: &[bool], v: VirtualRegisterId) -> bool {
+    is_multi_def.get(v.0 as usize).copied().unwrap_or(false)
+}
+
+#[derive(Default)]
+struct CcmpBlockScratch {
+    const_01: Vec<(VirtualRegisterId, u8)>,
+    bool_chains: Vec<ActiveBoolChain>,
+    flag_chain_idxs: Vec<usize>,
+    chain_metas: Vec<(SelectedInstructionId, ChainMeta)>,
+    delete: Vec<bool>,
 }
 
 fn vreg_use_count(uses: &[usize], v: VirtualRegisterId) -> usize {
@@ -326,6 +379,18 @@ pub(super) fn fold_select_chains_to_ccmp(
         return false;
     }
 
+    // Zero-allocation fast path: skip all setup when no eligible block has a SelectI64.
+    let has_candidate_select = function.blocks.iter().any(|block| {
+        block.instructions.len() >= 4
+            && block
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }))
+    });
+    if !has_candidate_select {
+        return false;
+    }
+
     let mut mem_access_insts: Vec<SelectedInstructionId> = function
         .memory_accesses
         .iter()
@@ -341,19 +406,16 @@ pub(super) fn fold_select_chains_to_ccmp(
         .collect();
     origin_pairs.sort_unstable();
 
-    let mut multi_def_sorted: Vec<VirtualRegisterId> =
-        collect_multi_def_vregs(function).into_iter().collect();
-    multi_def_sorted.sort_unstable();
-
-    let mut use_counts = count_vreg_uses(function);
+    let (mut use_counts, is_multi_def) = count_vreg_uses_and_multi_def(function);
     let mut rehomed_to_op0: Vec<SelectedInstructionId> = Vec::new();
+    let mut scratch = CcmpBlockScratch::default();
     let mut any_changed = false;
 
     for block in &mut function.blocks {
         if block.instructions.len() < 4 {
             continue;
         }
-        let mut chain_metas: Vec<(SelectedInstructionId, ChainMeta)> = Vec::new();
+        scratch.chain_metas.clear();
         let mut block_changed = false;
 
         loop {
@@ -365,9 +427,9 @@ pub(super) fn fold_select_chains_to_ccmp(
                 mat_row,
                 &mem_access_insts,
                 &origin_pairs,
-                &multi_def_sorted,
+                &is_multi_def,
                 &mut use_counts,
-                &mut chain_metas,
+                &mut scratch,
                 &mut rehomed_to_op0,
             );
             if !folded {
@@ -382,8 +444,9 @@ pub(super) fn fold_select_chains_to_ccmp(
                 block,
                 &mem_access_insts,
                 &origin_pairs,
-                &multi_def_sorted,
+                &is_multi_def,
                 &use_counts,
+                &mut scratch.delete,
             );
         }
     }
@@ -415,14 +478,18 @@ fn fold_one_select_in_block(
     mat_row: &RegisterInstructionConstraint,
     mem_access_insts: &[SelectedInstructionId],
     origin_pairs: &[(SelectedInstructionId, VirtualRegisterId)],
-    multi_def_sorted: &[VirtualRegisterId],
+    is_multi_def: &[bool],
     use_counts: &mut [usize],
-    chain_metas: &mut Vec<(SelectedInstructionId, ChainMeta)>,
+    scratch: &mut CcmpBlockScratch,
     rehomed_to_op0: &mut Vec<SelectedInstructionId>,
 ) -> bool {
-    let mut const_01: Vec<(VirtualRegisterId, u8)> = Vec::new();
-    let mut bool_chains: Vec<ActiveBoolChain> = Vec::new();
-    let mut flag_chain_idxs: Vec<usize> = Vec::new();
+    scratch.const_01.clear();
+    scratch.bool_chains.clear();
+    scratch.flag_chain_idxs.clear();
+    let const_01 = &mut scratch.const_01;
+    let bool_chains = &mut scratch.bool_chains;
+    let flag_chain_idxs = &mut scratch.flag_chain_idxs;
+    let chain_metas = &mut scratch.chain_metas;
     let mut live_plain_cmp: Option<usize> = None;
 
     let set_const = |list: &mut Vec<(VirtualRegisterId, u8)>, v: VirtualRegisterId, c: u8| {
@@ -455,7 +522,7 @@ fn fold_one_select_in_block(
             let f_vreg = inst.operands[1].virtual_register;
             let dst_vreg = inst.operands[2].virtual_register;
 
-            let candidate = match (get_const(&const_01, t_vreg), get_const(&const_01, f_vreg)) {
+            let candidate = match (get_const(const_01, t_vreg), get_const(const_01, f_vreg)) {
                 (Some(1), None) => Some((BoolCombineOp::Or, sel_cond, f_vreg, t_vreg)),
                 (None, Some(1)) => Some((BoolCombineOp::Or, sel_cond.invert(), t_vreg, f_vreg)),
                 (None, Some(0)) => Some((BoolCombineOp::And, sel_cond, t_vreg, f_vreg)),
@@ -468,7 +535,7 @@ fn fold_one_select_in_block(
                 && chain1.mat_idx < cmp2_idx
                 && cmp2_idx < i
                 && vreg_use_count(use_counts, inner_vreg) == 1
-                && multi_def_sorted.binary_search(&inner_vreg).is_err()
+                && !is_multi_def_vreg(is_multi_def, inner_vreg)
                 && !other_origin_depends(origin_pairs, inst.id, Some(dst_vreg), use_counts)
                 && !other_origin_depends(
                     origin_pairs,
@@ -661,16 +728,15 @@ fn fold_one_select_in_block(
                 {
                     match value {
                         IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
-                            set_const(&mut const_01, inst.operands[0].virtual_register, 0);
+                            set_const(const_01, inst.operands[0].virtual_register, 0);
                         }
                         IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => {
-                            set_const(&mut const_01, inst.operands[0].virtual_register, 1);
+                            set_const(const_01, inst.operands[0].virtual_register, 1);
                         }
                         IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => {}
                     }
                 }
-                kind if SelectI64Condition::from_materialize_boolean(kind).is_some()
-                    && inst.operands.len() == 1
+                kind if inst.operands.len() == 1
                     && inst.operands[0].access == RegisterOperandAccess::Def
                     && inst_reads_nzcv(inst, nzcv_units)
                     && !flag_chain_idxs.is_empty() =>
@@ -726,11 +792,13 @@ fn cleanup_dead_materialize_i64(
     block: &mut SelectedBlock,
     mem_access_insts: &[SelectedInstructionId],
     origin_pairs: &[(SelectedInstructionId, VirtualRegisterId)],
-    multi_def_sorted: &[VirtualRegisterId],
+    is_multi_def: &[bool],
     use_counts: &[usize],
+    delete: &mut Vec<bool>,
 ) {
     let len = block.instructions.len();
-    let mut delete = vec![false; len];
+    delete.clear();
+    delete.resize(len, false);
     let mut removed_any = false;
 
     for i in (0..len).rev() {
@@ -746,7 +814,7 @@ fn cleanup_dead_materialize_i64(
         }
         let def_vreg = inst.operands[0].virtual_register;
         if vreg_use_count(use_counts, def_vreg) != 0
-            || multi_def_sorted.binary_search(&def_vreg).is_ok()
+            || is_multi_def_vreg(is_multi_def, def_vreg)
             || other_origin_depends(origin_pairs, inst.id, Some(def_vreg), use_counts)
         {
             continue;

@@ -1,0 +1,8 @@
+use ccmp_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_ccmp" };
+    _ = builder.tests.group::<|test|::CcmpTests::run, |test|::with_bufs>();
+}

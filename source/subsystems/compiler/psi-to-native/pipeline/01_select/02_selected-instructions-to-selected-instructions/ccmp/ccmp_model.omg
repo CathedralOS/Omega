@@ -1,0 +1,295 @@
+// AArch64 `ccmp` chain model, condition tables, NZCV bit encodings, and form recognizer.
+//
+// 1:1 port of `BoolCombineOp`, `ChainMeta`, `ActiveBoolChain`, `CcmpForm`,
+// `ccmp_form_for`, `nzcv_live_after`, and `combine_uniform_op` from
+// `source-rust/.../src/selected_rewrites/vector_promotion/ccmp.rs`.
+
+public const EMPTY_IDX: u64 = 18446744073709551615u64;
+
+// BoolCombineOp tags
+public const OP_NONE: u8 = 0u8;
+public const OP_OR: u8 = 1u8;
+public const OP_AND: u8 = 2u8;
+
+// SelectI64Condition tags
+public const COND_NONE: u8 = 255u8;
+public const COND_EQ: u8 = 0u8;
+public const COND_NE: u8 = 1u8;
+public const COND_ULT: u8 = 2u8;
+public const COND_ILT: u8 = 3u8;
+public const COND_UGE: u8 = 4u8;
+public const COND_IGE: u8 = 5u8;
+public const COND_ULE: u8 = 6u8;
+public const COND_ILE: u8 = 7u8;
+public const COND_UGT: u8 = 8u8;
+public const COND_IGT: u8 = 9u8;
+
+// Instruction kind tags
+public const INST_OTHER: u8 = 0u8;
+public const INST_CMP_PAIR: u8 = 1u8;
+public const INST_CMP_ZERO: u8 = 2u8;
+public const INST_CMP_IMM: u8 = 3u8;
+public const INST_CCMP_REG: u8 = 4u8;
+public const INST_CCMP_IMM: u8 = 5u8;
+public const INST_MAT_I64: u8 = 6u8;
+public const INST_MAT_BOOL: u8 = 7u8;
+public const INST_SELECT_I64: u8 = 8u8;
+
+// Operand access tags
+public const ACCESS_NONE: u8 = 0u8;
+public const ACCESS_USE: u8 = 1u8;
+public const ACCESS_DEF: u8 = 2u8;
+public const ACCESS_USE_DEF: u8 = 3u8;
+
+// CcmpForm tags
+public const FORM_NONE: u8 = 0u8;
+public const FORM_IMM: u8 = 1u8;
+public const FORM_REG: u8 = 2u8;
+
+public const CONST_NONE: u8 = 255u8;
+
+public data InstRec [copy] {
+    id: u64;
+    kind: u8;
+    cond: u8;
+    nzcv: u8;
+    imm_val: u64;
+    op_count: u8;
+    op0: u64;
+    op0_access: u8;
+    op1: u64;
+    op1_access: u8;
+    op2: u64;
+    op2_access: u8;
+    reads_nzcv: bool;
+    writes_nzcv: bool;
+    simple: bool;
+    other_origin_dep: bool;
+    has_work_prov: bool;
+    has_edge_prov: bool;
+}
+
+public machine inst_empty(
+) -> InstRec {
+    InstRec {
+        id: 0u64,
+        kind: INST_OTHER,
+        cond: COND_NONE,
+        nzcv: 0u8,
+        imm_val: 0u64,
+        op_count: 0u8,
+        op0: 0u64,
+        op0_access: ACCESS_NONE,
+        op1: 0u64,
+        op1_access: ACCESS_NONE,
+        op2: 0u64,
+        op2_access: ACCESS_NONE,
+        reads_nzcv: false,
+        writes_nzcv: false,
+        simple: true,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+public data ChainMeta [copy] {
+    inst_id: u64;
+    head_cond: u8;
+    out_cond: u8;
+    uniform_op: u8;
+    chain_len: u64;
+}
+
+public data ActiveBoolChain [copy] {
+    valid: bool;
+    vreg: u64;
+    mat_idx: u64;
+    first_idx: u64;
+    last_idx: u64;
+    meta: ChainMeta;
+}
+
+public data CcmpFormMatch [copy] {
+    form_kind: u8;
+    imm5: u8;
+    swap: bool;
+    eff_cond: u8;
+}
+
+public machine cond_invert(
+    cond: u8
+) -> u8 {
+    transition cond {
+        0u8 -> COND_NE,
+        1u8 -> COND_EQ,
+        2u8 -> COND_UGE,
+        3u8 -> COND_IGE,
+        4u8 -> COND_ULT,
+        5u8 -> COND_ILT,
+        6u8 -> COND_UGT,
+        7u8 -> COND_IGT,
+        8u8 -> COND_ULE,
+        9u8 -> COND_ILE,
+        _ -> COND_NONE
+    }
+}
+
+public machine cond_swap_operands(
+    cond: u8
+) -> u8 {
+    transition cond {
+        0u8 -> COND_EQ,
+        1u8 -> COND_NE,
+        2u8 -> COND_UGT,
+        3u8 -> COND_IGT,
+        4u8 -> COND_ULE,
+        5u8 -> COND_ILE,
+        6u8 -> COND_UGE,
+        7u8 -> COND_IGE,
+        8u8 -> COND_ULT,
+        9u8 -> COND_ILT,
+        _ -> COND_NONE
+    }
+}
+
+// Mirrors `materialize_boolean_kind(cond).is_some()` in ccmp.rs.
+public machine cond_can_materialize_boolean(
+    cond: u8
+) -> bool {
+    cond == COND_EQ || cond == COND_ULT || cond == COND_ILT || cond == COND_ULE || cond == COND_ILE
+}
+
+// Four-bit AArch64 NZCV value (N=8, Z=4, C=2, V=1) for which `cond` evaluates true.
+public machine cond_aarch64_nzcv_true(
+    cond: u8
+) -> u8 {
+    transition cond {
+        0u8 -> 4u8,
+        1u8 -> 0u8,
+        2u8 -> 0u8,
+        3u8 -> 8u8,
+        4u8 -> 2u8,
+        5u8 -> 0u8,
+        6u8 -> 4u8,
+        7u8 -> 4u8,
+        8u8 -> 2u8,
+        9u8 -> 0u8,
+        _ -> 0u8
+    }
+}
+
+public machine cond_aarch64_nzcv_false(
+    cond: u8
+) -> u8 {
+    cond_aarch64_nzcv_true(cond_invert(cond))
+}
+
+public machine is_plain_compare(
+    kind: u8
+) -> bool {
+    kind == INST_CMP_PAIR || kind == INST_CMP_ZERO || kind == INST_CMP_IMM
+}
+
+public machine is_ccmp(
+    kind: u8
+) -> bool {
+    kind == INST_CCMP_REG || kind == INST_CCMP_IMM
+}
+
+public machine combine_uniform_op(
+    chain_len: u64,
+    prev: u8,
+    op: u8
+) -> u8 {
+    transition chain_len == 1u64 || prev == op {
+        true -> op,
+        false -> OP_NONE
+    }
+}
+
+public machine ccmp_form_for(
+    ins: InstRec,
+    cond: u8,
+    allow_swap: bool
+) -> CcmpFormMatch {
+    transition ins.kind == INST_CMP_ZERO && ins.op_count == 1u8 {
+        true -> CcmpFormMatch { form_kind: FORM_IMM, imm5: 0u8, swap: false, eff_cond: cond },
+        false -> {
+            transition ins.kind == INST_CMP_IMM && ins.op_count == 1u8 && ins.imm_val <= 31u64 {
+                true -> CcmpFormMatch {
+                        form_kind: FORM_IMM,
+                        imm5: ins.imm_val as u8,
+                        swap: false,
+                        eff_cond: cond
+                    },
+                false -> {
+                    transition ins.kind == INST_CMP_PAIR && ins.op_count == 2u8 {
+                        true -> {
+                            transition cond_can_materialize_boolean(cond) {
+                                true -> CcmpFormMatch { form_kind: FORM_REG, imm5: 0u8, swap: false, eff_cond: cond },
+                                false -> {
+                                    let swapped: u8 = cond_swap_operands(cond);
+                                    transition allow_swap && cond_can_materialize_boolean(swapped) {
+                                        true -> CcmpFormMatch {
+                                                form_kind: FORM_REG,
+                                                imm5: 0u8,
+                                                swap: true,
+                                                eff_cond: swapped
+                                            },
+                                        false -> CcmpFormMatch { form_kind: FORM_REG, imm5: 0u8, swap: false, eff_cond: cond }
+                                    }
+                                }
+                            }
+                        },
+                        false -> CcmpFormMatch {
+                                form_kind: FORM_NONE,
+                                imm5: 0u8,
+                                swap: false,
+                                eff_cond: COND_NONE
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine nzcv_live_after(
+    insts: @[InstRec],
+    inst_count: u64,
+    after_idx: u64,
+    term_reads_nzcv: bool
+) -> bool
+    terminates?
+{
+    transition after_idx >= 18446744073709551615u64 {
+        true -> term_reads_nzcv,
+        false -> nzcv_live_loop(insts, inst_count, after_idx + 1u64, term_reads_nzcv)
+    }
+}
+
+machine nzcv_live_loop(
+    insts: @[InstRec],
+    inst_count: u64,
+    idx: u64,
+    term_reads_nzcv: bool
+) -> bool
+    terminates?
+{
+    transition idx >= inst_count || idx >= insts.length {
+        true -> term_reads_nzcv,
+        false -> {
+            let ins: InstRec = insts[idx];
+            transition ins.reads_nzcv {
+                true -> true,
+                false -> {
+                    transition ins.writes_nzcv {
+                        true -> false,
+                        false -> nzcv_live_loop(insts, inst_count, idx + 1u64, term_reads_nzcv)
+                    }
+                }
+            }
+        }
+    }
+}
