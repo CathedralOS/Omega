@@ -1,6 +1,7 @@
 use records.omg as r;
 use verification.omg as ver;
 use wire_format.omg as wf;
+use permission_and_assumption_index.omg as pai;
 
 public data ComponentDescriptionTestBufs [copy] {
     src: |r|::ComponentDescription;
@@ -494,4 +495,48 @@ machine test_verify_imports_obligations_and_providers(
     bufs.src.providers[1u64] = bufs.src.providers[0u64];
     bufs.src.provider_count = 2u64;
     require_true(|ver|::verify_provider_roster_invariants(@bufs.src) == |ver|::VER_INCONSISTENT_PROVIDER);
+}
+
+public machine test_realized_permissions_and_assumption_binding_index(
+    bufs: @mutable ComponentDescriptionTestBufs
+)
+    satisfies ComponentDescriptionTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.src.provider_count = 0u64;
+
+    // 1. Strictly-sorted realized permissions with O(log N) binary-search lookup.
+    let perms: [|pai|::RealizedPermissionRow; 3] = [
+        |pai|::RealizedPermissionRow { schema_tag: 10u64, requirement_tag: 1u64, disposition: 2u8 },
+        |pai|::RealizedPermissionRow { schema_tag: 10u64, requirement_tag: 5u64, disposition: 1u8 },
+        |pai|::RealizedPermissionRow { schema_tag: 20u64, requirement_tag: 2u64, disposition: 3u8 }
+    ];
+    let dup_perms: [|pai|::RealizedPermissionRow; 2] = [
+        |pai|::RealizedPermissionRow { schema_tag: 10u64, requirement_tag: 5u64, disposition: 1u8 },
+        |pai|::RealizedPermissionRow { schema_tag: 10u64, requirement_tag: 5u64, disposition: 2u8 }
+    ];
+    require_true(|pai|::realized_permissions_strictly_sorted(@perms[..]));
+    require_true(!|pai|::realized_permissions_strictly_sorted(@dup_perms[..]));
+
+    let hit: |pai|::OptDisposition = |pai|::lookup_realized_permission(@perms[..], 10u64, 5u64);
+    require_true(hit.found && hit.disposition == 1u8);
+    let hit_last: |pai|::OptDisposition = |pai|::lookup_realized_permission(@perms[..], 20u64, 2u64);
+    require_true(hit_last.found && hit_last.disposition == 3u8);
+    let miss: |pai|::OptDisposition = |pai|::lookup_realized_permission(@perms[..], 10u64, 3u64);
+    require_true(!miss.found);
+
+    // 2. Sorted assumption-row binding refuses undeclared assumptions and unbound slots.
+    mutable slots: [|pai|::AssumptionBindingSlot; 2] = [
+        |pai|::AssumptionBindingSlot { digest_hi: 1u64, digest_lo: 100u64, bound_count: 0u32 },
+        |pai|::AssumptionBindingSlot { digest_hi: 2u64, digest_lo: 200u64, bound_count: 0u32 }
+    ];
+    require_true(!|pai|::all_assumptions_have_bound_rows(@slots[..]));
+    require_true(|pai|::record_assumption_binding(@mutable slots[..], 2u64, 200u64));
+    require_true(!|pai|::all_assumptions_have_bound_rows(@slots[..]));
+    require_true(!|pai|::record_assumption_binding(@mutable slots[..], 9u64, 999u64));
+    require_true(|pai|::record_assumption_binding(@mutable slots[..], 1u64, 100u64));
+    require_true(|pai|::record_assumption_binding(@mutable slots[..], 1u64, 100u64));
+    require_true(|pai|::all_assumptions_have_bound_rows(@slots[..]));
+    require_true(slots[0u64].bound_count == 2u32 && slots[1u64].bound_count == 1u32);
 }

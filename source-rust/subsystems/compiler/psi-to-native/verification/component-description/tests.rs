@@ -7,7 +7,6 @@ use crate::records::{
     DescriptionFrontier, EntryEvidence, ExportSurface, InstallationObligation, ObligationKind,
 };
 use crate::retained_plan::ProviderPlanInput;
-use std::collections::BTreeSet;
 use wire::digest_encoder::content_identity;
 
 /// Describes a program with no machines, imports or providers the way the
@@ -58,8 +57,8 @@ fn received_component_keeps_its_bytes_and_rejects_unproved_exports_and_assumptio
     );
     let request = ComponentVerificationRequest {
         expected_subject: artifact.view().identity(),
-        accepted_schemas: BTreeSet::from([COMPONENT_DESCRIPTION_SCHEMA_V3]),
-        accepted_assumptions: AcceptedComponentAssumptions::Exact(BTreeSet::new()),
+        accepted_schemas: vec![COMPONENT_DESCRIPTION_SCHEMA_V3],
+        accepted_assumptions: AcceptedComponentAssumptions::Exact(Vec::new()),
     };
     let verified = verify_component(&bytes, &request).unwrap();
     assert_eq!(verified.artifact(), &artifact);
@@ -161,18 +160,23 @@ fn assumption_rows_bind_the_review_to_verified_description_bytes() {
     description.entries.sort();
     let request = ComponentVerificationRequest {
         expected_subject: artifact.view().identity(),
-        accepted_schemas: BTreeSet::from([COMPONENT_DESCRIPTION_SCHEMA_V3]),
+        accepted_schemas: vec![COMPONENT_DESCRIPTION_SCHEMA_V3],
         accepted_assumptions: AcceptedComponentAssumptions::PendingConsumerAcceptance,
     };
     let bytes = encode_component_description_checked(&description).unwrap();
     let proposed = verify_component(&bytes, &request).unwrap();
     let rows = proposed.assumption_rows().unwrap();
-    assert_eq!(rows[&assumption].len(), 1);
-    assert!(rows[&assumption][0].contains("device shutdown"));
+    let bound_rows = &rows
+        .iter()
+        .find(|(digest, _)| *digest == assumption)
+        .unwrap()
+        .1;
+    assert_eq!(bound_rows.len(), 1);
+    assert!(bound_rows[0].contains("device shutdown"));
     let accepted = verify_component(
         &bytes,
         &ComponentVerificationRequest {
-            accepted_assumptions: AcceptedComponentAssumptions::Exact(BTreeSet::from([assumption])),
+            accepted_assumptions: AcceptedComponentAssumptions::Exact(vec![assumption]),
             ..request.clone()
         },
     )
@@ -236,10 +240,13 @@ fn assumption_rows_bind_the_review_to_verified_description_bytes() {
         &request,
     )
     .unwrap();
-    assert_ne!(
-        rows[&assumption],
-        changed.assumption_rows().unwrap()[&assumption]
-    );
+    let changed_rows = changed.assumption_rows().unwrap();
+    let changed_bound = &changed_rows
+        .iter()
+        .find(|(digest, _)| *digest == assumption)
+        .unwrap()
+        .1;
+    assert_ne!(bound_rows, changed_bound);
 }
 
 #[test]
@@ -278,8 +285,8 @@ fn component_description_and_provider_plan_byte_bounds_admit_above_8mib_and_refu
     ));
     let request = ComponentVerificationRequest {
         expected_subject: artifact.view().identity(),
-        accepted_schemas: BTreeSet::from([COMPONENT_DESCRIPTION_SCHEMA_V3]),
-        accepted_assumptions: AcceptedComponentAssumptions::Exact(BTreeSet::new()),
+        accepted_schemas: vec![COMPONENT_DESCRIPTION_SCHEMA_V3],
+        accepted_assumptions: AcceptedComponentAssumptions::Exact(Vec::new()),
     };
     assert!(matches!(
         verify_component(&oversized_encoded, &request),
