@@ -1,0 +1,286 @@
+// Flat zero-allocation token stream retaining source text and decoded literal bytes.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/tokens/token_stream.rs` 1:1.
+
+use token.omg as tk;
+
+public const TS_MAX_TOKENS: u64 = 256u64;
+public const TS_MAX_DECODED_RANGES: u64 = 128u64;
+public const TS_MAX_DECODED_BYTES: u64 = 2048u64;
+public const TS_MAX_SOURCE_BYTES: u64 = 2048u64;
+
+public data DecodedRange [copy] {
+    start: u32;
+    end: u32;
+}
+
+public data DecodedSliceSpan [copy] {
+    present: bool;
+    start: u64;
+    end: u64;
+}
+
+public data TokenStream {
+    source_len: u64;
+    source_bytes: [u8; 2048];
+    token_count: u64;
+    tokens: [|tk|::Token; 256];
+    decoded_range_count: u64;
+    decoded_ranges: [DecodedRange; 128];
+    decoded_byte_len: u64;
+    decoded_bytes: [u8; 2048];
+}
+
+public machine stream_init(
+    s: @mutable TokenStream,
+    source: @[u8]
+) -> bool
+    terminates?
+{
+    s.token_count = 0u64;
+    s.decoded_range_count = 0u64;
+    s.decoded_byte_len = 0u64;
+    match source.length <= TS_MAX_SOURCE_BYTES {
+        true -> {
+            copy_src(s, source, 0u64);
+            s.source_len = source.length;
+            true
+        },
+        _ -> {
+            s.source_len = 0u64;
+            false
+        }
+    }
+
+    machine copy_src(
+        s: @mutable TokenStream,
+        src: @[u8],
+        i: u64
+    )
+        requires i <= src.length && src.length <= TS_MAX_SOURCE_BYTES
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                s.source_bytes[i] = src[i];
+                copy_src(s, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine stream_reset(
+    s: @mutable TokenStream
+) {
+    s.source_len = 0u64;
+    s.token_count = 0u64;
+    s.decoded_range_count = 0u64;
+    s.decoded_byte_len = 0u64;
+}
+
+// Push a non-string source token; refuses `TK_STRING_LITERAL` (requires decoded bytes).
+public machine stream_push_source(
+    s: @mutable TokenStream,
+    token: |tk|::Token
+) -> bool {
+    let n: u64 = s.token_count;
+    match token.kind == |tk|::TK_STRING_LITERAL || n >= TS_MAX_TOKENS {
+        true -> false,
+        _ -> {
+            s.tokens[n] = |tk|::Token {
+                kind: token.kind,
+                sub_kind: token.sub_kind,
+                flags: token.flags,
+                decoded_handle: |tk|::INVALID_DECODED_HANDLE,
+                span: token.span
+            };
+            s.token_count = n + 1u64;
+            true
+        }
+    }
+}
+
+// Append decoded string-literal bytes and record a `TK_STRING_LITERAL` token atomically.
+public machine stream_push_decoded(
+    s: @mutable TokenStream,
+    span: |tk|::Span,
+    decoded: @[u8]
+) -> bool
+    terminates?
+{
+    let tn: u64 = s.token_count;
+    let rn: u64 = s.decoded_range_count;
+    let bl: u64 = s.decoded_byte_len;
+    match tn < TS_MAX_TOKENS && rn < TS_MAX_DECODED_RANGES && bl <= TS_MAX_DECODED_BYTES && decoded.length <= TS_MAX_DECODED_BYTES - bl {
+        true -> {
+            copy_dec(s, bl, decoded, 0u64);
+            let end_pos: u64 = bl + decoded.length;
+            s.decoded_byte_len = end_pos;
+            s.decoded_ranges[rn] = DecodedRange { start: bl as u32, end: end_pos as u32 };
+            s.decoded_range_count = rn + 1u64;
+            s.tokens[tn] = |tk|::Token {
+                kind: |tk|::TK_STRING_LITERAL,
+                sub_kind: 0u8,
+                flags: 0u8,
+                decoded_handle: rn as u32,
+                span: span
+            };
+            s.token_count = tn + 1u64;
+            true
+        },
+        _ -> false
+    }
+
+    machine copy_dec(
+        s: @mutable TokenStream,
+        base: u64,
+        src: @[u8],
+        i: u64
+    )
+        requires i <= src.length && base <= TS_MAX_DECODED_BYTES && src.length <= TS_MAX_DECODED_BYTES - base
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                s.decoded_bytes[base + i] = src[i];
+                copy_dec(s, base, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine stream_literal_span(
+    s: @TokenStream,
+    tok: |tk|::Token
+) -> DecodedSliceSpan {
+    let h: u64 = tok.decoded_handle as u64;
+    match tok.decoded_handle == |tk|::INVALID_DECODED_HANDLE || h >= s.decoded_range_count || h >= TS_MAX_DECODED_RANGES {
+        true -> DecodedSliceSpan { present: false, start: 0u64, end: 0u64 },
+        _ -> {
+            let r: DecodedRange = s.decoded_ranges[h];
+            let rs: u64 = r.start as u64;
+            let re: u64 = r.end as u64;
+            match rs <= re && re <= s.decoded_byte_len && re <= TS_MAX_DECODED_BYTES {
+                true -> DecodedSliceSpan { present: true, start: rs, end: re },
+                _ -> DecodedSliceSpan { present: false, start: 0u64, end: 0u64 }
+            }
+        }
+    }
+}
+
+machine slices_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> scan(a, b, 0u64),
+        _ -> false
+    }
+
+    machine scan(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> scan(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine stream_spelling_eq(
+    s: @TokenStream,
+    tok: |tk|::Token,
+    expected: @[u8]
+) -> bool
+    terminates?
+{
+    match tok.span.start <= tok.span.end && tok.span.end <= s.source_len && s.source_len <= TS_MAX_SOURCE_BYTES {
+        true -> slices_eq(@s.source_bytes[tok.span.start..tok.span.end], expected),
+        _ -> false
+    }
+}
+
+public machine stream_literal_eq(
+    s: @TokenStream,
+    tok: |tk|::Token,
+    expected: @[u8]
+) -> bool
+    terminates?
+{
+    let sp: DecodedSliceSpan = stream_literal_span(s, tok);
+    match sp.present && sp.start <= sp.end && sp.end <= TS_MAX_DECODED_BYTES {
+        true -> slices_eq(@s.decoded_bytes[sp.start..sp.end], expected),
+        _ -> false
+    }
+}
+
+public machine stream_eq(
+    a: @TokenStream,
+    b: @TokenStream
+) -> bool
+    terminates?
+{
+    match a.source_len != b.source_len || a.token_count != b.token_count || a.source_len > TS_MAX_SOURCE_BYTES || a.token_count > TS_MAX_TOKENS {
+        true -> false,
+        _ ->
+            match slices_eq(@a.source_bytes[0u64..a.source_len], @b.source_bytes[0u64..b.source_len]) {
+                true -> eq_tokens(a, b, a.token_count, 0u64),
+                _ -> false
+            }
+    }
+
+    machine eq_tokens(
+        a: @TokenStream,
+        b: @TokenStream,
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i <= n && n <= TS_MAX_TOKENS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let ta: |tk|::Token = a.tokens[i];
+                let tb: |tk|::Token = b.tokens[i];
+                match !|tk|::token_eq(ta, tb) {
+                    true -> false,
+                    _ -> {
+                        let sa: DecodedSliceSpan = stream_literal_span(a, ta);
+                        let sb: DecodedSliceSpan = stream_literal_span(b, tb);
+                        match sa.present != sb.present {
+                            true -> false,
+                            _ ->
+                                match sa.present {
+                                    true ->
+                                        match sa.start <= sa.end && sa.end <= TS_MAX_DECODED_BYTES && sb.start <= sb.end && sb.end <= TS_MAX_DECODED_BYTES {
+                                            true ->
+                                                match slices_eq(@a.decoded_bytes[sa.start..sa.end], @b.decoded_bytes[sb.start..sb.end]) {
+                                                    true -> eq_tokens(a, b, n, i + 1u64),
+                                                    _ -> false
+                                                },
+                                            _ -> false
+                                        },
+                                    _ -> eq_tokens(a, b, n, i + 1u64)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}

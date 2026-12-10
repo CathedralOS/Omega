@@ -20,9 +20,10 @@ macro_rules! define_punctuation {
 
             #[inline]
             pub fn matching_prefix(source: &[u8]) -> Option<(&'static str, Self)> {
-                match *source.first()? {
+                let (&first, rest) = source.split_first()?;
+                match first {
                     $($first => {
-                        $(if source.starts_with($spelling.as_bytes()) {
+                        $(if rest.starts_with(&$spelling.as_bytes()[1..]) {
                             return Some(($spelling, Self::$kind));
                         })*
                         None

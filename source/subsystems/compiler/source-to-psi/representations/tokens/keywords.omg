@@ -1,0 +1,274 @@
+// Keyword vocabulary with length-dispatched classification and canonical spellings.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/tokens/lexemes/keywords.rs` 1:1.
+
+public const KW_AS: u8 = 0u8;
+public const KW_CALLING_CONVENTION: u8 = 1u8;
+public const KW_CAPABILITY: u8 = 2u8;
+public const KW_CONTAINS: u8 = 3u8;
+public const KW_DATA: u8 = 4u8;
+public const KW_ELSE: u8 = 5u8;
+public const KW_FALSE: u8 = 6u8;
+public const KW_FOREIGN: u8 = 7u8;
+public const KW_HOST: u8 = 8u8;
+public const KW_IF: u8 = 9u8;
+public const KW_LET: u8 = 10u8;
+public const KW_LIBRARY: u8 = 11u8;
+public const KW_LOOP: u8 = 12u8;
+public const KW_MACHINE: u8 = 13u8;
+public const KW_MATCH: u8 = 14u8;
+public const KW_OWNS: u8 = 15u8;
+public const KW_PLATFORM: u8 = 16u8;
+public const KW_PUBLIC: u8 = 17u8;
+public const KW_RETURN: u8 = 18u8;
+public const KW_SELF_VALUE: u8 = 19u8;
+public const KW_STATE: u8 = 20u8;
+public const KW_STRUCT: u8 = 21u8;
+public const KW_TARGET: u8 = 22u8;
+public const KW_TRANSITION: u8 = 23u8;
+public const KW_TRUE: u8 = 24u8;
+public const KW_USE: u8 = 25u8;
+public const KW_WHEN: u8 = 26u8;
+public const KW_WHILE: u8 = 27u8;
+public const KW_COUNT: u8 = 28u8;
+
+public data KeywordMatch [copy] {
+    found: bool;
+    kind: u8;
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> scan(a, b, 0u64),
+        _ -> false
+    }
+
+    machine scan(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> scan(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine kw_hit(
+    kind: u8
+) -> KeywordMatch {
+    KeywordMatch { found: true, kind: kind }
+}
+
+machine kw_miss(
+) -> KeywordMatch {
+    KeywordMatch { found: false, kind: 0u8 }
+}
+
+// Length-dispatched classification matching all 28 Omega keywords.
+public machine keyword_from_lexeme(
+    lexeme: @[u8]
+) -> KeywordMatch
+    terminates?
+{
+    match lexeme.length {
+        2u64 ->
+            match bytes_eq(lexeme, "as") {
+                true -> kw_hit(KW_AS),
+                _ ->
+                    match bytes_eq(lexeme, "if") {
+                        true -> kw_hit(KW_IF),
+                        _ -> kw_miss()
+                    }
+            },
+        3u64 ->
+            match bytes_eq(lexeme, "let") {
+                true -> kw_hit(KW_LET),
+                _ ->
+                    match bytes_eq(lexeme, "use") {
+                        true -> kw_hit(KW_USE),
+                        _ -> kw_miss()
+                    }
+            },
+        4u64 -> match_len4(lexeme),
+        5u64 -> match_len5(lexeme),
+        6u64 -> match_len6(lexeme),
+        7u64 -> match_len7(lexeme),
+        8u64 ->
+            match bytes_eq(lexeme, "contains") {
+                true -> kw_hit(KW_CONTAINS),
+                _ ->
+                    match bytes_eq(lexeme, "platform") {
+                        true -> kw_hit(KW_PLATFORM),
+                        _ -> kw_miss()
+                    }
+            },
+        10u64 ->
+            match bytes_eq(lexeme, "capability") {
+                true -> kw_hit(KW_CAPABILITY),
+                _ ->
+                    match bytes_eq(lexeme, "transition") {
+                        true -> kw_hit(KW_TRANSITION),
+                        _ -> kw_miss()
+                    }
+            },
+        18u64 ->
+            match bytes_eq(lexeme, "calling_convention") {
+                true -> kw_hit(KW_CALLING_CONVENTION),
+                _ -> kw_miss()
+            },
+        _ -> kw_miss()
+    }
+
+    machine match_len4(
+        lexeme: @[u8]
+    ) -> KeywordMatch
+        terminates?
+    {
+        match bytes_eq(lexeme, "data") {
+            true -> kw_hit(KW_DATA),
+            _ ->
+                match bytes_eq(lexeme, "else") {
+                    true -> kw_hit(KW_ELSE),
+                    _ ->
+                        match bytes_eq(lexeme, "host") {
+                            true -> kw_hit(KW_HOST),
+                            _ ->
+                                match bytes_eq(lexeme, "loop") {
+                                    true -> kw_hit(KW_LOOP),
+                                    _ ->
+                                        match bytes_eq(lexeme, "owns") {
+                                            true -> kw_hit(KW_OWNS),
+                                            _ ->
+                                                match bytes_eq(lexeme, "self") {
+                                                    true -> kw_hit(KW_SELF_VALUE),
+                                                    _ ->
+                                                        match bytes_eq(lexeme, "true") {
+                                                            true -> kw_hit(KW_TRUE),
+                                                            _ ->
+                                                                match bytes_eq(lexeme, "when") {
+                                                                    true -> kw_hit(KW_WHEN),
+                                                                    _ -> kw_miss()
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine match_len5(
+        lexeme: @[u8]
+    ) -> KeywordMatch
+        terminates?
+    {
+        match bytes_eq(lexeme, "false") {
+            true -> kw_hit(KW_FALSE),
+            _ ->
+                match bytes_eq(lexeme, "match") {
+                    true -> kw_hit(KW_MATCH),
+                    _ ->
+                        match bytes_eq(lexeme, "state") {
+                            true -> kw_hit(KW_STATE),
+                            _ ->
+                                match bytes_eq(lexeme, "while") {
+                                    true -> kw_hit(KW_WHILE),
+                                    _ -> kw_miss()
+                                }
+                        }
+                }
+        }
+    }
+
+    machine match_len6(
+        lexeme: @[u8]
+    ) -> KeywordMatch
+        terminates?
+    {
+        match bytes_eq(lexeme, "public") {
+            true -> kw_hit(KW_PUBLIC),
+            _ ->
+                match bytes_eq(lexeme, "return") {
+                    true -> kw_hit(KW_RETURN),
+                    _ ->
+                        match bytes_eq(lexeme, "struct") {
+                            true -> kw_hit(KW_STRUCT),
+                            _ ->
+                                match bytes_eq(lexeme, "target") {
+                                    true -> kw_hit(KW_TARGET),
+                                    _ -> kw_miss()
+                                }
+                        }
+                }
+        }
+    }
+
+    machine match_len7(
+        lexeme: @[u8]
+    ) -> KeywordMatch
+        terminates?
+    {
+        match bytes_eq(lexeme, "foreign") {
+            true -> kw_hit(KW_FOREIGN),
+            _ ->
+                match bytes_eq(lexeme, "library") {
+                    true -> kw_hit(KW_LIBRARY),
+                    _ ->
+                        match bytes_eq(lexeme, "machine") {
+                            true -> kw_hit(KW_MACHINE),
+                            _ -> kw_miss()
+                        }
+                }
+        }
+    }
+}
+
+public machine keyword_lexeme(
+    kind: u8
+) -> @[u8] {
+    match kind {
+        0u8 -> "as",
+        1u8 -> "calling_convention",
+        2u8 -> "capability",
+        3u8 -> "contains",
+        4u8 -> "data",
+        5u8 -> "else",
+        6u8 -> "false",
+        7u8 -> "foreign",
+        8u8 -> "host",
+        9u8 -> "if",
+        10u8 -> "let",
+        11u8 -> "library",
+        12u8 -> "loop",
+        13u8 -> "machine",
+        14u8 -> "match",
+        15u8 -> "owns",
+        16u8 -> "platform",
+        17u8 -> "public",
+        18u8 -> "return",
+        19u8 -> "self",
+        20u8 -> "state",
+        21u8 -> "struct",
+        22u8 -> "target",
+        23u8 -> "transition",
+        24u8 -> "true",
+        25u8 -> "use",
+        26u8 -> "when",
+        27u8 -> "while",
+        _ -> ""
+    }
+}

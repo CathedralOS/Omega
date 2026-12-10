@@ -1,0 +1,178 @@
+// Unit & parity tests for `source/subsystems/compiler/source-to-psi/representations/tokens/`.
+// Mirrors `punctuation.rs`, `keywords.rs`, and `tests/storage.rs` tests.
+
+use keywords.omg as kw;
+use punctuation.omg as punct;
+use token.omg as tk;
+use token_stream.omg as ts;
+
+public data TokensTestBufs {
+    stream_a: |ts|::TokenStream;
+    stream_b: |ts|::TokenStream;
+}
+
+public trait TokensTests {
+    machine run(
+        bufs: @mutable TokensTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TokensTestFn = machine(bufs: @mutable TokensTestBufs) crashes? Trap terminates?;
+
+public machine with_tokens_bufs<const Test: TokensTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TokensTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+// Verifies every single one of the 28 keywords and 63 punctuation tokens round-trips cleanly.
+public machine test_keywords_and_punctuation_longest_match(
+    bufs: @mutable TokensTestBufs
+)
+    satisfies TokensTests::run
+    crashes? Trap
+    terminates?
+{
+    check_all_keywords(0u8);
+    require_true(!|kw|::keyword_from_lexeme("identifier").found);
+    require_true(!|kw|::keyword_from_lexeme("").found);
+    require_true(!|kw|::keyword_from_lexeme("Data").found);
+
+    check_all_punct(0u8);
+    require_true(!|punct|::punctuation_matching_prefix("").found);
+    require_true(!|punct|::punctuation_matching_prefix("abc").found);
+
+    // Longest-match disambiguation: `<<%` beats `<<`, `..=` beats `..`, `->` beats `-`.
+    let m_shl: |punct|::PunctuationMatch = |punct|::punctuation_matching_prefix("<<%x");
+    require_true(m_shl.found && m_shl.kind == |punct|::PUNCT_LESS_LESS_WRAPPING && m_shl.len == 3u64);
+    let m_range: |punct|::PunctuationMatch = |punct|::punctuation_matching_prefix("..=9");
+    require_true(m_range.found && m_range.kind == |punct|::PUNCT_DOT_DOT_EQUAL && m_range.len == 3u64);
+    let m_arrow: |punct|::PunctuationMatch = |punct|::punctuation_matching_prefix("->i32");
+    require_true(m_arrow.found && m_arrow.kind == |punct|::PUNCT_ARROW && m_arrow.len == 2u64);
+
+    // Silence unused parameter check cleanly by initializing stream_a.
+    |ts|::stream_reset(@mutable bufs.stream_a);
+
+    machine check_all_keywords(
+        i: u8
+    )
+        requires i <= |kw|::KW_COUNT
+        crashes? Trap
+        terminates?
+    {
+        transition i < |kw|::KW_COUNT {
+            true -> {
+                let lex: @[u8] = |kw|::keyword_lexeme(i);
+                let hit: |kw|::KeywordMatch = |kw|::keyword_from_lexeme(lex);
+                require_true(hit.found && hit.kind == i);
+                check_all_keywords(i + 1u8)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine check_all_punct(
+        i: u8
+    )
+        requires i <= |punct|::PUNCT_COUNT
+        crashes? Trap
+        terminates?
+    {
+        transition i < |punct|::PUNCT_COUNT {
+            true -> {
+                let lex: @[u8] = |punct|::punctuation_lexeme(i);
+                let hit: |punct|::PunctuationMatch = |punct|::punctuation_matching_prefix(lex);
+                require_true(hit.found && hit.kind == i && hit.len == lex.length);
+                check_all_punct(i + 1u8)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `tests/storage.rs` covering decoded literals, empty payloads, spelling, and stream equality.
+public machine test_token_stream_storage_and_equality(
+    bufs: @mutable TokensTestBufs
+)
+    satisfies TokensTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|ts|::stream_init(@mutable bufs.stream_a, "alpha beta"));
+    let t0: |tk|::Token = |tk|::token_make_source(|tk|::TK_IDENTIFIER, 0u8, 0u8, |tk|::span_new(0u64, 5u64));
+    let t1: |tk|::Token = |tk|::token_make_source(|tk|::TK_IDENTIFIER, 0u8, 0u8, |tk|::span_new(6u64, 10u64));
+    require_true(|ts|::stream_push_source(@mutable bufs.stream_a, t0));
+    require_true(|ts|::stream_push_source(@mutable bufs.stream_a, t1));
+    require_true(|ts|::stream_spelling_eq(@bufs.stream_a, bufs.stream_a.tokens[0u64], "alpha"));
+    require_true(|ts|::stream_spelling_eq(@bufs.stream_a, bufs.stream_a.tokens[1u64], "beta"));
+    require_true(!|ts|::stream_literal_span(@bufs.stream_a, bufs.stream_a.tokens[0u64]).present);
+
+    // Push string literal via `stream_push_source` is refused (must supply decoded bytes).
+    let bad_str: |tk|::Token = |tk|::token_make_source(|tk|::TK_STRING_LITERAL, 0u8, 0u8, |tk|::span_new(0u64, 2u64));
+    require_true(!|ts|::stream_push_source(@mutable bufs.stream_a, bad_str));
+
+    // Decoded binary payload + empty decoded payload.
+    let bin: [u8; 2] = [0u8, 255u8];
+    let empty: [u8; 0] = [];
+    require_true(|ts|::stream_push_decoded(@mutable bufs.stream_a, |tk|::span_new(0u64, 0u64), @bin[..]));
+    require_true(|ts|::stream_push_decoded(@mutable bufs.stream_a, |tk|::span_new(0u64, 0u64), @empty[..]));
+    require_true(|tk|::token_is_string_literal(bufs.stream_a.tokens[2u64]));
+    require_true(|ts|::stream_literal_eq(@bufs.stream_a, bufs.stream_a.tokens[2u64], @bin[..]));
+    require_true(|ts|::stream_literal_eq(@bufs.stream_a, bufs.stream_a.tokens[3u64], @empty[..]));
+
+    // Identical stream matches; differing source or decoded bytes does not match.
+    require_true(|ts|::stream_init(@mutable bufs.stream_b, "alpha beta"));
+    require_true(|ts|::stream_push_source(@mutable bufs.stream_b, t0));
+    require_true(|ts|::stream_push_source(@mutable bufs.stream_b, t1));
+    require_true(|ts|::stream_push_decoded(@mutable bufs.stream_b, |tk|::span_new(0u64, 0u64), @bin[..]));
+    require_true(|ts|::stream_push_decoded(@mutable bufs.stream_b, |tk|::span_new(0u64, 0u64), @empty[..]));
+    require_true(|ts|::stream_eq(@bufs.stream_a, @bufs.stream_b));
+
+    bufs.stream_b.decoded_bytes[1u64] = 128u8;
+    require_true(!|ts|::stream_eq(@bufs.stream_a, @bufs.stream_b));
+
+    // Integer & float literal kind accessors + trivia classification.
+    let int_tok: |tk|::Token = |tk|::token_make_integer(
+        |tk|::IntegerLiteralKind {
+            base: |tk|::BASE_HEXADECIMAL,
+            empty_digits: false,
+            has_suffix: true
+        },
+        |tk|::span_new(0u64, 4u64)
+    );
+    let ik: |tk|::OptionalIntegerLiteralKind = |tk|::token_integer_literal_kind(int_tok);
+    require_true(ik.present && ik.value.base == |tk|::BASE_HEXADECIMAL && !ik.value.empty_digits && ik.value.has_suffix);
+    let flt_tok: |tk|::Token = |tk|::token_make_float(
+        |tk|::FloatLiteralKind { has_exponent: true, empty_exponent: false, has_suffix: true },
+        |tk|::span_new(0u64, 5u64)
+    );
+    let fk: |tk|::OptionalFloatLiteralKind = |tk|::token_float_literal_kind(flt_tok);
+    require_true(fk.present && fk.value.has_exponent && !fk.value.empty_exponent && fk.value.has_suffix);
+    require_true(|tk|::token_is_trivia(|tk|::token_make_source(|tk|::TK_WHITESPACE, 0u8, 0u8, |tk|::span_new(0u64, 1u64))));
+    require_true(|tk|::token_is_trivia(|tk|::token_make_source(|tk|::TK_COMMENT, |tk|::COMMENT_LINE, 0u8, |tk|::span_new(0u64, 2u64))));
+    require_true(!|tk|::token_is_trivia(int_tok));
+}
