@@ -161,8 +161,7 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 .enumerate()
                 .map(|(position, row)| (row.machine, position))
                 .collect::<Vec<_>>();
-            by_machine
-                .sort_by_key(|(symbol, position)| (Calls::declaration_order(*symbol), *position));
+            by_machine.sort_by_key(|(symbol, _)| Calls::declaration_order(*symbol));
             let mut by_state = rows
                 .iter()
                 .enumerate()
@@ -174,8 +173,7 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                         .map(move |state| (*state, position))
                 })
                 .collect::<Vec<_>>();
-            by_state
-                .sort_by_key(|(symbol, position)| (Calls::declaration_order(*symbol), *position));
+            by_state.sort_by_key(|(symbol, _)| Calls::declaration_order(*symbol));
             MachineRows {
                 rows,
                 by_machine,
@@ -344,27 +342,29 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                     static_delegation: selected.is_some(),
                 });
                 pending.push(invoked);
-                let requirement_machine = self.called_machine(callee).map(|row| row.machine);
-                for (requirement, realization) in provider_edges {
-                    if *requirement == callee
-                        || Some(*requirement) == requirement_machine
-                        || *requirement == call.state
-                        || *requirement == call.operator
-                    {
-                        pending.push(Application {
-                            machine: *realization,
-                            bindings: Vec::new(),
-                        });
-                        invocations.push(ProofInvocationEdge {
-                            source: application.clone(),
-                            target: Application {
+                if !provider_edges.is_empty() {
+                    let requirement_machine = self.called_machine(callee).map(|row| row.machine);
+                    for (requirement, realization) in provider_edges {
+                        if *requirement == callee
+                            || Some(*requirement) == requirement_machine
+                            || *requirement == call.state
+                            || *requirement == call.operator
+                        {
+                            pending.push(Application {
                                 machine: *realization,
                                 bindings: Vec::new(),
-                            },
-                            call_ordinal: Some(call_ordinal),
-                            provider: true,
-                            static_delegation: false,
-                        });
+                            });
+                            invocations.push(ProofInvocationEdge {
+                                source: application.clone(),
+                                target: Application {
+                                    machine: *realization,
+                                    bindings: Vec::new(),
+                                },
+                                call_ordinal: Some(call_ordinal),
+                                provider: true,
+                                static_delegation: false,
+                            });
+                        }
                     }
                 }
                 call_ordinal += 1;
@@ -388,7 +388,7 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                     bindings: Vec::new(),
                 });
             });
-            for realization in self
+            for &realization in self
                 .plan
                 .symbols
                 .span_or_empty(machine.dynamic_realizations)
@@ -396,24 +396,18 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 invocations.push(ProofInvocationEdge {
                     source: application.clone(),
                     target: Application {
-                        machine: *realization,
+                        machine: realization,
                         bindings: Vec::new(),
                     },
                     call_ordinal: None,
                     provider: false,
                     static_delegation: false,
                 });
+                pending.push(Application {
+                    machine: realization,
+                    bindings: Vec::new(),
+                });
             }
-            pending.extend(
-                self.plan
-                    .symbols
-                    .span_or_empty(machine.dynamic_realizations)
-                    .iter()
-                    .map(|realization| Application {
-                        machine: *realization,
-                        bindings: Vec::new(),
-                    }),
-            );
         }
         for edge in &mut invocations {
             if let Some(machine) = self.called_machine(edge.target.machine) {
@@ -590,17 +584,14 @@ impl<Declaration: Default + 'static> ProofCallGraph<Declaration> {
 
 impl<Declaration: Copy + Ord + Default + 'static> ProofCallGraph<Declaration> {
     pub fn index_machines(&mut self) {
-        let mut index = self
-            .machines
-            .iter()
-            .enumerate()
-            .map(|(position, (handle, row))| (row.machine, position, handle))
-            .collect::<Vec<_>>();
-        index.sort_by_key(|left| (left.0, left.1));
-        self.machine_index = index
-            .into_iter()
-            .map(|(machine, _, handle)| (machine, handle))
-            .collect();
+        self.machine_index.clear();
+        self.machine_index.reserve(self.machines.len());
+        self.machine_index.extend(
+            self.machines
+                .iter()
+                .map(|(handle, row)| (row.machine, handle)),
+        );
+        self.machine_index.sort_by_key(|(machine, _)| *machine);
         self.indexed_at = Some((self.machines.revision(), self.machines.len()));
     }
 
@@ -633,6 +624,14 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofApplicationPlan<Declaratio
             unscoped_recipe: self.unscoped_recipe,
             ..Default::default()
         };
+        result.machines.reserve(self.machines.len());
+        result.symbols.reserve(self.symbols.len());
+        result
+            .declaration_dependencies
+            .reserve(self.declaration_dependencies.len());
+        result
+            .provider_candidates
+            .reserve(self.provider_candidates.len());
         for (_, machine) in self.machines.iter() {
             let states = map_span(&self.symbols, machine.states, &mut result.symbols, &mut map)?;
             let binders = map_span(
@@ -700,12 +699,7 @@ fn map_span<Declaration: Copy + Default, Mapped: Default, Error>(
     destination: &mut Arena<Mapped>,
     map: &mut impl FnMut(Declaration) -> Result<Mapped, Error>,
 ) -> Result<HandleSpan<Mapped>, Error> {
-    let mapped = source
-        .span_or_empty(span)
-        .iter()
-        .map(|value| map(*value))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(destination.insert_many(mapped))
+    destination.try_insert_many(source.span_or_empty(span).iter().map(|value| map(*value)))
 }
 
 impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
@@ -735,14 +729,10 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
             if !present {
                 continue;
             }
-            let calls = result
-                .calls
-                .insert_many(calls.into_iter().collect::<Result<Vec<_>, Error>>()?);
+            let calls = result.calls.try_insert_many(calls)?;
             let mut cleanup = Vec::new();
             source.visit_cleanup(machine, |target| cleanup.push(map(target)));
-            let cleanup = result
-                .cleanup
-                .insert_many(cleanup.into_iter().collect::<Result<Vec<_>, Error>>()?);
+            let cleanup = result.cleanup.try_insert_many(cleanup)?;
             result.insert_machine(ProofCallMachine {
                 machine: map(machine)?,
                 calls,
@@ -768,9 +758,7 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
                 })
             })());
         });
-        Ok(self
-            .bindings
-            .insert_many(bindings.into_iter().collect::<Result<Vec<_>, Error>>()?))
+        self.bindings.try_insert_many(bindings)
     }
 }
 

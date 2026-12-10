@@ -1,0 +1,1541 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/proofs/applications/proof_applications.rs`
+// into the self-host Omega subset with flat zero-heap ZII arenas and reusable walk scratch.
+
+public const MAX_MACHINES: u64 = 64u64;
+public const MAX_SYMBOLS: u64 = 256u64;
+public const MAX_DECL_DEPS: u64 = 64u64;
+public const MAX_PROVIDERS: u64 = 64u64;
+public const MAX_CALLS: u64 = 128u64;
+public const MAX_BINDINGS: u64 = 128u64;
+public const MAX_CLEANUP: u64 = 128u64;
+public const MAX_RT_BINDINGS: u64 = 256u64;
+public const MAX_APPS: u64 = 256u64;
+public const MAX_EDGES: u64 = 256u64;
+
+public data SymSpan [copy] {
+    start: u32;
+    len: u32;
+}
+
+public machine span_empty(
+) -> SymSpan
+    reaches none
+{
+    SymSpan { start: 0u32, len: 0u32 }
+}
+
+public data ProofApplicationMachine [copy] {
+    machine_id: u32;
+    states: SymSpan;
+    binders: SymSpan;
+    dynamic_realizations: SymSpan;
+    product_selected: bool;
+}
+
+public data ProofDeclarationDependencies [copy] {
+    declaration: u32;
+    dependencies: SymSpan;
+    signatures: SymSpan;
+}
+
+public data ProviderEdge [copy] {
+    requirement: u32;
+    realization: u32;
+}
+
+public data ProofApplicationPlan {
+    machine_count: u64;
+    machines: [ProofApplicationMachine; 64];
+    symbol_count: u64;
+    symbols: [u32; 256];
+    decl_dep_count: u64;
+    decl_deps: [ProofDeclarationDependencies; 64];
+    declarations: SymSpan;
+    obligation_owners: SymSpan;
+    provider_count: u64;
+    provider_candidates: [ProviderEdge; 64];
+    has_obligations: bool;
+    unscoped_recipe: bool;
+}
+
+public machine plan_init(
+    plan: @mutable ProofApplicationPlan
+) {
+    plan.machine_count = 0u64;
+    plan.symbol_count = 0u64;
+    plan.decl_dep_count = 0u64;
+    plan.declarations = span_empty();
+    plan.obligation_owners = span_empty();
+    plan.provider_count = 0u64;
+    plan.has_obligations = false;
+    plan.unscoped_recipe = false;
+}
+
+public machine plan_push_symbols(
+    plan: @mutable ProofApplicationPlan,
+    items: @[u32]
+) -> SymSpan
+    terminates?
+{
+    let start: u64 = plan.symbol_count;
+    match start <= MAX_SYMBOLS && items.length <= MAX_SYMBOLS - start {
+        true -> {
+            copy_syms(plan, items, start, 0u64);
+            plan.symbol_count = start + items.length;
+            SymSpan { start: start as u32, len: items.length as u32 }
+        },
+        _ -> span_empty()
+    }
+
+    machine copy_syms(
+        plan: @mutable ProofApplicationPlan,
+        items: @[u32],
+        start: u64,
+        i: u64
+    )
+        requires start <= MAX_SYMBOLS && items.length <= MAX_SYMBOLS - start && i <= items.length
+        terminates?
+    {
+        match i < items.length {
+            true -> {
+                plan.symbols[start + i] = items[i];
+                copy_syms(plan, items, start, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine plan_add_machine(
+    plan: @mutable ProofApplicationPlan,
+    row: ProofApplicationMachine
+) -> u64 {
+    let idx: u64 = plan.machine_count;
+    match idx < MAX_MACHINES {
+        true -> {
+            plan.machines[idx] = row;
+            plan.machine_count = idx + 1u64;
+            idx
+        },
+        _ -> MAX_MACHINES
+    }
+}
+
+public machine plan_set_product_selected(
+    plan: @mutable ProofApplicationPlan,
+    idx: u64,
+    selected: bool
+) {
+    match idx < plan.machine_count && idx < MAX_MACHINES {
+        true -> {
+            plan.machines[idx].product_selected = selected;
+        },
+        _ -> {
+        }
+    };
+}
+
+public machine plan_add_decl_deps(
+    plan: @mutable ProofApplicationPlan,
+    row: ProofDeclarationDependencies
+) -> bool {
+    let idx: u64 = plan.decl_dep_count;
+    match idx < MAX_DECL_DEPS {
+        true -> {
+            plan.decl_deps[idx] = row;
+            plan.decl_dep_count = idx + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine sym_span_contains(
+    symbols: @[u32],
+    sp: SymSpan,
+    target: u32
+) -> bool
+    terminates?
+{
+    let start: u64 = sp.start as u64;
+    let len: u64 = sp.len as u64;
+    match start <= symbols.length && len <= symbols.length - start {
+        true -> scan(symbols, start, len, target, 0u64),
+        _ -> false
+    }
+
+    machine scan(
+        symbols: @[u32],
+        start: u64,
+        len: u64,
+        target: u32,
+        i: u64
+    ) -> bool
+        requires start <= symbols.length && len <= symbols.length - start && i <= len
+        terminates?
+    {
+        match i < len {
+            true ->
+                match symbols[start + i] == target {
+                    true -> true,
+                    _ -> scan(symbols, start, len, target, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine plan_called_machine_idx(
+    plan: @ProofApplicationPlan,
+    symbol: u32
+) -> u64
+    terminates?
+{
+    let count: u64 = plan.machine_count;
+    match count <= MAX_MACHINES {
+        true -> {
+            let direct: u64 = find_direct(plan, symbol, count, 0u64);
+            match direct < count {
+                true -> direct,
+                _ -> find_by_state(plan, symbol, count, 0u64)
+            }
+        },
+        _ -> MAX_MACHINES
+    }
+
+    machine find_direct(
+        plan: @ProofApplicationPlan,
+        symbol: u32,
+        count: u64,
+        i: u64
+    ) -> u64
+        requires count <= MAX_MACHINES && i <= count
+        terminates?
+    {
+        match i < count {
+            true -> {
+                let row: ProofApplicationMachine = plan.machines[i];
+                match row.product_selected && row.machine_id == symbol {
+                    true -> i,
+                    _ -> find_direct(plan, symbol, count, i + 1u64)
+                }
+            },
+            _ -> MAX_MACHINES
+        }
+    }
+
+    machine find_by_state(
+        plan: @ProofApplicationPlan,
+        symbol: u32,
+        count: u64,
+        i: u64
+    ) -> u64
+        requires count <= MAX_MACHINES && i <= count
+        terminates?
+    {
+        match i < count {
+            true -> {
+                let row: ProofApplicationMachine = plan.machines[i];
+                match row.product_selected && sym_span_contains(@plan.symbols[..], row.states, symbol) {
+                    true -> i,
+                    _ -> find_by_state(plan, symbol, count, i + 1u64)
+                }
+            },
+            _ -> MAX_MACHINES
+        }
+    }
+}
+
+public data OptDecl [copy] {
+    found: bool;
+    decl: u32;
+}
+
+public machine plan_callable(
+    plan: @ProofApplicationPlan,
+    symbol: u32
+) -> OptDecl
+    terminates?
+{
+    let idx: u64 = plan_called_machine_idx(plan, symbol);
+    match idx < plan.machine_count && idx < MAX_MACHINES {
+        true -> OptDecl { found: true, decl: plan.machines[idx].machine_id },
+        _ -> OptDecl { found: false, decl: 0u32 }
+    }
+}
+
+// --- Declaration dependency closure & membership ----------------------------
+
+machine slice_contains_u32(
+    items: @[u32],
+    len: u64,
+    target: u32
+) -> bool
+    terminates?
+{
+    match len <= items.length {
+        true -> scan(items, len, target, 0u64),
+        _ -> false
+    }
+
+    machine scan(
+        items: @[u32],
+        len: u64,
+        target: u32,
+        i: u64
+    ) -> bool
+        requires len <= items.length && i <= len
+        terminates?
+    {
+        match i < len {
+            true ->
+                match items[i] == target {
+                    true -> true,
+                    _ -> scan(items, len, target, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine plan_declaration_dependencies(
+    plan: @ProofApplicationPlan,
+    seeds: @[u32],
+    out: @mutable [u32]
+) -> u64
+    terminates?
+{
+    let seeded: u64 = seed_loop(seeds, out, 0u64, 0u64);
+    bfs_loop(plan, out, 0u64, seeded)
+
+    machine seed_loop(
+        seeds: @[u32],
+        out: @mutable [u32],
+        i: u64,
+        len: u64
+    ) -> u64
+        requires i <= seeds.length && len <= out.length
+        ensures result <= out.length
+        terminates?
+    {
+        match i < seeds.length && len < out.length {
+            true -> {
+                out[len] = seeds[i];
+                seed_loop(seeds, out, i + 1u64, len + 1u64)
+            },
+            _ -> len
+        }
+    }
+
+    machine append_dep_span(
+        plan: @ProofApplicationPlan,
+        sp: SymSpan,
+        out: @mutable [u32],
+        len: u64
+    ) -> u64
+        requires len <= out.length
+        terminates?
+    {
+        let start: u64 = sp.start as u64;
+        let slen: u64 = sp.len as u64;
+        match start <= MAX_SYMBOLS && slen <= MAX_SYMBOLS - start {
+            true -> loop_span(plan, start, slen, out, 0u64, len),
+            _ -> len
+        }
+
+        machine loop_span(
+            plan: @ProofApplicationPlan,
+            start: u64,
+            slen: u64,
+            out: @mutable [u32],
+            i: u64,
+            len: u64
+        ) -> u64
+            requires start <= MAX_SYMBOLS && slen <= MAX_SYMBOLS - start && i <= slen && len <= out.length
+            terminates?
+        {
+            match i < slen {
+                true -> {
+                    let dep: u32 = plan.symbols[start + i];
+                    match !slice_contains_u32(out, len, dep) && len < out.length {
+                        true -> {
+                            out[len] = dep;
+                            loop_span(plan, start, slen, out, i + 1u64, len + 1u64)
+                        },
+                        _ -> loop_span(plan, start, slen, out, i + 1u64, len)
+                    }
+                },
+                _ -> len
+            }
+        }
+    }
+
+    machine scan_rows_for_owner(
+        plan: @ProofApplicationPlan,
+        owner: u32,
+        out: @mutable [u32],
+        row_count: u64,
+        r: u64,
+        len: u64
+    ) -> u64
+        requires row_count <= MAX_DECL_DEPS && r <= row_count && len <= out.length
+        terminates?
+    {
+        match r < row_count {
+            true -> {
+                let row: ProofDeclarationDependencies = plan.decl_deps[r];
+                let next_len: u64 = match row.declaration == owner {
+                    true -> append_dep_span(plan, row.dependencies, out, len),
+                    _ -> len
+                };
+                match next_len <= out.length {
+                    true -> scan_rows_for_owner(plan, owner, out, row_count, r + 1u64, next_len),
+                    _ -> len
+                }
+            },
+            _ -> len
+        }
+    }
+
+    machine bfs_loop(
+        plan: @ProofApplicationPlan,
+        out: @mutable [u32],
+        next_idx: u64,
+        len: u64
+    ) -> u64
+        requires next_idx <= len && len <= out.length
+        terminates?
+    {
+        match next_idx < len && plan.decl_dep_count <= MAX_DECL_DEPS {
+            true -> {
+                let owner: u32 = out[next_idx];
+                let new_len: u64 = scan_rows_for_owner(plan, owner, out, plan.decl_dep_count, 0u64, len);
+                match next_idx + 1u64 <= new_len && new_len <= out.length {
+                    true -> bfs_loop(plan, out, next_idx + 1u64, new_len),
+                    _ -> len
+                }
+            },
+            _ -> len
+        }
+    }
+}
+
+machine retain_signatures(
+    plan: @ProofApplicationPlan,
+    out: @mutable [u32],
+    len: u64
+) -> u64
+    requires len <= out.length
+    terminates?
+{
+    match plan.decl_dep_count <= MAX_DECL_DEPS {
+        true -> row_loop(plan, out, plan.decl_dep_count, 0u64, len),
+        _ -> len
+    }
+
+    machine append_all(
+        plan: @ProofApplicationPlan,
+        sp: SymSpan,
+        out: @mutable [u32],
+        len: u64
+    ) -> u64
+        requires len <= out.length
+        terminates?
+    {
+        let start: u64 = sp.start as u64;
+        let slen: u64 = sp.len as u64;
+        match start <= MAX_SYMBOLS && slen <= MAX_SYMBOLS - start {
+            true -> copy_loop(plan, start, slen, out, 0u64, len),
+            _ -> len
+        }
+
+        machine copy_loop(
+            plan: @ProofApplicationPlan,
+            start: u64,
+            slen: u64,
+            out: @mutable [u32],
+            i: u64,
+            len: u64
+        ) -> u64
+            requires start <= MAX_SYMBOLS && slen <= MAX_SYMBOLS - start && i <= slen && len <= out.length
+            terminates?
+        {
+            match i < slen && len < out.length {
+                true -> {
+                    out[len] = plan.symbols[start + i];
+                    copy_loop(plan, start, slen, out, i + 1u64, len + 1u64)
+                },
+                _ -> len
+            }
+        }
+    }
+
+    machine row_loop(
+        plan: @ProofApplicationPlan,
+        out: @mutable [u32],
+        row_count: u64,
+        r: u64,
+        len: u64
+    ) -> u64
+        requires row_count <= MAX_DECL_DEPS && r <= row_count && len <= out.length
+        terminates?
+    {
+        match r < row_count {
+            true -> {
+                let row: ProofDeclarationDependencies = plan.decl_deps[r];
+                let next_len: u64 = match slice_contains_u32(out, len, row.declaration) {
+                    true -> append_all(plan, row.signatures, out, len),
+                    _ -> len
+                };
+                match next_len <= out.length {
+                    true -> row_loop(plan, out, row_count, r + 1u64, next_len),
+                    _ -> len
+                }
+            },
+            _ -> len
+        }
+    }
+}
+
+public machine plan_declaration_closure(
+    plan: @ProofApplicationPlan,
+    seeds: @[u32],
+    out: @mutable [u32]
+) -> u64
+    terminates?
+{
+    let n: u64 = plan_declaration_dependencies(plan, seeds, out);
+    match n <= out.length {
+        true -> retain_signatures(plan, out, n),
+        _ -> 0u64
+    }
+}
+
+public machine plan_declaration_membership(
+    plan: @ProofApplicationPlan,
+    machines: @[u32],
+    out: @mutable [u32]
+) -> u64
+    terminates?
+{
+    let n: u64 = plan_declaration_dependencies(plan, machines, out);
+    match n <= out.length {
+        true -> {
+            let kept: u64 = filter_out_machines(machines, out, n, 0u64, 0u64);
+            match kept <= out.length {
+                true -> retain_signatures(plan, out, kept),
+                _ -> kept
+            }
+        },
+        _ -> 0u64
+    }
+
+    machine filter_out_machines(
+        machines: @[u32],
+        out: @mutable [u32],
+        n: u64,
+        r: u64,
+        w: u64
+    ) -> u64
+        requires n <= out.length && r <= n && w <= r
+        terminates?
+    {
+        match r < n {
+            true -> {
+                let v: u32 = out[r];
+                match !slice_contains_u32(machines, machines.length, v) {
+                    true -> {
+                        out[w] = v;
+                        filter_out_machines(machines, out, n, r + 1u64, w + 1u64)
+                    },
+                    _ -> filter_out_machines(machines, out, n, r + 1u64, w)
+                }
+            },
+            _ -> w
+        }
+    }
+}
+
+// --- ProofCallGraph ---------------------------------------------------------
+
+public data ProofStaticBinding [copy] {
+    parameter: u32;
+    selected: u32;
+    arguments: SymSpan;
+}
+
+public data ProofApplicationCall [copy] {
+    binder: u32;
+    callee: u32;
+    state: u32;
+    operator: u32;
+    arguments: SymSpan;
+}
+
+public data ProofCallMachine [copy] {
+    machine_id: u32;
+    calls: SymSpan;
+    cleanup: SymSpan;
+}
+
+public data ProofCallGraph {
+    machine_count: u64;
+    machines: [ProofCallMachine; 64];
+    call_count: u64;
+    calls: [ProofApplicationCall; 128];
+    binding_count: u64;
+    bindings: [ProofStaticBinding; 128];
+    cleanup_count: u64;
+    cleanup: [u32; 128];
+}
+
+public machine graph_init(
+    g: @mutable ProofCallGraph
+) {
+    g.machine_count = 0u64;
+    g.call_count = 0u64;
+    g.binding_count = 0u64;
+    g.cleanup_count = 0u64;
+}
+
+public machine graph_push_bindings(
+    g: @mutable ProofCallGraph,
+    items: @[ProofStaticBinding]
+) -> SymSpan
+    terminates?
+{
+    let start: u64 = g.binding_count;
+    match start <= MAX_BINDINGS && items.length <= MAX_BINDINGS - start {
+        true -> {
+            copy_loop(g, items, start, 0u64);
+            g.binding_count = start + items.length;
+            SymSpan { start: start as u32, len: items.length as u32 }
+        },
+        _ -> span_empty()
+    }
+
+    machine copy_loop(
+        g: @mutable ProofCallGraph,
+        items: @[ProofStaticBinding],
+        start: u64,
+        i: u64
+    )
+        requires start <= MAX_BINDINGS && items.length <= MAX_BINDINGS - start && i <= items.length
+        terminates?
+    {
+        match i < items.length {
+            true -> {
+                g.bindings[start + i] = items[i];
+                copy_loop(g, items, start, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine graph_push_calls(
+    g: @mutable ProofCallGraph,
+    items: @[ProofApplicationCall]
+) -> SymSpan
+    terminates?
+{
+    let start: u64 = g.call_count;
+    match start <= MAX_CALLS && items.length <= MAX_CALLS - start {
+        true -> {
+            copy_loop(g, items, start, 0u64);
+            g.call_count = start + items.length;
+            SymSpan { start: start as u32, len: items.length as u32 }
+        },
+        _ -> span_empty()
+    }
+
+    machine copy_loop(
+        g: @mutable ProofCallGraph,
+        items: @[ProofApplicationCall],
+        start: u64,
+        i: u64
+    )
+        requires start <= MAX_CALLS && items.length <= MAX_CALLS - start && i <= items.length
+        terminates?
+    {
+        match i < items.length {
+            true -> {
+                g.calls[start + i] = items[i];
+                copy_loop(g, items, start, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine graph_push_cleanup(
+    g: @mutable ProofCallGraph,
+    items: @[u32]
+) -> SymSpan
+    terminates?
+{
+    let start: u64 = g.cleanup_count;
+    match start <= MAX_CLEANUP && items.length <= MAX_CLEANUP - start {
+        true -> {
+            copy_loop(g, items, start, 0u64);
+            g.cleanup_count = start + items.length;
+            SymSpan { start: start as u32, len: items.length as u32 }
+        },
+        _ -> span_empty()
+    }
+
+    machine copy_loop(
+        g: @mutable ProofCallGraph,
+        items: @[u32],
+        start: u64,
+        i: u64
+    )
+        requires start <= MAX_CLEANUP && items.length <= MAX_CLEANUP - start && i <= items.length
+        terminates?
+    {
+        match i < items.length {
+            true -> {
+                g.cleanup[start + i] = items[i];
+                copy_loop(g, items, start, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine graph_add_machine(
+    g: @mutable ProofCallGraph,
+    row: ProofCallMachine
+) -> bool {
+    let idx: u64 = g.machine_count;
+    match idx < MAX_MACHINES {
+        true -> {
+            g.machines[idx] = row;
+            g.machine_count = idx + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine graph_find_machine(
+    g: @ProofCallGraph,
+    machine_id: u32
+) -> u64
+    terminates?
+{
+    let count: u64 = g.machine_count;
+    match count <= MAX_MACHINES {
+        true -> scan(g, machine_id, count, 0u64),
+        _ -> MAX_MACHINES
+    }
+
+    machine scan(
+        g: @ProofCallGraph,
+        machine_id: u32,
+        count: u64,
+        i: u64
+    ) -> u64
+        requires count <= MAX_MACHINES && i <= count
+        terminates?
+    {
+        match i < count {
+            true ->
+                match g.machines[i].machine_id == machine_id {
+                    true -> i,
+                    _ -> scan(g, machine_id, count, i + 1u64)
+                },
+            _ -> MAX_MACHINES
+        }
+    }
+}
+
+// --- Application reachability walk ------------------------------------------
+
+public data RuntimeBinding [copy] {
+    parameter: u32;
+    selected: u32;
+    arg_span: SymSpan;
+}
+
+public data Application [copy] {
+    machine_id: u32;
+    bindings: SymSpan;
+}
+
+public data ProofInvocationEdge [copy] {
+    source: Application;
+    target: Application;
+    has_call_ordinal: bool;
+    call_ordinal: u32;
+    provider: bool;
+    static_delegation: bool;
+}
+
+public data WalkWorkspace {
+    rt_bindings: [RuntimeBinding; 256];
+    rt_binding_count: u64;
+    pending: [Application; 256];
+    pending_len: u64;
+    visited: [Application; 256];
+    visited_len: u64;
+    machines: [u32; 256];
+    machine_len: u64;
+    calls: [u32; 256];
+    call_len: u64;
+    invocations: [ProofInvocationEdge; 256];
+    invocation_len: u64;
+    decl_out: [u32; 256];
+    decl_len: u64;
+}
+
+public machine walk_init(
+    ws: @mutable WalkWorkspace
+) {
+    ws.rt_binding_count = 0u64;
+    ws.pending_len = 0u64;
+    ws.visited_len = 0u64;
+    ws.machine_len = 0u64;
+    ws.call_len = 0u64;
+    ws.invocation_len = 0u64;
+    ws.decl_len = 0u64;
+}
+
+machine bindings_equal(
+    ws: @WalkWorkspace,
+    a: SymSpan,
+    b: SymSpan
+) -> bool
+    terminates?
+{
+    mutable stack_a: [SymSpan; 32];
+    mutable stack_b: [SymSpan; 32];
+    stack_a[0] = a;
+    stack_b[0] = b;
+    pop_loop(ws, @mutable stack_a[..], @mutable stack_b[..], 1u64)
+
+    machine cmp_level(
+        ws: @WalkWorkspace,
+        stack_a: @mutable [SymSpan],
+        stack_b: @mutable [SymSpan],
+        as0: u64,
+        bs0: u64,
+        len: u64,
+        i: u64,
+        sp: u64
+    ) -> bool
+        requires as0 <= MAX_RT_BINDINGS
+            && len <= MAX_RT_BINDINGS - as0
+            && bs0 <= MAX_RT_BINDINGS
+            && len <= MAX_RT_BINDINGS - bs0
+            && i <= len
+            && sp <= stack_a.length
+            && sp <= stack_b.length
+        terminates?
+    {
+        match i < len {
+            true -> {
+                let ba: RuntimeBinding = ws.rt_bindings[as0 + i];
+                let bb: RuntimeBinding = ws.rt_bindings[bs0 + i];
+                match ba.parameter == bb.parameter && ba.selected == bb.selected && ba.arg_span.len == bb.arg_span.len {
+                    true ->
+                        match ba.arg_span.len > 0u32 {
+                            true ->
+                                match sp < stack_a.length && sp < stack_b.length {
+                                    true -> {
+                                        stack_a[sp] = ba.arg_span;
+                                        stack_b[sp] = bb.arg_span;
+                                        cmp_level(ws, stack_a, stack_b, as0, bs0, len, i + 1u64, sp + 1u64)
+                                    },
+                                    _ -> false
+                                },
+                            _ -> cmp_level(ws, stack_a, stack_b, as0, bs0, len, i + 1u64, sp)
+                        },
+                    _ -> false
+                }
+            },
+            _ -> pop_loop(ws, stack_a, stack_b, sp)
+        }
+    }
+
+    machine pop_loop(
+        ws: @WalkWorkspace,
+        stack_a: @mutable [SymSpan],
+        stack_b: @mutable [SymSpan],
+        sp: u64
+    ) -> bool
+        requires sp <= stack_a.length && sp <= stack_b.length
+        terminates?
+    {
+        match sp > 0u64 {
+            true -> {
+                let top: u64 = sp - 1u64;
+                let ca: SymSpan = stack_a[top];
+                let cb: SymSpan = stack_b[top];
+                match ca.len == cb.len {
+                    true -> {
+                        let as0: u64 = ca.start as u64;
+                        let bs0: u64 = cb.start as u64;
+                        let len: u64 = ca.len as u64;
+                        match as0 <= MAX_RT_BINDINGS && len <= MAX_RT_BINDINGS - as0 && bs0 <= MAX_RT_BINDINGS && len <= MAX_RT_BINDINGS - bs0 {
+                            true -> cmp_level(ws, stack_a, stack_b, as0, bs0, len, 0u64, top),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine app_visited(
+    ws: @WalkWorkspace,
+    app: Application
+) -> bool
+    terminates?
+{
+    let n: u64 = ws.visited_len;
+    match n <= MAX_APPS {
+        true -> scan(ws, app, n, 0u64),
+        _ -> false
+    }
+
+    machine scan(
+        ws: @WalkWorkspace,
+        app: Application,
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= MAX_APPS && i <= n
+        terminates?
+    {
+        match i < n {
+            true -> {
+                let v: Application = ws.visited[i];
+                match v.machine_id == app.machine_id && bindings_equal(ws, v.bindings, app.bindings) {
+                    true -> true,
+                    _ -> scan(ws, app, n, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine find_binding_in_span(
+    ws: @WalkWorkspace,
+    sp: SymSpan,
+    param: u32
+) -> u64
+    terminates?
+{
+    let start: u64 = sp.start as u64;
+    let len: u64 = sp.len as u64;
+    match start <= MAX_RT_BINDINGS && len <= MAX_RT_BINDINGS - start {
+        true -> scan(ws, start, len, param, 0u64),
+        _ -> MAX_RT_BINDINGS
+    }
+
+    machine scan(
+        ws: @WalkWorkspace,
+        start: u64,
+        len: u64,
+        param: u32,
+        i: u64
+    ) -> u64
+        requires start <= MAX_RT_BINDINGS && len <= MAX_RT_BINDINGS - start && i <= len
+        terminates?
+    {
+        match i < len {
+            true ->
+                match ws.rt_bindings[start + i].parameter == param {
+                    true -> start + i,
+                    _ -> scan(ws, start, len, param, i + 1u64)
+                },
+            _ -> MAX_RT_BINDINGS
+        }
+    }
+}
+
+machine resolve_static_bindings(
+    g: @ProofCallGraph,
+    ws: @mutable WalkWorkspace,
+    args: SymSpan,
+    enclosing: SymSpan
+) -> SymSpan
+    terminates?
+{
+    let a_start: u64 = args.start as u64;
+    let a_len: u64 = args.len as u64;
+    let out_start: u64 = ws.rt_binding_count;
+    match a_len > 0u64 && a_start <= MAX_BINDINGS && a_len <= MAX_BINDINGS - a_start && out_start <= MAX_RT_BINDINGS && a_len <= MAX_RT_BINDINGS - out_start {
+        true -> {
+            mutable work_slot: [u64; 32];
+            mutable work_args: [SymSpan; 32];
+            ws.rt_binding_count = out_start + a_len;
+            let root: SymSpan = SymSpan { start: out_start as u32, len: a_len as u32 };
+            let pushed: u64 = fill_level(g, ws, a_start, a_len, enclosing, out_start, @mutable work_slot[..], @mutable work_args[..], 0u64, 0u64);
+            match pushed <= 32u64 {
+                true -> drain_work(g, ws, enclosing, @mutable work_slot[..], @mutable work_args[..], pushed),
+                _ -> {
+                }
+            };
+            root
+        },
+        _ -> span_empty()
+    }
+
+    machine fill_level(
+        g: @ProofCallGraph,
+        ws: @mutable WalkWorkspace,
+        a_start: u64,
+        a_len: u64,
+        enclosing: SymSpan,
+        out_start: u64,
+        work_slot: @mutable [u64],
+        work_args: @mutable [SymSpan],
+        i: u64,
+        wlen: u64
+    ) -> u64
+        requires a_start <= MAX_BINDINGS
+            && a_len <= MAX_BINDINGS - a_start
+            && out_start <= MAX_RT_BINDINGS
+            && a_len <= MAX_RT_BINDINGS - out_start
+            && i <= a_len
+            && wlen <= work_slot.length
+            && wlen <= work_args.length
+        terminates?
+    {
+        match i < a_len {
+            true -> {
+                let sb: ProofStaticBinding = g.bindings[a_start + i];
+                let enc_idx: u64 = find_binding_in_span(ws, enclosing, sb.selected);
+                match enc_idx < MAX_RT_BINDINGS {
+                    true -> {
+                        let enc: RuntimeBinding = ws.rt_bindings[enc_idx];
+                        ws.rt_bindings[out_start + i] = RuntimeBinding {
+                            parameter: sb.parameter,
+                            selected: enc.selected,
+                            arg_span: enc.arg_span
+                        };
+                        fill_level(g, ws, a_start, a_len, enclosing, out_start, work_slot, work_args, i + 1u64, wlen)
+                    },
+                    _ -> {
+                        ws.rt_bindings[out_start + i] = RuntimeBinding {
+                            parameter: sb.parameter,
+                            selected: sb.selected,
+                            arg_span: span_empty()
+                        };
+                        match sb.arguments.len > 0u32 && wlen < work_slot.length && wlen < work_args.length {
+                            true -> {
+                                work_slot[wlen] = out_start + i;
+                                work_args[wlen] = sb.arguments;
+                                fill_level(g, ws, a_start, a_len, enclosing, out_start, work_slot, work_args, i + 1u64, wlen + 1u64)
+                            },
+                            _ -> fill_level(g, ws, a_start, a_len, enclosing, out_start, work_slot, work_args, i + 1u64, wlen)
+                        }
+                    }
+                }
+            },
+            _ -> wlen
+        }
+    }
+
+    machine drain_work(
+        g: @ProofCallGraph,
+        ws: @mutable WalkWorkspace,
+        enclosing: SymSpan,
+        work_slot: @mutable [u64],
+        work_args: @mutable [SymSpan],
+        wlen: u64
+    )
+        requires wlen <= work_slot.length && wlen <= work_args.length
+        terminates?
+    {
+        match wlen > 0u64 {
+            true -> {
+                let top: u64 = wlen - 1u64;
+                let slot: u64 = work_slot[top];
+                let sub_args: SymSpan = work_args[top];
+                let ss: u64 = sub_args.start as u64;
+                let sl: u64 = sub_args.len as u64;
+                let os: u64 = ws.rt_binding_count;
+                match slot < MAX_RT_BINDINGS && sl > 0u64 && ss <= MAX_BINDINGS && sl <= MAX_BINDINGS - ss && os <= MAX_RT_BINDINGS && sl <= MAX_RT_BINDINGS - os {
+                    true -> {
+                        ws.rt_binding_count = os + sl;
+                        ws.rt_bindings[slot].arg_span = SymSpan { start: os as u32, len: sl as u32 };
+                        let next_wlen: u64 = fill_level(g, ws, ss, sl, enclosing, os, work_slot, work_args, 0u64, top);
+                        match next_wlen <= work_slot.length && next_wlen <= work_args.length {
+                            true -> drain_work(g, ws, enclosing, work_slot, work_args, next_wlen),
+                            _ -> {
+                            }
+                        }
+                    },
+                    _ -> drain_work(g, ws, enclosing, work_slot, work_args, top)
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine push_unique_call(
+    ws: @mutable WalkWorkspace,
+    sym: u32
+)
+    terminates?
+{
+    let n: u64 = ws.call_len;
+    match sym != 0u32 && n < MAX_SYMBOLS {
+        true ->
+            match !slice_contains_u32(@ws.calls[..], n, sym) {
+                true -> {
+                    ws.calls[n] = sym;
+                    ws.call_len = n + 1u64;
+                },
+                _ -> {
+                }
+            },
+        _ -> {
+        }
+    };
+}
+
+machine push_unique_machine(
+    ws: @mutable WalkWorkspace,
+    sym: u32
+)
+    terminates?
+{
+    let n: u64 = ws.machine_len;
+    match n < MAX_SYMBOLS {
+        true ->
+            match !slice_contains_u32(@ws.machines[..], n, sym) {
+                true -> {
+                    ws.machines[n] = sym;
+                    ws.machine_len = n + 1u64;
+                },
+                _ -> {
+                }
+            },
+        _ -> {
+        }
+    };
+}
+
+machine push_pending(
+    ws: @mutable WalkWorkspace,
+    app: Application
+) {
+    let n: u64 = ws.pending_len;
+    match n < MAX_APPS {
+        true -> {
+            ws.pending[n] = app;
+            ws.pending_len = n + 1u64;
+        },
+        _ -> {
+        }
+    };
+}
+
+machine push_edge(
+    ws: @mutable WalkWorkspace,
+    edge: ProofInvocationEdge
+) {
+    let n: u64 = ws.invocation_len;
+    match n < MAX_EDGES {
+        true -> {
+            ws.invocations[n] = edge;
+            ws.invocation_len = n + 1u64;
+        },
+        _ -> {
+        }
+    };
+}
+
+public machine walk_applications(
+    plan: @ProofApplicationPlan,
+    graph: @ProofCallGraph,
+    ws: @mutable WalkWorkspace,
+    provider_edges: @[ProviderEdge]
+)
+    terminates?
+{
+    work_loop(plan, graph, ws, provider_edges);
+    normalize_edges(plan, ws);
+
+    machine emit_providers(
+        plan: @ProofApplicationPlan,
+        ws: @mutable WalkWorkspace,
+        source: Application,
+        call: ProofApplicationCall,
+        callee: u32,
+        call_ordinal: u32,
+        provider_edges: @[ProviderEdge]
+    )
+        terminates?
+    {
+        match provider_edges.length > 0u64 {
+            true -> {
+                let req_m: OptDecl = plan_callable(plan, callee);
+                prov_loop(ws, source, call, callee, req_m, call_ordinal, provider_edges, 0u64);
+            },
+            _ -> {
+            }
+        }
+
+        machine prov_loop(
+            ws: @mutable WalkWorkspace,
+            source: Application,
+            call: ProofApplicationCall,
+            callee: u32,
+            req_m: OptDecl,
+            call_ordinal: u32,
+            provider_edges: @[ProviderEdge],
+            i: u64
+        )
+            requires i <= provider_edges.length
+            terminates?
+        {
+            match i < provider_edges.length {
+                true -> {
+                    let pe: ProviderEdge = provider_edges[i];
+                    let matches_req: bool = pe.requirement == callee || (req_m.found && pe.requirement == req_m.decl) || pe.requirement == call.state
+                        || pe.requirement == call.operator;
+                    match matches_req {
+                        true -> {
+                            let target: Application = Application { machine_id: pe.realization, bindings: span_empty() };
+                            push_pending(ws, target);
+                            push_edge(
+                                ws,
+                                ProofInvocationEdge {
+                                    source: source,
+                                    target: target,
+                                    has_call_ordinal: true,
+                                    call_ordinal: call_ordinal,
+                                    provider: true,
+                                    static_delegation: false
+                                }
+                            );
+                        },
+                        _ -> {
+                        }
+                    };
+                    prov_loop(ws, source, call, callee, req_m, call_ordinal, provider_edges, i + 1u64)
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+
+    machine process_calls(
+        plan: @ProofApplicationPlan,
+        graph: @ProofCallGraph,
+        ws: @mutable WalkWorkspace,
+        app: Application,
+        c_start: u64,
+        c_len: u64,
+        provider_edges: @[ProviderEdge],
+        i: u64
+    )
+        requires c_start <= MAX_CALLS && c_len <= MAX_CALLS - c_start && i <= c_len
+        terminates?
+    {
+        match i < c_len {
+            true -> {
+                let call: ProofApplicationCall = graph.calls[c_start + i];
+                push_unique_call(ws, call.state);
+                push_unique_call(ws, call.operator);
+                let sel_idx: u64 = find_binding_in_span(ws, app.bindings, call.binder);
+                let static_del: bool = sel_idx < MAX_RT_BINDINGS;
+                let invoked: Application = match static_del {
+                    true -> {
+                        let sel: RuntimeBinding = ws.rt_bindings[sel_idx];
+                        Application { machine_id: sel.selected, bindings: sel.arg_span }
+                    },
+                    _ -> {
+                        let resolved: SymSpan = resolve_static_bindings(graph, ws, call.arguments, app.bindings);
+                        Application { machine_id: call.callee, bindings: resolved }
+                    }
+                };
+                push_edge(
+                    ws,
+                    ProofInvocationEdge {
+                        source: app,
+                        target: invoked,
+                        has_call_ordinal: true,
+                        call_ordinal: i as u32,
+                        provider: false,
+                        static_delegation: static_del
+                    }
+                );
+                push_pending(ws, invoked);
+                emit_providers(plan, ws, app, call, invoked.machine_id, i as u32, provider_edges);
+                process_calls(plan, graph, ws, app, c_start, c_len, provider_edges, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine process_cleanup(
+        graph: @ProofCallGraph,
+        ws: @mutable WalkWorkspace,
+        app: Application,
+        cl_start: u64,
+        cl_len: u64,
+        i: u64
+    )
+        requires cl_start <= MAX_CLEANUP && cl_len <= MAX_CLEANUP - cl_start && i <= cl_len
+        terminates?
+    {
+        match i < cl_len {
+            true -> {
+                let target: Application = Application {
+                    machine_id: graph.cleanup[cl_start + i],
+                    bindings: span_empty()
+                };
+                push_edge(
+                    ws,
+                    ProofInvocationEdge {
+                        source: app,
+                        target: target,
+                        has_call_ordinal: false,
+                        call_ordinal: 0u32,
+                        provider: false,
+                        static_delegation: false
+                    }
+                );
+                push_pending(ws, target);
+                process_cleanup(graph, ws, app, cl_start, cl_len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine process_dynamic(
+        plan: @ProofApplicationPlan,
+        ws: @mutable WalkWorkspace,
+        app: Application,
+        d_start: u64,
+        d_len: u64,
+        i: u64
+    )
+        requires d_start <= MAX_SYMBOLS && d_len <= MAX_SYMBOLS - d_start && i <= d_len
+        terminates?
+    {
+        match i < d_len {
+            true -> {
+                let target: Application = Application {
+                    machine_id: plan.symbols[d_start + i],
+                    bindings: span_empty()
+                };
+                push_edge(
+                    ws,
+                    ProofInvocationEdge {
+                        source: app,
+                        target: target,
+                        has_call_ordinal: false,
+                        call_ordinal: 0u32,
+                        provider: false,
+                        static_delegation: false
+                    }
+                );
+                push_pending(ws, target);
+                process_dynamic(plan, ws, app, d_start, d_len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine work_loop(
+        plan: @ProofApplicationPlan,
+        graph: @ProofCallGraph,
+        ws: @mutable WalkWorkspace,
+        provider_edges: @[ProviderEdge]
+    )
+        terminates?
+    {
+        match ws.pending_len > 0u64 && ws.pending_len <= MAX_APPS {
+            true -> {
+                let top_idx: u64 = ws.pending_len - 1u64;
+                let raw_app: Application = ws.pending[top_idx];
+                ws.pending_len = top_idx;
+                push_unique_call(ws, raw_app.machine_id);
+                let midx: u64 = plan_called_machine_idx(plan, raw_app.machine_id);
+                match midx < plan.machine_count && midx < MAX_MACHINES {
+                    true -> {
+                        let mrow: ProofApplicationMachine = plan.machines[midx];
+                        let app: Application = Application { machine_id: mrow.machine_id, bindings: raw_app.bindings };
+                        match !app_visited(ws, app) {
+                            true -> {
+                                match ws.visited_len < MAX_APPS {
+                                    true -> {
+                                        ws.visited[ws.visited_len] = app;
+                                        ws.visited_len = ws.visited_len + 1u64;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                push_unique_machine(ws, mrow.machine_id);
+                                let gidx: u64 = graph_find_machine(graph, mrow.machine_id);
+                                match gidx < graph.machine_count && gidx < MAX_MACHINES {
+                                    true -> {
+                                        let grow: ProofCallMachine = graph.machines[gidx];
+                                        let cs: u64 = grow.calls.start as u64;
+                                        let cl: u64 = grow.calls.len as u64;
+                                        match cs <= MAX_CALLS && cl <= MAX_CALLS - cs {
+                                            true -> process_calls(plan, graph, ws, app, cs, cl, provider_edges, 0u64),
+                                            _ -> {
+                                            }
+                                        };
+                                        let cls: u64 = grow.cleanup.start as u64;
+                                        let cll: u64 = grow.cleanup.len as u64;
+                                        match cls <= MAX_CLEANUP && cll <= MAX_CLEANUP - cls {
+                                            true -> process_cleanup(graph, ws, app, cls, cll, 0u64),
+                                            _ -> {
+                                            }
+                                        };
+                                        let ds: u64 = mrow.dynamic_realizations.start as u64;
+                                        let dl: u64 = mrow.dynamic_realizations.len as u64;
+                                        match ds <= MAX_SYMBOLS && dl <= MAX_SYMBOLS - ds {
+                                            true -> process_dynamic(plan, ws, app, ds, dl, 0u64),
+                                            _ -> {
+                                            }
+                                        };
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                work_loop(plan, graph, ws, provider_edges)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine normalize_edges(
+        plan: @ProofApplicationPlan,
+        ws: @mutable WalkWorkspace
+    )
+        terminates?
+    {
+        let n: u64 = ws.invocation_len;
+        match n <= MAX_EDGES {
+            true -> norm_loop(plan, ws, n, 0u64),
+            _ -> {
+            }
+        }
+
+        machine norm_loop(
+            plan: @ProofApplicationPlan,
+            ws: @mutable WalkWorkspace,
+            n: u64,
+            i: u64
+        )
+            requires n <= MAX_EDGES && i <= n
+            terminates?
+        {
+            match i < n {
+                true -> {
+                    let tgt: u32 = ws.invocations[i].target.machine_id;
+                    let resolved: OptDecl = plan_callable(plan, tgt);
+                    match resolved.found {
+                        true -> {
+                            ws.invocations[i].target.machine_id = resolved.decl;
+                        },
+                        _ -> {
+                        }
+                    };
+                    norm_loop(plan, ws, n, i + 1u64)
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+}
+
+public machine reachability_run(
+    plan: @ProofApplicationPlan,
+    graph: @ProofCallGraph,
+    ws: @mutable WalkWorkspace,
+    selected_product: bool,
+    provider_edges: @[ProviderEdge],
+    has_roots: bool,
+    roots: @[u32]
+)
+    terminates?
+{
+    walk_init(ws);
+    match has_roots {
+        true -> push_roots(ws, roots, 0u64),
+        _ ->
+            match selected_product && plan.machine_count <= MAX_MACHINES {
+                true -> push_selected(plan, ws, plan.machine_count, 0u64),
+                _ -> {
+                }
+            }
+    };
+    walk_applications(plan, graph, ws, provider_edges);
+
+    machine push_roots(
+        ws: @mutable WalkWorkspace,
+        roots: @[u32],
+        i: u64
+    )
+        requires i <= roots.length
+        terminates?
+    {
+        match i < roots.length {
+            true -> {
+                push_pending(ws, Application { machine_id: roots[i], bindings: span_empty() });
+                push_roots(ws, roots, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine push_selected(
+        plan: @ProofApplicationPlan,
+        ws: @mutable WalkWorkspace,
+        count: u64,
+        i: u64
+    )
+        requires count <= MAX_MACHINES && i <= count
+        terminates?
+    {
+        match i < count {
+            true -> {
+                let row: ProofApplicationMachine = plan.machines[i];
+                match row.product_selected {
+                    true -> push_pending(ws, Application { machine_id: row.machine_id, bindings: span_empty() }),
+                    _ -> {
+                    }
+                };
+                push_selected(plan, ws, count, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

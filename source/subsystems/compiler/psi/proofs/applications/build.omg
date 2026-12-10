@@ -1,0 +1,8 @@
+use proof_applications_test.omg as patest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_proof_applications" };
+    _ = builder.tests.group::<|patest|::ProofAppsTests::run, |patest|::with_proof_apps_bufs>();
+}
