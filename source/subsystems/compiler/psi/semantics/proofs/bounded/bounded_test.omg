@@ -6,6 +6,7 @@ use ieee_and_shift_cast_chains.omg as isc;
 use kernel_decision_rules.omg as kdr;
 use wrapping_forbidden_and_truth.omg as wft;
 use float_meaning_and_denotation.omg as fmd;
+use affine_prefix_and_mapping.omg as apm;
 
 public trait PsiProofAdmissionTests {
     machine run()
@@ -1232,4 +1233,66 @@ public machine test_float_meaning_conversion_and_value_denotation()
     let defs_cyc: [|fmd|::ValueDefEq; 1] = [|fmd|::ValueDefEq { val_id: 0u16, rhs_node: 4u16 }];
     let eval_cyc: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(@sub_nodes[..], @defs_cyc[..], 5u16, 64u32);
     require_true(eval_cyc.status == |fmd|::DENOTE_ERR_CYCLE);
+}
+
+public machine test_affine_prefix_relative_translation_and_mapping()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Bitwise-within-prefix image on [0x34, 0x37] (binary 0011_0100..0011_0111):
+    // Prefix is 0x34, low mask is 0x03.
+    // AND with 0x25 -> lo = 0x34 & 0x25 = 0x24 (36), hi = 0x24 | (0x25 & 0x03) = 0x25 (37).
+    let img_and: |apm|::PrefixImageResult = |apm|::bitwise_prefix_image(52u64, 55u64, 37u64, true);
+    require_true(img_and.ok && img_and.lower == 36u64 && img_and.upper == 37u64);
+    // OR with 0x08 -> prefix|lit = 0x3c (60) >= 52, hi = 0x3f (63).
+    let img_or: |apm|::PrefixImageResult = |apm|::bitwise_prefix_image(52u64, 55u64, 8u64, false);
+    require_true(img_or.ok && img_or.lower == 60u64 && img_or.upper == 63u64);
+    // Inverted range rejected.
+    require_true(!|apm|::bitwise_prefix_image(55u64, 52u64, 8u64, true).ok);
+
+    // 2. Relative translation displacement & wrapping-evidence count:
+    let tr_steps: [|apm|::EndpointStep; 3] = [
+        |apm|::EndpointStep { kind: |apm|::STEP_ADD, value: 5i64 },
+        |apm|::EndpointStep { kind: |apm|::STEP_WRAP_ADD, value: -10i64 },
+        |apm|::EndpointStep { kind: |apm|::STEP_SUB, value: 2i64 }
+    ];
+    let tr_res: |apm|::RelativeTranslationResult = |apm|::check_relative_translation(@tr_steps[..]);
+    require_true(tr_res.status == |apm|::AFF_OK && tr_res.displacement == -7i64 && tr_res.wrapping_evidence_count == 1u32 && tr_res.target_less_than_root);
+
+    // Net-zero displacement rejected with NON_PROGRESSING.
+    let zero_steps: [|apm|::EndpointStep; 2] = [
+        |apm|::EndpointStep { kind: |apm|::STEP_ADD, value: 4i64 },
+        |apm|::EndpointStep { kind: |apm|::STEP_SUB, value: 4i64 }
+    ];
+    require_true(|apm|::check_relative_translation(@zero_steps[..]).status == |apm|::AFF_ERR_NON_PROGRESSING);
+
+    // Non-translation step (Multiply) rejected with STRICT_NOT_TRANSLATION.
+    let mul_step: [|apm|::EndpointStep; 1] = [|apm|::EndpointStep { kind: |apm|::STEP_MUL, value: 2i64 }];
+    require_true(|apm|::check_relative_translation(@mul_step[..]).status == |apm|::AFF_ERR_STRICT_NOT_TRANSLATION);
+
+    // 3. Endpoint chain bound mapping:
+    // On i16: 10 <= x -> x * (-2) + 5 -> -15 >= target (reverses_order == true).
+    let neg_chain: [|apm|::EndpointStep; 2] = [
+        |apm|::EndpointStep { kind: |apm|::STEP_MUL, value: -2i64 },
+        |apm|::EndpointStep { kind: |apm|::STEP_ADD, value: 5i64 }
+    ];
+    let mapped_neg: |apm|::ChainMapResult = |apm|::walk_affine_endpoint_steps(true, -32768i64, 32767i64, false, true, true, 10i64, @neg_chain[..]);
+    require_true(mapped_neg.status == |apm|::AFF_OK && mapped_neg.mapped == -15i64 && mapped_neg.reverses_order);
+    // Strict bound through Multiply is rejected.
+    require_true(|apm|::walk_affine_endpoint_steps(true, -32768i64, 32767i64, true, true, true, 10i64, @neg_chain[..]).status == |apm|::AFF_ERR_STRICT_NOT_TRANSLATION);
+
+    // Unsigned dividend-intersection remainder upper bound: x <= 3 => x % 10 <= 3 (tighter than 9!).
+    let rem_step: [|apm|::EndpointStep; 1] = [|apm|::EndpointStep { kind: |apm|::STEP_REM, value: 10i64 }];
+    let rem_tight: |apm|::ChainMapResult = |apm|::walk_affine_endpoint_steps(false, 0i64, 255i64, false, false, true, 3i64, @rem_step[..]);
+    require_true(rem_tight.status == |apm|::AFF_OK && rem_tight.mapped == 3i64);
+    let rem_total: |apm|::ChainMapResult = |apm|::walk_affine_endpoint_steps(false, 0i64, 255i64, false, false, false, 3i64, @rem_step[..]);
+    require_true(rem_total.status == |apm|::AFF_OK && rem_total.mapped == 9i64);
+
+    // 4. Correlated remainder premise eligibility checks:
+    require_true(|apm|::check_correlated_remainder_premises(true, 0i64, false, 1i64, false));
+    require_true(|apm|::check_correlated_remainder_premises(true, -1i64, true, 0i64, true));
+    require_true(!|apm|::check_correlated_remainder_premises(true, -1i64, false, 1i64, false));
+    require_true(|apm|::check_correlated_remainder_premises(false, 0i64, false, 0i64, true));
+    require_true(!|apm|::check_correlated_remainder_premises(false, 0i64, false, 0i64, false));
 }

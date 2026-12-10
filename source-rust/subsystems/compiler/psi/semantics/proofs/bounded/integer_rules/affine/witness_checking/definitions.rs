@@ -1,15 +1,18 @@
 use super::*;
 
-pub(super) fn apply_definition(
-    target: &ScalarTerm,
-    expression: &ScalarTerm,
+pub(super) fn apply_definition<'a>(
+    target: &'a ScalarTerm,
+    expression: &'a ScalarTerm,
     current: &ScalarTerm,
     integer_type: IntegerType,
     coefficient: i128,
     offset: i128,
-    landed: Option<&LandedInteger>,
+    landed: Option<&LandedInteger<'_>>,
 ) -> Option<
-    Result<(ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep), IntegerAffineWitnessError>,
+    Result<
+        (&'a ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep),
+        IntegerAffineWitnessError,
+    >,
 > {
     if !matches!(target, ScalarTerm::Value { .. })
         || target.scalar_type() != ScalarType::Integer(integer_type)
@@ -182,13 +185,9 @@ pub(super) fn apply_definition(
         _ => return None,
     };
     Some(match transformed {
-        (Some(coefficient), Some(offset), used_landing, endpoint_step) => Ok((
-            target.clone(),
-            coefficient,
-            offset,
-            used_landing,
-            endpoint_step,
-        )),
+        (Some(coefficient), Some(offset), used_landing, endpoint_step) => {
+            Ok((target, coefficient, offset, used_landing, endpoint_step))
+        }
         _ => Err(IntegerAffineWitnessError::CoefficientOverflow),
     })
 }
@@ -197,7 +196,7 @@ pub(super) fn literal_bitwise_step(
     expression: &ScalarTerm,
     current: &ScalarTerm,
     integer_type: IntegerType,
-    landed: Option<&LandedInteger>,
+    landed: Option<&LandedInteger<'_>>,
 ) -> Option<Result<(bool, CheckedIntegerEndpointStep), IntegerAffineWitnessError>> {
     if integer_type.carrier() != IntegerCarrier::Fixed {
         return None;
@@ -245,15 +244,18 @@ pub(super) fn literal_bitwise_step(
     Some(Ok((used_landing, step)))
 }
 
-pub(super) fn apply_shift_definition(
-    target: &ScalarTerm,
-    expression: &ScalarTerm,
+pub(super) fn apply_shift_definition<'a>(
+    target: &'a ScalarTerm,
+    expression: &'a ScalarTerm,
     current: &ScalarTerm,
     integer_type: IntegerType,
-    landed: Option<&LandedInteger>,
+    landed: Option<&LandedInteger<'_>>,
     definition_index: usize,
 ) -> Option<
-    Result<(ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep), IntegerAffineWitnessError>,
+    Result<
+        (&'a ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep),
+        IntegerAffineWitnessError,
+    >,
 > {
     if !matches!(target, ScalarTerm::Value { .. })
         || target.scalar_type() != ScalarType::Integer(integer_type)
@@ -302,13 +304,13 @@ pub(super) fn apply_shift_definition(
     } else {
         CheckedIntegerEndpointStep::ShiftRight(count)
     };
-    Some(Ok((target.clone(), 1, 0, used_landing, step)))
+    Some(Ok((target, 1, 0, used_landing, step)))
 }
 
 fn nonnegative_count(
     term: &ScalarTerm,
     count_type: IntegerType,
-    landed: Option<&LandedInteger>,
+    landed: Option<&LandedInteger<'_>>,
 ) -> Option<(u128, bool)> {
     let (literal, used_landing) = literal_operand(term, landed);
     let (actual_type, value) = literal.integer_value()?;
@@ -324,19 +326,22 @@ fn nonnegative_count(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn apply_add_inverse(
-    defined: &ScalarTerm,
-    expression: &ScalarTerm,
+fn apply_add_inverse<'a>(
+    defined: &'a ScalarTerm,
+    expression: &'a ScalarTerm,
     current: &ScalarTerm,
     integer_type: IntegerType,
     coefficient: i128,
     offset: i128,
-    landed: Option<&LandedInteger>,
+    landed: Option<&LandedInteger<'_>>,
     definition_index: usize,
     matcher: TermMatcher,
     step: fn(&ScalarTerm, i128) -> CheckedIntegerEndpointStep,
 ) -> Option<
-    Result<(ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep), IntegerAffineWitnessError>,
+    Result<
+        (&'a ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep),
+        IntegerAffineWitnessError,
+    >,
 > {
     if !matches!(defined, ScalarTerm::Value { .. }) || defined != current {
         return None;
@@ -367,7 +372,7 @@ fn apply_add_inverse(
     };
     Some(match offset.checked_sub(literal) {
         Some(offset) => Ok((
-            operand.clone(),
+            operand,
             coefficient,
             offset,
             used_landing,
@@ -378,17 +383,20 @@ fn apply_add_inverse(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn apply_wrapping_add_inverse(
-    defined: &ScalarTerm,
-    expression: &ScalarTerm,
+pub(super) fn apply_wrapping_add_inverse<'a>(
+    defined: &'a ScalarTerm,
+    expression: &'a ScalarTerm,
     current: &ScalarTerm,
     integer_type: IntegerType,
     coefficient: i128,
     offset: i128,
-    landed: Option<&LandedInteger>,
+    landed: Option<&LandedInteger<'_>>,
     definition_index: usize,
 ) -> Option<
-    Result<(ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep), IntegerAffineWitnessError>,
+    Result<
+        (&'a ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep),
+        IntegerAffineWitnessError,
+    >,
 > {
     apply_add_inverse(
         defined,
@@ -408,17 +416,20 @@ pub(super) fn apply_wrapping_add_inverse(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn apply_exact_add_inverse(
-    defined: &ScalarTerm,
-    expression: &ScalarTerm,
+pub(super) fn apply_exact_add_inverse<'a>(
+    defined: &'a ScalarTerm,
+    expression: &'a ScalarTerm,
     current: &ScalarTerm,
     integer_type: IntegerType,
     coefficient: i128,
     offset: i128,
-    landed: Option<&LandedInteger>,
+    landed: Option<&LandedInteger<'_>>,
     definition_index: usize,
 ) -> Option<
-    Result<(ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep), IntegerAffineWitnessError>,
+    Result<
+        (&'a ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep),
+        IntegerAffineWitnessError,
+    >,
 > {
     apply_add_inverse(
         defined,
@@ -434,10 +445,10 @@ pub(super) fn apply_exact_add_inverse(
     )
 }
 
-pub(super) fn both_orientations<T>(
-    left: &ScalarTerm,
-    right: &ScalarTerm,
-    read: impl Fn(&ScalarTerm, &ScalarTerm) -> T,
+pub(super) fn both_orientations<'a, T>(
+    left: &'a ScalarTerm,
+    right: &'a ScalarTerm,
+    read: impl Fn(&'a ScalarTerm, &'a ScalarTerm) -> T,
 ) -> [T; 2] {
     [read(left, right), read(right, left)]
 }
