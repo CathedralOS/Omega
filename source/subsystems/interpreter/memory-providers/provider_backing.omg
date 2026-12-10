@@ -1,0 +1,208 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/providers/backing.rs.
+
+public const MAX_BACKING_BYTES: u64 = 16u64;
+public const U64_MAX_PB: u64 = 18446744073709551615u64;
+
+public data BackingState [copy] {
+    allocation_id: u64;
+    len: u64;
+    retired: bool;
+    bytes: [u8; 16];
+}
+
+public data BackingReadResult [copy] {
+    ok: bool;
+    count: u64;
+    bytes: [u8; 16];
+}
+
+public data BackingWriteResult [copy] {
+    ok: bool;
+    state: BackingState;
+}
+
+public machine zero_bytes16(
+) -> [u8; 16] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+public machine new_backing(
+    allocation_id: u64,
+    len: u64,
+    initial: [u8; 16]
+) -> BackingState
+    requires len <= MAX_BACKING_BYTES
+{
+    BackingState {
+        allocation_id: allocation_id,
+        len: len,
+        retired: false,
+        bytes: initial
+    }
+}
+
+public machine same_allocation(
+    a: BackingState,
+    b: BackingState
+) -> bool {
+    a.allocation_id == b.allocation_id
+}
+
+machine pick_u8(
+    cond: bool,
+    a: u8,
+    b: u8
+) -> u8 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_byte16(
+    buf: [u8; 16],
+    pos: u64,
+    val: u8
+) -> [u8; 16]
+    requires pos < MAX_BACKING_BYTES
+{
+    [
+        pick_u8(pos == 0u64, val, buf[0u64]),
+        pick_u8(pos == 1u64, val, buf[1u64]),
+        pick_u8(pos == 2u64, val, buf[2u64]),
+        pick_u8(pos == 3u64, val, buf[3u64]),
+        pick_u8(pos == 4u64, val, buf[4u64]),
+        pick_u8(pos == 5u64, val, buf[5u64]),
+        pick_u8(pos == 6u64, val, buf[6u64]),
+        pick_u8(pos == 7u64, val, buf[7u64]),
+        pick_u8(pos == 8u64, val, buf[8u64]),
+        pick_u8(pos == 9u64, val, buf[9u64]),
+        pick_u8(pos == 10u64, val, buf[10u64]),
+        pick_u8(pos == 11u64, val, buf[11u64]),
+        pick_u8(pos == 12u64, val, buf[12u64]),
+        pick_u8(pos == 13u64, val, buf[13u64]),
+        pick_u8(pos == 14u64, val, buf[14u64]),
+        pick_u8(pos == 15u64, val, buf[15u64])
+    ]
+}
+
+machine copy_out_loop(
+    src: [u8; 16],
+    offset: u64,
+    len: u64,
+    idx: u64,
+    dst: [u8; 16]
+) -> [u8; 16]
+    requires offset <= MAX_BACKING_BYTES && len <= MAX_BACKING_BYTES && offset + len <= MAX_BACKING_BYTES && idx <= len
+    terminates?
+{
+    transition (idx == len) {
+        true -> dst,
+        false -> {
+            let b: u8 = src[offset + idx];
+            let next: [u8; 16] = set_byte16(dst, idx, b);
+            copy_out_loop(src, offset, len, idx + 1u64, next)
+        }
+    }
+}
+
+machine copy_in_loop(
+    dst: [u8; 16],
+    offset: u64,
+    src: [u8; 16],
+    len: u64,
+    idx: u64
+) -> [u8; 16]
+    requires offset <= MAX_BACKING_BYTES && len <= MAX_BACKING_BYTES && offset + len <= MAX_BACKING_BYTES && idx <= len
+    terminates?
+{
+    transition (idx == len) {
+        true -> dst,
+        false -> {
+            let b: u8 = src[idx];
+            let next: [u8; 16] = set_byte16(dst, offset + idx, b);
+            copy_in_loop(next, offset, src, len, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `TerminalProviderBacking::read_slice`.
+public machine read_backing_slice(
+    st: BackingState,
+    offset: u64,
+    length: u64
+) -> BackingReadResult
+    terminates?
+{
+    let slen: u64 = st.len;
+    transition (st.retired || slen > MAX_BACKING_BYTES || offset > slen || length > slen - offset) {
+        true -> BackingReadResult { ok: false, count: 0u64, bytes: zero_bytes16() },
+        false -> {
+            let out: [u8; 16] = copy_out_loop(st.bytes, offset, length, 0u64, zero_bytes16());
+            BackingReadResult { ok: true, count: length, bytes: out }
+        }
+    }
+}
+
+// Mirrors `TerminalProviderBacking::write_slice`.
+public machine write_backing_slice(
+    st: BackingState,
+    offset: u64,
+    src: [u8; 16],
+    length: u64
+) -> BackingWriteResult
+    terminates?
+{
+    let slen: u64 = st.len;
+    transition (st.retired || slen > MAX_BACKING_BYTES || offset > slen || length > slen - offset) {
+        true -> BackingWriteResult { ok: false, state: st },
+        false -> {
+            let updated: [u8; 16] = copy_in_loop(st.bytes, offset, src, length, 0u64);
+            BackingWriteResult {
+                ok: true,
+                state: BackingState {
+                    allocation_id: st.allocation_id,
+                    len: slen,
+                    retired: false,
+                    bytes: updated
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalProviderBacking::retire`: succeeds once and clears live bytes.
+public machine retire_backing(
+    st: BackingState
+) -> BackingWriteResult {
+    transition (st.retired) {
+        true -> BackingWriteResult { ok: false, state: st },
+        false -> BackingWriteResult {
+                ok: true,
+                state: BackingState {
+                    allocation_id: st.allocation_id,
+                    len: 0u64,
+                    retired: true,
+                    bytes: zero_bytes16()
+                }
+            }
+    }
+}

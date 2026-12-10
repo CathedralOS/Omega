@@ -1,0 +1,152 @@
+// Unit tests for interpreter/memory-providers: host/owned provider backing
+// read/write/retire, single-lookup liveness + prepare_view admission, and
+// carrier layout / little-endian & big-endian scalar value-image codecs.
+
+use provider_backing.omg as pb;
+use provider_storage.omg as ps;
+use value_image_codec.omg as vi;
+
+public trait InterpreterMemoryProvidersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_provider_backing_rw_and_retire()
+    satisfies InterpreterMemoryProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let init: [u8; 16] = [
+        7u8,
+        11u8,
+        13u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let st: |pb|::BackingState = |pb|::new_backing(1u64, 3u64, init);
+    let patch: [u8; 16] = [
+        23u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+
+    let wr: |pb|::BackingWriteResult = |pb|::write_backing_slice(st, 1u64, patch, 1u64);
+    assert_true(wr.ok);
+
+    let rd: |pb|::BackingReadResult = |pb|::read_backing_slice(wr.state, 0u64, 3u64);
+    assert_true(rd.ok && rd.count == 3u64 && rd.bytes[0u64] == 7u8 && rd.bytes[1u64] == 23u8 && rd.bytes[2u64] == 13u8);
+
+    let oob: |pb|::BackingReadResult = |pb|::read_backing_slice(wr.state, 2u64, 2u64);
+    assert_true(!oob.ok);
+
+    let ret1: |pb|::BackingWriteResult = |pb|::retire_backing(wr.state);
+    let ret2: |pb|::BackingWriteResult = |pb|::retire_backing(ret1.state);
+    let after: |pb|::BackingReadResult = |pb|::read_backing_slice(ret1.state, 0u64, 1u64);
+    assert_true(ret1.ok && !ret2.ok && !after.ok);
+}
+
+machine test_provider_storage_liveness_and_prepare_view()
+    satisfies InterpreterMemoryProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let a0: |ps|::AllocationSlotMeta = |ps|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 256u64 };
+    let ea: |ps|::AllocationSlotMeta = |ps|::empty_alloc_slot();
+    let allocs: [|ps|::AllocationSlotMeta; 8] = [a0, ea, ea, ea, ea, ea, ea, ea];
+
+    let r0: |ps|::ResidentSlotMeta = |ps|::ResidentSlotMeta {
+        live: true,
+        window_alloc_slot: 0u64,
+        window_offset: 16u64,
+        window_length: 64u64,
+        cell_count: 1u64
+    };
+    let er: |ps|::ResidentSlotMeta = |ps|::empty_resident_slot();
+    let residents: [|ps|::ResidentSlotMeta; 8] = [r0, er, er, er, er, er, er, er];
+
+    let good_b: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
+        allocation_slot: 0u64,
+        offset: 16u64,
+        length: 64u64,
+        has_resident: true,
+        resident_slot: 0u64
+    };
+    let bad_b: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
+        allocation_slot: 0u64,
+        offset: 32u64,
+        length: 64u64,
+        has_resident: true,
+        resident_slot: 0u64
+    };
+
+    let ok_view: |ps|::PrepareViewResult = |ps|::prepare_view_admission(allocs, residents, good_b, 32u64, true, 16u64, 0u64, true, 8u64, 0u64);
+    let too_small: |ps|::PrepareViewResult = |ps|::prepare_view_admission(allocs, residents, good_b, 128u64, true, 16u64, 0u64, true, 8u64, 0u64);
+    let misalign: |ps|::PrepareViewResult = |ps|::prepare_view_admission(allocs, residents, good_b, 32u64, true, 32u64, 0u64, true, 8u64, 0u64);
+    let stale: |ps|::PrepareViewResult = |ps|::prepare_view_admission(allocs, residents, bad_b, 32u64, true, 16u64, 0u64, true, 8u64, 0u64);
+
+    assert_true(ok_view.status == |ps|::VIEW_OK && ok_view.base_address == 4112u64);
+    assert_true(too_small.status == |ps|::VIEW_ERR_RANGE_TOO_SMALL);
+    assert_true(misalign.status == |ps|::VIEW_ERR_MISALIGNED);
+    assert_true(stale.status == |ps|::VIEW_ERR_NOT_LIVE);
+}
+
+machine test_value_image_carrier_and_endian_codecs()
+    satisfies InterpreterMemoryProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let layout: |vi|::TargetCarrierLayout = |vi|::build_carrier_layout(8u64, 8u64, 4u64, 4u64);
+    let overflow: |vi|::TargetCarrierLayout = |vi|::build_carrier_layout(|vi|::U64_MAX_VI, 8u64, 4u64, 4u64);
+    assert_true(layout.ok && layout.descriptor_byte_size == 16u64 && !overflow.ok);
+
+    let val: u64 = 305419896u64;
+    let enc_le: |vi|::EncodedScalarBytes = |vi|::encode_scalar_bytes(val, 4u64, true);
+    let enc_be: |vi|::EncodedScalarBytes = |vi|::encode_scalar_bytes(val, 4u64, false);
+    assert_true(enc_le.ok && enc_le.bytes[0u64] == 120u8 && enc_le.bytes[3u64] == 18u8);
+    assert_true(enc_be.ok && enc_be.bytes[0u64] == 18u8 && enc_be.bytes[3u64] == 120u8);
+
+    let dec_le: |vi|::DecodedScalarBits = |vi|::decode_scalar_bytes(enc_le.bytes, 4u64, true);
+    let dec_be: |vi|::DecodedScalarBits = |vi|::decode_scalar_bytes(enc_be.bytes, 4u64, false);
+    assert_true(dec_le.ok && dec_le.bits == val);
+    assert_true(dec_be.ok && dec_be.bits == val);
+}

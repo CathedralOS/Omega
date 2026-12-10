@@ -13,12 +13,11 @@ impl RuntimeProviderStorage {
         placement: &ValidatedPlacement,
     ) -> Result<Result<AccessResourceCompatibility, InitializationRejection>, TerminalInterpretError>
     {
-        if !self.binding_is_live(binding) {
+        let Some((allocation, profile, base)) = self.live_binding_and_allocation(binding)? else {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
                 "borrowed placement lost its live original backing",
             ));
-        }
-        let (allocation, profile, base) = self.live_provider_allocation(&binding)?;
+        };
         let required = placement.layout().size.ok_or(malformed())?;
         if required > binding.length {
             return Ok(Err(InitializationRejection::RangeTooSmall {

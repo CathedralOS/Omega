@@ -222,8 +222,8 @@ impl ValueImageReader<'_, '_, '_> {
                     size,
                     alignment,
                 )?;
-                let mut schemas = Vec::new();
-                let mut values = Vec::new();
+                let mut schemas = Vec::with_capacity(fields.len());
+                let mut values = Vec::with_capacity(fields.len());
                 for field in fields {
                     let name = format!("field:{:?}", field.id);
                     let (schema, value) = self.field(field, &name, None)?;
@@ -394,47 +394,42 @@ fn record_layout(
     let types = execution.structural_types();
     let mut layout = LayoutPlanReport {
         schema_report_fingerprint: 0,
-        entries: Vec::new(),
+        entries: Vec::with_capacity(fields.len()),
         offsets: None,
         size: Some(size),
         align: alignment,
     };
     for field in fields {
         let name = format!("field:{:?}", field.id);
-        let append = |layout: &mut LayoutPlanReport, placement| {
-            layout.entries.push(LayoutFieldEntryReport {
-                field: name.clone(),
-                member_identity: None,
-                placement,
-            });
-        };
         match (storage, &field.storage) {
             (StructuralRecordStorage::Packed, _) => {
                 let region = geometry
                     .region(root, &[StructuralPathSegment::Field(field.identity)])
                     .ok_or(malformed())?;
-                append(
-                    &mut layout,
-                    LayoutPlacementReport::At {
+                layout.entries.push(LayoutFieldEntryReport {
+                    field: name,
+                    member_identity: None,
+                    placement: LayoutPlacementReport::At {
                         offset: region.byte_offset,
                     },
-                );
+                });
             }
             (
                 StructuralRecordStorage::Authored(_),
                 Some(AuthoredFieldStorage::Fragmented(fragments)),
             ) => {
                 for fragment in fragments.fragments() {
-                    append(
-                        &mut layout,
-                        LayoutPlacementReport::Bits {
+                    layout.entries.push(LayoutFieldEntryReport {
+                        field: name.clone(),
+                        member_identity: None,
+                        placement: LayoutPlacementReport::Bits {
                             container: fragment.container_byte_offset,
                             container_width: fragment.container_width_bits,
                             destination_lsb: fragment.destination_lsb,
                             source_lsb: fragment.source_lsb,
                             width: fragment.width,
                         },
-                    );
+                    });
                 }
             }
             (
@@ -460,16 +455,21 @@ fn record_layout(
                     let offset = byte_offset
                         .checked_add(index.checked_mul(*element_stride).ok_or(malformed())?)
                         .ok_or(malformed())?;
-                    append(&mut layout, LayoutPlacementReport::At { offset });
+                    layout.entries.push(LayoutFieldEntryReport {
+                        field: name.clone(),
+                        member_identity: None,
+                        placement: LayoutPlacementReport::At { offset },
+                    });
                 }
             }
             (StructuralRecordStorage::Authored(_), Some(placement)) => {
-                append(
-                    &mut layout,
-                    LayoutPlacementReport::At {
+                layout.entries.push(LayoutFieldEntryReport {
+                    field: name,
+                    member_identity: None,
+                    placement: LayoutPlacementReport::At {
                         offset: placement.byte_offset().ok_or(malformed())?,
                     },
-                );
+                });
             }
             _ => {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(
