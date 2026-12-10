@@ -665,20 +665,24 @@ public machine check_make_slice_inst(
             true -> cs.loan_origin_param[plid],
             _ -> orig
         };
+        let footprint: SliceLoanFootprint = slice_loan_footprint(cs, arr_pid, plid);
         let root: u64 = match eff_orig == 255 {
             true -> 0,
-            _ ->
-                match has_p {
-                    true -> cs.loan_root[plid] as u64,
-                    _ -> arr_pid
-                }
+            _ -> footprint.root
         };
         let parent_id: u8 = match has_p {
             true -> plid as u8,
             _ -> 0
         };
         _ = |cown|::ensure_root_key(root, cs);
-        let lid: u8 = |cown|::alloc_loan(cs, access, root, 1, 0, dst, parent_id, eff_orig);
+        let lid: u8 = |cown|::alloc_loan(cs, access, root, footprint.mask, 0, dst, parent_id, eff_orig);
+        match lid > 0 && lid < 32 {
+            true -> {
+                cs.loan_high_field[lid as u64] = footprint.high_field;
+            },
+            _ -> {
+            }
+        };
         match lid > 0 && has_p {
             true -> {
                 cs.loan_active[plid] = |cst|::LOAN_SUSPENDED;
@@ -711,6 +715,40 @@ public machine check_make_slice_inst(
         cs.val_loan_id[dst] = lid;
         cs.slice_len_val[hdr_pid] = dst;
         |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: sl_len }, |cint|::SmInt { neg: 0, mag: sl_len }, cs)
+    }
+}
+
+data SliceLoanFootprint {
+    root: u64;
+    mask: u64;
+    high_field: u16;
+    byte_lo: u64;
+    byte_hi: u64;
+}
+
+machine slice_loan_footprint(
+    cs: @|cst|::CheckState,
+    arr_pid: u64,
+    parent: u64
+) -> SliceLoanFootprint
+    terminates?
+{
+    match parent > 0 && parent < 32 {
+        true ->
+            SliceLoanFootprint {
+                root: cs.loan_root[parent] as u64,
+                mask: cs.loan_field_mask[parent],
+                high_field: cs.loan_high_field[parent],
+                byte_lo: cs.loan_byte_lo[parent],
+                byte_hi: cs.loan_byte_hi[parent]
+            },
+        _ -> SliceLoanFootprint {
+                root: arr_pid,
+                mask: 1,
+                high_field: 0,
+                byte_lo: 0,
+                byte_hi: 0
+            }
     }
 }
 
@@ -763,43 +801,42 @@ public machine check_make_subslice_inst(
             _ -> cs.val_hi_neg[hi_v] == 0 && cs.val_hi[hi_v] <= p.field_count
         };
         let bounds_ok: bool = cs.val_known[lo_v] == 1 && cs.val_known[hi_v] == 1 && cs.val_lo_neg[lo_v] == 0 && lo_le_hi && hi_ok;
-        let esz0: u64 = |cmem|::type_layout_info(prog, p.elem_type, 0, 1).byte_size;
-        let esz: u64 = match esz0 > 0 {
-            true -> esz0,
-            _ -> 1
-        };
+        let esz: u64 = |cmem|::type_layout_info(prog, p.elem_type, 0, 1).byte_size;
         let c_known: bool = cs.val_known[lo_v] == 1 && cs.val_known[hi_v] == 1 && cs.val_lo_neg[lo_v] == 0 && cs.val_hi_neg[lo_v] == 0 && cs.val_lo_neg[hi_v] == 0
             && cs.val_hi_neg[hi_v] == 0 && cs.val_lo[lo_v] == cs.val_hi[lo_v] && cs.val_lo[hi_v] == cs.val_hi[hi_v] && cs.val_lo[lo_v] <= cs.val_lo[hi_v]
-            && cs.val_lo[hi_v] <= 1000000000 && esz <= 1000000;
+            && cs.val_lo[hi_v] <= 1000000000 && esz > 0 && esz <= 1000000;
         let plid: u64 = cs.place_loan_id[arr_pid] as u64;
-        let base_lo: u64 = match plid > 0 && plid < 32 {
-            true -> cs.loan_byte_lo[plid],
+        let has_parent: bool = plid > 0 && plid < 32;
+        let footprint: SliceLoanFootprint = slice_loan_footprint(cs, arr_pid, plid);
+        // A view without a known root-relative base still covers its parent's field.
+        let base_known: bool = !has_parent || footprint.root == arr_pid || footprint.byte_hi > footprint.byte_lo;
+        let range_known: bool = c_known && base_known && footprint.byte_lo <= 1000000000;
+        let req_blo: u64 = match range_known {
+            true -> footprint.byte_lo + cs.val_lo[lo_v] * esz,
             _ -> 0
         };
-        let req_blo: u64 = match c_known && base_lo <= 1000000000 && cs.val_lo[lo_v] <= 1000000000 && esz <= 1000000 {
-            true -> base_lo + cs.val_lo[lo_v] * esz,
+        let req_bhi: u64 = match range_known {
+            true -> footprint.byte_lo + cs.val_lo[hi_v] * esz,
             _ -> 0
         };
-        let req_bhi: u64 = match c_known && base_lo <= 1000000000 && cs.val_lo[hi_v] <= 1000000000 && esz <= 1000000 {
-            true -> base_lo + cs.val_lo[hi_v] * esz,
-            _ -> 0
+        let parent_access: u8 = match has_parent {
+            true -> cs.loan_kind[plid],
+            _ -> |fir|::ACCESS_MUT as u8
         };
-        let root: u64 = match plid > 0 && plid < 32 {
-            true -> (cs.loan_root[plid] as u64),
-            _ -> arr_pid
-        };
-        let is_reborrow_sub: bool = plid > 0 && plid < 32 && (cs.loan_parent[plid] != 0 || (cs.loan_carrier[plid] as u64) != root);
-        let conflict: bool = match is_reborrow_sub {
-            true -> |cown|::has_reborrow_conflict_hf_bytes(cs, plid, root, 1, 0, req_blo, req_bhi, want_mut),
-            _ -> |cown|::has_loan_conflict_hf_bytes(cs, root, 1, 0, req_blo, req_bhi, want_mut)
+        let parent_live: bool = !has_parent || cs.loan_active[plid] != |cst|::LOAN_DEAD;
+        let conflict: bool = match has_parent {
+            true -> |cown|::has_reborrow_conflict_hf_bytes(cs, plid, footprint.root, footprint.mask, footprint.high_field, req_blo, req_bhi, want_mut),
+            _ -> |cown|::has_loan_conflict_hf_bytes(cs, footprint.root, footprint.mask, footprint.high_field, req_blo, req_bhi, want_mut)
         };
         transition {
             carrier != |fir|::TY_ARRAY && carrier != |fir|::TY_SLICE && !|fir|::is_borrow_type(carrier) ->
                 |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             !bounds_ok -> |cint|::reject(cs, |cst|::CHK_INDEX_OOB, idx, ins.src_tok),
-            want_mut && p.mutable_flag != 1 -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
-            conflict -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
-            true -> record_sub(prog, ir, dst, arr_pid, hdr_pid, lo_v, hi_v, req_blo, req_bhi, access, idx, ins.src_tok, cs)
+            parent_access == (|fir|::ACCESS_WRITE as u8) -> |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
+            want_mut && (p.mutable_flag != 1 || parent_access == (|fir|::ACCESS_SHARED as u8)) ->
+                |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
+            !parent_live || conflict -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            true -> record_sub(prog, ir, dst, arr_pid, hdr_pid, lo_v, hi_v, req_blo, req_bhi, footprint, access, idx, ins.src_tok, cs)
         }
     }
     machine compute_fixed_sub_len(
@@ -832,6 +869,7 @@ public machine check_make_subslice_inst(
         hi_v: u64,
         req_blo: u64,
         req_bhi: u64,
+        footprint: SliceLoanFootprint,
         access: u8,
         idx: u64,
         pos: u64,
@@ -846,16 +884,20 @@ public machine check_make_subslice_inst(
             true -> cs.loan_origin_param[plid],
             _ -> 0
         };
-        let root: u64 = match has_p {
-            true -> cs.loan_root[plid] as u64,
-            _ -> arr_pid
-        };
+        let root: u64 = footprint.root;
         let parent_id: u8 = match has_p {
             true -> plid as u8,
             _ -> 0
         };
         _ = |cown|::ensure_root_key(root, cs);
-        let lid: u8 = |cown|::alloc_loan(cs, access, root, 1, 0, dst, parent_id, eff_orig);
+        let lid: u8 = |cown|::alloc_loan(cs, access, root, footprint.mask, 0, dst, parent_id, eff_orig);
+        match lid > 0 && lid < 32 {
+            true -> {
+                cs.loan_high_field[lid as u64] = footprint.high_field;
+            },
+            _ -> {
+            }
+        };
         match lid > 0 && has_p {
             true -> {
                 cs.loan_active[plid] = |cst|::LOAN_SUSPENDED;
