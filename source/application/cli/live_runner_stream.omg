@@ -7,7 +7,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
@@ -16,11 +16,12 @@ use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
-use cli/executable_output.omg as executable_output;
-use cli/stream_code.omg as stream_code;
+use cli/executable_output.omg;
+use cli/stream_code.omg;
 use cli/command_spec.omg as cli_spec;
 use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
+use cli/cleanup_ir.omg as cln_ir;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg;
@@ -29,7 +30,7 @@ use {system}/console.omg;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as stderr_svc;
-use {system}/time_host.omg as time_host;
+use {system}/time_host.omg;
 use cli/live_runner_helpers.omg as lr_hlp;
 use cli/live_runner_policy.omg as lr_pol;
 
@@ -43,13 +44,11 @@ machine read_and_exec(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) blocks?
-reaches |process_authority|::StandardOutput
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+)
+    blocks?
+    reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     transition |bytes|::no_nul(path) {
         true -> blocks? do_read(cmd, cmd_name, path, out_path, src_buf, ts, prog, ir, cs),
         _ -> |lr_hlp|::report_simple_fail(cmd_name, path, "io_path", "path contains NUL")
@@ -64,14 +63,12 @@ reaches |process_authority|::StandardOutput
         prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
-    ) requires |bytes|::no_nul(path)
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+    )
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable src_buf[..], |lr_hlp|::CLI_SRC_CAP);
         transition io_res {
             |fs|::IoResult::Ok { count } -> blocks? dispatch_len(cmd, cmd_name, path, out_path, src_buf, count, ts, prog, ir, cs),
@@ -89,13 +86,11 @@ reaches |process_authority|::StandardOutput
         prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
-    ) blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+    )
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         transition count <= |lr_hlp|::CLI_SRC_CAP {
             true -> blocks? run_cmd(cmd, path, out_path, @src_buf[0..count], ts, prog, ir, cs),
             _ -> |lr_hlp|::report_simple_fail(cmd_name, path, "io_read", "source exceeds 64 KiB buffer")
@@ -110,18 +105,17 @@ reaches |process_authority|::StandardOutput
         prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
-    ) blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+    )
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         transition cmd {
             1 -> |lr_pol|::handle_check(path, src, ts, prog, ir, cs),
             2 -> |lr_pol|::handle_run(path, src, ts, prog, ir, cs),
             3 -> blocks? |lr_pol|::handle_build(path, out_path, src, ts, prog, ir, cs),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 }
@@ -134,22 +128,26 @@ public machine process_line(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) requires raw_len <= line.length
-blocks?
-reaches |process_authority|::StandardOutput
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation
-      + |fsauth|::DirectoryEnumeration terminates? {
+)
+    requires raw_len <= line.length
+    blocks?
+    reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    terminates?
+{
     let raw_end: u64 = |lr_hlp|::trim_end(line, raw_len);
-    let end_pos: u64 = match raw_end <= line.length { true -> raw_end, _ -> line.length };
+    let end_pos: u64 = match raw_end <= line.length {
+        true -> raw_end,
+        _ -> line.length
+    };
     let raw_s0: u64 = |lr_hlp|::skip_ws(line, 0, end_pos);
-    let s0: u64 = match raw_s0 <= end_pos { true -> raw_s0, _ -> end_pos };
+    let s0: u64 = match raw_s0 <= end_pos {
+        true -> raw_s0,
+        _ -> end_pos
+    };
     transition s0 < end_pos {
         true -> blocks? parse_cmd(line, s0, end_pos, src_buf, ts, prog, ir, cs),
-        _ -> {}
+        _ -> {
+        }
     }
     machine parse_cmd(
         line: @[u8],
@@ -160,18 +158,16 @@ reaches |process_authority|::StandardOutput
         prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
-    ) requires s0 < end_pos && end_pos <= line.length
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration terminates? {
+    )
+        requires s0 < end_pos && end_pos <= line.length
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
         // Ignore comment lines starting with '#'.
         transition line[s0] == 35 {
-            true -> {},
+            true -> {
+            },
             _ -> blocks? parse_args(line, s0, end_pos, src_buf, ts, prog, ir, cs)
         }
     }
@@ -184,35 +180,51 @@ reaches |process_authority|::StandardOutput
         prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
-    ) requires s0 < end_pos && end_pos <= line.length
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration terminates? {
+    )
+        requires s0 < end_pos && end_pos <= line.length
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
         let raw_e0: u64 = |lr_hlp|::scan_tok_end(line, s0, end_pos);
-        let e0: u64 = match raw_e0 >= s0 && raw_e0 <= end_pos { true -> raw_e0, _ -> end_pos };
+        let e0: u64 = match raw_e0 >= s0 && raw_e0 <= end_pos {
+            true -> raw_e0,
+            _ -> end_pos
+        };
         let cmd_slice: @[u8] = @line[s0..e0];
         let raw_s1: u64 = |lr_hlp|::skip_ws(line, e0, end_pos);
-        let s1: u64 = match raw_s1 >= e0 && raw_s1 <= end_pos { true -> raw_s1, _ -> end_pos };
+        let s1: u64 = match raw_s1 >= e0 && raw_s1 <= end_pos {
+            true -> raw_s1,
+            _ -> end_pos
+        };
         let raw_e1: u64 = |lr_hlp|::scan_tok_end(line, s1, end_pos);
-        let e1: u64 = match raw_e1 >= s1 && raw_e1 <= end_pos { true -> raw_e1, _ -> end_pos };
+        let e1: u64 = match raw_e1 >= s1 && raw_e1 <= end_pos {
+            true -> raw_e1,
+            _ -> end_pos
+        };
         let raw_s2: u64 = |lr_hlp|::skip_ws(line, e1, end_pos);
-        let s2: u64 = match raw_s2 >= e1 && raw_s2 <= end_pos { true -> raw_s2, _ -> end_pos };
+        let s2: u64 = match raw_s2 >= e1 && raw_s2 <= end_pos {
+            true -> raw_s2,
+            _ -> end_pos
+        };
         let raw_e2: u64 = |lr_hlp|::scan_tok_end(line, s2, end_pos);
-        let e2: u64 = match raw_e2 >= s2 && raw_e2 <= end_pos { true -> raw_e2, _ -> end_pos };
+        let e2: u64 = match raw_e2 >= s2 && raw_e2 <= end_pos {
+            true -> raw_e2,
+            _ -> end_pos
+        };
         transition {
             |lr_hlp|::slice_eq(cmd_slice, "check") && s1 < e1 -> blocks? read_and_exec(1, "check", @line[s1..e1], "", src_buf, ts, prog, ir, cs),
             |lr_hlp|::slice_eq(cmd_slice, "run") && s1 < e1 -> blocks? read_and_exec(2, "run", @line[s1..e1], "", src_buf, ts, prog, ir, cs),
-            |lr_hlp|::slice_eq(cmd_slice, "build") && s1 < e1 && s2 < e2 -> blocks? read_and_exec(3, "build", @line[s1..e1], @line[s2..e2], src_buf, ts, prog, ir, cs),
+            |lr_hlp|::slice_eq(cmd_slice, "build") && s1 < e1 && s2 < e2 ->
+                blocks? read_and_exec(3, "build", @line[s1..e1], @line[s2..e2], src_buf, ts, prog, ir, cs),
             |lr_hlp|::slice_eq(cmd_slice, "check-project") && s1 < e1 -> blocks? batch_check_one_project_line(@line[s1..e1], ts, prog, ir, cs),
             _ -> bad_usage()
         }
     }
-    machine bad_usage() reaches |process_authority|::StandardOutput terminates? {
+    machine bad_usage()
+        reaches |process_authority|::StandardOutput
+        terminates?
+    {
         |console|::Console::write_line("FAIL usage: check <path> | check-project <build.omg> | run <path> | build <path> <out.exe>");
     }
 }
@@ -224,7 +236,10 @@ public machine os_handle_source_parse_leaf(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
-) -> i32 reaches |process_authority|::StandardError terminates? {
+) -> i32
+    reaches |process_authority|::StandardError
+    terminates?
+{
     ts.ok = true;
     ts.err_pos = 0;
     prog.ok = true;
@@ -253,19 +268,13 @@ public machine os_handle_run_loaded(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
-blocks?
-reaches |process_authority|::StandardOutput
-      + |process_authority|::StandardError
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation
-      + |time_host|::TimeHost terminates? {
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     let disable_opt_mask: u64 = |lr_hlp|::eff_disable_opt_mask(plan);
-    let compiled: bool = compile_to_psi_leaf(
-        path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, pol, ts, prog, @mutable pm
-    );
+    let compiled: bool = compile_to_psi_leaf(path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, pol, ts, prog, @mutable pm);
     transition compiled {
         true -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, @pm),
         _ -> 1
@@ -282,7 +291,10 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         pm: @mutable |pw_cod|::PsiModule
-    ) -> bool reaches |process_authority|::StandardError terminates? {
+    ) -> bool
+        reaches |process_authority|::StandardError
+        terminates?
+    {
         mutable ir: |fir|::FlatIR;
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
@@ -296,8 +308,19 @@ reaches |process_authority|::StandardOutput
         cs.err_kind = 0;
         cs.err_pos = 0;
         let ok0: bool = |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(
-            src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask,
-            ts, prog, @pol.prov, @mutable ef, @mutable ir, @mutable cs, pm, @mutable psi_buf
+            src,
+            entry_fid,
+            entry_name_s,
+            entry_name_l,
+            disable_opt_mask,
+            ts,
+            prog,
+            @pol.prov,
+            @mutable ef,
+            @mutable ir,
+            @mutable cs,
+            pm,
+            @mutable psi_buf
         );
         let excl_rc: u8 = match ok0 {
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
@@ -309,9 +332,15 @@ reaches |process_authority|::StandardOutput
                 cs.err_kind = excl_rc;
                 cs.err_pos = pol.err_pos;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         let ok: bool = ok0 && excl_rc == 0 && |psi|::decode_psi_module(@mutable psi_buf, |psi|::PSI_MAX_BYTES, pm);
+        match ok && pol.nat_ffi_count > 0 {
+            true -> |cln_ir|::rewrite_psi_mod_nat_ffi(pm, @pol.nat_ffi_req_did, @pol.nat_ffi_sym, pol.nat_ffi_count),
+            _ -> {
+            }
+        };
         match ok {
             true -> true,
             _ -> {
@@ -336,14 +365,11 @@ public machine os_handle_build_multi_target(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
-requires pool.len <= |loader|::POOL_CAP
-blocks?
-reaches |process_authority|::StandardError
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    requires pool.len <= |loader|::POOL_CAP
+    blocks?
+    reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     blocks? walk_targets(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, 1, pol, ts, prog)
 
     machine walk_targets(
@@ -361,14 +387,11 @@ reaches |process_authority|::StandardError
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    requires pool.len <= |loader|::POOL_CAP
-    blocks?
-    reaches |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        requires pool.len <= |loader|::POOL_CAP
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         transition tgt >= 1 && tgt <= 6 {
             true -> blocks? step_target(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog),
             _ -> 0
@@ -390,14 +413,11 @@ reaches |process_authority|::StandardError
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 6
-    blocks?
-    reaches |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 6
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let want: bool = (plan.target_mask & (|cli|::target_bit(tgt) as u64)) != 0;
         transition want {
             true -> blocks? emit_one(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog),
@@ -420,14 +440,11 @@ reaches |process_authority|::StandardError
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 6
-    blocks?
-    reaches |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 6
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let unbound: bool = pool.is_build && pool.bound_targets != 0 && !|loader|::project_pool_has_target_entry(pool, tgt);
         transition unbound {
             true -> {
@@ -453,24 +470,33 @@ reaches |process_authority|::StandardError
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 6
-    blocks?
-    reaches |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 6
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let fname: @[u8] = |lr_hlp|::target_default_filename(tgt);
         let has_te: bool = |loader|::project_pool_has_target_entry(pool, tgt);
-        let t_fid: u64 = match has_te { true -> pool.target_entry_fid[tgt as u64], _ -> entry_fid };
-        let t_ns: u64  = match has_te { true -> pool.target_entry_name_start[tgt as u64], _ -> entry_name_s };
-        let t_nl: u64  = match has_te { true -> pool.target_entry_name_len[tgt as u64], _ -> entry_name_l };
+        let t_fid: u64 = match has_te {
+            true -> pool.target_entry_fid[tgt as u64],
+            _ -> entry_fid
+        };
+        let t_ns: u64 = match has_te {
+            true -> pool.target_entry_name_start[tgt as u64],
+            _ -> entry_name_s
+        };
+        let t_nl: u64 = match has_te {
+            true -> pool.target_entry_name_len[tgt as u64],
+            _ -> entry_name_l
+        };
         let orig_at: u8 = pol.prov.active_target;
         pol.prov.active_target = tgt;
         let bd_s: u64 = plan.build_dir_start as u64;
         let bd_l: u64 = plan.build_dir_len as u64;
-        let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s { true -> bd_s + bd_l, _ -> 0 };
+        let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s {
+            true -> bd_s + bd_l,
+            _ -> 0
+        };
         let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 {
             true -> blocks? emit_in_dir(@av.buf[bd_s..bd_e], fname, path, src, t_fid, t_ns, t_nl, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog),
             _ -> blocks? |lr_pol|::os_handle_build_loaded(path, fname, src, t_fid, t_ns, t_nl, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog)
@@ -497,17 +523,28 @@ reaches |process_authority|::StandardError
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    blocks?
-    reaches |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         mutable out_buf: [u8; 512];
         let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf[..]);
         transition olen > 0 && olen <= 512 {
-            true -> blocks? |lr_pol|::os_handle_build_loaded(path, @out_buf[0..olen], src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, validator_mask, pol, ts, prog),
+            true ->
+                blocks? |lr_pol|::os_handle_build_loaded(
+                    path,
+                    @out_buf[0..olen],
+                    src,
+                    entry_fid,
+                    entry_name_s,
+                    entry_name_l,
+                    tgt,
+                    disable_opt_mask,
+                    validator_mask,
+                    pol,
+                    ts,
+                    prog
+                ),
             _ -> {
                 |lr_hlp|::report_err_simple("build", build_dir, "--build-dir path too long");
                 64
@@ -531,17 +568,24 @@ public machine os_handle_build_compare_tests(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
-blocks?
-reaches |process_authority|::StandardOutput
-      + |process_authority|::StandardError
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     // Leaf 1: compile & emit native executable, then verify on-disk executable header magic.
     let native_rc: i32 = blocks? |lr_pol|::os_handle_build_loaded(
-        path, out_path, src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, plan.validator_mask, pol, ts, prog
+        path,
+        out_path,
+        src,
+        entry_fid,
+        entry_name_s,
+        entry_name_l,
+        target,
+        disable_opt_mask,
+        plan.validator_mask,
+        pol,
+        ts,
+        prog
     );
     let native_ok: bool = match native_rc == 0 {
         true -> blocks? |lr_hlp|::verify_emitted_native_header(out_path, target),
@@ -552,7 +596,8 @@ reaches |process_authority|::StandardOutput
         _ -> {
             match native_rc == 0 {
                 true -> |lr_hlp|::report_err_simple("build --compare-tests", out_path, "emitted native executable failed header verification"),
-                _ -> {}
+                _ -> {
+                }
             };
             1
         }
@@ -568,7 +613,9 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         pm: @mutable |pw_cod|::PsiModule
-    ) -> bool terminates? {
+    ) -> bool
+        terminates?
+    {
         mutable ir: |fir|::FlatIR;
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
@@ -582,8 +629,19 @@ reaches |process_authority|::StandardOutput
         cs.err_kind = 0;
         cs.err_pos = 0;
         let ok0: bool = |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(
-            src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask,
-            ts, prog, @pol.prov, @mutable ef, @mutable ir, @mutable cs, pm, @mutable psi_buf
+            src,
+            entry_fid,
+            entry_name_s,
+            entry_name_l,
+            disable_opt_mask,
+            ts,
+            prog,
+            @pol.prov,
+            @mutable ef,
+            @mutable ir,
+            @mutable cs,
+            pm,
+            @mutable psi_buf
         );
         let excl_rc: u8 = match ok0 {
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
@@ -595,7 +653,9 @@ reaches |process_authority|::StandardOutput
     machine exec_host_psi_leaf(
         budget: u64,
         pm: @|pw_cod|::PsiModule
-    ) -> |lr_hlp|::ComparePsiOutcome terminates? {
+    ) -> |lr_hlp|::ComparePsiOutcome
+        terminates?
+    {
         let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(budget);
         mutable exec_st: |pw_cod|::PsiExecState;
         mutable mem: |pmem|::PsiMemArena;
@@ -603,8 +663,14 @@ reaches |process_authority|::StandardOutput
         |pmem|::reset_psi_mem_arena(@mutable mem);
         |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_ALL);
         let res: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(pm, cfg, @mutable exec_st, @mutable mem, @mutable env);
-        let sl: u64 = match env.stdout_len <= 2048 { true -> env.stdout_len, _ -> 2048 };
-        let el: u64 = match env.stderr_len <= 1024 { true -> env.stderr_len, _ -> 1024 };
+        let sl: u64 = match env.stdout_len <= 2048 {
+            true -> env.stdout_len,
+            _ -> 2048
+        };
+        let el: u64 = match env.stderr_len <= 1024 {
+            true -> env.stderr_len,
+            _ -> 1024
+        };
         let sh: u64 = |lr_hlp|::fnv1a_bytes(@env.stdout_buf[0..sl]);
         let eh: u64 = |lr_hlp|::fnv1a_bytes(@env.stderr_buf[0..el]);
         |lr_hlp|::ComparePsiOutcome {
@@ -627,12 +693,21 @@ reaches |process_authority|::StandardOutput
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
-    ) -> |lr_hlp|::ComparePsiOutcome terminates? {
+    ) -> |lr_hlp|::ComparePsiOutcome
+        terminates?
+    {
         mutable pm: |pw_cod|::PsiModule;
         let compiled: bool = compile_psi_leaf(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, pol, ts, prog, @mutable pm);
         transition compiled {
             true -> exec_host_psi_leaf(budget, @pm),
-            _ -> |lr_hlp|::ComparePsiOutcome { completed: false, exit_code: 0, stdout_hash: 0, stderr_hash: 0, stdout_len: 0, stderr_len: 0 }
+            _ -> |lr_hlp|::ComparePsiOutcome {
+                    completed: false,
+                    exit_code: 0,
+                    stdout_hash: 0,
+                    stderr_hash: 0,
+                    stdout_len: 0,
+                    stderr_len: 0
+                }
         }
     }
 
@@ -648,11 +723,11 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+        terminates?
+    {
         // Leaf 2: encode + run host-bridged .psi (with current optimization setting).
-        let psi_res: |lr_hlp|::ComparePsiOutcome = run_one_psi_mode(
-            src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, pol, ts, prog
-        );
+        let psi_res: |lr_hlp|::ComparePsiOutcome = run_one_psi_mode(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, pol, ts, prog);
         // Leaf 3: baseline unoptimized host-bridged .psi run to verify optimization/native agreement
         // across exit code, captured stdout FNV-1a digest, and captured stderr FNV-1a digest.
         let base_res: |lr_hlp|::ComparePsiOutcome = match disable_opt_mask == |popt|::OPT_ALL_MASK {
@@ -699,14 +774,10 @@ public machine os_handle_run_psi_file(
     plan: @|cli_spec|::SpecCliPlan,
     budget: u64
 ) -> i32
-blocks?
-reaches |process_authority|::StandardOutput
-      + |process_authority|::StandardError
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation
-      + |time_host|::TimeHost terminates? {
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+    terminates?
+{
     mutable psi_buf: |pw_cod|::PsiBuffer;
     mutable pm: |pw_cod|::PsiModule;
     transition |bytes|::no_nul(path) {
@@ -724,15 +795,11 @@ reaches |process_authority|::StandardOutput
         psi_buf: @mutable |pw_cod|::PsiBuffer,
         pm: @mutable |pw_cod|::PsiModule
     ) -> i32
-    requires |bytes|::no_nul(path)
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |time_host|::TimeHost terminates? {
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        terminates?
+    {
         let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable psi_buf.bytes[..], |psi|::PSI_MAX_BYTES);
         transition io_res {
             |fs|::IoResult::Ok { count } -> blocks? verify_and_run(path, av, plan, budget, count, psi_buf, pm),
@@ -751,14 +818,10 @@ reaches |process_authority|::StandardOutput
         psi_buf: @mutable |pw_cod|::PsiBuffer,
         pm: @mutable |pw_cod|::PsiModule
     ) -> i32
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |time_host|::TimeHost terminates? {
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        terminates?
+    {
         transition count <= |psi|::PSI_MAX_BYTES {
             true -> blocks? check_trust(path, av, plan, budget, count, psi_buf, pm),
             _ -> {
@@ -776,21 +839,20 @@ reaches |process_authority|::StandardOutput
         psi_buf: @mutable |pw_cod|::PsiBuffer,
         pm: @mutable |pw_cod|::PsiModule
     ) -> i32
-    requires count <= |psi|::PSI_MAX_BYTES
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |time_host|::TimeHost terminates? {
+        requires count <= |psi|::PSI_MAX_BYTES
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        terminates?
+    {
         mutable dig: |pkey|::Digest32;
         let v_rc: u8 = |cli_spec|::cli_verify_saved_psi(@psi_buf.bytes[0..count], av, plan, @mutable dig);
         psi_buf.len = count;
         psi_buf.pos = 0;
         psi_buf.ok = true;
-        let max_in: u64 = match plan.has_max_psi_in { true -> plan.max_psi_input_bytes, _ -> |psi|::PSI_MAX_BYTES };
+        let max_in: u64 = match plan.has_max_psi_in {
+            true -> plan.max_psi_input_bytes,
+            _ -> |psi|::PSI_MAX_BYTES
+        };
         transition {
             v_rc != |cli_spec|::EXIT_COMPLETE -> {
                 |lr_hlp|::report_err_simple("run", path, "saved .psi failed trust or size verification");
@@ -806,160 +868,296 @@ reaches |process_authority|::StandardOutput
 }
 
 machine ledger_record_machine(
-    src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, ef: @|sa_cor|::ExclFacts,
-    batch_excl_svc_mask: u64, excl_std_mask: u64,
-    is_ent: bool, fidx: u64, pkg_id: u16, fhash: u32, did: u64,
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    ef: @|sa_cor|::ExclFacts,
+    batch_excl_svc_mask: u64,
+    excl_std_mask: u64,
+    is_ent: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    did: u64,
     l: @mutable |lr_hlp|::StreamExclLedger
 )
-requires did < |arena|::MAX_DECLS terminates? {
+    requires did < |arena|::MAX_DECLS
+    terminates?
+{
     let d: |ptab|::Decl = prog.decls[did];
     let nh: u64 = |arena|::fnv1a_span(src, d.name_start, d.name_len);
     let ph: u64 = |lr_hlp|::comp_parent_hash(src, prog, did, 0);
     let from_sid: u64 = |lr_pol|::excl_ledger_intern(l, pkg_id, fhash, ph, nh);
     match from_sid > 0 && from_sid < 4096 {
         true -> rec_body(src, prog, sidx, prov, ef, batch_excl_svc_mask, excl_std_mask, is_ent, fidx, pkg_id, fhash, did, d, from_sid, l),
-        _ -> {}
+        _ -> {
+        }
     };
     machine rec_body(
-        src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
-        prov: @|ptab|::ProviderTable, ef: @|sa_cor|::ExclFacts,
-        batch_excl_svc_mask: u64, excl_std_mask: u64,
-        is_ent: bool, fidx: u64, pkg_id: u16, fhash: u32, did: u64, d: |ptab|::Decl, from_sid: u64,
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        prov: @|ptab|::ProviderTable,
+        ef: @|sa_cor|::ExclFacts,
+        batch_excl_svc_mask: u64,
+        excl_std_mask: u64,
+        is_ent: bool,
+        fidx: u64,
+        pkg_id: u16,
+        fhash: u32,
+        did: u64,
+        d: |ptab|::Decl,
+        from_sid: u64,
         l: @mutable |lr_hlp|::StreamExclLedger
     )
-    requires did < |arena|::MAX_DECLS, from_sid < 4096 terminates? {
-        let hit_excl: bool = ((ef.direct_reach[did] & batch_excl_svc_mask) != 0)
-            || ((ef.direct_std_reach[did] & excl_std_mask) != 0);
+        requires did < |arena|::MAX_DECLS, from_sid < 4096
+        terminates?
+    {
+        let hit_excl: bool = ((ef.direct_reach[did] & batch_excl_svc_mask) != 0) || ((ef.direct_std_reach[did] & excl_std_mask) != 0);
         let hit_un: bool = (ef.direct_std_reach[did] & l.miss_un_std_mask) != 0;
-        let hk: u8 = (match hit_excl { true -> 1u8, _ -> 0u8 }) | (match hit_un { true -> 2u8, _ -> 0u8 });
+        let hk: u8 = (
+            match hit_excl {
+                true -> 1u8,
+                _ -> 0u8
+            }
+        ) | (
+            match hit_un {
+                true -> 2u8,
+                _ -> 0u8
+            }
+        );
         match hk != 0 {
             true -> {
                 l.node_hit[from_sid] = l.node_hit[from_sid] | hk;
                 l.node_fidx[from_sid] = (fidx & 65535) as u16;
                 l.node_pos[from_sid] = (d.name_start & 4294967295u64) as u32;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         match is_ent {
-            true -> { l.entry_sid = from_sid; },
-            _ -> match d.parent_decl == 0 && d.name_len == 4 && src.length >= 4 && d.name_start <= src.length - 4 && |lr_hlp|::slice_eq(@src[d.name_start .. d.name_start + 4], "main") {
-                true -> |lr_pol|::excl_ledger_add_seed(l, from_sid),
-                _ -> {}
-            }
+            true -> {
+                l.entry_sid = from_sid;
+            },
+            _ ->
+                match d.parent_decl == 0 && d.name_len == 4 && src.length >= 4 && d.name_start <= src.length - 4 && |lr_hlp|::slice_eq(
+                        @src[d.name_start..d.name_start + 4],
+                        "main"
+                    ) {
+                    true -> |lr_pol|::excl_ledger_add_seed(l, from_sid),
+                    _ -> {
+                    }
+                }
         };
         walk_edges(src, prog, sidx, prov, ef, batch_excl_svc_mask, excl_std_mask, fidx, pkg_id, fhash, did, from_sid, l, 0);
     }
     machine walk_edges(
-        src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
-        prov: @|ptab|::ProviderTable, ef: @|sa_cor|::ExclFacts,
-        batch_excl_svc_mask: u64, excl_std_mask: u64,
-        fidx: u64, pkg_id: u16, fhash: u32, did: u64, from_sid: u64,
-        l: @mutable |lr_hlp|::StreamExclLedger, k: u64
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        prov: @|ptab|::ProviderTable,
+        ef: @|sa_cor|::ExclFacts,
+        batch_excl_svc_mask: u64,
+        excl_std_mask: u64,
+        fidx: u64,
+        pkg_id: u16,
+        fhash: u32,
+        did: u64,
+        from_sid: u64,
+        l: @mutable |lr_hlp|::StreamExclLedger,
+        k: u64
     )
-    requires did < |arena|::MAX_DECLS, from_sid < 4096 terminates? {
+        requires did < |arena|::MAX_DECLS, from_sid < 4096
+        terminates?
+    {
         transition k < ef.prov_edge_count && k < 1024 {
             true -> step_e(src, prog, sidx, prov, ef, batch_excl_svc_mask, excl_std_mask, fidx, pkg_id, fhash, did, from_sid, l, k),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step_e(
-        src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
-        prov: @|ptab|::ProviderTable, ef: @|sa_cor|::ExclFacts,
-        batch_excl_svc_mask: u64, excl_std_mask: u64,
-        fidx: u64, pkg_id: u16, fhash: u32, did: u64, from_sid: u64,
-        l: @mutable |lr_hlp|::StreamExclLedger, k: u64
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        prov: @|ptab|::ProviderTable,
+        ef: @|sa_cor|::ExclFacts,
+        batch_excl_svc_mask: u64,
+        excl_std_mask: u64,
+        fidx: u64,
+        pkg_id: u16,
+        fhash: u32,
+        did: u64,
+        from_sid: u64,
+        l: @mutable |lr_hlp|::StreamExclLedger,
+        k: u64
     )
-    requires did < |arena|::MAX_DECLS, from_sid < 4096, k < 1024 terminates? {
+        requires did < |arena|::MAX_DECLS, from_sid < 4096, k < 1024
+        terminates?
+    {
         let to_d: u64 = ef.prov_to[k] as u64;
         match (ef.prov_from[k] as u64) == did && to_d > 0 && to_d < |arena|::MAX_DECLS {
             true -> add_target(src, prog, sidx, prov, batch_excl_svc_mask, excl_std_mask, fidx, pkg_id, fhash, from_sid, to_d, l),
-            _ -> {}
+            _ -> {
+            }
         };
         walk_edges(src, prog, sidx, prov, ef, batch_excl_svc_mask, excl_std_mask, fidx, pkg_id, fhash, did, from_sid, l, k + 1);
     }
     machine add_target(
-        src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
-        prov: @|ptab|::ProviderTable, batch_excl_svc_mask: u64, excl_std_mask: u64,
-        fidx: u64, pkg_id: u16, fhash: u32, from_sid: u64, to_d: u64,
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        prov: @|ptab|::ProviderTable,
+        batch_excl_svc_mask: u64,
+        excl_std_mask: u64,
+        fidx: u64,
+        pkg_id: u16,
+        fhash: u32,
+        from_sid: u64,
+        to_d: u64,
         l: @mutable |lr_hlp|::StreamExclLedger
     )
-    requires from_sid < 4096, to_d > 0, to_d < |arena|::MAX_DECLS terminates? {
+        requires from_sid < 4096, to_d > 0, to_d < |arena|::MAX_DECLS
+        terminates?
+    {
         let to_sid: u64 = |lr_pol|::ledger_intern_ref(src, prog, sidx, pkg_id, fhash, to_d, l);
         |lr_pol|::excl_ledger_add_edge(l, from_sid, to_sid);
         let td: |ptab|::Decl = prog.decls[to_d];
         let pd: u64 = td.parent_decl;
         match pd > 0 && pd < |arena|::MAX_DECLS && prog.decls[pd].kind == |arena|::DECL_BOUNDARY && to_sid > 0 && to_sid < 4096 {
             true -> mark_bnd_and_prov(src, prog, sidx, prov, batch_excl_svc_mask, excl_std_mask, fidx, pkg_id, fhash, from_sid, to_d, to_sid, pd, l),
-            _ -> {}
+            _ -> {
+            }
         };
     }
     machine mark_bnd_and_prov(
-        src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
-        prov: @|ptab|::ProviderTable, batch_excl_svc_mask: u64, excl_std_mask: u64,
-        fidx: u64, pkg_id: u16, fhash: u32, from_sid: u64, to_d: u64, to_sid: u64, pd: u64,
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        prov: @|ptab|::ProviderTable,
+        batch_excl_svc_mask: u64,
+        excl_std_mask: u64,
+        fidx: u64,
+        pkg_id: u16,
+        fhash: u32,
+        from_sid: u64,
+        to_d: u64,
+        to_sid: u64,
+        pd: u64,
         l: @mutable |lr_hlp|::StreamExclLedger
     )
-    requires from_sid < 4096, to_d < |arena|::MAX_DECLS, to_sid < 4096, pd < |arena|::MAX_DECLS terminates? {
+        requires from_sid < 4096, to_d < |arena|::MAX_DECLS, to_sid < 4096, pd < |arena|::MAX_DECLS
+        terminates?
+    {
         let b_svc_hit: bool = (|cli|::bnd_op_clean_reach(src, prog, to_d) & batch_excl_svc_mask) != 0;
         let b_std_r: u64 = |cli|::bnd_op_std_reach(src, prog, pd, to_d);
         let b_excl_hit: bool = b_svc_hit || ((b_std_r & excl_std_mask) != 0);
         let b_un_hit: bool = (b_std_r & l.miss_un_std_mask) != 0;
-        let b_hk: u8 = (match b_excl_hit { true -> 1u8, _ -> 0u8 }) | (match b_un_hit { true -> 2u8, _ -> 0u8 });
+        let b_hk: u8 = (
+            match b_excl_hit {
+                true -> 1u8,
+                _ -> 0u8
+            }
+        ) | (
+            match b_un_hit {
+                true -> 2u8,
+                _ -> 0u8
+            }
+        );
         match b_hk != 0 {
             true -> {
                 l.node_hit[to_sid] = l.node_hit[to_sid] | b_hk;
                 l.node_fidx[to_sid] = (fidx & 65535) as u16;
                 l.node_pos[to_sid] = (prog.decls[to_d].name_start & 4294967295u64) as u32;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         let pl: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, pd, 0);
         match pl.found && !pl.ambiguous && pl.prov_kind == |arena|::PROV_CHECKED && pl.prov_decl > 0 && pl.prov_decl < |arena|::MAX_DECLS {
             true -> link_sat_rows(src, prog, sidx, pkg_id, fhash, pl.prov_decl, to_d, to_sid, l, 1),
-            _ -> {}
+            _ -> {
+            }
         };
     }
     machine link_sat_rows(
-        src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
-        pkg_id: u16, fhash: u32, sat_did: u64, req_op: u64, from_sid: u64,
-        l: @mutable |lr_hlp|::StreamExclLedger, r: u64
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        pkg_id: u16,
+        fhash: u32,
+        sat_did: u64,
+        req_op: u64,
+        from_sid: u64,
+        l: @mutable |lr_hlp|::StreamExclLedger,
+        r: u64
     )
-    requires from_sid < 4096 terminates? {
+        requires from_sid < 4096
+        terminates?
+    {
         transition r <= prog.sat_row_count && r < |arena|::MAX_SAT_ROWS {
             true -> step_sr(src, prog, sidx, pkg_id, fhash, sat_did, req_op, from_sid, l, r),
-            _ -> {}
+            _ -> {
+            }
         }
         machine step_sr(
-            src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
-            pkg_id: u16, fhash: u32, sat_did: u64, req_op: u64, from_sid: u64,
-            l: @mutable |lr_hlp|::StreamExclLedger, r: u64
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex,
+            pkg_id: u16,
+            fhash: u32,
+            sat_did: u64,
+            req_op: u64,
+            from_sid: u64,
+            l: @mutable |lr_hlp|::StreamExclLedger,
+            r: u64
         )
-        requires from_sid < 4096, r < |arena|::MAX_SAT_ROWS terminates? {
+            requires from_sid < 4096, r < |arena|::MAX_SAT_ROWS
+            terminates?
+        {
             let row: |ptab|::SatisfiesRow = prog.sat_rows[r];
             match row.sat_decl == sat_did && row.trait_op_decl == req_op && row.impl_decl > 0 && row.impl_decl < |arena|::MAX_DECLS {
                 true -> {
                     let isid: u64 = |lr_pol|::ledger_intern_ref(src, prog, sidx, pkg_id, fhash, row.impl_decl, l);
                     |lr_pol|::excl_ledger_add_edge(l, from_sid, isid);
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             link_sat_rows(src, prog, sidx, pkg_id, fhash, sat_did, req_op, from_sid, l, r + 1);
         }
     }
 }
 machine do_mid_flush(
-    pool: @|pl_pool|::ProjectPool, src: @[u8], sidx: @|pops|::StreamDeclIndex,
-    fidx: u64, pkg_id: u16, fhash: u32,
-    prog: @|pops|::ProgramArena, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView,
-    fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @|pl_pool|::ProjectPool,
+    src: @[u8],
+    sidx: @|pops|::StreamDeclIndex,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    prog: @|pops|::ProgramArena,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
+    blocks?
+    reaches |fsauth|::FilesystemContentWrite
+    terminates?
+{
     transition link.enabled {
         true -> blocks? |lr_pol|::flush_batch_link(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, fk, fp, ft),
         _ -> {
-            match stats.total_code_bytes <= 1073741824 && out.len <= 65536 { true -> { stats.total_code_bytes = stats.total_code_bytes + out.len; }, _ -> {} };
+            match stats.total_code_bytes <= 1073741824 && out.len <= 65536 {
+                true -> {
+                    stats.total_code_bytes = stats.total_code_bytes + out.len;
+                },
+                _ -> {
+                }
+            };
             stats.out_overflowed = true;
             |emit|::reset_output(out);
             true
@@ -967,14 +1165,29 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
     }
 }
 machine run_p4(
-    pool: @|pl_pool|::ProjectPool, src: @[u8], sidx: @|pops|::StreamDeclIndex,
-    fidx: u64, pkg_id: u16, fhash: u32, did: u64, target: u8,
-    prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView,
-    fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @|pl_pool|::ProjectPool,
+    src: @[u8],
+    sidx: @|pops|::StreamDeclIndex,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    did: u64,
+    target: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES, did < |arena|::MAX_DECLS
-blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES, did < |arena|::MAX_DECLS
+    blocks?
+    reaches |fsauth|::FilesystemContentWrite
+    terminates?
+{
     let need_mid_flush: bool = out.len > 49152 || out.fixup_count > 1536 || out.dirty_decl_max >= |arena|::MAX_DECLS - 32;
     let mid_ok: bool = match need_mid_flush {
         true -> blocks? do_mid_flush(pool, src, sidx, fidx, pkg_id, fhash, prog, out, stats, link, fk, fp, ft),
@@ -983,8 +1196,20 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
     let emitted: bool = mid_ok && |cli|::cli_stream_emit_body(target, prog, ir, cs, out);
     transition emitted {
         true -> {
-            match stats.pass4_machines < 1000000000 { true -> { stats.pass4_machines = stats.pass4_machines + 1; }, _ -> {} };
-            match stats.file_pass_cnt[fidx] < 65535 { true -> { stats.file_pass_cnt[fidx] = stats.file_pass_cnt[fidx] + 1; }, _ -> {} };
+            match stats.pass4_machines < 1000000000 {
+                true -> {
+                    stats.pass4_machines = stats.pass4_machines + 1;
+                },
+                _ -> {
+                }
+            };
+            match stats.file_pass_cnt[fidx] < 65535 {
+                true -> {
+                    stats.file_pass_cnt[fidx] = stats.file_pass_cnt[fidx] + 1;
+                },
+                _ -> {
+                }
+            };
             true
         },
         _ -> {
@@ -995,167 +1220,587 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
 }
 
 machine run_p34(
-    pool: @|pl_pool|::ProjectPool, src: @[u8], sidx: @|pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, batch_excl_svc_mask: u64, excl_std_mask: u64, excl_active: bool, is_ent: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, did: u64, mode: u8, target: u8, disable_opt: bool,
+    pool: @|pl_pool|::ProjectPool,
+    src: @[u8],
+    sidx: @|pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    batch_excl_svc_mask: u64,
+    excl_std_mask: u64,
+    excl_active: bool,
+    is_ent: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    did: u64,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, retry: @mutable |lr_hlp|::PolBatchRetryState, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    retry: @mutable |lr_hlp|::PolBatchRetryState,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES, did < |arena|::MAX_DECLS
-blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES, did < |arena|::MAX_DECLS
+    blocks?
+    reaches |fsauth|::FilesystemContentWrite
+    terminates?
+{
     let do_emit: bool = mode == |loader|::STREAM_MODE_BUILD || mode == |loader|::STREAM_MODE_SCAN;
     let chk0: bool = |cli|::cli_stream_opt_and_check_prov(src, prog, prov, did, do_emit, disable_opt, ir, cs, ef);
     match chk0 && excl_active {
         true -> ledger_record_machine(src, prog, sidx, prov, ef, batch_excl_svc_mask, excl_std_mask, is_ent, fidx, pkg_id, fhash, did, ledger),
-        _ -> {}
+        _ -> {
+        }
     };
     transition !chk0 {
         true -> record_p3_fail(did, cs, retry),
         _ -> blocks? finish_p3_pass(pool, src, sidx, fidx, pkg_id, fhash, did, target, do_emit, prog, ir, cs, out, stats, link, retry, fk, fp, ft)
     }
-    machine record_p3_fail(did: u64, cs: @|cst|::CheckState, retry: @mutable |lr_hlp|::PolBatchRetryState) -> bool
-    requires did < |arena|::MAX_DECLS terminates? {
+    machine record_p3_fail(
+        did: u64,
+        cs: @|cst|::CheckState,
+        retry: @mutable |lr_hlp|::PolBatchRetryState
+    ) -> bool
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
         retry.err_kind[did] = cs.err_kind;
         retry.err_pos[did] = cs.err_pos;
         match retry.pending[did] == 0 {
-            true -> { retry.pending[did] = 1; match retry.pending_count < |arena|::MAX_DECLS { true -> { retry.pending_count = retry.pending_count + 1; }, _ -> {} }; },
-            _ -> {}
+            true -> {
+                retry.pending[did] = 1;
+                match retry.pending_count < |arena|::MAX_DECLS {
+                    true -> {
+                        retry.pending_count = retry.pending_count + 1;
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
         };
         true
     }
     machine finish_p3_pass(
-        pool: @|pl_pool|::ProjectPool, src: @[u8], sidx: @|pops|::StreamDeclIndex,
-        fidx: u64, pkg_id: u16, fhash: u32, did: u64, target: u8, do_emit: bool,
-        prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-        stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView,
-        retry: @mutable |lr_hlp|::PolBatchRetryState, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+        pool: @|pl_pool|::ProjectPool,
+        src: @[u8],
+        sidx: @|pops|::StreamDeclIndex,
+        fidx: u64,
+        pkg_id: u16,
+        fhash: u32,
+        did: u64,
+        target: u8,
+        do_emit: bool,
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        out: @mutable |obuf|::OutputBuffer,
+        stats: @mutable |pl_pool|::StreamPassStats,
+        link: @mutable |pl_pool|::StreamLinkView,
+        retry: @mutable |lr_hlp|::PolBatchRetryState,
+        fk: @mutable [u8],
+        fp: @mutable [u32],
+        ft: @mutable [u32]
     ) -> bool
-    requires fidx < |loader|::MAX_LOADED_FILES, did < |arena|::MAX_DECLS
-    blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
+        requires fidx < |loader|::MAX_LOADED_FILES, did < |arena|::MAX_DECLS
+        blocks?
+        reaches |fsauth|::FilesystemContentWrite
+        terminates?
+    {
         match retry.pending[did] != 0 {
-            true -> { retry.pending[did] = 0; match retry.pending_count > 0 { true -> { retry.pending_count = retry.pending_count - 1; }, _ -> {} }; },
-            _ -> {}
+            true -> {
+                retry.pending[did] = 0;
+                match retry.pending_count > 0 {
+                    true -> {
+                        retry.pending_count = retry.pending_count - 1;
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
         };
-        match retry.round_passed < |arena|::MAX_DECLS { true -> { retry.round_passed = retry.round_passed + 1; }, _ -> {} };
-        match stats.pass3_machines < 1000000000 { true -> { stats.pass3_machines = stats.pass3_machines + 1; }, _ -> {} };
+        match retry.round_passed < |arena|::MAX_DECLS {
+            true -> {
+                retry.round_passed = retry.round_passed + 1;
+            },
+            _ -> {
+            }
+        };
+        match stats.pass3_machines < 1000000000 {
+            true -> {
+                stats.pass3_machines = stats.pass3_machines + 1;
+            },
+            _ -> {
+            }
+        };
         transition do_emit {
             true -> blocks? run_p4(pool, src, sidx, fidx, pkg_id, fhash, did, target, prog, ir, cs, out, stats, link, fk, fp, ft),
             _ -> {
-                match stats.file_pass_cnt[fidx] < 65535 { true -> { stats.file_pass_cnt[fidx] = stats.file_pass_cnt[fidx] + 1; }, _ -> {} };
+                match stats.file_pass_cnt[fidx] < 65535 {
+                    true -> {
+                        stats.file_pass_cnt[fidx] = stats.file_pass_cnt[fidx] + 1;
+                    },
+                    _ -> {
+                    }
+                };
                 true
             }
         }
     }
 }
 machine run_one_m(
-    pool: @|pl_pool|::ProjectPool, src: @[u8], sidx: @|pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, batch_excl_svc_mask: u64, excl_std_mask: u64, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, did: u64, round: u64, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, retry: @mutable |lr_hlp|::PolBatchRetryState, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @|pl_pool|::ProjectPool,
+    src: @[u8],
+    sidx: @|pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    batch_excl_svc_mask: u64,
+    excl_std_mask: u64,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    did: u64,
+    round: u64,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    retry: @mutable |lr_hlp|::PolBatchRetryState,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES, did < |arena|::MAX_DECLS
-blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
-    ir.ok = true; ir.err_kind = 0; ir.err_diag = 0; ir.err_pos = 0;
-    cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
+    requires fidx < |loader|::MAX_LOADED_FILES, did < |arena|::MAX_DECLS
+    blocks?
+    reaches |fsauth|::FilesystemContentWrite
+    terminates?
+{
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_diag = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
     let is_ent: bool = fidx == pool.entry_pool_fidx && prog.decls[did].parent_decl == 0 && |lr_hlp|::is_entry_decl(pool, src, prog.decls[did]);
     let lowered: bool = |cli|::cli_stream_lower_one_prov(src, prog, ms, prov, did, ts, ir);
     transition !lowered {
         true -> {
             match retry.pending[did] != 0 {
-                true -> { retry.pending[did] = 0; match retry.pending_count > 0 { true -> { retry.pending_count = retry.pending_count - 1; }, _ -> {} }; },
-                _ -> {}
+                true -> {
+                    retry.pending[did] = 0;
+                    match retry.pending_count > 0 {
+                        true -> {
+                            retry.pending_count = retry.pending_count - 1;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
             };
             let ld: |ptab|::Decl = prog.decls[did];
-            let diag_ek: u8 = match ir.err_kind != 0 { true -> ir.err_kind, _ -> ir.err_diag };
+            let diag_ek: u8 = match ir.err_kind != 0 {
+                true -> ir.err_kind,
+                _ -> ir.err_diag
+            };
             |lr_pol|::fail_p2_named_ir(stats, src, ld.name_start, ld.name_len, fidx, |loader|::STREAM_FAIL_LOWER, diag_ek, ir.err_pos, ir)
         },
         _ -> {
-            match round == 0 && stats.pass2_machines < 1000000000 { true -> { stats.pass2_machines = stats.pass2_machines + 1; }, _ -> {} };
-            match is_ent { true -> { stats.main_did = did; }, _ -> {} };
-            blocks? run_p34(pool, src, sidx, prov, batch_excl_svc_mask, excl_std_mask, excl_active, is_ent, fidx, pkg_id, fhash, did, mode, target, disable_opt, prog, ir, cs, out, stats, link, ef, ledger, retry, fk, fp, ft)
+            match round == 0 && stats.pass2_machines < 1000000000 {
+                true -> {
+                    stats.pass2_machines = stats.pass2_machines + 1;
+                },
+                _ -> {
+                }
+            };
+            match is_ent {
+                true -> {
+                    stats.main_did = did;
+                },
+                _ -> {
+                }
+            };
+            blocks? run_p34(
+                pool,
+                src,
+                sidx,
+                prov,
+                batch_excl_svc_mask,
+                excl_std_mask,
+                excl_active,
+                is_ent,
+                fidx,
+                pkg_id,
+                fhash,
+                did,
+                mode,
+                target,
+                disable_opt,
+                prog,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                retry,
+                fk,
+                fp,
+                ft
+            )
         }
     }
 }
 machine step_d_one(
-    pool: @|pl_pool|::ProjectPool, src: @[u8], sidx: @|pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, batch_excl_svc_mask: u64, excl_std_mask: u64, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, did: u64, round: u64, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, retry: @mutable |lr_hlp|::PolBatchRetryState, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @|pl_pool|::ProjectPool,
+    src: @[u8],
+    sidx: @|pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    batch_excl_svc_mask: u64,
+    excl_std_mask: u64,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    did: u64,
+    round: u64,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    retry: @mutable |lr_hlp|::PolBatchRetryState,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES, did < |arena|::MAX_DECLS
-blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES, did < |arena|::MAX_DECLS
+    blocks?
+    reaches |fsauth|::FilesystemContentWrite
+    terminates?
+{
     let d: |ptab|::Decl = prog.decls[did];
-    let is_m: bool = d.kind == |arena|::DECL_MACHINE
-        && (d.flags & |arena|::FLAG_HAS_BODY) != 0
-        && !|lr_hlp|::is_gen_tpl(prog, did)
-        && (pkg_id != |arena|::PKG_OMEGA || |loader|::is_emittable_bundled_rel(@pool.buf, pool.file_path_start[fidx], pool.file_path_len[fidx]))
-        && (round == 0 || retry.pending[did] != 0);
+    let is_m: bool = d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && !|lr_hlp|::is_gen_tpl(prog, did) && (pkg_id != |arena|::PKG_OMEGA
+        || |loader|::is_emittable_bundled_rel(@pool.buf, pool.file_path_start[fidx], pool.file_path_len[fidx])) && (round == 0 || retry.pending[did] != 0);
     transition is_m {
-        true -> blocks? run_one_m(pool, src, sidx, prov, batch_excl_svc_mask, excl_std_mask, excl_active, fidx, pkg_id, fhash, did, round, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, retry, fk, fp, ft),
+        true ->
+            blocks? run_one_m(
+                pool,
+                src,
+                sidx,
+                prov,
+                batch_excl_svc_mask,
+                excl_std_mask,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                did,
+                round,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                retry,
+                fk,
+                fp,
+                ft
+            ),
         _ -> true
     }
 }
 machine walk_d(
-    pool: @|pl_pool|::ProjectPool, src: @[u8], sidx: @|pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, batch_excl_svc_mask: u64, excl_std_mask: u64, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, lim: u64, did: u64, round: u64, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, retry: @mutable |lr_hlp|::PolBatchRetryState, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @|pl_pool|::ProjectPool,
+    src: @[u8],
+    sidx: @|pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    batch_excl_svc_mask: u64,
+    excl_std_mask: u64,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    lim: u64,
+    did: u64,
+    round: u64,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    retry: @mutable |lr_hlp|::PolBatchRetryState,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES
-blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES
+    blocks?
+    reaches |fsauth|::FilesystemContentWrite
+    terminates?
+{
     let in_b: bool = did <= lim && did < |arena|::MAX_DECLS;
     let step_ok: bool = match did <= lim && did < |arena|::MAX_DECLS {
-        true -> blocks? step_d_one(pool, src, sidx, prov, batch_excl_svc_mask, excl_std_mask, excl_active, fidx, pkg_id, fhash, did, round, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, retry, fk, fp, ft),
+        true ->
+            blocks? step_d_one(
+                pool,
+                src,
+                sidx,
+                prov,
+                batch_excl_svc_mask,
+                excl_std_mask,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                did,
+                round,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                retry,
+                fk,
+                fp,
+                ft
+            ),
         _ -> true
     };
     transition {
         !in_b -> true,
-        step_ok || mode == |loader|::STREAM_MODE_SCAN -> blocks? walk_d(pool, src, sidx, prov, batch_excl_svc_mask, excl_std_mask, excl_active, fidx, pkg_id, fhash, lim, did + 1, round, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, retry, fk, fp, ft),
+        step_ok || mode == |loader|::STREAM_MODE_SCAN ->
+            blocks? walk_d(
+                pool,
+                src,
+                sidx,
+                prov,
+                batch_excl_svc_mask,
+                excl_std_mask,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                lim,
+                did + 1,
+                round,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                retry,
+                fk,
+                fp,
+                ft
+            ),
         _ -> false
     }
 }
 machine run_retry(
-    pool: @|pl_pool|::ProjectPool, src: @[u8], sidx: @|pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, batch_excl_svc_mask: u64, excl_std_mask: u64, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, lim: u64, round: u64, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, retry: @mutable |lr_hlp|::PolBatchRetryState, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @|pl_pool|::ProjectPool,
+    src: @[u8],
+    sidx: @|pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    batch_excl_svc_mask: u64,
+    excl_std_mask: u64,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    lim: u64,
+    round: u64,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    retry: @mutable |lr_hlp|::PolBatchRetryState,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES, round <= 4
-blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES, round <= 4
+    blocks?
+    reaches |fsauth|::FilesystemContentWrite
+    terminates?
+{
     retry.round_passed = 0;
-    let ok_r: bool = blocks? walk_d(pool, src, sidx, prov, batch_excl_svc_mask, excl_std_mask, excl_active, fidx, pkg_id, fhash, lim, 1, round, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, retry, fk, fp, ft);
+    let ok_r: bool = blocks? walk_d(
+        pool,
+        src,
+        sidx,
+        prov,
+        batch_excl_svc_mask,
+        excl_std_mask,
+        excl_active,
+        fidx,
+        pkg_id,
+        fhash,
+        lim,
+        1,
+        round,
+        mode,
+        target,
+        disable_opt,
+        ts,
+        prog,
+        ms,
+        ir,
+        cs,
+        out,
+        stats,
+        link,
+        ef,
+        ledger,
+        retry,
+        fk,
+        fp,
+        ft
+    );
     transition {
         !ok_r && mode != |loader|::STREAM_MODE_SCAN -> false,
-        retry.pending_count > 0 && retry.round_passed > 0 && round < 4 -> blocks? run_retry(pool, src, sidx, prov, batch_excl_svc_mask, excl_std_mask, excl_active, fidx, pkg_id, fhash, lim, round + 1, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, retry, fk, fp, ft),
+        retry.pending_count > 0 && retry.round_passed > 0 && round < 4 ->
+            blocks? run_retry(
+                pool,
+                src,
+                sidx,
+                prov,
+                batch_excl_svc_mask,
+                excl_std_mask,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                lim,
+                round + 1,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                retry,
+                fk,
+                fp,
+                ft
+            ),
         retry.pending_count > 0 -> (|lr_pol|::flush_pending(src, prog, stats, fidx, lim, 1, retry, mode) && ok_r),
         _ -> ok_r
     }
 }
 machine do_batch_machines(
-    pool: @|pl_pool|::ProjectPool, src: @[u8], sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, orig_decls: u64, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @|pl_pool|::ProjectPool,
+    src: @[u8],
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    orig_decls: u64,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES
-blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES
+    blocks?
+    reaches |fsauth|::FilesystemContentWrite
+    terminates?
+{
     |cli|::cli_stream_reset_mono(ms);
     |cli|::reset_excl_facts(ef);
     let batch_excl_svc_mask: u64 = match excl_active && excl_targets.count > 0 {
@@ -1164,7 +1809,37 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
     };
     mutable retry: |lr_hlp|::PolBatchRetryState;
     |lr_pol|::clear_retry(@mutable retry, 0);
-    let walked: bool = blocks? run_retry(pool, src, sidx, prov, batch_excl_svc_mask, excl_std_mask, excl_active, fidx, pkg_id, fhash, orig_decls, 0, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, @mutable retry, fk, fp, ft);
+    let walked: bool = blocks? run_retry(
+        pool,
+        src,
+        sidx,
+        prov,
+        batch_excl_svc_mask,
+        excl_std_mask,
+        excl_active,
+        fidx,
+        pkg_id,
+        fhash,
+        orig_decls,
+        0,
+        mode,
+        target,
+        disable_opt,
+        ts,
+        prog,
+        ms,
+        ir,
+        cs,
+        out,
+        stats,
+        link,
+        ef,
+        ledger,
+        @mutable retry,
+        fk,
+        fp,
+        ft
+    );
     |loader|::publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, orig_decls, 1, cs);
     let fl_ok: bool = match walked && link.enabled {
         true -> blocks? |lr_pol|::flush_batch_link(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, fk, fp, ft),
@@ -1173,62 +1848,235 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
     walked && fl_ok
 }
 machine run_batch_p234(
-    pool: @mutable |pl_pool|::ProjectPool, sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, win_len: u64, fid: u64, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @mutable |pl_pool|::ProjectPool,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    win_len: u64,
+    fid: u64,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376
-blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376
+    blocks?
+    reaches |fsauth|::FilesystemContentWrite
+    terminates?
+{
     let src_len: u64 = 32768 + win_len;
     let fin_ok: bool = |loader|::finish_and_validate_stream_batch(pool, fidx, pkg_id, @pool.buf[0..src_len], fid, ts, prog, sidx, true, true);
     transition fin_ok {
         true -> {
             let orig_decls: u64 = |loader|::prepare_stream_batch_stubs(pool, src_len, prog, sidx, ts, pkg_id, fhash);
-            blocks? do_batch_machines(pool, @pool.buf[0..src_len], sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, orig_decls, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft)
+            blocks? do_batch_machines(
+                pool,
+                @pool.buf[0..src_len],
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                orig_decls,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            )
         },
         _ -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos)
     }
 }
 machine refill_p2(
-    pool: @mutable |pl_pool|::ProjectPool, saved: @|lr_hlp|::PolSavedImports, sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, file: |fs|::File, tail_s: u64, win_len: u64, fid: u64, has_items: bool, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @mutable |pl_pool|::ProjectPool,
+    saved: @|lr_hlp|::PolSavedImports,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    file: |fs|::File,
+    tail_s: u64,
+    win_len: u64,
+    fid: u64,
+    has_items: bool,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> |lr_hlp|::PolStreamStep
-requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376, tail_s >= 32768, tail_s <= 32768 + win_len
-blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376, tail_s >= 32768, tail_s <= 32768 + win_len
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
+    terminates?
+{
     let fl_ok: bool = match has_items {
-        true -> blocks? run_batch_p234(pool, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+        true ->
+            blocks? run_batch_p234(
+                pool,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                win_len,
+                fid,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
         _ -> true
     };
     let win_end: u64 = 32768 + win_len;
     let rem: u64 = win_end - tail_s;
     transition fl_ok && tail_s <= 262144 && rem <= 229376 && rem <= 262144 - tail_s {
         true -> blocks? |lr_pol|::do_refill(pool, saved, sidx, fidx, pkg_id, file, tail_s, rem, ts, prog, stats),
-        _ -> |lr_hlp|::PolStreamStep { cont: false, ok: false, cur: 32768, win_len: 0, eof: true, fid: 0, has_items: false }
+        _ -> |lr_hlp|::PolStreamStep {
+                cont: false,
+                ok: false,
+                cur: 32768,
+                win_len: 0,
+                eof: true,
+                fid: 0,
+                has_items: false
+            }
     }
 }
 machine push_item_p2(
-    pool: @mutable |pl_pool|::ProjectPool, saved: @mutable |lr_hlp|::PolSavedImports, sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, item_s: u64, item_e: u64, win_len: u64, eof: bool, fid: u64, has_items: bool, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @mutable |pl_pool|::ProjectPool,
+    saved: @mutable |lr_hlp|::PolSavedImports,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    item_s: u64,
+    item_e: u64,
+    win_len: u64,
+    eof: bool,
+    fid: u64,
+    has_items: bool,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> |lr_hlp|::PolStreamStep
-requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376, item_s >= 32768, item_s < item_e, item_e <= 32768 + win_len
-blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
-    let need_flush: bool = has_items && (prog.decl_count >= 16 || prog.param_count >= 48 || prog.member_count >= 32 || (item_e - item_s) >= 8192 || |cli|::cli_stream_prog_near_cap(prog));
+    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376, item_s >= 32768, item_s < item_e, item_e <= 32768 + win_len
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
+    terminates?
+{
+    let need_flush: bool = has_items && (prog.decl_count >= 16 || prog.param_count >= 48 || prog.member_count >= 32 || (item_e - item_s) >= 8192
+        || |cli|::cli_stream_prog_near_cap(prog));
     let fl_ok: bool = match need_flush {
-        true -> blocks? run_batch_p234(pool, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+        true ->
+            blocks? run_batch_p234(
+                pool,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                win_len,
+                fid,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
         _ -> true
     };
     let cur_fid: u64 = match fl_ok && need_flush {
@@ -1237,155 +2085,749 @@ blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWri
     };
     let scan_ok: bool = fl_ok && cur_fid > 0 && |lr_pol|::pol_scan_file_item(pool, saved, win_len, item_s, item_e, ts, prog);
     match scan_ok {
-        true -> |cli|::cli_stream_resolve_const(@pool.buf[0 .. 32768 + win_len], ts, prog, sidx),
-        _ -> {}
+        true -> |cli|::cli_stream_resolve_const(@pool.buf[0..32768 + win_len], ts, prog, sidx),
+        _ -> {
+        }
     };
     transition scan_ok {
-        true -> |lr_hlp|::PolStreamStep { cont: true, ok: true, cur: item_e, win_len: win_len, eof: eof, fid: cur_fid, has_items: true },
+        true -> |lr_hlp|::PolStreamStep {
+                cont: true,
+                ok: true,
+                cur: item_e,
+                win_len: win_len,
+                eof: eof,
+                fid: cur_fid,
+                has_items: true
+            },
         _ -> {
             match fl_ok {
-                true -> { let _f: bool = |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos); },
-                _ -> {}
+                true -> {
+                    let _f: bool = |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos);
+                },
+                _ -> {
+                }
             };
-            |lr_hlp|::PolStreamStep { cont: false, ok: false, cur: 32768, win_len: 0, eof: true, fid: 0, has_items: false }
+            |lr_hlp|::PolStreamStep {
+                cont: false,
+                ok: false,
+                cur: 32768,
+                win_len: 0,
+                eof: true,
+                fid: 0,
+                has_items: false
+            }
         }
     }
 }
 machine scan_item_p2(
-    pool: @mutable |pl_pool|::ProjectPool, saved: @mutable |lr_hlp|::PolSavedImports, sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, file: |fs|::File, item_s: u64, win_len: u64, eof: bool, fid: u64, has_items: bool, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @mutable |pl_pool|::ProjectPool,
+    saved: @mutable |lr_hlp|::PolSavedImports,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    file: |fs|::File,
+    item_s: u64,
+    win_len: u64,
+    eof: bool,
+    fid: u64,
+    has_items: bool,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> |lr_hlp|::PolStreamStep
-requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376, item_s >= 32768, item_s < 32768 + win_len
-blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376, item_s >= 32768, item_s < 32768 + win_len
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
+    terminates?
+{
     let win_end: u64 = 32768 + win_len;
-    let item_e_ex: u64 = |cli|::cli_stream_find_item_end(@pool.buf[0 .. win_end], item_s, win_end);
+    let item_e_ex: u64 = |cli|::cli_stream_find_item_end(@pool.buf[0..win_end], item_s, win_end);
     transition {
-        item_e_ex == 0 && !eof && item_s > 32768 -> blocks? refill_p2(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, file, item_s, win_len, fid, has_items, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+        item_e_ex == 0 && !eof && item_s > 32768 ->
+            blocks? refill_p2(
+                pool,
+                saved,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                file,
+                item_s,
+                win_len,
+                fid,
+                has_items,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
         item_e_ex == 0 && !eof -> {
             let _f: bool = |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, 6, item_s);
-            |lr_hlp|::PolStreamStep { cont: false, ok: false, cur: 32768, win_len: 0, eof: true, fid: 0, has_items: false }
+            |lr_hlp|::PolStreamStep {
+                cont: false,
+                ok: false,
+                cur: 32768,
+                win_len: 0,
+                eof: true,
+                fid: 0,
+                has_items: false
+            }
         },
-        item_e_ex > item_s && item_e_ex <= win_end -> blocks? push_item_p2(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, item_s, item_e_ex, win_len, eof, fid, has_items, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
-        _ -> blocks? push_item_p2(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, item_s, win_end, win_len, eof, fid, has_items, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft)
+        item_e_ex > item_s && item_e_ex <= win_end ->
+            blocks? push_item_p2(
+                pool,
+                saved,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                item_s,
+                item_e_ex,
+                win_len,
+                eof,
+                fid,
+                has_items,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
+        _ ->
+            blocks? push_item_p2(
+                pool,
+                saved,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                item_s,
+                win_end,
+                win_len,
+                eof,
+                fid,
+                has_items,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            )
     }
 }
 machine item_loop_p2(
-    pool: @mutable |pl_pool|::ProjectPool, saved: @mutable |lr_hlp|::PolSavedImports, sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, file: |fs|::File, cur: u64, win_len: u64, eof: bool, fid: u64, has_items: bool, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @mutable |pl_pool|::ProjectPool,
+    saved: @mutable |lr_hlp|::PolSavedImports,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    file: |fs|::File,
+    cur: u64,
+    win_len: u64,
+    eof: bool,
+    fid: u64,
+    has_items: bool,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376, cur >= 32768, cur <= 32768 + win_len
-blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376, cur >= 32768, cur <= 32768 + win_len
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
+    terminates?
+{
     let win_end: u64 = 32768 + win_len;
-    let item_s: u64 = |cli|::cli_stream_skip_ws(@pool.buf[0 .. win_end], cur, win_end);
+    let item_s: u64 = |cli|::cli_stream_skip_ws(@pool.buf[0..win_end], cur, win_end);
     let done_eof: bool = item_s >= win_end && eof;
     let st: |lr_hlp|::PolStreamStep = match {
-        done_eof -> |lr_hlp|::PolStreamStep { cont: false, ok: true, cur: 32768, win_len: 0, eof: true, fid: 0, has_items: false },
-        item_s >= win_end && cur > 32768 -> blocks? refill_p2(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, file, cur, win_len, fid, has_items, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
-        item_s >= win_end -> blocks? refill_p2(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, file, win_end, win_len, fid, has_items, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
-        item_s >= 32768 && item_s < win_end -> blocks? scan_item_p2(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, file, item_s, win_len, eof, fid, has_items, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
-        _ -> |lr_hlp|::PolStreamStep { cont: false, ok: false, cur: 32768, win_len: 0, eof: true, fid: 0, has_items: false }
+        done_eof -> |lr_hlp|::PolStreamStep {
+                cont: false,
+                ok: true,
+                cur: 32768,
+                win_len: 0,
+                eof: true,
+                fid: 0,
+                has_items: false
+            },
+        item_s >= win_end && cur > 32768 ->
+            blocks? refill_p2(
+                pool,
+                saved,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                file,
+                cur,
+                win_len,
+                fid,
+                has_items,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
+        item_s >= win_end ->
+            blocks? refill_p2(
+                pool,
+                saved,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                file,
+                win_end,
+                win_len,
+                fid,
+                has_items,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
+        item_s >= 32768 && item_s < win_end ->
+            blocks? scan_item_p2(
+                pool,
+                saved,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                file,
+                item_s,
+                win_len,
+                eof,
+                fid,
+                has_items,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
+        _ -> |lr_hlp|::PolStreamStep {
+                cont: false,
+                ok: false,
+                cur: 32768,
+                win_len: 0,
+                eof: true,
+                fid: 0,
+                has_items: false
+            }
     };
     transition {
-        done_eof && has_items -> blocks? run_batch_p234(pool, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+        done_eof && has_items ->
+            blocks? run_batch_p234(
+                pool,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                win_len,
+                fid,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
         done_eof -> true,
-        st.cont && st.win_len <= 229376 && st.cur >= 32768 && st.cur <= 32768 + st.win_len -> blocks? item_loop_p2(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, file, st.cur, st.win_len, st.eof, st.fid, st.has_items, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+        st.cont && st.win_len <= 229376 && st.cur >= 32768 && st.cur <= 32768 + st.win_len ->
+            blocks? item_loop_p2(
+                pool,
+                saved,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                file,
+                st.cur,
+                st.win_len,
+                st.eof,
+                st.fid,
+                st.has_items,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
         _ -> st.ok
     }
 }
 machine start_batch_p2(
-    pool: @mutable |pl_pool|::ProjectPool, saved: @mutable |lr_hlp|::PolSavedImports, sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, file: |fs|::File, win_len: u64, eof: bool, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @mutable |pl_pool|::ProjectPool,
+    saved: @mutable |lr_hlp|::PolSavedImports,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    file: |fs|::File,
+    win_len: u64,
+    eof: bool,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376
-blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
+    terminates?
+{
     let fid: u64 = |lr_pol|::pol_begin_file_batch(pool, saved, pkg_id, pool.file_path_start[fidx], pool.file_path_len[fidx], win_len, ts, prog);
     transition fid > 0 {
-        true -> blocks? item_loop_p2(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, file, 32768, win_len, eof, fid, false, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+        true ->
+            blocks? item_loop_p2(
+                pool,
+                saved,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                file,
+                32768,
+                win_len,
+                eof,
+                fid,
+                false,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
         _ -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos)
     }
 }
 machine stream_file_p2(
-    pool: @mutable |pl_pool|::ProjectPool, saved: @mutable |lr_hlp|::PolSavedImports, sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, file: |fs|::File, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @mutable |pl_pool|::ProjectPool,
+    saved: @mutable |lr_hlp|::PolSavedImports,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    file: |fs|::File,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES
-blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
+    terminates?
+{
     mutable win_len: u64 = 0;
     mutable eof: bool = false;
     let rd_ok: bool = blocks? |lr_hlp|::fill_win_p2(pool, file, 0, @mutable win_len, @mutable eof);
     transition rd_ok && win_len <= 229376 {
-        true -> blocks? start_batch_p2(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, file, win_len, eof, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+        true ->
+            blocks? start_batch_p2(
+                pool,
+                saved,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                file,
+                win_len,
+                eof,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
         _ -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_IO, 0, 0)
     }
 }
 machine do_open_file(
-    pool: @mutable |pl_pool|::ProjectPool, saved: @mutable |lr_hlp|::PolSavedImports, sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, file: |fs|::File, mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @mutable |pl_pool|::ProjectPool,
+    saved: @mutable |lr_hlp|::PolSavedImports,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    excl_active: bool,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    file: |fs|::File,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES
-blocks?
-reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
-    let ok: bool = blocks? stream_file_p2(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, file, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft);
+    requires fidx < |loader|::MAX_LOADED_FILES
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    let ok: bool = blocks? stream_file_p2(
+        pool,
+        saved,
+        sidx,
+        prov,
+        excl_std_mask,
+        excl_targets,
+        excl_active,
+        fidx,
+        pkg_id,
+        fhash,
+        file,
+        mode,
+        target,
+        disable_opt,
+        ts,
+        prog,
+        ms,
+        ir,
+        cs,
+        out,
+        stats,
+        link,
+        ef,
+        ledger,
+        fk,
+        fp,
+        ft
+    );
     let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
     ok
 }
 machine open_file_p2(
     ores: |fs|::OpenResult,
-    pool: @mutable |pl_pool|::ProjectPool, saved: @mutable |lr_hlp|::PolSavedImports, sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList,
-    fidx: u64, pkg_id: u16, fhash: u32, mode: u8, target: u8, flags: u8,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @mutable |pl_pool|::ProjectPool,
+    saved: @mutable |lr_hlp|::PolSavedImports,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    fidx: u64,
+    pkg_id: u16,
+    fhash: u32,
+    mode: u8,
+    target: u8,
+    flags: u8,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES
-blocks?
-reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     let excl_active: bool = (flags & 1) != 0;
     let disable_opt: bool = (flags & 2) != 0;
     transition ores {
-        |fs|::OpenResult::Ok { file } -> blocks? do_open_file(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, file, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+        |fs|::OpenResult::Ok { file } ->
+            blocks? do_open_file(
+                pool,
+                saved,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                file,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
         _ -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_IO, 0, 0)
     }
 }
 machine run_one_file(
-    pool: @mutable |pl_pool|::ProjectPool, sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    mode: u8, target: u8, disable_opt: bool, fidx: u64,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @mutable |pl_pool|::ProjectPool,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    excl_active: bool,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    fidx: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES
-blocks?
-reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
+    requires fidx < |loader|::MAX_LOADED_FILES
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     let pkg_id: u16 = pool.file_pkg[fidx];
     let rel_s: u64 = pool.file_path_start[fidx];
     let rel_l: u64 = pool.file_path_len[fidx];
@@ -1396,11 +2838,48 @@ reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fs
     |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
     mutable dpath: [u8; 512];
     let dlen: u64 = |loader|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
-    let oflags: u8 = (match excl_active { true -> 1, _ -> 0 }) | (match disable_opt { true -> 2, _ -> 0 });
+    let oflags: u8 = (
+        match excl_active {
+            true -> 1,
+            _ -> 0
+        }
+    ) | (
+        match disable_opt {
+            true -> 2,
+            _ -> 0
+        }
+    );
     let ok: bool = match dlen > 0 && dlen <= 512 {
         true -> {
             let ores: |fs|::OpenResult = blocks? |lr_hlp|::open_disk_file_pol(@dpath[0..dlen]);
-            blocks? open_file_p2(ores, pool, @mutable saved_imps, sidx, prov, excl_std_mask, excl_targets, fidx, pkg_id, fhash, mode, target, oflags, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft)
+            blocks? open_file_p2(
+                ores,
+                pool,
+                @mutable saved_imps,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                fidx,
+                pkg_id,
+                fhash,
+                mode,
+                target,
+                oflags,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            )
         },
         _ -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_IO, 0, 0)
     };
@@ -1409,46 +2888,172 @@ reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fs
     let file_failed: bool = !ok || stats.file_fail_stage[fidx] != 0;
     transition ok || is_scan {
         true -> {
-            match !file_failed && stats.pass2_files < |loader|::MAX_LOADED_FILES { true -> { stats.pass2_files = stats.pass2_files + 1; }, _ -> {} };
-            match file_failed && stats.fail_files < |loader|::MAX_LOADED_FILES { true -> { stats.fail_files = stats.fail_files + 1; }, _ -> {} };
+            match !file_failed && stats.pass2_files < |loader|::MAX_LOADED_FILES {
+                true -> {
+                    stats.pass2_files = stats.pass2_files + 1;
+                },
+                _ -> {
+                }
+            };
+            match file_failed && stats.fail_files < |loader|::MAX_LOADED_FILES {
+                true -> {
+                    stats.fail_files = stats.fail_files + 1;
+                },
+                _ -> {
+                }
+            };
             true
         },
         _ -> false
     }
 }
 machine run_one_file_or_done(
-    pool: @mutable |pl_pool|::ProjectPool, sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    mode: u8, target: u8, disable_opt: bool, rounds: u64, next_idx: u64,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @mutable |pl_pool|::ProjectPool,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    excl_active: bool,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    rounds: u64,
+    next_idx: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-blocks?
-reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     transition next_idx < |loader|::MAX_LOADED_FILES && rounds < |loader|::MAX_LOADED_FILES {
-        true -> blocks? run_one_file(pool, sidx, prov, excl_std_mask, excl_targets, excl_active, mode, target, disable_opt, next_idx, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+        true ->
+            blocks? run_one_file(
+                pool,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                mode,
+                target,
+                disable_opt,
+                next_idx,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
         _ -> false
     }
 }
 machine file_topo_loop(
-    pool: @mutable |pl_pool|::ProjectPool, sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    mode: u8, target: u8, disable_opt: bool, rounds: u64, dm: |lr_hlp|::PolDoneMask256,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
-    ledger: @mutable |lr_hlp|::StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
+    pool: @mutable |pl_pool|::ProjectPool,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    prov: @|ptab|::ProviderTable,
+    excl_std_mask: u64,
+    excl_targets: @|sa_cor|::ExclTargetList,
+    excl_active: bool,
+    mode: u8,
+    target: u8,
+    disable_opt: bool,
+    rounds: u64,
+    dm: |lr_hlp|::PolDoneMask256,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ms: @mutable |sa_cor|::CliMonoState,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ledger: @mutable |lr_hlp|::StreamExclLedger,
+    fk: @mutable [u8],
+    fp: @mutable [u32],
+    ft: @mutable [u32]
 ) -> bool
-blocks?
-reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     let next_idx: u64 = |lr_pol|::pick_next(pool, dm, 0, |loader|::MAX_LOADED_FILES);
     let stop: bool = next_idx >= |loader|::MAX_LOADED_FILES || rounds >= |loader|::MAX_LOADED_FILES;
-    let f_ok: bool = blocks? run_one_file_or_done(pool, sidx, prov, excl_std_mask, excl_targets, excl_active, mode, target, disable_opt, rounds, next_idx, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft);
+    let f_ok: bool = blocks? run_one_file_or_done(
+        pool,
+        sidx,
+        prov,
+        excl_std_mask,
+        excl_targets,
+        excl_active,
+        mode,
+        target,
+        disable_opt,
+        rounds,
+        next_idx,
+        ts,
+        prog,
+        ms,
+        ir,
+        cs,
+        out,
+        stats,
+        link,
+        ef,
+        ledger,
+        fk,
+        fp,
+        ft
+    );
     transition {
         stop -> |lr_pol|::finish_all(excl_active, mode, target, out, stats, link, ledger),
-        f_ok && next_idx < |loader|::MAX_LOADED_FILES && rounds < |loader|::MAX_LOADED_FILES -> blocks? file_topo_loop(pool, sidx, prov, excl_std_mask, excl_targets, excl_active, mode, target, disable_opt, rounds + 1, |lr_pol|::dm_set(dm, next_idx), ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+        f_ok && next_idx < |loader|::MAX_LOADED_FILES && rounds < |loader|::MAX_LOADED_FILES ->
+            blocks? file_topo_loop(
+                pool,
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                mode,
+                target,
+                disable_opt,
+                rounds + 1,
+                |lr_pol|::dm_set(dm, next_idx),
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            ),
         _ -> false
     }
 }
@@ -1473,11 +3078,10 @@ machine stream_project_passes_pol(
     fix_pos: @mutable [u32],
     fix_target: @mutable [u32]
 ) -> bool
-blocks?
-reaches |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     |loader|::reset_stream_pass_stats(stats);
     |emit|::reset_output(out);
     mutable ms: |sa_cor|::CliMonoState;
@@ -1493,7 +3097,32 @@ reaches |fsauth|::FilesystemContentRead
     ledger.miss_un_std_mask = miss_un_std;
     let excl_active: bool = excl_svc_mask != 0 || excl_std_mask != 0 || excl_targets.count > 0 || miss_un_std != 0;
     let init_done: |lr_hlp|::PolDoneMask256 = |lr_pol|::compute_skip(pool, 0, |lr_hlp|::PolDoneMask256 { w0: 0, w1: 0, w2: 0, w3: 0 });
-    blocks? file_topo_loop(pool, sidx, prov, excl_std_mask, excl_targets, excl_active, mode, target, disable_opt, 0, init_done, ts, prog, @mutable ms, ir, cs, out, stats, link, @mutable ef, @mutable ledger, fix_kind, fix_pos, fix_target)
+    blocks? file_topo_loop(
+        pool,
+        sidx,
+        prov,
+        excl_std_mask,
+        excl_targets,
+        excl_active,
+        mode,
+        target,
+        disable_opt,
+        0,
+        init_done,
+        ts,
+        prog,
+        @mutable ms,
+        ir,
+        cs,
+        out,
+        stats,
+        link,
+        @mutable ef,
+        @mutable ledger,
+        fix_kind,
+        fix_pos,
+        fix_target
+    )
 }
 
 machine run_nonbuild_passes(
@@ -1508,14 +3137,17 @@ machine run_nonbuild_passes(
     prog: @mutable |pops|::ProgramArena,
     st: @mutable |pl_pool|::StreamPassStats
 ) -> bool
-blocks?
-reaches |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     let mode: u8 = match is_scan {
         true -> |loader|::STREAM_MODE_SCAN,
-        _ -> match is_build { true -> |loader|::STREAM_MODE_BUILD, _ -> |loader|::STREAM_MODE_CHECK }
+        _ ->
+            match is_build {
+                true -> |loader|::STREAM_MODE_BUILD,
+                _ -> |loader|::STREAM_MODE_CHECK
+            }
     };
     mutable ir: |fir|::FlatIR;
     mutable cs: |cst|::CheckState;
@@ -1527,19 +3159,51 @@ reaches |fsauth|::FilesystemContentRead
     mutable dummy_p: [u32; 1];
     mutable dummy_t: [u32; 1];
     let need_unsafe_stream: bool = |lr_hlp|::pool_has_core_unsafe(pool) && (|cli|::cli_missing_unsafe_std_mask(@pol.prov) != 0);
-    let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.prov.task_runtime_plan_mask != 0 || pol.prov.wcsu_limit_bytes != 0 || pol.prov.task_runtime_authority_domain != 0 || pol.prov.task_runtime_wcsu_limit != 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0 || pol.excl_targets.count > 0 || need_unsafe_stream;
+    let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.prov.task_runtime_plan_mask != 0 || pol.prov.wcsu_limit_bytes != 0
+        || pol.prov.task_runtime_authority_domain != 0 || pol.prov.task_runtime_wcsu_limit != 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0
+        || pol.excl_targets.count > 0 || need_unsafe_stream;
     let dis_opt: bool = plan.disable_optimization || plan.floor_only;
     match use_pol {
-        true -> blocks? stream_project_passes_pol(
-            pool, sidx, @pol.prov, pol.excl_svc_mask, pol.excl_std_mask, @pol.excl_targets, mode, eff_target, dis_opt,
-            ts, prog, @mutable ir, @mutable cs, @mutable out, st,
-            @mutable link, @mutable dummy_k[..], @mutable dummy_p[..], @mutable dummy_t[..]
-        ),
-        _ -> blocks? |loader|::stream_project_passes(
-            pool, sidx, mode, eff_target, dis_opt,
-            ts, prog, @mutable ir, @mutable cs, @mutable out, st,
-            @mutable link, @mutable dummy_k[..], @mutable dummy_p[..], @mutable dummy_t[..]
-        )
+        true ->
+            blocks? stream_project_passes_pol(
+                pool,
+                sidx,
+                @pol.prov,
+                pol.excl_svc_mask,
+                pol.excl_std_mask,
+                @pol.excl_targets,
+                mode,
+                eff_target,
+                dis_opt,
+                ts,
+                prog,
+                @mutable ir,
+                @mutable cs,
+                @mutable out,
+                st,
+                @mutable link,
+                @mutable dummy_k[..],
+                @mutable dummy_p[..],
+                @mutable dummy_t[..]
+            ),
+        _ ->
+            blocks? |loader|::stream_project_passes(
+                pool,
+                sidx,
+                mode,
+                eff_target,
+                dis_opt,
+                ts,
+                prog,
+                @mutable ir,
+                @mutable cs,
+                @mutable out,
+                st,
+                @mutable link,
+                @mutable dummy_k[..],
+                @mutable dummy_p[..],
+                @mutable dummy_t[..]
+            )
     }
 }
 
@@ -1555,13 +3219,10 @@ machine os_handle_stream_nonbuild(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
-blocks?
-reaches |process_authority|::StandardOutput
-      + |process_authority|::StandardError
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     mutable st: |pl_pool|::StreamPassStats;
     let ok: bool = blocks? run_nonbuild_passes(plan, is_scan, is_build, eff_target, pool, sidx, pol, ts, prog, @mutable st);
     match is_scan {
@@ -1569,12 +3230,24 @@ reaches |process_authority|::StandardOutput
         _ -> {
             |lr_hlp|::report_stream_pass_stats(pool, sidx, @st, is_build);
             match !ok {
-                true -> |lr_hlp|::report_stream_fail_error(match is_build { true -> "build", _ -> "--check" }, path, @st),
-                _ -> {}
+                true ->
+                    |lr_hlp|::report_stream_fail_error(
+                        match is_build {
+                            true -> "build",
+                            _ -> "--check"
+                        },
+                        path,
+                        @st
+                    ),
+                _ -> {
+                }
             };
         }
     };
-    match ok { true -> 0, _ -> 1 }
+    match ok {
+        true -> 0,
+        _ -> 1
+    }
 }
 
 machine os_handle_stream_build(
@@ -1588,17 +3261,16 @@ machine os_handle_stream_build(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
-blocks?
-reaches |process_authority|::StandardOutput
-      + |process_authority|::StandardError
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     transition |bytes|::no_nul(out_path) {
         true -> blocks? begin_build(plan, eff_target, path, out_path, pool, sidx, pol, ts, prog),
-        _ -> { |lr_hlp|::report_err_simple("build", path, "invalid output path"); 1 }
+        _ -> {
+            |lr_hlp|::report_err_simple("build", path, "invalid output path");
+            1
+        }
     }
 }
 
@@ -1613,15 +3285,11 @@ machine begin_build(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
-requires |bytes|::no_nul(out_path)
-blocks?
-reaches |process_authority|::StandardOutput
-      + |process_authority|::StandardError
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    requires |bytes|::no_nul(out_path)
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     mutable image: |executable_output|::StagedImage;
     mutable scratch: |executable_output|::StagedImage;
     transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable image) {
@@ -1638,13 +3306,17 @@ reaches |process_authority|::StandardOutput
                 _ -> {
                     match !opened || !cleaned || rc == 0 {
                         true -> |lr_hlp|::report_err_simple("build", path, "cannot finish streaming output"),
-                        _ -> {}
+                        _ -> {
+                        }
                     };
                     1
                 }
             }
         },
-        _ -> { |lr_hlp|::report_err_simple("build", path, "cannot create output file"); 1 }
+        _ -> {
+            |lr_hlp|::report_err_simple("build", path, "cannot create output file");
+            1
+        }
     }
 }
 
@@ -1660,14 +3332,10 @@ machine link_build(
     code: |fs|::File,
     image: |fs|::File
 ) -> i32
-blocks?
-reaches |process_authority|::StandardOutput
-      + |process_authority|::StandardError
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     mutable st: |pl_pool|::StreamPassStats;
     mutable link: |pl_pool|::StreamLinkView;
     mutable fix_kind: [u8; 65536];
@@ -1675,26 +3343,46 @@ reaches |process_authority|::StandardOutput
     mutable fix_target: [u32; 65536];
     |loader|::stream_link_init(@mutable link, code);
     let ok: bool = blocks? run_passes_build_leaf(
-        eff_target, plan.disable_optimization || plan.floor_only, pool, sidx, pol, ts, prog, @mutable st,
-        @mutable link, @mutable fix_kind[..], @mutable fix_pos[..], @mutable fix_target[..]
+        eff_target,
+        plan.disable_optimization || plan.floor_only,
+        pool,
+        sidx,
+        pol,
+        ts,
+        prog,
+        @mutable st,
+        @mutable link,
+        @mutable fix_kind[..],
+        @mutable fix_pos[..],
+        @mutable fix_target[..]
     );
     |lr_hlp|::report_stream_pass_stats(pool, sidx, @st, true);
     match !ok {
         true -> |lr_hlp|::report_stream_fail_error("build", path, @st),
-        _ -> {}
+        _ -> {
+        }
     };
-    let is_x64: bool = eff_target == |cli|::TGT_LINUX_X86_64
-        || eff_target == |cli|::TGT_WINDOWS_X86_64
-        || eff_target == |cli|::TGT_MACOS_X86_64;
+    let is_x64: bool = eff_target == |cli|::TGT_LINUX_X86_64 || eff_target == |cli|::TGT_WINDOWS_X86_64 || eff_target == |cli|::TGT_MACOS_X86_64;
     let base_ok: bool = ok && link.ok && !link.overflowed && link.has_main && link.out_view.len > 0;
-    let patched: bool = base_ok && blocks? |stream_code|::patch_calls(code, @link.out_view, is_x64,
-        @fix_kind[..], @fix_pos[..], @fix_target[..], @link.decl_offsets[..], @link.decl_emitted[..]);
+    let patched: bool = base_ok && blocks? |stream_code|::patch_calls(
+        code,
+        @link.out_view,
+        is_x64,
+        @fix_kind[..],
+        @fix_pos[..],
+        @fix_target[..],
+        @link.decl_offsets[..],
+        @link.decl_emitted[..]
+    );
     transition {
         link.overflowed -> {
             |lr_hlp|::report_err_simple("build", path, "streaming build: code, symbol, or fixup capacity exceeded");
             1
         },
-        !link.out_view.ok -> { |lr_hlp|::report_err_simple("build", path, "cannot write streaming code file"); 1 },
+        !link.out_view.ok -> {
+            |lr_hlp|::report_err_simple("build", path, "cannot write streaming code file");
+            1
+        },
         !ok -> 1,
         !link.has_main -> {
             |lr_hlp|::report_err_simple("build", path, "streaming build: entry machine not found");
@@ -1704,26 +3392,28 @@ reaches |process_authority|::StandardOutput
             |lr_hlp|::report_err_simple("build", path, "streaming build: call-fixup patching failed");
             1
         },
-        eff_target == |cli|::TGT_LINUX_X86_64 -> blocks? |lr_pol|::emit_stream_elf64_leaf(
-            path, image, @link.out_view, code, link.main_code_off, false
-        ),
-        eff_target == |cli|::TGT_LINUX_ARM64 -> blocks? |lr_pol|::emit_stream_elf64_leaf(
-            path, image, @link.out_view, code, link.main_code_off, true
-        ),
-        eff_target == |cli|::TGT_MACOS_ARM64 -> blocks? |lr_pol|::emit_stream_macho64_leaf(
-            path, image, @link.out_view, code, link.main_code_off, false
-        ),
-        eff_target == |cli|::TGT_WINDOWS_X86_64 -> blocks? |lr_pol|::emit_linked_pe64_leaf(
-            path, image, @link.out_view, code, link.main_code_off,
-            link.dll_imp_mask, @fix_kind[..], @fix_pos[..], @fix_target[..]
-        ),
-        eff_target == |cli|::TGT_WINDOWS_ARM64 -> blocks? |lr_pol|::emit_stream_pe64_arm64_leaf(
-            path, image, @link.out_view, code, link.main_code_off, link.dll_imp_mask
-        ),
-        eff_target == |cli|::TGT_MACOS_X86_64 -> blocks? |lr_pol|::emit_stream_macho64_leaf(
-            path, image, @link.out_view, code, link.main_code_off, true
-        ),
-        _ -> { |lr_hlp|::report_err_simple("build", path, "unsupported streaming target"); 1 }
+        eff_target == |cli|::TGT_LINUX_X86_64 -> blocks? |lr_pol|::emit_stream_elf64_leaf(path, image, @link.out_view, code, link.main_code_off, false),
+        eff_target == |cli|::TGT_LINUX_ARM64 -> blocks? |lr_pol|::emit_stream_elf64_leaf(path, image, @link.out_view, code, link.main_code_off, true),
+        eff_target == |cli|::TGT_MACOS_ARM64 -> blocks? |lr_pol|::emit_stream_macho64_leaf(path, image, @link.out_view, code, link.main_code_off, false),
+        eff_target == |cli|::TGT_WINDOWS_X86_64 ->
+            blocks? |lr_pol|::emit_linked_pe64_leaf(
+                path,
+                image,
+                @link.out_view,
+                code,
+                link.main_code_off,
+                link.dll_imp_mask,
+                @fix_kind[..],
+                @fix_pos[..],
+                @fix_target[..]
+            ),
+        eff_target == |cli|::TGT_WINDOWS_ARM64 ->
+            blocks? |lr_pol|::emit_stream_pe64_arm64_leaf(path, image, @link.out_view, code, link.main_code_off, link.dll_imp_mask),
+        eff_target == |cli|::TGT_MACOS_X86_64 -> blocks? |lr_pol|::emit_stream_macho64_leaf(path, image, @link.out_view, code, link.main_code_off, true),
+        _ -> {
+            |lr_hlp|::report_err_simple("build", path, "unsupported streaming target");
+            1
+        }
     }
 }
 
@@ -1741,27 +3431,58 @@ machine run_passes_build_leaf(
     fix_pos: @mutable [u32],
     fix_target: @mutable [u32]
 ) -> bool
-blocks?
-reaches |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     mutable ir: |fir|::FlatIR;
     mutable cs: |cst|::CheckState;
     mutable out: |obuf|::OutputBuffer;
     let need_unsafe_stream: bool = |lr_hlp|::pool_has_core_unsafe(pool) && (|cli|::cli_missing_unsafe_std_mask(@pol.prov) != 0);
-    let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.prov.task_runtime_plan_mask != 0 || pol.prov.wcsu_limit_bytes != 0 || pol.prov.task_runtime_authority_domain != 0 || pol.prov.task_runtime_wcsu_limit != 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0 || pol.excl_targets.count > 0 || need_unsafe_stream;
+    let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.prov.task_runtime_plan_mask != 0 || pol.prov.wcsu_limit_bytes != 0
+        || pol.prov.task_runtime_authority_domain != 0 || pol.prov.task_runtime_wcsu_limit != 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0
+        || pol.excl_targets.count > 0 || need_unsafe_stream;
     transition use_pol {
-        true -> blocks? stream_project_passes_pol(
-            pool, sidx, @pol.prov, pol.excl_svc_mask, pol.excl_std_mask, @pol.excl_targets, |loader|::STREAM_MODE_BUILD, eff_target, disable_opt,
-            ts, prog, @mutable ir, @mutable cs, @mutable out, st,
-            link, fix_kind, fix_pos, fix_target
-        ),
-        _ -> blocks? |loader|::stream_project_passes(
-            pool, sidx, |loader|::STREAM_MODE_BUILD, eff_target, disable_opt,
-            ts, prog, @mutable ir, @mutable cs, @mutable out, st,
-            link, fix_kind, fix_pos, fix_target
-        )
+        true ->
+            blocks? stream_project_passes_pol(
+                pool,
+                sidx,
+                @pol.prov,
+                pol.excl_svc_mask,
+                pol.excl_std_mask,
+                @pol.excl_targets,
+                |loader|::STREAM_MODE_BUILD,
+                eff_target,
+                disable_opt,
+                ts,
+                prog,
+                @mutable ir,
+                @mutable cs,
+                @mutable out,
+                st,
+                link,
+                fix_kind,
+                fix_pos,
+                fix_target
+            ),
+        _ ->
+            blocks? |loader|::stream_project_passes(
+                pool,
+                sidx,
+                |loader|::STREAM_MODE_BUILD,
+                eff_target,
+                disable_opt,
+                ts,
+                prog,
+                @mutable ir,
+                @mutable cs,
+                @mutable out,
+                st,
+                link,
+                fix_kind,
+                fix_pos,
+                fix_target
+            )
     }
 }
 
@@ -1776,21 +3497,21 @@ public machine os_handle_stream_cmd(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
-blocks?
-reaches |process_authority|::StandardOutput
-      + |process_authority|::StandardError
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     let is_scan: bool = plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN;
     let is_build: bool = plan.cmd == |cli_spec|::SCMD_BUILD;
-    let eff_target: u8 = match plan.target == |cli|::TGT_NONE { true -> |cli|::TGT_WINDOWS_X86_64, _ -> plan.target };
+    let eff_target: u8 = match plan.target == |cli|::TGT_NONE {
+        true -> |cli|::TGT_WINDOWS_X86_64,
+        _ -> plan.target
+    };
     let multi_tgt: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
     transition {
         is_build && !is_scan && multi_tgt -> blocks? os_handle_stream_build_multi(av, plan, path, pool, sidx, pol, ts, prog, 1),
-        is_build && !is_scan && eff_target >= 1 && eff_target <= 6 -> blocks? os_handle_stream_build_target(plan, eff_target, path, out_path, pool, sidx, pol, ts, prog),
+        is_build && !is_scan && eff_target >= 1 && eff_target <= 6 ->
+            blocks? os_handle_stream_build_target(plan, eff_target, path, out_path, pool, sidx, pol, ts, prog),
         _ -> blocks? os_handle_stream_nonbuild(plan, path, is_scan, is_build, eff_target, pool, sidx, pol, ts, prog)
     }
 
@@ -1805,15 +3526,11 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    requires tgt >= 1, tgt <= 6
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        requires tgt >= 1, tgt <= 6
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let unbound: bool = pool.is_build && pool.bound_targets != 0 && !|loader|::project_pool_has_target_entry(pool, tgt);
         transition unbound {
             true -> {
@@ -1850,14 +3567,10 @@ reaches |process_authority|::StandardOutput
         prog: @mutable |pops|::ProgramArena,
         tgt: u8
     ) -> i32
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         transition tgt >= 1 && tgt <= 6 {
             true -> blocks? step_mt(av, plan, path, pool, sidx, pol, ts, prog, tgt),
             _ -> 0
@@ -1873,15 +3586,11 @@ reaches |process_authority|::StandardOutput
             prog: @mutable |pops|::ProgramArena,
             tgt: u8
         ) -> i32
-        requires tgt >= 1, tgt <= 6
-        blocks?
-        reaches |process_authority|::StandardOutput
-              + |process_authority|::StandardError
-              + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            requires tgt >= 1, tgt <= 6
+            blocks?
+            reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
             let want: bool = (plan.target_mask & (|cli|::target_bit(tgt) as u64)) != 0;
             transition want {
                 true -> blocks? emit_mt(av, plan, path, pool, sidx, pol, ts, prog, tgt),
@@ -1899,19 +3608,18 @@ reaches |process_authority|::StandardOutput
             prog: @mutable |pops|::ProgramArena,
             tgt: u8
         ) -> i32
-        requires tgt >= 1, tgt <= 6
-        blocks?
-        reaches |process_authority|::StandardOutput
-              + |process_authority|::StandardError
-              + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            requires tgt >= 1, tgt <= 6
+            blocks?
+            reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
             let fname: @[u8] = |lr_hlp|::target_default_filename(tgt);
             let bd_s: u64 = plan.build_dir_start as u64;
             let bd_l: u64 = plan.build_dir_len as u64;
-            let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s { true -> bd_s + bd_l, _ -> 0 };
+            let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s {
+                true -> bd_s + bd_l,
+                _ -> 0
+            };
             let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 {
                 true -> blocks? emit_mt_dir(@av.buf[bd_s..bd_e], fname, plan, tgt, path, pool, sidx, pol, ts, prog),
                 _ -> blocks? os_handle_stream_build_target(plan, tgt, path, fname, pool, sidx, pol, ts, prog)
@@ -1933,15 +3641,11 @@ reaches |process_authority|::StandardOutput
             ts: @mutable |lex|::TokenStream,
             prog: @mutable |pops|::ProgramArena
         ) -> i32
-        requires tgt >= 1, tgt <= 6
-        blocks?
-        reaches |process_authority|::StandardOutput
-              + |process_authority|::StandardError
-              + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            requires tgt >= 1, tgt <= 6
+            blocks?
+            reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
             mutable out_buf: [u8; 512];
             let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf[..]);
             transition olen > 0 && olen <= 512 {
@@ -1953,7 +3657,6 @@ reaches |process_authority|::StandardOutput
             }
         }
     }
-
 }
 
 machine batch_check_one_project(
@@ -1964,14 +3667,10 @@ machine batch_check_one_project(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool
-blocks?
-reaches |process_authority|::StandardOutput
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation
-      + |fsauth|::DirectoryEnumeration terminates? {
+    blocks?
+    reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    terminates?
+{
     mutable sidx: |pops|::StreamDeclIndex;
     let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog, @mutable sidx);
     let plen: u64 = pool.len;
@@ -1999,16 +3698,15 @@ reaches |process_authority|::StandardOutput
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
     ) -> bool
-    requires plen <= |loader|::POOL_CAP, pool.len <= |loader|::POOL_CAP
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        requires plen <= |loader|::POOL_CAP, pool.len <= |loader|::POOL_CAP
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         match pool.streaming_mode {
             true -> |loader|::materialize_stream_stubs(pool, @pool.buf[0..plen], prog, sidx, ts),
-            _ -> {}
+            _ -> {
+            }
         };
         mutable pol: |lr_hlp|::BuildPolicyState;
         let allow_sib: bool = |lr_hlp|::path_is_main_omg(path);
@@ -2017,12 +3715,24 @@ reaches |process_authority|::StandardOutput
         pol.is_build_entry = pool.is_build;
         pol.floor_only = false;
         let pol_ok0: bool = blocks? |lr_pol|::load_build_policies_leaf(
-            path, pool, @pool.buf[0..plen], prog, sidx, pool.is_build, allow_sib, |cli|::TGT_WINDOWS_X86_64, ts, @mutable pol
+            path,
+            pool,
+            @pool.buf[0..plen],
+            prog,
+            sidx,
+            pool.is_build,
+            allow_sib,
+            |cli|::TGT_WINDOWS_X86_64,
+            ts,
+            @mutable pol
         );
         let pol_ok: bool = pol_ok0 && (!pool.streaming_mode || |lr_hlp|::check_stream_sidx_lookalikes(sidx, @mutable pol));
         transition {
             !pol_ok -> {
-                let code: u64 = match pol.err_code != 0 { true -> pol.err_code as u64, _ -> 66 };
+                let code: u64 = match pol.err_code != 0 {
+                    true -> pol.err_code as u64,
+                    _ -> 66
+                };
                 emit_batch_line("FAIL", "build", code, path);
                 false
             },
@@ -2031,8 +3741,15 @@ reaches |process_authority|::StandardOutput
         }
     }
 
-    machine emit_batch_line(status: @[u8], stage: @[u8], err_code: u64, path: @[u8])
-    reaches |process_authority|::StandardOutput terminates? {
+    machine emit_batch_line(
+        status: @[u8],
+        stage: @[u8],
+        err_code: u64,
+        path: @[u8]
+    )
+        reaches |process_authority|::StandardOutput
+        terminates?
+    {
         |console|::Console::write(status);
         |console|::Console::write(" ");
         |console|::Console::write(stage);
@@ -2053,10 +3770,17 @@ reaches |process_authority|::StandardOutput
         prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
-    ) -> bool reaches |process_authority|::StandardOutput terminates? {
+    ) -> bool
+        reaches |process_authority|::StandardOutput
+        terminates?
+    {
         mutable ef: |sa_cor|::ExclFacts;
-        ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
-        cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
+        ir.ok = true;
+        ir.err_kind = 0;
+        ir.err_pos = 0;
+        cs.ok = true;
+        cs.err_kind = 0;
+        cs.err_pos = 0;
         let ok0: bool = |cli|::cli_check_loaded_prog_prov_excl_entry(src, entry_fid, entry_name_s, entry_name_l, ts, prog, @pol.prov, @mutable ef, ir, cs);
         let excl_rc: u8 = match ok0 {
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
@@ -2068,7 +3792,8 @@ reaches |process_authority|::StandardOutput
                 cs.err_kind = excl_rc;
                 cs.err_pos = pol.err_pos;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         let ok: bool = ok0 && excl_rc == 0;
         transition ok {
@@ -2079,13 +3804,19 @@ reaches |process_authority|::StandardOutput
             _ -> {
                 let code: u64 = match cs.err_kind != 0 {
                     true -> cs.err_kind as u64,
-                    _ -> match ir.err_kind != 0 {
-                        true -> ir.err_kind as u64,
-                        _ -> match prog.err_kind != 0 {
-                            true -> prog.err_kind as u64,
-                            _ -> match !ts.ok { true -> 6, _ -> 0 }
+                    _ ->
+                        match ir.err_kind != 0 {
+                            true -> ir.err_kind as u64,
+                            _ ->
+                                match prog.err_kind != 0 {
+                                    true -> prog.err_kind as u64,
+                                    _ ->
+                                        match !ts.ok {
+                                            true -> 6,
+                                            _ -> 0
+                                        }
+                                }
                         }
-                    }
                 };
                 match {
                     cs.err_kind != 0 || !cs.ok -> emit_batch_line("FAIL", "check", code, path),
@@ -2109,12 +3840,10 @@ reaches |process_authority|::StandardOutput
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
     ) -> bool
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         mutable out: |obuf|::OutputBuffer;
         mutable st: |pl_pool|::StreamPassStats;
         mutable link: |pl_pool|::StreamLinkView;
@@ -2124,18 +3853,50 @@ reaches |process_authority|::StandardOutput
         mutable dummy_p: [u32; 1];
         mutable dummy_t: [u32; 1];
         let need_unsafe_stream: bool = |lr_hlp|::pool_has_core_unsafe(pool) && (|cli|::cli_missing_unsafe_std_mask(@pol.prov) != 0);
-        let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.prov.task_runtime_plan_mask != 0 || pol.prov.wcsu_limit_bytes != 0 || pol.prov.task_runtime_authority_domain != 0 || pol.prov.task_runtime_wcsu_limit != 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0 || pol.excl_targets.count > 0 || need_unsafe_stream;
+        let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.prov.task_runtime_plan_mask != 0 || pol.prov.wcsu_limit_bytes != 0
+            || pol.prov.task_runtime_authority_domain != 0 || pol.prov.task_runtime_wcsu_limit != 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0
+            || pol.excl_targets.count > 0 || need_unsafe_stream;
         let ok: bool = match use_pol {
-            true -> blocks? stream_project_passes_pol(
-                pool, sidx, @pol.prov, pol.excl_svc_mask, pol.excl_std_mask, @pol.excl_targets, |loader|::STREAM_MODE_CHECK, |cli|::TGT_WINDOWS_X86_64, false,
-                ts, prog, ir, cs, @mutable out, @mutable st,
-                @mutable link, @mutable dummy_k[..], @mutable dummy_p[..], @mutable dummy_t[..]
-            ),
-            _ -> blocks? |loader|::stream_project_passes(
-                pool, sidx, |loader|::STREAM_MODE_CHECK, |cli|::TGT_WINDOWS_X86_64, false,
-                ts, prog, ir, cs, @mutable out, @mutable st,
-                @mutable link, @mutable dummy_k[..], @mutable dummy_p[..], @mutable dummy_t[..]
-            )
+            true ->
+                blocks? stream_project_passes_pol(
+                    pool,
+                    sidx,
+                    @pol.prov,
+                    pol.excl_svc_mask,
+                    pol.excl_std_mask,
+                    @pol.excl_targets,
+                    |loader|::STREAM_MODE_CHECK,
+                    |cli|::TGT_WINDOWS_X86_64,
+                    false,
+                    ts,
+                    prog,
+                    ir,
+                    cs,
+                    @mutable out,
+                    @mutable st,
+                    @mutable link,
+                    @mutable dummy_k[..],
+                    @mutable dummy_p[..],
+                    @mutable dummy_t[..]
+                ),
+            _ ->
+                blocks? |loader|::stream_project_passes(
+                    pool,
+                    sidx,
+                    |loader|::STREAM_MODE_CHECK,
+                    |cli|::TGT_WINDOWS_X86_64,
+                    false,
+                    ts,
+                    prog,
+                    ir,
+                    cs,
+                    @mutable out,
+                    @mutable st,
+                    @mutable link,
+                    @mutable dummy_k[..],
+                    @mutable dummy_p[..],
+                    @mutable dummy_t[..]
+                )
         };
         transition ok {
             true -> {
@@ -2162,14 +3923,10 @@ machine batch_check_one_project_line(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 )
-blocks?
-reaches |process_authority|::StandardOutput
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation
-      + |fsauth|::DirectoryEnumeration terminates? {
+    blocks?
+    reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    terminates?
+{
     mutable pool: |pl_pool|::ProjectPool;
     let _ok: bool = blocks? batch_check_one_project(path, @mutable pool, ts, prog, ir, cs);
 }
@@ -2180,16 +3937,10 @@ public machine os_handle_batch_check_manifest(
     manifest_path: @[u8],
     plan: @|cli_spec|::SpecCliPlan
 ) -> i32
-blocks?
-reaches |process_authority|::StandardOutput
-      + |process_authority|::StandardError
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation
-      + |fsauth|::DirectoryEnumeration
-      + |time_host|::TimeHost terminates? {
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    terminates?
+{
     transition |bytes|::no_nul(manifest_path) {
         true -> blocks? open_manifest(manifest_path, plan),
         _ -> {
@@ -2198,18 +3949,15 @@ reaches |process_authority|::StandardOutput
         }
     }
 
-    machine open_manifest(manifest_path: @[u8], plan: @|cli_spec|::SpecCliPlan) -> i32
-    requires |bytes|::no_nul(manifest_path)
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration
-          + |time_host|::TimeHost terminates? {
+    machine open_manifest(
+        manifest_path: @[u8],
+        plan: @|cli_spec|::SpecCliPlan
+    ) -> i32
+        requires |bytes|::no_nul(manifest_path)
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        terminates?
+    {
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(manifest_path as + |fshost|::Path);
         transition opened {
             |fs|::OpenResult::Ok { file } -> blocks? scan_file(file, plan),
@@ -2220,17 +3968,14 @@ reaches |process_authority|::StandardOutput
         }
     }
 
-    machine scan_file(file: |fs|::File, plan: @|cli_spec|::SpecCliPlan) -> i32
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration
-          + |time_host|::TimeHost terminates? {
+    machine scan_file(
+        file: |fs|::File,
+        plan: @|cli_spec|::SpecCliPlan
+    ) -> i32
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        terminates?
+    {
         let t0: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable pool: |pl_pool|::ProjectPool;
         mutable ts: |lex|::TokenStream;
@@ -2242,9 +3987,16 @@ reaches |process_authority|::StandardOutput
         mutable ok_cnt: u64 = 0;
         mutable fail_cnt: u64 = 0;
         blocks? read_loop(
-            file, @mutable chunk, @mutable line, @mutable line_len,
-            @mutable total, @mutable ok_cnt, @mutable fail_cnt,
-            @mutable pool, @mutable ts, @mutable prog
+            file,
+            @mutable chunk,
+            @mutable line,
+            @mutable line_len,
+            @mutable total,
+            @mutable ok_cnt,
+            @mutable fail_cnt,
+            @mutable pool,
+            @mutable ts,
+            @mutable prog
         );
         let _closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
         let elapsed_us: u64 = |lr_hlp|::elapsed_us_since(t0);
@@ -2262,9 +4014,13 @@ reaches |process_authority|::StandardOutput
                 |lr_hlp|::write_err_elapsed(elapsed_us);
                 |stderr_svc|::ErrorConsole::write_line("");
             },
-            _ -> {}
+            _ -> {
+            }
         };
-        match fail_cnt == 0 { true -> 0, _ -> 1 }
+        match fail_cnt == 0 {
+            true -> 0,
+            _ -> 1
+        }
     }
 
     machine flush_line(
@@ -2277,49 +4033,67 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     )
-    requires raw_len <= 512
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration terminates? {
+        requires raw_len <= 512
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
         let sl: @[u8] = @line[0..raw_len];
         let e_raw: u64 = |lr_hlp|::trim_end(sl, raw_len);
-        let e: u64 = match e_raw <= raw_len { true -> e_raw, _ -> raw_len };
+        let e: u64 = match e_raw <= raw_len {
+            true -> e_raw,
+            _ -> raw_len
+        };
         let s_raw: u64 = |lr_hlp|::skip_ws(sl, 0, e);
-        let s: u64 = match s_raw <= e { true -> s_raw, _ -> e };
+        let s: u64 = match s_raw <= e {
+            true -> s_raw,
+            _ -> e
+        };
         transition s < e {
             true -> blocks? check_non_comment(sl, s, e, total, ok_cnt, fail_cnt, pool, ts, prog),
-            _ -> {}
+            _ -> {
+            }
         }
         machine check_non_comment(
-            sl: @[u8], s: u64, e: u64,
-            total: @mutable u64, ok_cnt: @mutable u64, fail_cnt: @mutable u64,
+            sl: @[u8],
+            s: u64,
+            e: u64,
+            total: @mutable u64,
+            ok_cnt: @mutable u64,
+            fail_cnt: @mutable u64,
             pool: @mutable |pl_pool|::ProjectPool,
             ts: @mutable |lex|::TokenStream,
             prog: @mutable |pops|::ProgramArena
-        ) requires s < e && e <= sl.length
-        blocks?
-        reaches |process_authority|::StandardOutput
-              + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation
-              + |fsauth|::DirectoryEnumeration terminates? {
+        )
+            requires s < e && e <= sl.length
+            blocks?
+            reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+            terminates?
+        {
             transition sl[s] == 35 {
-                true -> {},
+                true -> {
+                },
                 _ -> {
                     mutable ir: |fir|::FlatIR;
                     mutable cs: |cst|::CheckState;
                     let ok: bool = blocks? batch_check_one_project(@sl[s..e], pool, ts, prog, @mutable ir, @mutable cs);
-                    $total = match $total < 1000000000 { true -> $total + 1, _ -> $total };
+                    $total = match $total < 1000000000 {
+                        true -> $total + 1,
+                        _ -> $total
+                    };
                     match ok {
-                        true -> { $ok_cnt = match $ok_cnt < 1000000000 { true -> $ok_cnt + 1, _ -> $ok_cnt }; },
-                        _ -> { $fail_cnt = match $fail_cnt < 1000000000 { true -> $fail_cnt + 1, _ -> $fail_cnt }; }
+                        true -> {
+                            $ok_cnt = match $ok_cnt < 1000000000 {
+                                true -> $ok_cnt + 1,
+                                _ -> $ok_cnt
+                            };
+                        },
+                        _ -> {
+                            $fail_cnt = match $fail_cnt < 1000000000 {
+                                true -> $fail_cnt + 1,
+                                _ -> $fail_cnt
+                            };
+                        }
                     }
                 }
             }
@@ -2338,14 +4112,10 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     )
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration terminates? {
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
         let rr: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable chunk[..], 4096);
         transition rr {
             |fs|::IoResult::Ok { count } -> blocks? handle_chunk(file, chunk, count, line, line_len, total, ok_cnt, fail_cnt, pool, ts, prog),
@@ -2363,21 +4133,18 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     )
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration terminates? {
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
         let l: u64 = $line_len;
         transition l > 0 && l <= 512 {
             true -> {
                 blocks? flush_line(line, l, total, ok_cnt, fail_cnt, pool, ts, prog);
                 $line_len = 0;
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -2394,14 +4161,10 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     )
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration terminates? {
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
         transition count > 0 && count <= 4096 {
             true -> {
                 blocks? consume_bytes(chunk, count, 0, line, line_len, total, ok_cnt, fail_cnt, pool, ts, prog);
@@ -2424,18 +4187,15 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     )
-    requires count <= 4096
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration terminates? {
+        requires count <= 4096
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
         transition i < count {
             true -> blocks? step_byte(chunk, count, i, line, line_len, total, ok_cnt, fail_cnt, pool, ts, prog),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -2452,22 +4212,19 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     )
-    requires count <= 4096, i < count
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration terminates? {
+        requires count <= 4096, i < count
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
         let b: u8 = chunk[i];
         transition b == 10 {
             true -> {
                 let l: u64 = $line_len;
                 match l > 0 && l <= 512 {
                     true -> blocks? flush_line(line, l, total, ok_cnt, fail_cnt, pool, ts, prog),
-                    _ -> {}
+                    _ -> {
+                    }
                 };
                 $line_len = 0;
                 blocks? consume_bytes(chunk, count, i + 1, line, line_len, total, ok_cnt, fail_cnt, pool, ts, prog)
@@ -2475,8 +4232,12 @@ reaches |process_authority|::StandardOutput
             _ -> {
                 let l: u64 = $line_len;
                 match l < 512 {
-                    true -> { line[l] = b; $line_len = l + 1; },
-                    _ -> {}
+                    true -> {
+                        line[l] = b;
+                        $line_len = l + 1;
+                    },
+                    _ -> {
+                    }
                 };
                 blocks? consume_bytes(chunk, count, i + 1, line, line_len, total, ok_cnt, fail_cnt, pool, ts, prog)
             }
@@ -2485,4 +4246,3 @@ reaches |process_authority|::StandardOutput
 }
 
 // --- Public Direct OS Argv Entry Point ---
-

@@ -1,0 +1,702 @@
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
+
+// Post-check FlatIR normalization helpers owned by the CLI driver:
+// 1. Overwrite cleanup on `OP_DEREF_WRITE` (`$slot = rhs;`) for types with `dropped by`.
+// 2. Per-arm partial-move cleanup when a `dropped by` local is moved in one branch of a
+//    diamond `OP_BRANCH` and left live in the sibling branch.
+// 3. Rewriting `Build::bind_native` calls to `HOST_SVC_FOREIGN_*` for Psi execution.
+
+machine decl_byte_size_or_8(
+    prog: @|pops|::ProgramArena,
+    ty: u16
+) -> u64
+    terminates?
+{
+    let bty: u16 = |fir|::strip_domains(prog, ty);
+    let did: u64 = match |fir|::is_data_type(bty) {
+        true -> |fir|::data_decl_id(bty),
+        _ -> 0
+    };
+    transition did > 0 && did < |arena|::MAX_DECLS {
+        true -> {
+            let sz: u64 = prog.decls[did].byte_size;
+            match sz > 0 && sz <= 16777216 {
+                true -> sz,
+                _ -> 8
+            }
+        },
+        _ -> 8
+    }
+}
+
+machine insert_inst_at(
+    ir: @mutable |fir|::FlatIR,
+    blk: u64,
+    at: u64,
+    ins: |fir|::Inst
+) -> bool
+    terminates?
+{
+    transition blk >= 1 && blk <= ir.block_count && blk < |fir|::MAX_BLOCKS && ir.inst_count < |fir|::MAX_INSTS - 1 && at >= 1 && at <= ir.inst_count + 1 {
+        true -> do_ins(ir, blk, at, ins),
+        _ -> false
+    }
+    machine do_ins(
+        ir: @mutable |fir|::FlatIR,
+        blk: u64,
+        at: u64,
+        ins: |fir|::Inst
+    ) -> bool
+        requires blk >= 1, blk < |fir|::MAX_BLOCKS, ir.inst_count < |fir|::MAX_INSTS - 1, at >= 1, at <= ir.inst_count + 1
+        terminates?
+    {
+        let ic: u64 = ir.inst_count;
+        shift_down(ir, ic, at);
+        ir.insts[at] = ins;
+        ir.inst_flags[at] = 0;
+        ir.inst_contract[at] = 0;
+        ir.inst_invoke_bit[at] = 0;
+        ir.inst_field_idx[at] = 0;
+        ir.inst_field_valid[at] = 0;
+        ir.inst_acc_op[at] = 0;
+        ir.inst_count = ic + 1;
+        fix_vals(ir, 1, at);
+        fix_blocks(ir, 1, blk, at);
+        true
+    }
+    machine shift_down(
+        ir: @mutable |fir|::FlatIR,
+        k: u64,
+        at: u64
+    )
+        terminates?
+    {
+        transition k >= at && k < |fir|::MAX_INSTS - 1 {
+            true -> step_sd(ir, k, at),
+            _ -> {
+            }
+        }
+        machine step_sd(
+            ir: @mutable |fir|::FlatIR,
+            k: u64,
+            at: u64
+        )
+            requires k >= at, k < |fir|::MAX_INSTS - 1
+            terminates?
+        {
+            ir.insts[k + 1] = ir.insts[k];
+            ir.inst_flags[k + 1] = ir.inst_flags[k];
+            ir.inst_contract[k + 1] = ir.inst_contract[k];
+            ir.inst_invoke_bit[k + 1] = ir.inst_invoke_bit[k];
+            ir.inst_field_idx[k + 1] = ir.inst_field_idx[k];
+            ir.inst_field_valid[k + 1] = ir.inst_field_valid[k];
+            ir.inst_acc_op[k + 1] = ir.inst_acc_op[k];
+            transition k > 0 {
+                true -> shift_down(ir, k - 1, at),
+                _ -> {
+                }
+            }
+        }
+    }
+    machine fix_vals(
+        ir: @mutable |fir|::FlatIR,
+        v: u64,
+        at: u64
+    )
+        terminates?
+    {
+        transition v <= ir.val_count && v < |fir|::MAX_VALS {
+            true -> step_fv(ir, v, at),
+            _ -> {
+            }
+        }
+        machine step_fv(
+            ir: @mutable |fir|::FlatIR,
+            v: u64,
+            at: u64
+        )
+            requires v < |fir|::MAX_VALS
+            terminates?
+        {
+            let di: u64 = ir.vals[v].def_inst;
+            match di >= at && di < |fir|::MAX_INSTS {
+                true -> {
+                    ir.vals[v].def_inst = di + 1;
+                },
+                _ -> {
+                }
+            };
+            fix_vals(ir, v + 1, at)
+        }
+    }
+    machine fix_blocks(
+        ir: @mutable |fir|::FlatIR,
+        j: u64,
+        blk: u64,
+        at: u64
+    )
+        terminates?
+    {
+        transition j <= ir.block_count && j < |fir|::MAX_BLOCKS {
+            true -> step_fb(ir, j, blk, at),
+            _ -> {
+            }
+        }
+        machine step_fb(
+            ir: @mutable |fir|::FlatIR,
+            j: u64,
+            blk: u64,
+            at: u64
+        )
+            requires j < |fir|::MAX_BLOCKS
+            terminates?
+        {
+            let fi: u64 = ir.blocks[j].first_inst;
+            let ic: u64 = ir.blocks[j].inst_count;
+            let ti: u64 = ir.blocks[j].term_inst;
+            match j == blk {
+                true -> {
+                    ir.blocks[j].inst_count = match ic < |fir|::MAX_INSTS {
+                        true -> ic + 1,
+                        _ -> ic
+                    };
+                    match ti >= at && ti < |fir|::MAX_INSTS {
+                        true -> {
+                            ir.blocks[j].term_inst = ti + 1;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                    match fi >= at && fi < |fir|::MAX_INSTS {
+                        true -> {
+                            ir.blocks[j].first_inst = fi + 1;
+                        },
+                        _ -> {
+                        }
+                    };
+                    match ti >= at && ti < |fir|::MAX_INSTS {
+                        true -> {
+                            ir.blocks[j].term_inst = ti + 1;
+                        },
+                        _ -> {
+                        }
+                    };
+                }
+            };
+            fix_blocks(ir, j + 1, blk, at)
+        }
+    }
+}
+
+machine block_moves_place(
+    ir: @|fir|::FlatIR,
+    blk: u64,
+    pid: u64
+) -> bool
+    terminates?
+{
+    transition blk >= 1 && blk <= ir.block_count && blk < |fir|::MAX_BLOCKS {
+        true -> {
+            let fi: u64 = ir.blocks[blk].first_inst;
+            let ic: u64 = ir.blocks[blk].inst_count;
+            let end_k: u64 = match fi <= |fir|::MAX_INSTS && ic <= |fir|::MAX_INSTS - fi {
+                true -> fi + ic,
+                _ -> |fir|::MAX_INSTS
+            };
+            walk(ir, fi, end_k, pid)
+        },
+        _ -> false
+    }
+    machine walk(
+        ir: @|fir|::FlatIR,
+        k: u64,
+        end_k: u64,
+        pid: u64
+    ) -> bool
+        terminates?
+    {
+        transition k < end_k && k <= ir.inst_count && k < |fir|::MAX_INSTS {
+            true -> step(ir, k, end_k, pid),
+            _ -> false
+        }
+    }
+    machine step(
+        ir: @|fir|::FlatIR,
+        k: u64,
+        end_k: u64,
+        pid: u64
+    ) -> bool
+        requires k < |fir|::MAX_INSTS
+        terminates?
+    {
+        let ins: |fir|::Inst = ir.insts[k];
+        let hit: bool = (ir.inst_flags[k] & |fir|::INST_ERASED) == 0 && ins.op == |fir|::OP_MOVE && ins.arg0 == pid && ins.arg1 == |fir|::FIELD_WHOLE;
+        transition hit {
+            true -> true,
+            _ -> walk(ir, k + 1, end_k, pid)
+        }
+    }
+}
+
+machine place_moved_outside(
+    ir: @|fir|::FlatIR,
+    b1: u64,
+    b2: u64,
+    pid: u64
+) -> bool
+    terminates?
+{
+    walk(ir, 1, b1, b2, pid)
+    machine walk(
+        ir: @|fir|::FlatIR,
+        b: u64,
+        b1: u64,
+        b2: u64,
+        pid: u64
+    ) -> bool
+        terminates?
+    {
+        transition b <= ir.block_count && b < |fir|::MAX_BLOCKS {
+            true ->
+                match b != b1 && b != b2 && block_moves_place(ir, b, pid) {
+                    true -> true,
+                    _ -> walk(ir, b + 1, b1, b2, pid)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine block_jump_target(
+    ir: @|fir|::FlatIR,
+    blk: u64
+) -> u64
+    terminates?
+{
+    transition blk >= 1 && blk <= ir.block_count && blk < |fir|::MAX_BLOCKS {
+        true -> chk_t(ir, ir.blocks[blk].term_inst),
+        _ -> 0
+    }
+    machine chk_t(
+        ir: @|fir|::FlatIR,
+        ti: u64
+    ) -> u64
+        terminates?
+    {
+        transition ti >= 1 && ti <= ir.inst_count && ti < |fir|::MAX_INSTS {
+            true ->
+                match ir.insts[ti].op == |fir|::OP_JUMP {
+                    true -> ir.insts[ti].arg0,
+                    _ -> 0
+                },
+            _ -> 0
+        }
+    }
+}
+
+public machine fixup_cleanup_ir(
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
+    let ok1: bool = fix_deref_writes(prog, ir, 1);
+    let ok2: bool = ok1 && fix_diamond_arm_drops(prog, ir, 1);
+    ok2
+
+    machine fix_deref_writes(
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        b: u64
+    ) -> bool
+        terminates?
+    {
+        transition b <= ir.block_count && b < |fir|::MAX_BLOCKS {
+            true ->
+                match walk_dw_blk(prog, ir, b, 0) {
+                    true -> fix_deref_writes(prog, ir, b + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+    machine walk_dw_blk(
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        b: u64,
+        off: u64
+    ) -> bool
+        requires b < |fir|::MAX_BLOCKS
+        terminates?
+    {
+        let fi: u64 = ir.blocks[b].first_inst;
+        let ic: u64 = ir.blocks[b].inst_count;
+        transition off < ic && off < |fir|::MAX_INSTS && fi <= |fir|::MAX_INSTS && off < |fir|::MAX_INSTS - fi {
+            true -> step_dw(prog, ir, b, off, fi + off),
+            _ -> true
+        }
+    }
+    machine step_dw(
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        b: u64,
+        off: u64,
+        k: u64
+    ) -> bool
+        requires b < |fir|::MAX_BLOCKS, off < |fir|::MAX_INSTS, k < |fir|::MAX_INSTS
+        terminates?
+    {
+        let ins: |fir|::Inst = ir.insts[k];
+        let is_dw: bool = (ir.inst_flags[k] & |fir|::INST_ERASED) == 0 && ins.op == |fir|::OP_DEREF_WRITE;
+        let cl_did: u64 = match is_dw {
+            true -> |fir|::type_cleanup_decl(prog, ins.type_id),
+            _ -> 0
+        };
+        let need: bool = is_dw && cl_did > 0 && cl_did != ir.decl_id;
+        transition need {
+            true -> emit_dw_drop(prog, ir, b, off, k, ins, cl_did),
+            _ -> walk_dw_blk(prog, ir, b, off + 1)
+        }
+    }
+    machine emit_dw_drop(
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        b: u64,
+        off: u64,
+        k: u64,
+        ins: |fir|::Inst,
+        cl_did: u64
+    ) -> bool
+        requires b < |fir|::MAX_BLOCKS, off < |fir|::MAX_INSTS, k < |fir|::MAX_INSTS
+        terminates?
+    {
+        let ty: u16 = ins.type_id;
+        let borrow_p: u64 = ins.dst;
+        let pos: u64 = ins.src_tok;
+        let sz: u64 = decl_byte_size_or_8(prog, ty);
+        let tmp_p: u64 = |fir|::push_place_sized_anon(
+            ir,
+            |fir|::Place {
+                kind: |fir|::PLACE_LOCAL,
+                mutable_flag: 1,
+                copy_kind: |arena|::COPY_AFFINE,
+                lifetime_origin: 0,
+                type_id: ty,
+                elem_type: 0,
+                name_start: 0,
+                name_len: 0,
+                byte_offset: 0,
+                check_slot: 0,
+                field_count: 1
+            },
+            sz,
+            8,
+            pos
+        );
+        let old_v: u64 = match tmp_p > 0 {
+            true -> |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty, def_inst: 0, src_tok: pos }, pos),
+            _ -> 0
+        };
+        let mv_v: u64 = match old_v > 0 {
+            true -> |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty, def_inst: 0, src_tok: pos }, pos),
+            _ -> 0
+        };
+        let ca: u64 = match mv_v > 0 {
+            true -> |fir|::push_call_arg(ir, mv_v, pos),
+            _ -> 0
+        };
+        let ok: bool = ca > 0 && insert_inst_at(
+            ir,
+            b,
+            k,
+            |fir|::Inst {
+                op: |fir|::OP_DEREF_READ,
+                type_id: ty,
+                dst: old_v,
+                arg0: borrow_p,
+                arg1: 0,
+                imm: 0,
+                src_tok: pos
+            }
+        ) && insert_inst_at(ir, b, k + 1, |fir|::Inst { op: |fir|::OP_STORE, type_id: ty, dst: tmp_p, arg0: old_v, arg1: 0, imm: 0, src_tok: pos })
+            && insert_inst_at(
+            ir,
+            b,
+            k + 3,
+            |fir|::Inst {
+                op: |fir|::OP_MOVE,
+                type_id: ty,
+                dst: mv_v,
+                arg0: tmp_p,
+                arg1: |fir|::FIELD_WHOLE,
+                imm: 0,
+                src_tok: pos
+            }
+        ) && insert_inst_at(ir, b, k + 4, |fir|::Inst { op: |fir|::OP_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: cl_did, arg1: ca, imm: 1, src_tok: pos });
+        match ok && old_v < |fir|::MAX_VALS && mv_v < |fir|::MAX_VALS {
+            true -> {
+                ir.vals[old_v].def_inst = k;
+                ir.vals[mv_v].def_inst = k + 3;
+            },
+            _ -> {
+            }
+        };
+        transition ok {
+            true -> walk_dw_blk(prog, ir, b, off + 5),
+            _ -> false
+        }
+    }
+
+    machine fix_diamond_arm_drops(
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        b: u64
+    ) -> bool
+        terminates?
+    {
+        transition b <= ir.block_count && b < |fir|::MAX_BLOCKS {
+            true -> step_dia(prog, ir, b),
+            _ -> true
+        }
+    }
+    machine step_dia(
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        b: u64
+    ) -> bool
+        requires b < |fir|::MAX_BLOCKS
+        terminates?
+    {
+        let ti: u64 = ir.blocks[b].term_inst;
+        transition ti >= 1 && ti <= ir.inst_count && ti < |fir|::MAX_INSTS {
+            true -> step_dia_ti(prog, ir, b, ti),
+            _ -> fix_diamond_arm_drops(prog, ir, b + 1)
+        }
+    }
+    machine step_dia_ti(
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        b: u64,
+        ti: u64
+    ) -> bool
+        requires b < |fir|::MAX_BLOCKS, ti < |fir|::MAX_INSTS
+        terminates?
+    {
+        let ins_t: |fir|::Inst = ir.insts[ti];
+        let is_br: bool = ins_t.op == |fir|::OP_BRANCH;
+        let bt: u64 = match is_br {
+            true -> ins_t.arg1,
+            _ -> 0
+        };
+        let bf: u64 = match is_br {
+            true -> ins_t.imm,
+            _ -> 0
+        };
+        let jt: u64 = match is_br && bt != bf {
+            true -> block_jump_target(ir, bt),
+            _ -> 0
+        };
+        let jf: u64 = match is_br && bt != bf {
+            true -> block_jump_target(ir, bf),
+            _ -> 0
+        };
+        let pc: u64 = ir.place_count;
+        let ok: bool = match jt > 0 && jt == jf {
+            true -> walk_places(prog, ir, bt, bf, pc),
+            _ -> true
+        };
+        transition ok {
+            true -> fix_diamond_arm_drops(prog, ir, b + 1),
+            _ -> false
+        }
+    }
+    machine walk_places(
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        bt: u64,
+        bf: u64,
+        p: u64
+    ) -> bool
+        terminates?
+    {
+        transition p >= 1 && p <= ir.place_count && p < |fir|::MAX_PLACES {
+            true -> step_p(prog, ir, bt, bf, p),
+            _ -> true
+        }
+    }
+    machine step_p(
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        bt: u64,
+        bf: u64,
+        p: u64
+    ) -> bool
+        requires p >= 1, p < |fir|::MAX_PLACES
+        terminates?
+    {
+        let pl: |fir|::Place = ir.places[p];
+        let cl_did: u64 = match pl.kind == |fir|::PLACE_LOCAL && pl.name_len > 0 {
+            true -> |fir|::type_cleanup_decl(prog, pl.type_id),
+            _ -> 0
+        };
+        let mt: bool = cl_did > 0 && cl_did != ir.decl_id && block_moves_place(ir, bt, p);
+        let mf: bool = cl_did > 0 && cl_did != ir.decl_id && block_moves_place(ir, bf, p);
+        let need: bool = mt != mf && !place_moved_outside(ir, bt, bf, p);
+        let drop_blk: u64 = match mt {
+            true -> bf,
+            _ -> bt
+        };
+        let ok: bool = match need {
+            true -> emit_arm_drop(ir, drop_blk, p, pl.type_id, cl_did),
+            _ -> true
+        };
+        transition ok {
+            true -> walk_places(prog, ir, bt, bf, p - 1),
+            _ -> false
+        }
+    }
+    machine emit_arm_drop(
+        ir: @mutable |fir|::FlatIR,
+        drop_blk: u64,
+        p: u64,
+        ty: u16,
+        cl_did: u64
+    ) -> bool
+        terminates?
+    {
+        transition drop_blk >= 1 && drop_blk <= ir.block_count && drop_blk < |fir|::MAX_BLOCKS {
+            true -> do_ad(ir, drop_blk, p, ty, cl_did),
+            _ -> false
+        }
+        machine do_ad(
+            ir: @mutable |fir|::FlatIR,
+            drop_blk: u64,
+            p: u64,
+            ty: u16,
+            cl_did: u64
+        ) -> bool
+            requires drop_blk >= 1, drop_blk < |fir|::MAX_BLOCKS
+            terminates?
+        {
+            let at: u64 = ir.blocks[drop_blk].term_inst;
+            let mv_v: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty, def_inst: 0, src_tok: 0 }, 0);
+            let ca: u64 = match mv_v > 0 {
+                true -> |fir|::push_call_arg(ir, mv_v, 0),
+                _ -> 0
+            };
+            let ok: bool = at >= 1 && at < |fir|::MAX_INSTS - 1 && ca > 0 && insert_inst_at(
+                ir,
+                drop_blk,
+                at,
+                |fir|::Inst {
+                    op: |fir|::OP_MOVE,
+                    type_id: ty,
+                    dst: mv_v,
+                    arg0: p,
+                    arg1: |fir|::FIELD_WHOLE,
+                    imm: 0,
+                    src_tok: 0
+                }
+            ) && insert_inst_at(
+                ir,
+                drop_blk,
+                at + 1,
+                |fir|::Inst {
+                    op: |fir|::OP_CALL,
+                    type_id: |fir|::TY_UNIT,
+                    dst: 0,
+                    arg0: cl_did,
+                    arg1: ca,
+                    imm: 1,
+                    src_tok: 0
+                }
+            );
+            match ok && mv_v < |fir|::MAX_VALS {
+                true -> {
+                    ir.vals[mv_v].def_inst = at;
+                },
+                _ -> {
+                }
+            };
+            ok
+        }
+    }
+}
+
+public machine rewrite_psi_mod_nat_ffi(
+    pm: @mutable |pw_cod|::PsiModule,
+    req_dids: @[u64; 32],
+    syms: @[u8; 32],
+    cnt: u64
+)
+    terminates?
+{
+    transition cnt > 0 {
+        true -> walk_o(pm, req_dids, syms, cnt, 0),
+        _ -> {
+        }
+    }
+    machine walk_o(
+        pm: @mutable |pw_cod|::PsiModule,
+        req_dids: @[u64; 32],
+        syms: @[u8; 32],
+        cnt: u64,
+        o: u64
+    )
+        terminates?
+    {
+        transition o < pm.op_count && o < |pw_cod|::PSI_MAX_OPS {
+            true -> step_o(pm, req_dids, syms, cnt, o),
+            _ -> {
+            }
+        }
+    }
+    machine step_o(
+        pm: @mutable |pw_cod|::PsiModule,
+        req_dids: @[u64; 32],
+        syms: @[u8; 32],
+        cnt: u64,
+        o: u64
+    )
+        requires o < |pw_cod|::PSI_MAX_OPS
+        terminates?
+    {
+        let tag: u8 = pm.op_tag[o];
+        let is_call: bool = tag == |pw_cod|::P_OP_CALL || tag == |pw_cod|::P_OP_CALL_UNIT || tag == |pw_cod|::P_OP_BOUND_CALL;
+        let sym: u8 = match is_call {
+            true -> find_sym(req_dids, syms, cnt, pm.op_arg0[o], 0),
+            _ -> 0
+        };
+        match sym > 0 {
+            true -> {
+                pm.op_arg0[o] = |pw_cod|::HOST_SVC_FOREIGN_BASE + (sym as u64);
+            },
+            _ -> {
+            }
+        };
+        walk_o(pm, req_dids, syms, cnt, o + 1)
+    }
+    machine find_sym(
+        req_dids: @[u64; 32],
+        syms: @[u8; 32],
+        cnt: u64,
+        did: u64,
+        j: u64
+    ) -> u8
+        terminates?
+    {
+        transition j < cnt && j < 32 {
+            true ->
+                match req_dids[j] == did && syms[j] > 0 {
+                    true -> syms[j],
+                    _ -> find_sym(req_dids, syms, cnt, did, j + 1)
+                },
+            _ -> 0
+        }
+    }
+}
