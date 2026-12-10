@@ -78,6 +78,9 @@ def main():
             raise ValueError('review the publication buffer against the Gamma memory layout')
     directory = args.output.resolve()
     directory.mkdir(parents=True)
+    reproduced = build(directory, stock, source, 'stock-rebuild')
+    if reproduced.read_bytes() != stock.read_bytes():
+        raise ValueError('the supplied compiler did not reproduce itself from the selected Linux source')
     maker_source = selected_source(source, b'(def e_output_capacity () Int 134217728)', 'publisher-buffer.gamma')
     maker = build(directory, stock, maker_source, 'publisher-builder')
     image_source = selected_source(source, b'(def i_limit () Int 134217513)', 'publication-limit.gamma')
