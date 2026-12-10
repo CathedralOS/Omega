@@ -48,19 +48,70 @@ pub enum TerminalActivationStorage {
     Split,
 }
 
+struct CachedActivationStorage {
+    canonical_value: Option<application_identity::const_value::CanonicalConstValue>,
+    application_key: Option<String>,
+    index_key: Option<String>,
+    const_name_operand: String,
+}
+
 impl TerminalActivationStorage {
+    fn cached(self) -> &'static CachedActivationStorage {
+        static FIXED: std::sync::OnceLock<CachedActivationStorage> = std::sync::OnceLock::new();
+        static SPLIT: std::sync::OnceLock<CachedActivationStorage> = std::sync::OnceLock::new();
+        let slot = match self {
+            Self::Fixed => &FIXED,
+            Self::Split => &SPLIT,
+        };
+        slot.get_or_init(|| {
+            use application_identity::const_value::{
+                CanonicalConstValue, DecodedCanonicalConstValue,
+            };
+            use application_identity::type_identity::{
+                encoding::{atom, compound},
+                vocabulary::{IndexForm, Label, TypeForm},
+            };
+            let name = Self::core_name("ActivationStorage");
+            let carrier = compound(TypeForm::Named, [atom(Label::Name, &name)]);
+            let value = DecodedCanonicalConstValue::Variant {
+                type_name: "ActivationStorage".into(),
+                case_name: self.case_name().into(),
+                fields: Vec::new(),
+            };
+            let canonical_value = CanonicalConstValue::from_decoded_in_type(&carrier, &value, "");
+            let application_key = canonical_value
+                .as_ref()
+                .and_then(|value| value.application_identity());
+            let index_key = canonical_value
+                .as_ref()
+                .and_then(|value| value.index_identity());
+            let case = Self::core_name(&format!("ActivationStorage::{}", self.case_name()));
+            let const_name_operand = atom(IndexForm::ConstName, &case);
+            CachedActivationStorage {
+                canonical_value,
+                application_key,
+                index_key,
+                const_name_operand,
+            }
+        })
+    }
+
     /// Close the same core enum value the source supplies to the plan binder.
     /// Neither a display spelling nor a case of another enum selects storage.
     pub fn from_core_argument(argument: &str) -> Option<Self> {
-        Self::decode_core_argument(argument).map(|(mode, _)| mode)
+        [Self::Fixed, Self::Split]
+            .into_iter()
+            .find(|mode| mode.cached().application_key.as_deref() == Some(argument))
     }
 
     pub fn decode_core_argument(
         argument: &str,
     ) -> Option<(Self, application_identity::const_value::CanonicalConstValue)> {
         [Self::Fixed, Self::Split].into_iter().find_map(|mode| {
-            let value = mode.canonical_value()?;
-            (value.application_identity()?.as_str() == argument).then_some((mode, value))
+            let cached = mode.cached();
+            (cached.application_key.as_deref() == Some(argument))
+                .then(|| cached.canonical_value.clone().map(|value| (mode, value)))
+                .flatten()
         })
     }
 
@@ -85,33 +136,15 @@ impl TerminalActivationStorage {
     /// A source type can name the core case directly or carry its evaluated
     /// value after constant substitution. Both must designate this exact case.
     pub fn matches_type_operand(self, operand: &str) -> bool {
-        use application_identity::type_identity::{encoding::atom, vocabulary::IndexForm};
-        let case = Self::core_name(&format!("ActivationStorage::{}", self.case_name()));
-        operand == atom(IndexForm::ConstName, &case)
-            || self
-                .canonical_value()
-                .and_then(|value| value.index_identity())
-                .as_deref()
-                == Some(operand)
+        let cached = self.cached();
+        operand == cached.const_name_operand || cached.index_key.as_deref() == Some(operand)
     }
 
     /// The storage binder is a typed enum constant. A commitment to a machine
     /// application includes its checked carrier and encoded value, not a key
     /// printed for a requirement's operands.
     pub fn canonical_value(self) -> Option<application_identity::const_value::CanonicalConstValue> {
-        use application_identity::const_value::{CanonicalConstValue, DecodedCanonicalConstValue};
-        use application_identity::type_identity::{
-            encoding::{atom, compound},
-            vocabulary::{Label, TypeForm},
-        };
-        let name = Self::core_name("ActivationStorage");
-        let carrier = compound(TypeForm::Named, [atom(Label::Name, &name)]);
-        let value = DecodedCanonicalConstValue::Variant {
-            type_name: "ActivationStorage".into(),
-            case_name: self.case_name().into(),
-            fields: Vec::new(),
-        };
-        CanonicalConstValue::from_decoded_in_type(&carrier, &value, "")
+        self.cached().canonical_value.clone()
     }
 }
 

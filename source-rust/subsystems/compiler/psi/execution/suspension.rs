@@ -190,13 +190,7 @@ impl TerminalSuspensionPlace {
     pub fn visit_value_ids(&self, mut visit: impl FnMut(ValueId)) {
         match self {
             Self::Scalar(value) => visit(*value),
-            Self::Structural(argument) => {
-                for segment in &argument.path {
-                    if let StructuralPathSegment::RuntimeIndex { index, .. } = segment {
-                        visit(*index);
-                    }
-                }
-            }
+            Self::Structural(argument) => visit_path_value_ids(&argument.path, &mut visit),
         }
     }
 }
@@ -293,19 +287,19 @@ impl TerminalSuspensionCallPlan {
             if let TerminalSuspensionLoanCapture::CompletedOutput { argument, .. }
             | TerminalSuspensionLoanCapture::CallInput { argument, .. } = &loan.capture
             {
-                for segment in &argument.path {
-                    if let StructuralPathSegment::RuntimeIndex { index, .. } = segment {
-                        visit(*index);
-                    }
-                }
+                visit_path_value_ids(&argument.path, &mut visit);
             }
             if let TerminalSuspensionLoanBacking::IncomingReferent { argument } = &loan.backing {
-                for segment in &argument.path {
-                    if let StructuralPathSegment::RuntimeIndex { index, .. } = segment {
-                        visit(*index);
-                    }
-                }
+                visit_path_value_ids(&argument.path, &mut visit);
             }
+        }
+    }
+}
+
+fn visit_path_value_ids(path: &[StructuralPathSegment], visit: &mut impl FnMut(ValueId)) {
+    for segment in path {
+        if let StructuralPathSegment::RuntimeIndex { index, .. } = segment {
+            visit(*index);
         }
     }
 }
@@ -397,12 +391,7 @@ fn hash_loans(
             }
             TerminalSuspensionLoanBacking::IncomingReferent { argument } => {
                 hash.byte(2);
-                hash.raw(&argument.place.get().to_le_bytes());
-                hash_access(hash, argument.access);
-                hash.u64(argument.path.len() as u64);
-                for segment in &argument.path {
-                    hash_loan_path_segment(identities, hash, segment);
-                }
+                hash_argument(identities, hash, argument);
             }
             TerminalSuspensionLoanBacking::CompletedOutput { loan } => {
                 hash.byte(3);

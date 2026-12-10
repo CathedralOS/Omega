@@ -1,0 +1,354 @@
+// Port of `source-rust/subsystems/compiler/psi/execution/unoptimized_behavior.rs`
+// and `source-rust/subsystems/compiler/psi/execution/task_activation.rs`.
+
+public const REACH_NONE: u8 = 0u8;
+public const REACH_MACHINE: u8 = 1u8;
+public const REACH_BOUNDARY: u8 = 2u8;
+public const REACH_INSTRUCTION_SERVICE: u8 = 3u8;
+public const REACH_COMPUTED_CALL: u8 = 4u8;
+
+public const BEHAVIOR_INVOCATION: u8 = 1u8;
+public const BEHAVIOR_BOUNDARY_INVOCATION: u8 = 2u8;
+public const BEHAVIOR_INSTRUCTION_SERVICE: u8 = 3u8;
+public const BEHAVIOR_CRASH: u8 = 4u8;
+public const BEHAVIOR_NOMINAL_CLEANUP: u8 = 5u8;
+
+public const ACTIVATION_STORAGE_FIXED: u8 = 1u8;
+public const ACTIVATION_STORAGE_SPLIT: u8 = 2u8;
+
+public const ACTIVATION_ORIGIN_TASK_RUNTIME: u8 = 1u8;
+public const ACTIVATION_ORIGIN_CALLER: u8 = 2u8;
+
+public data OperationReachRow [copy] {
+    operation_id: u64;
+    reach_kind: u8;
+    has_target: bool;
+    target_id: u64;
+}
+
+public data CleanupActionRow [copy] {
+    is_invoke_owned: bool;
+    cleanup_machine: u64;
+}
+
+public data BlockBehaviorSummary [copy] {
+    block_id: u64;
+    ops_start: u64;
+    ops_len: u64;
+    term_reach_kind: u8;
+    term_reach_target: u64;
+    term_is_crash: bool;
+    term_crash_cause: u8;
+    cleanups_start: u64;
+    cleanups_len: u64;
+}
+
+public data UnoptimizedBehaviorOp [copy] {
+    kind: u8;
+    block_id: u64;
+    site_id: u64;
+    target_or_cause: u64;
+}
+
+machine classify_op_reach(
+    op: OperationReachRow
+) -> u8 {
+    transition op.reach_kind == REACH_MACHINE {
+        true -> BEHAVIOR_INVOCATION,
+        false -> {
+            transition op.reach_kind == REACH_BOUNDARY {
+                true -> BEHAVIOR_BOUNDARY_INVOCATION,
+                false -> {
+                    transition op.reach_kind == REACH_INSTRUCTION_SERVICE && op.has_target {
+                        true -> BEHAVIOR_INSTRUCTION_SERVICE,
+                        false -> 0u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine capture_block_ops_step(
+    block_id: u64,
+    ops: @[OperationReachRow],
+    idx: u64,
+    end: u64,
+    out: @mutable [UnoptimizedBehaviorOp],
+    out_len: u64
+) -> u64
+    requires idx <= end
+    requires end <= ops.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition idx == end {
+        true -> out_len,
+        false -> {
+            let op: OperationReachRow = ops[idx];
+            let record_kind: u8 = classify_op_reach(op);
+            transition record_kind == 0u8 {
+                true -> capture_block_ops_step(block_id, ops, idx + 1u64, end, out, out_len),
+                false -> {
+                    transition out_len < out.length {
+                        false -> out_len,
+                        true -> {
+                            out[out_len] = UnoptimizedBehaviorOp {
+                                kind: record_kind,
+                                block_id: block_id,
+                                site_id: op.operation_id,
+                                target_or_cause: op.target_id
+                            };
+                            capture_block_ops_step(block_id, ops, idx + 1u64, end, out, out_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine capture_cleanups_step(
+    block_id: u64,
+    cleanups: @[CleanupActionRow],
+    idx: u64,
+    end: u64,
+    out: @mutable [UnoptimizedBehaviorOp],
+    out_len: u64
+) -> u64
+    requires idx <= end
+    requires end <= cleanups.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition idx == end {
+        true -> out_len,
+        false -> {
+            let act: CleanupActionRow = cleanups[idx];
+            transition act.is_invoke_owned {
+                false -> capture_cleanups_step(block_id, cleanups, idx + 1u64, end, out, out_len),
+                true -> {
+                    transition out_len < out.length {
+                        false -> out_len,
+                        true -> {
+                            out[out_len] = UnoptimizedBehaviorOp {
+                                kind: BEHAVIOR_NOMINAL_CLEANUP,
+                                block_id: block_id,
+                                site_id: 0u64,
+                                target_or_cause: act.cleanup_machine
+                            };
+                            capture_cleanups_step(block_id, cleanups, idx + 1u64, end, out, out_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_terminator_reach(
+    blk: BlockBehaviorSummary,
+    out: @mutable [UnoptimizedBehaviorOp],
+    out_len: u64
+) -> u64
+    requires out_len <= out.length
+{
+    transition blk.term_reach_kind == REACH_MACHINE {
+        true -> {
+            transition out_len < out.length {
+                false -> out_len,
+                true -> {
+                    out[out_len] = UnoptimizedBehaviorOp {
+                        kind: BEHAVIOR_INVOCATION,
+                        block_id: blk.block_id,
+                        site_id: 0u64,
+                        target_or_cause: blk.term_reach_target
+                    };
+                    out_len + 1u64
+                }
+            }
+        },
+        false -> {
+            transition blk.term_reach_kind == REACH_BOUNDARY {
+                true -> {
+                    transition out_len < out.length {
+                        false -> out_len,
+                        true -> {
+                            out[out_len] = UnoptimizedBehaviorOp {
+                                kind: BEHAVIOR_BOUNDARY_INVOCATION,
+                                block_id: blk.block_id,
+                                site_id: 0u64,
+                                target_or_cause: blk.term_reach_target
+                            };
+                            out_len + 1u64
+                        }
+                    }
+                },
+                false -> out_len
+            }
+        }
+    }
+}
+
+machine emit_terminator_crash(
+    blk: BlockBehaviorSummary,
+    out: @mutable [UnoptimizedBehaviorOp],
+    out_len: u64
+) -> u64
+    requires out_len <= out.length
+{
+    transition blk.term_is_crash {
+        false -> out_len,
+        true -> {
+            transition out_len < out.length {
+                false -> out_len,
+                true -> {
+                    out[out_len] = UnoptimizedBehaviorOp {
+                        kind: BEHAVIOR_CRASH,
+                        block_id: blk.block_id,
+                        site_id: 0u64,
+                        target_or_cause: blk.term_crash_cause as u64
+                    };
+                    out_len + 1u64
+                }
+            }
+        }
+    }
+}
+
+machine capture_block_ops_checked(
+    blk: BlockBehaviorSummary,
+    ops: @[OperationReachRow],
+    out: @mutable [UnoptimizedBehaviorOp],
+    out_len: u64
+) -> u64
+    requires out_len <= out.length
+    terminates?
+{
+    transition blk.ops_start <= ops.length {
+        false -> out_len,
+        true -> {
+            transition blk.ops_len <= ops.length - blk.ops_start {
+                false -> out_len,
+                true -> capture_block_ops_step(blk.block_id, ops, blk.ops_start, blk.ops_start + blk.ops_len, out, out_len)
+            }
+        }
+    }
+}
+
+machine capture_block_cleanups_checked(
+    blk: BlockBehaviorSummary,
+    cleanups: @[CleanupActionRow],
+    out: @mutable [UnoptimizedBehaviorOp],
+    out_len: u64
+) -> u64
+    requires out_len <= out.length
+    terminates?
+{
+    transition blk.cleanups_start <= cleanups.length {
+        false -> out_len,
+        true -> {
+            transition blk.cleanups_len <= cleanups.length - blk.cleanups_start {
+                false -> out_len,
+                true -> capture_cleanups_step(blk.block_id, cleanups, blk.cleanups_start, blk.cleanups_start + blk.cleanups_len, out, out_len)
+            }
+        }
+    }
+}
+
+machine capture_blocks_step(
+    blocks: @[BlockBehaviorSummary],
+    idx: u64,
+    len: u64,
+    ops: @[OperationReachRow],
+    cleanups: @[CleanupActionRow],
+    out: @mutable [UnoptimizedBehaviorOp],
+    out_len: u64
+) -> u64
+    requires idx <= len
+    requires len <=
+    blocks.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition idx == len {
+        true -> out_len,
+        false -> {
+            let blk: BlockBehaviorSummary = blocks[idx];
+            let n1: u64 = capture_block_ops_checked(blk, ops, out, out_len);
+            transition n1 <= out.length {
+                false -> out_len,
+                true -> {
+                    let n2: u64 = emit_terminator_reach(blk, out, n1);
+                    transition n2 <= out.length {
+                        false -> n1,
+                        true -> {
+                            let n3: u64 = emit_terminator_crash(blk, out, n2);
+                            transition n3 <= out.length {
+                                false -> n2,
+                                true -> {
+                                    let n4: u64 = capture_block_cleanups_checked(blk, cleanups, out, n3);
+                                    transition n4 <= out.length {
+                                        false -> n3,
+                                        true -> capture_blocks_step(blocks, idx + 1u64, len, ops, cleanups, out, n4)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `UnoptimizedMachineBehavior::capture`.
+public machine capture_unoptimized_behavior(
+    blocks: @[BlockBehaviorSummary],
+    blocks_len: u64,
+    ops: @[OperationReachRow],
+    cleanups: @[CleanupActionRow],
+    out: @mutable [UnoptimizedBehaviorOp]
+) -> u64
+    requires blocks_len <=
+    blocks.length
+    terminates?
+{
+    capture_blocks_step(blocks, 0u64, blocks_len, ops, cleanups, out, 0u64)
+}
+
+// --- Task activation storage & prepared entry validation ---
+
+public data ActivationOriginSummary [copy] {
+    origin_kind: u8;
+    storage: u8;
+    preparation_boundary: u64;
+    entry_machine: u64;
+}
+
+public data PreparedActivationBinding [copy] {
+    is_prepare_intrinsic: bool;
+    arg_count: u64;
+    arg0_is_type: bool;
+    arg1_is_type: bool;
+    arg2_is_machine: bool;
+    arg2_machine_id: u64;
+    arg3_is_const: bool;
+    arg3_storage_mode: u8;
+}
+
+// Mirrors `TerminalActivationOrigin::storage` / `TerminalTaskActivationDemand::storage`.
+public machine activation_origin_storage(
+    origin: ActivationOriginSummary
+) -> u8 {
+    origin.storage
+}
+
+// Mirrors `TerminalPreparedActivationEntry::selected_body` structural validation.
+public machine prepared_activation_matches_binding(
+    origin: ActivationOriginSummary,
+    binding: PreparedActivationBinding
+) -> bool {
+    origin.origin_kind == ACTIVATION_ORIGIN_CALLER && binding.is_prepare_intrinsic && binding.arg_count == 4u64 && binding.arg0_is_type && binding.arg1_is_type
+        && binding.arg2_is_machine && binding.arg3_is_const && binding.arg3_storage_mode == origin.storage && binding.arg2_machine_id == origin.entry_machine
+}

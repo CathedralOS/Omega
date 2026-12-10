@@ -1,0 +1,207 @@
+// Port of `source-rust/subsystems/compiler/psi/execution/packages.rs`.
+
+public const PACKAGE_EVENT_CONSTRUCT: u8 = 1u8;
+public const PACKAGE_EVENT_PROJECT: u8 = 2u8;
+public const PACKAGE_EVENT_INVOKE: u8 = 3u8;
+public const PACKAGE_EVENT_STORE: u8 = 4u8;
+
+public data TerminalPackageSchema [copy] {
+    record_type: u64;
+    witnesses_start: u64;
+    witnesses_len: u64;
+}
+
+public data TerminalPackageOpening [copy] {
+    machine_id: u64;
+    record_type: u64;
+    subject_place: u64;
+    witnesses_start: u64;
+    witnesses_len: u64;
+}
+
+public data TerminalPackageSite [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    event_kind: u8;
+    opening_index: u32;
+    field_id: u64;
+}
+
+machine insert_sorted_unique_shift(
+    out: @mutable [u64],
+    pos: u64,
+    insert_at: u64
+) -> bool
+    requires insert_at <= pos
+    requires pos < out.length
+    terminates?
+{
+    transition pos == insert_at {
+        true -> true,
+        false -> {
+            let prev: u64 = pos - 1u64;
+            out[pos] = out[prev];
+            insert_sorted_unique_shift(out, prev, insert_at)
+        }
+    }
+}
+
+machine insert_sorted_unique_find(
+    out: @mutable [u64],
+    idx: u64,
+    len: u64,
+    val: u64
+) -> u64
+    requires idx <= len
+    requires len <= out.length
+    terminates?
+{
+    transition idx == len {
+        true -> {
+            transition len < out.length {
+                false -> len,
+                true -> {
+                    out[len] = val;
+                    len + 1u64
+                }
+            }
+        },
+        false -> {
+            let cur: u64 = out[idx];
+            transition cur == val {
+                true -> len,
+                false -> {
+                    transition cur > val {
+                        false -> insert_sorted_unique_find(out, idx + 1u64, len, val),
+                        true -> {
+                            transition len < out.length {
+                                false -> len,
+                                true -> {
+                                    _ = insert_sorted_unique_shift(out, len, idx);
+                                    out[idx] = val;
+                                    len + 1u64
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_witness_span(
+    pool: @[u64],
+    idx: u64,
+    end: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= end
+    requires end <= pool.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition idx == end {
+        true -> out_len,
+        false -> {
+            let next_len: u64 = insert_sorted_unique_find(out, 0u64, out_len, pool[idx]);
+            transition next_len <= out.length {
+                false -> out_len,
+                true -> append_witness_span(pool, idx + 1u64, end, out, next_len)
+            }
+        }
+    }
+}
+
+machine collect_schema_witnesses_step(
+    schemas: @[TerminalPackageSchema],
+    idx: u64,
+    len: u64,
+    pool: @[u64],
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= len
+    requires len <= schemas.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition idx == len {
+        true -> out_len,
+        false -> {
+            let row: TerminalPackageSchema = schemas[idx];
+            transition row.witnesses_start <= pool.length {
+                false -> collect_schema_witnesses_step(schemas, idx + 1u64, len, pool, out, out_len),
+                true -> {
+                    transition row.witnesses_len <= pool.length - row.witnesses_start {
+                        false -> collect_schema_witnesses_step(schemas, idx + 1u64, len, pool, out, out_len),
+                        true -> {
+                            let next_len: u64 = append_witness_span(pool, row.witnesses_start, row.witnesses_start + row.witnesses_len, out, out_len);
+                            transition next_len <= out.length {
+                                false -> out_len,
+                                true -> collect_schema_witnesses_step(schemas, idx + 1u64, len, pool, out, next_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_opening_witnesses_step(
+    openings: @[TerminalPackageOpening],
+    idx: u64,
+    len: u64,
+    pool: @[u64],
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= len
+    requires len <= openings.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition idx == len {
+        true -> out_len,
+        false -> {
+            let row: TerminalPackageOpening = openings[idx];
+            transition row.witnesses_start <= pool.length {
+                false -> collect_opening_witnesses_step(openings, idx + 1u64, len, pool, out, out_len),
+                true -> {
+                    transition row.witnesses_len <= pool.length - row.witnesses_start {
+                        false -> collect_opening_witnesses_step(openings, idx + 1u64, len, pool, out, out_len),
+                        true -> {
+                            let next_len: u64 = append_witness_span(pool, row.witnesses_start, row.witnesses_start + row.witnesses_len, out, out_len);
+                            transition next_len <= out.length {
+                                false -> out_len,
+                                true -> collect_opening_witnesses_step(openings, idx + 1u64, len, pool, out, next_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalPackageCatalog::abstract_witnesses`: sorted, deduplicated witness types across schemas and openings.
+public machine collect_abstract_witnesses(
+    schemas: @[TerminalPackageSchema],
+    schemas_len: u64,
+    openings: @[TerminalPackageOpening],
+    openings_len: u64,
+    witness_pool: @[u64],
+    out: @mutable [u64]
+) -> u64
+    requires schemas_len <= schemas.length
+    requires openings_len <= openings.length
+    terminates?
+{
+    let n1: u64 = collect_schema_witnesses_step(schemas, 0u64, schemas_len, witness_pool, out, 0u64);
+    transition n1 <= out.length {
+        false -> n1,
+        true -> collect_opening_witnesses_step(openings, 0u64, openings_len, witness_pool, out, n1)
+    }
+}
