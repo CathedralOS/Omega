@@ -2,6 +2,7 @@
 
 use machine_declarations.omg as md;
 use contracts.omg as ct;
+use evidence_and_certificates.omg as ec;
 
 public trait PsiCallableEncodingTests {
     machine run()
@@ -202,4 +203,113 @@ public machine test_proof_formals_and_static_dispatch()
     let d_dec: |ct|::DecodeDispatchResult = |ct|::decode_static_dispatch(@buf[0u64..68u64], 0u64);
     require_true(d_dec.status == |md|::CALLABLE_OK && d_dec.next_offset == 68u64 && d_dec.dispatch.conformance_application_report_fingerprint == 777u64
         && d_dec.dispatch.realization == 99u64);
+}
+
+public machine test_evidence_reference_origins_and_lifetimes()
+    satisfies PsiCallableEncodingTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: [u8; 64];
+
+    // EvidenceCallableOwner roundtrip (9 bytes) + zero-id rejection.
+    let own_ok: |ec|::EvidenceCallableOwner = |ec|::EvidenceCallableOwner { tag: |ec|::EVIDENCE_OWNER_RUNTIME, id: 42u64 };
+    let e0: |md|::EncodeResult = |ec|::encode_evidence_owner(@mutable buf[..], 0u64, own_ok);
+    require_true(e0.status == |md|::CALLABLE_OK && e0.next_offset == 9u64);
+    let d0: |ec|::DecodeEvidenceOwnerResult = |ec|::decode_evidence_owner(@buf[0u64..9u64], 0u64);
+    require_true(d0.status == |md|::CALLABLE_OK && d0.owner.tag == |ec|::EVIDENCE_OWNER_RUNTIME && d0.owner.id == 42u64);
+
+    let own_zero: |ec|::EvidenceCallableOwner = |ec|::EvidenceCallableOwner { tag: |ec|::EVIDENCE_OWNER_MACHINE, id: 0u64 };
+    require_true(|ec|::encode_evidence_owner(@mutable buf[..], 0u64, own_zero).status == |md|::CALLABLE_ERR_ZERO_IDENTITY);
+
+    // ReferenceOriginHeader: UpgradedParameter requires SharedBorrow; MutableBorrow fails closed.
+    let ro_ok: |ec|::ReferenceOriginHeader = |ec|::ReferenceOriginHeader {
+        kind: |ec|::REF_ORIGIN_UPGRADED_PARAMETER,
+        id: 7u64,
+        access: |ec|::ACCESS_SHARED_BORROW,
+        extent: |ec|::REF_EXTENT_WITHIN_REGION
+    };
+    let e1: |md|::EncodeResult = |ec|::encode_reference_origin_header(@mutable buf[..], 0u64, ro_ok);
+    require_true(e1.status == |md|::CALLABLE_OK && e1.next_offset == 11u64);
+    let d1: |ec|::DecodeRefOriginResult = |ec|::decode_reference_origin_header(@buf[0u64..11u64], 0u64);
+    require_true(d1.status == |md|::CALLABLE_OK && d1.header.kind == |ec|::REF_ORIGIN_UPGRADED_PARAMETER && d1.header.id == 7u64 && d1.header.access == |ec|::ACCESS_SHARED_BORROW
+        && d1.header.extent == |ec|::REF_EXTENT_WITHIN_REGION);
+
+    let ro_bad: |ec|::ReferenceOriginHeader = |ec|::ReferenceOriginHeader {
+        kind: |ec|::REF_ORIGIN_UPGRADED_PARAMETER,
+        id: 7u64,
+        access: |ec|::ACCESS_MUTABLE_BORROW,
+        extent: |ec|::REF_EXTENT_PROJECTED
+    };
+    require_true(|ec|::encode_reference_origin_header(@mutable buf[..], 0u64, ro_bad).status == |ec|::CALLABLE_ERR_NON_CANONICAL);
+
+    // LifetimeDependencyHeader roundtrip (6 bytes).
+    let ld: |ec|::LifetimeDependencyHeader = |ec|::LifetimeDependencyHeader {
+        kind: |ec|::LIFETIME_DEP_STORED,
+        argument_index: 3u32,
+        access: |ec|::ACCESS_MUTABLE_BORROW
+    };
+    let e2: |md|::EncodeResult = |ec|::encode_lifetime_dependency_header(@mutable buf[..], 0u64, ld);
+    require_true(e2.status == |md|::CALLABLE_OK && e2.next_offset == 6u64);
+    let d2: |ec|::DecodeLifetimeDepResult = |ec|::decode_lifetime_dependency_header(@buf[0u64..6u64], 0u64);
+    require_true(d2.status == |md|::CALLABLE_OK && d2.dependency.kind == |ec|::LIFETIME_DEP_STORED && d2.dependency.argument_index == 3u32 && d2.dependency.access == |ec|::ACCESS_MUTABLE_BORROW);
+}
+
+public machine test_scalar_predicate_telescope_and_proof_rule_arities()
+    satisfies PsiCallableEncodingTests::run
+    crashes? Trap
+    terminates?
+{
+    // ScalarPredicatePrefix without erased telescope: decl = 5.
+    let plain: [u8; 4] = [5u8, 0u8, 0u8, 0u8];
+    let dp: |ec|::DecodeScalarPredicatePrefixResult = |ec|::decode_scalar_predicate_prefix(@plain[..], 0u64);
+    require_true(dp.status == |md|::CALLABLE_OK && dp.next_offset == 4u64 && !dp.prefix.has_erased_telescope && dp.prefix.declaration == 5u32);
+
+    // With erased telescope: ABSENT (0), count = 2, params = [10, 11], decl = 9.
+    let tele: [u8; 20] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        10u8,
+        0u8,
+        0u8,
+        0u8,
+        11u8,
+        0u8,
+        0u8,
+        0u8,
+        9u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let dt: |ec|::DecodeScalarPredicatePrefixResult = |ec|::decode_scalar_predicate_prefix(@tele[..], 0u64);
+    require_true(dt.status == |md|::CALLABLE_OK && dt.next_offset == 20u64 && dt.prefix.has_erased_telescope && dt.prefix.type_param_count == 2u32
+        && dt.prefix.declaration == 9u32);
+
+    // Empty erased telescope (ABSENT followed by count = 0) fails closed as non-canonical.
+    let empty_tele: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    require_true(|ec|::decode_scalar_predicate_prefix(@empty_tele[..], 0u64).status == |ec|::CALLABLE_ERR_NON_CANONICAL);
+
+    // ProofRule child arity classification & primitive judgments.
+    require_true(|ec|::is_valid_primitive_judgment_tag(|ec|::PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL));
+    require_true(!|ec|::is_valid_primitive_judgment_tag(6u8));
+    require_true(|ec|::proof_rule_child_arity(2u8) == |ec|::PROOF_ARITY_LEAF);
+    require_true(|ec|::proof_rule_child_arity(13u8) == |ec|::PROOF_ARITY_UNARY);
+    require_true(|ec|::proof_rule_child_arity(10u8) == |ec|::PROOF_ARITY_BINARY);
+    require_true(|ec|::proof_rule_child_arity(19u8) == |ec|::PROOF_ARITY_TERNARY);
+    require_true(|ec|::proof_rule_child_arity(5u8) == |ec|::PROOF_ARITY_VARIABLE);
+    require_true(|ec|::proof_rule_child_arity(31u8) == |ec|::PROOF_ARITY_FLAGGED_ONE_OR_TWO);
+    require_true(|ec|::proof_rule_child_arity(35u8) == |ec|::PROOF_ARITY_INVALID);
+
+    // Reach parameter kinds validation (0..=5 valid, 6 rejected).
+    let kinds_ok: [u8; 6] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8];
+    let kinds_bad: [u8; 2] = [2u8, 6u8];
+    require_true(|ec|::validate_reach_parameter_kinds(@kinds_ok[..]) == |md|::CALLABLE_OK);
+    require_true(|ec|::validate_reach_parameter_kinds(@kinds_bad[..]) == |md|::CALLABLE_ERR_INVALID_TAG);
 }
