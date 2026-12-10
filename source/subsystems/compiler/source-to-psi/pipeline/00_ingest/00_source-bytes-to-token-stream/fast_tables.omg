@@ -1,0 +1,214 @@
+/*
+Stage 00_ingest/00_source-bytes-to-token-stream/fast_tables.omg:
+Zero-collision 128-entry multiplicative perfect-hash tables for all 34 Omega
+keywords and 23 unambiguous 2-byte operators, plus 256-entry single-byte
+classification and token-kind lookup tables. Pure proof-checked Omega (0 Unsafe,
+0 inline asm).
+*/
+
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega_source}/lexer.omg as lex;
+
+public const HASH_MULT: u32 = 2017311405u32;
+
+public const SINGLE_TOK_KIND: [u8; 256] = [
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 60u8, 0u8, 65u8, 64u8, 56u8, 61u8, 0u8, 42u8, 43u8, 54u8, 52u8, 48u8, 53u8, 49u8, 55u8,
+    2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 47u8, 46u8, 58u8, 57u8, 59u8, 66u8,
+    50u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
+    1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 44u8, 0u8, 45u8, 63u8, 1u8,
+    0u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
+    1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 40u8, 51u8, 41u8, 62u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+// Fast scalar dispatch class:
+//   0 = ident_start, 1 = digit, 2 = ws, 3 = '"', 4 = '\'', 5 = '/',
+//   6 = multi-char punct (non-slash), 7 = invalid,
+//   >= 40 = unconditional single-char TOK_* constant directly.
+public const BYTE_CLASS: [u8; 256] = [
+    7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 2u8, 2u8, 7u8, 7u8, 2u8, 7u8, 7u8,
+    7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+    2u8, 6u8, 3u8, 65u8, 64u8, 6u8, 6u8, 4u8, 42u8, 43u8, 6u8, 6u8, 48u8, 6u8, 6u8, 5u8,
+    1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 6u8, 46u8, 6u8, 6u8, 6u8, 66u8,
+    50u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 44u8, 7u8, 45u8, 63u8, 0u8,
+    7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 40u8, 6u8, 41u8, 62u8, 7u8,
+    7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+    7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+    7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+    7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+    7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+    7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+    7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+    7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8
+];
+
+public const KW_WORD: [u64; 128] = [
+    32481121340056946u64, 0u64, 0u64, 435744764535u64,
+    0u64, 0u64, 0u64, 8314892193990145395u64,
+    32481164592901733u64, 0u64, 31786u64, 32481121608495715u64,
+    0u64, 9514u64, 121398885183332u64, 0u64,
+    8386105380227409268u64, 0u64, 8490u64, 0u64,
+    0u64, 0u64, 0u64, 0u64,
+    109304441107824u64, 0u64, 0u64, 0u64,
+    0u64, 448345170285u64, 0u64, 0u64,
+    0u64, 7598814415774904948u64, 7628140u64, 1635017060u64,
+    15678u64, 0u64, 28265u64, 0u64,
+    0u64, 0u64, 28268879628432755u64, 0u64,
+    15676u64, 0u64, 0u64, 0u64,
+    8318822934939397219u64, 0u64, 0u64, 0u64,
+    0u64, 0u64, 0u64, 31791u64,
+    0u64, 126905066941538u64, 9519u64, 0u64,
+    9766u64, 7172961u64, 8495u64, 31789u64,
+    0u64, 28548142445393261u64, 9517u64, 0u64,
+    0u64, 15917u64, 8493u64, 31787u64,
+    0u64, 9515u64, 0u64, 0u64,
+    31868u64, 0u64, 8491u64, 499984200308u64,
+    8751164109912108898u64, 448612364899u64, 0u64, 0u64,
+    0u64, 15649u64, 0u64, 14906u64,
+    28550371649741165u64, 1701670771u64, 0u64, 461229747298u64,
+    0u64, 8315178084276987250u64, 31781u64, 29537u64,
+    0u64, 9509u64, 0u64, 0u64,
+    0u64, 8485u64, 0u64, 1702060387u64,
+    15677u64, 0u64, 0u64, 0u64,
+    0u64, 0u64, 0u64, 6648693u64,
+    1702260589u64, 1702195828u64, 0u64, 0u64,
+    500152823651u64, 0u64, 0u64, 0u64,
+    435728179558u64, 32481134427663977u64, 0u64, 7307484516261847411u64,
+    0u64, 0u64, 0u64, 0u64
+];
+
+public const KW_SHIFT: [u8; 128] = [
+    8u8, 0u8, 0u8, 24u8, 0u8, 0u8, 0u8, 0u8, 8u8, 0u8, 48u8, 8u8, 0u8, 48u8, 16u8, 0u8,
+    0u8, 0u8, 48u8, 0u8, 0u8, 0u8, 0u8, 0u8, 16u8, 0u8, 0u8, 0u8, 0u8, 24u8, 0u8, 0u8,
+    0u8, 0u8, 40u8, 32u8, 48u8, 0u8, 48u8, 0u8, 0u8, 0u8, 8u8, 0u8, 48u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 48u8, 0u8, 16u8, 48u8, 0u8, 48u8, 40u8, 48u8, 48u8,
+    0u8, 8u8, 48u8, 0u8, 0u8, 48u8, 48u8, 48u8, 0u8, 48u8, 0u8, 0u8, 48u8, 0u8, 48u8, 24u8,
+    0u8, 24u8, 0u8, 0u8, 0u8, 48u8, 0u8, 48u8, 8u8, 32u8, 0u8, 24u8, 0u8, 0u8, 48u8, 48u8,
+    0u8, 48u8, 0u8, 0u8, 0u8, 48u8, 0u8, 32u8, 48u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 40u8,
+    32u8, 32u8, 0u8, 0u8, 24u8, 0u8, 0u8, 0u8, 24u8, 8u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+// Exact length (2..=8) for short keywords and 2-byte ops, 255 for long keywords
+// (`satisfies`, `transition`, `terminates`), 0 for empty slots.
+public const KW_LEN: [u8; 128] = [
+    7u8, 0u8, 0u8, 5u8, 0u8, 0u8, 0u8, 8u8, 7u8, 0u8, 2u8, 7u8, 0u8, 2u8, 6u8, 0u8,
+    255u8, 0u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 6u8, 0u8, 0u8, 0u8, 0u8, 5u8, 0u8, 0u8,
+    0u8, 255u8, 3u8, 4u8, 2u8, 0u8, 2u8, 0u8, 0u8, 0u8, 7u8, 0u8, 2u8, 0u8, 0u8, 0u8,
+    8u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 6u8, 2u8, 0u8, 2u8, 3u8, 2u8, 2u8,
+    0u8, 7u8, 2u8, 0u8, 0u8, 2u8, 2u8, 2u8, 0u8, 2u8, 0u8, 0u8, 2u8, 0u8, 2u8, 5u8,
+    8u8, 5u8, 0u8, 0u8, 0u8, 2u8, 0u8, 2u8, 7u8, 4u8, 0u8, 5u8, 0u8, 8u8, 2u8, 2u8,
+    0u8, 2u8, 0u8, 0u8, 0u8, 2u8, 0u8, 4u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u8,
+    4u8, 4u8, 0u8, 0u8, 5u8, 0u8, 0u8, 0u8, 5u8, 7u8, 0u8, 255u8, 0u8, 0u8, 0u8, 0u8
+];
+
+public const KW_KIND: [u8; 128] = [
+    20u8, 0u8, 0u8, 31u8, 0u8, 0u8, 0u8, 33u8, 19u8, 0u8, 91u8, 21u8, 0u8, 84u8, 39u8, 0u8,
+    103u8, 0u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 14u8, 0u8, 0u8, 0u8, 0u8, 30u8, 0u8, 0u8,
+    0u8, 17u8, 15u8, 11u8, 75u8, 0u8, 24u8, 0u8, 0u8, 0u8, 36u8, 0u8, 74u8, 0u8, 0u8, 0u8,
+    106u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 92u8, 0u8, 34u8, 85u8, 0u8, 76u8, 105u8, 99u8, 90u8,
+    0u8, 16u8, 83u8, 0u8, 0u8, 70u8, 97u8, 89u8, 0u8, 82u8, 0u8, 0u8, 77u8, 0u8, 96u8, 26u8,
+    29u8, 38u8, 0u8, 0u8, 0u8, 73u8, 0u8, 71u8, 10u8, 104u8, 0u8, 37u8, 0u8, 18u8, 93u8, 13u8,
+    0u8, 86u8, 0u8, 0u8, 0u8, 100u8, 0u8, 25u8, 72u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 12u8,
+    32u8, 22u8, 0u8, 0u8, 28u8, 0u8, 0u8, 0u8, 23u8, 35u8, 0u8, 27u8, 0u8, 0u8, 0u8, 0u8
+];
+
+public machine fast_slot(w16: u16, len: u64) -> u64
+ensures result < 128u64 terminates? {
+    let key: u32 = (w16 as u32) | (((len % 256u64) as u32) <<% 16u32);
+    (((key *% HASH_MULT) >> 25u32) as u64) % 128u64
+}
+
+// Verify the 3 keywords longer than 8 bytes (`satisfies` = 9, `transition` = 10,
+// `terminates` = 10) after their first 8 bytes have already matched `KW_WORD`.
+public machine verify_long_kw(src: @[u8], pos: u64, tok_len: u64) -> bool
+requires tok_len <= src.length && pos <= src.length - tok_len terminates? {
+    transition {
+        tok_len == 9u64 && src.length >= 9u64 && pos <= src.length - 9u64 -> (src[pos + 8u64] == 115u8),
+        tok_len == 10u64 && src.length >= 10u64 && pos <= src.length - 10u64 -> check_len10(src, pos),
+        _ -> false
+    }
+
+    machine check_len10(src: @[u8], pos: u64) -> bool
+    requires src.length >= 10u64 && pos <= src.length - 10u64 terminates? {
+        let b1: u8 = src[pos + 1u64];
+        let b8: u8 = src[pos + 8u64];
+        let b9: u8 = src[pos + 9u64];
+        // `transition` has b1 == 'r' (114), tail "on" (111, 110);
+        // `terminates` has b1 == 'e' (101), tail "es" (101, 115).
+        (b1 == 114u8 && b8 == 111u8 && b9 == 110u8) || (b1 == 101u8 && b8 == 101u8 && b9 == 115u8)
+    }
+}
+
+// Resolve an identifier or keyword at `pos` with pre-loaded 8-byte little-endian `word`.
+// Caller proves `pos + tok_len <= src.length` and `tok_len >= 1`.
+public machine resolve_ident_word(src: @[u8], pos: u64, word: u64, tok_len: u64) -> u8
+requires tok_len >= 1u64 && tok_len <= src.length && pos <= src.length - tok_len terminates? {
+    transition tok_len >= 2u64 && tok_len <= 10u64 {
+        true -> check_kw(src, pos, word, tok_len),
+        _ -> (|lex|::TOK_IDENT as u8)
+    }
+
+    machine check_kw(src: @[u8], pos: u64, word: u64, tok_len: u64) -> u8
+    requires tok_len >= 2u64 && tok_len <= 10u64 && tok_len <= src.length && pos <= src.length - tok_len terminates? {
+        let slot: u64 = fast_slot((word % 65536u64) as u16, tok_len);
+        let klen: u8 = KW_LEN[slot];
+        let shift: u64 = (KW_SHIFT[slot] as u64) % 64u64;
+        let matched: bool = (((word ^ KW_WORD[slot]) <<% shift) == 0u64);
+        transition {
+            matched && (klen as u64) == tok_len -> KW_KIND[slot],
+            matched && klen == 255u8 -> check_long(src, pos, tok_len, KW_KIND[slot]),
+            _ -> (|lex|::TOK_IDENT as u8)
+        }
+    }
+
+    machine check_long(src: @[u8], pos: u64, tok_len: u64, kind: u8) -> u8
+    requires tok_len <= src.length && pos <= src.length - tok_len terminates? {
+        match verify_long_kw(src, pos, tok_len) {
+            true -> kind,
+            _ -> (|lex|::TOK_IDENT as u8)
+        }
+    }
+}
+
+// Safe keyword classification for any slice position (including within 8 bytes of EOF).
+public machine classify_keyword_fast(src: @[u8], start: u64, len: u64) -> u16
+requires len <= src.length && start <= src.length - len terminates? {
+    transition len >= 2u64 && len <= 10u64 {
+        true -> check_any(src, start, len),
+        _ -> |lex|::TOK_IDENT
+    }
+
+    machine check_any(src: @[u8], start: u64, len: u64) -> u16
+    requires len >= 2u64 && len <= 10u64 && len <= src.length && start <= src.length - len terminates? {
+        transition src.length >= 8u64 && start <= src.length - 8u64 {
+            true -> (resolve_ident_word(src, start, |bytes|::load_u64_le(src, start), len) as u16),
+            _ -> check_tail(src, start, len)
+        }
+    }
+
+    machine check_tail(src: @[u8], start: u64, len: u64) -> u16
+    requires len >= 2u64 && len <= 10u64 && len <= src.length && start <= src.length - len terminates? {
+        let sub: @[u8] = @src[start..(start + len)];
+        let w: u64 = load_partial_le(sub, 0u64, 0u64);
+        resolve_ident_word(src, start, w, len) as u16
+    }
+
+    machine load_partial_le(sub: @[u8], i: u64, acc: u64) -> u64
+    requires i <= sub.length && i <= 8u64 terminates? {
+        transition i < sub.length && i < 8u64 {
+            true -> load_partial_le(sub, i + 1u64, acc | ((sub[i] as u64) <<% ((i * 8u64) % 64u64))),
+            _ -> acc
+        }
+    }
+}

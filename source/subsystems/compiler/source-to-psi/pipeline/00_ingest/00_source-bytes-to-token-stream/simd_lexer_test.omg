@@ -1,0 +1,287 @@
+/*
+Positive and negative twin differential tests for Stage 00
+(`00_source-bytes-to-token-stream`): verifies 1:1 token-for-token parity across
+`|lex|::lex_slice` (scalar oracle), `cursor_next`, `cursor_drain_count`, and
+`lex_compact_soa`, including all 34 keywords, all 1/2/3-byte operators, floats,
+strings, nested block comments, 64-byte chunk boundary alignments, and lexical
+refusal positions.
+*/
+
+use {omega_source}/lexer.omg as lex;
+use representations/ingest.omg as ing;
+use pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as cur00;
+
+public trait SimdLexerTests {
+    machine run(
+        ts: @mutable |lex|::TokenStream,
+        kinds: @mutable [u8; 512],
+        starts: @mutable [u32; 512],
+        lens: @mutable [u32; 512]
+    ) crashes? Trap terminates?;
+}
+
+public data SimdLexerTestFn = machine(
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+) crashes? Trap terminates?;
+
+public machine with_simd_lexer_fixture<const Test: SimdLexerTestFn>()
+crashes? Trap
+terminates?
+{
+    mutable ts: |lex|::TokenStream;
+    mutable kinds: [u8; 512];
+    mutable starts: [u32; 512];
+    mutable lens: [u32; 512];
+    Test(@mutable ts, @mutable kinds, @mutable starts, @mutable lens);
+}
+
+machine require_true(cond: bool) crashes? Trap terminates? {
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() terminates? {}
+    machine fail() crashes Trap terminates? {
+        crash Trap;
+    }
+}
+
+// Verify `lex_slice`, `cursor_next`, `cursor_drain_count`, and `lex_compact_soa`
+// produce the exact same token count and (kind, start, len) sequence on `src`.
+machine assert_all_four_agree(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+) -> bool terminates? {
+    let ok_oracle: bool = |lex|::lex_slice(src, ts);
+    let drained: |ing|::TokenCursor = |cur00|::cursor_drain_count(src, 0u64, src.length);
+    let soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
+        src, 0u64, src.length,
+        @mutable kinds[..], @mutable starts[..], @mutable lens[..]
+    );
+    let n: u64 = ts.count;
+    transition ok_oracle && !drained.err && soa.ok
+        && (drained.tokens_yielded as u64) == n
+        && soa.count == n
+        && n <= 512u64
+    {
+        true -> check_each(src, ts, kinds, starts, lens, n),
+        _ -> false
+    }
+
+    machine check_each(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        kinds: @mutable [u8; 512],
+        starts: @mutable [u32; 512],
+        lens: @mutable [u32; 512],
+        n: u64
+    ) -> bool
+    requires n <= 512u64 && n < 4096u64 terminates? {
+        mutable cur: |ing|::TokenCursor = |cur00|::cursor_init(src);
+        walk(src, @mutable cur, ts, kinds, starts, lens, 0u64, n)
+    }
+
+    machine walk(
+        src: @[u8],
+        cur: @mutable |ing|::TokenCursor,
+        ts: @mutable |lex|::TokenStream,
+        kinds: @mutable [u8; 512],
+        starts: @mutable [u32; 512],
+        lens: @mutable [u32; 512],
+        i: u64,
+        n: u64
+    ) -> bool
+    requires i <= n && n <= 512u64 && n < 4096u64 terminates? {
+        transition i < n {
+            true -> step_cmp(src, cur, ts, kinds, starts, lens, i, n),
+            _ -> check_eof(src, cur)
+        }
+    }
+
+    machine step_cmp(
+        src: @[u8],
+        cur: @mutable |ing|::TokenCursor,
+        ts: @mutable |lex|::TokenStream,
+        kinds: @mutable [u8; 512],
+        starts: @mutable [u32; 512],
+        lens: @mutable [u32; 512],
+        i: u64,
+        n: u64
+    ) -> bool
+    requires i < n && n <= 512u64 && n < 4096u64 terminates? {
+        let ctok: |lex|::Token = |cur00|::cursor_next(src, cur);
+        let otok: |lex|::Token = ts.tokens[i + 1u64];
+        let k_ok: bool = !cur.err
+            && ctok.kind == otok.kind
+            && ctok.start == otok.start
+            && ctok.len == otok.len
+            && (kinds[i] as u16) == otok.kind
+            && (starts[i] as u64) == otok.start
+            && (lens[i] as u64) == otok.len;
+        transition k_ok {
+            true -> walk(src, cur, ts, kinds, starts, lens, i + 1u64, n),
+            _ -> false
+        }
+    }
+
+    machine check_eof(src: @[u8], cur: @mutable |ing|::TokenCursor) -> bool terminates? {
+        let eof: |lex|::Token = |cur00|::cursor_next(src, cur);
+        !cur.err && eof.kind == |lex|::TOK_EOF
+    }
+}
+
+machine test_keywords_and_near_matches(
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+) -> bool terminates? {
+    // All 34 keywords + near-miss identifiers across multiple 64-byte SIMD chunks.
+    let src: [u8; 330] = "as in asm let use data true case move some false trait const crash match write block public blocks domain machine mutable ensures reaches crashes invokes suspend clobbers requires boundary suspends satisfies transition terminates transitions terminating as_ lett satisfie machine_x let1 const0 public2 true_ false_ domain_id x y z";
+    assert_all_four_agree(@src[..], ts, kinds, starts, lens)
+}
+
+machine test_ops_literals_and_comments(
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+) -> bool terminates? {
+    // All 1/2/3-byte ops, isolated :: / ::: / && / &&&, floats, strings, tick idents, comments.
+    let src: [u8; 303] = "a::b:::c && d&&&e || f == g != h <= i >= j -> k +% -% *% /% %% +| -| *| /| %| +! -! *! /! %! << >> <<% <<| <<! >>% >>| >>! .. ..= . { } ( ) [ ] ; , @ ~ ^ $ # ? 0 42u64 1.5 123.45 'a 'input \"hello\\nworld\" // line comment with :: and \"quotes\"\n/* outer /* nested */ comment */ let done: u64 = 99u64;       ";
+    assert_all_four_agree(@src[..], ts, kinds, starts, lens)
+}
+
+machine test_chunk_boundary_alignments(
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+) -> bool terminates? {
+    let src: [u8; 199] = "public machine foo<'a>(x: u64, y: u64) -> u64 requires x <= y && y != 0u64 terminates? { let z: u64 = (x +% y) <<% 2u64; /* nested /* cmt */ end */ let s: @[u8] = \"ok\"; // tail\n transition z == 1.5 }";
+    sweep(@src[..], ts, kinds, starts, lens, 0u64)
+
+    machine sweep(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        kinds: @mutable [u8; 512],
+        starts: @mutable [u32; 512],
+        lens: @mutable [u32; 512],
+        off: u64
+    ) -> bool
+    requires src.length == 199u64 && off <= 65u64 terminates? {
+        transition off < 65u64 {
+            true -> check_off(src, ts, kinds, starts, lens, off),
+            _ -> true
+        }
+    }
+
+    machine check_off(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        kinds: @mutable [u8; 512],
+        starts: @mutable [u32; 512],
+        lens: @mutable [u32; 512],
+        off: u64
+    ) -> bool
+    requires src.length == 199u64 && off < 65u64 terminates? {
+        let b: u8 = src[off];
+        let is_safe_start: bool = b == 32u8 || off == 0u64;
+        let ok: bool = match is_safe_start {
+            true -> assert_all_four_agree(@src[off..199u64], ts, kinds, starts, lens),
+            _ -> true
+        };
+        transition ok {
+            true -> sweep(src, ts, kinds, starts, lens, off + 1u64),
+            _ -> false
+        }
+    }
+}
+
+machine test_negative_twins(
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+) -> bool terminates? {
+    // 1. Unterminated string across 64-byte SIMD chunk.
+    let s1: [u8; 92] = "let a: u64 = 1u64; let b: u64 = 2u64; let c: u64 = 3u64; let d: u64 = 4u64; \"unterminated\n  ";
+    let d1: |ing|::TokenCursor = |cur00|::cursor_drain_count(@s1[..], 0u64, 92u64);
+    let r1: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@s1[..], 0u64, 92u64, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
+
+    // 2. Unterminated nested block comment.
+    let s2: [u8; 92] = "let a: u64 = 1u64; let b: u64 = 2u64; let c: u64 = 3u64; let d: u64 = 4u64; /* /* inner */  ";
+    let d2: |ing|::TokenCursor = |cur00|::cursor_drain_count(@s2[..], 0u64, 92u64);
+    let r2: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@s2[..], 0u64, 92u64, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
+
+    // 3. Invalid tick literal (`'1`).
+    let s3: [u8; 80] = "let a: u64 = 1u64; let b: u64 = 2u64; let c: u64 = 3u64; let d: u64 = '1;       ";
+    let d3: |ing|::TokenCursor = |cur00|::cursor_drain_count(@s3[..], 0u64, 80u64);
+    let r3: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@s3[..], 0u64, 80u64, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
+
+    // 4. SoA capacity overflow fails closed with `overflow == true`.
+    let s4: [u8; 80] = "let a: u64 = 1u64; let b: u64 = 2u64; let c: u64 = 3u64; let d: u64 = 4u64;     ";
+    let r4: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@s4[..], 0u64, 80u64, @mutable kinds[0..4], @mutable starts[0..4], @mutable lens[0..4]);
+
+    d1.err && !r1.ok && d1.err_pos == 76u64 && r1.err_pos == 76u64
+        && d2.err && !r2.ok && d2.err_pos == 76u64 && r2.err_pos == 76u64
+        && d3.err && !r3.ok && d3.err_pos == 70u64 && r3.err_pos == 70u64
+        && !r4.ok && r4.overflow
+}
+
+machine simd_lexer_keywords(
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_keywords_and_near_matches(ts, kinds, starts, lens));
+}
+
+machine simd_lexer_ops_and_literals(
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_ops_literals_and_comments(ts, kinds, starts, lens));
+}
+
+machine simd_lexer_chunk_boundaries(
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_chunk_boundary_alignments(ts, kinds, starts, lens));
+}
+
+machine simd_lexer_negative_twins(
+    _ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_negative_twins(kinds, starts, lens));
+}
