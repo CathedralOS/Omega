@@ -1,0 +1,155 @@
+// Frame planning physical emission facts and assembly-return/hardware-entry checks.
+// Mirrors `src/frame_planning/physical_facts.rs` and `src/frame_planning/assembly_returns.rs` 1:1.
+// Hardware entry validation error codes.
+public const HW_ENTRY_OK: u8 = 0u8;
+public const HW_ENTRY_ERR_ARCH: u8 = 1u8;
+public const HW_ENTRY_ERR_FRAME_NONZERO: u8 = 2u8;
+public const HW_ENTRY_ERR_RECIPE_NONZERO: u8 = 3u8;
+public const HW_ENTRY_ERR_ORDINARY_RETURN: u8 = 4u8;
+public const HW_ENTRY_ERR_NO_PRIVILEGED_STOP: u8 = 5u8;
+
+// MachineEncodedControlEffect tags relevant to hardware entry.
+public const CTRL_OTHER: u8 = 0u8;
+public const CTRL_RETURN: u8 = 1u8;
+public const CTRL_PRIVILEGED_STOP: u8 = 2u8;
+
+public data TempStackInstRow [copy] {
+    is_temp_bytes: bool;
+    byte_count: u32;
+}
+
+public data PortWriteCandidateRow [copy] {
+    is_port_write: bool;
+    provenance_op_count: u32;
+}
+
+public data HardwareEntryCheckInput [copy] {
+    is_x86_64: bool;
+    layout_frame_bytes: u64;
+    layout_red_zone_bytes: u64;
+    callee_save_count: u64;
+    local_slot_count: u64;
+    outgoing_abi_bytes: u64;
+    recipe_is_x86: bool;
+    recipe_frame_bytes: u64;
+    recipe_slot_count: u64;
+    recipe_probe_touches: u64;
+}
+
+// Mirrors `physical_facts::temporary_stack_bounds` per function.
+public machine function_temporary_stack_bound(
+    insts: @[TempStackInstRow]
+) -> u32
+    terminates?
+{
+    scan(insts, 0u64, 0u32)
+
+    machine scan(
+        insts: @[TempStackInstRow],
+        i: u64,
+        best: u32
+    ) -> u32
+        requires i <= insts.length
+        terminates?
+    {
+        transition i < insts.length {
+            true -> {
+                let row: TempStackInstRow = insts[i];
+                let next: u32 = match row.is_temp_bytes && row.byte_count > best {
+                    true -> row.byte_count,
+                    _ -> best
+                };
+                scan(insts, i + 1u64, next)
+            },
+            _ -> best
+        }
+    }
+}
+
+// Mirrors `physical_facts::port_writes_for_function` provenance check:
+// every PortWrite must carry an exact single source operation.
+public machine validate_port_write_provenance(
+    insts: @[PortWriteCandidateRow]
+) -> bool
+    terminates?
+{
+    scan(insts, 0u64)
+
+    machine scan(
+        insts: @[PortWriteCandidateRow],
+        i: u64
+    ) -> bool
+        requires i <= insts.length
+        terminates?
+    {
+        transition i < insts.length {
+            true -> {
+                let row: PortWriteCandidateRow = insts[i];
+                transition row.is_port_write && row.provenance_op_count != 1u32 {
+                    true -> false,
+                    _ -> scan(insts, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `assembly_returns::validate` 32-bit zero-extension literal check.
+public machine is_zero_extended_u32_literal(
+    is_signed: bool,
+    raw_u64: u64
+) -> bool {
+    // Both unsigned and non-negative signed values fit in u32 iff raw_u64 <= u32::MAX
+    // (negative i64 values have bit 63 set, so raw_u64 > u32::MAX).
+    let _is_signed: bool = is_signed;
+    raw_u64 <= 4294967295u64
+}
+
+// Mirrors `assembly_returns::validate_hardware_entry`.
+public machine validate_hardware_entry(
+    input: HardwareEntryCheckInput,
+    control_effects: @[u8]
+) -> u8
+    terminates?
+{
+    transition !input.is_x86_64 {
+        true -> HW_ENTRY_ERR_ARCH,
+        _ -> {
+            transition input.layout_frame_bytes != 0u64 || input.layout_red_zone_bytes != 0u64 || input.callee_save_count != 0u64 || input.local_slot_count != 0u64
+                    || input.outgoing_abi_bytes != 0u64 {
+                true -> HW_ENTRY_ERR_FRAME_NONZERO,
+                _ -> {
+                    transition !input.recipe_is_x86 || input.recipe_frame_bytes != 0u64 || input.recipe_slot_count != 0u64 || input.recipe_probe_touches != 0u64 {
+                        true -> HW_ENTRY_ERR_RECIPE_NONZERO,
+                        _ -> scan_controls(control_effects, 0u64, false)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_controls(
+        effects: @[u8],
+        i: u64,
+        saw_stop: bool
+    ) -> u8
+        requires i <= effects.length
+        terminates?
+    {
+        transition i < effects.length {
+            true -> {
+                let eff: u8 = effects[i];
+                transition eff == CTRL_RETURN {
+                    true -> HW_ENTRY_ERR_ORDINARY_RETURN,
+                    _ -> scan_controls(effects, i + 1u64, saw_stop || eff == CTRL_PRIVILEGED_STOP)
+                }
+            },
+            _ ->
+                match saw_stop {
+                    true -> HW_ENTRY_OK,
+                    _ -> HW_ENTRY_ERR_NO_PRIVILEGED_STOP
+                }
+        }
+    }
+}

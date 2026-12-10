@@ -1,0 +1,150 @@
+use invariants.omg as inv;
+use physical_facts.omg as pf;
+
+public trait AllocateRegistersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_register_home_and_spill_invariants()
+    satisfies AllocateRegistersTests::run
+    crashes? Trap
+    terminates?
+{
+    // View masks: view 0 = bit 0 (x0), view 1 = bit 0 (w0, aliases x0!), view 2 = bit 1 (x1).
+    let masks: [u64; 3] = [1u64, 1u64, 2u64];
+    let ranges: [|inv|::LiveRangeRow; 2] = [
+        |inv|::LiveRangeRow { vreg: 0u32, is_live: true },
+        |inv|::LiveRangeRow { vreg: 1u32, is_live: true }
+    ];
+    let edges: [|inv|::InterferenceEdge; 1] = [|inv|::InterferenceEdge { lower: 0u32, higher: 1u32 }];
+    mutable assigned_buf: [|inv|::AssignedSlot; 4];
+
+    // Disjoint physical views pass.
+    let homes_ok: [|inv|::HomeAssignmentRow; 2] = [
+        |inv|::HomeAssignmentRow { vreg: 0u32, view_id: 0u32 },
+        |inv|::HomeAssignmentRow { vreg: 1u32, view_id: 2u32 }
+    ];
+    require_ok(|inv|::verify_function_register_homes(2u64, @masks[..], @homes_ok[..], @ranges[..], @edges[..], @mutable assigned_buf[..]).error == |inv|::INV_OK);
+
+    // Distinct view IDs sharing a physical unit (x0 vs w0) fail with INV_ERR_OVERLAPPING_REG.
+    let homes_alias: [|inv|::HomeAssignmentRow; 2] = [
+        |inv|::HomeAssignmentRow { vreg: 0u32, view_id: 0u32 },
+        |inv|::HomeAssignmentRow { vreg: 1u32, view_id: 1u32 }
+    ];
+    require_ok(|inv|::verify_function_register_homes(2u64, @masks[..], @homes_alias[..], @ranges[..], @edges[..], @mutable assigned_buf[..]).error == |inv|::INV_ERR_OVERLAPPING_REG);
+
+    // Missing live vreg home fails with INV_ERR_MISSING_HOME.
+    let homes_missing: [|inv|::HomeAssignmentRow; 1] = [|inv|::HomeAssignmentRow { vreg: 0u32, view_id: 0u32 }];
+    require_ok(|inv|::verify_function_register_homes(2u64, @masks[..], @homes_missing[..], @ranges[..], @edges[..], @mutable assigned_buf[..]).error == |inv|::INV_ERR_MISSING_HOME);
+
+    // Duplicate home fails with INV_ERR_DUPLICATE_HOME.
+    let homes_dup: [|inv|::HomeAssignmentRow; 2] = [
+        |inv|::HomeAssignmentRow { vreg: 0u32, view_id: 0u32 },
+        |inv|::HomeAssignmentRow { vreg: 0u32, view_id: 2u32 }
+    ];
+    require_ok(|inv|::verify_function_register_homes(2u64, @masks[..], @homes_dup[..], @ranges[..], @edges[..], @mutable assigned_buf[..]).error == |inv|::INV_ERR_DUPLICATE_HOME);
+
+    // Spill-slot disjointness.
+    mutable slot_buf: [|inv|::SpillSlotCell; 4];
+    let spills_ok: [|inv|::SpillSlotAssignment; 2] = [
+        |inv|::SpillSlotAssignment { vreg: 0u32, slot_id: 10u64 },
+        |inv|::SpillSlotAssignment { vreg: 1u32, slot_id: 20u64 }
+    ];
+    let spills_bad: [|inv|::SpillSlotAssignment; 2] = [
+        |inv|::SpillSlotAssignment { vreg: 0u32, slot_id: 10u64 },
+        |inv|::SpillSlotAssignment { vreg: 1u32, slot_id: 10u64 }
+    ];
+    require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_ok[..], @edges[..], @mutable slot_buf[..]).error == |inv|::INV_OK);
+    require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_bad[..], @edges[..], @mutable slot_buf[..]).error == |inv|::INV_ERR_OVERLAPPING_SPILL);
+}
+
+public machine test_frame_layout_and_physical_facts()
+    satisfies AllocateRegistersTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable sort_buf: [|inv|::FrameSlotInterval; 8];
+
+    // Sorted disjoint layout passes via O(S) fast path.
+    let sorted_ok: [|inv|::FrameSlotInterval; 3] = [
+        |inv|::FrameSlotInterval { slot_id: 1u64, offset: 0u64, size: 8u64 },
+        |inv|::FrameSlotInterval { slot_id: 2u64, offset: 8u64, size: 0u64 },
+        |inv|::FrameSlotInterval { slot_id: 3u64, offset: 8u64, size: 16u64 }
+    ];
+    require_ok(|inv|::verify_frame_layout_disjointness(32u64, @sorted_ok[..], @mutable sort_buf[..]).error == |inv|::INV_OK);
+
+    // Unsorted overlapping layout caught after fallback sort.
+    let unsorted_ov: [|inv|::FrameSlotInterval; 2] = [
+        |inv|::FrameSlotInterval { slot_id: 2u64, offset: 4u64, size: 8u64 },
+        |inv|::FrameSlotInterval { slot_id: 1u64, offset: 0u64, size: 8u64 }
+    ];
+    require_ok(|inv|::verify_frame_layout_disjointness(32u64, @unsorted_ov[..], @mutable sort_buf[..]).error == |inv|::INV_ERR_OVERLAPPING_FRAME);
+
+    // Out-of-bounds error takes precedence over an earlier overlap.
+    let ov_then_oob: [|inv|::FrameSlotInterval; 3] = [
+        |inv|::FrameSlotInterval { slot_id: 1u64, offset: 0u64, size: 8u64 },
+        |inv|::FrameSlotInterval { slot_id: 2u64, offset: 4u64, size: 8u64 },
+        |inv|::FrameSlotInterval { slot_id: 3u64, offset: 24u64, size: 16u64 }
+    ];
+    require_ok(|inv|::verify_frame_layout_disjointness(32u64, @ov_then_oob[..], @mutable sort_buf[..]).error == |inv|::INV_ERR_SLOT_OUT_OF_BOUNDS);
+
+    // Temporary stack bounds, port write provenance, and hardware entry checks.
+    let t_insts: [|pf|::TempStackInstRow; 3] = [
+        |pf|::TempStackInstRow { is_temp_bytes: false, byte_count: 64u32 },
+        |pf|::TempStackInstRow { is_temp_bytes: true, byte_count: 16u32 },
+        |pf|::TempStackInstRow { is_temp_bytes: true, byte_count: 24u32 }
+    ];
+    require_ok(|pf|::function_temporary_stack_bound(@t_insts[..]) == 24u32);
+
+    let pw_ok: [|pf|::PortWriteCandidateRow; 2] = [
+        |pf|::PortWriteCandidateRow { is_port_write: false, provenance_op_count: 0u32 },
+        |pf|::PortWriteCandidateRow { is_port_write: true, provenance_op_count: 1u32 }
+    ];
+    let pw_bad: [|pf|::PortWriteCandidateRow; 1] = [|pf|::PortWriteCandidateRow { is_port_write: true, provenance_op_count: 2u32 }];
+    require_ok(|pf|::validate_port_write_provenance(@pw_ok[..]));
+    require_ok(!|pf|::validate_port_write_provenance(@pw_bad[..]));
+
+    require_ok(|pf|::is_zero_extended_u32_literal(false, 4294967295u64));
+    require_ok(!|pf|::is_zero_extended_u32_literal(true, 18446744073709551615u64));
+
+    let hw_ok_in: |pf|::HardwareEntryCheckInput = |pf|::HardwareEntryCheckInput {
+        is_x86_64: true,
+        layout_frame_bytes: 0u64,
+        layout_red_zone_bytes: 0u64,
+        callee_save_count: 0u64,
+        local_slot_count: 0u64,
+        outgoing_abi_bytes: 0u64,
+        recipe_is_x86: true,
+        recipe_frame_bytes: 0u64,
+        recipe_slot_count: 0u64,
+        recipe_probe_touches: 0u64
+    };
+    let eff_ok: [u8; 2] = [|pf|::CTRL_OTHER, |pf|::CTRL_PRIVILEGED_STOP];
+    let eff_ret: [u8; 2] = [|pf|::CTRL_PRIVILEGED_STOP, |pf|::CTRL_RETURN];
+    let eff_none: [u8; 1] = [|pf|::CTRL_OTHER];
+    require_ok(|pf|::validate_hardware_entry(hw_ok_in, @eff_ok[..]) == |pf|::HW_ENTRY_OK);
+    require_ok(|pf|::validate_hardware_entry(hw_ok_in, @eff_ret[..]) == |pf|::HW_ENTRY_ERR_ORDINARY_RETURN);
+    require_ok(|pf|::validate_hardware_entry(hw_ok_in, @eff_none[..]) == |pf|::HW_ENTRY_ERR_NO_PRIVILEGED_STOP);
+}

@@ -6,6 +6,20 @@ use selected_instructions::{
 };
 use semantic_vocabulary::IntegerValue;
 
+fn find_by_machine<T>(
+    rows: &[T],
+    machine: semantic_vocabulary::MachineId,
+    key: impl Fn(&T) -> semantic_vocabulary::MachineId,
+) -> Option<&T> {
+    if let Some(index) = (machine.get() as usize).checked_sub(1)
+        && let Some(row) = rows.get(index)
+        && key(row) == machine
+    {
+        return Some(row);
+    }
+    rows.iter().find(|row| key(row) == machine)
+}
+
 pub(super) fn validate(frame: &crate::PhysicalFrameProgram) -> Result<(), &'static str> {
     let program = &frame.instructions;
     for obligation in program.contracts.function_abis().iter() {
@@ -26,12 +40,10 @@ pub(super) fn validate(frame: &crate::PhysicalFrameProgram) -> Result<(), &'stat
             .model()
             .view_named(view.name())
             .ok_or("checked assembly result register is missing from the physical model")?;
-        let protocol = frame
-            .protocols
-            .functions()
-            .iter()
-            .find(|row| row.machine == obligation.machine)
-            .ok_or("checked assembly return has no physical frame recipe")?;
+        let protocol = find_by_machine(frame.protocols.functions(), obligation.machine, |row| {
+            row.machine
+        })
+        .ok_or("checked assembly return has no physical frame recipe")?;
         use physical_recipes::frame_protocol::FrameRecipe;
         let bytes = match protocol.recipe() {
             FrameRecipe::X86(recipe) => recipe.frame_size_bytes(),
@@ -149,10 +161,7 @@ fn validate_hardware_entry(
     if layout_plan.target.architecture != target::Architecture::X86_64 {
         return Err("exact-control hardware-entry assembly requires an x86-64 target");
     }
-    let layout = layout_plan
-        .functions
-        .iter()
-        .find(|row| row.machine == machine)
+    let layout = find_by_machine(&layout_plan.functions, machine, |row| row.machine)
         .ok_or("exact-control hardware-entry assembly has no frame layout")?;
     if layout.frame_size_bytes != 0
         || layout.red_zone_resident_bytes != 0
@@ -164,11 +173,7 @@ fn validate_hardware_entry(
             "exact-control hardware-entry assembly cannot introduce a compiler-allocated stack frame or callee-save slots",
         );
     }
-    let protocol = frame
-        .protocols
-        .functions()
-        .iter()
-        .find(|row| row.machine == machine)
+    let protocol = find_by_machine(frame.protocols.functions(), machine, |row| row.machine)
         .ok_or("exact-control hardware-entry assembly has no physical frame recipe")?;
     use physical_recipes::frame_protocol::FrameRecipe;
     let FrameRecipe::X86(recipe) = protocol.recipe() else {
