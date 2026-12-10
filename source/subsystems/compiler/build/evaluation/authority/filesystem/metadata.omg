@@ -144,26 +144,24 @@ machine rfind_slash(
 ) -> u64
     terminates?
 {
-    scan(s, 0, s.length)
+    scan(s, s.length)
 
     machine scan(
         bytes: @[u8],
-        i: u64,
-        last: u64
+        rem: u64
     ) -> u64
-        requires i <= bytes.length
-        requires last <= bytes.length
+        requires rem <= bytes.length
         terminates?
     {
-        transition i < bytes.length {
+        transition rem > 0 {
             true -> {
-                let next_last: u64 = match bytes[i] == 47u8 {
-                    true -> i,
-                    _ -> last
-                };
-                scan(bytes, i + 1, next_last)
+                let idx: u64 = rem - 1;
+                match bytes[idx] == 47u8 {
+                    true -> idx,
+                    _ -> scan(bytes, idx)
+                }
             },
-            _ -> last
+            _ -> bytes.length
         }
     }
 }
@@ -212,6 +210,12 @@ public machine lookup_metadata_row(
     }
 }
 
+data ParentCheckResult [copy] {
+    code: u8;
+    has_parent: bool;
+    parent_idx: u64;
+}
+
 // Validates a strictly canonical-byte-sorted `CanonicalFilesystemMetadataIndex` row table.
 public machine validate_metadata_index(
     policy_version: u32,
@@ -228,16 +232,87 @@ public machine validate_metadata_index(
                 _ ->
                     match rows.length == 0 {
                         true -> META_MISSING_ROOT_DIRECTORY,
-                        _ -> check_rows(rows, paths, 0, 0)
+                        _ -> check_rows(rows, paths, 0, 0, false, 0)
                     }
             }
+    }
+
+    machine parent_matches_cached(
+        rs: @[MetadataRowRef],
+        ps: @[u8],
+        i: u64,
+        has_cached: bool,
+        cached_idx: u64,
+        parent: @[u8]
+    ) -> bool
+        requires i <= rs.length
+        terminates?
+    {
+        match has_cached && cached_idx < i {
+            true -> {
+                let c: MetadataRowRef = rs[cached_idx];
+                match c.path_start <= ps.length && c.path_len <= ps.length - c.path_start && c.path_start <= U64_MAX - c.path_len {
+                    true -> cmp_bytes(@ps[c.path_start..c.path_start + c.path_len], parent) == 0i8,
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine verify_parent(
+        rs: @[MetadataRowRef],
+        ps: @[u8],
+        i: u64,
+        p: @[u8],
+        has_cached: bool,
+        cached_idx: u64
+    ) -> ParentCheckResult
+        requires i <= rs.length
+        terminates?
+    {
+        let sep: u64 = rfind_slash(p);
+        match sep < p.length {
+            true -> {
+                let parent: @[u8] = @p[0..sep];
+                match parent_matches_cached(rs, ps, i, has_cached, cached_idx, parent) {
+                    true -> ParentCheckResult { code: META_OK, has_parent: true, parent_idx: cached_idx },
+                    _ -> {
+                        let lk: RowLookupResult = lookup_metadata_row(@rs[0..i], ps, parent);
+                        match lk.found && lk.index < i {
+                            true ->
+                                match rs[lk.index].kind == ROW_DIRECTORY {
+                                    true -> ParentCheckResult { code: META_OK, has_parent: true, parent_idx: lk.index },
+                                    _ -> ParentCheckResult {
+                                            code: META_PARENT_IS_NOT_DIRECTORY,
+                                            has_parent: false,
+                                            parent_idx: 0
+                                        }
+                                },
+                            _ -> ParentCheckResult {
+                                    code: META_MISSING_PARENT_DIRECTORY,
+                                    has_parent: false,
+                                    parent_idx: 0
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> ParentCheckResult {
+                    code: META_OK,
+                    has_parent: has_cached,
+                    parent_idx: cached_idx
+                }
+        }
     }
 
     machine check_rows(
         rs: @[MetadataRowRef],
         ps: @[u8],
         i: u64,
-        total_path_bytes: u64
+        total_path_bytes: u64,
+        has_cached_parent: bool,
+        cached_parent_idx: u64
     ) -> u8
         requires rs.length > 0
         requires i <= rs.length
@@ -260,7 +335,7 @@ public machine validate_metadata_index(
                                                         match p.length == 0 {
                                                             true ->
                                                                 match r.kind == ROW_DIRECTORY {
-                                                                    true -> check_rows(rs, ps, 1, total_path_bytes),
+                                                                    true -> check_rows(rs, ps, 1, total_path_bytes, false, 0),
                                                                     _ -> META_ROOT_IS_NOT_DIRECTORY
                                                                 },
                                                             _ -> META_MISSING_ROOT_DIRECTORY
@@ -271,24 +346,25 @@ public machine validate_metadata_index(
                                                             true ->
                                                                 match cmp_bytes(@ps[prev.path_start..prev.path_start + prev.path_len], p) < 0i8 {
                                                                     true -> {
-                                                                        let sep: u64 = rfind_slash(p);
-                                                                        let parent_ok: u8 = match sep < p.length {
-                                                                            true -> {
-                                                                                let lk: RowLookupResult = lookup_metadata_row(@rs[0..i], ps, @p[0..sep]);
-                                                                                match lk.found && lk.index < i {
-                                                                                    true ->
-                                                                                        match rs[lk.index].kind == ROW_DIRECTORY {
-                                                                                            true -> META_OK,
-                                                                                            _ -> META_PARENT_IS_NOT_DIRECTORY
-                                                                                        },
-                                                                                    _ -> META_MISSING_PARENT_DIRECTORY
-                                                                                }
-                                                                            },
-                                                                            _ -> META_OK
-                                                                        };
-                                                                        match parent_ok == META_OK {
-                                                                            true -> check_rows(rs, ps, i + 1, total_path_bytes + p.length),
-                                                                            _ -> parent_ok
+                                                                        let pr: ParentCheckResult = verify_parent(
+                                                                            rs,
+                                                                            ps,
+                                                                            i,
+                                                                            p,
+                                                                            has_cached_parent,
+                                                                            cached_parent_idx
+                                                                        );
+                                                                        match pr.code == META_OK {
+                                                                            true ->
+                                                                                check_rows(
+                                                                                    rs,
+                                                                                    ps,
+                                                                                    i + 1,
+                                                                                    total_path_bytes + p.length,
+                                                                                    pr.has_parent,
+                                                                                    pr.parent_idx
+                                                                                ),
+                                                                            _ -> pr.code
                                                                         }
                                                                     },
                                                                     _ -> META_DUPLICATE_OR_UNSORTED_PATH

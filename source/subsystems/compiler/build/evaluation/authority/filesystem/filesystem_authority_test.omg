@@ -99,9 +99,9 @@ public machine test_metadata_index_and_staging()
     crashes? Trap
     terminates?
 {
-    // Valid metadata index: "", "kit", "kit/api.omg"
-    let paths: [u8; 14] = "kitkit/api.omg";
-    let rows: [|md|::MetadataRowRef; 3] = [
+    // Valid metadata index: "", "kit", "kit/api.omg", "kit/sub", "kit/sub/a.omg", "kit/sub/b.omg"
+    let paths: [u8; 47] = "kitkit/api.omgkit/subkit/sub/a.omgkit/sub/b.omg";
+    let rows: [|md|::MetadataRowRef; 6] = [
         |md|::MetadataRowRef {
             path_start: 0,
             path_len: 0,
@@ -122,15 +122,39 @@ public machine test_metadata_index_and_staging()
             kind: |md|::ROW_FILE,
             executable: false,
             logical_byte_length: 31
+        },
+        |md|::MetadataRowRef {
+            path_start: 14,
+            path_len: 7,
+            kind: |md|::ROW_DIRECTORY,
+            executable: false,
+            logical_byte_length: 0
+        },
+        |md|::MetadataRowRef {
+            path_start: 21,
+            path_len: 13,
+            kind: |md|::ROW_FILE,
+            executable: false,
+            logical_byte_length: 10
+        },
+        |md|::MetadataRowRef {
+            path_start: 34,
+            path_len: 13,
+            kind: |md|::ROW_FILE,
+            executable: false,
+            logical_byte_length: 20
         }
     ];
     require_true(|md|::validate_metadata_index(1u32, @rows[..], @paths[..]) == |md|::META_OK);
     require_true(|md|::validate_metadata_index(2u32, @rows[..], @paths[..]) == |md|::META_UNSUPPORTED_POLICY);
 
-    // Lookup finds "kit/api.omg" at index 2
+    // Lookup finds "kit/api.omg" at index 2 and "kit/sub/b.omg" at index 5
     let q_file: [u8; 11] = "kit/api.omg";
     let lk: |md|::RowLookupResult = |md|::lookup_metadata_row(@rows[..], @paths[..], @q_file[..]);
     require_true(lk.found && lk.index == 2);
+    let q_sib: [u8; 13] = "kit/sub/b.omg";
+    let lk_sib: |md|::RowLookupResult = |md|::lookup_metadata_row(@rows[..], @paths[..], @q_sib[..]);
+    require_true(lk_sib.found && lk_sib.index == 5);
 
     // Reject missing parent directory
     let no_parent: [|md|::MetadataRowRef; 2] = [rows[0], rows[2]];

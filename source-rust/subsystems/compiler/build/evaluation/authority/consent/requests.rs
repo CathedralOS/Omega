@@ -456,30 +456,25 @@ mod tests {
         let mut writer = RecordWriter::new(RecordLimits::default());
         v4.write(&mut writer).unwrap();
         let mut bytes = writer.finish();
-        assert_eq!(
-            bytes,
-            [
-                0, 4, 0, 0, 0, 0, 0, 0, 0, 127, 0, 0, 1, 0x90, 0x1f, 0x00, 0x02
-            ]
-        );
+        assert_eq!(bytes, [0, 4, 127, 0, 0, 1, 0x90, 0x1f, 0x00, 0x02]);
         let mut reader = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
         assert_eq!(BuildNetworkPeer::read(&mut reader).unwrap(), v4);
         reader.finish().unwrap();
 
         // Reject forged unspecified IPv4 over the wire.
-        bytes[9] = 0;
-        bytes[12] = 0;
+        bytes[2] = 0;
+        bytes[5] = 0;
         let mut forged = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
         assert!(BuildNetworkPeer::read(&mut forged).is_err());
 
-        // IPv6 wire round-trip (37 bytes) and truncation rejection.
+        // IPv6 wire round-trip (30 bytes: tag + 1-byte varint len 16 + 16 octets + port + flowinfo + scope_id + max_datagram) and truncation rejection.
         let v6_addr = std::net::SocketAddrV6::new(std::net::Ipv6Addr::LOCALHOST, 9000, 0, 7);
         let v6 =
             BuildNetworkPeer::new(v6_addr.into(), BuildNetworkPeer::MAX_DATAGRAM_BYTES).unwrap();
         let mut writer = RecordWriter::new(RecordLimits::default());
         v6.write(&mut writer).unwrap();
         let v6_bytes = writer.finish();
-        assert_eq!(v6_bytes.len(), 37);
+        assert_eq!(v6_bytes.len(), 30);
         let mut reader = RecordReader::<()>::new(&v6_bytes, RecordLimits::default()).unwrap();
         assert_eq!(BuildNetworkPeer::read(&mut reader).unwrap(), v6);
         reader.finish().unwrap();
