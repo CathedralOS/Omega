@@ -39,46 +39,59 @@ fn read_bytes(cursor: &mut Cursor<'_>) -> io::Result<Vec<u8>> {
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) fn encode_request(request: &SupervisorRequest) -> Vec<u8> {
+pub(super) fn encode_request_parts<'a, A, I, O>(
+    arguments: A,
+    inputs: I,
+    outputs: O,
+    observation_socket: i32,
+    admission_probe: bool,
+) -> Vec<u8>
+where
+    A: ExactSizeIterator<Item = &'a [u8]> + Clone,
+    I: ExactSizeIterator<Item = &'a [u8]> + Clone,
+    O: ExactSizeIterator<Item = &'a [u8]> + Clone,
+{
     let exact_len = REQUEST_MAGIC.len()
         + 4
         + 4
-        + request
-            .arguments
-            .iter()
-            .map(|arg| 4 + arg.len())
-            .sum::<usize>()
+        + arguments.clone().map(|arg| 4 + arg.len()).sum::<usize>()
         + 4
-        + request
-            .inputs
-            .iter()
-            .map(|input| 4 + input.len())
-            .sum::<usize>()
+        + inputs.clone().map(|input| 4 + input.len()).sum::<usize>()
         + 4
-        + request
-            .outputs
-            .iter()
+        + outputs
+            .clone()
             .map(|output| 4 + output.len())
             .sum::<usize>()
         + 4
         + 1;
     let mut out = Vec::with_capacity(exact_len);
     codec_bytes::encode_header(&mut out, REQUEST_MAGIC, IPC_VERSION);
-    codec_bytes::push_count_u32(&mut out, request.arguments.len());
-    for arg in &request.arguments {
-        push_bytes(&mut out, arg.as_bytes());
+    codec_bytes::push_count_u32(&mut out, arguments.len());
+    for arg in arguments {
+        push_bytes(&mut out, arg);
     }
-    codec_bytes::push_count_u32(&mut out, request.inputs.len());
-    for input in &request.inputs {
+    codec_bytes::push_count_u32(&mut out, inputs.len());
+    for input in inputs {
         push_bytes(&mut out, input);
     }
-    codec_bytes::push_count_u32(&mut out, request.outputs.len());
-    for output in &request.outputs {
+    codec_bytes::push_count_u32(&mut out, outputs.len());
+    for output in outputs {
         push_bytes(&mut out, output);
     }
-    codec_bytes::push_encoded(&mut out, request.observation_socket.to_le_bytes());
-    out.push(u8::from(request.admission_probe));
+    codec_bytes::push_encoded(&mut out, observation_socket.to_le_bytes());
+    out.push(u8::from(admission_probe));
     out
+}
+
+#[cfg(test)]
+pub(super) fn encode_request(request: &SupervisorRequest) -> Vec<u8> {
+    encode_request_parts(
+        request.arguments.iter().map(String::as_bytes),
+        request.inputs.iter().map(Vec::as_slice),
+        request.outputs.iter().map(Vec::as_slice),
+        request.observation_socket,
+        request.admission_probe,
+    )
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
