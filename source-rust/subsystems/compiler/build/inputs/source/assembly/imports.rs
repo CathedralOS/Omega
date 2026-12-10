@@ -94,9 +94,7 @@ pub(super) fn load_source_frontiers(
             SourceRouting::Query(inputs) => inputs.validate_frontier(frontier, source_storage)?,
             _ => frontier,
         };
-        for (path, scope) in &frontier {
-            imports.enqueue(source_storage.operator_family_sources(path, *scope, catalogue)?)?;
-        }
+        imports.enqueue(source_storage.operator_family_sources_for_frontier(&frontier, catalogue)?)?;
         let loaded = crate::source::source_loading::load_source_files(
             frontier,
             &source_storage.filesystem,
@@ -199,6 +197,13 @@ pub(super) fn parse_admitted(
         {
             *slot = Some(std::sync::Arc::clone(&entry.syntax));
         } else if let Some(unit) = catalogue.take_parse(&file.path, &file.source) {
+            *slot = Some(unit);
+        } else if let Some(unit) =
+            crate::source::source_imports::parsed_unit_table::lookup_parsed_unit(
+                &file.path,
+                &file.source,
+            )
+        {
             *slot = Some(unit);
         }
     }

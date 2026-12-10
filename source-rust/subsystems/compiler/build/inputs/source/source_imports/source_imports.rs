@@ -23,6 +23,7 @@ mod frontier;
 mod generated;
 mod import_queue;
 mod logical;
+pub(crate) mod parsed_unit_table;
 #[path = "package_selection/package_selection.rs"]
 mod package_selection;
 #[path = "build_library/paths.rs"]

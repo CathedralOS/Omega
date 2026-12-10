@@ -17,6 +17,7 @@ Provenance:
 use diagnostics::Diagnostic;
 use source_admission::SourceFile;
 use source_admission::SourceOrigin;
+use worker_budget::prelude::*;
 
 mod checked_sources;
 pub use checked_sources::{BuildSourceCustody, CheckedSourceCustody};
@@ -138,17 +139,37 @@ pub(crate) fn derive_consumed_source_units<'source>(
     }
 
     let mut observed_generated = vec![false; generated_sources.len()];
-    let mut units = sources
-        .into_iter()
-        .map(|source| {
-            let generated = generated_by_id.find(source.source_id);
-            if let Some((position, generated)) = generated {
-                validate_generated_source_join(source, generated)?;
-                observed_generated[position] = true;
-            }
-            consumed_source_unit(source, generated.is_some())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let source_refs: Vec<&'source SourceFile> = sources.into_iter().collect();
+    let compute_unit = |source: &&'source SourceFile| {
+        let generated = generated_by_id.find(source.source_id);
+        let position = if let Some((position, generated)) = generated {
+            validate_generated_source_join(source, generated)?;
+            Some(position)
+        } else {
+            None
+        };
+        let unit = consumed_source_unit(source, position.is_some())?;
+        Ok::<_, Vec<Diagnostic>>((position, unit))
+    };
+    let computed: Vec<(Option<usize>, ConsumedSourceUnit)> =
+        if source_refs.len() >= 16 && worker_budget::current_workers() > 1 {
+            source_refs
+                .par_iter()
+                .map(compute_unit)
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            source_refs
+                .iter()
+                .map(compute_unit)
+                .collect::<Result<Vec<_>, _>>()?
+        };
+    let mut units = Vec::with_capacity(computed.len());
+    for (position, unit) in computed {
+        if let Some(position) = position {
+            observed_generated[position] = true;
+        }
+        units.push(unit);
+    }
     if observed_generated.contains(&false) {
         return Err(vec![
             Diagnostic::error(

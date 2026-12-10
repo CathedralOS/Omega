@@ -10,53 +10,103 @@ use super::{PackageBuildHandoff, PackageCompilationInputs};
 use crate::build_declarations::DependencyPurpose;
 use diagnostics::Diagnostic;
 use retained_product_selections::{RetainedProductApplication, RetainedProviderSelection};
+use semantic_vocabulary::PackageKeyIdentity;
 use source_admission::RetainedDeclaration;
 use source_admission::SourceOrigin;
 use source_admission::SourceResolutionStratum;
 use source_symbol_table::source_inputs::SourceMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct AdmittedSourceKey {
+    bundle_package: PackageKeyIdentity,
+    origin: SourceOrigin,
+    package_identity: Option<PackageKeyIdentity>,
+    resolution_stratum: u8,
+    path: PathBuf,
+    package_root: PathBuf,
+    source_ptr: usize,
+    source_len: usize,
+}
+
+const fn resolution_stratum_tag(stratum: SourceResolutionStratum) -> u8 {
+    match stratum {
+        SourceResolutionStratum::Base => 0,
+        SourceResolutionStratum::CurrentActivationExtension => 1,
+        SourceResolutionStratum::DependencyActivationExtension => 2,
+    }
+}
+
+#[derive(Default)]
+pub(super) struct VerifiedSourceTable {
+    verified: HashMap<AdmittedSourceKey, (PathBuf, PathBuf, SourceResolutionStratum)>,
+}
 
 impl PackageCompilationInputs {
     pub(crate) fn product_selection_source_seeds(
         &self,
         loaded_sources: Option<&SourceMap>,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
+        let selected_index = loaded_sources.map(|sources| {
+            let mut packages = HashSet::new();
+            let mut paths = HashSet::new();
+            for file in sources.selected_files() {
+                if let Some(identity) = file.package_identity {
+                    packages.insert(identity);
+                }
+                paths.insert(file.path.as_path());
+            }
+            (packages, paths)
+        });
+        let mut verified_sources = VerifiedSourceTable::default();
         let mut paths = Vec::new();
         for (scope, bundle) in self.dependency_build_handoff_instances() {
             if scope != DependencyPurpose::Product {
                 continue;
             }
             self.admit_provider_activation(bundle)?;
-            let package_sliced = loaded_sources.is_some_and(|sources| {
-                sources
-                    .selected_files()
-                    .any(|file| file.package_identity == Some(bundle.package()))
-            });
+            let package_sliced = selected_index
+                .as_ref()
+                .is_some_and(|(packages, _)| packages.contains(&bundle.package()));
             for declaration in bundle.native_declarations() {
-                let anchor =
-                    self.admit_retained_product_declaration(bundle, &declaration.requirement)?;
-                if anchor.source().resolution_stratum == SourceResolutionStratum::Base {
+                let source = self.admit_retained_product_source_indexed(
+                    bundle,
+                    declaration.requirement.source(),
+                    &mut verified_sources,
+                )?;
+                if source.resolution_stratum == SourceResolutionStratum::Base {
                     let reached = !package_sliced
                         || declaration.dependency_alias.is_some()
-                        || loaded_sources.is_none_or(|sources| {
-                            sources
-                                .selected_files()
-                                .any(|file| file.path == anchor.source().path)
-                        });
+                        || selected_index
+                            .as_ref()
+                            .is_none_or(|(_, selected_paths)| {
+                                selected_paths.contains(source.path.as_path())
+                            });
                     if reached {
-                        paths.push(anchor.source().path.clone());
+                        paths.push(source.path);
                         if let Some(application) = &declaration.application {
-                            let application =
-                                self.admit_retained_product_application(bundle, application)?;
-                            for span in application.declaration_spans() {
+                            let mut needed = application
+                                .declaration_spans()
+                                .map(|span| span.source_id)
+                                .collect::<Vec<_>>();
+                            needed.sort_unstable_by_key(|id| id.0);
+                            needed.dedup();
+                            for source_id in needed {
                                 let file =
-                                    application.sources.get(span.source_id).ok_or_else(|| {
+                                    application.sources.get(source_id).ok_or_else(|| {
                                         vec![Diagnostic::error(
                                             "internal compiler error: native application has a foreign source location",
                                         ).with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid)]
                                     })?;
-                                if file.resolution_stratum == SourceResolutionStratum::Base {
-                                    paths.push(file.path.clone());
+                                let admitted_file = self.admit_retained_product_source_indexed(
+                                    bundle,
+                                    file,
+                                    &mut verified_sources,
+                                )?;
+                                if admitted_file.resolution_stratum == SourceResolutionStratum::Base
+                                {
+                                    paths.push(admitted_file.path);
                                 }
                             }
                         }
@@ -70,7 +120,13 @@ impl PackageCompilationInputs {
                     )]
                 })?
             {
-                paths.extend(defaults.reached_source_seeds(self, loaded_sources)?);
+                let selected_paths = selected_index.as_ref().map(|(_, paths)| paths);
+                paths.extend(defaults.reached_source_seeds(
+                    self,
+                    package_sliced,
+                    selected_paths,
+                    &mut verified_sources,
+                )?);
             }
         }
         paths.sort();
@@ -157,10 +213,11 @@ impl PackageCompilationInputs {
         Ok(())
     }
 
-    pub(crate) fn admit_retained_product_declaration(
+    pub(super) fn admit_retained_product_declaration_indexed(
         &self,
         bundle: &PackageBuildHandoff,
         anchor: &RetainedDeclaration,
+        verified_sources: &mut VerifiedSourceTable,
     ) -> Result<RetainedDeclaration, Vec<Diagnostic>> {
         let refuse = |reason: String| {
             vec![
@@ -168,15 +225,20 @@ impl PackageCompilationInputs {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
             ]
         };
-        let source = self.admit_retained_product_source(bundle, anchor.source())?;
+        let source = self.admit_retained_product_source_indexed(
+            bundle,
+            anchor.source(),
+            verified_sources,
+        )?;
         RetainedDeclaration::from_retained_parts(source, anchor.span(), anchor.kind())
             .map_err(|reason| refuse(reason.into()))
     }
 
-    pub(super) fn admit_retained_product_application(
+    pub(super) fn admit_retained_product_application_indexed(
         &self,
         bundle: &PackageBuildHandoff,
         application: &RetainedProductApplication,
+        verified_sources: &mut VerifiedSourceTable,
     ) -> Result<RetainedProductApplication, Vec<Diagnostic>> {
         let mut admitted = application.clone();
         let mut needed = application
@@ -193,13 +255,49 @@ impl PackageCompilationInputs {
                     .binary_search_by_key(&file.source_id.0, |id| id.0)
                     .is_ok()
                 {
-                    self.admit_retained_product_source(bundle, file)
+                    self.admit_retained_product_source_indexed(bundle, file, verified_sources)
                 } else {
                     Ok(file.clone())
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
         admitted.sources = std::sync::Arc::new(SourceMap::from_files(files));
+        Ok(admitted)
+    }
+
+    pub(super) fn admit_retained_product_source_indexed(
+        &self,
+        bundle: &PackageBuildHandoff,
+        original: &source_admission::SourceFile,
+        verified_sources: &mut VerifiedSourceTable,
+    ) -> Result<source_admission::SourceFile, Vec<Diagnostic>> {
+        let key = AdmittedSourceKey {
+            bundle_package: bundle.package(),
+            origin: original.origin,
+            package_identity: original.package_identity,
+            resolution_stratum: resolution_stratum_tag(original.resolution_stratum),
+            path: original.path.clone(),
+            package_root: original.package_root.clone(),
+            source_ptr: original.source.as_ptr() as usize,
+            source_len: original.source.len(),
+        };
+        if let Some((path, package_root, resolution_stratum)) = verified_sources.verified.get(&key)
+        {
+            let mut source = original.clone();
+            source.path = path.clone();
+            source.package_root = package_root.clone();
+            source.resolution_stratum = *resolution_stratum;
+            return Ok(source);
+        }
+        let admitted = self.admit_retained_product_source(bundle, original)?;
+        verified_sources.verified.insert(
+            key,
+            (
+                admitted.path.clone(),
+                admitted.package_root.clone(),
+                admitted.resolution_stratum,
+            ),
+        );
         Ok(admitted)
     }
 

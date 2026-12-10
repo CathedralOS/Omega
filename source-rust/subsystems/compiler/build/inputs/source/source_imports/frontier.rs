@@ -248,18 +248,30 @@ impl SourceStorage {
         let Ok(source) = self.filesystem.read_to_string(path) else {
             return false;
         };
+        if let Some(retained) = super::parsed_unit_table::lookup_parsed_unit(path, &source) {
+            return retained.free_machines("build").next().is_some();
+        }
         let unit = source_admission::LoadedSource {
             source_id: source_text::SourceId(usize::MAX),
             path: path.to_path_buf(),
-            source,
+            source: std::sync::Arc::clone(&source),
             origin: None,
             scope: source_provenance::DependencyScope::Build,
         };
-        source_compiler::SourceInput([unit].into_iter().collect())
+        let Some(parsed) = source_compiler::SourceInput([unit].into_iter().collect())
             .into_parsed_units(&mut artifacts::compile_timings::CompileTimings::default())
             .ok()
             .and_then(|mut units| units.pop())
-            .is_some_and(|syntax| syntax.free_machines("build").next().is_some())
+        else {
+            return false;
+        };
+        let is_entry = parsed.free_machines("build").next().is_some();
+        super::parsed_unit_table::retain_parsed_units(vec![(
+            path.to_path_buf(),
+            source,
+            std::sync::Arc::new(parsed),
+        )]);
+        is_entry
     }
 
     /// A named Product checks every declaration owned by its subject, including
@@ -301,28 +313,50 @@ impl SourceStorage {
 
     /// Operator families belong to the owning package. An ordinary declaration
     /// in a different file enters through its own import.
+    pub(crate) fn operator_family_sources_for_frontier(
+        &mut self,
+        frontier: &[(PathBuf, source_provenance::DependencyScope)],
+        catalogue: &mut source_compiler::CompilationSources,
+    ) -> Result<Vec<(PathBuf, source_provenance::DependencyScope)>, Vec<Diagnostic>> {
+        let mut nested_by_root = std::collections::HashMap::<PathBuf, Vec<PathBuf>>::new();
+        let mut discovered = Vec::new();
+        for (path, scope) in frontier {
+            if *scope != source_provenance::DependencyScope::Product {
+                continue;
+            }
+            let (root, _, origin) = self.source_metadata(path, None);
+            if origin == source_admission::SourceOrigin::Toolchain
+                || self
+                    .core_capture
+                    .as_ref()
+                    .is_some_and(|core| core.canonical_live_root() == root)
+            {
+                continue;
+            }
+            let excluded = nested_by_root
+                .entry(root.clone())
+                .or_insert_with(|| self.nested_package_roots(&root))
+                .clone();
+            let paths = self.package_roots.operator_family_sources(
+                &root,
+                path,
+                &self.filesystem,
+                excluded,
+                catalogue,
+            )?;
+            discovered.extend(paths.into_iter().map(|found| (found, *scope)));
+        }
+        Ok(discovered)
+    }
+
+    #[cfg(test)]
     pub(crate) fn operator_family_sources(
         &mut self,
         path: &Path,
         scope: source_provenance::DependencyScope,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Vec<(PathBuf, source_provenance::DependencyScope)>, Vec<Diagnostic>> {
-        if scope != source_provenance::DependencyScope::Product {
-            return Ok(Vec::new());
-        }
-        let (root, _, origin) = self.source_metadata(path, None);
-        if origin == source_admission::SourceOrigin::Toolchain
-            || self
-                .core_capture
-                .as_ref()
-                .is_some_and(|core| core.canonical_live_root() == root)
-        {
-            return Ok(Vec::new());
-        }
-        let excluded = self.nested_package_roots(&root);
-        self.package_roots
-            .operator_family_sources(&root, path, &self.filesystem, excluded, catalogue)
-            .map(|paths| paths.into_iter().map(|path| (path, scope)).collect())
+        self.operator_family_sources_for_frontier(&[(path.to_path_buf(), scope)], catalogue)
     }
 
     pub fn prepare(
