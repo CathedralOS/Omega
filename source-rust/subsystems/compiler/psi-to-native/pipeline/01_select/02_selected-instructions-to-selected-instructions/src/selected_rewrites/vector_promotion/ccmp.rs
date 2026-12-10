@@ -37,7 +37,6 @@ struct ChainMeta {
 
 #[derive(Clone, Copy)]
 struct ActiveBoolChain {
-    vreg: VirtualRegisterId,
     mat_idx: usize,
     first_idx: usize,
     last_idx: usize,
@@ -99,8 +98,14 @@ const fn is_ccmp(kind: SelectedInstructionKind) -> bool {
     )
 }
 
-fn is_simple_inst(inst: &SelectedInstruction, mem_access_insts: &[SelectedInstructionId]) -> bool {
-    (mem_access_insts.is_empty() || mem_access_insts.binary_search(&inst.id).is_err())
+use selected_instructions::scratch::{StampMap, StampSet};
+
+fn is_simple_inst(
+    inst: &SelectedInstruction,
+    has_mem_accesses: bool,
+    mem_access_insts: &StampSet,
+) -> bool {
+    (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
         && inst.provenance.obligations.is_empty()
         && inst
             .operands
@@ -318,10 +323,10 @@ fn is_multi_def_vreg(is_multi_def: &[bool], v: VirtualRegisterId) -> bool {
 
 #[derive(Default)]
 struct CcmpBlockScratch {
-    const_01: Vec<(VirtualRegisterId, u8)>,
-    bool_chains: Vec<ActiveBoolChain>,
+    const_01: StampMap<u8>,
+    bool_chains: StampMap<ActiveBoolChain>,
     flag_chain_idxs: Vec<usize>,
-    chain_metas: Vec<(SelectedInstructionId, ChainMeta)>,
+    chain_metas: StampMap<ChainMeta>,
     delete: Vec<bool>,
 }
 
@@ -391,13 +396,11 @@ pub(super) fn fold_select_chains_to_ccmp(
         return false;
     }
 
-    let mut mem_access_insts: Vec<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .map(|a| a.instruction)
-        .collect();
-    mem_access_insts.sort_unstable();
-    mem_access_insts.dedup();
+    let mut mem_access_insts = StampSet::new();
+    for access in &function.memory_accesses {
+        mem_access_insts.insert(access.instruction.0);
+    }
+    let has_mem_accesses = !function.memory_accesses.is_empty();
 
     let mut origin_pairs: Vec<(SelectedInstructionId, VirtualRegisterId)> = function
         .virtual_registers
@@ -425,6 +428,7 @@ pub(super) fn fold_select_chains_to_ccmp(
                 ccmp_reg_row,
                 ccmp_imm_row,
                 mat_row,
+                has_mem_accesses,
                 &mem_access_insts,
                 &origin_pairs,
                 &is_multi_def,
@@ -442,6 +446,7 @@ pub(super) fn fold_select_chains_to_ccmp(
         if block_changed {
             cleanup_dead_materialize_i64(
                 block,
+                has_mem_accesses,
                 &mem_access_insts,
                 &origin_pairs,
                 &is_multi_def,
@@ -476,7 +481,8 @@ fn fold_one_select_in_block(
     ccmp_reg_row: &RegisterInstructionConstraint,
     ccmp_imm_row: &RegisterInstructionConstraint,
     mat_row: &RegisterInstructionConstraint,
-    mem_access_insts: &[SelectedInstructionId],
+    has_mem_accesses: bool,
+    mem_access_insts: &StampSet,
     origin_pairs: &[(SelectedInstructionId, VirtualRegisterId)],
     is_multi_def: &[bool],
     use_counts: &mut [usize],
@@ -492,17 +498,6 @@ fn fold_one_select_in_block(
     let chain_metas = &mut scratch.chain_metas;
     let mut live_plain_cmp: Option<usize> = None;
 
-    let set_const = |list: &mut Vec<(VirtualRegisterId, u8)>, v: VirtualRegisterId, c: u8| {
-        if let Some(entry) = list.iter_mut().find(|(r, _)| *r == v) {
-            entry.1 = c;
-        } else {
-            list.push((v, c));
-        }
-    };
-    let get_const = |list: &[(VirtualRegisterId, u8)], v: VirtualRegisterId| -> Option<u8> {
-        list.iter().find(|(r, _)| *r == v).map(|&(_, c)| c)
-    };
-
     for i in 0..block.instructions.len() {
         let inst = &block.instructions[i];
 
@@ -514,7 +509,7 @@ fn fold_one_select_in_block(
             && inst.operands[1].access == RegisterOperandAccess::Use
             && inst.operands[2].access == RegisterOperandAccess::Def
             && inst_reads_nzcv(inst, nzcv_units)
-            && is_simple_inst(inst, mem_access_insts)
+            && is_simple_inst(inst, has_mem_accesses, mem_access_insts)
             && let Some(cmp2_idx) = live_plain_cmp
             && !nzcv_live_after(block, i, nzcv_units)
         {
@@ -522,7 +517,10 @@ fn fold_one_select_in_block(
             let f_vreg = inst.operands[1].virtual_register;
             let dst_vreg = inst.operands[2].virtual_register;
 
-            let candidate = match (get_const(const_01, t_vreg), get_const(const_01, f_vreg)) {
+            let candidate = match (
+                const_01.get(t_vreg.0).copied(),
+                const_01.get(f_vreg.0).copied(),
+            ) {
                 (Some(1), None) => Some((BoolCombineOp::Or, sel_cond, f_vreg, t_vreg)),
                 (None, Some(1)) => Some((BoolCombineOp::Or, sel_cond.invert(), t_vreg, f_vreg)),
                 (None, Some(0)) => Some((BoolCombineOp::And, sel_cond, t_vreg, f_vreg)),
@@ -531,7 +529,7 @@ fn fold_one_select_in_block(
             };
 
             if let Some((op, c2, inner_vreg, const_vreg)) = candidate
-                && let Some(&chain1) = bool_chains.iter().find(|c| c.vreg == inner_vreg)
+                && let Some(&chain1) = bool_chains.get(inner_vreg.0)
                 && chain1.mat_idx < cmp2_idx
                 && cmp2_idx < i
                 && vreg_use_count(use_counts, inner_vreg) == 1
@@ -549,8 +547,16 @@ fn fold_one_select_in_block(
                     None,
                     use_counts,
                 )
-                && is_simple_inst(&block.instructions[chain1.mat_idx], mem_access_insts)
-                && is_simple_inst(&block.instructions[cmp2_idx], mem_access_insts)
+                && is_simple_inst(
+                    &block.instructions[chain1.mat_idx],
+                    has_mem_accesses,
+                    mem_access_insts,
+                )
+                && is_simple_inst(
+                    &block.instructions[cmp2_idx],
+                    has_mem_accesses,
+                    mem_access_insts,
+                )
             {
                 let gap_a_clean = ((chain1.last_idx + 1)..cmp2_idx).all(|k| {
                     k == chain1.mat_idx
@@ -610,7 +616,7 @@ fn fold_one_select_in_block(
                             ),
                             chain_len: chain1.meta.chain_len + 1,
                         };
-                        update_chain_meta(chain_metas, sel_id, new_meta);
+                        chain_metas.insert(sel_id.0, new_meta);
                         return true;
                     }
 
@@ -622,7 +628,11 @@ fn fold_one_select_in_block(
                         chain1.meta.chain_len == 1 || chain1.meta.uniform_op == Some(op);
                     if uniform_ok
                         && let Some(mat_kind) = materialize_boolean_kind(chain1.meta.out_cond)
-                        && is_simple_inst(&block.instructions[head_idx], mem_access_insts)
+                        && is_simple_inst(
+                            &block.instructions[head_idx],
+                            has_mem_accesses,
+                            mem_access_insts,
+                        )
                         && let Some((head_form, _)) = ccmp_form_for(
                             &block.instructions[head_idx],
                             chain1.meta.head_cond,
@@ -687,7 +697,7 @@ fn fold_one_select_in_block(
                                 uniform_op: Some(op),
                                 chain_len: chain1.meta.chain_len + 1,
                             };
-                            update_chain_meta(chain_metas, sel_id, new_meta);
+                            chain_metas.insert(sel_id.0, new_meta);
                             return true;
                         }
                     }
@@ -713,12 +723,12 @@ fn fold_one_select_in_block(
 
         for op in &inst.operands {
             if op.access.writes() {
-                const_01.retain(|&(r, _)| r != op.virtual_register);
-                bool_chains.retain(|c| c.vreg != op.virtual_register);
+                const_01.remove(op.virtual_register.0);
+                bool_chains.remove(op.virtual_register.0);
             }
         }
 
-        if is_simple_inst(inst, mem_access_insts) {
+        if is_simple_inst(inst, has_mem_accesses, mem_access_insts) {
             #[allow(clippy::wildcard_enum_match_arm)]
             // Only MaterializeI64 and MaterializeBoolean* seed ccmp boolean chains; other ops are ignored.
             match inst.kind {
@@ -728,10 +738,10 @@ fn fold_one_select_in_block(
                 {
                     match value {
                         IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
-                            set_const(const_01, inst.operands[0].virtual_register, 0);
+                            const_01.insert(inst.operands[0].virtual_register.0, 0);
                         }
                         IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => {
-                            set_const(const_01, inst.operands[0].virtual_register, 1);
+                            const_01.insert(inst.operands[0].virtual_register.0, 1);
                         }
                         IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => {}
                     }
@@ -743,9 +753,8 @@ fn fold_one_select_in_block(
                 {
                     if let Some(cond) = SelectI64Condition::from_materialize_boolean(kind) {
                         let meta = chain_metas
-                            .iter()
-                            .find(|&&(id, _)| id == inst.id)
-                            .map(|&(_, m)| m)
+                            .get(inst.id.0)
+                            .copied()
                             .filter(|m| m.chain_len == flag_chain_idxs.len())
                             .or_else(|| {
                                 (flag_chain_idxs.len() == 1).then_some(ChainMeta {
@@ -757,14 +766,15 @@ fn fold_one_select_in_block(
                             });
                         if let Some(meta) = meta {
                             let vreg = inst.operands[0].virtual_register;
-                            bool_chains.retain(|c| c.vreg != vreg);
-                            bool_chains.push(ActiveBoolChain {
-                                vreg,
-                                mat_idx: i,
-                                first_idx: flag_chain_idxs[0],
-                                last_idx: *flag_chain_idxs.last().unwrap(),
-                                meta,
-                            });
+                            bool_chains.insert(
+                                vreg.0,
+                                ActiveBoolChain {
+                                    mat_idx: i,
+                                    first_idx: flag_chain_idxs[0],
+                                    last_idx: *flag_chain_idxs.last().unwrap(),
+                                    meta,
+                                },
+                            );
                         }
                     }
                 }
@@ -776,21 +786,10 @@ fn fold_one_select_in_block(
     false
 }
 
-fn update_chain_meta(
-    chain_metas: &mut Vec<(SelectedInstructionId, ChainMeta)>,
-    id: SelectedInstructionId,
-    meta: ChainMeta,
-) {
-    if let Some(entry) = chain_metas.iter_mut().find(|(k, _)| *k == id) {
-        entry.1 = meta;
-    } else {
-        chain_metas.push((id, meta));
-    }
-}
-
 fn cleanup_dead_materialize_i64(
     block: &mut SelectedBlock,
-    mem_access_insts: &[SelectedInstructionId],
+    has_mem_accesses: bool,
+    mem_access_insts: &StampSet,
     origin_pairs: &[(SelectedInstructionId, VirtualRegisterId)],
     is_multi_def: &[bool],
     use_counts: &[usize],
@@ -804,7 +803,7 @@ fn cleanup_dead_materialize_i64(
     for i in (0..len).rev() {
         let inst = &block.instructions[i];
         if !matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
-            || !is_simple_inst(inst, mem_access_insts)
+            || !is_simple_inst(inst, has_mem_accesses, mem_access_insts)
             || !inst.implicit_defs.is_empty()
             || !inst.clobbers.is_empty()
             || inst.operands.len() != 1

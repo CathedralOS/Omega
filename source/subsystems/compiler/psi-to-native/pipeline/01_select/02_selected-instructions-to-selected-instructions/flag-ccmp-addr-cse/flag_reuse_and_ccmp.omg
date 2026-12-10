@@ -1,0 +1,715 @@
+// Stage 02 selected-instruction flag-reuse folding, duplicate-compare elision,
+// and AArch64 `ccmp` chain planning over flat O(1) stamp-indexed tables.
+// Mirrors:
+// - `selected_rewrites/vector_promotion/flag_reuse.rs`
+// - `selected_rewrites/vector_promotion/ccmp.rs`
+// SelectI64Condition codes:
+// 0 = Equal, 1 = NotEqual, 2 = U64LessThan, 3 = I64LessThan,
+// 4 = U64GreaterOrEqual, 5 = I64GreaterOrEqual, 6 = U64LessOrEqual,
+// 7 = I64LessOrEqual, 8 = U64GreaterThan, 9 = I64GreaterThan, 255 = None
+
+public machine invert_condition(
+    cond: u8
+) -> u8 {
+    match cond {
+        0u8 -> 1u8,
+        1u8 -> 0u8,
+        2u8 -> 4u8,
+        3u8 -> 5u8,
+        4u8 -> 2u8,
+        5u8 -> 3u8,
+        6u8 -> 8u8,
+        7u8 -> 9u8,
+        8u8 -> 6u8,
+        9u8 -> 7u8,
+        _ -> 255u8
+    }
+}
+
+public machine swap_operands_condition(
+    cond: u8
+) -> u8 {
+    match cond {
+        0u8 -> 0u8,
+        1u8 -> 1u8,
+        2u8 -> 8u8,
+        3u8 -> 9u8,
+        4u8 -> 6u8,
+        5u8 -> 7u8,
+        6u8 -> 4u8,
+        7u8 -> 5u8,
+        8u8 -> 2u8,
+        9u8 -> 3u8,
+        _ -> 255u8
+    }
+}
+
+public machine can_materialize_boolean(
+    cond: u8
+) -> bool {
+    match cond {
+        0u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
+        _ -> false
+    }
+}
+
+// AArch64 NZCV 4-bit encodings (N=8, Z=4, C=2, V=1) that make `cond` true or false.
+public machine aarch64_nzcv_true(
+    cond: u8
+) -> u8 {
+    match cond {
+        0u8 -> 4u8,
+        1u8 -> 0u8,
+        2u8 -> 0u8,
+        3u8 -> 8u8,
+        4u8 -> 2u8,
+        5u8 -> 0u8,
+        6u8 -> 4u8,
+        7u8 -> 4u8,
+        8u8 -> 2u8,
+        9u8 -> 0u8,
+        _ -> 0u8
+    }
+}
+
+public machine aarch64_nzcv_false(
+    cond: u8
+) -> u8 {
+    aarch64_nzcv_true(invert_condition(cond))
+}
+
+// Instruction kind codes for flag_reuse block pass:
+// 0 = Other, 1 = CompareI64, 2 = CompareI64Imm, 3 = CompareI64Zero,
+// 4 = MaterializeI64, 5 = MaterializeBool, 6 = SelectI64, 7 = CopyI64
+public data FlagReuseInst [copy] {
+    kind: u8;
+    cond: u8;
+    op0: u32;
+    op1: u32;
+    def_vreg: u32;
+    has_def: bool;
+    imm_val: u64;
+    reads_nzcv: bool;
+    writes_nzcv: bool;
+    is_protected: bool;
+    deleted: bool;
+}
+
+public data FlagReuseStats [copy] {
+    folded_bool_compares: u32;
+    elided_dup_compares: u32;
+    rewritten_selects: u32;
+}
+
+machine scan_select_targets(
+    insts: @[FlagReuseInst],
+    start: u64,
+    term_reads_nzcv: bool
+) -> u8
+    requires start <= insts.length
+    terminates?
+{
+    walk(insts, start, term_reads_nzcv, 0u8)
+
+    // Return: 0 = cannot fold or no targets, 1 = foldable with >=1 SelectI64(Eq|Ne) target
+    machine walk(
+        insts: @[FlagReuseInst],
+        pos: u64,
+        term_reads_nzcv: bool,
+        found_any: u8
+    ) -> u8
+        requires pos <= insts.length
+        terminates?
+    {
+        transition pos < insts.length {
+            true -> {
+                let row: FlagReuseInst = insts[pos];
+                match row.reads_nzcv {
+                    true ->
+                        match row.kind == 6u8 && (row.cond == 0u8 || row.cond == 1u8) {
+                            false -> 0u8,
+                            true ->
+                                match row.writes_nzcv {
+                                    true -> 1u8,
+                                    false -> walk(insts, pos + 1u64, term_reads_nzcv, 1u8)
+                                }
+                        },
+                    false ->
+                        match row.writes_nzcv {
+                            true -> found_any,
+                            false -> walk(insts, pos + 1u64, term_reads_nzcv, found_any)
+                        }
+                }
+            },
+            _ ->
+                match term_reads_nzcv {
+                    true -> 0u8,
+                    false -> found_any
+                }
+        }
+    }
+}
+
+machine rewrite_select_targets(
+    insts: @mutable [FlagReuseInst],
+    start: u64,
+    orig_cond: u8,
+    nonzero_is_true: bool
+) -> u32
+    requires start <= insts.length
+    terminates?
+{
+    walk(insts, start, orig_cond, nonzero_is_true, 0u32)
+
+    machine walk(
+        insts: @mutable [FlagReuseInst],
+        pos: u64,
+        orig_cond: u8,
+        nonzero_is_true: bool,
+        count: u32
+    ) -> u32
+        requires pos <= insts.length
+        terminates?
+    {
+        transition pos < insts.length {
+            true -> {
+                let row: FlagReuseInst = insts[pos];
+                let next_count: u32 = match row.reads_nzcv && row.kind == 6u8 {
+                    true -> {
+                        let new_cond: u8 = match row.cond == 1u8 {
+                            true ->
+                                match nonzero_is_true {
+                                    true -> orig_cond,
+                                    false -> invert_condition(orig_cond)
+                                },
+                            false ->
+                                match nonzero_is_true {
+                                    true -> invert_condition(orig_cond),
+                                    false -> orig_cond
+                                }
+                        };
+                        insts[pos] = FlagReuseInst {
+                            kind: row.kind,
+                            cond: new_cond,
+                            op0: row.op0,
+                            op1: row.op1,
+                            def_vreg: row.def_vreg,
+                            has_def: row.has_def,
+                            imm_val: row.imm_val,
+                            reads_nzcv: row.reads_nzcv,
+                            writes_nzcv: row.writes_nzcv,
+                            is_protected: row.is_protected,
+                            deleted: row.deleted
+                        };
+                        match count < 4294967295u32 {
+                            true -> count + 1u32,
+                            false -> count
+                        }
+                    },
+                    false -> count
+                };
+                match row.writes_nzcv {
+                    true -> next_count,
+                    false -> walk(insts, pos + 1u64, orig_cond, nonzero_is_true, next_count)
+                }
+            },
+            _ -> count
+        }
+    }
+}
+
+// Single-block flag-reuse and duplicate-compare pass using O(1) stamp-indexed
+// `const_01` and `bool_producers` tables (1:1 with `StampMap` in Rust `flag_reuse.rs`).
+public machine fold_block_flag_reuse(
+    insts: @mutable [FlagReuseInst],
+    term_reads_nzcv: bool,
+    const_stamps: @mutable [u32],
+    const_vals: @mutable [u8],
+    bool_stamps: @mutable [u32],
+    bool_conds: @mutable [u8]
+) -> FlagReuseStats
+    requires const_stamps.length == const_vals.length
+    requires bool_stamps.length == bool_conds.length
+    terminates?
+{
+    walk(insts, term_reads_nzcv, const_stamps, const_vals, bool_stamps, bool_conds, 0u64, 1u32, 1u32, 0u8, 0u32, 0u32, 0u64, 0u32, 0u32, 0u32)
+
+    machine walk(
+        insts: @mutable [FlagReuseInst],
+        term_reads_nzcv: bool,
+        const_stamps: @mutable [u32],
+        const_vals: @mutable [u8],
+        bool_stamps: @mutable [u32],
+        bool_conds: @mutable [u8],
+        pos: u64,
+        const_gen: u32,
+        bool_gen: u32,
+        live_cmp_kind: u8,
+        live_cmp_op0: u32,
+        live_cmp_op1: u32,
+        live_cmp_imm: u64,
+        folded_bools: u32,
+        elided_dups: u32,
+        rewritten_sels: u32
+    ) -> FlagReuseStats
+        requires const_stamps.length == const_vals.length
+        requires bool_stamps.length == bool_conds.length
+        requires pos <= insts.length
+        terminates?
+    {
+        transition pos < insts.length {
+            true -> {
+                let row: FlagReuseInst = insts[pos];
+                // 1. Try bool-compare flag-reuse fold
+                let is_bool_cmp: bool = !row.is_protected && (row.kind == 3u8 || (row.kind == 2u8 && (row.imm_val == 0u64 || row.imm_val == 1u64)));
+                let nonzero_is_true: bool = row.kind == 3u8 || row.imm_val == 0u64;
+                let op0_idx: u64 = row.op0 as u64;
+                let has_bool_prod: bool = is_bool_cmp && op0_idx < bool_stamps.length && bool_stamps[op0_idx] == bool_gen;
+                let can_fold_bool: bool = match has_bool_prod {
+                    true -> scan_select_targets(@insts[..], pos + 1u64, term_reads_nzcv) == 1u8,
+                    false -> false
+                };
+                match can_fold_bool && op0_idx < bool_conds.length {
+                    true -> {
+                        let orig_cond: u8 = bool_conds[op0_idx];
+                        let sel_rewrites: u32 = rewrite_select_targets(insts, pos + 1u64, orig_cond, nonzero_is_true);
+                        insts[pos] = FlagReuseInst {
+                            kind: row.kind,
+                            cond: row.cond,
+                            op0: row.op0,
+                            op1: row.op1,
+                            def_vreg: row.def_vreg,
+                            has_def: row.has_def,
+                            imm_val: row.imm_val,
+                            reads_nzcv: row.reads_nzcv,
+                            writes_nzcv: row.writes_nzcv,
+                            is_protected: row.is_protected,
+                            deleted: true
+                        };
+                        let next_fb: u32 = match folded_bools < 4294967295u32 {
+                            true -> folded_bools + 1u32,
+                            false -> folded_bools
+                        };
+                        let next_rs: u32 = match sel_rewrites <= 4294967295u32 - rewritten_sels {
+                            true -> rewritten_sels + sel_rewrites,
+                            false -> 4294967295u32
+                        };
+                        walk(
+                            insts,
+                            term_reads_nzcv,
+                            const_stamps,
+                            const_vals,
+                            bool_stamps,
+                            bool_conds,
+                            pos + 1u64,
+                            const_gen,
+                            bool_gen,
+                            live_cmp_kind,
+                            live_cmp_op0,
+                            live_cmp_op1,
+                            live_cmp_imm,
+                            next_fb,
+                            elided_dups,
+                            next_rs
+                        )
+                    },
+                    false -> {
+                        // 2. Try duplicate consecutive compare elision
+                        let is_dup_cmp: bool = !row.is_protected && (row.kind == 1u8 || row.kind == 2u8 || row.kind == 3u8) && row.kind == live_cmp_kind
+                            && row.op0 == live_cmp_op0 && (row.kind != 1u8 || row.op1 == live_cmp_op1) && (row.kind != 2u8 || row.imm_val == live_cmp_imm);
+                        match is_dup_cmp {
+                            true -> {
+                                insts[pos] = FlagReuseInst {
+                                    kind: row.kind,
+                                    cond: row.cond,
+                                    op0: row.op0,
+                                    op1: row.op1,
+                                    def_vreg: row.def_vreg,
+                                    has_def: row.has_def,
+                                    imm_val: row.imm_val,
+                                    reads_nzcv: row.reads_nzcv,
+                                    writes_nzcv: row.writes_nzcv,
+                                    is_protected: row.is_protected,
+                                    deleted: true
+                                };
+                                let next_dup: u32 = match elided_dups < 4294967295u32 {
+                                    true -> elided_dups + 1u32,
+                                    false -> elided_dups
+                                };
+                                walk(
+                                    insts,
+                                    term_reads_nzcv,
+                                    const_stamps,
+                                    const_vals,
+                                    bool_stamps,
+                                    bool_conds,
+                                    pos + 1u64,
+                                    const_gen,
+                                    bool_gen,
+                                    live_cmp_kind,
+                                    live_cmp_op0,
+                                    live_cmp_op1,
+                                    live_cmp_imm,
+                                    folded_bools,
+                                    next_dup,
+                                    rewritten_sels
+                                )
+                            },
+                            false -> {
+                                // 3. Advance NZCV / const_01 / bool_producers state in O(1)
+                                let next_bool_gen: u32 = match row.writes_nzcv && bool_gen < 4294967295u32 {
+                                    true -> bool_gen + 1u32,
+                                    false -> bool_gen
+                                };
+                                let cmp_kind_after_nzcv: u8 = match row.writes_nzcv {
+                                    true ->
+                                        match !row.is_protected && (row.kind == 1u8 || row.kind == 2u8 || row.kind == 3u8) {
+                                            true -> row.kind,
+                                            false -> 0u8
+                                        },
+                                    false -> live_cmp_kind
+                                };
+                                let cmp_op0_after_nzcv: u32 = match row.writes_nzcv {
+                                    true -> row.op0,
+                                    false -> live_cmp_op0
+                                };
+                                let cmp_op1_after_nzcv: u32 = match row.writes_nzcv {
+                                    true -> row.op1,
+                                    false -> live_cmp_op1
+                                };
+                                let cmp_imm_after_nzcv: u64 = match row.writes_nzcv {
+                                    true -> row.imm_val,
+                                    false -> live_cmp_imm
+                                };
+
+                                // Invalidate overwritten def_vreg in O(1)
+                                let def_idx: u64 = row.def_vreg as u64;
+                                match row.has_def {
+                                    true -> {
+                                        match def_idx < const_stamps.length {
+                                            true -> {
+                                                const_stamps[def_idx] = 0u32;
+                                            },
+                                            false -> {
+                                            }
+                                        };
+                                        match def_idx < bool_stamps.length {
+                                            true -> {
+                                                bool_stamps[def_idx] = 0u32;
+                                            },
+                                            false -> {
+                                            }
+                                        };
+                                    },
+                                    false -> {
+                                    }
+                                };
+
+                                let cmp_clobbered: bool = row.has_def && cmp_kind_after_nzcv != 0u8 && (cmp_op0_after_nzcv == row.def_vreg || (cmp_kind_after_nzcv == 1u8
+                                    && cmp_op1_after_nzcv == row.def_vreg));
+                                let final_cmp_kind: u8 = match cmp_clobbered {
+                                    true -> 0u8,
+                                    false -> cmp_kind_after_nzcv
+                                };
+
+                                // Record new const_01 or bool_producers fact
+                                match !row.is_protected && row.has_def {
+                                    true ->
+                                        match row.kind {
+                                            4u8 ->
+                                                match (row.imm_val == 0u64 || row.imm_val == 1u64) && def_idx < const_stamps.length {
+                                                    true -> {
+                                                        const_stamps[def_idx] = const_gen;
+                                                        const_vals[def_idx] = row.imm_val as u8;
+                                                    },
+                                                    false -> {
+                                                    }
+                                                },
+                                            5u8 ->
+                                                match row.reads_nzcv && def_idx < bool_stamps.length {
+                                                    true -> {
+                                                        bool_stamps[def_idx] = next_bool_gen;
+                                                        bool_conds[def_idx] = row.cond;
+                                                    },
+                                                    false -> {
+                                                    }
+                                                },
+                                            6u8 ->
+                                                match row.reads_nzcv && def_idx < bool_stamps.length {
+                                                    true -> {
+                                                        let t_idx: u64 = row.op0 as u64;
+                                                        let f_idx: u64 = row.op1 as u64;
+                                                        let t_valid: bool = t_idx < const_stamps.length && const_stamps[t_idx] == const_gen;
+                                                        let f_valid: bool = f_idx < const_stamps.length && const_stamps[f_idx] == const_gen;
+                                                        match t_valid && f_valid {
+                                                            true -> {
+                                                                let tv: u8 = const_vals[t_idx];
+                                                                let fv: u8 = const_vals[f_idx];
+                                                                match tv == 1u8 && fv == 0u8 {
+                                                                    true -> {
+                                                                        bool_stamps[def_idx] = next_bool_gen;
+                                                                        bool_conds[def_idx] = row.cond;
+                                                                    },
+                                                                    false ->
+                                                                        match tv == 0u8 && fv == 1u8 {
+                                                                            true -> {
+                                                                                bool_stamps[def_idx] = next_bool_gen;
+                                                                                bool_conds[def_idx] = invert_condition(row.cond);
+                                                                            },
+                                                                            false -> {
+                                                                            }
+                                                                        }
+                                                                };
+                                                            },
+                                                            false -> {
+                                                            }
+                                                        };
+                                                    },
+                                                    false -> {
+                                                    }
+                                                },
+                                            7u8 -> {
+                                                let src_idx: u64 = row.op0 as u64;
+                                                match src_idx < bool_stamps.length && bool_stamps[src_idx] == next_bool_gen && def_idx < bool_stamps.length {
+                                                    true -> {
+                                                        bool_stamps[def_idx] = next_bool_gen;
+                                                        bool_conds[def_idx] = bool_conds[src_idx];
+                                                    },
+                                                    false -> {
+                                                    }
+                                                };
+                                                match src_idx < const_stamps.length && const_stamps[src_idx] == const_gen && def_idx < const_stamps.length {
+                                                    true -> {
+                                                        const_stamps[def_idx] = const_gen;
+                                                        const_vals[def_idx] = const_vals[src_idx];
+                                                    },
+                                                    false -> {
+                                                    }
+                                                };
+                                            },
+                                            _ -> {
+                                            }
+                                        },
+                                    false -> {
+                                    }
+                                };
+
+                                walk(
+                                    insts,
+                                    term_reads_nzcv,
+                                    const_stamps,
+                                    const_vals,
+                                    bool_stamps,
+                                    bool_conds,
+                                    pos + 1u64,
+                                    const_gen,
+                                    next_bool_gen,
+                                    final_cmp_kind,
+                                    cmp_op0_after_nzcv,
+                                    cmp_op1_after_nzcv,
+                                    cmp_imm_after_nzcv,
+                                    folded_bools,
+                                    elided_dups,
+                                    rewritten_sels
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> FlagReuseStats {
+                    folded_bool_compares: folded_bools,
+                    elided_dup_compares: elided_dups,
+                    rewritten_selects: rewritten_sels
+                }
+        }
+    }
+}
+
+// AArch64 `ccmp` chain fold planner (1:1 with `ccmp.rs` Case A & Case B).
+// combine_op: 0 = None, 1 = Or, 2 = And
+// cmp_kind: 1 = CompareI64, 2 = CompareI64Imm, 3 = CompareI64Zero
+public data CcmpFoldQuery [copy] {
+    sel_cond: u8;
+    t_const_valid: bool;
+    t_const_val: u8;
+    f_const_valid: bool;
+    f_const_val: u8;
+    chain_head_cond: u8;
+    chain_out_cond: u8;
+    chain_uniform_op: u8;
+    chain_len: u32;
+    cmp2_kind: u8;
+    cmp2_imm: u64;
+    head_cmp_kind: u8;
+    head_cmp_imm: u64;
+    cmp2_inputs_safe: bool;
+    span_flags_clean: bool;
+}
+
+public data CcmpFoldPlan [copy] {
+    fold_case: u8;
+    combine_op: u8;
+    ccmp_is_imm: bool;
+    ccmp_imm5: u8;
+    ccmp_swap_regs: bool;
+    ccmp_cond: u8;
+    ccmp_nzcv: u8;
+    mat_cond: u8;
+    new_head_cond: u8;
+    new_out_cond: u8;
+    new_uniform_op: u8;
+    new_chain_len: u32;
+}
+
+machine empty_ccmp_plan(
+) -> CcmpFoldPlan {
+    CcmpFoldPlan {
+        fold_case: 0u8,
+        combine_op: 0u8,
+        ccmp_is_imm: false,
+        ccmp_imm5: 0u8,
+        ccmp_swap_regs: false,
+        ccmp_cond: 255u8,
+        ccmp_nzcv: 0u8,
+        mat_cond: 255u8,
+        new_head_cond: 255u8,
+        new_out_cond: 255u8,
+        new_uniform_op: 0u8,
+        new_chain_len: 0u32
+    }
+}
+
+machine combine_uniform_op(
+    chain_len: u32,
+    prev_op: u8,
+    op: u8
+) -> u8 {
+    match chain_len == 1u32 {
+        true -> op,
+        false ->
+            match prev_op == op && prev_op != 0u8 {
+                true -> op,
+                false -> 0u8
+            }
+    }
+}
+
+public machine plan_ccmp_chain_fold(
+    q: CcmpFoldQuery
+) -> CcmpFoldPlan {
+    let op: u8 = match q.t_const_valid && !q.f_const_valid {
+        true ->
+            match q.t_const_val {
+                1u8 -> 1u8,
+                0u8 -> 2u8,
+                _ -> 0u8
+            },
+        false ->
+            match !q.t_const_valid && q.f_const_valid {
+                true ->
+                    match q.f_const_val {
+                        1u8 -> 1u8,
+                        0u8 -> 2u8,
+                        _ -> 0u8
+                    },
+                false -> 0u8
+            }
+    };
+    let c2: u8 = match q.t_const_valid && !q.f_const_valid {
+        true ->
+            match q.t_const_val == 1u8 {
+                true -> q.sel_cond,
+                false -> invert_condition(q.sel_cond)
+            },
+        false ->
+            match q.f_const_val == 1u8 {
+                true -> invert_condition(q.sel_cond),
+                false -> q.sel_cond
+            }
+    };
+    match op == 0u8 || q.chain_len == 4294967295u32 {
+        true -> empty_ccmp_plan(),
+        false -> {
+            // Try Case A: keep chain1 first, rewrite cmp2 -> ccmp
+            let a_is_imm: bool = q.cmp2_kind == 3u8 || (q.cmp2_kind == 2u8 && q.cmp2_imm <= 31u64);
+            let a_is_reg: bool = q.cmp2_kind == 1u8;
+            let a_swap: bool = a_is_reg && !can_materialize_boolean(c2) && can_materialize_boolean(swap_operands_condition(c2));
+            let eff_c2: u8 = match a_swap {
+                true -> swap_operands_condition(c2),
+                false -> c2
+            };
+            match (a_is_imm || a_is_reg) && can_materialize_boolean(eff_c2) {
+                true -> {
+                    let ccmp_cond: u8 = match op == 1u8 {
+                        true -> invert_condition(q.chain_out_cond),
+                        false -> q.chain_out_cond
+                    };
+                    let nzcv: u8 = match op == 1u8 {
+                        true -> aarch64_nzcv_true(eff_c2),
+                        false -> aarch64_nzcv_false(eff_c2)
+                    };
+                    let imm5: u8 = match q.cmp2_kind == 2u8 && q.cmp2_imm <= 31u64 {
+                        true -> q.cmp2_imm as u8,
+                        false -> 0u8
+                    };
+                    CcmpFoldPlan {
+                        fold_case: 1u8,
+                        combine_op: op,
+                        ccmp_is_imm: a_is_imm,
+                        ccmp_imm5: imm5,
+                        ccmp_swap_regs: a_swap,
+                        ccmp_cond: ccmp_cond,
+                        ccmp_nzcv: nzcv,
+                        mat_cond: eff_c2,
+                        new_head_cond: q.chain_head_cond,
+                        new_out_cond: eff_c2,
+                        new_uniform_op: combine_uniform_op(q.chain_len, q.chain_uniform_op, op),
+                        new_chain_len: q.chain_len + 1u32
+                    }
+                },
+                false -> {
+                    // Try Case B: hoist cmp2 before chain1 and turn head into ccmp
+                    let uniform_ok: bool = q.chain_len == 1u32 || q.chain_uniform_op == op;
+                    let b_is_imm: bool = q.head_cmp_kind == 3u8 || (q.head_cmp_kind == 2u8 && q.head_cmp_imm <= 31u64);
+                    let b_is_reg: bool = q.head_cmp_kind == 1u8;
+                    match uniform_ok && q.cmp2_inputs_safe && q.span_flags_clean && (b_is_imm || b_is_reg) && can_materialize_boolean(q.chain_out_cond) {
+                        false -> empty_ccmp_plan(),
+                        true -> {
+                            let ccmp_cond: u8 = match op == 1u8 {
+                                true -> invert_condition(c2),
+                                false -> c2
+                            };
+                            let nzcv: u8 = match op == 1u8 {
+                                true -> aarch64_nzcv_true(q.chain_head_cond),
+                                false -> aarch64_nzcv_false(q.chain_head_cond)
+                            };
+                            let imm5: u8 = match q.head_cmp_kind == 2u8 && q.head_cmp_imm <= 31u64 {
+                                true -> q.head_cmp_imm as u8,
+                                false -> 0u8
+                            };
+                            CcmpFoldPlan {
+                                fold_case: 2u8,
+                                combine_op: op,
+                                ccmp_is_imm: b_is_imm,
+                                ccmp_imm5: imm5,
+                                ccmp_swap_regs: false,
+                                ccmp_cond: ccmp_cond,
+                                ccmp_nzcv: nzcv,
+                                mat_cond: q.chain_out_cond,
+                                new_head_cond: c2,
+                                new_out_cond: q.chain_out_cond,
+                                new_uniform_op: op,
+                                new_chain_len: q.chain_len + 1u32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

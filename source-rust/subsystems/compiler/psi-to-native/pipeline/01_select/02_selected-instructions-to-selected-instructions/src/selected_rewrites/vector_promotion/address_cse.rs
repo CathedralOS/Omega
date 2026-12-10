@@ -242,6 +242,15 @@ const fn set_scalar_mem_offset(
     }
 }
 
+struct SplitCandidate {
+    def_b: usize,
+    def_i: usize,
+    off1: u32,
+    disqualified: bool,
+    target_hi: Option<u32>,
+    users: Vec<(usize, usize, u32)>,
+}
+
 /// Splits AArch64 large `AddressOffset { byte_offset: hi + lo }` instructions
 /// (`hi >= 0x1000`, `0 < lo <= 0xFFF`) in place into `AddressOffset { byte_offset: hi }`
 /// paired with `[ptr, #lo]` whenever every use of the pointer is an eligible
@@ -250,6 +259,8 @@ pub(super) fn split_aarch64_large_address_offsets(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> bool {
+    use selected_instructions::scratch::StampMap;
+
     if environment.physical().model().architecture != target::Architecture::Aarch64 {
         return false;
     }
@@ -270,10 +281,10 @@ pub(super) fn split_aarch64_large_address_offsets(
 
     let protected = collect_protected_sets(function);
 
-    // Candidate large `AddressOffset` definitions keyed densely by `dst.0`.
-    // Stores `Some((block_idx, inst_idx, off1))` for eligible candidates.
-    let mut candidates: Vec<Option<(usize, usize, u32)>> = vec![None; protected.max_vreg + 1];
-    let mut has_any_candidate = false;
+    // Compact candidate table indexed in O(1) by `dst.0` via `StampMap`,
+    // avoiding O(max_vreg) allocations and final scans when only a few offsets exist.
+    let mut cand_by_vreg: StampMap<usize> = StampMap::new();
+    let mut candidates: Vec<SplitCandidate> = Vec::new();
 
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for (i_idx, inst) in block.instructions.iter().enumerate() {
@@ -284,31 +295,33 @@ pub(super) fn split_aarch64_large_address_offsets(
                 && is_inst_unprotected(inst, &protected)
             {
                 let dst = inst.operands[1].virtual_register;
-                if (dst.0 as usize) < candidates.len() && !protected.is_multi_def(dst) {
-                    candidates[dst.0 as usize] = Some((b_idx, i_idx, byte_offset));
-                    has_any_candidate = true;
+                if (dst.0 as usize) <= protected.max_vreg && !protected.is_multi_def(dst) {
+                    let slot = candidates.len();
+                    candidates.push(SplitCandidate {
+                        def_b: b_idx,
+                        def_i: i_idx,
+                        off1: byte_offset,
+                        disqualified: false,
+                        target_hi: None,
+                        users: Vec::new(),
+                    });
+                    cand_by_vreg.insert(dst.0, slot);
                 }
             }
         }
     }
 
-    if !has_any_candidate {
+    if candidates.is_empty() {
         return false;
     }
 
-    // Track per-candidate user list: `None` = disqualified, `Some((target_hi, users))` where
-    // each user is `(block_idx, inst_idx, new_lo)`.
-    let mut state: Vec<Option<(Option<u32>, Vec<(usize, usize, u32)>)>> = candidates
-        .iter()
-        .map(|c| c.map(|_| (None, Vec::new())))
-        .collect();
-
-    let disqualify = |st: &mut [Option<(Option<u32>, Vec<(usize, usize, u32)>)>],
-                      v: VirtualRegisterId| {
-        if let Some(slot) = st.get_mut(v.0 as usize) {
-            *slot = None;
-        }
-    };
+    let disqualify =
+        |by_vreg: &StampMap<usize>, cands: &mut [SplitCandidate], v: VirtualRegisterId| {
+            if let Some(&slot) = by_vreg.get(v.0) {
+                cands[slot].disqualified = true;
+                cands[slot].users.clear();
+            }
+        };
 
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for (i_idx, inst) in block.instructions.iter().enumerate() {
@@ -319,12 +332,13 @@ pub(super) fn split_aarch64_large_address_offsets(
                     continue;
                 }
                 let v = op.virtual_register;
-                let Some(Some((_, _, off1))) = candidates.get(v.0 as usize).copied() else {
+                let Some(&slot) = cand_by_vreg.get(v.0) else {
                     continue;
                 };
-                if state[v.0 as usize].is_none() {
+                if candidates[slot].disqualified {
                     continue;
                 }
+                let off1 = candidates[slot].off1;
                 let mem_ok = *mem_spec_eval.get_or_insert_with(|| {
                     scalar_mem_spec(inst.kind).filter(|_| {
                         inst.operands.len() == 2 && is_inst_unprotected(inst, &protected)
@@ -337,53 +351,51 @@ pub(super) fn split_aarch64_large_address_offsets(
                     let hi = combined & !0xFFF;
                     let lo = combined & 0xFFF;
                     if hi > 0 && (lo & (scale - 1)) == 0 {
-                        let entry = state[v.0 as usize].as_mut().unwrap();
-                        match entry.0 {
+                        let entry = &mut candidates[slot];
+                        match entry.target_hi {
                             None => {
-                                entry.0 = Some(hi);
-                                entry.1.push((b_idx, i_idx, lo));
+                                entry.target_hi = Some(hi);
+                                entry.users.push((b_idx, i_idx, lo));
                                 continue;
                             }
                             Some(prev_hi) if prev_hi == hi => {
-                                entry.1.push((b_idx, i_idx, lo));
+                                entry.users.push((b_idx, i_idx, lo));
                                 continue;
                             }
                             Some(_) => {}
                         }
                     }
                 }
-                disqualify(&mut state, v);
+                candidates[slot].disqualified = true;
+                candidates[slot].users.clear();
             }
         }
 
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def) {
-                disqualify(&mut state, op.virtual_register);
+                disqualify(&cand_by_vreg, &mut candidates, op.virtual_register);
             }
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
                 if matches!(role, EdgeRegister::Argument) {
-                    disqualify(&mut state, reg);
+                    disqualify(&cand_by_vreg, &mut candidates, reg);
                 }
             });
         }
     }
 
     let mut changed = false;
-    for (v_idx, cand) in candidates.into_iter().enumerate() {
-        let Some((def_b, def_i, _)) = cand else {
-            continue;
-        };
-        let Some((Some(hi), users)) = state[v_idx].take() else {
-            continue;
-        };
-        if users.is_empty() {
+    for cand in candidates {
+        if cand.disqualified || cand.users.is_empty() {
             continue;
         }
-        function.blocks[def_b].instructions[def_i].kind =
+        let Some(hi) = cand.target_hi else {
+            continue;
+        };
+        function.blocks[cand.def_b].instructions[cand.def_i].kind =
             SelectedInstructionKind::AddressOffset { byte_offset: hi };
-        for (ub, ui, lo) in users {
+        for (ub, ui, lo) in cand.users {
             let inst = &mut function.blocks[ub].instructions[ui];
             inst.kind = set_scalar_mem_offset(inst.kind, lo);
         }
@@ -439,15 +451,15 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         return false;
     }
 
+    use selected_instructions::scratch::{StampMap, StampSet};
+
     let protected = collect_protected_sets(function);
 
-    let mut mem_access_insts: Vec<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .map(|a| a.instruction)
-        .collect();
-    mem_access_insts.sort_unstable();
-    mem_access_insts.dedup();
+    let mut mem_access_insts = StampSet::new();
+    for access in &function.memory_accesses {
+        mem_access_insts.insert(access.instruction.0);
+    }
+    let has_mem_accesses = !function.memory_accesses.is_empty();
 
     let mut origin_pairs: Vec<(SelectedInstructionId, VirtualRegisterId)> = function
         .virtual_registers
@@ -534,10 +546,9 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         };
 
     let mut any_changed = false;
-    // Reusable per-block scratch buffers and O(1) dense replacement table.
+    // Reusable per-block scratch buffers and O(1) stamp-cleared replacement table.
     let mut seen: Vec<(PureKey, VirtualRegisterId, usize)> = Vec::new();
-    let mut repl_vregs: Vec<VirtualRegisterId> = Vec::new();
-    let mut repl_map: Vec<Option<VirtualRegisterId>> = vec![None; max_vreg + 1];
+    let mut repl_map: StampMap<VirtualRegisterId> = StampMap::new();
     let mut delete: Vec<bool> = Vec::new();
     let mut prov_moves: Vec<(usize, usize)> = Vec::new();
 
@@ -548,7 +559,8 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         }
 
         seen.clear();
-        repl_vregs.clear();
+        repl_map.clear();
+        let mut block_replaced = false;
         delete.clear();
         delete.resize(len, false);
         prov_moves.clear();
@@ -560,7 +572,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                 continue;
             }
 
-            if (mem_access_insts.is_empty() || mem_access_insts.binary_search(&inst.id).is_err())
+            if (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
                 && is_inst_unprotected(inst, &protected)
             {
                 #[allow(clippy::wildcard_enum_match_arm)]
@@ -572,11 +584,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                             && inst.operands[1].access == RegisterOperandAccess::Def =>
                     {
                         let raw_base = inst.operands[0].virtual_register;
-                        let base = repl_map
-                            .get(raw_base.0 as usize)
-                            .copied()
-                            .flatten()
-                            .unwrap_or(raw_base);
+                        let base = repl_map.get(raw_base.0).copied().unwrap_or(raw_base);
                         let dst = inst.operands[1].virtual_register;
                         if base != dst
                             && !protected.is_multi_def(base)
@@ -624,24 +632,22 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                 };
 
                 if let (Some(k), Some(dst)) = (key, dst) {
-                    let local_only = matches!(
-                        use_scope.get(dst.0 as usize).copied().flatten(),
-                        Some(Some(ub)) if ub == b_idx
-                    );
-                    if local_only
-                        && (dst.0 as usize) < repl_map.len()
-                        && !other_origin_depends(inst.id, dst)
-                        && let Some(&(_, prev_vreg, prev_idx)) = seen
-                            .iter()
-                            .find(|&&(sk, _, pi)| sk == k && i - pi <= max_dist)
-                    {
-                        repl_map[dst.0 as usize] = Some(prev_vreg);
-                        repl_vregs.push(dst);
-                        delete[i] = true;
-                        prov_moves.push((i, prev_idx));
-                        continue;
-                    }
                     if let Some(entry) = seen.iter_mut().find(|(sk, _, _)| *sk == k) {
+                        let local_only = matches!(
+                            use_scope.get(dst.0 as usize).copied().flatten(),
+                            Some(Some(ub)) if ub == b_idx
+                        );
+                        if local_only
+                            && (dst.0 as usize) <= max_vreg
+                            && i - entry.2 <= max_dist
+                            && !other_origin_depends(inst.id, dst)
+                        {
+                            repl_map.insert(dst.0, entry.1);
+                            block_replaced = true;
+                            delete[i] = true;
+                            prov_moves.push((i, entry.2));
+                            continue;
+                        }
                         entry.1 = dst;
                         entry.2 = i;
                     } else {
@@ -651,7 +657,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
             }
         }
 
-        if repl_vregs.is_empty() {
+        if !block_replaced {
             continue;
         }
         any_changed = true;
@@ -667,10 +673,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
             }
             for op in &mut inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def)
-                    && let Some(mapped) = repl_map
-                        .get(op.virtual_register.0 as usize)
-                        .copied()
-                        .flatten()
+                    && let Some(&mapped) = repl_map.get(op.virtual_register.0)
                 {
                     op.virtual_register = mapped;
                 }
@@ -680,17 +683,10 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
             &mut selected_instructions::terminator_instruction_mut(&mut block.terminator).operands
         {
             if !matches!(op.access, RegisterOperandAccess::Def)
-                && let Some(mapped) = repl_map
-                    .get(op.virtual_register.0 as usize)
-                    .copied()
-                    .flatten()
+                && let Some(&mapped) = repl_map.get(op.virtual_register.0)
             {
                 op.virtual_register = mapped;
             }
-        }
-
-        for &v in &repl_vregs {
-            repl_map[v.0 as usize] = None;
         }
 
         let mut idx = 0usize;

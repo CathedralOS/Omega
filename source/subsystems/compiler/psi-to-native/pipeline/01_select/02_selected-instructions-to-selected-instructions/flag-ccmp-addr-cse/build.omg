@@ -1,0 +1,8 @@
+use flag_ccmp_addr_cse_test.omg as ftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "flag_ccmp_addr_cse" };
+    _ = builder.tests.group::<|ftest|::FlagCcmpAddrCseTests::run>();
+}
