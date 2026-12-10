@@ -1,0 +1,90 @@
+// Port of `source-rust/subsystems/compiler/psi/proofs/evidence/{values.rs, outputs.rs, recursion.rs}`.
+
+public const FLOAT_FMT_BINARY32: u8 = 0u8;
+public const FLOAT_FMT_BINARY64: u8 = 1u8;
+
+public const FLOAT_SRC_TRANSITIONAL_INPUT: u8 = 0u8;
+public const FLOAT_SRC_DIRECT_MACHINE_PARAM: u8 = 1u8;
+public const FLOAT_SRC_DIRECT_MACHINE_RESULT: u8 = 2u8;
+public const FLOAT_SRC_DIRECT_BLOCK_PARAM: u8 = 3u8;
+public const FLOAT_SRC_DIRECT_OP_RESULT: u8 = 4u8;
+public const FLOAT_SRC_DIRECT_CALL_RESULT: u8 = 5u8;
+public const FLOAT_SRC_DIRECT_STRUCT_LEAF: u8 = 6u8;
+public const FLOAT_SRC_EXACT_F32_LITERAL: u8 = 7u8;
+public const FLOAT_SRC_EXACT_F64_LITERAL: u8 = 8u8;
+public const FLOAT_SRC_SEMANTIC_APP: u8 = 9u8;
+
+public data FloatMeaningSource [copy] {
+    kind: u8;
+    declared_format: u8;
+    owner_id: u64;
+    value_or_bits: u64;
+}
+
+public machine float_meaning_source_format(
+    src: FloatMeaningSource
+) -> u8 {
+    match src.kind == FLOAT_SRC_EXACT_F32_LITERAL {
+        true -> FLOAT_FMT_BINARY32,
+        false ->
+            match src.kind == FLOAT_SRC_EXACT_F64_LITERAL {
+                true -> FLOAT_FMT_BINARY64,
+                false -> src.declared_format
+            }
+    }
+}
+
+public const TARGET_MACHINE: u8 = 0u8;
+public const TARGET_RUNTIME: u8 = 1u8;
+
+public data EvidenceCallableTarget [copy] {
+    kind: u8;
+    machine_or_contract: u64;
+    runtime_callee: u64;
+}
+
+public data EvidenceCallableOwner [copy] {
+    is_machine: bool;
+    id: u64;
+}
+
+public machine target_owner(
+    t: EvidenceCallableTarget
+) -> EvidenceCallableOwner {
+    EvidenceCallableOwner {
+        is_machine: t.kind == TARGET_MACHINE,
+        id: t.machine_or_contract
+    }
+}
+
+public machine target_has_machine(
+    t: EvidenceCallableTarget
+) -> bool {
+    t.kind == TARGET_MACHINE
+}
+
+public const RANK_STRUCTURAL_SUBTERM: u8 = 0u8;
+public const RANK_STRUCTURAL_SUBTERM_CYCLES: u8 = 1u8;
+
+public const CALL_SITE_STATEMENT: u8 = 0u8;
+public const CALL_SITE_EXPRESSION: u8 = 1u8;
+public const CALL_SITE_TRANSITION: u8 = 2u8;
+
+public const LANE_TARGET: u8 = 0u8;
+public const LANE_CONTINUATION: u8 = 1u8;
+
+public data ProofRecursiveEdge [copy] {
+    caller_contract: u64;
+    callee_contract: u64;
+    site_kind: u8;
+    state_identity: u32;
+    statement_index: u64;
+    ordinal_or_lane: u64;
+    strict_member_depth: u64;
+}
+
+public machine recursive_edge_has_strict_descent(
+    edge: ProofRecursiveEdge
+) -> bool {
+    edge.strict_member_depth > 0u64
+}

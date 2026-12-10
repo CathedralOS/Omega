@@ -1,0 +1,134 @@
+use contracts.omg as ct;
+use declarations.omg as decl;
+use values_and_outputs.omg as vo;
+
+public trait PsiProofsEvidenceTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine contract_write_formal_and_runtime_order_test()
+    satisfies PsiProofsEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    // 2 structural params (ordinals 0, 1) + 3 scalar params [Bool, Integer, Float] (ordinals 2, 3, 4)
+    mutable scalar_types: [u8; 3];
+    scalar_types[0u64] = |ct|::SCALAR_TYPE_BOOL;
+    scalar_types[1u64] = |ct|::SCALAR_TYPE_INTEGER;
+    scalar_types[2u64] = |ct|::SCALAR_TYPE_FLOAT;
+
+    let wf0: |ct|::WriteFormalResult = |ct|::resolve_write_formal(2u64, @scalar_types[..], 3u64, 1u64);
+    let wf_bool: |ct|::WriteFormalResult = |ct|::resolve_write_formal(2u64, @scalar_types[..], 3u64, 2u64);
+    let wf_int: |ct|::WriteFormalResult = |ct|::resolve_write_formal(2u64, @scalar_types[..], 3u64, 3u64);
+    let wf_oob: |ct|::WriteFormalResult = |ct|::resolve_write_formal(2u64, @scalar_types[..], 3u64, 5u64);
+
+    // Parameter order: [Structural, Scalar, Structural, Scalar, Scalar] -> formals [1, 3, 4, 0, 2]
+    mutable order: [u8; 5];
+    order[0u64] = |ct|::PARAM_KIND_STRUCTURAL;
+    order[1u64] = |ct|::PARAM_KIND_SCALAR;
+    order[2u64] = |ct|::PARAM_KIND_STRUCTURAL;
+    order[3u64] = |ct|::PARAM_KIND_SCALAR;
+    order[4u64] = |ct|::PARAM_KIND_SCALAR;
+
+    let rf: |ct|::RuntimeFormalsResult = |ct|::compute_runtime_parameter_formals(@order[..], 5u64, 3u64, 2u64);
+    let rf_bad: |ct|::RuntimeFormalsResult = |ct|::compute_runtime_parameter_formals(@order[..], 5u64, 2u64, 3u64);
+
+    require_true(wf0.valid && wf0.kind == |ct|::PARAM_KIND_STRUCTURAL && wf0.index == 1u64 && !wf_bool.valid && wf_int.valid && wf_int.kind == |ct|::PARAM_KIND_SCALAR
+        && wf_int.index == 1u64 && !wf_oob.valid && rf.ok && rf.len == 5u64 && rf.formals[0u64] == 1u32 && rf.formals[1u64] == 3u32 && rf.formals[2u64] == 4u32
+        && rf.formals[3u64] == 0u32 && rf.formals[4u64] == 2u32 && !rf_bad.ok);
+}
+
+machine predicate_clause_body_and_scope_slot_test()
+    satisfies PsiProofsEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable tp: [u32; 2];
+    tp[0u64] = 0u32;
+    tp[1u64] = 2u32;
+
+    // 2 scalar params + 2 type params => arity 4; valid slots [0, 2]
+    let ok_prop: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 2u64, |decl|::PRED_BODY_PROPOSITION, 0u32);
+    let ok_proj: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 2u64, |decl|::PRED_BODY_TYPE_PARAM, 2u32);
+    let bad_proj: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 2u64, |decl|::PRED_BODY_TYPE_PARAM, 1u32);
+
+    tp[1u64] = 4u32; // >= arity 4
+    let bad_oob: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 2u64, |decl|::PRED_BODY_PROPOSITION, 0u32);
+
+    tp[0u64] = 2u32;
+    tp[1u64] = 1u32; // unsorted
+    let bad_unsorted: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 2u64, |decl|::PRED_BODY_PROPOSITION, 0u32);
+
+    require_true(ok_prop == |decl|::CLAUSE_PROPOSITION && ok_proj == |decl|::CLAUSE_TYPE_PROJECTION && bad_proj == |decl|::CLAUSE_ERR && bad_oob == |decl|::CLAUSE_ERR
+        && bad_unsorted == |decl|::CLAUSE_ERR && |decl|::proof_declaration_slot(0u32, 5u64) == |decl|::NO_SLOT && |decl|::proof_declaration_slot(1u32, 5u64) == 0u64
+        && |decl|::proof_declaration_slot(5u32, 5u64) == 4u64 && |decl|::proof_declaration_slot(6u32, 5u64) == |decl|::NO_SLOT);
+}
+
+machine float_sources_targets_and_recursion_test()
+    satisfies PsiProofsEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let s32: |vo|::FloatMeaningSource = |vo|::FloatMeaningSource {
+        kind: |vo|::FLOAT_SRC_EXACT_F32_LITERAL,
+        declared_format: |vo|::FLOAT_FMT_BINARY64,
+        owner_id: 0u64,
+        value_or_bits: 0u64
+    };
+    let s64: |vo|::FloatMeaningSource = |vo|::FloatMeaningSource {
+        kind: |vo|::FLOAT_SRC_EXACT_F64_LITERAL,
+        declared_format: |vo|::FLOAT_FMT_BINARY32,
+        owner_id: 0u64,
+        value_or_bits: 0u64
+    };
+    let sparam: |vo|::FloatMeaningSource = |vo|::FloatMeaningSource {
+        kind: |vo|::FLOAT_SRC_DIRECT_MACHINE_PARAM,
+        declared_format: |vo|::FLOAT_FMT_BINARY64,
+        owner_id: 1u64,
+        value_or_bits: 2u64
+    };
+
+    let tm: |vo|::EvidenceCallableTarget = |vo|::EvidenceCallableTarget {
+        kind: |vo|::TARGET_MACHINE,
+        machine_or_contract: 11u64,
+        runtime_callee: 0u64
+    };
+    let tr: |vo|::EvidenceCallableTarget = |vo|::EvidenceCallableTarget {
+        kind: |vo|::TARGET_RUNTIME,
+        machine_or_contract: 22u64,
+        runtime_callee: 33u64
+    };
+    let om: |vo|::EvidenceCallableOwner = |vo|::target_owner(tm);
+    let or_: |vo|::EvidenceCallableOwner = |vo|::target_owner(tr);
+
+    let edge: |vo|::ProofRecursiveEdge = |vo|::ProofRecursiveEdge {
+        caller_contract: 1u64,
+        callee_contract: 1u64,
+        site_kind: |vo|::CALL_SITE_TRANSITION,
+        state_identity: 5u32,
+        statement_index: 2u64,
+        ordinal_or_lane: |vo|::LANE_TARGET as u64,
+        strict_member_depth: 1u64
+    };
+
+    require_true(|vo|::float_meaning_source_format(s32) == |vo|::FLOAT_FMT_BINARY32 && |vo|::float_meaning_source_format(s64) == |vo|::FLOAT_FMT_BINARY64
+        && |vo|::float_meaning_source_format(sparam) == |vo|::FLOAT_FMT_BINARY64 && |vo|::target_has_machine(tm) && om.is_machine && om.id == 11u64
+        && !|vo|::target_has_machine(tr) && !or_.is_machine && or_.id == 22u64 && |vo|::recursive_edge_has_strict_descent(edge));
+}
