@@ -1464,7 +1464,7 @@ machine inherit_prior_pure_call_arg(
 )
 requires a0 < |fir|::MAX_VALS, dst < |fir|::MAX_VALS terminates? {
     let aty: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
-    let arg_sc: bool = |fir|::is_uint_width(aty) || |fir|::is_sint_width(aty) || |fir|::is_float_type(aty) || aty == |fir|::TY_BOOL;
+    let arg_sc: bool = |fir|::is_uint_width(aty) || |fir|::is_sint_width(aty) || |fir|::is_float_type(aty) || aty == |fir|::TY_BOOL || aty == |fir|::TY_BORROW;
     transition arg_sc {
         true -> {
             let prev: u64 = find_prior_pure_call(ir, cs, idx, callee_id, a0);

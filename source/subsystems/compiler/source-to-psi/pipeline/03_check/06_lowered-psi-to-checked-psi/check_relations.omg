@@ -945,6 +945,7 @@ public machine same_leaf_source(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: 
         transition {
             i1.op == |fir|::OP_READ && i2.op == |fir|::OP_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
             i1.op == |fir|::OP_DEREF_READ && i2.op == |fir|::OP_DEREF_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
+            ((i1.op == |fir|::OP_READ && i2.op == |fir|::OP_DEREF_READ) || (i1.op == |fir|::OP_DEREF_READ && i2.op == |fir|::OP_READ)) -> (i1.type_id == i2.type_id && same_read_ver(ir, cs, 0, a1, a2)),
             i1.op == |fir|::OP_SLICE_LEN && i2.op == |fir|::OP_SLICE_LEN -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
             i1.op == |fir|::OP_CONST_INT && i2.op == |fir|::OP_CONST_INT -> (i1.imm == i2.imm && i1.arg0 == i2.arg0),
             (i1.op == |fir|::OP_FIELD_READ || i1.op == |fir|::OP_DEREF_FIELD_READ) && i1.op == i2.op -> (i1.arg0 == i2.arg0 && i1.arg1 == i2.arg1 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
@@ -975,6 +976,7 @@ public machine same_leaf_source(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: 
         transition {
             i1.op == |fir|::OP_READ && i2.op == |fir|::OP_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
             i1.op == |fir|::OP_DEREF_READ && i2.op == |fir|::OP_DEREF_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
+            ((i1.op == |fir|::OP_READ && i2.op == |fir|::OP_DEREF_READ) || (i1.op == |fir|::OP_DEREF_READ && i2.op == |fir|::OP_READ)) -> (i1.type_id == i2.type_id && same_read_ver(ir, cs, 0, a1, a2)),
             i1.op == |fir|::OP_SLICE_LEN && i2.op == |fir|::OP_SLICE_LEN -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
             i1.op == |fir|::OP_CONST_INT && i2.op == |fir|::OP_CONST_INT -> (i1.imm == i2.imm && i1.arg0 == i2.arg0),
             (i1.op == |fir|::OP_FIELD_READ || i1.op == |fir|::OP_DEREF_FIELD_READ) && i1.op == i2.op -> (i1.arg0 == i2.arg0 && i1.arg1 == i2.arg1 && same_read_ver(ir, cs, i1.arg0, a1, a2)),

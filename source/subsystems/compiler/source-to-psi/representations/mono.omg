@@ -613,8 +613,19 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: 
         };
         let desc_cand: u16 = match !is_bare_atom && leg_atom_ty == 0 && aid == 0 && cdid == 0 { true -> match_m16_desc_ty(src, qn.name_s, qn.name_l), _ -> 0 };
         let d_fid: u64 = match did > 0 && did < |arena|::MAX_DECLS { true -> prog.decls[did].file_id, _ -> |arena|::MAX_FILES };
-        let rtid: u16 = match desc_cand != 0 && ((!qn.is_qual && did == 0) || (d_fid < |arena|::MAX_FILES && prog.mods.file_pkg_id[d_fid] == |arena|::PKG_OMEGA)) {
-            true -> desc_cand,
+        let is_omega_d: bool = d_fid < |arena|::MAX_FILES && prog.mods.file_pkg_id[d_fid] == |arena|::PKG_OMEGA;
+        let proof_num_ty: u16 = match is_omega_d && aid == 0 && cdid == 0 {
+            true -> match {
+                |mcor|::span_eq_lit(src, qn.name_s, qn.name_l, "Nat") -> |fir|::TY_NAT,
+                |mcor|::span_eq_lit(src, qn.name_s, qn.name_l, "Int") -> |fir|::TY_INT,
+                |mcor|::span_eq_lit(src, qn.name_s, qn.name_l, "Rat") -> |fir|::TY_RAT,
+                _ -> 0
+            },
+            _ -> 0
+        };
+        let rtid: u16 = match {
+            proof_num_ty != 0 -> proof_num_ty,
+            desc_cand != 0 && ((!qn.is_qual && did == 0) || is_omega_d) -> desc_cand,
             _ -> 0
         };
         transition {

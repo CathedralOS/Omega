@@ -272,6 +272,18 @@ public machine check_soundness_case(
             |drv|::check_source("machine run(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mutable output: u32 = 99; asm clobbers rax, rflags { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz loop; transition -> done; } asm machine done requires eax == 0 ensures output == 0 { mov output, eax } } output }", ts, prog, ir, cs),
             |drv|::check_source("machine run(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mutable output: u32 = 99; asm clobbers rax, rflags { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz loop; transition -> done; } asm machine done requires eax == 1 ensures output == 0 { mov output, eax } } output }", ts, prog, ir, cs)
         ),
+        32u64 -> pair_status(
+            |drv|::check_source("data Req<'b> { out: @'b mutable [u8]; } machine emit<'b>(r: Req<'b>) requires r.out.length >= 3u64 { r.out[0u64] = 1u8; } machine run<'b>(r: Req<'b>) { transition r.out.length >= 3u64 { true -> emit(r), _ -> {} } }", ts, prog, ir, cs),
+            |drv|::check_source("data Req<'b> { out: @'b mutable [u8]; } machine emit<'b>(r: Req<'b>) requires r.out.length >= 3u64 { r.out[0u64] = 1u8; } machine run<'b>(r: Req<'b>) { transition r.out.length >= 2u64 { true -> emit(r), _ -> {} } }", ts, prog, ir, cs)
+        ),
+        33u64 -> pair_status(
+            |drv|::check_source("machine mk<'a>(arr: @'a mutable [u64; 3]) -> @'a mutable [u64] ensures result.length == 3 { @mutable arr[..] } machine use_sl(v: @mutable [u64]) -> u64 requires v.length >= 2 { v[1] = 45u64; v.length - 2u64 } machine main() -> u64 { mutable a: [u64; 3] = [1, 2, 3]; use_sl(mk(@mutable a)) }", ts, prog, ir, cs),
+            |drv|::check_source("machine mk<'a>(arr: @'a mutable [u64; 1]) -> @'a mutable [u64] ensures result.length == 1 { @mutable arr[..] } machine use_sl(v: @mutable [u64]) -> u64 requires v.length >= 2 { v[1] = 45u64; v.length - 2u64 } machine main() -> u64 { mutable a: [u64; 1] = [1]; use_sl(mk(@mutable a)) }", ts, prog, ir, cs)
+        ),
+        34u64 -> pair_status(
+            |drv|::check_source("machine main() -> u8 { mutable backing: [u8; 1] = [19]; let windows: [@mutable [u8]; 1] = [@mutable backing[..]]; windows[0][0] }", ts, prog, ir, cs),
+            |drv|::check_source("machine main() -> u8 { mutable backing: [u8; 1] = [19]; let windows: [@mutable [u8]; 1] = [@mutable backing[..]]; windows[0][1] }", ts, prog, ir, cs)
+        ),
         _ -> 0u8
     }
 }
@@ -313,6 +325,9 @@ public machine run_all_soundness_diag(
         check_soundness_case(29u64, ts, prog, ir, cs) != 0u8 -> 929u64,
         check_soundness_case(30u64, ts, prog, ir, cs) != 0u8 -> 930u64,
         check_soundness_case(31u64, ts, prog, ir, cs) != 0u8 -> 931u64,
+        check_soundness_case(32u64, ts, prog, ir, cs) != 0u8 -> 932u64,
+        check_soundness_case(33u64, ts, prog, ir, cs) != 0u8 -> 933u64,
+        check_soundness_case(34u64, ts, prog, ir, cs) != 0u8 -> 934u64,
         _ -> 0u64
     }
 }

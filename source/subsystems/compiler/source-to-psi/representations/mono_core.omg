@@ -973,6 +973,9 @@ public machine resolve_scalar_or_width(src: @[u8], prog: @mutable |pops|::Progra
     let t_never: [u8; 5] = "Never";
     let t_int: [u8; 3] = "Int";
     let t_nat: [u8; 3] = "Nat";
+    let t_qnat: [u8; 10] = "|nat|::Nat";
+    let t_qint: [u8; 10] = "|int|::Int";
+    let t_qrat: [u8; 10] = "|rat|::Rat";
     let t_rat: [u8; 3] = "Rat";
     let t_addr: [u8; 7] = "address";
     let t_f32: [u8; 3] = "f32";
@@ -983,9 +986,9 @@ public machine resolve_scalar_or_width(src: @[u8], prog: @mutable |pops|::Progra
     transition {
         span_eq_lit(src, s, l, @t_bool[..])  -> ResolvedType { type_id: |fir|::TY_BOOL, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
         span_eq_lit(src, s, l, @t_never[..]) -> ResolvedType { type_id: |fir|::TY_NEVER, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
-        span_eq_lit(src, s, l, @t_int[..])   -> ResolvedType { type_id: |fir|::TY_INT, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
-        span_eq_lit(src, s, l, @t_nat[..])   -> ResolvedType { type_id: |fir|::TY_NAT, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
-        span_eq_lit(src, s, l, @t_rat[..])   -> ResolvedType { type_id: |fir|::TY_RAT, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
+        span_eq_lit(src, s, l, @t_int[..]) || span_eq_lit(src, s, l, @t_qint[..])   -> ResolvedType { type_id: |fir|::TY_INT, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
+        span_eq_lit(src, s, l, @t_nat[..]) || span_eq_lit(src, s, l, @t_qnat[..])   -> ResolvedType { type_id: |fir|::TY_NAT, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
+        span_eq_lit(src, s, l, @t_rat[..]) || span_eq_lit(src, s, l, @t_qrat[..])   -> ResolvedType { type_id: |fir|::TY_RAT, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
         span_eq_lit(src, s, l, @t_addr[..])  -> ResolvedType { type_id: |fir|::TY_ADDRESS, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
         span_eq_lit(src, s, l, @t_f32[..])   -> ResolvedType { type_id: |fir|::TY_F32, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
         span_eq_lit(src, s, l, @t_f64[..])   -> ResolvedType { type_id: |fir|::TY_F64, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
