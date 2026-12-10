@@ -29,6 +29,9 @@ impl PartialEq for TargetIntegerExpression {
 
 impl Clone for TargetByteView {
     fn clone(&self) -> Self {
+        if let Some(leaf) = try_clone_leaf_byte_view(self) {
+            return leaf;
+        }
         let mut built = CloneBuffers::default();
         run_clone(vec![CloneWork::VisitByteView(self)], &mut built);
         built.byte_views.pop().expect("cloned byte view")
@@ -37,6 +40,9 @@ impl Clone for TargetByteView {
 
 impl Clone for TargetBooleanExpression {
     fn clone(&self) -> Self {
+        if let Some(leaf) = try_clone_leaf_boolean(self) {
+            return leaf;
+        }
         let mut built = CloneBuffers::default();
         run_clone(vec![CloneWork::VisitBoolean(self)], &mut built);
         built.booleans.pop().expect("cloned boolean expression")
@@ -45,6 +51,9 @@ impl Clone for TargetBooleanExpression {
 
 impl Clone for TargetIntegerExpression {
     fn clone(&self) -> Self {
+        if let Some(leaf) = try_clone_leaf_integer(self) {
+            return leaf;
+        }
         let mut built = CloneBuffers::default();
         run_clone(vec![CloneWork::VisitInteger(self)], &mut built);
         built.integers.pop().expect("cloned integer expression")
@@ -233,8 +242,9 @@ enum EqWork<'a> {
 }
 
 fn trees_equal(initial: EqWork<'_>) -> bool {
-    let mut stack = vec![initial];
-    while let Some(pair) = stack.pop() {
+    let mut stack = Vec::new();
+    let mut current = Some(initial);
+    while let Some(pair) = current.take().or_else(|| stack.pop()) {
         match pair {
             EqWork::ByteView(left, right) => {
                 if std::ptr::eq(left, right) {
@@ -1091,53 +1101,207 @@ enum CloneWork<'a> {
     Build(CloneFrame),
 }
 
+fn try_clone_leaf_byte_view(view: &TargetByteView) -> Option<TargetByteView> {
+    match view {
+        TargetByteView::Result {
+            psi_operation,
+            place,
+            structural_type,
+        } => Some(TargetByteView::Result {
+            psi_operation: *psi_operation,
+            place: *place,
+            structural_type: *structural_type,
+        }),
+        TargetByteView::Owned {
+            psi_operation,
+            place,
+            structural_type,
+        } => Some(TargetByteView::Owned {
+            psi_operation: *psi_operation,
+            place: *place,
+            structural_type: *structural_type,
+        }),
+        TargetByteView::Literal {
+            psi_operation,
+            place,
+            structural_type,
+        } => Some(TargetByteView::Literal {
+            psi_operation: *psi_operation,
+            place: *place,
+            structural_type: *structural_type,
+        }),
+        TargetByteView::BlockParameter {
+            block,
+            place,
+            structural_type,
+        } => Some(TargetByteView::BlockParameter {
+            block: *block,
+            place: *place,
+            structural_type: *structural_type,
+        }),
+        TargetByteView::Parameter { place, placement } => Some(TargetByteView::Parameter {
+            place: *place,
+            placement: placement.clone(),
+        }),
+        TargetByteView::Subslice { .. } => None,
+    }
+}
+
+fn try_clone_leaf_boolean(expr: &TargetBooleanExpression) -> Option<TargetBooleanExpression> {
+    match expr {
+        TargetBooleanExpression::BlockParameter(v) => {
+            Some(TargetBooleanExpression::BlockParameter(*v))
+        }
+        TargetBooleanExpression::ScalarHome(h) => Some(TargetBooleanExpression::ScalarHome(*h)),
+        TargetBooleanExpression::Immediate {
+            source_value,
+            value,
+        } => Some(TargetBooleanExpression::Immediate {
+            source_value: *source_value,
+            value: *value,
+        }),
+        TargetBooleanExpression::Parameter {
+            source_value,
+            parameter_index,
+            location,
+        } => Some(TargetBooleanExpression::Parameter {
+            source_value: *source_value,
+            parameter_index: *parameter_index,
+            location: *location,
+        }),
+        TargetBooleanExpression::StructuralField {
+            psi_operation,
+            source_value,
+            source,
+            field,
+            source_placement,
+            field_byte_offset,
+        } => Some(TargetBooleanExpression::StructuralField {
+            psi_operation: *psi_operation,
+            source_value: *source_value,
+            source: *source,
+            field: *field,
+            source_placement: source_placement.clone(),
+            field_byte_offset: *field_byte_offset,
+        }),
+        TargetBooleanExpression::ByteSequencePredicate {
+            psi_operation,
+            source_value,
+            operand,
+            predicate,
+        } => Some(TargetBooleanExpression::ByteSequencePredicate {
+            psi_operation: *psi_operation,
+            source_value: *source_value,
+            operand: operand.clone(),
+            predicate: *predicate,
+        }),
+        TargetBooleanExpression::ByteSequenceEqual {
+            psi_operation,
+            source_value,
+            left,
+            right,
+        } => Some(TargetBooleanExpression::ByteSequenceEqual {
+            psi_operation: *psi_operation,
+            source_value: *source_value,
+            left: left.clone(),
+            right: right.clone(),
+        }),
+        TargetBooleanExpression::ElementViewRead { .. }
+        | TargetBooleanExpression::Not { .. }
+        | TargetBooleanExpression::Equal { .. }
+        | TargetBooleanExpression::IntegerEqual { .. }
+        | TargetBooleanExpression::IntegerLessThan { .. }
+        | TargetBooleanExpression::IntegerLessOrEqual { .. } => None,
+    }
+}
+
+fn try_clone_leaf_integer(expr: &TargetIntegerExpression) -> Option<TargetIntegerExpression> {
+    match expr {
+        TargetIntegerExpression::BlockParameter(v) => {
+            Some(TargetIntegerExpression::BlockParameter(*v))
+        }
+        TargetIntegerExpression::ScalarHome(h) => Some(TargetIntegerExpression::ScalarHome(*h)),
+        TargetIntegerExpression::ByteSequenceLength {
+            psi_operation,
+            source_value,
+            source,
+            indices,
+            length_byte_offset,
+        } => Some(TargetIntegerExpression::ByteSequenceLength {
+            psi_operation: *psi_operation,
+            source_value: *source_value,
+            source: source.clone(),
+            indices: indices.clone(),
+            length_byte_offset: *length_byte_offset,
+        }),
+        TargetIntegerExpression::ElementViewLength {
+            psi_operation,
+            source_value,
+            source,
+            indices,
+            length_byte_offset,
+        } => Some(TargetIntegerExpression::ElementViewLength {
+            psi_operation: *psi_operation,
+            source_value: *source_value,
+            source: source.clone(),
+            indices: indices.clone(),
+            length_byte_offset: *length_byte_offset,
+        }),
+        TargetIntegerExpression::Immediate {
+            source_value,
+            value,
+        } => Some(TargetIntegerExpression::Immediate {
+            source_value: *source_value,
+            value: *value,
+        }),
+        TargetIntegerExpression::Parameter {
+            source_value,
+            parameter_index,
+            location,
+        } => Some(TargetIntegerExpression::Parameter {
+            source_value: *source_value,
+            parameter_index: *parameter_index,
+            location: *location,
+        }),
+        TargetIntegerExpression::StructuralField {
+            psi_operation,
+            source_value,
+            source,
+            field,
+            source_placement,
+            field_byte_offset,
+            integer_type,
+        } => Some(TargetIntegerExpression::StructuralField {
+            psi_operation: *psi_operation,
+            source_value: *source_value,
+            source: *source,
+            field: *field,
+            source_placement: source_placement.clone(),
+            field_byte_offset: *field_byte_offset,
+            integer_type: *integer_type,
+        }),
+        TargetIntegerExpression::ByteSequenceRead { .. }
+        | TargetIntegerExpression::ElementViewRead { .. }
+        | TargetIntegerExpression::BitwiseNot { .. }
+        | TargetIntegerExpression::BitOp { .. }
+        | TargetIntegerExpression::IntegerWiden { .. }
+        | TargetIntegerExpression::IntegerExactCast { .. }
+        | TargetIntegerExpression::BitwiseAnd { .. }
+        | TargetIntegerExpression::BitwiseOr { .. }
+        | TargetIntegerExpression::BitwiseXor { .. }
+        | TargetIntegerExpression::Shift { .. }
+        | TargetIntegerExpression::Arithmetic { .. }
+        | TargetIntegerExpression::Trapping { .. } => None,
+    }
+}
+
 fn run_clone<'a>(mut work: Vec<CloneWork<'a>>, built: &mut CloneBuffers) {
     while let Some(task) = work.pop() {
         match task {
-            CloneWork::VisitByteView(view) => match view {
-                TargetByteView::Result {
-                    psi_operation,
-                    place,
-                    structural_type,
-                } => built.byte_views.push(TargetByteView::Result {
-                    psi_operation: *psi_operation,
-                    place: *place,
-                    structural_type: *structural_type,
-                }),
-                TargetByteView::Owned {
-                    psi_operation,
-                    place,
-                    structural_type,
-                } => built.byte_views.push(TargetByteView::Owned {
-                    psi_operation: *psi_operation,
-                    place: *place,
-                    structural_type: *structural_type,
-                }),
-                TargetByteView::Literal {
-                    psi_operation,
-                    place,
-                    structural_type,
-                } => built.byte_views.push(TargetByteView::Literal {
-                    psi_operation: *psi_operation,
-                    place: *place,
-                    structural_type: *structural_type,
-                }),
-                TargetByteView::BlockParameter {
-                    block,
-                    place,
-                    structural_type,
-                } => built.byte_views.push(TargetByteView::BlockParameter {
-                    block: *block,
-                    place: *place,
-                    structural_type: *structural_type,
-                }),
-                TargetByteView::Parameter { place, placement } => {
-                    built.byte_views.push(TargetByteView::Parameter {
-                        place: *place,
-                        placement: placement.clone(),
-                    });
-                }
-                TargetByteView::Subslice {
+            CloneWork::VisitByteView(view) => {
+                if let Some(leaf) = try_clone_leaf_byte_view(view) {
+                    built.byte_views.push(leaf);
+                } else if let TargetByteView::Subslice {
                     psi_operation,
                     place,
                     source,
@@ -1146,7 +1310,8 @@ fn run_clone<'a>(mut work: Vec<CloneWork<'a>>, built: &mut CloneBuffers) {
                     end,
                     length,
                     obligation,
-                } => {
+                } = view
+                {
                     work.push(CloneWork::Build(CloneFrame::ByteViewSubslice {
                         psi_operation: *psi_operation,
                         place: *place,
@@ -1158,426 +1323,292 @@ fn run_clone<'a>(mut work: Vec<CloneWork<'a>>, built: &mut CloneBuffers) {
                     work.push(CloneWork::VisitInteger(end));
                     work.push(CloneWork::VisitInteger(start));
                 }
-            },
-            CloneWork::VisitBoolean(expr) => match expr {
-                TargetBooleanExpression::BlockParameter(v) => {
-                    built
-                        .booleans
-                        .push(TargetBooleanExpression::BlockParameter(*v));
+            }
+            CloneWork::VisitBoolean(expr) => {
+                if let Some(leaf) = try_clone_leaf_boolean(expr) {
+                    built.booleans.push(leaf);
+                    continue;
                 }
-                TargetBooleanExpression::ScalarHome(h) => {
-                    built.booleans.push(TargetBooleanExpression::ScalarHome(*h));
-                }
-                TargetBooleanExpression::Immediate {
-                    source_value,
-                    value,
-                } => {
-                    built.booleans.push(TargetBooleanExpression::Immediate {
-                        source_value: *source_value,
-                        value: *value,
-                    });
-                }
-                TargetBooleanExpression::Parameter {
-                    source_value,
-                    parameter_index,
-                    location,
-                } => {
-                    built.booleans.push(TargetBooleanExpression::Parameter {
-                        source_value: *source_value,
-                        parameter_index: *parameter_index,
-                        location: *location,
-                    });
-                }
-                TargetBooleanExpression::StructuralField {
-                    psi_operation,
-                    source_value,
-                    source,
-                    field,
-                    source_placement,
-                    field_byte_offset,
-                } => {
-                    built
-                        .booleans
-                        .push(TargetBooleanExpression::StructuralField {
-                            psi_operation: *psi_operation,
-                            source_value: *source_value,
-                            source: *source,
-                            field: *field,
-                            source_placement: source_placement.clone(),
-                            field_byte_offset: *field_byte_offset,
-                        });
-                }
-                TargetBooleanExpression::ByteSequencePredicate {
-                    psi_operation,
-                    source_value,
-                    operand,
-                    predicate,
-                } => {
-                    built
-                        .booleans
-                        .push(TargetBooleanExpression::ByteSequencePredicate {
-                            psi_operation: *psi_operation,
-                            source_value: *source_value,
-                            operand: operand.clone(),
-                            predicate: *predicate,
-                        });
-                }
-                TargetBooleanExpression::ByteSequenceEqual {
-                    psi_operation,
-                    source_value,
-                    left,
-                    right,
-                } => {
-                    built
-                        .booleans
-                        .push(TargetBooleanExpression::ByteSequenceEqual {
-                            psi_operation: *psi_operation,
-                            source_value: *source_value,
-                            left: left.clone(),
-                            right: right.clone(),
-                        });
-                }
-                TargetBooleanExpression::ElementViewRead {
-                    psi_operation,
-                    source_value,
-                    source,
-                    indices,
-                    index,
-                    length,
-                    obligation,
-                    path,
-                    element_byte_offset,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::BooleanElementViewRead {
-                        psi_operation: *psi_operation,
-                        source_value: *source_value,
-                        source: source.clone(),
-                        indices: indices.clone(),
-                        length: *length,
-                        obligation: *obligation,
-                        path: path.clone(),
-                        element_byte_offset: *element_byte_offset,
-                    }));
-                    work.push(CloneWork::VisitInteger(index));
-                }
-                TargetBooleanExpression::Not {
-                    psi_operation,
-                    operand,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::BooleanNot {
-                        psi_operation: *psi_operation,
-                    }));
-                    work.push(CloneWork::VisitBoolean(operand));
-                }
-                TargetBooleanExpression::Equal {
-                    psi_operation,
-                    left,
-                    right,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::BooleanEqual {
-                        psi_operation: *psi_operation,
-                    }));
-                    work.push(CloneWork::VisitBoolean(right));
-                    work.push(CloneWork::VisitBoolean(left));
-                }
-                TargetBooleanExpression::IntegerEqual {
-                    psi_operation,
-                    scalar_type,
-                    right_scalar_type,
-                    left,
-                    right,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::BooleanIntegerEqual {
-                        psi_operation: *psi_operation,
-                        scalar_type: *scalar_type,
-                        right_scalar_type: *right_scalar_type,
-                    }));
-                    work.push(CloneWork::VisitInteger(right));
-                    work.push(CloneWork::VisitInteger(left));
-                }
-                TargetBooleanExpression::IntegerLessThan {
-                    psi_operation,
-                    scalar_type,
-                    right_scalar_type,
-                    left,
-                    right,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::BooleanIntegerLessThan {
-                        psi_operation: *psi_operation,
-                        scalar_type: *scalar_type,
-                        right_scalar_type: *right_scalar_type,
-                    }));
-                    work.push(CloneWork::VisitInteger(right));
-                    work.push(CloneWork::VisitInteger(left));
-                }
-                TargetBooleanExpression::IntegerLessOrEqual {
-                    psi_operation,
-                    scalar_type,
-                    right_scalar_type,
-                    left,
-                    right,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::BooleanIntegerLessOrEqual {
-                        psi_operation: *psi_operation,
-                        scalar_type: *scalar_type,
-                        right_scalar_type: *right_scalar_type,
-                    }));
-                    work.push(CloneWork::VisitInteger(right));
-                    work.push(CloneWork::VisitInteger(left));
-                }
-            },
-            CloneWork::VisitInteger(expr) => match expr {
-                TargetIntegerExpression::BlockParameter(v) => {
-                    built
-                        .integers
-                        .push(TargetIntegerExpression::BlockParameter(*v));
-                }
-                TargetIntegerExpression::ScalarHome(h) => {
-                    built.integers.push(TargetIntegerExpression::ScalarHome(*h));
-                }
-                TargetIntegerExpression::ByteSequenceLength {
-                    psi_operation,
-                    source_value,
-                    source,
-                    indices,
-                    length_byte_offset,
-                } => {
-                    built
-                        .integers
-                        .push(TargetIntegerExpression::ByteSequenceLength {
+                match expr {
+                    TargetBooleanExpression::BlockParameter(_)
+                    | TargetBooleanExpression::ScalarHome(_)
+                    | TargetBooleanExpression::Immediate { .. }
+                    | TargetBooleanExpression::Parameter { .. }
+                    | TargetBooleanExpression::StructuralField { .. }
+                    | TargetBooleanExpression::ByteSequencePredicate { .. }
+                    | TargetBooleanExpression::ByteSequenceEqual { .. } => unreachable!(),
+                    TargetBooleanExpression::ElementViewRead {
+                        psi_operation,
+                        source_value,
+                        source,
+                        indices,
+                        index,
+                        length,
+                        obligation,
+                        path,
+                        element_byte_offset,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::BooleanElementViewRead {
                             psi_operation: *psi_operation,
                             source_value: *source_value,
                             source: source.clone(),
                             indices: indices.clone(),
-                            length_byte_offset: *length_byte_offset,
-                        });
-                }
-                TargetIntegerExpression::ElementViewLength {
-                    psi_operation,
-                    source_value,
-                    source,
-                    indices,
-                    length_byte_offset,
-                } => {
-                    built
-                        .integers
-                        .push(TargetIntegerExpression::ElementViewLength {
-                            psi_operation: *psi_operation,
-                            source_value: *source_value,
-                            source: source.clone(),
-                            indices: indices.clone(),
-                            length_byte_offset: *length_byte_offset,
-                        });
-                }
-                TargetIntegerExpression::Immediate {
-                    source_value,
-                    value,
-                } => {
-                    built.integers.push(TargetIntegerExpression::Immediate {
-                        source_value: *source_value,
-                        value: *value,
-                    });
-                }
-                TargetIntegerExpression::Parameter {
-                    source_value,
-                    parameter_index,
-                    location,
-                } => {
-                    built.integers.push(TargetIntegerExpression::Parameter {
-                        source_value: *source_value,
-                        parameter_index: *parameter_index,
-                        location: *location,
-                    });
-                }
-                TargetIntegerExpression::StructuralField {
-                    psi_operation,
-                    source_value,
-                    source,
-                    field,
-                    source_placement,
-                    field_byte_offset,
-                    integer_type,
-                } => {
-                    built
-                        .integers
-                        .push(TargetIntegerExpression::StructuralField {
-                            psi_operation: *psi_operation,
-                            source_value: *source_value,
-                            source: *source,
-                            field: *field,
-                            source_placement: source_placement.clone(),
-                            field_byte_offset: *field_byte_offset,
-                            integer_type: *integer_type,
-                        });
-                }
-                TargetIntegerExpression::ByteSequenceRead {
-                    psi_operation,
-                    source_value,
-                    source,
-                    indices,
-                    index,
-                    length,
-                    obligation,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerByteSequenceRead {
-                        psi_operation: *psi_operation,
-                        source_value: *source_value,
-                        source: source.clone(),
-                        indices: indices.clone(),
-                        length: *length,
-                        obligation: *obligation,
-                    }));
-                    work.push(CloneWork::VisitInteger(index));
-                }
-                TargetIntegerExpression::ElementViewRead {
-                    psi_operation,
-                    source_value,
-                    source,
-                    indices,
-                    index,
-                    length,
-                    obligation,
-                    path,
-                    element_byte_offset,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerElementViewRead {
-                        psi_operation: *psi_operation,
-                        source_value: *source_value,
-                        source: source.clone(),
-                        indices: indices.clone(),
-                        length: *length,
-                        obligation: *obligation,
-                        path: path.clone(),
-                        element_byte_offset: *element_byte_offset,
-                    }));
-                    work.push(CloneWork::VisitInteger(index));
-                }
-                TargetIntegerExpression::BitwiseNot {
-                    psi_operation,
-                    operand,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerBitwiseNot {
-                        psi_operation: *psi_operation,
-                    }));
-                    work.push(CloneWork::VisitInteger(operand));
-                }
-                TargetIntegerExpression::BitOp {
-                    psi_operation,
-                    operation,
-                    operand,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerBitOp {
-                        psi_operation: *psi_operation,
-                        operation: *operation,
-                    }));
-                    work.push(CloneWork::VisitInteger(operand));
-                }
-                TargetIntegerExpression::IntegerWiden {
-                    psi_operation,
-                    source_type,
-                    operand,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerWiden {
-                        psi_operation: *psi_operation,
-                        source_type: *source_type,
-                    }));
-                    work.push(CloneWork::VisitInteger(operand));
-                }
-                TargetIntegerExpression::IntegerExactCast {
-                    psi_operation,
-                    obligation,
-                    source_type,
-                    operand,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerExactCast {
-                        psi_operation: *psi_operation,
-                        obligation: *obligation,
-                        source_type: *source_type,
-                    }));
-                    work.push(CloneWork::VisitInteger(operand));
-                }
-                TargetIntegerExpression::BitwiseAnd {
-                    psi_operation,
-                    left,
-                    right,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerBitwiseAnd {
-                        psi_operation: *psi_operation,
-                    }));
-                    work.push(CloneWork::VisitInteger(right));
-                    work.push(CloneWork::VisitInteger(left));
-                }
-                TargetIntegerExpression::BitwiseOr {
-                    psi_operation,
-                    left,
-                    right,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerBitwiseOr {
-                        psi_operation: *psi_operation,
-                    }));
-                    work.push(CloneWork::VisitInteger(right));
-                    work.push(CloneWork::VisitInteger(left));
-                }
-                TargetIntegerExpression::BitwiseXor {
-                    psi_operation,
-                    left,
-                    right,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerBitwiseXor {
-                        psi_operation: *psi_operation,
-                    }));
-                    work.push(CloneWork::VisitInteger(right));
-                    work.push(CloneWork::VisitInteger(left));
-                }
-                TargetIntegerExpression::Shift {
-                    psi_operation,
-                    policy,
-                    direction,
-                    count_type,
-                    value,
-                    count,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerShift {
-                        psi_operation: *psi_operation,
-                        policy: *policy,
-                        direction: *direction,
-                        count_type: *count_type,
-                    }));
-                    work.push(CloneWork::VisitInteger(count));
-                    work.push(CloneWork::VisitInteger(value));
-                }
-                TargetIntegerExpression::Arithmetic {
-                    psi_operation,
-                    arithmetic,
-                    left,
-                    right,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerArithmetic {
-                        psi_operation: *psi_operation,
-                        arithmetic: *arithmetic,
-                    }));
-                    work.push(CloneWork::VisitInteger(right));
-                    work.push(CloneWork::VisitInteger(left));
-                }
-                TargetIntegerExpression::Trapping {
-                    psi_operation,
-                    primitive,
-                    operand_type,
-                    left,
-                    right,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerTrapping {
-                        psi_operation: *psi_operation,
-                        primitive: *primitive,
-                        operand_type: *operand_type,
-                        has_right: right.is_some(),
-                    }));
-                    if let Some(right) = right {
-                        work.push(CloneWork::VisitInteger(right));
+                            length: *length,
+                            obligation: *obligation,
+                            path: path.clone(),
+                            element_byte_offset: *element_byte_offset,
+                        }));
+                        work.push(CloneWork::VisitInteger(index));
                     }
-                    work.push(CloneWork::VisitInteger(left));
+                    TargetBooleanExpression::Not {
+                        psi_operation,
+                        operand,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::BooleanNot {
+                            psi_operation: *psi_operation,
+                        }));
+                        work.push(CloneWork::VisitBoolean(operand));
+                    }
+                    TargetBooleanExpression::Equal {
+                        psi_operation,
+                        left,
+                        right,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::BooleanEqual {
+                            psi_operation: *psi_operation,
+                        }));
+                        work.push(CloneWork::VisitBoolean(right));
+                        work.push(CloneWork::VisitBoolean(left));
+                    }
+                    TargetBooleanExpression::IntegerEqual {
+                        psi_operation,
+                        scalar_type,
+                        right_scalar_type,
+                        left,
+                        right,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::BooleanIntegerEqual {
+                            psi_operation: *psi_operation,
+                            scalar_type: *scalar_type,
+                            right_scalar_type: *right_scalar_type,
+                        }));
+                        work.push(CloneWork::VisitInteger(right));
+                        work.push(CloneWork::VisitInteger(left));
+                    }
+                    TargetBooleanExpression::IntegerLessThan {
+                        psi_operation,
+                        scalar_type,
+                        right_scalar_type,
+                        left,
+                        right,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::BooleanIntegerLessThan {
+                            psi_operation: *psi_operation,
+                            scalar_type: *scalar_type,
+                            right_scalar_type: *right_scalar_type,
+                        }));
+                        work.push(CloneWork::VisitInteger(right));
+                        work.push(CloneWork::VisitInteger(left));
+                    }
+                    TargetBooleanExpression::IntegerLessOrEqual {
+                        psi_operation,
+                        scalar_type,
+                        right_scalar_type,
+                        left,
+                        right,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::BooleanIntegerLessOrEqual {
+                            psi_operation: *psi_operation,
+                            scalar_type: *scalar_type,
+                            right_scalar_type: *right_scalar_type,
+                        }));
+                        work.push(CloneWork::VisitInteger(right));
+                        work.push(CloneWork::VisitInteger(left));
+                    }
                 }
-            },
+            }
+            CloneWork::VisitInteger(expr) => {
+                if let Some(leaf) = try_clone_leaf_integer(expr) {
+                    built.integers.push(leaf);
+                    continue;
+                }
+                match expr {
+                    TargetIntegerExpression::BlockParameter(_)
+                    | TargetIntegerExpression::ScalarHome(_)
+                    | TargetIntegerExpression::ByteSequenceLength { .. }
+                    | TargetIntegerExpression::ElementViewLength { .. }
+                    | TargetIntegerExpression::Immediate { .. }
+                    | TargetIntegerExpression::Parameter { .. }
+                    | TargetIntegerExpression::StructuralField { .. } => unreachable!(),
+                    TargetIntegerExpression::ByteSequenceRead {
+                        psi_operation,
+                        source_value,
+                        source,
+                        indices,
+                        index,
+                        length,
+                        obligation,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::IntegerByteSequenceRead {
+                            psi_operation: *psi_operation,
+                            source_value: *source_value,
+                            source: source.clone(),
+                            indices: indices.clone(),
+                            length: *length,
+                            obligation: *obligation,
+                        }));
+                        work.push(CloneWork::VisitInteger(index));
+                    }
+                    TargetIntegerExpression::ElementViewRead {
+                        psi_operation,
+                        source_value,
+                        source,
+                        indices,
+                        index,
+                        length,
+                        obligation,
+                        path,
+                        element_byte_offset,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::IntegerElementViewRead {
+                            psi_operation: *psi_operation,
+                            source_value: *source_value,
+                            source: source.clone(),
+                            indices: indices.clone(),
+                            length: *length,
+                            obligation: *obligation,
+                            path: path.clone(),
+                            element_byte_offset: *element_byte_offset,
+                        }));
+                        work.push(CloneWork::VisitInteger(index));
+                    }
+                    TargetIntegerExpression::BitwiseNot {
+                        psi_operation,
+                        operand,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::IntegerBitwiseNot {
+                            psi_operation: *psi_operation,
+                        }));
+                        work.push(CloneWork::VisitInteger(operand));
+                    }
+                    TargetIntegerExpression::BitOp {
+                        psi_operation,
+                        operation,
+                        operand,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::IntegerBitOp {
+                            psi_operation: *psi_operation,
+                            operation: *operation,
+                        }));
+                        work.push(CloneWork::VisitInteger(operand));
+                    }
+                    TargetIntegerExpression::IntegerWiden {
+                        psi_operation,
+                        source_type,
+                        operand,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::IntegerWiden {
+                            psi_operation: *psi_operation,
+                            source_type: *source_type,
+                        }));
+                        work.push(CloneWork::VisitInteger(operand));
+                    }
+                    TargetIntegerExpression::IntegerExactCast {
+                        psi_operation,
+                        obligation,
+                        source_type,
+                        operand,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::IntegerExactCast {
+                            psi_operation: *psi_operation,
+                            obligation: *obligation,
+                            source_type: *source_type,
+                        }));
+                        work.push(CloneWork::VisitInteger(operand));
+                    }
+                    TargetIntegerExpression::BitwiseAnd {
+                        psi_operation,
+                        left,
+                        right,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::IntegerBitwiseAnd {
+                            psi_operation: *psi_operation,
+                        }));
+                        work.push(CloneWork::VisitInteger(right));
+                        work.push(CloneWork::VisitInteger(left));
+                    }
+                    TargetIntegerExpression::BitwiseOr {
+                        psi_operation,
+                        left,
+                        right,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::IntegerBitwiseOr {
+                            psi_operation: *psi_operation,
+                        }));
+                        work.push(CloneWork::VisitInteger(right));
+                        work.push(CloneWork::VisitInteger(left));
+                    }
+                    TargetIntegerExpression::BitwiseXor {
+                        psi_operation,
+                        left,
+                        right,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::IntegerBitwiseXor {
+                            psi_operation: *psi_operation,
+                        }));
+                        work.push(CloneWork::VisitInteger(right));
+                        work.push(CloneWork::VisitInteger(left));
+                    }
+                    TargetIntegerExpression::Shift {
+                        psi_operation,
+                        policy,
+                        direction,
+                        count_type,
+                        value,
+                        count,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::IntegerShift {
+                            psi_operation: *psi_operation,
+                            policy: *policy,
+                            direction: *direction,
+                            count_type: *count_type,
+                        }));
+                        work.push(CloneWork::VisitInteger(count));
+                        work.push(CloneWork::VisitInteger(value));
+                    }
+                    TargetIntegerExpression::Arithmetic {
+                        psi_operation,
+                        arithmetic,
+                        left,
+                        right,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::IntegerArithmetic {
+                            psi_operation: *psi_operation,
+                            arithmetic: *arithmetic,
+                        }));
+                        work.push(CloneWork::VisitInteger(right));
+                        work.push(CloneWork::VisitInteger(left));
+                    }
+                    TargetIntegerExpression::Trapping {
+                        psi_operation,
+                        primitive,
+                        operand_type,
+                        left,
+                        right,
+                    } => {
+                        work.push(CloneWork::Build(CloneFrame::IntegerTrapping {
+                            psi_operation: *psi_operation,
+                            primitive: *primitive,
+                            operand_type: *operand_type,
+                            has_right: right.is_some(),
+                        }));
+                        if let Some(right) = right {
+                            work.push(CloneWork::VisitInteger(right));
+                        }
+                        work.push(CloneWork::VisitInteger(left));
+                    }
+                }
+            }
             CloneWork::Build(frame) => match frame {
                 CloneFrame::ByteViewSubslice {
                     psi_operation,
