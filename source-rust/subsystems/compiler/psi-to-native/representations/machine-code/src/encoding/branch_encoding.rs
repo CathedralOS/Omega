@@ -103,8 +103,9 @@ impl EncodedControlIndex {
         rows: &[crate::SelectedFormEncodingRow],
         counts: impl IntoIterator<Item = usize>,
     ) -> Result<Vec<Self>, EncodedControlIndexError> {
+        let counts = counts.into_iter();
         let mut remainder = rows;
-        let mut functions = Vec::new();
+        let mut functions = Vec::with_capacity(counts.size_hint().0);
         for count in counts {
             if count > remainder.len() {
                 return Err(EncodedControlIndexError::FunctionRosterMismatch);
@@ -130,9 +131,11 @@ impl EncodedControlIndex {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        controls.sort_unstable_by_key(|(instruction, _)| *instruction);
-        if let Some(pair) = controls.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-            return Err(pair[0].0);
+        if controls.len() > 1 {
+            controls.sort_unstable_by_key(|(instruction, _)| *instruction);
+            if let Some(pair) = controls.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+                return Err(pair[0].0);
+            }
         }
         Ok(Self { rows: controls })
     }
@@ -270,12 +273,12 @@ impl EncodedBranchAlternative {
         let end = start
             .checked_add(width)
             .ok_or(BranchPatchError::FieldOutsideEncoding)?;
-        let mut bytes = self.bytes.clone();
-        let field = bytes
-            .get_mut(start..end)
+        let template_field = self
+            .bytes
+            .get(start..end)
             .ok_or(BranchPatchError::FieldOutsideEncoding)?;
         let mut encoded = 0_u64;
-        for (position, byte) in field.iter().enumerate() {
+        for (position, byte) in template_field.iter().enumerate() {
             encoded |= u64::from(*byte) << (position * 8);
         }
         let mask = ((1_u64 << bits) - 1) << shift;
@@ -283,7 +286,8 @@ impl EncodedBranchAlternative {
             return Err(BranchPatchError::NonzeroTemplateField);
         }
         encoded |= ((value as u64) << shift) & mask;
-        field.copy_from_slice(&encoded.to_le_bytes()[..width]);
+        let mut bytes = self.bytes.clone();
+        bytes[start..end].copy_from_slice(&encoded.to_le_bytes()[..width]);
         Ok(bytes)
     }
 }

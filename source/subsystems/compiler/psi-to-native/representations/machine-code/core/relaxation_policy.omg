@@ -1,0 +1,124 @@
+// Function-relative layout optimization catalog, conditional branch predicate ranks, and receipt checks.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/src/layout/{relaxation_policy.rs,layout.rs}` 1:1.
+
+public const PHASE_FUNCTION_RELATIVE_LAYOUT: u8 = 5u8;
+
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+
+public const OPT_X86_THREAD_DIRECT_BRANCHES: u16 = 1u16;
+public const OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8: u16 = 2u16;
+public const OPT_X86_ELIDE_FALLTHROUGH_JUMPS: u16 = 3u16;
+
+public const LAYOUT_CAT_OK: u8 = 0u8;
+public const LAYOUT_CAT_ERR_WRONG_PHASE: u8 = 1u8;
+public const LAYOUT_CAT_ERR_UNSUPPORTED_SELECTION: u8 = 2u8;
+public const LAYOUT_CAT_ERR_UNSUPPORTED_TARGET: u8 = 3u8;
+
+public const PRED_NON_ZERO: u8 = 0u8;
+public const PRED_U64_LESS_THAN: u8 = 1u8;
+public const PRED_I64_LESS_THAN: u8 = 2u8;
+public const PRED_ZERO: u8 = 3u8;
+public const PRED_U64_GREATER_OR_EQUAL: u8 = 4u8;
+public const PRED_I64_GREATER_OR_EQUAL: u8 = 5u8;
+public const PRED_BRANCH_IF_NON_ZERO_I64: u8 = 6u8;
+public const PRED_BRANCH_IF_ZERO_I64: u8 = 7u8;
+public const PRED_U64_LESS_OR_EQUAL: u8 = 8u8;
+public const PRED_U64_GREATER_THAN: u8 = 9u8;
+
+public data SelectedLayoutRules [copy] {
+    status: u8;
+    error_opt: u16;
+    relax_conditional_branches: bool;
+    thread_direct_branches: bool;
+    elide_fallthrough_jumps: bool;
+}
+
+machine select_layout_rules_loop(
+    opts: @[u16],
+    len: u64,
+    idx: u64,
+    arch: u8,
+    relax: bool,
+    thread: bool,
+    elide: bool
+) -> SelectedLayoutRules
+    terminates?
+{
+    transition (idx >= len || idx >= opts.length) {
+        true ->
+            SelectedLayoutRules {
+                status: LAYOUT_CAT_OK,
+                error_opt: 0u16,
+                relax_conditional_branches: relax,
+                thread_direct_branches: thread,
+                elide_fallthrough_jumps: elide
+            },
+        false -> {
+            let opt: u16 = opts[idx];
+            let known: bool = opt == OPT_X86_THREAD_DIRECT_BRANCHES || opt == OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8 || opt == OPT_X86_ELIDE_FALLTHROUGH_JUMPS;
+            transition (!known) {
+                true ->
+                    SelectedLayoutRules {
+                        status: LAYOUT_CAT_ERR_UNSUPPORTED_SELECTION,
+                        error_opt: opt,
+                        relax_conditional_branches: false,
+                        thread_direct_branches: false,
+                        elide_fallthrough_jumps: false
+                    },
+                false -> {
+                    transition (arch != ARCH_X86_64) {
+                        true ->
+                            SelectedLayoutRules {
+                                status: LAYOUT_CAT_ERR_UNSUPPORTED_TARGET,
+                                error_opt: opt,
+                                relax_conditional_branches: false,
+                                thread_direct_branches: false,
+                                elide_fallthrough_jumps: false
+                            },
+                        false ->
+                            select_layout_rules_loop(
+                                opts,
+                                len,
+                                idx + 1u64,
+                                arch,
+                                relax || opt == OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8,
+                                thread || opt == OPT_X86_THREAD_DIRECT_BRANCHES,
+                                elide || opt == OPT_X86_ELIDE_FALLTHROUGH_JUMPS
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_layout_rules(
+    phase: u8,
+    opts: @[u16],
+    len: u64,
+    arch: u8
+) -> SelectedLayoutRules
+    terminates?
+{
+    transition (phase != PHASE_FUNCTION_RELATIVE_LAYOUT) {
+        true ->
+            SelectedLayoutRules {
+                status: LAYOUT_CAT_ERR_WRONG_PHASE,
+                error_opt: 0u16,
+                relax_conditional_branches: false,
+                thread_direct_branches: false,
+                elide_fallthrough_jumps: false
+            },
+        false -> select_layout_rules_loop(opts, len, 0u64, arch, false, false, false)
+    }
+}
+
+public machine conditional_predicate_rank(
+    pred: u8
+) -> u8 {
+    transition (pred <= PRED_U64_GREATER_THAN) {
+        true -> pred,
+        false -> 255u8
+    }
+}

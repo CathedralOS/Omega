@@ -1,0 +1,145 @@
+use branch_encoding.omg as be;
+use relaxation_policy.omg as rp;
+use storage_frames.omg as sf;
+
+public data MachineCodeTestBufs {
+    template: [u8; 8];
+    patched: [u8; 8];
+    opts: [u16; 4];
+    restores: [|sf|::FrameUnwindRestore; 4];
+}
+
+public trait MachineCodeCoreTests {
+    machine run(
+        bufs: @mutable MachineCodeTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data MachineCodeTestFn = machine(bufs: @mutable MachineCodeTestBufs) crashes? Trap terminates?;
+
+public machine with_mc_bufs<const Test: MachineCodeTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: MachineCodeTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_x86_and_aarch64_branch_patching_and_readback(
+    bufs: @mutable MachineCodeTestBufs
+)
+    satisfies MachineCodeCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    // x86-64 short JNE rel8: 0x75 0x00, field_offset=1, reference_offset=2
+    bufs.template[0u64] = 117u8;
+    bufs.template[1u64] = 0u8;
+    // Target is instruction_offset(100) + displacement(-10) = 90 -> delta = -12
+    let p_x86: u8 = |be|::patch_branch_bytes(@bufs.template[..], 2u64, |be|::FIELD_RELATIVE8, 1u32, 2u32, -10i64, @mutable bufs.patched[..]);
+    require_true(p_x86 == |be|::PATCH_OK);
+    require_true(bufs.patched[0u64] == 117u8);
+    require_true(bufs.patched[1u64] == 244u8);
+    let r_x86: |be|::ReadTargetResult = |be|::read_branch_target(
+        @bufs.template[..],
+        @bufs.patched[..],
+        2u64,
+        |be|::FIELD_RELATIVE8,
+        1u32,
+        2u32,
+        100u64,
+        |be|::ARCH_X86_64
+    );
+    require_true(r_x86.ok && r_x86.target == 90u64);
+
+    // Out-of-range rel8 -> reaches == false
+    let oob: |be|::ReachResult = |be|::branch_reaches(|be|::FIELD_RELATIVE8, 2u32, 200i64);
+    require_true(oob.status == |be|::PATCH_OK && !oob.reaches);
+
+    // AArch64 B.NE cond19: 0x54000001 (LE: 0x01, 0x00, 0x00, 0x54), field_offset=0, reference_offset=0
+    bufs.template[0u64] = 1u8;
+    bufs.template[1u64] = 0u8;
+    bufs.template[2u64] = 0u8;
+    bufs.template[3u64] = 84u8;
+    // Misaligned displacement (+6) must fail with MISALIGNED_TARGET
+    let mis: u8 = |be|::patch_branch_bytes(@bufs.template[..], 4u64, |be|::FIELD_AARCH64_CONDITIONAL19, 0u32, 0u32, 6i64, @mutable bufs.patched[..]);
+    require_true(mis == |be|::PATCH_ERR_MISALIGNED_TARGET);
+
+    // Negative aligned displacement (-16 bytes = -4 words) from instruction_offset=64 -> target=48
+    let p_arm: u8 = |be|::patch_branch_bytes(@bufs.template[..], 4u64, |be|::FIELD_AARCH64_CONDITIONAL19, 0u32, 0u32, -16i64, @mutable bufs.patched[..]);
+    require_true(p_arm == |be|::PATCH_OK);
+    let r_arm: |be|::ReadTargetResult = |be|::read_branch_target(
+        @bufs.template[..],
+        @bufs.patched[..],
+        4u64,
+        |be|::FIELD_AARCH64_CONDITIONAL19,
+        0u32,
+        0u32,
+        64u64,
+        |be|::ARCH_AARCH64
+    );
+    require_true(r_arm.ok && r_arm.target == 48u64);
+}
+
+public machine test_layout_rules_selection_and_target_guard(
+    bufs: @mutable MachineCodeTestBufs
+)
+    satisfies MachineCodeCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.opts[0u64] = |rp|::OPT_X86_THREAD_DIRECT_BRANCHES;
+    bufs.opts[1u64] = |rp|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS;
+
+    let x86_res: |rp|::SelectedLayoutRules = |rp|::select_layout_rules(|rp|::PHASE_FUNCTION_RELATIVE_LAYOUT, @bufs.opts[..], 2u64, |rp|::ARCH_X86_64);
+    require_true(x86_res.status == |rp|::LAYOUT_CAT_OK);
+    require_true(x86_res.thread_direct_branches);
+    require_true(!x86_res.relax_conditional_branches);
+    require_true(x86_res.elide_fallthrough_jumps);
+
+    let arm_res: |rp|::SelectedLayoutRules = |rp|::select_layout_rules(|rp|::PHASE_FUNCTION_RELATIVE_LAYOUT, @bufs.opts[..], 2u64, |rp|::ARCH_AARCH64);
+    require_true(arm_res.status == |rp|::LAYOUT_CAT_ERR_UNSUPPORTED_TARGET);
+    require_true(arm_res.error_opt == |rp|::OPT_X86_THREAD_DIRECT_BRANCHES);
+}
+
+public machine test_storage_frames_spans_unwind_and_provenance(
+    bufs: @mutable MachineCodeTestBufs
+)
+    satisfies MachineCodeCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|sf|::local_slot_reserved_size_bytes(32u32, 32u16, 16u16) == 48u64);
+    require_true(|sf|::local_slot_reserved_size_bytes(32u32, 8u16, 16u16) == 32u64);
+
+    let good_span: |sf|::FrameProtocolSpan = |sf|::FrameProtocolSpan { offset: 8u32, length: 12u32 };
+    let bad_span: |sf|::FrameProtocolSpan = |sf|::FrameProtocolSpan { offset: 12u32, length: 12u32 };
+    require_true(|sf|::frame_protocol_span_valid(good_span, 20u64));
+    require_true(!|sf|::frame_protocol_span_valid(bad_span, 20u64));
+
+    let op_site: |sf|::SemanticCodeSite = |sf|::semantic_code_site_for_invocation(|sf|::INVOCATION_OPERATION, 7u32);
+    let edge_site: |sf|::SemanticCodeSite = |sf|::semantic_code_site_for_invocation(|sf|::INVOCATION_CLEANUP, 9u32);
+    require_true(op_site.kind == |sf|::SITE_OPERATION && op_site.id == 7u32);
+    require_true(edge_site.kind == |sf|::SITE_EDGE && edge_site.id == 9u32);
+
+    bufs.restores[0u64] = |sf|::FrameUnwindRestore { view_id: 30u16, frame_offset_bytes: 24u64, size_bytes: 8u64 };
+    bufs.restores[1u64] = |sf|::FrameUnwindRestore { view_id: 19u16, frame_offset_bytes: 16u64, size_bytes: 8u64 };
+    require_true(|sf|::validate_frame_unwind(48u64, 0u64, 48u64, @bufs.restores[..], 2u64));
+    require_true(!|sf|::validate_frame_unwind(48u64, 16u64, 48u64, @bufs.restores[..], 2u64));
+}

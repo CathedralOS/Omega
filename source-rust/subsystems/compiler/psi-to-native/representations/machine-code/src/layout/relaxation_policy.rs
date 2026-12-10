@@ -130,6 +130,7 @@ pub fn selected_layout_rules(
     let phase = selections
         .require_phase(OptimizationExecutionPhase::FunctionRelativeLayout)
         .map_err(FunctionRelativeLayoutCatalogError::WrongPhase)?;
+    let mut rules = SelectedLayoutRules::default();
     for &optimization in phase.as_slice() {
         let descriptor = FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG
             .iter()
@@ -145,12 +146,20 @@ pub fn selected_layout_rules(
                 actual: architecture,
             });
         }
+        match optimization {
+            Optimization::X86RelaxConditionalBranchesToRel8 => {
+                rules.relax_conditional_branches = true;
+            }
+            Optimization::X86ThreadDirectBranches => {
+                rules.thread_direct_branches = true;
+            }
+            Optimization::X86ElideFallthroughJumps => {
+                rules.elide_fallthrough_jumps = true;
+            }
+            _ => {}
+        }
     }
-    Ok(SelectedLayoutRules {
-        relax_conditional_branches: phase.contains(Optimization::X86RelaxConditionalBranchesToRel8),
-        thread_direct_branches: phase.contains(Optimization::X86ThreadDirectBranches),
-        elide_fallthrough_jumps: phase.contains(Optimization::X86ElideFallthroughJumps),
-    })
+    Ok(rules)
 }
 
 #[cfg(test)]

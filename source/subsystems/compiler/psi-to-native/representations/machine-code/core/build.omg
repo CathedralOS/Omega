@@ -1,0 +1,8 @@
+use machine_code_test.omg as mct;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "machine_code_core" };
+    _ = builder.tests.group::<|mct|::MachineCodeCoreTests::run, |mct|::with_mc_bufs>();
+}
