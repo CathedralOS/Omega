@@ -1,0 +1,330 @@
+// Punctuation vocabulary with first-byte longest-match prefix scanner.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/tokens/lexemes/punctuation.rs` 1:1.
+
+public const PUNCT_PLUS_WRAPPING: u8 = 0u8;
+public const PUNCT_PLUS_SATURATING: u8 = 1u8;
+public const PUNCT_PLUS_TRAPPING: u8 = 2u8;
+public const PUNCT_PLUS_EQUAL: u8 = 3u8;
+public const PUNCT_PLUS: u8 = 4u8;
+public const PUNCT_MINUS_WRAPPING: u8 = 5u8;
+public const PUNCT_MINUS_SATURATING: u8 = 6u8;
+public const PUNCT_MINUS_TRAPPING: u8 = 7u8;
+public const PUNCT_ARROW: u8 = 8u8;
+public const PUNCT_MINUS_EQUAL: u8 = 9u8;
+public const PUNCT_MINUS: u8 = 10u8;
+public const PUNCT_ASTERISK_WRAPPING: u8 = 11u8;
+public const PUNCT_ASTERISK_SATURATING: u8 = 12u8;
+public const PUNCT_ASTERISK_TRAPPING: u8 = 13u8;
+public const PUNCT_ASTERISK_EQUAL: u8 = 14u8;
+public const PUNCT_ASTERISK: u8 = 15u8;
+public const PUNCT_SLASH_WRAPPING: u8 = 16u8;
+public const PUNCT_SLASH_SATURATING: u8 = 17u8;
+public const PUNCT_SLASH_TRAPPING: u8 = 18u8;
+public const PUNCT_SLASH_EQUAL: u8 = 19u8;
+public const PUNCT_SLASH: u8 = 20u8;
+public const PUNCT_PERCENT_WRAPPING: u8 = 21u8;
+public const PUNCT_PERCENT_SATURATING: u8 = 22u8;
+public const PUNCT_PERCENT_TRAPPING: u8 = 23u8;
+public const PUNCT_PERCENT_EQUAL: u8 = 24u8;
+public const PUNCT_PERCENT: u8 = 25u8;
+public const PUNCT_LESS_LESS_WRAPPING: u8 = 26u8;
+public const PUNCT_LESS_LESS_SATURATING: u8 = 27u8;
+public const PUNCT_LESS_LESS_TRAPPING: u8 = 28u8;
+public const PUNCT_LESS_LESS: u8 = 29u8;
+public const PUNCT_LESS_EQUAL: u8 = 30u8;
+public const PUNCT_LESS: u8 = 31u8;
+public const PUNCT_COLON_COLON: u8 = 32u8;
+public const PUNCT_COLON: u8 = 33u8;
+public const PUNCT_DOT_DOT_EQUAL: u8 = 34u8;
+public const PUNCT_DOT_DOT: u8 = 35u8;
+public const PUNCT_DOT: u8 = 36u8;
+public const PUNCT_EQUAL_EQUAL: u8 = 37u8;
+public const PUNCT_EQUAL: u8 = 38u8;
+public const PUNCT_EXCLAMATION_EQUAL: u8 = 39u8;
+public const PUNCT_EXCLAMATION: u8 = 40u8;
+public const PUNCT_GREATER_EQUAL: u8 = 41u8;
+public const PUNCT_GREATER: u8 = 42u8;
+public const PUNCT_BACKSLASH: u8 = 43u8;
+public const PUNCT_DOLLAR: u8 = 44u8;
+public const PUNCT_AT: u8 = 45u8;
+public const PUNCT_AND_AND: u8 = 46u8;
+public const PUNCT_AMPERSAND: u8 = 47u8;
+public const PUNCT_PIPE_PIPE: u8 = 48u8;
+public const PUNCT_PIPE: u8 = 49u8;
+public const PUNCT_APOSTROPHE: u8 = 50u8;
+public const PUNCT_CARET: u8 = 51u8;
+public const PUNCT_COMMA: u8 = 52u8;
+public const PUNCT_HASH: u8 = 53u8;
+public const PUNCT_LEFT_BRACE: u8 = 54u8;
+public const PUNCT_LEFT_BRACKET: u8 = 55u8;
+public const PUNCT_LEFT_PAREN: u8 = 56u8;
+public const PUNCT_RIGHT_BRACE: u8 = 57u8;
+public const PUNCT_RIGHT_BRACKET: u8 = 58u8;
+public const PUNCT_RIGHT_PAREN: u8 = 59u8;
+public const PUNCT_SEMICOLON: u8 = 60u8;
+public const PUNCT_QUESTION: u8 = 61u8;
+public const PUNCT_TILDE: u8 = 62u8;
+public const PUNCT_COUNT: u8 = 63u8;
+
+public data PunctuationMatch [copy] {
+    found: bool;
+    kind: u8;
+    len: u64;
+}
+
+machine p_hit(
+    kind: u8,
+    len: u64
+) -> PunctuationMatch {
+    PunctuationMatch { found: true, kind: kind, len: len }
+}
+
+machine p_miss(
+) -> PunctuationMatch {
+    PunctuationMatch { found: false, kind: 0u8, len: 0u64 }
+}
+
+// First-byte dispatched longest-match prefix scanner (inspects only `src[1]`/`src[2]` after `src[0]`).
+public machine punctuation_matching_prefix(
+    src: @[u8]
+) -> PunctuationMatch {
+    match src.length == 0u64 {
+        true -> p_miss(),
+        _ -> {
+            let b0: u8 = src[0u64];
+            let has1: bool = src.length >= 2u64;
+            let b1: u8 = match has1 {
+                true -> src[1u64],
+                _ -> 0u8
+            };
+            let has2: bool = src.length >= 3u64;
+            let b2: u8 = match has2 {
+                true -> src[2u64],
+                _ -> 0u8
+            };
+            match b0 {
+                // '+'
+                43u8 ->
+                    match has1 {
+                        true ->
+                            match b1 {
+                                37u8 -> p_hit(PUNCT_PLUS_WRAPPING, 2u64),
+                                124u8 -> p_hit(PUNCT_PLUS_SATURATING, 2u64),
+                                33u8 -> p_hit(PUNCT_PLUS_TRAPPING, 2u64),
+                                61u8 -> p_hit(PUNCT_PLUS_EQUAL, 2u64),
+                                _ -> p_hit(PUNCT_PLUS, 1u64)
+                            },
+                        _ -> p_hit(PUNCT_PLUS, 1u64)
+                    },
+                // '-'
+                45u8 ->
+                    match has1 {
+                        true ->
+                            match b1 {
+                                37u8 -> p_hit(PUNCT_MINUS_WRAPPING, 2u64),
+                                124u8 -> p_hit(PUNCT_MINUS_SATURATING, 2u64),
+                                33u8 -> p_hit(PUNCT_MINUS_TRAPPING, 2u64),
+                                62u8 -> p_hit(PUNCT_ARROW, 2u64),
+                                61u8 -> p_hit(PUNCT_MINUS_EQUAL, 2u64),
+                                _ -> p_hit(PUNCT_MINUS, 1u64)
+                            },
+                        _ -> p_hit(PUNCT_MINUS, 1u64)
+                    },
+                // '*'
+                42u8 ->
+                    match has1 {
+                        true ->
+                            match b1 {
+                                37u8 -> p_hit(PUNCT_ASTERISK_WRAPPING, 2u64),
+                                124u8 -> p_hit(PUNCT_ASTERISK_SATURATING, 2u64),
+                                33u8 -> p_hit(PUNCT_ASTERISK_TRAPPING, 2u64),
+                                61u8 -> p_hit(PUNCT_ASTERISK_EQUAL, 2u64),
+                                _ -> p_hit(PUNCT_ASTERISK, 1u64)
+                            },
+                        _ -> p_hit(PUNCT_ASTERISK, 1u64)
+                    },
+                // '/'
+                47u8 ->
+                    match has1 {
+                        true ->
+                            match b1 {
+                                37u8 -> p_hit(PUNCT_SLASH_WRAPPING, 2u64),
+                                124u8 -> p_hit(PUNCT_SLASH_SATURATING, 2u64),
+                                33u8 -> p_hit(PUNCT_SLASH_TRAPPING, 2u64),
+                                61u8 -> p_hit(PUNCT_SLASH_EQUAL, 2u64),
+                                _ -> p_hit(PUNCT_SLASH, 1u64)
+                            },
+                        _ -> p_hit(PUNCT_SLASH, 1u64)
+                    },
+                // '%'
+                37u8 ->
+                    match has1 {
+                        true ->
+                            match b1 {
+                                37u8 -> p_hit(PUNCT_PERCENT_WRAPPING, 2u64),
+                                124u8 -> p_hit(PUNCT_PERCENT_SATURATING, 2u64),
+                                33u8 -> p_hit(PUNCT_PERCENT_TRAPPING, 2u64),
+                                61u8 -> p_hit(PUNCT_PERCENT_EQUAL, 2u64),
+                                _ -> p_hit(PUNCT_PERCENT, 1u64)
+                            },
+                        _ -> p_hit(PUNCT_PERCENT, 1u64)
+                    },
+                // '<'
+                60u8 ->
+                    match has1 {
+                        true ->
+                            match b1 {
+                                60u8 ->
+                                    match has2 {
+                                        true ->
+                                            match b2 {
+                                                37u8 -> p_hit(PUNCT_LESS_LESS_WRAPPING, 3u64),
+                                                124u8 -> p_hit(PUNCT_LESS_LESS_SATURATING, 3u64),
+                                                33u8 -> p_hit(PUNCT_LESS_LESS_TRAPPING, 3u64),
+                                                _ -> p_hit(PUNCT_LESS_LESS, 2u64)
+                                            },
+                                        _ -> p_hit(PUNCT_LESS_LESS, 2u64)
+                                    },
+                                61u8 -> p_hit(PUNCT_LESS_EQUAL, 2u64),
+                                _ -> p_hit(PUNCT_LESS, 1u64)
+                            },
+                        _ -> p_hit(PUNCT_LESS, 1u64)
+                    },
+                // ':'
+                58u8 ->
+                    match has1 && b1 == 58u8 {
+                        true -> p_hit(PUNCT_COLON_COLON, 2u64),
+                        _ -> p_hit(PUNCT_COLON, 1u64)
+                    },
+                // '.'
+                46u8 ->
+                    match has1 && b1 == 46u8 {
+                        true ->
+                            match has2 && b2 == 61u8 {
+                                true -> p_hit(PUNCT_DOT_DOT_EQUAL, 3u64),
+                                _ -> p_hit(PUNCT_DOT_DOT, 2u64)
+                            },
+                        _ -> p_hit(PUNCT_DOT, 1u64)
+                    },
+                // '='
+                61u8 ->
+                    match has1 && b1 == 61u8 {
+                        true -> p_hit(PUNCT_EQUAL_EQUAL, 2u64),
+                        _ -> p_hit(PUNCT_EQUAL, 1u64)
+                    },
+                // '!'
+                33u8 ->
+                    match has1 && b1 == 61u8 {
+                        true -> p_hit(PUNCT_EXCLAMATION_EQUAL, 2u64),
+                        _ -> p_hit(PUNCT_EXCLAMATION, 1u64)
+                    },
+                // '>'
+                62u8 ->
+                    match has1 && b1 == 61u8 {
+                        true -> p_hit(PUNCT_GREATER_EQUAL, 2u64),
+                        _ -> p_hit(PUNCT_GREATER, 1u64)
+                    },
+                // '&'
+                38u8 ->
+                    match has1 && b1 == 38u8 {
+                        true -> p_hit(PUNCT_AND_AND, 2u64),
+                        _ -> p_hit(PUNCT_AMPERSAND, 1u64)
+                    },
+                // '|'
+                124u8 ->
+                    match has1 && b1 == 124u8 {
+                        true -> p_hit(PUNCT_PIPE_PIPE, 2u64),
+                        _ -> p_hit(PUNCT_PIPE, 1u64)
+                    },
+                92u8 -> p_hit(PUNCT_BACKSLASH, 1u64),
+                36u8 -> p_hit(PUNCT_DOLLAR, 1u64),
+                64u8 -> p_hit(PUNCT_AT, 1u64),
+                39u8 -> p_hit(PUNCT_APOSTROPHE, 1u64),
+                94u8 -> p_hit(PUNCT_CARET, 1u64),
+                44u8 -> p_hit(PUNCT_COMMA, 1u64),
+                35u8 -> p_hit(PUNCT_HASH, 1u64),
+                123u8 -> p_hit(PUNCT_LEFT_BRACE, 1u64),
+                91u8 -> p_hit(PUNCT_LEFT_BRACKET, 1u64),
+                40u8 -> p_hit(PUNCT_LEFT_PAREN, 1u64),
+                125u8 -> p_hit(PUNCT_RIGHT_BRACE, 1u64),
+                93u8 -> p_hit(PUNCT_RIGHT_BRACKET, 1u64),
+                41u8 -> p_hit(PUNCT_RIGHT_PAREN, 1u64),
+                59u8 -> p_hit(PUNCT_SEMICOLON, 1u64),
+                63u8 -> p_hit(PUNCT_QUESTION, 1u64),
+                126u8 -> p_hit(PUNCT_TILDE, 1u64),
+                _ -> p_miss()
+            }
+        }
+    }
+}
+
+public machine punctuation_lexeme(
+    kind: u8
+) -> @[u8] {
+    match kind {
+        0u8 -> "+%",
+        1u8 -> "+|",
+        2u8 -> "+!",
+        3u8 -> "+=",
+        4u8 -> "+",
+        5u8 -> "-%",
+        6u8 -> "-|",
+        7u8 -> "-!",
+        8u8 -> "->",
+        9u8 -> "-=",
+        10u8 -> "-",
+        11u8 -> "*%",
+        12u8 -> "*|",
+        13u8 -> "*!",
+        14u8 -> "*=",
+        15u8 -> "*",
+        16u8 -> "/%",
+        17u8 -> "/|",
+        18u8 -> "/!",
+        19u8 -> "/=",
+        20u8 -> "/",
+        21u8 -> "%%",
+        22u8 -> "%|",
+        23u8 -> "%!",
+        24u8 -> "%=",
+        25u8 -> "%",
+        26u8 -> "<<%",
+        27u8 -> "<<|",
+        28u8 -> "<<!",
+        29u8 -> "<<",
+        30u8 -> "<=",
+        31u8 -> "<",
+        32u8 -> "::",
+        33u8 -> ":",
+        34u8 -> "..=",
+        35u8 -> "..",
+        36u8 -> ".",
+        37u8 -> "==",
+        38u8 -> "=",
+        39u8 -> "!=",
+        40u8 -> "!",
+        41u8 -> ">=",
+        42u8 -> ">",
+        43u8 -> "\\",
+        44u8 -> "$",
+        45u8 -> "@",
+        46u8 -> "&&",
+        47u8 -> "&",
+        48u8 -> "||",
+        49u8 -> "|",
+        50u8 -> "'",
+        51u8 -> "^",
+        52u8 -> ",",
+        53u8 -> "#",
+        54u8 -> "{",
+        55u8 -> "[",
+        56u8 -> "(",
+        57u8 -> "}",
+        58u8 -> "]",
+        59u8 -> ")",
+        60u8 -> ";",
+        61u8 -> "?",
+        62u8 -> "~",
+        _ -> ""
+    }
+}

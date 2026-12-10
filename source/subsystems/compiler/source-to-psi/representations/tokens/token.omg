@@ -1,0 +1,205 @@
+// Lexical token kinds and compact token records.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/tokens/lexemes/{kinds,token}.rs` 1:1.
+
+public const TK_IDENTIFIER: u8 = 0u8;
+public const TK_NUMERIC_INTEGER: u8 = 1u8;
+public const TK_NUMERIC_FLOAT: u8 = 2u8;
+public const TK_STRING_LITERAL: u8 = 3u8;
+public const TK_KEYWORD: u8 = 4u8;
+public const TK_PUNCTUATION: u8 = 5u8;
+public const TK_WHITESPACE: u8 = 6u8;
+public const TK_COMMENT: u8 = 7u8;
+
+public const COMMENT_LINE: u8 = 0u8;
+public const COMMENT_BLOCK: u8 = 1u8;
+
+public const BASE_BINARY: u8 = 0u8;
+public const BASE_OCTAL: u8 = 1u8;
+public const BASE_DECIMAL: u8 = 2u8;
+public const BASE_HEXADECIMAL: u8 = 3u8;
+
+public const INVALID_DECODED_HANDLE: u32 = 4294967295u32;
+
+public data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine span_new(
+    start: u64,
+    end: u64
+) -> Span {
+    Span { start: start, end: end }
+}
+
+public machine span_eq(
+    a: Span,
+    b: Span
+) -> bool {
+    a.start == b.start && a.end == b.end
+}
+
+public data IntegerLiteralKind [copy] {
+    base: u8;
+    empty_digits: bool;
+    has_suffix: bool;
+}
+
+public data FloatLiteralKind [copy] {
+    has_exponent: bool;
+    empty_exponent: bool;
+    has_suffix: bool;
+}
+
+public data Token [copy] {
+    kind: u8;
+    sub_kind: u8;
+    flags: u8;
+    decoded_handle: u32;
+    span: Span;
+}
+
+public data OptionalU8 [copy] {
+    present: bool;
+    value: u8;
+}
+
+public data OptionalIntegerLiteralKind [copy] {
+    present: bool;
+    value: IntegerLiteralKind;
+}
+
+public data OptionalFloatLiteralKind [copy] {
+    present: bool;
+    value: FloatLiteralKind;
+}
+
+public machine token_eq(
+    a: Token,
+    b: Token
+) -> bool {
+    a.kind == b.kind && a.sub_kind == b.sub_kind && a.flags == b.flags && span_eq(a.span, b.span)
+}
+
+public machine token_make_source(
+    kind: u8,
+    sub_kind: u8,
+    flags: u8,
+    span: Span
+) -> Token {
+    Token {
+        kind: kind,
+        sub_kind: sub_kind,
+        flags: flags,
+        decoded_handle: INVALID_DECODED_HANDLE,
+        span: span
+    }
+}
+
+public machine token_make_integer(
+    ik: IntegerLiteralKind,
+    span: Span
+) -> Token {
+    let f0: u8 = match ik.empty_digits {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let f1: u8 = match ik.has_suffix {
+        true -> 2u8,
+        _ -> 0u8
+    };
+    token_make_source(TK_NUMERIC_INTEGER, ik.base, f0 | f1, span)
+}
+
+public machine token_make_float(
+    fk: FloatLiteralKind,
+    span: Span
+) -> Token {
+    let f0: u8 = match fk.has_exponent {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let f1: u8 = match fk.empty_exponent {
+        true -> 2u8,
+        _ -> 0u8
+    };
+    let f2: u8 = match fk.has_suffix {
+        true -> 4u8,
+        _ -> 0u8
+    };
+    token_make_source(TK_NUMERIC_FLOAT, 0u8, f0 | f1 | f2, span)
+}
+
+public machine token_is_string_literal(
+    t: Token
+) -> bool {
+    t.kind == TK_STRING_LITERAL
+}
+
+public machine token_keyword(
+    t: Token
+) -> OptionalU8 {
+    match t.kind == TK_KEYWORD {
+        true -> OptionalU8 { present: true, value: t.sub_kind },
+        _ -> OptionalU8 { present: false, value: 0u8 }
+    }
+}
+
+public machine token_punctuation(
+    t: Token
+) -> OptionalU8 {
+    match t.kind == TK_PUNCTUATION {
+        true -> OptionalU8 { present: true, value: t.sub_kind },
+        _ -> OptionalU8 { present: false, value: 0u8 }
+    }
+}
+
+public machine token_integer_literal_kind(
+    t: Token
+) -> OptionalIntegerLiteralKind {
+    match t.kind == TK_NUMERIC_INTEGER {
+        true ->
+            OptionalIntegerLiteralKind {
+                present: true,
+                value: IntegerLiteralKind {
+                    base: t.sub_kind,
+                    empty_digits: (t.flags & 1u8) != 0u8,
+                    has_suffix: (t.flags & 2u8) != 0u8
+                }
+            },
+        _ -> OptionalIntegerLiteralKind {
+                present: false,
+                value: IntegerLiteralKind { base: BASE_DECIMAL, empty_digits: false, has_suffix: false }
+            }
+    }
+}
+
+public machine token_float_literal_kind(
+    t: Token
+) -> OptionalFloatLiteralKind {
+    match t.kind == TK_NUMERIC_FLOAT {
+        true ->
+            OptionalFloatLiteralKind {
+                present: true,
+                value: FloatLiteralKind {
+                    has_exponent: (t.flags & 1u8) != 0u8,
+                    empty_exponent: (t.flags & 2u8) != 0u8,
+                    has_suffix: (t.flags & 4u8) != 0u8
+                }
+            },
+        _ -> OptionalFloatLiteralKind {
+                present: false,
+                value: FloatLiteralKind {
+                    has_exponent: false,
+                    empty_exponent: false,
+                    has_suffix: false
+                }
+            }
+    }
+}
+
+public machine token_is_trivia(
+    t: Token
+) -> bool {
+    t.kind == TK_WHITESPACE || t.kind == TK_COMMENT
+}

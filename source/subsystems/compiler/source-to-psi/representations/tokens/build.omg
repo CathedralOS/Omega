@@ -1,0 +1,8 @@
+use tokens_test.omg as ttest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_tokens" };
+    _ = builder.tests.group::<|ttest|::TokensTests::run, |ttest|::with_tokens_bufs>();
+}

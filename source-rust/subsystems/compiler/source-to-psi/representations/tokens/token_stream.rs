@@ -214,6 +214,20 @@ impl<'source> TokenStream<'source> {
         ))
     }
 
+    /// Borrow the decoded contents of a quoted byte literal without cloning its `Arc`.
+    #[inline]
+    pub fn literal_slice(&self, token: &Token) -> Option<&[u8]> {
+        if !token.decoded.is_valid() {
+            return None;
+        }
+        let range = self.decoded_ranges.get(token.decoded);
+        let bytes = self
+            .decoded_bytes
+            .as_ref()
+            .expect("decoded payload has backing bytes");
+        Some(&bytes[range.start..range.end])
+    }
+
     #[inline]
     pub fn as_slice(&self) -> &[Token] {
         &self.tokens
@@ -222,12 +236,14 @@ impl<'source> TokenStream<'source> {
 
 impl PartialEq for TokenStream<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.source_text() == other.source_text()
+        let left_source = self.source_text();
+        let right_source = other.source_text();
+        (std::ptr::eq(left_source, right_source) || left_source == right_source)
             && self.len() == other.len()
             && self.iter().zip(other.iter()).all(|(left, right)| {
                 left.kind == right.kind
                     && left.span == right.span
-                    && self.literal_bytes(left) == other.literal_bytes(right)
+                    && self.literal_slice(left) == other.literal_slice(right)
             })
     }
 }
