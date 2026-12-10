@@ -51,7 +51,7 @@ pub fn boundary_result_lifetimes_from_signature(
 /// A call's public reference result: the declared lifetime groups of the
 /// contract it invokes, validated against that contract's result frontier.
 pub struct DeclaredReferenceResult<'module> {
-    types: &'module [StructuralTypeDeclaration],
+    type_index: crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>,
     contract: &'module MachineContract,
     groups: &'module [DeclaredResultLifetime],
     leaves: usize,
@@ -134,17 +134,18 @@ pub(crate) fn requirement_reference_result_for_machine<'module>(
     if !machine.blocks.is_empty() {
         return Ok(None);
     }
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
     if machine.contract.result_lifetimes.is_none()
-        && let Some(leaves) = static_shared_byte_view_only_result(types, &machine.contract)
+        && let Some(leaves) = static_shared_byte_view_only_result(&type_index, &machine.contract)
     {
         return Ok(Some(DeclaredReferenceResult {
-            types,
+            type_index,
             contract: &machine.contract,
             groups: &[],
             leaves,
         }));
     }
-    let declared = declared_reference_result(types, &machine.contract)?;
+    let declared = declared_reference_result_indexed(type_index, &machine.contract)?;
     Ok(Some(declared))
 }
 
@@ -152,14 +153,14 @@ pub(crate) fn requirement_reference_result_for_machine<'module>(
 /// storage and every borrowed leaf in its result is a shared byte view (such
 /// as a static `+ Utf8` literal inside `BoundaryPlanResult`).
 fn static_shared_byte_view_only_result(
-    types: &[StructuralTypeDeclaration],
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     contract: &MachineContract,
 ) -> Option<usize> {
     let result = contract.result.structural()?;
     let no_borrowed_inputs = contract.structural_parameters.iter().all(|parameter| {
         parameter.access == StructuralAccess::Owned
             && crate::borrowed_result_leaves(
-                types.iter(),
+                types,
                 parameter.structural_type,
                 parameter.multiplicity,
                 0,
@@ -170,7 +171,7 @@ fn static_shared_byte_view_only_result(
         return None;
     }
     let leaves = crate::borrowed_result_leaves(
-        types.iter(),
+        types,
         result.structural_type,
         result.multiplicity,
         usize::MAX,
@@ -181,7 +182,7 @@ fn static_shared_byte_view_only_result(
     }
     let all_shared_byte_views = leaves.iter().all(|leaf| {
         matches!(leaf.kind, crate::BorrowedResultLeafKind::View)
-            && crate::runtime_structural_path_tip(types.iter(), result.structural_type, &leaf.path)
+            && crate::runtime_structural_path_tip(types, result.structural_type, &leaf.path)
                 .is_some_and(|tip| {
                     matches!(
                         tip.shape,
@@ -200,6 +201,16 @@ fn declared_reference_result<'module>(
     types: &'module [StructuralTypeDeclaration],
     contract: &'module MachineContract,
 ) -> Result<DeclaredReferenceResult<'module>, &'static str> {
+    declared_reference_result_indexed(
+        crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types),
+        contract,
+    )
+}
+
+fn declared_reference_result_indexed<'module>(
+    type_index: crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>,
+    contract: &'module MachineContract,
+) -> Result<DeclaredReferenceResult<'module>, &'static str> {
     let groups = match contract.result_lifetimes.as_deref() {
         Some(groups) => groups,
         None => {
@@ -208,7 +219,7 @@ fn declared_reference_result<'module>(
             // borrowed result still refuses instead of fabricating origins.
             if let Some(result) = contract.result.structural() {
                 crate::borrowed_result_leaves(
-                    types.iter(),
+                    &type_index,
                     result.structural_type,
                     result.multiplicity,
                     0,
@@ -222,7 +233,7 @@ fn declared_reference_result<'module>(
     };
     let leaves = validate_result_lifetime_groups(groups)?;
     let declared = DeclaredReferenceResult {
-        types,
+        type_index,
         contract,
         groups,
         leaves,
@@ -311,7 +322,7 @@ impl DeclaredReferenceResult<'_> {
             .structural()
             .ok_or("selected reference body has no structural public result")?;
         let leaves = super::reference_origins::reference_leaves(
-            self.types.iter(),
+            &self.type_index,
             result.structural_type,
             mappings.len(),
         )
@@ -356,7 +367,7 @@ impl DeclaredReferenceResult<'_> {
                         access: region.access,
                     };
                     if super::reference_origins::reference_origin_is_covered(
-                        self.types.iter(),
+                        &self.type_index,
                         root,
                         actual,
                         std::slice::from_ref(&allowed),
@@ -394,15 +405,23 @@ impl DeclaredReferenceResult<'_> {
             return Err("callable body changes the declared result carrier");
         }
         if terminal_psi::structural_type_contains_reference_by(
-            |id| self.types.iter().find(|ty| ty.id == id),
+            |id| self.type_index.find(id),
             result.structural_type,
         ) {
             let mappings = super::reference_origins::reference_result_contents(
-                self.types, parameters, result, contents,
+                self.type_index.types(),
+                parameters,
+                result,
+                contents,
             )?;
             self.validate_actual_sources(parameters, &mappings)?;
         }
-        let mut regions = Vec::new();
+        let region_count: usize = self
+            .groups
+            .iter()
+            .map(|group| group.results.len().saturating_mul(group.inputs.len()))
+            .sum();
+        let mut regions = Vec::with_capacity(region_count);
         for group in self.groups {
             for path in &group.results {
                 for region in self.reference_regions(path) {
@@ -411,7 +430,7 @@ impl DeclaredReferenceResult<'_> {
             }
         }
         super::reference_origins::descriptor_regions::validate_descriptor_result_regions(
-            self.types,
+            self.type_index.types(),
             parameters,
             result,
             &regions,
@@ -434,7 +453,7 @@ impl DeclaredReferenceResult<'_> {
             return Err("public reference result replaces declared lifetimes with body origins");
         }
         let leaves = crate::borrowed_result_leaves(
-            self.types.iter(),
+            &self.type_index,
             result.structural_type,
             result.multiplicity,
             self.leaves,
@@ -460,12 +479,21 @@ impl DeclaredReferenceResult<'_> {
                     "selected caller-chosen result needs its admitted backing and retention",
                 );
             }
+            let output_access =
+                output_leaf_access(&self.type_index, result.structural_type, &leaf.path)?;
             for input in &group.inputs {
-                let region = self.region(input, &leaf.path)?;
+                let region = declared_region_with_access(
+                    &self.type_index,
+                    self.contract,
+                    input,
+                    &leaf.path,
+                    output_access,
+                )?;
+                let arg = region_argument(&region)?;
                 super::reference_origins::result_regions::validate_input_region(
-                    self.types.iter(),
-                    self.contract.structural_parameters[region_argument(&region)?].structural_type,
-                    self.contract.structural_parameters[region_argument(&region)?].access,
+                    &self.type_index,
+                    self.contract.structural_parameters[arg].structural_type,
+                    self.contract.structural_parameters[arg].access,
                     &region.source_path,
                     region.access,
                 )?;
@@ -479,27 +507,19 @@ impl DeclaredReferenceResult<'_> {
         input: &BoundaryLifetimeDependency,
         path: &[StructuralPathSegment],
     ) -> Result<TerminalDynamicReferenceRegion, &'static str> {
-        declared_region(self.types, self.contract, input, path)
+        declared_region(&self.type_index, self.contract, input, path)
     }
 }
 
-/// One declared lifetime input as the input region a result leaf may borrow.
-/// The region names storage the formal can supply at the leaf's access; it
-/// is a public bound, never the storage a body actually returned.
-fn declared_region(
-    types: &[StructuralTypeDeclaration],
-    contract: &MachineContract,
-    input: &BoundaryLifetimeDependency,
+fn output_leaf_access(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    result_type: StructuralTypeId,
     path: &[StructuralPathSegment],
-) -> Result<TerminalDynamicReferenceRegion, &'static str> {
-    let result = contract
-        .result
-        .structural()
-        .ok_or("selected result lifetime has no structural result")?;
-    let leaf = crate::runtime_structural_path_tip(types.iter(), result.structural_type, path)
+) -> Result<StructuralAccess, &'static str> {
+    let leaf = crate::runtime_structural_path_tip(types, result_type, path)
         .ok_or("selected lifetime output path has no canonical borrowed carrier")?;
-    let access = match leaf.shape {
-        StructuralTypeShape::Reference { access, .. } => access,
+    match leaf.shape {
+        StructuralTypeShape::Reference { access, .. } => Ok(access),
         StructuralTypeShape::ElementView {
             access: Some(access),
             ..
@@ -512,9 +532,35 @@ fn declared_region(
                 access: Some(access),
                 ..
             },
-        ) => access,
-        _ => return Err("selected lifetime output is not a declared borrowed descriptor"),
-    };
+        ) => Ok(access),
+        _ => Err("selected lifetime output is not a declared borrowed descriptor"),
+    }
+}
+
+/// One declared lifetime input as the input region a result leaf may borrow.
+/// The region names storage the formal can supply at the leaf's access; it
+/// is a public bound, never the storage a body actually returned.
+fn declared_region(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    contract: &MachineContract,
+    input: &BoundaryLifetimeDependency,
+    path: &[StructuralPathSegment],
+) -> Result<TerminalDynamicReferenceRegion, &'static str> {
+    let result = contract
+        .result
+        .structural()
+        .ok_or("selected result lifetime has no structural result")?;
+    let access = output_leaf_access(types, result.structural_type, path)?;
+    declared_region_with_access(types, contract, input, path, access)
+}
+
+fn declared_region_with_access(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    contract: &MachineContract,
+    input: &BoundaryLifetimeDependency,
+    path: &[StructuralPathSegment],
+    access: StructuralAccess,
+) -> Result<TerminalDynamicReferenceRegion, &'static str> {
     let (argument_index, mut source_path, supplied) = match input {
         BoundaryLifetimeDependency::Referent {
             argument_index,
@@ -542,12 +588,9 @@ fn declared_region(
             }
         }
         BoundaryLifetimeDependency::Stored { .. } => {
-            let source = crate::runtime_structural_path_tip(
-                types.iter(),
-                parameter.structural_type,
-                &source_path,
-            )
-            .ok_or("selected lifetime stored input has no canonical carrier")?;
+            let source =
+                crate::runtime_structural_path_tip(types, parameter.structural_type, &source_path)
+                    .ok_or("selected lifetime stored input has no canonical carrier")?;
             match source.shape {
                 StructuralTypeShape::Reference { access, .. } if access == supplied => {
                     source_path.push(StructuralPathSegment::Referent);
