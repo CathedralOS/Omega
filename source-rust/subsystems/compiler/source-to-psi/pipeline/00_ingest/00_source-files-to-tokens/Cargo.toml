@@ -35,3 +35,7 @@ path = "tests/source_coverage.rs"
 [[test]]
 name = "lexing_token_boundaries"
 path = "tests/token_boundaries.rs"
+
+[[test]]
+name = "lexing_simd_equivalence"
+path = "tests/simd_equivalence.rs"
