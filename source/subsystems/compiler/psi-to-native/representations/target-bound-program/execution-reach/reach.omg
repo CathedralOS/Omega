@@ -1,0 +1,202 @@
+// Machines, boundary calls, and callback occurrences reached from one selected native entry.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/execution-reach/reach.rs` 1:1.
+
+public const REACH_MAX_MACHINES: u64 = 128u64;
+public const REACH_MAX_BOUNDARIES: u64 = 128u64;
+public const REACH_MAX_CALLBACKS: u64 = 64u64;
+
+public data ReachedCallback [copy] {
+    application_index: u32;
+    terminal_operation: u64;
+}
+
+public data ExecutionReach {
+    machine_count: u64;
+    machines: [u64; 128];
+    boundary_count: u64;
+    boundaries: [u64; 128];
+    callback_count: u64;
+    callbacks: [ReachedCallback; 64];
+}
+
+public machine reach_init(
+    r: @mutable ExecutionReach
+) {
+    r.machine_count = 0u64;
+    r.boundary_count = 0u64;
+    r.callback_count = 0u64;
+}
+
+machine sort_u64(
+    arr: @mutable [u64; 128],
+    n: u64
+)
+    requires n <= 128u64
+    terminates?
+{
+    match n > 1u64 {
+        true -> step(arr, n, 1u64),
+        _ -> {
+        }
+    }
+
+    machine step(
+        arr: @mutable [u64; 128],
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= 128u64
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let key: u64 = arr[i];
+                ins(arr, i, key);
+                step(arr, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine ins(
+        arr: @mutable [u64; 128],
+        j: u64,
+        key: u64
+    )
+        requires j < 128u64
+        terminates?
+    {
+        transition j > 0u64 && arr[j - 1u64] > key {
+            true -> {
+                arr[j] = arr[j - 1u64];
+                ins(arr, j - 1u64, key)
+            },
+            _ -> {
+                arr[j] = key;
+            }
+        }
+    }
+}
+
+machine binary_search_u64(
+    arr: @[u64; 128],
+    n: u64,
+    target: u64
+) -> bool
+    requires n <= 128u64
+    terminates?
+{
+    search(arr, 0u64, n, target)
+
+    machine search(
+        arr: @[u64; 128],
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> bool
+        requires lo <= hi && hi <= 128u64
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let v: u64 = arr[mid];
+                match v == target {
+                    true -> true,
+                    _ ->
+                        match v < target {
+                            true -> search(arr, mid + 1u64, hi, target),
+                            _ -> search(arr, lo, mid, target)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine reach_build(
+    r: @mutable ExecutionReach,
+    machines: @[u64],
+    boundaries: @[u64],
+    callbacks: @[ReachedCallback]
+) -> bool
+    terminates?
+{
+    reach_init(r);
+    match machines.length <= REACH_MAX_MACHINES && boundaries.length <= REACH_MAX_BOUNDARIES && callbacks.length <= REACH_MAX_CALLBACKS {
+        true -> {
+            copy_u64(@mutable r.machines, machines, 0u64);
+            r.machine_count = machines.length;
+            sort_u64(@mutable r.machines, machines.length);
+            copy_u64(@mutable r.boundaries, boundaries, 0u64);
+            r.boundary_count = boundaries.length;
+            sort_u64(@mutable r.boundaries, boundaries.length);
+            copy_cbs(@mutable r.callbacks, callbacks, 0u64);
+            r.callback_count = callbacks.length;
+            true
+        },
+        _ -> false
+    }
+
+    machine copy_u64(
+        dst: @mutable [u64; 128],
+        src: @[u64],
+        i: u64
+    )
+        requires i <= src.length && src.length <= 128u64
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_u64(dst, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine copy_cbs(
+        dst: @mutable [ReachedCallback; 64],
+        src: @[ReachedCallback],
+        i: u64
+    )
+        requires i <= src.length && src.length <= 64u64
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_cbs(dst, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine reach_contains_machine(
+    r: @ExecutionReach,
+    machine_id: u64
+) -> bool
+    terminates?
+{
+    match r.machine_count <= REACH_MAX_MACHINES {
+        true -> binary_search_u64(@r.machines, r.machine_count, machine_id),
+        _ -> false
+    }
+}
+
+public machine reach_contains_boundary(
+    r: @ExecutionReach,
+    boundary_id: u64
+) -> bool
+    terminates?
+{
+    match r.boundary_count <= REACH_MAX_BOUNDARIES {
+        true -> binary_search_u64(@r.boundaries, r.boundary_count, boundary_id),
+        _ -> false
+    }
+}

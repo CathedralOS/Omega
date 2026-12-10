@@ -1,0 +1,83 @@
+// Unit & parity tests for `source/subsystems/compiler/psi-to-native/representations/target-bound-program/execution-reach/`.
+
+use reach.omg as er;
+
+public data ReachTestBufs {
+    reach: |er|::ExecutionReach;
+}
+
+public trait ExecutionReachTests {
+    machine run(
+        bufs: @mutable ReachTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ReachTestFn = machine(bufs: @mutable ReachTestBufs) crashes? Trap terminates?;
+
+public machine with_reach_bufs<const Test: ReachTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ReachTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_execution_reach_sorts_and_queries(
+    bufs: @mutable ReachTestBufs
+)
+    satisfies ExecutionReachTests::run
+    crashes? Trap
+    terminates?
+{
+    let machines: [u64; 4] = [30u64, 10u64, 40u64, 20u64];
+    let boundaries: [u64; 3] = [9u64, 3u64, 6u64];
+    let cbs: [|er|::ReachedCallback; 2] = [
+        |er|::ReachedCallback { application_index: 1u32, terminal_operation: 100u64 },
+        |er|::ReachedCallback { application_index: 2u32, terminal_operation: 200u64 }
+    ];
+    require_true(|er|::reach_build(@mutable bufs.reach, @machines[..], @boundaries[..], @cbs[..]));
+    require_true(bufs.reach.machine_count == 4u64);
+    require_true(bufs.reach.machines[0u64] == 10u64 && bufs.reach.machines[3u64] == 40u64);
+    require_true(|er|::reach_contains_machine(@bufs.reach, 10u64));
+    require_true(|er|::reach_contains_machine(@bufs.reach, 20u64));
+    require_true(|er|::reach_contains_machine(@bufs.reach, 30u64));
+    require_true(|er|::reach_contains_machine(@bufs.reach, 40u64));
+    require_true(!|er|::reach_contains_machine(@bufs.reach, 25u64));
+    require_true(!|er|::reach_contains_machine(@bufs.reach, 0u64));
+
+    require_true(bufs.reach.boundary_count == 3u64);
+    require_true(|er|::reach_contains_boundary(@bufs.reach, 3u64));
+    require_true(|er|::reach_contains_boundary(@bufs.reach, 6u64));
+    require_true(|er|::reach_contains_boundary(@bufs.reach, 9u64));
+    require_true(!|er|::reach_contains_boundary(@bufs.reach, 7u64));
+
+    require_true(bufs.reach.callback_count == 2u64);
+    require_true(bufs.reach.callbacks[0u64].application_index == 1u32 && bufs.reach.callbacks[1u64].terminal_operation == 200u64);
+
+    // Empty reach queries cleanly return false.
+    let empty_u: [u64; 0] = [];
+    let empty_cb: [|er|::ReachedCallback; 0] = [];
+    require_true(|er|::reach_build(@mutable bufs.reach, @empty_u[..], @empty_u[..], @empty_cb[..]));
+    require_true(!|er|::reach_contains_machine(@bufs.reach, 10u64));
+    require_true(!|er|::reach_contains_boundary(@bufs.reach, 3u64));
+}
