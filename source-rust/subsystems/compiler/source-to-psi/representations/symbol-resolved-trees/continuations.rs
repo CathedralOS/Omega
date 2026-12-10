@@ -55,14 +55,20 @@ impl ResolvedAllocationExtension {
             return Err("prepared allocation join changed retained service-row storage".into());
         }
         let mut successor = Arc::clone(&predecessor);
-        if predecessor.symbols != *symbols
-            || predecessor.semantic_domains != *domains
-            || predecessor.service_reach_rows != *service_rows
-        {
+        let symbols_changed = predecessor.symbols != *symbols;
+        let domains_changed = domains.len() != predecessor.semantic_domains.len();
+        let service_rows_changed = service_rows.len() != predecessor.service_reach_rows.len();
+        if symbols_changed || domains_changed || service_rows_changed {
             let prepared = Arc::make_mut(&mut successor);
-            prepared.symbols = symbols.clone();
-            prepared.semantic_domains = domains.clone();
-            prepared.service_reach_rows = service_rows.clone();
+            if symbols_changed {
+                prepared.symbols = symbols.clone();
+            }
+            if domains_changed {
+                prepared.semantic_domains = domains.clone();
+            }
+            if service_rows_changed {
+                prepared.service_reach_rows = service_rows.clone();
+            }
         }
         Ok(Self {
             predecessor,

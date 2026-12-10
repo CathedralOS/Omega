@@ -1,0 +1,109 @@
+use allocation_extension_and_spans.omg as aes;
+use binder_order_and_alias_lookup.omg as bal;
+
+public trait ContinuationsAndLookupsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_allocation_extension_and_non_truncating_spans()
+    satisfies ContinuationsAndLookupsTests::run
+    crashes? Trap
+{
+    let prev_doms: [u64; 3] = [10u64, 20u64, 30u64];
+    let ext_doms: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let bad_doms: [u64; 3] = [10u64, 99u64, 30u64];
+    let prev_sr: [u64; 2] = [1u64, 2u64];
+    let same_sr: [u64; 2] = [1u64, 2u64];
+
+    // Valid extension where only domains grew -> clone_domains=true, clone_symbols=false, clone_service_rows=false
+    let ok_ext: |aes|::AllocationExtensionDecision = |aes|::validate_allocation_extension(
+        true,
+        false,
+        @prev_doms[..],
+        @ext_doms[..],
+        @prev_sr[..],
+        @same_sr[..]
+    );
+    require_true(ok_ext.status == 0u8 && !ok_ext.clone_symbols && ok_ext.clone_domains && !ok_ext.clone_service_rows);
+
+    // Mutated retained domain at 0-based index 1 -> status 3, 1-based ordinal 2
+    let bad_ext: |aes|::AllocationExtensionDecision = |aes|::validate_allocation_extension(
+        true,
+        false,
+        @prev_doms[..],
+        @bad_doms[..],
+        @prev_sr[..],
+        @same_sr[..]
+    );
+    require_true(bad_ext.status == 3u8 && bad_ext.first_changed_domain_ordinal == 2u64);
+
+    // Non-truncating out-of-order proof_fact_source_span writes: write handle 3 first, then handle 1
+    let empty_rec: |aes|::SourceSpanRecord = |aes|::SourceSpanRecord { present: false, start: 0u64, end: 0u64 };
+    mutable spans: [|aes|::SourceSpanRecord; 4] = [empty_rec, empty_rec, empty_rec, empty_rec];
+    let len1: u64 = |aes|::set_proof_fact_source_span(@mutable spans[..], 0u64, 3u32, 30u64, 35u64);
+    require_true(len1 == 3u64);
+    let len2: u64 = |aes|::set_proof_fact_source_span(@mutable spans[..], len1, 1u32, 10u64, 15u64);
+    require_true(len2 == 3u64);
+    let s1: |aes|::SourceSpanRecord = |aes|::get_proof_fact_source_span(@spans[..], len2, 1u32);
+    let s2: |aes|::SourceSpanRecord = |aes|::get_proof_fact_source_span(@spans[..], len2, 2u32);
+    let s3: |aes|::SourceSpanRecord = |aes|::get_proof_fact_source_span(@spans[..], len2, 3u32);
+    require_true(s1.present && s1.start == 10u64 && s1.end == 15u64);
+    require_true(!s2.present);
+    require_true(s3.present && s3.start == 30u64 && s3.end == 35u64);
+}
+
+public machine test_binder_order_lookups_and_alias_authentication()
+    satisfies ContinuationsAndLookupsTests::run
+    crashes? Trap
+{
+    let params: [u32; 5] = [1u32, 4u32, 3u32, 2u32, 5u32];
+    let p_hit: |bal|::LookupResult = |bal|::parameter_position(@params[..], 2u32);
+    let p_miss: |bal|::LookupResult = |bal|::parameter_position(@params[..], 9u32);
+    require_true(p_hit.found && p_hit.position == 3u32);
+    require_true(!p_miss.found);
+
+    let stmts: [|bal|::StatementRow; 4] = [
+        |bal|::StatementRow { is_local_data: false, symbol: 2u32 },
+        |bal|::StatementRow { is_local_data: true, symbol: 1u32 },
+        |bal|::StatementRow { is_local_data: true, symbol: 2u32 },
+        |bal|::StatementRow { is_local_data: true, symbol: 3u32 }
+    ];
+    // Must skip non-LocalData statement at index 0 and match LocalData at index 2
+    let l_hit: |bal|::LookupResult = |bal|::local_statement_position(@stmts[..], 2u32);
+    require_true(l_hit.found && l_hit.position == 2u32);
+
+    // Alias body authentication
+    let aliases: [|bal|::AliasBodyEntry; 2] = [
+        |bal|::AliasBodyEntry {
+            is_type_alias: true,
+            source_id: 7u32,
+            span_start: 100u64,
+            span_end: 120u64
+        },
+        |bal|::AliasBodyEntry {
+            is_type_alias: false,
+            source_id: 7u32,
+            span_start: 130u64,
+            span_end: 150u64
+        }
+    ];
+    require_true(|bal|::authenticate_alias_body(@aliases[..], 0u64, 7u32, 100u64, 120u64));
+    require_true(!|bal|::authenticate_alias_body(@aliases[..], 0u64, 7u32, 100u64, 121u64));
+    require_true(!|bal|::authenticate_alias_body(@aliases[..], 1u64, 7u32, 130u64, 150u64));
+}

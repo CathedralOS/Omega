@@ -1,0 +1,8 @@
+use continuations_and_lookups_test.omg as caltest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "symbol_resolved_trees_continuations_and_lookups" };
+    _ = builder.tests.group::<|caltest|::ContinuationsAndLookupsTests::run>();
+}

@@ -1,0 +1,96 @@
+// Pure Omega port of symbol-resolved-trees stateless binder-order lookups and
+// alias-body index/span authentication.
+// Mirrors: `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/{tables/lookup_indexes.rs,alias_bodies.rs}`
+
+public data StatementRow [copy] {
+    is_local_data: bool;
+    symbol: u32;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    position: u32;
+}
+
+public data AliasBodyEntry [copy] {
+    is_type_alias: bool;
+    source_id: u32;
+    span_start: u64;
+    span_end: u64;
+}
+
+machine find_local_step(
+    stmts: @[StatementRow],
+    symbol: u32,
+    idx: u64
+) -> LookupResult
+    requires idx <= stmts.length
+    terminates by stmts.length - idx
+{
+    match idx == stmts.length {
+        true -> LookupResult { found: false, position: 0u32 },
+        false -> {
+            let row: StatementRow = stmts[idx];
+            match row.is_local_data && row.symbol == symbol {
+                true ->
+                    match idx > 4294967295u64 {
+                        true -> LookupResult { found: false, position: 0u32 },
+                        false -> LookupResult { found: true, position: idx as u32 }
+                    },
+                false -> find_local_step(stmts, symbol, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine local_statement_position(
+    stmts: @[StatementRow],
+    symbol: u32
+) -> LookupResult {
+    find_local_step(stmts, symbol, 0u64)
+}
+
+machine find_param_step(
+    params: @[u32],
+    symbol: u32,
+    idx: u64
+) -> LookupResult
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx == params.length {
+        true -> LookupResult { found: false, position: 0u32 },
+        false ->
+            match params[idx] == symbol {
+                true ->
+                    match idx > 4294967295u64 {
+                        true -> LookupResult { found: false, position: 0u32 },
+                        false -> LookupResult { found: true, position: idx as u32 }
+                    },
+                false -> find_param_step(params, symbol, idx + 1u64)
+            }
+    }
+}
+
+public machine parameter_position(
+    params: @[u32],
+    symbol: u32
+) -> LookupResult {
+    find_param_step(params, symbol, 0u64)
+}
+
+public machine authenticate_alias_body(
+    entries: @[AliasBodyEntry],
+    index: u64,
+    source_id: u32,
+    span_start: u64,
+    span_end: u64
+) -> bool {
+    match index >= entries.length {
+        true -> false,
+        false -> {
+            let row: AliasBodyEntry = entries[index];
+            row.is_type_alias && row.source_id == source_id && row.span_start == span_start && row.span_end == span_end
+        }
+    }
+}
