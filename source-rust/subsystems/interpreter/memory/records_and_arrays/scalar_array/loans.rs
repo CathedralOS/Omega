@@ -29,11 +29,20 @@ impl TerminalExecution<'_> {
         identity_cursor: &mut Option<u64>,
         local_roots: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
     ) -> Result<Option<(TerminalStructuralValue, ElementView)>, TerminalInterpretError> {
-        if self.lent_collection_type(referent_type, argument).is_none() {
+        if argument.access == StructuralAccess::Owned {
             return Ok(None);
         }
+        let Some(collection_type) = self.lent_collection_type(referent_type, argument) else {
+            return Ok(None);
+        };
         Ok(self
-            .capture_scalar_array_loan(referent_type, argument, identity_cursor, local_roots)?
+            .capture_scalar_array_loan(
+                referent_type,
+                collection_type,
+                argument,
+                identity_cursor,
+                local_roots,
+            )?
             .map(CapturedArrayLoan::into_companion))
     }
 
@@ -47,12 +56,10 @@ impl TerminalExecution<'_> {
         if parameter.access == StructuralAccess::Owned {
             return Ok(None);
         }
-        if self
-            .lent_collection_type(parameter.structural_type, argument)
-            .is_none()
-        {
+        let Some(collection_type) = self.lent_collection_type(parameter.structural_type, argument)
+        else {
             return Ok(None);
-        }
+        };
         let types = self.structural_types();
         let fixed_array_formal = matches!(
             types.get(&parameter.structural_type).map(|row| &row.shape),
@@ -68,6 +75,7 @@ impl TerminalExecution<'_> {
         }
         let Some(captured) = self.capture_scalar_array_loan(
             parameter.structural_type,
+            collection_type,
             argument,
             identity_cursor,
             local_roots,
@@ -84,6 +92,7 @@ impl TerminalExecution<'_> {
     fn capture_scalar_array_loan(
         &self,
         structural_type: StructuralTypeId,
+        collection_type: StructuralTypeId,
         argument: &StructuralArgument,
         identity_cursor: &mut Option<u64>,
         local_roots: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
@@ -91,9 +100,6 @@ impl TerminalExecution<'_> {
         if argument.access == StructuralAccess::Owned {
             return Ok(None);
         }
-        let Some(collection_type) = self.lent_collection_type(structural_type, argument) else {
-            return Ok(None);
-        };
         let types = self.structural_types();
         let fixed_array_formal = matches!(
             types.get(&structural_type).map(|row| &row.shape),
@@ -145,7 +151,7 @@ impl TerminalExecution<'_> {
             self.array_storage_root_staged(argument.place, identity_cursor, local_roots)?;
         let (referent, captured_home) = if self.scalar_array_values.contains_key(&argument.place) {
             (
-                project_structural_value(&self.structural_types(), &root, &argument.path)?,
+                project_structural_value(&types, &root, &argument.path)?,
                 None,
             )
         } else {
@@ -206,7 +212,7 @@ impl TerminalExecution<'_> {
                 {
                     return Err(malformed());
                 }
-                loan.captured_storage_home(&self.structural_types(), &argument.path)?
+                loan.captured_storage_home(&types, &argument.path)?
             }
             None if self.scalar_array_values.contains_key(&argument.place) => {
                 Some(ElementViewHome {

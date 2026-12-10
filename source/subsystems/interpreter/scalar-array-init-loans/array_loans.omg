@@ -1,0 +1,100 @@
+// 1:1 Omega port of borrowed scalar array membership matching and loan capture
+// checks from `source-rust/subsystems/interpreter/memory/records_and_arrays/scalar_array/loans.rs`.
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+public const MULT_UNRESTRICTED: u64 = 0u64;
+public const MULT_AFFINE: u64 = 1u64;
+public const MULT_LINEAR: u64 = 2u64;
+
+public const LOAN_SKIP: u64 = 0u64;
+public const LOAN_OK: u64 = 1u64;
+public const LOAN_MALFORMED: u64 = 2u64;
+
+public data LoanCheckInput [copy] {
+    param_access: u64;
+    arg_access: u64;
+    param_multiplicity: u64;
+    has_lent_collection: bool;
+    fixed_array_formal: bool;
+    param_whole_mask: u64;
+    param_proj_mask: u64;
+    value_whole_mask: u64;
+    value_proj_mask: u64;
+    source_access_admits: bool;
+    collection_len_matches: bool;
+    descriptor_home_matches: bool;
+}
+
+machine is_subset(
+    sub: u64,
+    sup: u64
+) -> bool {
+    (sub & sup) == sub
+}
+
+// Mirrors `borrowed_array_memberships_match`:
+// SharedBorrow allows weakening (param <= value); Mutable/WriteOnly require exact equality.
+public machine borrowed_array_memberships_match(
+    param_access: u64,
+    param_whole: u64,
+    param_proj: u64,
+    value_whole: u64,
+    value_proj: u64
+) -> bool {
+    let param_in_val: bool = is_subset(param_whole, value_whole) && is_subset(param_proj, value_proj);
+    transition (!param_in_val) {
+        true -> false,
+        false -> {
+            transition (param_access == ACCESS_SHARED) {
+                true -> true,
+                false -> {
+                    is_subset(value_whole, param_whole) && is_subset(value_proj, param_proj)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `prepare_scalar_array_loan` + `capture_scalar_array_loan` contract validation.
+public machine prepare_scalar_array_loan_check(
+    input: LoanCheckInput
+) -> u64 {
+    transition (input.param_access == ACCESS_OWNED || !input.has_lent_collection) {
+        true -> LOAN_SKIP,
+        false -> {
+            let param_memberships_ok: bool = input.fixed_array_formal || (input.param_whole_mask == 0u64 && input.param_proj_mask == 0u64);
+            let header_ok: bool = input.arg_access == input.param_access && input.param_multiplicity == MULT_UNRESTRICTED && param_memberships_ok;
+            transition (!header_ok) {
+                true -> LOAN_MALFORMED,
+                false -> {
+                    let carrier_ok: bool = input.fixed_array_formal || (input.value_whole_mask == 0u64 && input.value_proj_mask == 0u64);
+                    let capture_ok: bool = input.source_access_admits && carrier_ok && input.collection_len_matches && input.descriptor_home_matches;
+                    transition (!capture_ok) {
+                        true -> LOAN_MALFORMED,
+                        false -> {
+                            transition (input.fixed_array_formal) {
+                                true -> {
+                                    transition (borrowed_array_memberships_match(
+                                            input.param_access,
+                                            input.param_whole_mask,
+                                            input.param_proj_mask,
+                                            input.value_whole_mask,
+                                            input.value_proj_mask
+                                        )) {
+                                        true -> LOAN_OK,
+                                        false -> LOAN_MALFORMED
+                                    }
+                                },
+                                false -> LOAN_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

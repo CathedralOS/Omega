@@ -1,0 +1,194 @@
+// 1:1 Omega port of `ArrayInitialization` longest-prefix containment, zeroed
+// element queries, and retirement vacancy creation from
+// `source-rust/subsystems/interpreter/memory/records_and_arrays/scalar_array/initialization.rs`.
+
+public const VALUE_EMPTY_ARRAY: u64 = 0u64;
+public const VALUE_ZEROED_ELEMENTS: u64 = 1u64;
+
+public data InitPlace [copy] {
+    opaque_identity: u64;
+    len: u64;
+    segments: [u64; 8];
+}
+
+public data InitRow [copy] {
+    home: InitPlace;
+    structural_type: u64;
+    initialized: bool;
+    value_kind: u64;
+}
+
+public data InitTable [copy] {
+    len: u64;
+    rows: [InitRow; 8];
+}
+
+public data ContainingMatch [copy] {
+    found: bool;
+    prefix_len: u64;
+    structural_type: u64;
+    initialized: bool;
+    value_kind: u64;
+}
+
+public data VacancyResult [copy] {
+    has_vacancy: bool;
+    value_kind: u64;
+    structural_type: u64;
+}
+
+machine prefix_matches_step(
+    prefix: [u64; 8],
+    full: [u64; 8],
+    prefix_len: u64,
+    idx: u64
+) -> bool
+    requires prefix_len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= prefix_len) {
+        true -> true,
+        false -> {
+            transition (prefix[idx] == full[idx]) {
+                false -> false,
+                true -> prefix_matches_step(prefix, full, prefix_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine is_prefix_of(
+    candidate: InitPlace,
+    home: InitPlace,
+    strict: bool
+) -> bool
+    requires candidate.len <= 8u64
+    requires home.len <= 8u64
+{
+    transition (candidate.opaque_identity != home.opaque_identity) {
+        true -> false,
+        false -> {
+            let len_ok: bool = check_prefix_len_ok(candidate.len, home.len, strict);
+            transition (!len_ok) {
+                true -> false,
+                false -> prefix_matches_step(candidate.segments, home.segments, candidate.len, 0u64)
+            }
+        }
+    }
+}
+
+machine check_prefix_len_ok(
+    cand_len: u64,
+    home_len: u64,
+    strict: bool
+) -> bool {
+    transition (strict) {
+        true -> {
+            cand_len < home_len
+        },
+        false -> {
+            cand_len <= home_len
+        }
+    }
+}
+
+machine find_containing_step(
+    table: InitTable,
+    home: InitPlace,
+    strict: bool,
+    idx: u64,
+    best: ContainingMatch
+) -> ContainingMatch
+    requires table.len <= 8u64
+    requires home.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= table.len || idx >= 8u64) {
+        true -> best,
+        false -> {
+            let row: InitRow = table.rows[idx];
+            transition (row.home.len > 8u64) {
+                true -> find_containing_step(table, home, strict, idx + 1u64, best),
+                false -> {
+                    let matches: bool = is_prefix_of(row.home, home, strict);
+                    let better: bool = matches && (!best.found || row.home.len > best.prefix_len);
+                    transition (better) {
+                        true -> {
+                            let next_best: ContainingMatch = ContainingMatch {
+                                found: true,
+                                prefix_len: row.home.len,
+                                structural_type: row.structural_type,
+                                initialized: row.initialized,
+                                value_kind: row.value_kind
+                            };
+                            find_containing_step(table, home, strict, idx + 1u64, next_best)
+                        },
+                        false -> find_containing_step(table, home, strict, idx + 1u64, best)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ArrayInitialization::containing`: longest matching prefix row
+// (optionally strict, excluding `home` itself).
+public machine find_containing_row(
+    table: InitTable,
+    home: InitPlace,
+    strict: bool
+) -> ContainingMatch
+    requires table.len <= 8u64
+    requires home.len <= 8u64
+{
+    let none_match: ContainingMatch = ContainingMatch {
+        found: false,
+        prefix_len: 0u64,
+        structural_type: 0u64,
+        initialized: false,
+        value_kind: 0u64
+    };
+    transition (table.len == 0u64) {
+        true -> none_match,
+        false -> {
+            transition (strict && home.len == 0u64) {
+                true -> none_match,
+                false -> find_containing_step(table, home, strict, 0u64, none_match)
+            }
+        }
+    }
+}
+
+// Mirrors `ArrayInitialization::zero_element_type` initialized zeroed check.
+public machine is_zeroed_element(
+    table: InitTable,
+    home: InitPlace
+) -> bool
+    requires table.len <= 8u64
+    requires home.len <= 8u64
+{
+    let m: ContainingMatch = find_containing_row(table, home, false);
+    m.found && m.initialized && m.value_kind == VALUE_ZEROED_ELEMENTS
+}
+
+// Mirrors `ArrayInitialization::prepare_retirement` vacancy staging when a strict
+// initialized ancestor covers the retired root.
+public machine prepare_retirement_vacancy(
+    table: InitTable,
+    root: InitPlace
+) -> VacancyResult
+    requires table.len <= 8u64
+    requires root.len <= 8u64
+{
+    let anc: ContainingMatch = find_containing_row(table, root, true);
+    transition (anc.found && anc.initialized) {
+        true -> VacancyResult {
+                has_vacancy: true,
+                value_kind: anc.value_kind,
+                structural_type: anc.structural_type
+            },
+        false -> VacancyResult { has_vacancy: false, value_kind: 0u64, structural_type: 0u64 }
+    }
+}
