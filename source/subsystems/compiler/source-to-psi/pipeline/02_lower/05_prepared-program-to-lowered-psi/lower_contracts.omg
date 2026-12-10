@@ -4685,123 +4685,14 @@ machine emit_sub_record_assume(
     }
 }
 
-machine assume_nested_l2(
-    src: @[u8],
-    prog: @|pops|::ProgramArena,
-    pid: u64,
-    cur: u64,
-    end_m: u64,
-    owner_fid: u64,
-    is_mono: bool,
-    off_base: u64,
-    cur_leaf: u64,
-    pos: u64,
-    ir: @mutable |fir|::FlatIR
-) -> bool
-    terminates?
-{
-    transition cur < end_m && cur < |arena|::MAX_MEMBERS && cur_leaf < 512 {
-        true -> {
-            let m: |ptab|::Member = prog.members[cur];
-            let fty: u16 = |llfp|::resolve_member_ir_ty(src, prog, owner_fid, is_mono, m);
-            let sub_bty: u16 = |fir|::strip_domains(prog, fty);
-            let sub_did: u64 = match |fir|::is_data_type(sub_bty) {
-                true -> |fir|::data_decl_id(sub_bty),
-                _ -> 0
-            };
-            let child_off: u64 = match off_base <= 10000000 && m.byte_offset <= 10000000 {
-                true -> off_base + m.byte_offset,
-                _ -> off_base
-            };
-            let sub_ok: bool = emit_sub_record_assume(src, prog, pid, sub_did, child_off, cur_leaf, pos, ir);
-            let raw_l: u64 = match sub_did > 0 && sub_did < |arena|::MAX_DECLS {
-                true -> |llfp|::count_data_leaves(src, prog, sub_did),
-                _ -> 1
-            };
-            let step_l: u64 = match raw_l > 0 && raw_l <= 64 {
-                true -> raw_l,
-                _ -> 1
-            };
-            match sub_ok {
-                true -> assume_nested_l2(src, prog, pid, cur + 1, end_m, owner_fid, is_mono, off_base, cur_leaf + step_l, pos, ir),
-                _ -> false
-            }
-        },
-        _ -> true
-    }
+data NestedRecordFrame [copy] {
+    did: u64;
+    member: u64;
+    byte_base: u64;
+    leaf_base: u64;
 }
 
-machine assume_nested_l1(
-    src: @[u8],
-    prog: @|pops|::ProgramArena,
-    pid: u64,
-    cur: u64,
-    end_m: u64,
-    owner_fid: u64,
-    is_mono: bool,
-    off_base: u64,
-    cur_leaf: u64,
-    pos: u64,
-    ir: @mutable |fir|::FlatIR
-) -> bool
-    terminates?
-{
-    transition cur < end_m && cur < |arena|::MAX_MEMBERS && cur_leaf < 512 {
-        true -> {
-            let m: |ptab|::Member = prog.members[cur];
-            let fty: u16 = |llfp|::resolve_member_ir_ty(src, prog, owner_fid, is_mono, m);
-            let sub_bty: u16 = |fir|::strip_domains(prog, fty);
-            let sub_did: u64 = match |fir|::is_data_type(sub_bty) {
-                true -> |fir|::data_decl_id(sub_bty),
-                _ -> 0
-            };
-            let child_off: u64 = match off_base <= 10000000 && m.byte_offset <= 10000000 {
-                true -> off_base + m.byte_offset,
-                _ -> off_base
-            };
-            let own_ok: bool = emit_sub_record_assume(src, prog, pid, sub_did, child_off, cur_leaf, pos, ir);
-            let child_ok: bool = match own_ok && sub_did > 0 && sub_did <= prog.decl_count && sub_did < |arena|::MAX_DECLS {
-                true -> {
-                    let sd: |ptab|::Decl = prog.decls[sub_did];
-                    let is_sum: bool = (sd.flags & |arena|::FLAG_IS_SUM) != 0;
-                    match !is_sum && sd.first_member < |arena|::MAX_MEMBERS && sd.member_count > 0 && sd.member_count <= 64 {
-                        true ->
-                            assume_nested_l2(
-                                src,
-                                prog,
-                                pid,
-                                sd.first_member,
-                                sd.first_member + sd.member_count,
-                                sd.file_id,
-                                sd.mono_origin_decl > 0,
-                                child_off,
-                                cur_leaf,
-                                pos,
-                                ir
-                            ),
-                        _ -> true
-                    }
-                },
-                _ -> own_ok
-            };
-            let raw_l: u64 = match sub_did > 0 && sub_did < |arena|::MAX_DECLS {
-                true -> |llfp|::count_data_leaves(src, prog, sub_did),
-                _ -> 1
-            };
-            let step_l: u64 = match raw_l > 0 && raw_l <= 64 {
-                true -> raw_l,
-                _ -> 1
-            };
-            match child_ok {
-                true -> assume_nested_l1(src, prog, pid, cur + 1, end_m, owner_fid, is_mono, off_base, cur_leaf + step_l, pos, ir),
-                _ -> false
-            }
-        },
-        _ -> true
-    }
-}
-
-// Seed erased OP_ASSUME data invariants for nested record members of a record place `pid` of type `did`.
+// Follow the same field coordinates as ordinary contract projections.
 public machine assume_nested_member_data(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -4812,16 +4703,107 @@ public machine assume_nested_member_data(
 ) -> bool
     terminates?
 {
-    transition did > 0 && did < |arena|::MAX_DECLS {
-        true -> {
-            let d: |ptab|::Decl = prog.decls[did];
-            let is_sum: bool = (d.flags & |arena|::FLAG_IS_SUM) != 0;
-            match !is_sum && d.first_member < |arena|::MAX_MEMBERS && d.member_count > 0 && d.member_count <= 64 {
-                true -> assume_nested_l1(src, prog, pid, d.first_member, d.first_member + d.member_count, d.file_id, d.mono_origin_decl > 0, 0, 0, pos, ir),
-                _ -> true
-            }
-        },
-        _ -> true
+    mutable stack: [NestedRecordFrame; 32];
+    stack[0] = NestedRecordFrame { did: did, member: 0, byte_base: 0, leaf_base: 0 };
+    walk(src, prog, pid, pos, @mutable stack, 1, ir)
+
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        pid: u64,
+        pos: u64,
+        stack: @mutable [NestedRecordFrame; 32],
+        depth: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        terminates?
+    {
+        transition depth > 0 && depth <= 32 {
+            true -> step(src, prog, pid, pos, stack, depth - 1, ir),
+            _ -> (depth == 0)
+        }
+    }
+
+    machine step(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        pid: u64,
+        pos: u64,
+        stack: @mutable [NestedRecordFrame; 32],
+        top: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        requires top < 32
+        terminates?
+    {
+        let frame: NestedRecordFrame = stack[top];
+        transition frame.did > 0 && frame.did <= prog.decl_count && frame.did < |arena|::MAX_DECLS {
+            true -> next_member(src, prog, pid, pos, stack, top, frame, prog.decls[frame.did], ir),
+            _ -> walk(src, prog, pid, pos, stack, top, ir)
+        }
+    }
+
+    machine next_member(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        pid: u64,
+        pos: u64,
+        stack: @mutable [NestedRecordFrame; 32],
+        top: u64,
+        frame: NestedRecordFrame,
+        d: |ptab|::Decl,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        requires top < 32
+        terminates?
+    {
+        transition d.kind == |arena|::DECL_DATA && (d.flags & |arena|::FLAG_IS_SUM) == 0 && d.member_count <= 16 && frame.member < d.member_count
+                && d.first_member < |arena|::MAX_MEMBERS && frame.member < |arena|::MAX_MEMBERS - d.first_member {
+            true -> {
+                stack[top].member = frame.member + 1;
+                let m: |ptab|::Member = prog.members[d.first_member + frame.member];
+                let ty: u16 = |llfp|::resolve_member_ir_ty(src, prog, d.file_id, d.mono_origin_decl > 0, m);
+                let child: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, ty));
+                transition child > 0 && m.name_len > 0 && top < 31 {
+                    true -> visit_record(src, prog, pid, pos, stack, top, frame, m, child, ir),
+                    _ -> walk(src, prog, pid, pos, stack, top + 1, ir)
+                }
+            },
+            _ -> walk(src, prog, pid, pos, stack, top, ir)
+        }
+    }
+
+    machine visit_record(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        pid: u64,
+        pos: u64,
+        stack: @mutable [NestedRecordFrame; 32],
+        top: u64,
+        frame: NestedRecordFrame,
+        m: |ptab|::Member,
+        child: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        requires top < 31
+        terminates?
+    {
+        let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, frame.did, m.name_start, m.name_len);
+        transition fi.found && fi.field_idx == frame.member && |fir|::data_decl_id(|fir|::strip_domains(prog, fi.type_id)) == child && fi.leaf_slot < 255
+                && frame.leaf_base < 255 - fi.leaf_slot && fi.byte_off <= 10000000 && frame.byte_base <= 10000000 - fi.byte_off {
+            true -> {
+                let offset: u64 = frame.byte_base + fi.byte_off;
+                let leaf: u64 = frame.leaf_base + fi.leaf_slot;
+                transition emit_sub_record_assume(src, prog, pid, child, offset, leaf, pos, ir) {
+                    true -> {
+                        stack[top + 1] = NestedRecordFrame { did: child, member: 0, byte_base: offset, leaf_base: leaf };
+                        walk(src, prog, pid, pos, stack, top + 2, ir)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> walk(src, prog, pid, pos, stack, top + 1, ir)
+        }
     }
 }
 

@@ -1524,6 +1524,31 @@ machine lower_signed_field_index(
     ));
 }
 
+machine lower_deep_record_invariants(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: [u8; 274] = "data Leaf [copy] requires value <= 60 { value: i32; } data Inner [copy] { leaf: Leaf; } data Middle [copy] { inner: Inner; } data Outer [copy] { sibling: i32; middle: Middle; } machine read(outer: @Outer) -> i32 { let value: i32 = outer.middle.inner.leaf.value; 70 + value }";
+    let invalid: [u8; 258] = "data Leaf [copy] requires value <= 60 { value: i32; } data Inner [copy] { leaf: Leaf; } data Middle [copy] { inner: Inner; } data Outer [copy] { sibling: i32; middle: Middle; } machine read(outer: @Outer) -> i32 { let value: i32 = outer.sibling; 70 + value }";
+    mutable cs: |cst|::CheckState;
+    require_true(|index|::scan_file(@valid[..], ts, prog) && lower_plain(@valid[..], prog, mono, 5, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(|index|::scan_file(@invalid[..], ts, prog) && lower_plain(@invalid[..], prog, mono, 5, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+}
+
 machine lower_record_length_contract(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
