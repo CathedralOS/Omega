@@ -84,35 +84,34 @@ impl AccessFields {
     pub fn inaccessible(layout: &LayoutPlanReport) -> Result<Self, AccessPlanDiagnostic> {
         let layout_report_fingerprint = normalized_layout_plan_report_fingerprint(layout);
         let layout_commitment = authoritative_access_layout_commitment(layout);
-        let mut canonical_fields = BTreeMap::new();
-        let mut presentation_names = BTreeMap::new();
-        let mut presentation_identities = BTreeMap::new();
+        let mut canonical_fields: BTreeMap<CanonicalFieldIdentity<'_>, &str> = BTreeMap::new();
+        let mut presentation_names: BTreeMap<CanonicalFieldIdentity<'_>, &str> = BTreeMap::new();
+        let mut presentation_identities: BTreeMap<&str, CanonicalFieldIdentity<'_>> =
+            BTreeMap::new();
         for entry in &layout.entries {
             reject_when! { entry.field.is_empty() => "layout field name cannot be empty" }
+            let field_name = entry.field.as_str();
             let identity = match entry.member_identity {
                 Some(identity) => CanonicalFieldIdentity::Numbered(identity),
-                None => CanonicalFieldIdentity::Positional(entry.field.clone()),
+                None => CanonicalFieldIdentity::Positional(field_name),
             };
-            if let Some(prior) = presentation_names.insert(identity.clone(), entry.field.clone())
-                && prior != entry.field
+            if let Some(prior) = presentation_names.insert(identity, field_name)
+                && prior != field_name
             {
                 return Err(AccessPlanDiagnostic(format!(
-                    "layout field identity names both `{prior}` and `{}`",
-                    entry.field
+                    "layout field identity names both `{prior}` and `{field_name}`"
                 )));
             }
-            if let Some(prior) =
-                presentation_identities.insert(entry.field.clone(), identity.clone())
+            if let Some(prior) = presentation_identities.insert(field_name, identity)
                 && prior != identity
             {
                 return Err(AccessPlanDiagnostic(format!(
-                    "layout field `{}` identifies both {} and {}",
-                    entry.field,
+                    "layout field `{field_name}` identifies both {} and {}",
                     canonical_field_identity_label(&prior),
                     canonical_field_identity_label(&identity),
                 )));
             }
-            canonical_fields.insert(identity, entry.field.clone());
+            canonical_fields.insert(identity, field_name);
         }
         let entries = canonical_fields
             .into_values()
@@ -127,7 +126,7 @@ impl AccessFields {
                         layout_commitment,
                         slot,
                     },
-                    field,
+                    field: field.to_owned(),
                     access: FieldAccess::Inaccessible,
                 })
             })
@@ -173,13 +172,13 @@ impl AccessFields {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum CanonicalFieldIdentity {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CanonicalFieldIdentity<'a> {
     Numbered(u64),
-    Positional(String),
+    Positional(&'a str),
 }
 
-fn canonical_field_identity_label(identity: &CanonicalFieldIdentity) -> String {
+fn canonical_field_identity_label(identity: &CanonicalFieldIdentity<'_>) -> String {
     match identity {
         CanonicalFieldIdentity::Numbered(identity) => {
             format!("stable member identity #{identity}")

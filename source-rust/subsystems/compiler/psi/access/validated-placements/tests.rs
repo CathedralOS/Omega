@@ -239,3 +239,97 @@ fn stable_transfer_permissions_survive_placement_and_require_mutable_backing() {
         validate_access_fields(access_plan(&layout, &[("slot", external_swap)]), &layout).is_err()
     );
 }
+
+#[test]
+fn multi_region_partition_point_supply_restrict_and_congruence_conflict() {
+    let reach = uart_reach();
+    // Four non-coalesceable alternating regions across 64 bytes:
+    // [0..16) ReadWrite, [16..32) Read, [32..48) ReadWrite, [48..64) Write.
+    let profile = validate_resource_profile(
+        ResourceProfile {
+            regions: vec![
+                ResourceRegion {
+                    offset: 0,
+                    length: 16,
+                    peer: PeerWritability::Exclusive,
+                    stable: StableCapability::ReadWrite,
+                    external: ExternalCapability::None,
+                    atomic: AtomicCapability::None,
+                    reach: reach.clone(),
+                },
+                ResourceRegion {
+                    offset: 16,
+                    length: 16,
+                    peer: PeerWritability::Exclusive,
+                    stable: StableCapability::Read,
+                    external: ExternalCapability::None,
+                    atomic: AtomicCapability::None,
+                    reach: reach.clone(),
+                },
+                ResourceRegion {
+                    offset: 32,
+                    length: 16,
+                    peer: PeerWritability::Exclusive,
+                    stable: StableCapability::ReadWrite,
+                    external: ExternalCapability::None,
+                    atomic: AtomicCapability::None,
+                    reach: reach.clone(),
+                },
+                ResourceRegion {
+                    offset: 48,
+                    length: 16,
+                    peer: PeerWritability::Exclusive,
+                    stable: StableCapability::Write,
+                    external: ExternalCapability::None,
+                    atomic: AtomicCapability::None,
+                    reach: reach.clone(),
+                },
+            ],
+        },
+        64,
+    )
+    .unwrap();
+
+    // Stable read spans regions 0..3 ([8..48)), fails on region 3 (Write-only at 48).
+    assert!(require_stable_region_supply(&profile, 8, 40, true, false, &reach, "read").is_ok());
+    assert!(require_stable_region_supply(&profile, 8, 48, true, false, &reach, "read").is_err());
+
+    // Restrict [20..52) yields 3 clipped regions at [0..12), [12..28), [28..32).
+    let restricted = profile.restrict(20, 32, &reach).unwrap();
+    assert_eq!(restricted.regions().len(), 3);
+    assert_eq!(restricted.regions()[0].offset, 0);
+    assert_eq!(restricted.regions()[0].length, 12);
+    assert_eq!(restricted.regions()[1].offset, 12);
+    assert_eq!(restricted.regions()[1].length, 16);
+    assert_eq!(restricted.regions()[2].offset, 28);
+    assert_eq!(restricted.regions()[2].length, 4);
+
+    // Congruence conflict lazily formats prior field provenance.
+    let layout = layout_report(
+        vec![
+            layout_field_entry("a", LayoutPlacementReport::At { offset: 0 }),
+            layout_field_entry("b", LayoutPlacementReport::At { offset: 2 }),
+        ],
+        None,
+        Some(16),
+        4,
+    );
+    let plan = validate_placement(
+        layout.clone(),
+        access_plan(
+            &layout,
+            &[
+                ("a", stable_word32_read(AccessExposure::Exported)),
+                ("b", stable_word32_read(AccessExposure::Exported)),
+            ],
+        ),
+        reach,
+    )
+    .unwrap();
+    let err = validate_access_resources(&plan, &profile).unwrap_err();
+    assert!(
+        err.0.contains("conflicts with field `layout base`"),
+        "{}",
+        err.0
+    );
+}

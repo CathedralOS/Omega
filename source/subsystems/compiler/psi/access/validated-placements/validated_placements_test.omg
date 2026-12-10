@@ -1,0 +1,486 @@
+// Requirement-based tests for `source/subsystems/compiler/psi/access/validated-placements/`.
+// Mirrors Rust tests in `source-rust/subsystems/compiler/psi/access/validated-placements/tests.rs`.
+
+use access_fields.omg as af;
+use plan_policy.omg as pp;
+use resources.omg as res;
+
+public trait PsiValidatedPlacementsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine zero_commitment(
+) -> [u8; 32]
+    reaches none
+{
+    mutable out: [u8; 32];
+    fill_zero(@mutable out[..], 0u64);
+    out
+
+    machine fill_zero(
+        buf: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= 32u64, buf.length == 32u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true -> {
+                buf[idx] = 0u8;
+                fill_zero(buf, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine make_key(
+    fp: u64,
+    slot: u32
+) -> |af|::AccessFieldKey
+    reaches none
+{
+    |af|::AccessFieldKey {
+        layout_report_fingerprint: fp,
+        layout_commitment: zero_commitment(),
+        slot: slot
+    }
+}
+
+machine make_perms(
+    read: bool,
+    write: bool,
+    take: bool,
+    swap: bool,
+    atomic_mask: u16
+) -> |af|::AccessPermissionsSpec
+    reaches none
+{
+    |af|::AccessPermissionsSpec {
+        read: read,
+        write: write,
+        take: take,
+        swap: swap,
+        atomic_mask: atomic_mask
+    }
+}
+
+machine make_stable_region(
+    offset: u64,
+    length: u64,
+    stable: u8,
+    reach: u64
+) -> |res|::ResourceRegionSpec
+    reaches none
+{
+    |res|::ResourceRegionSpec {
+        offset: offset,
+        length: length,
+        peer: |res|::PEER_EXCLUSIVE,
+        stable: stable,
+        has_external: false,
+        external_read: |res|::EXT_BEHAVIOR_NONE,
+        external_write: false,
+        ext_rule_width_bits: 0u16,
+        ext_rule_align_bytes: 0u64,
+        has_atomic: false,
+        atom_rule_width_bits: 0u16,
+        atom_rule_align_bytes: 0u64,
+        atom_rule_mask: 0u16,
+        reach_mask: reach
+    }
+}
+
+// 1:1 port of `field_access_bit_positions_must_fit_the_logical_extent` and
+// `region_projection_checks_the_last_layout_bit`.
+machine test_bit_positions_and_region_projection_edge()
+    satisfies PsiValidatedPlacementsTests::run
+    crashes? Trap
+    terminates?
+{
+    let last_byte: u64 = |af|::MAX_LAYOUT_BYTE_FOR_BITS;
+
+    // 1-bit fragment at (last_byte, lsb=7) lands exactly on bit u64::MAX.
+    let edge: |af|::LogicalFieldFragmentResult = |af|::logical_field_fragment_from_layout_placement(last_byte, 7u64, 0u64, 1u64);
+    let ov1: |af|::LogicalFieldFragmentResult = |af|::logical_field_fragment_from_layout_placement(last_byte + 1u64, 0u64, 0u64, 8u64);
+    let ov2: |af|::LogicalFieldFragmentResult = |af|::logical_field_fragment_from_layout_placement(last_byte, 8u64, 0u64, 1u64);
+    let ov3: |af|::LogicalFieldFragmentResult = |af|::logical_field_fragment_from_layout_placement(last_byte, 0u64, 0u64, 16u64);
+
+    let key: |af|::AccessFieldKey = make_key(1u64, 0u32);
+    let reg_ok: |af|::FieldRegion = |af|::FieldRegion {
+        key: key,
+        byte_offset: last_byte - 1u64,
+        byte_length: 2u64,
+        byte_alignment: 2u64,
+        transfer_width_bits: 16u16,
+        observation: |af|::OBS_EXTERNAL,
+        permissions: make_perms(true, false, false, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED
+    };
+    let proj_ok: |af|::RegionProjectionResult = |af|::validate_region_projection(reg_ok, last_byte - 1u64, 16u16);
+
+    let reg_ov: |af|::FieldRegion = |af|::FieldRegion {
+        key: key,
+        byte_offset: last_byte,
+        byte_length: 2u64,
+        byte_alignment: 2u64,
+        transfer_width_bits: 16u16,
+        observation: |af|::OBS_EXTERNAL,
+        permissions: make_perms(true, false, false, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED
+    };
+    let proj_ov: |af|::RegionProjectionResult = |af|::validate_region_projection(reg_ov, last_byte, 16u16);
+
+    require_true(edge.valid && edge.fragment.layout_bit_offset == |af|::U64_MAX && !ov1.valid && !ov2.valid && !ov3.valid && proj_ok.status == |af|::ADM_OK
+        && proj_ok.fragment.layout_bit_offset == (|af|::U64_MAX - 15u64) && proj_ov.status == |af|::ADM_PROJECTION_BIT_OVERFLOW);
+}
+
+// Mirrors external write coverage, destructive take overlap, atomic mixed-width overlap,
+// and external swap region refusal from `plan_policy.rs` and `tests.rs`.
+machine test_policy_and_unit_overlap_rules()
+    satisfies PsiValidatedPlacementsTests::run
+    crashes? Trap
+    terminates?
+{
+    // External swap on a region must be refused.
+    let ext_swap_region: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_REGION,
+        transfer_width_bits: 64u16,
+        observation: |af|::OBS_EXTERNAL,
+        external_read: |af|::EXTERNAL_READ_NONE,
+        external_write: false,
+        permissions: make_perms(false, false, false, true, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED,
+        byte_length: 8u64,
+        byte_alignment: 8u64
+    };
+    let ext_swap_status: u8 = |pp|::validate_region_access_spec(ext_swap_region, 0u64, 8u64);
+
+    // Multi-fragment coverage of a 4-byte container (two 16-bit halves in reversed order).
+    mutable frags: [|af|::LogicalFieldFragment; 3];
+    frags[0] = |af|::LogicalFieldFragment {
+        layout_bit_offset: 16u64,
+        source_bit_offset: 16u64,
+        width_bits: 16u64
+    };
+    frags[1] = |af|::LogicalFieldFragment {
+        layout_bit_offset: 0u64,
+        source_bit_offset: 0u64,
+        width_bits: 16u64
+    };
+    frags[2] = |af|::LogicalFieldFragment {
+        layout_bit_offset: 0u64,
+        source_bit_offset: 0u64,
+        width_bits: 8u64
+    };
+
+    let fp4: |af|::ByteFootprint = |af|::ByteFootprint { start: 0u64, length_bytes: 4u64 };
+    let full_cov: bool = |pp|::logical_extent_covers_effect(@frags[0..2], fp4);
+    let partial_cov: bool = |pp|::logical_extent_covers_effect(@frags[2..3], fp4);
+
+    // Atomic mixed-width overlap (0..4 vs 0..8) rejected; identical atomic container (0..4 vs 0..4) allowed.
+    mutable atomic_descs: [|af|::FieldAccessDescriptor; 2];
+    atomic_descs[0] = |af|::FieldAccessDescriptor {
+        key: make_key(7u64, 0u32),
+        container_byte_offset: 0u64,
+        transfer_width_bits: 32u16,
+        fragment_start: 0u64,
+        fragment_count: 2u64,
+        effect_footprint: |af|::ByteFootprint { start: 0u64, length_bytes: 4u64 },
+        observation: |af|::OBS_ATOMIC,
+        permissions: make_perms(false, false, false, false, 1u16),
+        exposure: |af|::EXPOSURE_EXPORTED
+    };
+    atomic_descs[1] = |af|::FieldAccessDescriptor {
+        key: make_key(7u64, 1u32),
+        container_byte_offset: 0u64,
+        transfer_width_bits: 64u16,
+        fragment_start: 0u64,
+        fragment_count: 2u64,
+        effect_footprint: |af|::ByteFootprint { start: 0u64, length_bytes: 8u64 },
+        observation: |af|::OBS_ATOMIC,
+        permissions: make_perms(false, false, false, false, 1u16),
+        exposure: |af|::EXPOSURE_EXPORTED
+    };
+    mutable dummy_regions: [|af|::FieldRegion; 1];
+    dummy_regions[0] = |af|::FieldRegion {
+        key: make_key(7u64, 2u32),
+        byte_offset: 16u64,
+        byte_length: 8u64,
+        byte_alignment: 8u64,
+        transfer_width_bits: 64u16,
+        observation: |af|::OBS_STABLE,
+        permissions: make_perms(true, false, false, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED
+    };
+    let mixed_atomic: u8 = |pp|::validate_unit_exclusivity(@atomic_descs[..], @frags[..], @dummy_regions[0..0]);
+
+    // Matching footprint atomic descriptors succeed.
+    atomic_descs[1].effect_footprint = |af|::ByteFootprint { start: 0u64, length_bytes: 4u64 };
+    atomic_descs[1].transfer_width_bits = 32u16;
+    let same_atomic: u8 = |pp|::validate_unit_exclusivity(@atomic_descs[..], @frags[..], @dummy_regions[0..0]);
+
+    // Destructive take overlapping another descriptor must be refused.
+    mutable dest_descs: [|af|::FieldAccessDescriptor; 2];
+    dest_descs[0] = |af|::FieldAccessDescriptor {
+        key: make_key(7u64, 0u32),
+        container_byte_offset: 0u64,
+        transfer_width_bits: 32u16,
+        fragment_start: 0u64,
+        fragment_count: 2u64,
+        effect_footprint: fp4,
+        observation: |af|::OBS_EXTERNAL,
+        permissions: make_perms(false, false, true, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED
+    };
+    dest_descs[1] = |af|::FieldAccessDescriptor {
+        key: make_key(7u64, 1u32),
+        container_byte_offset: 2u64,
+        transfer_width_bits: 16u16,
+        fragment_start: 0u64,
+        fragment_count: 1u64,
+        effect_footprint: |af|::ByteFootprint { start: 2u64, length_bytes: 2u64 },
+        observation: |af|::OBS_STABLE,
+        permissions: make_perms(true, false, false, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED
+    };
+    let dest_overlap: u8 = |pp|::validate_unit_exclusivity(@dest_descs[..], @frags[..], @dummy_regions[0..0]);
+
+    // Partial external write (8 bits of 32-bit container) must be refused.
+    mutable ext_wr: [|af|::FieldAccessDescriptor; 1];
+    ext_wr[0] = |af|::FieldAccessDescriptor {
+        key: make_key(7u64, 0u32),
+        container_byte_offset: 0u64,
+        transfer_width_bits: 32u16,
+        fragment_start: 2u64,
+        fragment_count: 1u64,
+        effect_footprint: fp4,
+        observation: |af|::OBS_EXTERNAL,
+        permissions: make_perms(false, true, false, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED
+    };
+    let partial_ext_wr: u8 = |pp|::validate_unit_exclusivity(@ext_wr[..], @frags[..], @dummy_regions[0..0]);
+
+    require_true(ext_swap_status == |af|::ADM_INVALID_REGION_PERMISSIONS && full_cov && !partial_cov && mixed_atomic == |af|::ADM_ATOMIC_MIXED_WIDTH_OVERLAP
+        && same_atomic == |af|::ADM_OK && dest_overlap == |af|::ADM_DESTRUCTIVE_OVERLAP && partial_ext_wr == |af|::ADM_PARTIAL_EXTERNAL_WRITE);
+}
+
+// Verifies stack canonical encoding of all 5 FieldAccess kinds and deterministic fingerprints.
+machine test_canonical_encoding_and_fingerprints()
+    satisfies PsiValidatedPlacementsTests::run
+    crashes? Trap
+    terminates?
+{
+    let inac: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_INACCESSIBLE,
+        transfer_width_bits: 0u16,
+        observation: |af|::OBS_STABLE,
+        external_read: |af|::EXTERNAL_READ_NONE,
+        external_write: false,
+        permissions: make_perms(false, false, false, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED,
+        byte_length: 0u64,
+        byte_alignment: 0u64
+    };
+    let st_take: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_STABLE,
+        transfer_width_bits: 64u16,
+        observation: |af|::OBS_STABLE,
+        external_read: |af|::EXTERNAL_READ_NONE,
+        external_write: false,
+        permissions: make_perms(false, false, true, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED,
+        byte_length: 0u64,
+        byte_alignment: 0u64
+    };
+    let st_swap: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_STABLE,
+        transfer_width_bits: 64u16,
+        observation: |af|::OBS_STABLE,
+        external_read: |af|::EXTERNAL_READ_NONE,
+        external_write: false,
+        permissions: make_perms(false, false, false, true, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED,
+        byte_length: 0u64,
+        byte_alignment: 0u64
+    };
+    let reg_spec: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_REGION,
+        transfer_width_bits: 64u16,
+        observation: |af|::OBS_STABLE,
+        external_read: |af|::EXTERNAL_READ_NONE,
+        external_write: false,
+        permissions: make_perms(false, false, true, true, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED,
+        byte_length: 8u64,
+        byte_alignment: 8u64
+    };
+
+    let enc_inac: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(inac);
+    let enc_take: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(st_take);
+    let enc_reg: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(reg_spec);
+
+    mutable plan_take: [|af|::FieldAccessSpec; 1];
+    plan_take[0] = st_take;
+    mutable plan_swap: [|af|::FieldAccessSpec; 1];
+    plan_swap[0] = st_swap;
+    let fp_take: u64 = |pp|::access_plan_compatibility_fingerprint(42u64, @plan_take[..]);
+    let fp_swap: u64 = |pp|::access_plan_compatibility_fingerprint(42u64, @plan_swap[..]);
+
+    mutable reach: [u64; 1];
+    reach[0] = 7u64;
+    let pl_take: u64 = |pp|::placement_compatibility_fingerprint(fp_take, @reach[..]);
+    let pl_swap: u64 = |pp|::placement_compatibility_fingerprint(fp_swap, @reach[..]);
+
+    require_true(enc_inac.len == 1u64 && enc_inac.bytes[0] == 0u8 && enc_take.len == 12u64 && enc_take.bytes[0] == 1u8 && enc_take.bytes[1] == 64u8
+        && enc_take.bytes[10] == 2u8 && enc_reg.len == 30u64 && enc_reg.bytes[0] == 5u8 && enc_reg.bytes[28] == 6u8 && fp_take > 0u64 && fp_swap > 0u64
+        && fp_take != fp_swap && pl_take > 0u64 && pl_swap > 0u64 && pl_take != pl_swap);
+}
+
+// Verifies BaseCongruence accumulation, conflicts, and effective supply selection.
+machine test_base_congruence_and_effective_supply()
+    satisfies PsiValidatedPlacementsTests::run
+    crashes? Trap
+    terminates?
+{
+    let c0: |res|::BaseCongruence = |res|::base_congruence_unconstrained();
+    // Offset 2 with alignment 4 requires base mod 4 == 2.
+    let c1: |res|::CongruenceResult = |res|::require_base_congruence(c0, 2u64, 4u64);
+    // Offset 6 with alignment 8 requires base mod 8 == 2 (compatible with base mod 4 == 2, tightens to mod 8 == 2).
+    let c2: |res|::CongruenceResult = |res|::require_base_congruence(c1.congruence, 6u64, 8u64);
+    // Offset 4 with alignment 8 requires base mod 8 == 4 (conflicts with base mod 8 == 2!).
+    let c_conflict: |res|::CongruenceResult = |res|::require_base_congruence(c2.congruence, 4u64, 8u64);
+    // Non-power-of-two alignment 3 rejected.
+    let c_bad_align: |res|::CongruenceResult = |res|::require_base_congruence(c0, 0u64, 3u64);
+
+    // Stable ReadWrite satisfies Stable take/swap; Read-only or Write-only does not.
+    let rw_reg: |res|::ResourceRegionSpec = make_stable_region(0u64, 16u64, |res|::STABLE_READ_WRITE, 1u64);
+    let ro_reg: |res|::ResourceRegionSpec = make_stable_region(0u64, 16u64, |res|::STABLE_READ, 1u64);
+    let st_take: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_STABLE,
+        transfer_width_bits: 64u16,
+        observation: |af|::OBS_STABLE,
+        external_read: |af|::EXTERNAL_READ_NONE,
+        external_write: false,
+        permissions: make_perms(false, false, true, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED,
+        byte_length: 0u64,
+        byte_alignment: 0u64
+    };
+    let s_rw: |res|::EffectiveSupplyResult = |res|::select_effective_supply(st_take, rw_reg);
+    let s_ro: |res|::EffectiveSupplyResult = |res|::select_effective_supply(st_take, ro_reg);
+
+    // External non-Take read falls back to Stable ReadWrite, whereas External Take cannot fall back to Stable.
+    let ext_read: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_EXTERNAL,
+        transfer_width_bits: 32u16,
+        observation: |af|::OBS_EXTERNAL,
+        external_read: |af|::EXTERNAL_READ_READ,
+        external_write: false,
+        permissions: make_perms(true, false, false, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED,
+        byte_length: 0u64,
+        byte_alignment: 0u64
+    };
+    let ext_take: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_EXTERNAL,
+        transfer_width_bits: 32u16,
+        observation: |af|::OBS_EXTERNAL,
+        external_read: |af|::EXTERNAL_READ_TAKE,
+        external_write: false,
+        permissions: make_perms(false, false, true, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED,
+        byte_length: 0u64,
+        byte_alignment: 0u64
+    };
+    let fb_ok: |res|::EffectiveSupplyResult = |res|::select_effective_supply(ext_read, rw_reg);
+    let fb_no_take: |res|::EffectiveSupplyResult = |res|::select_effective_supply(ext_take, rw_reg);
+
+    require_true(c1.status == |res|::RES_OK && c1.congruence.modulus == 4u64 && c1.congruence.residue == 2u64 && c2.status == |res|::RES_OK && c2.congruence.modulus == 8u64
+        && c2.congruence.residue == 2u64 && |res|::base_congruence_admits(c2.congruence, 10u64) && !|res|::base_congruence_admits(c2.congruence, 8u64)
+        && c_conflict.status == |res|::RES_CONGRUENCE_CONFLICT && c_bad_align.status == |res|::RES_INVALID_ALIGNMENT && s_rw.status == |res|::RES_OK
+        && s_rw.kind == |res|::SUPPLY_STABLE && s_rw.alignment_bytes == 8u64 && s_ro.status == |res|::RES_INCOMPATIBLE_SUPPLY && fb_ok.status == |res|::RES_OK
+        && fb_ok.kind == |res|::SUPPLY_STABLE && fb_ok.alignment_bytes == 4u64 && fb_no_take.status == |res|::RES_INCOMPATIBLE_SUPPLY);
+}
+
+// Verifies resource profile normalization, coalescing, hostile-shared rejection,
+// O(log R) stable supply checks, and O(log R) profile restriction.
+machine test_resource_profile_coalescing_and_restrict()
+    satisfies PsiValidatedPlacementsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable raw: [|res|::ResourceRegionSpec; 3];
+    raw[0] = make_stable_region(0u64, 8u64, |res|::STABLE_READ_WRITE, 3u64);
+    raw[1] = make_stable_region(8u64, 8u64, |res|::STABLE_READ_WRITE, 3u64);
+    raw[2] = make_stable_region(16u64, 16u64, |res|::STABLE_READ, 1u64);
+
+    mutable norm: [|res|::ResourceRegionSpec; 3];
+    let norm_res: |res|::NormalizeProfileResult = |res|::validate_sorted_resource_profile(@raw[..], 32u64, @mutable norm[..]);
+
+    // First two adjacent identical regions coalesce to [0..16), leaving 2 regions total.
+    let read_all: u8 = |res|::require_stable_region_supply(@norm[0..2], 0u64, 32u64, true, false, 1u64);
+    let write_all: u8 = |res|::require_stable_region_supply(@norm[0..2], 0u64, 32u64, false, true, 1u64);
+    let reach_miss: u8 = |res|::require_stable_region_supply(@norm[0..2], 16u64, 16u64, true, false, 2u64);
+
+    // Restrict [8..24) with permitted reach mask 1 -> [0..8) RW reach=1, [8..16) R reach=1.
+    mutable clipped: [|res|::ResourceRegionSpec; 3];
+    let clip_res: |res|::NormalizeProfileResult = |res|::restrict_resource_profile(@norm[0..2], 32u64, 8u64, 16u64, 1u64, @mutable clipped[..]);
+
+    // HostileShared + Stable must be refused.
+    mutable hostile: [|res|::ResourceRegionSpec; 1];
+    hostile[0] = make_stable_region(0u64, 8u64, |res|::STABLE_READ, 1u64);
+    hostile[0].peer = |res|::PEER_HOSTILE_SHARED;
+    mutable hostile_out: [|res|::ResourceRegionSpec; 1];
+    let hostile_res: |res|::NormalizeProfileResult = |res|::validate_sorted_resource_profile(@hostile[..], 8u64, @mutable hostile_out[..]);
+
+    require_true(norm_res.status == |res|::RES_OK && norm_res.count == 2u64 && norm[0].offset == 0u64 && norm[0].length == 16u64 && norm[1].offset == 16u64
+        && norm[1].length == 16u64 && read_all == |res|::RES_OK && write_all == |res|::RES_LACKS_STABLE_PERM && reach_miss == |res|::RES_LACKS_BOUNDARY_REACH
+        && clip_res.status == |res|::RES_OK && clip_res.count == 2u64 && clipped[0].offset == 0u64 && clipped[0].length == 8u64 && clipped[0].reach_mask == 1u64
+        && clipped[1].offset == 8u64 && clipped[1].length == 8u64 && hostile_res.status == |res|::RES_HOSTILE_STABLE);
+}
+
+// Verifies run relocation window sizing, stable read/write supply, and cell congruence.
+machine test_run_relocation_validation()
+    satisfies PsiValidatedPlacementsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable src_regs: [|res|::ResourceRegionSpec; 1];
+    src_regs[0] = make_stable_region(0u64, 24u64, |res|::STABLE_READ, 1u64);
+    mutable dst_regs: [|res|::ResourceRegionSpec; 1];
+    dst_regs[0] = make_stable_region(0u64, 24u64, |res|::STABLE_WRITE, 1u64);
+
+    let req8: |res|::BaseCongruence = |res|::BaseCongruence { modulus: 8u64, residue: 0u64 };
+
+    // 3 cells of 8 bytes at aligned base 64 -> valid.
+    let ok_reloc: u8 = |res|::validate_run_relocation_windows(8u64, 3u64, 64u64, req8, 1u64, 24u64, @src_regs[..], 24u64, @dst_regs[..]);
+    // Unaligned destination base 68 -> rejected.
+    let bad_align: u8 = |res|::validate_run_relocation_windows(8u64, 3u64, 68u64, req8, 1u64, 24u64, @src_regs[..], 24u64, @dst_regs[..]);
+    // Wrong window size -> rejected.
+    let bad_win: u8 = |res|::validate_run_relocation_windows(8u64, 3u64, 64u64, req8, 1u64, 16u64, @src_regs[..], 24u64, @dst_regs[..]);
+    // 0 cells with 0-byte windows -> valid.
+    let empty_ok: u8 = |res|::validate_run_relocation_windows(8u64, 0u64, 68u64, req8, 1u64, 0u64, @src_regs[0..0], 0u64, @dst_regs[0..0]);
+
+    require_true(ok_reloc == |res|::RES_OK && bad_align == |res|::RES_RELOCATION_ALIGNMENT && bad_win == |res|::RES_RELOCATION_WINDOW_MISMATCH
+        && empty_ok == |res|::RES_OK);
+}
