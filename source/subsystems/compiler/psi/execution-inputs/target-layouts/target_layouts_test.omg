@@ -1,0 +1,442 @@
+// Parity and behavioral tests for `psi_target_layouts`.
+// Mirrors and extends `source-rust/subsystems/compiler/psi/execution-inputs/target-layouts/target_layouts.rs`.
+
+use target_context.omg as tc;
+use target_layouts.omg as tl;
+
+const TARGET_LINUX_X64: [u8; 12] = "linux_x86_64";
+const TARGET_LINUX_ARM64: [u8; 11] = "linux_arm64";
+const TARGET_WIN_X64: [u8; 14] = "windows_x86_64";
+
+public data TargetLayoutsTestBufs {
+    module: |tl|::TargetLayoutModule;
+    admitted: |tl|::AdmittedTargetLayouts;
+}
+
+public trait TargetLayoutsTests {
+    machine run(
+        bufs: @mutable TargetLayoutsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TargetLayoutsTestFn = machine(bufs: @mutable TargetLayoutsTestBufs) crashes? Trap terminates?;
+
+public machine with_target_layouts_bufs<const Test: TargetLayoutsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TargetLayoutsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+
+    machine pass() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine make_id(
+    tag: u8
+) -> |tc|::TerminalPsiIdentity {
+    mutable id: |tc|::TerminalPsiIdentity = |tc|::TerminalPsiIdentity { .. };
+    id.bytes[0u64] = tag;
+    id.bytes[31u64] = tag;
+    id
+}
+
+public machine test_lifecycle_admission_checks_selected_catalog_not_just_profile_name(
+    _bufs: @mutable TargetLayoutsTestBufs
+)
+    satisfies TargetLayoutsTests::run
+    crashes? Trap
+    terminates?
+{
+    let target: |tl|::LayoutTargetFacts = |tl|::make_target_facts(@TARGET_LINUX_X64[..], 8u64, 8u64, 4u64, 4u64, true);
+    require_true(|tl|::layout_target_facts_validate(@target));
+
+    let valid: |tl|::TargetLayoutInput = |tl|::make_target_input(@TARGET_LINUX_X64[..], 8u64, 8u64, 4u64, 4u64, true);
+    require_true(|tl|::lifecycle_target_matches(@valid, @target) == |tl|::LIFECYCLE_MATCH_TRUE);
+
+    let other: |tl|::TargetLayoutInput = |tl|::make_target_input(@TARGET_LINUX_ARM64[..], 8u64, 8u64, 4u64, 4u64, true);
+    require_true(|tl|::lifecycle_target_matches(@other, @target) == |tl|::LIFECYCLE_MATCH_FALSE);
+
+    mutable altered: |tl|::TargetLayoutInput = valid;
+    altered.pointer_size = 4u64;
+    require_true(|tl|::lifecycle_target_matches(@altered, @target) == |tl|::LIFECYCLE_ERR_POINTER_GEOMETRY);
+
+    altered = valid;
+    altered.pointer_alignment = 4u64;
+    require_true(|tl|::lifecycle_target_matches(@altered, @target) == |tl|::LIFECYCLE_ERR_POINTER_GEOMETRY);
+
+    altered = valid;
+    altered.case_tag_size = 8u64;
+    require_true(|tl|::lifecycle_target_matches(@altered, @target) == |tl|::LIFECYCLE_ERR_CASE_TAG_GEOMETRY);
+
+    altered = valid;
+    altered.case_tag_alignment = 2u64;
+    require_true(|tl|::lifecycle_target_matches(@altered, @target) == |tl|::LIFECYCLE_ERR_CASE_TAG_GEOMETRY);
+
+    altered = valid;
+    altered.little_endian = false;
+    require_true(|tl|::lifecycle_target_matches(@altered, @target) == |tl|::LIFECYCLE_ERR_BYTE_ORDER);
+}
+
+public machine test_terminal_target_context_resolve_entry(
+    _bufs: @mutable TargetLayoutsTestBufs
+)
+    satisfies TargetLayoutsTests::run
+    crashes? Trap
+    terminates?
+{
+    let id_a: |tc|::TerminalPsiIdentity = make_id(1u8);
+    let id_b: |tc|::TerminalPsiIdentity = make_id(2u8);
+    let ctx: |tc|::TerminalTargetContext = |tc|::terminal_target_context(id_a, @TARGET_LINUX_X64[..]);
+    mutable machines: [u32; 4];
+    machines[0u64] = 10u32;
+    machines[1u64] = 20u32;
+
+    let ok_res: |tc|::TerminalEntryResult = |tc|::target_context_entry(
+        @ctx,
+        @id_a,
+        @machines[..],
+        2u64,
+        |tc|::TargetMachineCallable { kind: |tc|::CALLABLE_MACHINE, id: 20u32 }
+    );
+    require_true(ok_res.error == |tc|::ENTRY_OK && ok_res.machine_id == 20u32);
+
+    let mismatch_res: |tc|::TerminalEntryResult = |tc|::target_context_entry(
+        @ctx,
+        @id_b,
+        @machines[..],
+        2u64,
+        |tc|::TargetMachineCallable { kind: |tc|::CALLABLE_MACHINE, id: 20u32 }
+    );
+    require_true(mismatch_res.error == |tc|::ENTRY_ERR_IDENTITY_MISMATCH);
+
+    let non_exec_res: |tc|::TerminalEntryResult = |tc|::target_context_entry(
+        @ctx,
+        @id_a,
+        @machines[..],
+        2u64,
+        |tc|::TargetMachineCallable { kind: |tc|::CALLABLE_BOUNDARY, id: 10u32 }
+    );
+    require_true(non_exec_res.error == |tc|::ENTRY_ERR_NON_EXECUTABLE);
+
+    let missing_res: |tc|::TerminalEntryResult = |tc|::target_context_entry(
+        @ctx,
+        @id_a,
+        @machines[..],
+        2u64,
+        |tc|::TargetMachineCallable { kind: |tc|::CALLABLE_MACHINE, id: 99u32 }
+    );
+    require_true(missing_res.error == |tc|::ENTRY_ERR_MISSING_MACHINE);
+
+    // Unscoped resolution ignores context identity mismatch.
+    let unscoped_res: |tc|::TerminalEntryResult = |tc|::target_context_resolve_entry(
+        false,
+        @ctx,
+        @id_b,
+        @machines[..],
+        2u64,
+        |tc|::TargetMachineCallable { kind: |tc|::CALLABLE_MACHINE, id: 10u32 }
+    );
+    require_true(unscoped_res.error == |tc|::ENTRY_OK && unscoped_res.machine_id == 10u32);
+}
+
+public machine test_admit_target_layouts_resolves_records_sums_fields_and_geometry(
+    bufs: @mutable TargetLayoutsTestBufs
+)
+    satisfies TargetLayoutsTests::run
+    crashes? Trap
+    terminates?
+{
+    let id_a: |tc|::TerminalPsiIdentity = make_id(7u8);
+    let id_other: |tc|::TerminalPsiIdentity = make_id(9u8);
+    let ctx: |tc|::TerminalTargetContext = |tc|::terminal_target_context(id_a, @TARGET_LINUX_X64[..]);
+    let facts: |tl|::LayoutTargetFacts = |tl|::make_target_facts(@TARGET_LINUX_X64[..], 8u64, 8u64, 4u64, 4u64, true);
+
+    bufs.module.identity = id_a;
+    bufs.module.structural_type_count = 3u64;
+    bufs.module.structural_field_count = 3u64;
+    bufs.module.application_count = 2u64;
+    bufs.module.realization_count = 3u64;
+    bufs.module.realization_field_count = 2u64;
+    bufs.module.lifecycle_count = 2u64;
+
+    // Portable record (id 5), TargetLayout record (id 30), TargetSum (id 10).
+    // Applications intentionally list record 30 before record 10 to exercise sorting.
+    bufs.module.structural_types[0u64] = |tl|::StructuralTypeDecl {
+        id: 5u32,
+        shape_kind: |tl|::SHAPE_RECORD,
+        storage_kind: |tl|::REC_STORAGE_AUTHORED,
+        target_application_id: 0u32,
+        resolved_byte_size: 4u64,
+        resolved_byte_alignment: 4u64,
+        field_start: 0u32,
+        field_len: 0u32
+    };
+    bufs.module.structural_types[1u64] = |tl|::StructuralTypeDecl {
+        id: 30u32,
+        shape_kind: |tl|::SHAPE_RECORD,
+        storage_kind: |tl|::REC_STORAGE_TARGET_LAYOUT,
+        target_application_id: 100u32,
+        resolved_byte_size: 0u64,
+        resolved_byte_alignment: 0u64,
+        field_start: 0u32,
+        field_len: 2u32
+    };
+    bufs.module.structural_types[2u64] = |tl|::StructuralTypeDecl {
+        id: 10u32,
+        shape_kind: |tl|::SHAPE_TARGET_SUM,
+        storage_kind: |tl|::SUM_STORAGE_TARGET,
+        target_application_id: 101u32,
+        resolved_byte_size: 0u64,
+        resolved_byte_alignment: 0u64,
+        field_start: 2u32,
+        field_len: 1u32
+    };
+
+    // Fields: record 30 has live field 1 + erased field 2; sum 10 has live field 3.
+    bufs.module.structural_fields[0u64] = |tl|::StructuralFieldDecl {
+        id: 1u32,
+        erased: false,
+        has_storage: false,
+        storage_kind: 0u8,
+        byte_offset: 0u64,
+        resolved_little_endian: false
+    };
+    bufs.module.structural_fields[1u64] = |tl|::StructuralFieldDecl {
+        id: 2u32,
+        erased: true,
+        has_storage: false,
+        storage_kind: 0u8,
+        byte_offset: 0u64,
+        resolved_little_endian: false
+    };
+    bufs.module.structural_fields[2u64] = |tl|::StructuralFieldDecl {
+        id: 3u32,
+        erased: false,
+        has_storage: false,
+        storage_kind: 0u8,
+        byte_offset: 0u64,
+        resolved_little_endian: false
+    };
+
+    // Realizations for app 100 (sorted lexicographically: linux_arm64 < linux_x86_64).
+    let arm_in: |tl|::TargetLayoutInput = |tl|::make_target_input(@TARGET_LINUX_ARM64[..], 8u64, 8u64, 4u64, 4u64, true);
+    let x64_in: |tl|::TargetLayoutInput = |tl|::make_target_input(@TARGET_LINUX_X64[..], 8u64, 8u64, 4u64, 4u64, true);
+    bufs.module.realizations[0u64] = |tl|::TargetLayoutRealization {
+        target: arm_in.target,
+        target_len: arm_in.target_len,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        case_tag_size: 4u64,
+        case_tag_alignment: 4u64,
+        little_endian: true,
+        storage_byte_size: 16u64,
+        storage_byte_alignment: 8u64,
+        field_start: 0u32,
+        field_len: 1u32,
+        has_tagged: false,
+        tagged_valid: false
+    };
+    bufs.module.realizations[1u64] = |tl|::TargetLayoutRealization {
+        target: x64_in.target,
+        target_len: x64_in.target_len,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        case_tag_size: 4u64,
+        case_tag_alignment: 4u64,
+        little_endian: true,
+        storage_byte_size: 24u64,
+        storage_byte_alignment: 8u64,
+        field_start: 0u32,
+        field_len: 1u32,
+        has_tagged: false,
+        tagged_valid: false
+    };
+    // Realization for app 101 (sum on linux_x86_64).
+    bufs.module.realizations[2u64] = |tl|::TargetLayoutRealization {
+        target: x64_in.target,
+        target_len: x64_in.target_len,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        case_tag_size: 4u64,
+        case_tag_alignment: 4u64,
+        little_endian: true,
+        storage_byte_size: 12u64,
+        storage_byte_alignment: 4u64,
+        field_start: 1u32,
+        field_len: 1u32,
+        has_tagged: true,
+        tagged_valid: true
+    };
+
+    bufs.module.realization_fields[0u64] = |tl|::TargetLayoutFieldStorage {
+        field_id: 1u32,
+        storage_kind: |tl|::FIELD_STORAGE_DIRECT,
+        byte_offset: 8u64,
+        requires_little_endian: true
+    };
+    bufs.module.realization_fields[1u64] = |tl|::TargetLayoutFieldStorage {
+        field_id: 3u32,
+        storage_kind: |tl|::FIELD_STORAGE_DIRECT,
+        byte_offset: 4u64,
+        requires_little_endian: false
+    };
+
+    bufs.module.applications[0u64] = |tl|::TargetLayoutApplication {
+        id: 100u32,
+        record_id: 30u32,
+        policy_identity: 500u32,
+        realization_start: 0u32,
+        realization_len: 2u32
+    };
+    bufs.module.applications[1u64] = |tl|::TargetLayoutApplication {
+        id: 101u32,
+        record_id: 10u32,
+        policy_identity: 501u32,
+        realization_start: 2u32,
+        realization_len: 1u32
+    };
+
+    // Lifecycles: one for linux_arm64 (skipped), one for linux_x86_64 (admitted).
+    bufs.module.lifecycles[0u64] = |tl|::AccessLifecyclePlan {
+        boundary: 40u32,
+        has_target: true,
+        target: arm_in,
+        placement_id: 1u32
+    };
+    bufs.module.lifecycles[1u64] = |tl|::AccessLifecyclePlan {
+        boundary: 40u32,
+        has_target: true,
+        target: x64_in,
+        placement_id: 2u32
+    };
+
+    let res: |tl|::AdmitResult = |tl|::admit_target_layouts(@bufs.module, @ctx, @facts, @mutable bufs.admitted);
+    require_true(res.error == |tl|::TL_OK);
+    require_true(bufs.admitted.closure_count == 2u64);
+    require_true(bufs.admitted.record_count == 2u64);
+    require_true(bufs.admitted.lifecycle_count == 1u64);
+    require_true(bufs.admitted.lifecycles[0u64].placement_id == 2u32);
+
+    // Admitted records must be sorted by id: 10 then 30.
+    require_true(bufs.admitted.records[0u64].id == 10u32);
+    require_true(bufs.admitted.records[1u64].id == 30u32);
+    require_true(bufs.admitted.records[0u64].storage_kind == |tl|::SUM_STORAGE_RESOLVED);
+    require_true(bufs.admitted.records[1u64].storage_kind == |tl|::REC_STORAGE_AUTHORED);
+    require_true(bufs.admitted.records[1u64].resolved_byte_size == 24u64);
+
+    // Geometry check accepts matching identity and refuses mismatching identity.
+    require_true(|tl|::target_layout_geometry_check(@bufs.admitted, @id_a) == |tl|::TL_OK);
+    require_true(|tl|::target_layout_geometry_check(@bufs.admitted, @id_other) == |tl|::TL_ERR_ARTIFACT_IDENTITY_MISMATCH);
+
+    // Geometry lookup returns resolved record for 30, portable record for 5, and unscoped fallback.
+    let d30: |tl|::OptTypeDecl = |tl|::target_layout_geometry_declaration(@bufs.module, true, @bufs.admitted, 30u32);
+    require_true(d30.found && d30.from_admitted && d30.decl.resolved_byte_size == 24u64);
+
+    let d5: |tl|::OptTypeDecl = |tl|::target_layout_geometry_declaration(@bufs.module, true, @bufs.admitted, 5u32);
+    require_true(d5.found && !d5.from_admitted && d5.decl.resolved_byte_size == 4u64);
+
+    let d30_unscoped: |tl|::OptTypeDecl = |tl|::target_layout_geometry_declaration(@bufs.module, false, @bufs.admitted, 30u32);
+    require_true(d30_unscoped.found && !d30_unscoped.from_admitted && d30_unscoped.decl.storage_kind == |tl|::REC_STORAGE_TARGET_LAYOUT);
+}
+
+public machine test_admit_target_layouts_rejects_stale_and_duplicate_lifecycles(
+    bufs: @mutable TargetLayoutsTestBufs
+)
+    satisfies TargetLayoutsTests::run
+    crashes? Trap
+    terminates?
+{
+    let id_a: |tc|::TerminalPsiIdentity = make_id(11u8);
+    let ctx_x64: |tc|::TerminalTargetContext = |tc|::terminal_target_context(id_a, @TARGET_LINUX_X64[..]);
+    let ctx_win: |tc|::TerminalTargetContext = |tc|::terminal_target_context(id_a, @TARGET_WIN_X64[..]);
+    let facts_x64: |tl|::LayoutTargetFacts = |tl|::make_target_facts(@TARGET_LINUX_X64[..], 8u64, 8u64, 4u64, 4u64, true);
+
+    bufs.module.identity = id_a;
+    bufs.module.structural_type_count = 1u64;
+    bufs.module.structural_field_count = 0u64;
+    bufs.module.application_count = 1u64;
+    bufs.module.realization_count = 1u64;
+    bufs.module.realization_field_count = 0u64;
+    bufs.module.lifecycle_count = 0u64;
+
+    bufs.module.structural_types[0u64] = |tl|::StructuralTypeDecl {
+        id: 10u32,
+        shape_kind: |tl|::SHAPE_RECORD,
+        storage_kind: |tl|::REC_STORAGE_TARGET_LAYOUT,
+        target_application_id: 1u32,
+        resolved_byte_size: 0u64,
+        resolved_byte_alignment: 0u64,
+        field_start: 0u32,
+        field_len: 0u32
+    };
+    let x64_in: |tl|::TargetLayoutInput = |tl|::make_target_input(@TARGET_LINUX_X64[..], 8u64, 8u64, 4u64, 4u64, true);
+    bufs.module.realizations[0u64] = |tl|::TargetLayoutRealization {
+        target: x64_in.target,
+        target_len: x64_in.target_len,
+        pointer_size: 4u64,
+        pointer_alignment: 4u64,
+        case_tag_size: 4u64,
+        case_tag_alignment: 4u64,
+        little_endian: true,
+        storage_byte_size: 8u64,
+        storage_byte_alignment: 4u64,
+        field_start: 0u32,
+        field_len: 0u32,
+        has_tagged: false,
+        tagged_valid: false
+    };
+    bufs.module.applications[0u64] = |tl|::TargetLayoutApplication {
+        id: 1u32,
+        record_id: 10u32,
+        policy_identity: 1u32,
+        realization_start: 0u32,
+        realization_len: 1u32
+    };
+
+    // Disagreeing target profile between context and facts fails InvalidTargetInput.
+    let disagree: |tl|::AdmitResult = |tl|::admit_target_layouts(@bufs.module, @ctx_win, @facts_x64, @mutable bufs.admitted);
+    require_true(disagree.error == |tl|::TL_ERR_INVALID_TARGET_INPUT);
+
+    // Stale pointer geometry in realization fails StaleApplication.
+    let stale: |tl|::AdmitResult = |tl|::admit_target_layouts(@bufs.module, @ctx_x64, @facts_x64, @mutable bufs.admitted);
+    require_true(stale.error == |tl|::TL_ERR_STALE_APPLICATION && stale.detail_id == 1u32);
+
+    // Fix realization geometry, then add duplicate lifecycle plans for boundary 77.
+    bufs.module.realizations[0u64].pointer_size = 8u64;
+    bufs.module.realizations[0u64].pointer_alignment = 8u64;
+    bufs.module.lifecycle_count = 2u64;
+    bufs.module.lifecycles[0u64] = |tl|::AccessLifecyclePlan {
+        boundary: 77u32,
+        has_target: true,
+        target: x64_in,
+        placement_id: 1u32
+    };
+    bufs.module.lifecycles[1u64] = |tl|::AccessLifecyclePlan {
+        boundary: 77u32,
+        has_target: false,
+        target: x64_in,
+        placement_id: 2u32
+    };
+    let dup: |tl|::AdmitResult = |tl|::admit_target_layouts(@bufs.module, @ctx_x64, @facts_x64, @mutable bufs.admitted);
+    require_true(dup.error == |tl|::TL_ERR_INVALID_LIFECYCLE && dup.detail_id == 77u32);
+}

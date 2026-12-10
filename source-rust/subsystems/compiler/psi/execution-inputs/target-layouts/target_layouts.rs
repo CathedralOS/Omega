@@ -88,6 +88,9 @@ impl<'a> TargetLayoutGeometry<'a> {
     }
     fn resolved_record(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         let records = &self.layouts?.records;
+        if records.is_empty() {
+            return None;
+        }
         let position = records.binary_search_by_key(&id, |row| row.id).ok()?;
         Some(&records[position])
     }
@@ -167,10 +170,11 @@ pub fn admit_target_layouts<'artifact>(
             "receiving catalog and selected target disagree".into(),
         ));
     }
-    let mut records = Vec::new();
-    let mut closures = Vec::new();
+    let applications = &artifact.module().layouts.target_layout_applications;
+    let mut records = Vec::with_capacity(applications.len());
+    let mut closures = Vec::with_capacity(applications.len());
     let mut overlay_fields = OverlayFields::default();
-    for application in &artifact.module().layouts.target_layout_applications {
+    for application in applications {
         let stale = || TargetLayoutSelectionError::StaleApplication(application.id);
         let Some(realization) = application
             .realizations
@@ -188,30 +192,41 @@ pub fn admit_target_layouts<'artifact>(
         {
             return Err(stale());
         }
-        let mut record = artifact
+        let base_record = artifact
             .module()
             .structural_type(application.record)
-            .ok_or_else(stale)?
-            .clone();
-        match &mut record.shape {
+            .ok_or_else(stale)?;
+        let resolved_sum = match &base_record.shape {
             StructuralTypeShape::Record { storage, .. }
                 if *storage == StructuralRecordStorage::TargetLayout(application.id)
                     && realization.tagged.is_none() =>
             {
-                *storage = StructuralRecordStorage::Authored(realization.storage);
+                None
             }
             StructuralTypeShape::TargetSum {
                 storage,
                 fields,
                 cases,
             } if *storage == terminal_psi::StructuralSumStorage::Target(application.id) => {
-                *storage = terminal_psi::StructuralSumStorage::Resolved(Box::new(
+                Some(Box::new(
                     realization
                         .sum_geometry(fields, cases)
                         .map_err(|_| stale())?,
-                ));
+                ))
             }
             _ => return Err(stale()),
+        };
+        let mut record = base_record.clone();
+        match &mut record.shape {
+            StructuralTypeShape::Record { storage, .. } => {
+                *storage = StructuralRecordStorage::Authored(realization.storage);
+            }
+            StructuralTypeShape::TargetSum { storage, .. } => {
+                if let Some(geometry) = resolved_sum {
+                    *storage = terminal_psi::StructuralSumStorage::Resolved(geometry);
+                }
+            }
+            _ => unreachable!("shape validated before cloning"),
         }
         for field in record
             .shape
@@ -243,7 +258,9 @@ pub fn admit_target_layouts<'artifact>(
     overlay_fields
         .finish()
         .map_err(|reason| TargetLayoutSelectionError::InvalidTargetInput(reason.into()))?;
-    records.sort_unstable_by_key(|record| record.id);
+    if !records.is_sorted_by_key(|record| record.id) {
+        records.sort_unstable_by_key(|record| record.id);
+    }
     let mut lifecycles = Vec::new();
     for plan in &artifact.module().access.access_lifecycle_plans {
         if let Some(input) = &plan.target

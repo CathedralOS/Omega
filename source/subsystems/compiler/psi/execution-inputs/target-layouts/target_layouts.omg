@@ -1,0 +1,955 @@
+// Bind the receiving target to an exact Psi program and check its selected layouts.
+// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/target-layouts/target_layouts.rs` 1:1.
+
+use target_context.omg as tc;
+
+public const MAX_STRUCTURAL_TYPES: u64 = 64u64;
+public const MAX_STRUCTURAL_FIELDS: u64 = 256u64;
+public const MAX_APPLICATIONS: u64 = 64u64;
+public const MAX_REALIZATIONS: u64 = 128u64;
+public const MAX_REALIZATION_FIELDS: u64 = 256u64;
+public const MAX_LIFECYCLES: u64 = 64u64;
+
+public const SHAPE_RECORD: u8 = 0u8;
+public const SHAPE_TARGET_SUM: u8 = 1u8;
+public const SHAPE_OTHER: u8 = 2u8;
+
+public const REC_STORAGE_AUTHORED: u8 = 0u8;
+public const REC_STORAGE_TARGET_LAYOUT: u8 = 1u8;
+
+public const SUM_STORAGE_TARGET: u8 = 0u8;
+public const SUM_STORAGE_RESOLVED: u8 = 1u8;
+
+public const FIELD_STORAGE_DIRECT: u8 = 0u8;
+public const FIELD_STORAGE_FRAGMENTED: u8 = 1u8;
+public const FIELD_STORAGE_INVALID_ENDIAN: u8 = 2u8;
+
+public const LIFECYCLE_MATCH_TRUE: u8 = 0u8;
+public const LIFECYCLE_MATCH_FALSE: u8 = 1u8;
+public const LIFECYCLE_ERR_POINTER_GEOMETRY: u8 = 2u8;
+public const LIFECYCLE_ERR_CASE_TAG_GEOMETRY: u8 = 3u8;
+public const LIFECYCLE_ERR_BYTE_ORDER: u8 = 4u8;
+
+public const TL_OK: u8 = 0u8;
+public const TL_ERR_ARTIFACT_IDENTITY_MISMATCH: u8 = 1u8;
+public const TL_ERR_MISSING_MEMBER: u8 = 2u8;
+public const TL_ERR_STALE_APPLICATION: u8 = 3u8;
+public const TL_ERR_INVALID_TARGET_INPUT: u8 = 4u8;
+public const TL_ERR_INVALID_LIFECYCLE: u8 = 5u8;
+public const TL_ERR_CAPACITY: u8 = 6u8;
+
+public data LayoutTargetFacts [copy] {
+    profile: [u8; 64];
+    profile_len: u64;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool;
+}
+
+public data TargetLayoutInput [copy] {
+    target: [u8; 64];
+    target_len: u64;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool;
+}
+
+public data StructuralFieldDecl [copy] {
+    id: u32;
+    erased: bool;
+    has_storage: bool;
+    storage_kind: u8;
+    byte_offset: u64;
+    resolved_little_endian: bool;
+}
+
+public data StructuralTypeDecl [copy] {
+    id: u32;
+    shape_kind: u8;
+    storage_kind: u8;
+    target_application_id: u32;
+    resolved_byte_size: u64;
+    resolved_byte_alignment: u64;
+    field_start: u32;
+    field_len: u32;
+}
+
+public data TargetLayoutFieldStorage [copy] {
+    field_id: u32;
+    storage_kind: u8;
+    byte_offset: u64;
+    requires_little_endian: bool;
+}
+
+public data TargetLayoutRealization [copy] {
+    target: [u8; 64];
+    target_len: u64;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool;
+    storage_byte_size: u64;
+    storage_byte_alignment: u64;
+    field_start: u32;
+    field_len: u32;
+    has_tagged: bool;
+    tagged_valid: bool;
+}
+
+public data TargetLayoutApplication [copy] {
+    id: u32;
+    record_id: u32;
+    policy_identity: u32;
+    realization_start: u32;
+    realization_len: u32;
+}
+
+public data AccessLifecyclePlan [copy] {
+    boundary: u32;
+    has_target: bool;
+    target: TargetLayoutInput;
+    placement_id: u32;
+}
+
+public data TargetLayoutClosure [copy] {
+    application: u32;
+    record: u32;
+    policy: u32;
+}
+
+public data TargetLayoutModule [copy] {
+    identity: |tc|::TerminalPsiIdentity;
+    structural_types: [StructuralTypeDecl; 64];
+    structural_type_count: u64;
+    structural_fields: [StructuralFieldDecl; 256];
+    structural_field_count: u64;
+    applications: [TargetLayoutApplication; 64];
+    application_count: u64;
+    realizations: [TargetLayoutRealization; 128];
+    realization_count: u64;
+    realization_fields: [TargetLayoutFieldStorage; 256];
+    realization_field_count: u64;
+    lifecycles: [AccessLifecyclePlan; 64];
+    lifecycle_count: u64;
+}
+
+public data AdmittedTargetLayouts [copy] {
+    terminal_psi: |tc|::TerminalPsiIdentity;
+    target: LayoutTargetFacts;
+    closures: [TargetLayoutClosure; 64];
+    closure_count: u64;
+    records: [StructuralTypeDecl; 64];
+    record_count: u64;
+    resolved_fields: [StructuralFieldDecl; 256];
+    resolved_field_count: u64;
+    lifecycles: [AccessLifecyclePlan; 64];
+    lifecycle_count: u64;
+}
+
+public data AdmitResult [copy] {
+    error: u8;
+    detail_id: u32;
+    lifecycle_reason: u8;
+}
+
+public data OptTypeDecl [copy] {
+    found: bool;
+    from_admitted: bool;
+    index: u64;
+    decl: StructuralTypeDecl;
+}
+
+machine is_aligned_pow2(
+    value: u64,
+    alignment: u64
+) -> bool {
+    match alignment == 0u64 {
+        true -> false,
+        _ -> (alignment & (alignment - 1u64)) == 0u64 && (value & (alignment - 1u64)) == 0u64
+    }
+}
+
+public machine make_target_facts(
+    profile: @[u8],
+    pointer_size: u64,
+    pointer_alignment: u64,
+    case_tag_size: u64,
+    case_tag_alignment: u64,
+    little_endian: bool
+) -> LayoutTargetFacts
+    terminates?
+{
+    mutable facts: LayoutTargetFacts = LayoutTargetFacts {
+        profile_len: 0u64,
+        pointer_size: pointer_size,
+        pointer_alignment: pointer_alignment,
+        case_tag_size: case_tag_size,
+        case_tag_alignment: case_tag_alignment,
+        little_endian: little_endian,
+        ..
+    };
+    facts.profile_len = |tc|::copy_target_name(@mutable facts.profile[..], profile);
+    facts
+}
+
+public machine make_target_input(
+    target_name: @[u8],
+    pointer_size: u64,
+    pointer_alignment: u64,
+    case_tag_size: u64,
+    case_tag_alignment: u64,
+    little_endian: bool
+) -> TargetLayoutInput
+    terminates?
+{
+    mutable input: TargetLayoutInput = TargetLayoutInput {
+        target_len: 0u64,
+        pointer_size: pointer_size,
+        pointer_alignment: pointer_alignment,
+        case_tag_size: case_tag_size,
+        case_tag_alignment: case_tag_alignment,
+        little_endian: little_endian,
+        ..
+    };
+    input.target_len = |tc|::copy_target_name(@mutable input.target [..], target_name);
+    input
+}
+
+public machine layout_target_facts_validate(
+    facts: @LayoutTargetFacts
+) -> bool {
+    let ptr_ok: bool = facts.pointer_size > 0u64 && is_aligned_pow2(facts.pointer_size, facts.pointer_alignment);
+    let tag_ok: bool = facts.case_tag_size > 0u64 && is_aligned_pow2(facts.case_tag_size, facts.case_tag_alignment);
+    facts.profile_len > 0u64 && facts.profile_len <= |tc|::MAX_TARGET_LEN && ptr_ok && tag_ok
+}
+
+public machine lifecycle_target_matches(
+    input: @TargetLayoutInput,
+    target: @LayoutTargetFacts
+) -> u8
+    terminates?
+{
+    match input.target_len <= |tc|::MAX_TARGET_LEN && target.profile_len <= |tc|::MAX_TARGET_LEN {
+        false -> LIFECYCLE_MATCH_FALSE,
+        _ ->
+            match |tc|::bytes_eq(@input.target [..], input.target_len, @target.profile[..], target.profile_len) {
+                false -> LIFECYCLE_MATCH_FALSE,
+                _ ->
+                    match input.pointer_size != target.pointer_size || input.pointer_alignment != target.pointer_alignment {
+                        true -> LIFECYCLE_ERR_POINTER_GEOMETRY,
+                        _ ->
+                            match input.case_tag_size != target.case_tag_size || input.case_tag_alignment != target.case_tag_alignment {
+                                true -> LIFECYCLE_ERR_CASE_TAG_GEOMETRY,
+                                _ ->
+                                    match input.little_endian != target.little_endian {
+                                        true -> LIFECYCLE_ERR_BYTE_ORDER,
+                                        _ -> LIFECYCLE_MATCH_TRUE
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine find_structural_type_in(
+    types: @[StructuralTypeDecl],
+    count: u64,
+    id: u32
+) -> u64
+    requires count <= types.length
+    terminates?
+{
+    scan(types, count, id, 0u64)
+
+    machine scan(
+        types: @[StructuralTypeDecl],
+        count: u64,
+        id: u32,
+        i: u64
+    ) -> u64
+        requires count <= types.length && i <= count
+        terminates?
+    {
+        match i < count {
+            true ->
+                match types[i].id == id {
+                    true -> i,
+                    _ -> scan(types, count, id, i + 1u64)
+                },
+            _ -> MAX_STRUCTURAL_TYPES
+        }
+    }
+}
+
+machine bsearch_structural_type_in(
+    types: @[StructuralTypeDecl],
+    count: u64,
+    id: u32
+) -> u64
+    requires count <= types.length
+    terminates?
+{
+    search(types, id, 0u64, count)
+
+    machine search(
+        types: @[StructuralTypeDecl],
+        id: u32,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= types.length
+        terminates?
+    {
+        match lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let mid_id: u32 = types[mid].id;
+                match mid_id == id {
+                    true -> mid,
+                    _ ->
+                        match mid_id < id {
+                            true -> search(types, id, mid + 1u64, hi),
+                            _ -> search(types, id, lo, mid)
+                        }
+                }
+            },
+            _ -> MAX_STRUCTURAL_TYPES
+        }
+    }
+}
+
+machine bsearch_realization(
+    module: @TargetLayoutModule,
+    start: u64,
+    len: u64,
+    target_name: @[u8],
+    target_len: u64
+) -> u64
+    requires start <= MAX_REALIZATIONS && len <= MAX_REALIZATIONS - start && target_len <= target_name.length
+    terminates?
+{
+    search(module, target_name, target_len, start, start + len)
+
+    machine search(
+        module: @TargetLayoutModule,
+        target_name: @[u8],
+        target_len: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= MAX_REALIZATIONS && target_len <= target_name.length
+        terminates?
+    {
+        match lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let row_len: u64 = module.realizations[mid].target_len;
+                match row_len <= |tc|::MAX_TARGET_LEN {
+                    false -> MAX_REALIZATIONS,
+                    _ -> {
+                        let cmp: i8 = |tc|::bytes_cmp(@module.realizations[mid].target [..], row_len, target_name, target_len);
+                        match cmp == 0i8 {
+                            true -> mid,
+                            _ ->
+                                match cmp < 0i8 {
+                                    true -> search(module, target_name, target_len, mid + 1u64, hi),
+                                    _ -> search(module, target_name, target_len, lo, mid)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> MAX_REALIZATIONS
+        }
+    }
+}
+
+machine bsearch_realization_field(
+    module: @TargetLayoutModule,
+    start: u64,
+    len: u64,
+    field_id: u32
+) -> u64
+    requires start <= MAX_REALIZATION_FIELDS && len <= MAX_REALIZATION_FIELDS - start
+    terminates?
+{
+    search(module, field_id, start, start + len)
+
+    machine search(
+        module: @TargetLayoutModule,
+        field_id: u32,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= MAX_REALIZATION_FIELDS
+        terminates?
+    {
+        match lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let mid_id: u32 = module.realization_fields[mid].field_id;
+                match mid_id == field_id {
+                    true -> mid,
+                    _ ->
+                        match mid_id < field_id {
+                            true -> search(module, field_id, mid + 1u64, hi),
+                            _ -> search(module, field_id, lo, mid)
+                        }
+                }
+            },
+            _ -> MAX_REALIZATION_FIELDS
+        }
+    }
+}
+
+machine realization_matches_target(
+    realization: @TargetLayoutRealization,
+    target: @LayoutTargetFacts
+) -> bool {
+    realization.pointer_size == target.pointer_size && realization.pointer_alignment == target.pointer_alignment && realization.case_tag_size == target.case_tag_size
+        && realization.case_tag_alignment == target.case_tag_alignment && realization.little_endian == target.little_endian
+}
+
+machine resolve_record_fields(
+    module: @TargetLayoutModule,
+    realization: @TargetLayoutRealization,
+    f_start: u64,
+    f_len: u64,
+    rf_start: u64,
+    rf_len: u64,
+    out: @mutable AdmittedTargetLayouts
+) -> u8
+    requires f_start <= MAX_STRUCTURAL_FIELDS
+        && f_len <= MAX_STRUCTURAL_FIELDS - f_start
+        && rf_start <= MAX_REALIZATION_FIELDS
+        && rf_len <= MAX_REALIZATION_FIELDS - rf_start
+    terminates?
+{
+    loop_fields(module, realization, f_start, f_len, rf_start, rf_len, out, 0u64)
+
+    machine loop_fields(
+        module: @TargetLayoutModule,
+        realization: @TargetLayoutRealization,
+        f_start: u64,
+        f_len: u64,
+        rf_start: u64,
+        rf_len: u64,
+        out: @mutable AdmittedTargetLayouts,
+        i: u64
+    ) -> u8
+        requires f_start <= MAX_STRUCTURAL_FIELDS
+            && f_len <= MAX_STRUCTURAL_FIELDS - f_start
+            && i <= f_len
+            && rf_start <= MAX_REALIZATION_FIELDS
+            && rf_len <= MAX_REALIZATION_FIELDS - rf_start
+        terminates?
+    {
+        match i < f_len {
+            true -> {
+                match out.resolved_field_count < MAX_STRUCTURAL_FIELDS {
+                    false -> TL_ERR_CAPACITY,
+                    _ -> {
+                        let base_f: StructuralFieldDecl = module.structural_fields[f_start + i];
+                        match base_f.erased {
+                            true -> {
+                                out.resolved_fields[out.resolved_field_count] = base_f;
+                                out.resolved_field_count = out.resolved_field_count + 1u64;
+                                loop_fields(module, realization, f_start, f_len, rf_start, rf_len, out, i + 1u64)
+                            },
+                            _ -> {
+                                let rf_idx: u64 = bsearch_realization_field(module, rf_start, rf_len, base_f.id);
+                                match rf_idx < MAX_REALIZATION_FIELDS {
+                                    false -> TL_ERR_STALE_APPLICATION,
+                                    _ -> {
+                                        let rf: TargetLayoutFieldStorage = module.realization_fields[rf_idx];
+                                        let endian_ok: bool = rf.storage_kind != FIELD_STORAGE_INVALID_ENDIAN && (!rf.requires_little_endian || realization.little_endian);
+                                        match endian_ok {
+                                            false -> TL_ERR_STALE_APPLICATION,
+                                            _ -> {
+                                                let resolved_f: StructuralFieldDecl = StructuralFieldDecl {
+                                                    id: base_f.id,
+                                                    erased: false,
+                                                    has_storage: true,
+                                                    storage_kind: rf.storage_kind,
+                                                    byte_offset: rf.byte_offset,
+                                                    resolved_little_endian: realization.little_endian
+                                                };
+                                                out.resolved_fields[out.resolved_field_count] = resolved_f;
+                                                out.resolved_field_count = out.resolved_field_count + 1u64;
+                                                loop_fields(module, realization, f_start, f_len, rf_start, rf_len, out, i + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> TL_OK
+        }
+    }
+}
+
+machine records_is_sorted(
+    records: @[StructuralTypeDecl],
+    count: u64
+) -> bool
+    requires count <= records.length
+    terminates?
+{
+    match count <= 1u64 {
+        true -> true,
+        _ -> check(records, count, 1u64)
+    }
+
+    machine check(
+        records: @[StructuralTypeDecl],
+        count: u64,
+        i: u64
+    ) -> bool
+        requires count <= records.length && i >= 1u64 && i <= count
+        terminates?
+    {
+        match i < count {
+            true ->
+                match records[i - 1u64].id <= records[i].id {
+                    true -> check(records, count, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine sort_records_by_id(
+    records: @mutable [StructuralTypeDecl],
+    count: u64
+)
+    requires count <= records.length
+    terminates?
+{
+    match count <= 1u64 || records_is_sorted(records, count) {
+        true -> {
+        },
+        _ -> outer(records, count, 1u64)
+    }
+
+    machine outer(
+        records: @mutable [StructuralTypeDecl],
+        count: u64,
+        i: u64
+    )
+        requires count <= records.length && i <= count
+        terminates?
+    {
+        match i < count {
+            true -> {
+                let key: StructuralTypeDecl = records[i];
+                let pos: u64 = shift_down(records, key.id, i);
+                records[pos] = key;
+                outer(records, count, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift_down(
+        records: @mutable [StructuralTypeDecl],
+        key_id: u32,
+        j: u64
+    ) -> u64
+        requires j < records.length
+        ensures result <= j
+        terminates?
+    {
+        match j > 0u64 {
+            true ->
+                match records[j - 1u64].id > key_id {
+                    true -> {
+                        records[j] = records[j - 1u64];
+                        shift_down(records, key_id, j - 1u64)
+                    },
+                    _ -> j
+                },
+            _ -> 0u64
+        }
+    }
+}
+
+machine admit_one_application(
+    module: @TargetLayoutModule,
+    selections: @|tc|::TerminalTargetContext,
+    target: @LayoutTargetFacts,
+    app: TargetLayoutApplication,
+    out: @mutable AdmittedTargetLayouts
+) -> AdmitResult
+    requires selections.target_len <= |tc|::MAX_TARGET_LEN
+    terminates?
+{
+    let r_start: u64 = app.realization_start as u64;
+    let r_len: u64 = app.realization_len as u64;
+    match r_start <= MAX_REALIZATIONS && r_len <= MAX_REALIZATIONS - r_start {
+        false -> AdmitResult {
+                error: TL_ERR_STALE_APPLICATION,
+                detail_id: app.id,
+                lifecycle_reason: 0u8
+            },
+        _ -> {
+            let r_idx: u64 = bsearch_realization(module, r_start, r_len, @selections.target [..], selections.target_len);
+            match r_idx < MAX_REALIZATIONS {
+                false -> AdmitResult { error: TL_OK, detail_id: 0u32, lifecycle_reason: 0u8 },
+                _ -> {
+                    let real: TargetLayoutRealization = module.realizations[r_idx];
+                    match realization_matches_target(@real, target) {
+                        false -> AdmitResult {
+                                error: TL_ERR_STALE_APPLICATION,
+                                detail_id: app.id,
+                                lifecycle_reason: 0u8
+                            },
+                        _ -> admit_matched_realization(module, app, @real, out)
+                    }
+                }
+            }
+        }
+    }
+
+    machine admit_matched_realization(
+        module: @TargetLayoutModule,
+        app: TargetLayoutApplication,
+        real: @TargetLayoutRealization,
+        out: @mutable AdmittedTargetLayouts
+    ) -> AdmitResult
+        terminates?
+    {
+        match module.structural_type_count <= MAX_STRUCTURAL_TYPES {
+            false -> AdmitResult {
+                    error: TL_ERR_STALE_APPLICATION,
+                    detail_id: app.id,
+                    lifecycle_reason: 0u8
+                },
+            _ -> {
+                let rec_idx: u64 = find_structural_type_in(@module.structural_types[..], module.structural_type_count, app.record_id);
+                match rec_idx < MAX_STRUCTURAL_TYPES {
+                    false -> AdmitResult {
+                            error: TL_ERR_STALE_APPLICATION,
+                            detail_id: app.id,
+                            lifecycle_reason: 0u8
+                        },
+                    _ -> {
+                        let base_rec: StructuralTypeDecl = module.structural_types[rec_idx];
+                        let is_valid_record: bool = base_rec.shape_kind == SHAPE_RECORD && base_rec.storage_kind == REC_STORAGE_TARGET_LAYOUT
+                            && base_rec.target_application_id == app.id && !real.has_tagged;
+                        let is_valid_sum: bool = base_rec.shape_kind == SHAPE_TARGET_SUM && base_rec.storage_kind == SUM_STORAGE_TARGET && base_rec.target_application_id == app.id
+                            && real.has_tagged && real.tagged_valid;
+                        match is_valid_record || is_valid_sum {
+                            false -> AdmitResult {
+                                    error: TL_ERR_STALE_APPLICATION,
+                                    detail_id: app.id,
+                                    lifecycle_reason: 0u8
+                                },
+                            _ -> commit_resolved_record(module, app, real, base_rec, is_valid_record, out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine commit_resolved_record(
+        module: @TargetLayoutModule,
+        app: TargetLayoutApplication,
+        real: @TargetLayoutRealization,
+        base_rec: StructuralTypeDecl,
+        is_valid_record: bool,
+        out: @mutable AdmittedTargetLayouts
+    ) -> AdmitResult
+        terminates?
+    {
+        let f_start: u64 = base_rec.field_start as u64;
+        let f_len: u64 = base_rec.field_len as u64;
+        let rf_start: u64 = real.field_start as u64;
+        let rf_len: u64 = real.field_len as u64;
+        let bounds_ok: bool = f_start <= MAX_STRUCTURAL_FIELDS && f_len <= MAX_STRUCTURAL_FIELDS - f_start && rf_start <= MAX_REALIZATION_FIELDS
+            && rf_len <= MAX_REALIZATION_FIELDS - rf_start;
+        match bounds_ok {
+            false -> AdmitResult {
+                    error: TL_ERR_STALE_APPLICATION,
+                    detail_id: app.id,
+                    lifecycle_reason: 0u8
+                },
+            _ -> {
+                let out_f_start: u64 = out.resolved_field_count;
+                let field_err: u8 = resolve_record_fields(module, real, f_start, f_len, rf_start, rf_len, out);
+                match field_err == TL_OK {
+                    false -> AdmitResult { error: field_err, detail_id: app.id, lifecycle_reason: 0u8 },
+                    _ ->
+                        match out.record_count < MAX_STRUCTURAL_TYPES && out.closure_count < MAX_APPLICATIONS && out_f_start <= MAX_STRUCTURAL_FIELDS {
+                            false -> AdmitResult {
+                                    error: TL_ERR_CAPACITY,
+                                    detail_id: app.id,
+                                    lifecycle_reason: 0u8
+                                },
+                            _ -> {
+                                let new_storage_kind: u8 = match is_valid_record {
+                                    true -> REC_STORAGE_AUTHORED,
+                                    _ -> SUM_STORAGE_RESOLVED
+                                };
+                                out.records[out.record_count] = StructuralTypeDecl {
+                                    id: base_rec.id,
+                                    shape_kind: base_rec.shape_kind,
+                                    storage_kind: new_storage_kind,
+                                    target_application_id: base_rec.target_application_id,
+                                    resolved_byte_size: real.storage_byte_size,
+                                    resolved_byte_alignment: real.storage_byte_alignment,
+                                    field_start: out_f_start as u32,
+                                    field_len: base_rec.field_len
+                                };
+                                out.record_count = out.record_count + 1u64;
+                                out.closures[out.closure_count] = TargetLayoutClosure {
+                                    application: app.id,
+                                    record: app.record_id,
+                                    policy: app.policy_identity
+                                };
+                                out.closure_count = out.closure_count + 1u64;
+                                AdmitResult { error: TL_OK, detail_id: 0u32, lifecycle_reason: 0u8 }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine admit_applications_loop(
+    module: @TargetLayoutModule,
+    selections: @|tc|::TerminalTargetContext,
+    target: @LayoutTargetFacts,
+    app_count: u64,
+    out: @mutable AdmittedTargetLayouts,
+    i: u64
+) -> AdmitResult
+    requires app_count <= MAX_APPLICATIONS && i <= app_count && selections.target_len <= |tc|::MAX_TARGET_LEN
+    terminates?
+{
+    match i < app_count {
+        true -> {
+            let res: AdmitResult = admit_one_application(module, selections, target, module.applications[i], out);
+            match res.error == TL_OK {
+                true -> admit_applications_loop(module, selections, target, app_count, out, i + 1u64),
+                _ -> res
+            }
+        },
+        _ -> AdmitResult { error: TL_OK, detail_id: 0u32, lifecycle_reason: 0u8 }
+    }
+}
+
+machine admit_lifecycles_loop(
+    module: @TargetLayoutModule,
+    target: @LayoutTargetFacts,
+    lc_count: u64,
+    out: @mutable AdmittedTargetLayouts,
+    i: u64
+) -> AdmitResult
+    requires lc_count <= MAX_LIFECYCLES && i <= lc_count
+    terminates?
+{
+    match i < lc_count {
+        true -> {
+            let plan: AccessLifecyclePlan = module.lifecycles[i];
+            let match_status: u8 = match plan.has_target {
+                true -> lifecycle_target_matches(@plan.target, target),
+                _ -> LIFECYCLE_MATCH_TRUE
+            };
+            match match_status == LIFECYCLE_MATCH_FALSE {
+                true -> admit_lifecycles_loop(module, target, lc_count, out, i + 1u64),
+                _ ->
+                    match match_status != LIFECYCLE_MATCH_TRUE {
+                        true -> AdmitResult {
+                                error: TL_ERR_INVALID_LIFECYCLE,
+                                detail_id: plan.boundary,
+                                lifecycle_reason: match_status
+                            },
+                        _ -> {
+                            let is_dup: bool = match out.lifecycle_count > 0u64 && out.lifecycle_count <= MAX_LIFECYCLES {
+                                true -> out.lifecycles[out.lifecycle_count - 1u64].boundary == plan.boundary,
+                                _ -> false
+                            };
+                            match is_dup {
+                                true -> AdmitResult {
+                                        error: TL_ERR_INVALID_LIFECYCLE,
+                                        detail_id: plan.boundary,
+                                        lifecycle_reason: 0u8
+                                    },
+                                _ ->
+                                    match out.lifecycle_count < MAX_LIFECYCLES {
+                                        false -> AdmitResult {
+                                                error: TL_ERR_CAPACITY,
+                                                detail_id: plan.boundary,
+                                                lifecycle_reason: 0u8
+                                            },
+                                        _ -> {
+                                            out.lifecycles[out.lifecycle_count] = plan;
+                                            out.lifecycle_count = out.lifecycle_count + 1u64;
+                                            admit_lifecycles_loop(module, target, lc_count, out, i + 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> AdmitResult { error: TL_OK, detail_id: 0u32, lifecycle_reason: 0u8 }
+    }
+}
+
+public machine admit_target_layouts(
+    module: @TargetLayoutModule,
+    selections: @|tc|::TerminalTargetContext,
+    target: @LayoutTargetFacts,
+    out: @mutable AdmittedTargetLayouts
+) -> AdmitResult
+    terminates?
+{
+    match !|tc|::identity_eq(@module.identity, @selections.terminal_psi) {
+        true -> AdmitResult {
+                error: TL_ERR_ARTIFACT_IDENTITY_MISMATCH,
+                detail_id: 0u32,
+                lifecycle_reason: 0u8
+            },
+        _ ->
+            match !layout_target_facts_validate(target) {
+                true -> AdmitResult {
+                        error: TL_ERR_INVALID_TARGET_INPUT,
+                        detail_id: 0u32,
+                        lifecycle_reason: 0u8
+                    },
+                _ ->
+                    match selections.target_len > |tc|::MAX_TARGET_LEN || target.profile_len > |tc|::MAX_TARGET_LEN || !|tc|::bytes_eq(
+                            @target.profile[..],
+                            target.profile_len,
+                            @selections.target [..],
+                            selections.target_len
+                        ) {
+                        true -> AdmitResult {
+                                error: TL_ERR_INVALID_TARGET_INPUT,
+                                detail_id: 0u32,
+                                lifecycle_reason: 0u8
+                            },
+                        _ -> run_admission(module, selections, target, out)
+                    }
+            }
+    }
+
+    machine run_admission(
+        module: @TargetLayoutModule,
+        selections: @|tc|::TerminalTargetContext,
+        target: @LayoutTargetFacts,
+        out: @mutable AdmittedTargetLayouts
+    ) -> AdmitResult
+        requires selections.target_len <= |tc|::MAX_TARGET_LEN
+        terminates?
+    {
+        out.terminal_psi = module.identity;
+        out.target = LayoutTargetFacts {
+            profile: target.profile,
+            profile_len: target.profile_len,
+            pointer_size: target.pointer_size,
+            pointer_alignment: target.pointer_alignment,
+            case_tag_size: target.case_tag_size,
+            case_tag_alignment: target.case_tag_alignment,
+            little_endian: target.little_endian
+        };
+        out.closure_count = 0u64;
+        out.record_count = 0u64;
+        out.resolved_field_count = 0u64;
+        out.lifecycle_count = 0u64;
+        match module.application_count <= MAX_APPLICATIONS && module.lifecycle_count <= MAX_LIFECYCLES {
+            false -> AdmitResult {
+                    error: TL_ERR_CAPACITY,
+                    detail_id: 0u32,
+                    lifecycle_reason: 0u8
+                },
+            _ -> {
+                let app_res: AdmitResult = admit_applications_loop(module, selections, target, module.application_count, out, 0u64);
+                match app_res.error == TL_OK {
+                    false -> app_res,
+                    _ -> {
+                        match out.record_count <= MAX_STRUCTURAL_TYPES {
+                            true -> sort_records_by_id(@mutable out.records[..], out.record_count),
+                            _ -> {
+                            }
+                        };
+                        admit_lifecycles_loop(module, target, module.lifecycle_count, out, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine target_layout_geometry_check(
+    admitted: @AdmittedTargetLayouts,
+    artifact_identity: @|tc|::TerminalPsiIdentity
+) -> u8
+    terminates?
+{
+    match |tc|::identity_eq(@admitted.terminal_psi, artifact_identity) {
+        true -> TL_OK,
+        _ -> TL_ERR_ARTIFACT_IDENTITY_MISMATCH
+    }
+}
+
+public machine target_layout_geometry_declaration(
+    module: @TargetLayoutModule,
+    has_layouts: bool,
+    admitted: @AdmittedTargetLayouts,
+    id: u32
+) -> OptTypeDecl
+    terminates?
+{
+    let empty: StructuralTypeDecl = StructuralTypeDecl {
+        id: 0u32,
+        shape_kind: 0u8,
+        storage_kind: 0u8,
+        target_application_id: 0u32,
+        resolved_byte_size: 0u64,
+        resolved_byte_alignment: 0u64,
+        field_start: 0u32,
+        field_len: 0u32
+    };
+    let admitted_idx: u64 = match has_layouts && admitted.record_count > 0u64 && admitted.record_count <= MAX_STRUCTURAL_TYPES {
+        true -> bsearch_structural_type_in(@admitted.records[..], admitted.record_count, id),
+        _ -> MAX_STRUCTURAL_TYPES
+    };
+    match admitted_idx < MAX_STRUCTURAL_TYPES {
+        true -> OptTypeDecl {
+                found: true,
+                from_admitted: true,
+                index: admitted_idx,
+                decl: admitted.records[admitted_idx]
+            },
+        _ ->
+            match module.structural_type_count <= MAX_STRUCTURAL_TYPES {
+                false -> OptTypeDecl { found: false, from_admitted: false, index: 0u64, decl: empty },
+                _ -> {
+                    let mod_idx: u64 = find_structural_type_in(@module.structural_types[..], module.structural_type_count, id);
+                    match mod_idx < MAX_STRUCTURAL_TYPES {
+                        true -> OptTypeDecl {
+                                found: true,
+                                from_admitted: false,
+                                index: mod_idx,
+                                decl: module.structural_types[mod_idx]
+                            },
+                        _ -> OptTypeDecl { found: false, from_admitted: false, index: 0u64, decl: empty }
+                    }
+                }
+            }
+    }
+}

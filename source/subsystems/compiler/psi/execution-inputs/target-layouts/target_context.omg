@@ -1,0 +1,259 @@
+// Bind target-dependent observations to one Psi artifact identity and validate
+// executable entry selection.
+// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/target-layouts/target_context.rs` 1:1.
+
+public const IDENTITY_LEN: u64 = 32u64;
+public const MAX_TARGET_LEN: u64 = 64u64;
+
+public const CALLABLE_MACHINE: u8 = 0u8;
+public const CALLABLE_BOUNDARY: u8 = 1u8;
+public const CALLABLE_EXTERN: u8 = 2u8;
+
+public const ENTRY_OK: u8 = 0u8;
+public const ENTRY_ERR_IDENTITY_MISMATCH: u8 = 1u8;
+public const ENTRY_ERR_MISSING_MACHINE: u8 = 2u8;
+public const ENTRY_ERR_NON_EXECUTABLE: u8 = 3u8;
+
+public data TerminalPsiIdentity [copy] {
+    bytes: [u8; 32];
+}
+
+public data TargetMachineCallable [copy] {
+    kind: u8;
+    id: u32;
+}
+
+public data TerminalTargetContext [copy] {
+    terminal_psi: TerminalPsiIdentity;
+    target: [u8; 64];
+    target_len: u64;
+}
+
+public data TerminalEntryResult [copy] {
+    error: u8;
+    machine_id: u32;
+}
+
+public machine identity_eq(
+    a: @TerminalPsiIdentity,
+    b: @TerminalPsiIdentity
+) -> bool
+    terminates?
+{
+    loop_cmp(a, b, 0u64)
+
+    machine loop_cmp(
+        a: @TerminalPsiIdentity,
+        b: @TerminalPsiIdentity,
+        i: u64
+    ) -> bool
+        requires i <= IDENTITY_LEN
+        terminates?
+    {
+        match i < IDENTITY_LEN {
+            true ->
+                match a.bytes[i] == b.bytes[i] {
+                    true -> loop_cmp(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine bytes_eq(
+    a: @[u8],
+    a_len: u64,
+    b: @[u8],
+    b_len: u64
+) -> bool
+    requires a_len <= a.length && b_len <= b.length
+    terminates?
+{
+    match a_len == b_len {
+        true -> loop_eq(a, b, a_len, 0u64),
+        _ -> false
+    }
+
+    machine loop_eq(
+        a: @[u8],
+        b: @[u8],
+        len: u64,
+        i: u64
+    ) -> bool
+        requires len <= a.length && len <= b.length && i <= len
+        terminates?
+    {
+        match i < len {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, len, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine bytes_cmp(
+    a: @[u8],
+    a_len: u64,
+    b: @[u8],
+    b_len: u64
+) -> i8
+    requires a_len <= a.length && b_len <= b.length
+    terminates?
+{
+    let min_len: u64 = match a_len < b_len {
+        true -> a_len,
+        _ -> b_len
+    };
+    loop_cmp(a, a_len, b, b_len, min_len, 0u64)
+
+    machine loop_cmp(
+        a: @[u8],
+        a_len: u64,
+        b: @[u8],
+        b_len: u64,
+        min_len: u64,
+        i: u64
+    ) -> i8
+        requires min_len <= a.length && min_len <= b.length && i <= min_len
+        terminates?
+    {
+        match i < min_len {
+            true ->
+                match a[i] < b[i] {
+                    true -> -1i8,
+                    _ ->
+                        match a[i] > b[i] {
+                            true -> 1i8,
+                            _ -> loop_cmp(a, a_len, b, b_len, min_len, i + 1u64)
+                        }
+                },
+            _ ->
+                match a_len < b_len {
+                    true -> -1i8,
+                    _ ->
+                        match a_len > b_len {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+public machine copy_target_name(
+    dst: @mutable [u8],
+    src: @[u8]
+) -> u64
+    requires dst.length == MAX_TARGET_LEN
+    ensures result <= MAX_TARGET_LEN
+    terminates?
+{
+    let count: u64 = match src.length <= MAX_TARGET_LEN {
+        true -> src.length,
+        _ -> MAX_TARGET_LEN
+    };
+    copy_loop(dst, src, count, 0u64);
+    count
+
+    machine copy_loop(
+        dst: @mutable [u8],
+        src: @[u8],
+        count: u64,
+        i: u64
+    )
+        requires count <= dst.length && count <= src.length && i <= count
+        terminates?
+    {
+        match i < count {
+            true -> {
+                dst[i] = src[i];
+                copy_loop(dst, src, count, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine terminal_target_context(
+    identity: TerminalPsiIdentity,
+    target_name: @[u8]
+) -> TerminalTargetContext
+    terminates?
+{
+    mutable ctx: TerminalTargetContext = TerminalTargetContext { terminal_psi: identity, target_len: 0u64, .. };
+    ctx.target_len = copy_target_name(@mutable ctx.target [..], target_name);
+    ctx
+}
+
+machine module_has_machine(
+    machines: @[u32],
+    count: u64,
+    target_id: u32
+) -> bool
+    requires count <= machines.length
+    terminates?
+{
+    scan(machines, count, target_id, 0u64)
+
+    machine scan(
+        machines: @[u32],
+        count: u64,
+        target_id: u32,
+        i: u64
+    ) -> bool
+        requires count <= machines.length && i <= count
+        terminates?
+    {
+        match i < count {
+            true ->
+                match machines[i] == target_id {
+                    true -> true,
+                    _ -> scan(machines, count, target_id, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine target_context_resolve_entry(
+    has_selected: bool,
+    selected: @TerminalTargetContext,
+    identity: @TerminalPsiIdentity,
+    module_machines: @[u32],
+    module_machine_count: u64,
+    root: TargetMachineCallable
+) -> TerminalEntryResult
+    requires module_machine_count <= module_machines.length
+    terminates?
+{
+    match has_selected && !identity_eq(@selected.terminal_psi, identity) {
+        true -> TerminalEntryResult { error: ENTRY_ERR_IDENTITY_MISMATCH, machine_id: 0u32 },
+        _ ->
+            match root.kind == CALLABLE_MACHINE {
+                false -> TerminalEntryResult { error: ENTRY_ERR_NON_EXECUTABLE, machine_id: root.id },
+                _ ->
+                    match module_has_machine(module_machines, module_machine_count, root.id) {
+                        true -> TerminalEntryResult { error: ENTRY_OK, machine_id: root.id },
+                        _ -> TerminalEntryResult { error: ENTRY_ERR_MISSING_MACHINE, machine_id: root.id }
+                    }
+            }
+    }
+}
+
+public machine target_context_entry(
+    selected: @TerminalTargetContext,
+    identity: @TerminalPsiIdentity,
+    module_machines: @[u32],
+    module_machine_count: u64,
+    root: TargetMachineCallable
+) -> TerminalEntryResult
+    requires module_machine_count <= module_machines.length
+    terminates?
+{
+    target_context_resolve_entry(true, selected, identity, module_machines, module_machine_count, root)
+}
