@@ -131,7 +131,7 @@ pub(crate) fn derive_actions(
     function: &SelectedFunction,
     rows: &AdmittedPairs<'_>,
 ) -> Vec<LiteralFoldAction> {
-    let summaries = build_reg_use_summaries(function);
+    let mut summaries: Option<Vec<RegUseSummary>> = None;
     let mut actions = Vec::new();
     for (block_index, block) in function.blocks.iter().enumerate() {
         for (literal_index, literal) in block.instructions.iter().enumerate() {
@@ -152,7 +152,8 @@ pub(crate) fn derive_actions(
             {
                 continue;
             }
-            let Some(site) = sole_use(&summaries, block_index, literal_index, victim) else {
+            let summaries = summaries.get_or_insert_with(|| build_reg_use_summaries(function));
+            let Some(site) = sole_use(summaries, block_index, literal_index, victim) else {
                 continue;
             };
             let consumer = &block.instructions[site.consumer_index];

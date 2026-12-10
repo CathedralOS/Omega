@@ -48,14 +48,18 @@ pub(crate) fn apply_actions(
             continue;
         }
         positions.sort_unstable();
-        let retained: Vec<SelectedInstructionId> = actions
-            .iter()
-            .filter(|action| action.block == block.id)
-            .map(|action| action.literal_instruction)
-            .collect();
-        block
-            .instructions
-            .retain(|instruction| !retained.contains(&instruction.id));
+        let mut drop_cursor = 0usize;
+        let mut current_pos = 0u32;
+        block.instructions.retain(|_| {
+            let keep = if drop_cursor < positions.len() && positions[drop_cursor] == current_pos {
+                drop_cursor += 1;
+                false
+            } else {
+                true
+            };
+            current_pos += 1;
+            keep
+        });
         settlement_shifts.push((block.id, positions));
     }
     for settlement in &mut function.boundary_settlements {
@@ -66,10 +70,7 @@ pub(crate) fn apply_actions(
             continue;
         };
         let shift = u32::try_from(
-            positions
-                .iter()
-                .filter(|position| **position < settlement.instruction_index)
-                .count(),
+            positions.partition_point(|&position| position < settlement.instruction_index),
         )
         .map_err(|_| LiteralFoldError::WorkOverflow)?;
         settlement.instruction_index -= shift;
@@ -97,7 +98,7 @@ pub(crate) fn apply_actions(
     removed_instructions.sort_unstable();
     function
         .virtual_registers
-        .retain(|register| !removed_registers.contains(&register.id));
+        .retain(|register| removed_registers.binary_search(&register.id).is_err());
     redensify(
         function_index,
         function,
@@ -153,17 +154,21 @@ pub(crate) fn rewritten_consumer(
     operations.extend(consumer_provenance.operations);
     let mut work = literal_provenance.work;
     work.extend(consumer_provenance.work);
-    let mut registers = Vec::with_capacity(row.operands.len());
-    for constraint in &row.operands {
-        let register = match constraint.access {
-            RegisterOperandAccess::Use => Some(action.surviving),
-            RegisterOperandAccess::Def => action.result,
-            _ => None,
-        };
-        registers.push(register.ok_or(LiteralFoldError::ConsumerMismatch {
-            function: function_index,
-        })?);
-    }
+    let operands = row
+        .operands
+        .iter()
+        .map(|constraint| {
+            let register = match constraint.access {
+                RegisterOperandAccess::Use => Some(action.surviving),
+                RegisterOperandAccess::Def => action.result,
+                _ => None,
+            }
+            .ok_or(LiteralFoldError::ConsumerMismatch {
+                function: function_index,
+            })?;
+            Ok(selected_operand(constraint, register))
+        })
+        .collect::<Result<Vec<_>, LiteralFoldError>>()?;
     if !pair.rule.unit_effects().admits_consumer(&consumer) {
         return Err(LiteralFoldError::ConsumerMismatch {
             function: function_index,
@@ -171,12 +176,7 @@ pub(crate) fn rewritten_consumer(
     }
     consumer.kind = rewritten_kind;
     consumer.constraint = action.immediate_constraint;
-    consumer.operands = row
-        .operands
-        .iter()
-        .zip(registers.iter())
-        .map(|(constraint, register)| selected_operand(constraint, *register))
-        .collect();
+    consumer.operands = operands;
     consumer.implicit_uses = row.implicit_uses.clone();
     consumer.implicit_defs = row.implicit_defs.clone();
     consumer.clobbers = row.clobbers.clone();
@@ -315,22 +315,20 @@ fn lower_id<Id: Copy + PartialEq>(
     removed: &[Id],
     raw: impl Fn(Id) -> u32 + Copy,
 ) -> Result<u32, LiteralFoldError> {
-    if removed.contains(&id) {
+    let key = raw(id);
+    let Err(shift_count) = removed.binary_search_by_key(&key, |&item| raw(item)) else {
         return Err(LiteralFoldError::IdentifierUnderflow {
             function: function_index,
         });
-    }
-    raw(id)
-        .checked_sub(
-            u32::try_from(removed.partition_point(|removed| raw(*removed) < raw(id))).map_err(
-                |_| LiteralFoldError::IdentifierUnderflow {
-                    function: function_index,
-                },
-            )?,
-        )
-        .ok_or(LiteralFoldError::IdentifierUnderflow {
+    };
+    key.checked_sub(u32::try_from(shift_count).map_err(|_| {
+        LiteralFoldError::IdentifierUnderflow {
             function: function_index,
-        })
+        }
+    })?)
+    .ok_or(LiteralFoldError::IdentifierUnderflow {
+        function: function_index,
+    })
 }
 
 fn lower_instruction(

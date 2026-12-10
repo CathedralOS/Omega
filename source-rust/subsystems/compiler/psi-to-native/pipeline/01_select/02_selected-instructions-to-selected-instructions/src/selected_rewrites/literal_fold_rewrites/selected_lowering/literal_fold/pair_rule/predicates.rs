@@ -74,7 +74,7 @@ pub(crate) fn implicit_unit_used(function: &SelectedFunction, unit: RegisterUnit
     })
 }
 
-pub(crate) fn equality_sensing_reader(kind: SelectedInstructionKind) -> bool {
+pub(crate) const fn equality_sensing_reader(kind: SelectedInstructionKind) -> bool {
     matches!(
         kind,
         SelectedInstructionKind::MaterializeBooleanEqual
@@ -89,11 +89,14 @@ pub(crate) fn swapped_unit_readers_equality_only(
     consumer_index: usize,
     unit: RegisterUnitId,
 ) -> bool {
-    let mut visited = std::collections::BTreeSet::new();
+    let mut visited_from_start = vec![false; function.blocks.len()];
     let mut frontier = vec![(block_index, consumer_index + 1)];
     while let Some((current, start)) = frontier.pop() {
-        if !visited.insert((current, start)) {
-            continue;
+        if start == 0 {
+            if visited_from_start[current] {
+                continue;
+            }
+            visited_from_start[current] = true;
         }
         let block = &function.blocks[current];
         let mut killed = false;
@@ -115,7 +118,9 @@ pub(crate) fn swapped_unit_readers_equality_only(
             let Some(target) = function.block_index(successor.block) else {
                 return false;
             };
-            frontier.push((target, 0));
+            if !visited_from_start[target] {
+                frontier.push((target, 0));
+            }
         }
     }
     true
