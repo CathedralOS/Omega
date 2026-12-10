@@ -126,32 +126,44 @@ machine OmegaScalarCompiler::build_path_argument(@mutable self, index: i32, widt
     }
 }
 
-// The ground Build selects its product by assigning the builder's product field.
-machine OmegaScalarCompiler::assign_build_product(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
-    package: i32, assignment: OmegaAssignmentStatementSyntax, execute: i32) -> i32 {
+// Check the common receiver, product field, and closed BuildProduct literal.
+// Return its parser index so each supported variant can check its own field.
+machine OmegaScalarCompiler::ground_build_product(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
+    assignment: OmegaAssignmentStatementSyntax) -> i32 {
     let target: OmegaExpressionSyntax = self.parser.expressions[assignment.target];
-    transition target.kind { OmegaExpressionKind::Path -> path(target) _ -> return 0 }
+    transition target.kind { OmegaExpressionKind::Path -> path(target) _ -> return -1 }
     machine path(target: OmegaExpressionSyntax) {
-        transition target.path_kind { OmegaPathExpressionKind::Member -> field(target) _ -> return 0 }
+        transition target.path_kind { OmegaPathExpressionKind::Member -> field(target) _ -> return -1 }
     }
     machine field(target: OmegaExpressionSyntax) {
         transition (target.payload1 == 2) && (target.payload3 == 1) &&
             (self.parser.sources.equal_name(source, self.parser.members[target.payload0], handle) == 1) &&
-            (self.build_spelling(source, self.parser.members[target.payload0 + 1], "product") == 1) &&
-            ((execute == 0) || (self.build.name.end == 0)) {
+            (self.build_spelling(source, self.parser.members[target.payload0 + 1], "product") == 1) {
             true -> value(self.parser.expressions[assignment.value])
-            _ -> return 0
+            _ -> return -1
         }
     }
     machine value(row: OmegaExpressionSyntax) {
-        transition row.kind { OmegaExpressionKind::StructLiteral -> product(self.parser.struct_literals[row.payload0]) _ -> return 0 }
+        transition row.kind { OmegaExpressionKind::StructLiteral -> product(row.payload0, self.parser.struct_literals[row.payload0]) _ -> return -1 }
     }
-    machine product(row: OmegaStructLiteralSyntax) {
+    machine product(index: i32, row: OmegaStructLiteralSyntax) {
         transition (row.type_member_count == 2) && (row.field_count == 1) && (row.has_omission == 0) &&
             (self.build_spelling(source, self.parser.members[row.first_type_member], "BuildProduct") == 1) {
-            true -> variant(self.parser.members[row.first_type_member + 1], self.parser.struct_literal_fields[row.first_field])
-            _ -> return 0
+            true -> return index
+            _ -> return -1
         }
+    }
+}
+
+machine OmegaScalarCompiler::assign_build_product(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
+    package: i32, assignment: OmegaAssignmentStatementSyntax, execute: i32) -> i32 {
+    let index: i32 = self.ground_build_product(source, handle, assignment);
+    transition (index >= 0) && ((execute == 0) || (self.build.name.end == 0)) {
+        true -> product(self.parser.struct_literals[index])
+        _ -> return 0
+    }
+    machine product(row: OmegaStructLiteralSyntax) {
+        transition true { true -> variant(self.parser.members[row.first_type_member + 1], self.parser.struct_literal_fields[row.first_field]) }
     }
     machine variant(name: OmegaRelativeSpan, field: OmegaStructLiteralFieldSyntax) {
         transition (self.build_spelling(source, field.name, "name") == 1) &&
@@ -412,22 +424,65 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], h
     }
 }
 
-// An empty activated Build still has to be parsed and typed. Uncalled helpers
-// and additional scope units require the more general Build evaluator.
-machine OmegaScalarCompiler::empty_build(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+// A closed, single-entry Build has no imports, helpers, or locally owned
+// prelude names. Return its checked mutable BuildPlan parameter.
+machine OmegaScalarCompiler::single_ground_builder(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     self.parser.reset_syntax();
     self.parser.append_unit(source[0..end], start);
     transition self.parser.status {
         OmegaParserStatus::Complete -> declaration()
-        _ -> return 0
+        _ -> return -1
     }
     machine declaration() {
         transition (self.parser.root_count == 1) && (self.parser.machine_count == 1) &&
-            (self.ground_builder(source, 0) >= 0) &&
             (self.build_spelling(source, self.parser.members[self.parser.machine_items[0].first_path_member], "build") == 1) {
-            true -> return self.parser.machine_states[self.parser.machine_items[0].first_state].statement_count == 0
-            _ -> return 0
+            true -> return self.ground_builder(source, 0)
+            _ -> return -1
         }
+    }
+}
+
+machine OmegaScalarCompiler::empty_build(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+    transition self.single_ground_builder(source, start, end) >= 0 {
+        true -> return self.parser.machine_states[self.parser.machine_items[0].first_state].statement_count == 0
+        _ -> return 0
+    }
+}
+
+// A pure preparing stage selects another Build in its current captured
+// package. No dependencies, mappings, or Product choices cross this handoff.
+machine OmegaScalarCompiler::pure_build_successor(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+    let parameter: i32 = self.single_ground_builder(source, start, end);
+    transition parameter >= 0 {
+        true -> body(self.parser.machine_parameters[parameter].name, self.parser.machine_states[self.parser.machine_items[0].first_state])
+        _ -> return -1
+    }
+    machine body(handle: OmegaRelativeSpan, row: OmegaMachineStateSyntax) {
+        transition row.statement_count == 1 { true -> statement(handle, self.parser.statements[row.first_statement]) _ -> return -1 }
+    }
+    machine statement(handle: OmegaRelativeSpan, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::Assignment -> assigned(self.ground_build_product(source, handle, self.parser.assignment_statements[row.item_index]))
+            _ -> return -1
+        }
+    }
+    machine assigned(index: i32) {
+        transition index >= 0 { true -> product(self.parser.struct_literals[index]) _ -> return -1 }
+    }
+    machine product(row: OmegaStructLiteralSyntax) {
+        transition self.build_spelling(source, self.parser.members[row.first_type_member + 1], "InterpretedBuild") {
+            1 -> field(self.parser.struct_literal_fields[row.first_field])
+            _ -> return -1
+        }
+    }
+    machine field(row: OmegaStructLiteralFieldSyntax) {
+        transition self.build_spelling(source, row.name, "entry") {
+            1 -> literal(row.value, self.parser.expressions[row.value])
+            _ -> return -1
+        }
+    }
+    machine literal(index: i32, row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::String -> return index _ -> return -1 }
     }
 }
 

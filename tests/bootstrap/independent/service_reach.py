@@ -400,6 +400,25 @@ def rooted_application_cases():
     yield trial('build-ill-typed-unreached-helper', called.replace(b'configure(builder);', b'').replace(
         hosted, hosted.replace(b'NativeProcessExit', b'Missing')))
 
+    def successor(path):
+        return (b'machine build(builder: @mutable BuildPlan) { builder.product = '
+                b'BuildProduct::InterpretedBuild { entry: "' + path + b'" }; }\n')
+
+    first = successor(b'product.omg')
+    final = (0, 'product.omg', config)
+    yield trial('build-current-package-successor', first, effect, 'service', extra=[final])
+    yield trial('build-nested-successor-chain', successor(b'config/prepare.omg'), outcome=42,
+                extra=[final, (0, 'config/prepare.omg', first)])
+    yield trial('build-successor-missing', successor(b'absent.omg'), extra=[final])
+    yield trial('build-successor-traversal', successor(b'../product.omg'), extra=[final])
+    yield trial('build-successor-foreign', first, extra=[(1, 'product.omg', config)])
+    yield trial('build-successor-unused-file', first, extra=[final, (0, 'unused.omg', config)])
+    yield trial('build-successor-cycle', successor(b'loop.omg'),
+                extra=[(0, 'loop.omg', successor(b'build.omg')), final])
+    yield trial('build-successor-wrong-receiver', first.replace(b'builder.product', b'other.product'), extra=[final])
+    yield trial('build-successor-extra-operation', first.replace(b'builder.product', b'Build::unknown(builder); builder.product'),
+                extra=[final])
+
     yield trial('build-nonempty-default', fallback=b'machine build(builder:@mutable BuildPlan){Build::unknown(builder);}')
     yield trial('build-additional-unit', extra=[(0, 'helper.omg', b'machine helper(){}')])
 

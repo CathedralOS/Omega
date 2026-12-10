@@ -33,6 +33,7 @@ data Main {
     // Build and Product file ordinals belong to separate scopes.
     build_units: [ConstructionBuildSource; 512];
     build_entries: [i32; 64];
+    build_visited: [i32; 512];
     package_roots: [OmegaRelativeSpan; 64];
     relative_path: [u8; 4096];
     relative_length: i32;
@@ -390,17 +391,17 @@ machine Main::valid_build_path(@mutable self, path: @[u8]) -> i32 {
     }
 }
 
-machine Main::has_build_file(@mutable self, source: @[u8], limit: i32, supplier: i32, path: @[u8]) -> i32 {
+machine Main::find_build_file(@mutable self, source: @[u8], limit: i32, supplier: i32, path: @[u8]) -> i32 {
     transition true { true -> scan(0) }
     machine scan(index: i32) {
         transition index < limit {
             true -> file(index, self.build_units[index])
-            _ -> return 0
+            _ -> return -1
         }
     }
     machine file(index: i32, row: ConstructionBuildSource) {
         transition (row.supplier == supplier) && (self.compiler.span_equals(source, row.path.start, row.path.end, path) == 1) {
-            true -> return 1
+            true -> return index
             _ -> scan(index + 1)
         }
     }
@@ -416,7 +417,7 @@ machine Main::valid_builds(@mutable self, source: @[u8]) -> i32 {
     }
     machine file(index: i32, row: ConstructionBuildSource) {
         let path: @[u8] = source[row.path.start..row.path.end];
-        transition (self.valid_build_path(path) == 1) && (self.has_build_file(source, index, row.supplier, path) == 0) {
+        transition (self.valid_build_path(path) == 1) && (self.find_build_file(source, index, row.supplier, path) < 0) {
             true -> unit(index + 1)
             _ -> return 0
         }
@@ -437,7 +438,7 @@ machine Main::valid_builds(@mutable self, source: @[u8]) -> i32 {
     machine fallback(requester: i32, row: ConstructionBuildSource) {
         transition (self.compiler.parser.sources.packages[row.supplier].role == 1) &&
             (self.compiler.span_equals(source, row.path.start, row.path.end, "defaults/build.omg") == 1) &&
-            (self.has_build_file(source, self.build_count, requester, "build.omg") == 0) {
+            (self.find_build_file(source, self.build_count, requester, "build.omg") < 0) {
             true -> entry(requester + 1)
             _ -> return 0
         }
@@ -450,51 +451,70 @@ machine Main::checked_application_build(@mutable self, source: @[u8], owner: i32
     transition (self.compiler.parser.sources.dependency_count == 0) &&
         (self.compiler.parser.sources.packages[owner].role == 0) &&
         (self.compiler.parser.sources.unit_count < 512) {
-        true -> source_file(0)
+        true -> source_file(0, 0)
         _ -> return 0
     }
-    machine source_file(index: i32) {
+    machine source_file(index: i32, owned: i32) {
         transition index < self.build_count {
-            true -> file(index, self.build_units[index])
-            _ -> activation(0)
+            true -> file(index, owned, self.build_units[index])
+            _ -> activation(0, owned)
         }
     }
-    // Helpers and additional Build files cannot be skipped without checking
-    // their declarations. Covered non-root files are evaluated empty defaults.
-    machine file(index: i32, row: ConstructionBuildSource) {
-        transition index == self.build_entries[owner] {
-            true -> root(index, row)
-            _ -> default_source(index, row)
+    // Every non-owner row must be the activated, checked core default.
+    // The owner's rows are accounted for by its executed successor chain.
+    machine file(index: i32, owned: i32, row: ConstructionBuildSource) {
+        self.build_visited[index] = 0;
+        transition row.supplier == owner {
+            true -> source_file(index + 1, owned + 1)
+            _ -> default_source(index, owned, row)
         }
     }
-    machine root(index: i32, row: ConstructionBuildSource) {
-        transition (row.supplier == owner) && (self.compiler.span_equals(source, row.path.start, row.path.end, "build.omg") == 1) {
-            true -> source_file(index + 1)
-            _ -> return 0
-        }
-    }
-    machine default_source(index: i32, row: ConstructionBuildSource) {
+    machine default_source(index: i32, owned: i32, row: ConstructionBuildSource) {
         transition (self.compiler.parser.sources.packages[row.supplier].role == 1) &&
             (self.compiler.span_equals(source, row.path.start, row.path.end, "defaults/build.omg") == 1) &&
             (index == self.build_entries[row.supplier]) && (self.compiler.empty_build(source, row.start, row.end) == 1) {
-            true -> source_file(index + 1)
+            true -> source_file(index + 1, owned)
             _ -> return 0
         }
     }
-    machine activation(package: i32) {
+    machine activation(package: i32, owned: i32) {
         transition package < self.compiler.parser.sources.package_count {
-            true -> activated(package, self.build_units[self.build_entries[package]])
-            _ -> scope(self.build_units[self.build_entries[owner]])
+            true -> activated(package, owned, self.build_units[self.build_entries[package]])
+            _ -> stage(self.build_entries[owner], owned)
         }
     }
-    machine activated(package: i32, row: ConstructionBuildSource) {
-        transition (package == owner) || ((self.compiler.parser.sources.packages[package].role == 1) && (row.supplier == package)) {
-            true -> activation(package + 1)
+    machine activated(package: i32, owned: i32, row: ConstructionBuildSource) {
+        transition ((package == owner) && (row.supplier == owner)) ||
+            ((self.compiler.parser.sources.packages[package].role == 1) && (row.supplier == package)) {
+            true -> activation(package + 1, owned)
             _ -> return 0
         }
     }
-    machine scope(row: ConstructionBuildSource) {
-        return (self.run_scoped_build(source, row, 1) == 1) && (self.compiler.build.registration_count == 0);
+    machine stage(index: i32, remaining: i32) {
+        transition (index >= 0) && (remaining > 0) && (self.build_visited[index] == 0) {
+            true -> enter(index, remaining, self.build_units[index])
+            _ -> return 0
+        }
+    }
+    machine enter(index: i32, remaining: i32, row: ConstructionBuildSource) {
+        self.build_visited[index] = 1;
+        transition remaining {
+            1 -> return (self.run_scoped_build(source, row, 1) == 1) && (self.compiler.build.registration_count == 0)
+            _ -> selected(remaining, self.compiler.pure_build_successor(source, row.start, row.end))
+        }
+    }
+    machine selected(remaining: i32, expression: i32) {
+        transition expression >= 0 {
+            true -> literal(remaining, self.compiler.parser.expressions[expression])
+            _ -> return 0
+        }
+    }
+    machine literal(remaining: i32, row: OmegaExpressionSyntax) {
+        let path: @[u8] = source[row.payload0 + 1..row.payload1 - 1];
+        transition self.valid_build_path(path) {
+            1 -> stage(self.find_build_file(source, self.build_count, owner, path), remaining - 1)
+            _ -> return 0
+        }
     }
 }
 
