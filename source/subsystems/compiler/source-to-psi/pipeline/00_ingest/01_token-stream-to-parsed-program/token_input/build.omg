@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use token_input_test.omg as titest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "source_parser_token_input" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../00_source-bytes-to-token-stream/compact" }));
+    _ = builder.tests.group::<|titest|::TokenInputTests::run, |titest|::with_token_input_bufs>();
+}

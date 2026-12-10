@@ -1,0 +1,344 @@
+// Parser token cursor, balanced top-level delimiter scanner, and expected-token
+// parse refusal construction, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/{token_input/delimiters.rs,token_input/cursor.rs,errors/expected.rs}`.
+
+use {source_lexer_compact}/compact.omg as cm;
+
+public const PARSER_MAX_NESTING_DEPTH: u16 = 1024u16;
+
+public const PUNCT_COMMA: u8 = 85u8;
+public const PUNCT_LEFT_BRACE: u8 = 87u8;
+public const PUNCT_LEFT_BRACKET: u8 = 88u8;
+public const PUNCT_LEFT_PAREN: u8 = 89u8;
+public const PUNCT_RIGHT_BRACE: u8 = 90u8;
+public const PUNCT_RIGHT_BRACKET: u8 = 91u8;
+public const PUNCT_RIGHT_PAREN: u8 = 92u8;
+public const PUNCT_SEMICOLON: u8 = 93u8;
+
+public const REFUSAL_UNEXPECTED_TOKEN: u8 = 0u8;
+public const REFUSAL_UNEXPECTED_END: u8 = 1u8;
+public const REFUSAL_INVALID_SYNTAX: u8 = 2u8;
+
+public data ParserCursor [copy] {
+    source_id: u32;
+    pos: u64;
+    depth: u16;
+    constant_position: bool;
+}
+
+public data OptionalPos [copy] {
+    found: bool;
+    pos: u64;
+}
+
+public data SourceSpan [copy] {
+    source_id: u32;
+    start: u32;
+    end: u32;
+}
+
+public data ParseRefusal [copy] {
+    kind: u8;
+    source_span: SourceSpan;
+    expected_count: u8;
+    found_eof: bool;
+    found_kind: u8;
+}
+
+public machine skip_trivia_from(
+    stream: @|cm|::CompactTokenStream,
+    pos: u64
+) -> u64
+    ensures result <= |cm|::COMPACT_MAX_TOKENS
+    terminates?
+{
+    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+        true -> stream.token_len,
+        _ -> |cm|::COMPACT_MAX_TOKENS
+    };
+    let start: u64 = match pos <= limit {
+        true -> pos,
+        _ -> limit
+    };
+    step(stream, start, limit)
+
+    machine step(
+        stream: @|cm|::CompactTokenStream,
+        i: u64,
+        limit: u64
+    ) -> u64
+        requires i <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+        ensures result <= |cm|::COMPACT_MAX_TOKENS
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                transition |cm|::compact_is_trivia(stream.kinds[i]) {
+                    true -> step(stream, i + 1u64, limit),
+                    _ -> i
+                }
+            },
+            _ -> i
+        }
+    }
+}
+
+public machine cursor_new(
+    stream: @|cm|::CompactTokenStream,
+    source_id: u32
+) -> ParserCursor
+    terminates?
+{
+    ParserCursor {
+        source_id: source_id,
+        pos: skip_trivia_from(stream, 0u64),
+        depth: 0u16,
+        constant_position: false
+    }
+}
+
+public machine cursor_advance(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor
+) -> ParserCursor
+    terminates?
+{
+    let next_raw: u64 = match cursor.pos < |cm|::COMPACT_MAX_TOKENS {
+        true -> cursor.pos + 1u64,
+        _ -> |cm|::COMPACT_MAX_TOKENS
+    };
+    ParserCursor {
+        source_id: cursor.source_id,
+        pos: skip_trivia_from(stream, next_raw),
+        depth: cursor.depth,
+        constant_position: cursor.constant_position
+    }
+}
+
+public machine cursor_can_deepen(
+    cursor: ParserCursor
+) -> bool {
+    cursor.depth < PARSER_MAX_NESTING_DEPTH
+}
+
+public machine cursor_deepen(
+    cursor: ParserCursor
+) -> ParserCursor {
+    let next_depth: u16 = match cursor.depth < PARSER_MAX_NESTING_DEPTH {
+        true -> cursor.depth + 1u16,
+        _ -> PARSER_MAX_NESTING_DEPTH
+    };
+    ParserCursor {
+        source_id: cursor.source_id,
+        pos: cursor.pos,
+        depth: next_depth,
+        constant_position: cursor.constant_position
+    }
+}
+
+// Computes the semantic span from `start_cursor` up to (excluding) `rest_cursor`,
+// using the invariant that `start_cursor` already sits on a non-trivia token and
+// fast-pathing single-token spans without reverse scanning.
+public machine cursor_source_span_until(
+    stream: @|cm|::CompactTokenStream,
+    start_cursor: ParserCursor,
+    rest_cursor: ParserCursor
+) -> SourceSpan
+    terminates?
+{
+    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+        true -> stream.token_len,
+        _ -> |cm|::COMPACT_MAX_TOKENS
+    };
+    let s_pos: u64 = match start_cursor.pos <= limit {
+        true -> start_cursor.pos,
+        _ -> limit
+    };
+    let e_pos: u64 = match rest_cursor.pos <= limit {
+        true -> rest_cursor.pos,
+        _ -> limit
+    };
+    transition s_pos < e_pos {
+        false -> SourceSpan {
+                source_id: start_cursor.source_id,
+                start: stream.source_len,
+                end: stream.source_len
+            },
+        _ -> {
+            let first_idx: u64 = match !|cm|::compact_is_trivia(stream.kinds[s_pos]) {
+                true -> s_pos,
+                _ -> skip_trivia_from(stream, s_pos)
+            };
+            transition first_idx < e_pos {
+                false -> SourceSpan {
+                        source_id: start_cursor.source_id,
+                        start: stream.source_len,
+                        end: stream.source_len
+                    },
+                _ -> {
+                    let first_span: |cm|::TokenSpan = |cm|::stream_span(stream, first_idx);
+                    transition e_pos == first_idx + 1u64 {
+                        true -> SourceSpan {
+                                source_id: start_cursor.source_id,
+                                start: first_span.start,
+                                end: first_span.end
+                            },
+                        _ -> {
+                            let last_idx: u64 = find_last_semantic(stream, first_idx, e_pos);
+                            let last_span: |cm|::TokenSpan = |cm|::stream_span(stream, last_idx);
+                            SourceSpan {
+                                source_id: start_cursor.source_id,
+                                start: first_span.start,
+                                end: last_span.end
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_last_semantic(
+        stream: @|cm|::CompactTokenStream,
+        first_idx: u64,
+        cursor: u64
+    ) -> u64
+        requires first_idx < cursor && cursor <= |cm|::COMPACT_MAX_TOKENS
+        ensures result < |cm|::COMPACT_MAX_TOKENS
+        terminates?
+    {
+        let idx: u64 = cursor - 1u64;
+        transition !|cm|::compact_is_trivia(stream.kinds[idx]) {
+            true -> idx,
+            _ -> {
+                transition idx > first_idx {
+                    true -> find_last_semantic(stream, first_idx, idx),
+                    _ -> first_idx
+                }
+            }
+        }
+    }
+}
+
+// Scans from `cursor.pos` for the first occurrence of `delimiter_code` at zero
+// `()`, `[]`, and `{}` nesting depth. Matches `delimiters.rs::find_top_level_punctuation`:
+// checks at depth 0 before updating depths, skipping non-punctuation in one branch.
+public machine find_top_level_punctuation(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor,
+    delimiter_code: u8
+) -> OptionalPos
+    terminates?
+{
+    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+        true -> stream.token_len,
+        _ -> |cm|::COMPACT_MAX_TOKENS
+    };
+    let start: u64 = match cursor.pos <= limit {
+        true -> cursor.pos,
+        _ -> limit
+    };
+    scan(stream, start, limit, delimiter_code, 0u64, 0u64, 0u64)
+
+    machine scan(
+        stream: @|cm|::CompactTokenStream,
+        i: u64,
+        limit: u64,
+        delimiter_code: u8,
+        paren_depth: u64,
+        bracket_depth: u64,
+        brace_depth: u64
+    ) -> OptionalPos
+        requires limit <= |cm|::COMPACT_MAX_TOKENS
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                let code: u8 = stream.kinds[i];
+                transition !|cm|::compact_is_punctuation(code) {
+                    true -> scan(stream, i + 1u64, limit, delimiter_code, paren_depth, bracket_depth, brace_depth),
+                    _ -> {
+                        transition code == delimiter_code && (paren_depth | bracket_depth | brace_depth) == 0u64 {
+                            true -> OptionalPos { found: true, pos: i },
+                            _ -> {
+                                let next_paren: u64 = match code == PUNCT_LEFT_PAREN {
+                                    true ->
+                                        match paren_depth < |cm|::COMPACT_MAX_TOKENS {
+                                            true -> paren_depth + 1u64,
+                                            _ -> paren_depth
+                                        },
+                                    _ ->
+                                        match code == PUNCT_RIGHT_PAREN && paren_depth > 0u64 {
+                                            true -> paren_depth - 1u64,
+                                            _ -> paren_depth
+                                        }
+                                };
+                                let next_bracket: u64 = match code == PUNCT_LEFT_BRACKET {
+                                    true ->
+                                        match bracket_depth < |cm|::COMPACT_MAX_TOKENS {
+                                            true -> bracket_depth + 1u64,
+                                            _ -> bracket_depth
+                                        },
+                                    _ ->
+                                        match code == PUNCT_RIGHT_BRACKET && bracket_depth > 0u64 {
+                                            true -> bracket_depth - 1u64,
+                                            _ -> bracket_depth
+                                        }
+                                };
+                                let next_brace: u64 = match code == PUNCT_LEFT_BRACE {
+                                    true ->
+                                        match brace_depth < |cm|::COMPACT_MAX_TOKENS {
+                                            true -> brace_depth + 1u64,
+                                            _ -> brace_depth
+                                        },
+                                    _ ->
+                                        match code == PUNCT_RIGHT_BRACE && brace_depth > 0u64 {
+                                            true -> brace_depth - 1u64,
+                                            _ -> brace_depth
+                                        }
+                                };
+                                scan(stream, i + 1u64, limit, delimiter_code, next_paren, next_bracket, next_brace)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> OptionalPos { found: false, pos: 0u64 }
+        }
+    }
+}
+
+public machine expected_one_of_here(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor,
+    expected_count: u8
+) -> ParseRefusal {
+    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+        true -> stream.token_len,
+        _ -> |cm|::COMPACT_MAX_TOKENS
+    };
+    match cursor.pos < limit {
+        true -> {
+            let sp: |cm|::TokenSpan = |cm|::stream_span(stream, cursor.pos);
+            ParseRefusal {
+                kind: REFUSAL_UNEXPECTED_TOKEN,
+                source_span: SourceSpan { source_id: cursor.source_id, start: sp.start, end: sp.end },
+                expected_count: expected_count,
+                found_eof: false,
+                found_kind: stream.kinds[cursor.pos]
+            }
+        },
+        _ ->
+            ParseRefusal {
+                kind: REFUSAL_UNEXPECTED_END,
+                source_span: SourceSpan {
+                    source_id: cursor.source_id,
+                    start: stream.source_len,
+                    end: stream.source_len
+                },
+                expected_count: expected_count,
+                found_eof: true,
+                found_kind: |cm|::TAG_INVALID
+            }
+    }
+}

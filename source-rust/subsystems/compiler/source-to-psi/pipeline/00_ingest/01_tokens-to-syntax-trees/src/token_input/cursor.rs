@@ -135,15 +135,22 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             .checked_sub(rest.tokens.len())
             .expect("the remaining parser cursor must descend from the starting cursor");
         let consumed = &self.tokens[..consumed_count];
-        let first = consumed
-            .iter()
-            .find(|token| !token.is_trivia())
-            .expect("a consumed source span requires one semantic token");
-        let last = consumed
-            .iter()
-            .rev()
-            .find(|token| !token.is_trivia())
-            .expect("a consumed source span requires one semantic token");
+        let first = match consumed.first() {
+            Some(token) if !token.is_trivia() => token,
+            _ => consumed
+                .iter()
+                .find(|token| !token.is_trivia())
+                .expect("a consumed source span requires one semantic token"),
+        };
+        let last = if consumed.len() == 1 {
+            first
+        } else {
+            consumed
+                .iter()
+                .rev()
+                .find(|token| !token.is_trivia())
+                .expect("a consumed source span requires one semantic token")
+        };
         SourceSpan::new(self.source_id, Span::new(first.span.start, last.span.end))
     }
 
