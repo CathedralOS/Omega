@@ -25,6 +25,13 @@ pub(crate) enum TrailingComma {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RedundantImportAlias {
+    /// Omit `as <name>` on `use .../<name>.omg as <name>;` when `<name>` is
+    /// already the implicit default alias produced by the parser.
+    Strip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FormatRules {
     pub indent_width: usize,
     pub max_width: usize,
@@ -41,6 +48,7 @@ pub(crate) struct FormatRules {
     pub break_empty_params_before_return: bool,
     pub clause_indent: usize,
     pub trailing_comma: TrailingComma,
+    pub redundant_import_alias: RedundantImportAlias,
 }
 
 impl Default for FormatRules {
@@ -58,6 +66,7 @@ impl Default for FormatRules {
             break_empty_params_before_return: true,
             clause_indent: 4,
             trailing_comma: TrailingComma::Never,
+            redundant_import_alias: RedundantImportAlias::Strip,
         }
     }
 }
