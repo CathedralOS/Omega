@@ -1,0 +1,205 @@
+// 1:1 port of structural/content_transformations/domain_preservation.rs
+// StepKind: 0 = Field, 1 = FixedIndex, 2 = Referent, 3 = RepresentationView
+public data WriteStep [copy] {
+    kind: u64;
+    id: u64;
+}
+
+machine write_has_indirection_loop(
+    steps: @[WriteStep],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= steps.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> false,
+        false -> {
+            let k: u64 = steps[idx].kind;
+            transition (k == 2u64 || k == 3u64) {
+                true -> true,
+                false -> write_has_indirection_loop(steps, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine write_has_indirection(
+    steps: @[WriteStep],
+    len: u64
+) -> bool
+    requires len <= steps.length
+{
+    write_has_indirection_loop(steps, len, 0u64)
+}
+
+// Mirrors visit_scalar_fields Natural literal validation:
+// non-empty ASCII digits, and no leading '0' unless length == 1.
+machine all_ascii_digits_loop(
+    bytes: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= bytes.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            let b: u64 = bytes[idx];
+            transition (b >= 48u64 && b <= 57u64) {
+                true -> all_ascii_digits_loop(bytes, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine natural_literal_valid(
+    bytes: @[u64],
+    len: u64
+) -> bool
+    requires len <= bytes.length
+{
+    transition (len == 0u64) {
+        true -> false,
+        false -> {
+            let digits_ok: bool = all_ascii_digits_loop(bytes, len, 0u64);
+            let leading_ok: bool = len == 1u64 || bytes[0u64] != 48u64;
+            digits_ok && leading_ok
+        }
+    }
+}
+
+// Prefix overlap check for simple field/index paths (represented as (len, s0, s1)).
+public data ShortPath2 [copy] {
+    len: u64;
+    s0: u64;
+    s1: u64;
+}
+
+public machine short_paths_overlap(
+    a: ShortPath2,
+    b: ShortPath2
+) -> bool {
+    transition (a.len == 0u64 || b.len == 0u64) {
+        true -> true,
+        false -> {
+            transition (a.s0 != b.s0) {
+                true -> false,
+                false -> {
+                    transition (a.len == 1u64 || b.len == 1u64) {
+                        true -> true,
+                        false -> {
+                            a.s1 == b.s1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine deps_all_disjoint_loop(
+    deps: @[ShortPath2],
+    dep_len: u64,
+    idx: u64,
+    write: ShortPath2
+) -> bool
+    requires dep_len <= deps.length
+    requires idx <= dep_len
+    terminates by dep_len - idx
+{
+    transition (idx >= dep_len) {
+        true -> true,
+        false -> {
+            transition (short_paths_overlap(deps[idx], write)) {
+                true -> false,
+                false -> deps_all_disjoint_loop(deps, dep_len, idx + 1u64, write)
+            }
+        }
+    }
+}
+
+public machine domain_write_is_disjoint(
+    has_predicate: bool,
+    write_steps: @[WriteStep],
+    write_steps_len: u64,
+    deps: @[ShortPath2],
+    dep_len: u64,
+    write_path: ShortPath2
+) -> bool
+    requires write_steps_len <= write_steps.length
+    requires dep_len <= deps.length
+{
+    has_predicate && !write_has_indirection(write_steps, write_steps_len) && deps_all_disjoint_loop(deps, dep_len, 0u64, write_path)
+}
+
+public machine domain_content_write_is_disjoint(
+    has_content_projection: bool,
+    write_steps: @[WriteStep],
+    write_steps_len: u64,
+    content_deps: @[ShortPath2],
+    dep_len: u64,
+    write_path: ShortPath2
+) -> bool
+    requires write_steps_len <= write_steps.length
+    requires dep_len <= content_deps.length
+{
+    transition (!has_content_projection) {
+        true -> true,
+        false -> {
+            !write_has_indirection(write_steps, write_steps_len) && deps_all_disjoint_loop(content_deps, dep_len, 0u64, write_path)
+        }
+    }
+}
+
+public data ProjectedQualRow [copy] {
+    path: ShortPath2;
+    preserves_write: bool;
+}
+
+machine ancestors_preserved_loop(
+    rows: @[ProjectedQualRow],
+    len: u64,
+    idx: u64,
+    target: ShortPath2
+) -> bool
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            let row: ProjectedQualRow = rows[idx];
+            let is_overlapping_ancestor: bool = row.path.len < target.len && short_paths_overlap(row.path, target);
+            transition (is_overlapping_ancestor && !row.preserves_write) {
+                true -> false,
+                false -> ancestors_preserved_loop(rows, len, idx + 1u64, target)
+            }
+        }
+    }
+}
+
+// Mirrors reference_preserves_ancestor_qualifications without cloning ancestors.
+// access: 0 = Owned, 1 = SharedBorrow, 2 = MutableBorrow
+public machine reference_preserves_ancestor_qualifications(
+    access: u64,
+    whole_preserved: bool,
+    rows: @[ProjectedQualRow],
+    len: u64,
+    target: ShortPath2
+) -> bool
+    requires len <= rows.length
+{
+    transition (access == 1u64 || target.len == 0u64) {
+        true -> true,
+        false -> {
+            whole_preserved && ancestors_preserved_loop(rows, len, 0u64, target)
+        }
+    }
+}

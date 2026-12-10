@@ -266,6 +266,7 @@ fn storage_path<'a>(
             _ => (prefix, None),
         };
         let mut storage = crate::canonical_structural_storage_path(types.clone(), carrier, sum)?;
+        storage.reserve(usize::from(case.is_some()) + 1);
         storage.extend(case.map(StructuralPathSegment::Case));
         let field = crate::observed_field_declaration(types, carrier, prefix, *field)?;
         storage.push(StructuralPathSegment::Field(field.identity));
@@ -416,12 +417,12 @@ fn domain_content_write_is_disjoint<'a>(
         })
 }
 
-pub(crate) fn store_preserves_qualifications<'a>(
+fn store_preserves_qualifications<'a, 'q>(
     types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     domains: impl Iterator<Item = &'a StructuralDomainDeclaration> + Clone,
     identities: &TerminalIdentityTable,
     whole: &[semantic_vocabulary::StructuralDomainId],
-    projected: &[StructuralPathQualification],
+    mut projected: impl Iterator<Item = &'q StructuralPathQualification>,
     write: &[StructuralPathSegment],
 ) -> bool {
     let preserved = |id, path: &[StructuralPathSegment]| {
@@ -432,7 +433,7 @@ pub(crate) fn store_preserves_qualifications<'a>(
         })
     };
     whole.iter().all(|domain| preserved(*domain, write))
-        && projected.iter().all(|row| {
+        && projected.all(|row| {
             if !structural_paths_may_overlap(&row.path, write) {
                 return true;
             }
@@ -479,7 +480,8 @@ pub fn scalar_field_store_preserves_domain_content<'a>(
     let Some(declaration) = projected_field_declaration(types.clone(), root, path, field) else {
         return false;
     };
-    let mut write = path.to_vec();
+    let mut write = Vec::with_capacity(path.len() + 1);
+    write.extend_from_slice(path);
     write.push(StructuralPathSegment::Field(declaration.identity));
     store_preserves_domain_content(types, domains, identities, whole, projected, &write)
 }
@@ -498,10 +500,8 @@ pub fn reference_preserves_ancestor_qualifications<'a>(
     }
     let ancestors = projected
         .iter()
-        .filter(|row| row.path.len() < path.len() && structural_paths_may_overlap(&row.path, path))
-        .cloned()
-        .collect::<Vec<_>>();
-    store_preserves_qualifications(types, domains, identities, whole, &ancestors, path)
+        .filter(|row| row.path.len() < path.len() && structural_paths_may_overlap(&row.path, path));
+    store_preserves_qualifications(types, domains, identities, whole, ancestors, path)
 }
 
 pub fn scalar_field_store_preserves_content<'a>(
@@ -517,7 +517,8 @@ pub fn scalar_field_store_preserves_content<'a>(
     let Some(declaration) = projected_field_declaration(types.clone(), root, path, field) else {
         return false;
     };
-    let mut write = path.to_vec();
+    let mut write = Vec::with_capacity(path.len() + 1);
+    write.extend_from_slice(path);
     write.push(StructuralPathSegment::Field(declaration.identity));
     store_preserves_content(types, domains, identities, root, place, claims, &write)
 }
@@ -531,19 +532,16 @@ pub fn store_preserves_content<'a>(
     claims: impl Iterator<Item = &'a terminal_psi::ContentEntryClaim>,
     write: &[StructuralPathSegment],
 ) -> bool {
+    let write_has_indirection = write.iter().any(|step| {
+        matches!(
+            step,
+            StructuralPathSegment::Referent | StructuralPathSegment::RepresentationView { .. }
+        )
+    });
     claims
         .filter(|claim| claim.input.root == place)
         .all(|claim| {
-            if claim.projections.is_empty() {
-                return false;
-            }
-            if write.iter().any(|step| {
-                matches!(
-                    step,
-                    StructuralPathSegment::Referent
-                        | StructuralPathSegment::RepresentationView { .. }
-                )
-            }) {
+            if claim.projections.is_empty() || write_has_indirection {
                 return false;
             }
             let Some(input) = crate::content_transformations::structural_path(

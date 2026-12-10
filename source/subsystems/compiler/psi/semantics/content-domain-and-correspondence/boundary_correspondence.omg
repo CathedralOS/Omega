@@ -1,0 +1,168 @@
+// 1:1 port of structural/content_transformations/boundary_correspondence.rs
+
+machine strictly_increasing_loop(
+    vals: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= vals.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (len <= 1u64 || idx >= len - 1u64) {
+        true -> true,
+        false -> {
+            transition (vals[idx] < vals[idx + 1u64]) {
+                true -> strictly_increasing_loop(vals, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine is_nonempty_strictly_sorted(
+    vals: @[u64],
+    len: u64
+) -> bool
+    requires len <= vals.length
+{
+    len > 0u64 && strictly_increasing_loop(vals, len, 0u64)
+}
+
+// Binary search over canonical strictly sorted substitution sources
+// (mirrors our Rust binary_search_by backport in boundary_correspondence::validate_relation).
+machine bsearch_source_loop(
+    sources: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= sources.length
+    terminates by fuel
+{
+    transition (lo >= hi || fuel == 0u64) {
+        true -> 999u64,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: u64 = sources[mid];
+            transition (cur == target) {
+                true -> mid,
+                false -> {
+                    transition (cur < target) {
+                        true -> bsearch_source_loop(sources, mid + 1u64, hi, target, fuel - 1u64),
+                        false -> bsearch_source_loop(sources, lo, mid, target, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_substitution_source(
+    sources: @[u64],
+    len: u64,
+    target: u64
+) -> u64
+    requires len <= sources.length
+{
+    bsearch_source_loop(sources, 0u64, len, target, 16u64)
+}
+
+public data SubstitutionTarget [copy] {
+    projection_owner: u64;
+    // 0 = Entry, 1 = Current
+    version: u64;
+    used: bool;
+}
+
+// Mirrors same_owner + completeness check (`!used.contains(&false)`).
+machine all_substitutions_valid_and_used_loop(
+    targets: @[SubstitutionTarget],
+    len: u64,
+    idx: u64,
+    expected_owner: u64
+) -> bool
+    requires len <= targets.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            let t: SubstitutionTarget = targets[idx];
+            let ok: bool = t.used && t.projection_owner == expected_owner && t.version == 1u64;
+            transition (ok) {
+                true -> all_substitutions_valid_and_used_loop(targets, len, idx + 1u64, expected_owner),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine substitutions_complete_for_owner(
+    targets: @[SubstitutionTarget],
+    len: u64,
+    expected_owner: u64
+) -> bool
+    requires len <= targets.length
+{
+    len > 0u64 && all_substitutions_valid_and_used_loop(targets, len, 0u64, expected_owner)
+}
+
+// Mirrors validate_backing bijection check: sorted actuals must be non-empty,
+// strictly increasing (unique), and identical to sorted unique expected roster.
+machine slices_equal_loop(
+    a: @[u64],
+    b: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= a.length
+    requires len <= b.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            transition (a[idx] == b[idx]) {
+                true -> slices_equal_loop(a, b, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine backing_rosters_form_bijection(
+    actual_sorted: @[u64],
+    actual_len: u64,
+    expected_sorted: @[u64],
+    expected_len: u64
+) -> bool
+    requires actual_len <= actual_sorted.length
+    requires expected_len <= expected_sorted.length
+{
+    transition (actual_len == 0u64 || actual_len != expected_len) {
+        true -> false,
+        false -> {
+            strictly_increasing_loop(actual_sorted, actual_len, 0u64) && slices_equal_loop(actual_sorted, expected_sorted, actual_len, 0u64)
+        }
+    }
+}
+
+// Mirrors owned_addresses array budget check: count = existing + length * elem_count <= declared.
+public machine owned_array_address_budget_ok(
+    existing: u64,
+    array_len: u64,
+    elem_paths: u64,
+    declared_addresses: u64
+) -> bool
+    requires existing <= 10000u64
+    requires array_len <= 10000u64
+    requires elem_paths <= 10000u64
+{
+    let total: u64 = existing + (array_len * elem_paths);
+    total <= declared_addresses
+}

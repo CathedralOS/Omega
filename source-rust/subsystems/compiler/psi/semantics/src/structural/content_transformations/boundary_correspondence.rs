@@ -46,9 +46,8 @@ pub(crate) fn validate_relation(
             match term {
                 ContentTerm::Projection { projection, .. } => {
                     let position = substitutions
-                        .iter()
-                        .position(|substitution| &substitution.source == term)
-                        .ok_or("boundary body public projection has no exact substitution")?;
+                        .binary_search_by(|substitution| substitution.source.cmp(term))
+                        .map_err(|_| "boundary body public projection has no exact substitution")?;
                     fn same_owner(
                         term: &ContentTerm,
                         expected: semantic_vocabulary::ContentProjectionIdentity,
@@ -319,6 +318,7 @@ pub(crate) fn validate_backing(
                 .ok_or("boundary backing claim carrier is absent")?;
             for relative in owned_addresses(types, identities, carrier.id, addresses.len())? {
                 let mut subject = binding.subject.clone();
+                subject.segments.reserve(relative.len());
                 subject.segments.extend(relative);
                 expected[position].push(ContentClaimAddress {
                     claim: binding.claim,
@@ -326,16 +326,23 @@ pub(crate) fn validate_backing(
                 });
             }
         }
-        expected[position].sort();
-        expected[position].dedup();
+        if expected[position].len() > 1 {
+            expected[position].sort_unstable();
+            expected[position].dedup();
+        }
     }
-    let mut actual = [Vec::new(), Vec::new()];
+    let mut actual = [
+        Vec::with_capacity(addresses.len()),
+        Vec::with_capacity(addresses.len()),
+    ];
     for address in addresses {
         actual[0].push(address.input.clone());
         actual[1].push(address.output.clone());
     }
     for position in 0..2 {
-        actual[position].sort();
+        if actual[position].len() > 1 {
+            actual[position].sort_unstable();
+        }
         if actual[position].is_empty()
             || actual[position].windows(2).any(|pair| pair[0] == pair[1])
             || actual[position] != expected[position]
@@ -454,7 +461,8 @@ fn owned_addresses(
                     }
                     for index in 0..*length {
                         for relative in &element_paths {
-                            let mut indexed = path.clone();
+                            let mut indexed = Vec::with_capacity(path.len() + 1 + relative.len());
+                            indexed.extend_from_slice(path);
                             indexed.push(ContentPlaceSegment::FixedIndex(index));
                             indexed.extend_from_slice(relative);
                             output.push(indexed);

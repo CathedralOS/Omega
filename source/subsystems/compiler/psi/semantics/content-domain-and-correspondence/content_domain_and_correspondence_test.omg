@@ -1,0 +1,119 @@
+use domain_preservation.omg as dp;
+use boundary_correspondence.omg as bc;
+
+public trait ContentDomainAndCorrespondenceTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_domain_preservation_disjointness()
+    satisfies ContentDomainAndCorrespondenceTests::run
+    crashes? Trap
+    terminates?
+{
+    // Natural literal validation: "0" valid, "42" valid, "07" invalid, empty invalid
+    mutable z: [u64; 1];
+    z[0u64] = 48u64;
+    mutable n42: [u64; 2];
+    n42[0u64] = 52u64;
+    n42[1u64] = 50u64;
+    mutable n07: [u64; 2];
+    n07[0u64] = 48u64;
+    n07[1u64] = 55u64;
+    assert_true(|dp|::natural_literal_valid(@z[..], 1u64));
+    assert_true(|dp|::natural_literal_valid(@n42[..], 2u64));
+    assert_true(!|dp|::natural_literal_valid(@n07[..], 2u64));
+    assert_true(!|dp|::natural_literal_valid(@z[..], 0u64));
+
+    // Write indirection & dependency disjointness
+    mutable plain_w: [|dp|::WriteStep; 2];
+    plain_w[0u64] = |dp|::WriteStep { kind: 0u64, id: 1u64 };
+    plain_w[1u64] = |dp|::WriteStep { kind: 0u64, id: 2u64 };
+    mutable ref_w: [|dp|::WriteStep; 2];
+    ref_w[0u64] = |dp|::WriteStep { kind: 0u64, id: 1u64 };
+    ref_w[1u64] = |dp|::WriteStep { kind: 2u64, id: 0u64 };
+
+    mutable deps: [|dp|::ShortPath2; 1];
+    deps[0u64] = |dp|::ShortPath2 { len: 2u64, s0: 1u64, s1: 3u64 };
+    let w_disjoint: |dp|::ShortPath2 = |dp|::ShortPath2 { len: 2u64, s0: 1u64, s1: 2u64 };
+    let w_hit: |dp|::ShortPath2 = |dp|::ShortPath2 { len: 2u64, s0: 1u64, s1: 3u64 };
+
+    assert_true(|dp|::domain_write_is_disjoint(true, @plain_w[..], 2u64, @deps[..], 1u64, w_disjoint));
+    assert_true(!|dp|::domain_write_is_disjoint(true, @plain_w[..], 2u64, @deps[..], 1u64, w_hit));
+    assert_true(!|dp|::domain_write_is_disjoint(true, @ref_w[..], 2u64, @deps[..], 1u64, w_disjoint));
+    assert_true(|dp|::domain_content_write_is_disjoint(false, @ref_w[..], 2u64, @deps[..], 1u64, w_hit));
+}
+
+public machine test_reference_ancestor_qualifications()
+    satisfies ContentDomainAndCorrespondenceTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable rows: [|dp|::ProjectedQualRow; 2];
+    // Ancestor [1] does not preserve write; sibling [2] does not overlap [1, 5]
+    rows[0u64] = |dp|::ProjectedQualRow {
+        path: |dp|::ShortPath2 { len: 1u64, s0: 1u64, s1: 0u64 },
+        preserves_write: false
+    };
+    rows[1u64] = |dp|::ProjectedQualRow {
+        path: |dp|::ShortPath2 { len: 1u64, s0: 2u64, s1: 0u64 },
+        preserves_write: false
+    };
+    let target: |dp|::ShortPath2 = |dp|::ShortPath2 { len: 2u64, s0: 1u64, s1: 5u64 };
+    let other: |dp|::ShortPath2 = |dp|::ShortPath2 { len: 2u64, s0: 3u64, s1: 5u64 };
+
+    // SharedBorrow(1) always preserves; MutableBorrow(2) fails on overlapping ancestor [1],
+    // succeeds on non-overlapping [3, 5].
+    assert_true(|dp|::reference_preserves_ancestor_qualifications(1u64, false, @rows[..], 2u64, target));
+    assert_true(!|dp|::reference_preserves_ancestor_qualifications(2u64, true, @rows[..], 2u64, target));
+    assert_true(|dp|::reference_preserves_ancestor_qualifications(2u64, true, @rows[..], 2u64, other));
+}
+
+public machine test_boundary_correspondence_substitutions_and_bijection()
+    satisfies ContentDomainAndCorrespondenceTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable srcs: [u64; 3];
+    srcs[0u64] = 10u64;
+    srcs[1u64] = 25u64;
+    srcs[2u64] = 40u64;
+    assert_true(|bc|::is_nonempty_strictly_sorted(@srcs[..], 3u64));
+    assert_true(|bc|::find_substitution_source(@srcs[..], 3u64, 25u64) == 1u64);
+    assert_true(|bc|::find_substitution_source(@srcs[..], 3u64, 30u64) == 999u64);
+
+    mutable tgts: [|bc|::SubstitutionTarget; 2];
+    tgts[0u64] = |bc|::SubstitutionTarget { projection_owner: 7u64, version: 1u64, used: true };
+    tgts[1u64] = |bc|::SubstitutionTarget { projection_owner: 7u64, version: 1u64, used: true };
+    assert_true(|bc|::substitutions_complete_for_owner(@tgts[..], 2u64, 7u64));
+    // Unused substitution fails completeness check
+    tgts[1u64] = |bc|::SubstitutionTarget { projection_owner: 7u64, version: 1u64, used: false };
+    assert_true(!|bc|::substitutions_complete_for_owner(@tgts[..], 2u64, 7u64));
+
+    mutable exp: [u64; 3];
+    exp[0u64] = 10u64;
+    exp[1u64] = 25u64;
+    exp[2u64] = 40u64;
+    assert_true(|bc|::backing_rosters_form_bijection(@srcs[..], 3u64, @exp[..], 3u64));
+    // Duplicate breaks bijection
+    srcs[1u64] = 10u64;
+    assert_true(!|bc|::backing_rosters_form_bijection(@srcs[..], 3u64, @exp[..], 3u64));
+
+    assert_true(|bc|::owned_array_address_budget_ok(2u64, 4u64, 3u64, 14u64));
+    assert_true(!|bc|::owned_array_address_budget_ok(2u64, 4u64, 3u64, 13u64));
+}
