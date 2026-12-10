@@ -196,14 +196,26 @@ public machine resolve_member_borrow_elem(
 ) -> u16
     terminates?
 {
+    resolve_member_borrow_elem_in_file(src, prog, mslot, prog.mods.active_fid)
+}
+
+public machine resolve_member_borrow_elem_in_file(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    mslot: u64,
+    owner_file: u64
+) -> u16
+    terminates?
+{
     transition mslot > 0 && mslot < |arena|::MAX_MEMBERS {
-        true -> read_m(src, prog, mslot),
+        true -> read_m(src, prog, mslot, owner_file),
         _ -> |fir|::TY_NONE
     }
     machine read_m(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        mslot: u64
+        mslot: u64,
+        owner_file: u64
     ) -> u16
         requires mslot < |arena|::MAX_MEMBERS
         terminates?
@@ -211,10 +223,10 @@ public machine resolve_member_borrow_elem(
         let m: |ptab|::Member = prog.members[mslot];
         let tid: u64 = m.type_id as u64;
         transition tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> read_te(src, prog, m, tid),
+            true -> read_te(src, prog, m, tid, owner_file),
             _ ->
                 match m.type_len > 0 {
-                    true -> resolve_borrow_pointee_in_file(src, prog, prog.mods.active_fid, m.type_start, m.type_len),
+                    true -> resolve_borrow_pointee_in_file(src, prog, owner_file, m.type_start, m.type_len),
                     _ -> |fir|::TY_NONE
                 }
         }
@@ -223,7 +235,8 @@ public machine resolve_member_borrow_elem(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         m: |ptab|::Member,
-        tid: u64
+        tid: u64,
+        owner_file: u64
     ) -> u16
         requires tid < |arena|::MAX_TYPES
         terminates?
@@ -234,7 +247,7 @@ public machine resolve_member_borrow_elem(
             te.kind == |arena|::TYK_BORROW && et > 0 && et < |arena|::MAX_TYPES -> {
                 let be0: u16 = |lcor|::resolve_type_entry_to_fir(prog, et);
                 let dm: u64 = match m.type_len > 0 && |fir|::type_domain_mask(prog, be0) == 0 {
-                    true -> |lcor|::field_domain_mask(src, prog, m, prog.mods.active_fid, te.elem_ty),
+                    true -> |lcor|::field_domain_mask(src, prog, m, owner_file, te.elem_ty),
                     _ -> 0
                 };
                 let q1: u16 = match dm != 0 {
@@ -252,7 +265,7 @@ public machine resolve_member_borrow_elem(
                 }
             },
             te.kind == |arena|::TYK_BORROW && et >= |arena|::MAX_TYPES -> te.elem_ty,
-            m.type_len > 0 -> resolve_borrow_pointee_in_file(src, prog, prog.mods.active_fid, m.type_start, m.type_len),
+            m.type_len > 0 -> resolve_borrow_pointee_in_file(src, prog, owner_file, m.type_start, m.type_len),
             _ -> |fir|::TY_NONE
         }
     }
@@ -1234,7 +1247,27 @@ public machine lower_contract_index(
                 false -> |lcor|::err_expr_d(ir, 112, pos)
             }
         },
-        kind == |lex|::TOK_INT || (kind == |lex|::TOK_IDENT && owner == 0) -> lower_leaf_slice(src, @ts.tokens[..], ts.count, cur, base, |fir|::TY_NONE, ir),
+        kind == |lex|::TOK_IDENT && owner == 0 && cur < |lex|::TOK_LAST -> {
+            let start: u64 = |lcor|::ctok_abs_start(ts, cur, base);
+            let len: u64 = |lcor|::ctok_len(ts, cur);
+            let cid: u64 = |lcor|::lookup_const_decl(src, prog, start, len);
+            transition |lcor|::lookup_place(src, ir, start, len) == 0 && cid > 0 && cid < |arena|::MAX_DECLS && prog.decls[cid].alias_type_len == 0 {
+                true -> {
+                    let d: |ptab|::Decl = prog.decls[cid];
+                    let ty: u16 = |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len);
+                    let value: u64 = match |fir|::int_bit_width(ty) > 0 {
+                        true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, d.const_val, start, ir),
+                        _ -> 0
+                    };
+                    match value > 0 {
+                        true -> |lcor|::ExprResult { val_id: value, type_id: ty, next_tok: cur + 1 },
+                        _ -> |lcor|::err_expr_d(ir, 214, pos)
+                    }
+                },
+                _ -> lower_leaf_slice(src, @ts.tokens[..], ts.count, cur, base, |fir|::TY_NONE, ir)
+            }
+        },
+        kind == |lex|::TOK_INT -> lower_leaf_slice(src, @ts.tokens[..], ts.count, cur, base, |fir|::TY_NONE, ir),
         _ -> |lcor|::err_expr_d(ir, 112, pos)
     }
 }
@@ -1488,45 +1521,80 @@ public machine lower_leaf_slice(
     let k: u16 = |lcor|::stok_kind(toks, tcnt, i);
     let pos: u64 = |lcor|::stok_abs_start(toks, tcnt, i, base);
     let len: u64 = |lcor|::stok_len(toks, tcnt, i);
+    let atom_end: u64 = match i < 4093 && (k == |lex|::TOK_MINUS || k == |lex|::TOK_DOLLAR || k == |lex|::TOK_MOVE) {
+        true -> i + 2,
+        _ ->
+            match i < |lex|::TOK_LAST {
+                true -> i + 1,
+                _ -> i
+            }
+    };
+    // The cast consumes the operand's original carrier before checking its destination.
+    let leaf_ty: u16 = match |lcor|::stok_kind(toks, tcnt, atom_end) == |lex|::TOK_AS {
+        true -> |fir|::TY_NONE,
+        _ -> expected_ty
+    };
     transition k {
-        2 -> lower_int_lit(src, i, pos, len, 0, expected_ty, ir),
-        5 -> lower_float_lit(src, i, pos, len, 0, expected_ty, ir),
-        1 -> lower_ident_read(src, i, pos, len, expected_ty, ir),
-        11 -> lower_ident_read(src, i, pos, len, expected_ty, ir),
-        16 -> lower_ident_read(src, i, pos, len, expected_ty, ir),
-        31 -> lower_ident_read(src, i, pos, len, expected_ty, ir),
-        34 -> lower_ident_read(src, i, pos, len, expected_ty, ir),
-        22 -> lower_bool_lit(i, pos, 1, expected_ty, ir),
-        23 -> lower_bool_lit(i, pos, 0, expected_ty, ir),
+        |lex|::TOK_STRING -> lower_string_leaf(src, i, pos, len, leaf_ty, ir),
+        2 -> lower_int_lit(src, i, pos, len, 0, leaf_ty, ir),
+        5 -> lower_float_lit(src, i, pos, len, 0, leaf_ty, ir),
+        1 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
+        11 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
+        16 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
+        31 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
+        34 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
+        22 -> lower_bool_lit(i, pos, 1, leaf_ty, ir),
+        23 -> lower_bool_lit(i, pos, 0, leaf_ty, ir),
         53 ->
             match i < 4094 && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_INT {
-                true -> lower_int_lit(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), 1, expected_ty, ir),
+                true -> lower_int_lit(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), 1, leaf_ty, ir),
                 _ ->
                     match i < 4094 && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_FLOAT {
                         true ->
-                            lower_float_lit(
-                                src,
-                                i + 1,
-                                |lcor|::stok_abs_start(toks, tcnt, i + 1, base),
-                                |lcor|::stok_len(toks, tcnt, i + 1),
-                                1,
-                                expected_ty,
-                                ir
-                            ),
+                            lower_float_lit(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), 1, leaf_ty, ir),
                         _ -> |lcor|::err_expr_d(ir, 123, pos)
                     }
             },
         32 ->
             match i < 4094 && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_IDENT {
-                true -> lower_ident_move(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), expected_ty, ir),
+                true -> lower_ident_move(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), leaf_ty, ir),
                 _ -> |lcor|::err_expr_d(ir, 123, pos)
             },
         64 ->
             match i < 4094 && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_IDENT {
-                true -> lower_deref_read_leaf(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), expected_ty, ir),
+                true -> lower_deref_read_leaf(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), leaf_ty, ir),
                 _ -> |lcor|::err_expr_d(ir, 123, pos)
             },
         _ -> |lcor|::err_expr_d(ir, 123, pos)
+    }
+
+    machine lower_string_leaf(
+        src: @[u8],
+        i: u64,
+        pos: u64,
+        len: u64,
+        want: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        transition i < |lex|::TOK_LAST && (want == |fir|::TY_NONE || want == |fir|::TY_SLICE || want == |fir|::TY_ARRAY) {
+            true -> {
+                let place: u64 = literal_byte_array(src, pos, len, ir);
+                match {
+                    place > 0 && place < |fir|::MAX_PLACES && want == |fir|::TY_ARRAY -> {
+                        let value: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, |fir|::TY_ARRAY, place, 0, 0, pos, ir);
+                        |lcor|::ExprResult { val_id: value, type_id: |fir|::TY_ARRAY, next_tok: i + 1 }
+                    },
+                    place > 0 && place < |fir|::MAX_PLACES -> {
+                        let length: u64 = ir.places[place].field_count;
+                        whole_array_view(i + 1, place, 0, |arena|::COPY_COPY, |fir|::TY_U8, length, pos, ir)
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 123, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 123, pos)
+        }
     }
 
     machine lower_bool_lit(
@@ -2238,8 +2306,11 @@ public machine whole_array_view(
         true -> |lcor|::emit_val_inst_local(|fir|::OP_MAKE_SLICE, |fir|::TY_SLICE, arr_pid, header, length, pos, ir),
         _ -> 0
     };
-    transition vid > 0 {
-        true -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_SLICE, next_tok: next_i },
+    transition vid > 0 && vid < |fir|::MAX_VALS {
+        true -> {
+            ir.val_elem_types[vid] = elem;
+            |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_SLICE, next_tok: next_i }
+        },
         _ -> |lcor|::err_expr_d(ir, 127, pos)
     }
 }
