@@ -291,7 +291,7 @@ machine dispatch_check_inst(
             175 -> true, // OP_IRQ_LOCK_USE (M25 deadlock pass)
             176 -> check_m25_lock_try(ins, cs), // OP_LOCK_TRY (M25 non-waiting try_lock)
             177 -> |cmem|::check_byte_obs_inst(prog, ir, ins, idx, cs), // OP_BYTE_OBS
-            178 -> |cmem|::check_math_app_inst(ir, ins, idx, cs), // OP_MATH_APP
+            178 -> |cmem|::check_math_app_inst(prog, ir, ins, idx, cs), // OP_MATH_APP
             179 -> |cari|::check_int_bit_op_inst(prog, ins, idx, cs), // OP_INT_BIT_OP
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }

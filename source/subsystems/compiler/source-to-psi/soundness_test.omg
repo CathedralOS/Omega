@@ -1233,3 +1233,42 @@ public machine soundness_slice_domain_length_twins(
         }
     );
 }
+
+public machine soundness_stripped_issuance_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let accepted: bool = |drv|::check_source(
+        "use {omega}/language/core/memory/layout.omg as layout; use {omega}/language/core/types/reflect.omg as reflect; data Permit {} domain Permit::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>; machine issue() -> Permit ensures result in Permit::Issued { let issued: Permit in Issued = Permit {} as +Issued; issued as -Issued }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let rejected_fresh: bool = !|drv|::check_source(
+        "use {omega}/language/core/memory/layout.omg as layout; use {omega}/language/core/types/reflect.omg as reflect; data Permit {} domain Permit::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>; machine issue() -> Permit ensures result in Permit::Issued { let issued: Permit in Issued = Permit {} as +Issued; issued as -Issued } machine counterfeit() -> Permit ensures result in Permit::Issued { Permit {} }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_POSTCOND;
+    let rejected_forge: bool = !|drv|::check_source(
+        "use {omega}/language/core/memory/layout.omg as layout; use {omega}/language/core/types/reflect.omg as reflect; data Permit {} domain Permit::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>; machine issue() -> Permit ensures result in Permit::Issued { let issued: Permit in Issued = Permit {} as +Issued; issued as -Issued } machine forge() -> Permit { (Permit {} as +Issued) as -Issued }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_ACCESS_POLICY_DENIED;
+    require_zero(
+        match accepted && rejected_fresh && rejected_forge {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
