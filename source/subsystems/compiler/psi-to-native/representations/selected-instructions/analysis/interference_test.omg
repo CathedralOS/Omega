@@ -1,0 +1,94 @@
+// Unit & parity tests for `interference.omg`.
+
+use interference.omg as intf;
+
+public data InterferenceTestBufs {
+    table: |intf|::VirtualInterferences;
+    scratch: [|intf|::VirtualInterference; 512];
+}
+
+public trait InterferenceTests {
+    machine run(
+        bufs: @mutable InterferenceTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data InterferenceTestFn = machine(bufs: @mutable InterferenceTestBufs) crashes? Trap terminates?;
+
+public machine with_interference_bufs<const Test: InterferenceTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: InterferenceTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_compressed_interference_runs_sort_and_search(
+    bufs: @mutable InterferenceTestBufs
+)
+    satisfies InterferenceTests::run
+    crashes? Trap
+    terminates?
+{
+    |intf|::intf_init(@mutable bufs.table);
+    let h4a: [u32; 3] = [9u32, 1u32, 1u32];
+    let h4b: [u32; 2] = [8u32, 2u32];
+    let h2: [u32; 2] = [3u32, 0u32];
+    let empty: [u32; 0] = [];
+    require_true(|intf|::intf_extend_lower_run(@mutable bufs.table, 4u32, @h4a[..]));
+    require_true(|intf|::intf_extend_lower_run(@mutable bufs.table, 4u32, @h4b[..]));
+    require_true(|intf|::intf_extend_lower_run(@mutable bufs.table, 0u32, @empty[..]));
+    require_true(|intf|::intf_extend_lower_run(@mutable bufs.table, 2u32, @h2[..]));
+    // Adjacent `4` runs coalesced into one run; empty run skipped.
+    require_true(bufs.table.run_count == 2u64 && bufs.table.edge_count == 7u64);
+    require_true(!|intf|::intf_is_strictly_sorted(@bufs.table));
+
+    // Sort and dedup: (2,0), (2,3), (4,1), (4,2), (4,8), (4,9) -> 6 unique edges, 2 runs.
+    |intf|::intf_sort_and_dedup(@mutable bufs.table, @mutable bufs.scratch);
+    require_true(bufs.table.edge_count == 6u64 && bufs.table.run_count == 2u64);
+    require_true(|intf|::intf_is_strictly_sorted(@bufs.table));
+
+    let g0: |intf|::OptionalInterference = |intf|::intf_get(@bufs.table, 0u64);
+    let g2: |intf|::OptionalInterference = |intf|::intf_get(@bufs.table, 2u64);
+    let g5: |intf|::OptionalInterference = |intf|::intf_get(@bufs.table, 5u64);
+    require_true(g0.present && g0.pair.lower == 2u32 && g0.pair.higher == 0u32);
+    require_true(g2.present && g2.pair.lower == 4u32 && g2.pair.higher == 1u32);
+    require_true(g5.present && g5.pair.lower == 4u32 && g5.pair.higher == 9u32);
+    require_true(!|intf|::intf_get(@bufs.table, 6u64).present);
+
+    // Two-level O(log R + log K) sorted search hits & exact insertion points on misses.
+    let s_hit: |intf|::BinarySearchResult = |intf|::intf_binary_search_sorted(@bufs.table, |intf|::VirtualInterference { lower: 4u32, higher: 8u32 });
+    require_true(s_hit.found && s_hit.index == 4u64);
+    let s_miss_mid: |intf|::BinarySearchResult = |intf|::intf_binary_search_sorted(@bufs.table, |intf|::VirtualInterference { lower: 4u32, higher: 5u32 });
+    require_true(!s_miss_mid.found && s_miss_mid.index == 4u64);
+    let s_miss_low: |intf|::BinarySearchResult = |intf|::intf_binary_search_sorted(@bufs.table, |intf|::VirtualInterference { lower: 1u32, higher: 0u32 });
+    require_true(!s_miss_low.found && s_miss_low.index == 0u64);
+    let s_miss_between: |intf|::BinarySearchResult = |intf|::intf_binary_search_sorted(@bufs.table, |intf|::VirtualInterference { lower: 3u32, higher: 0u32 });
+    require_true(!s_miss_between.found && s_miss_between.index == 2u64);
+    let s_miss_high: |intf|::BinarySearchResult = |intf|::intf_binary_search_sorted(@bufs.table, |intf|::VirtualInterference { lower: 9u32, higher: 0u32 });
+    require_true(!s_miss_high.found && s_miss_high.index == 6u64);
+
+    // Calling sort_and_dedup on an already strictly sorted table hits the fast path cleanly.
+    |intf|::intf_sort_and_dedup(@mutable bufs.table, @mutable bufs.scratch);
+    require_true(bufs.table.edge_count == 6u64 && |intf|::intf_is_strictly_sorted(@bufs.table));
+}

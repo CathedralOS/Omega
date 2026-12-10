@@ -116,12 +116,29 @@ fn compact_edges_match_original_rows_search_debug_identity_and_construction() {
     old.dedup();
     compact.sort_unstable_and_dedup();
     assert_eq!(compact.iter().collect::<Vec<_>>(), old);
+    for lower in 0..=5 {
+        for higher in 0..=10 {
+            let target = pair(lower, higher);
+            assert_eq!(
+                compact.contains_sorted(target),
+                compact.binary_search(&target).is_ok()
+            );
+        }
+    }
+    let before_cap = compact.higher_ids.as_ptr();
+    compact.sort_unstable_and_dedup();
+    assert_eq!(compact.higher_ids.as_ptr(), before_cap);
+    assert_eq!(compact.iter().collect::<Vec<_>>(), old);
 
     let dense: VirtualInterferences = (0..128)
         .flat_map(|lower| (lower + 1..128).map(move |higher| pair(lower, higher)))
         .collect();
     assert_eq!(dense.len(), 128 * 127 / 2);
     assert_eq!(dense.lower_ids.len(), 127);
+    assert!(dense.contains_sorted(pair(0, 127)));
+    assert!(dense.contains_sorted(pair(64, 99)));
+    assert!(!dense.contains_sorted(pair(64, 64)));
+    assert!(!dense.contains_sorted(pair(127, 128)));
     assert_eq!(std::mem::size_of::<VirtualInterference>(), 8);
     let payload = dense.higher_ids.len() * std::mem::size_of::<VirtualRegisterId>()
         + dense.lower_ids.len() * std::mem::size_of::<VirtualRegisterId>()
