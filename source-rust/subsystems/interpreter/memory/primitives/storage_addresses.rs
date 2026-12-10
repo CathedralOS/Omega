@@ -125,17 +125,27 @@ fn encode(namespace: u64, root: u64, path: &[Coordinate]) -> Result<u64, Termina
         .ok_or_else(exhausted)
 }
 
+fn push_path_coordinates(
+    path: &[StructuralPathSegment],
+    out: &mut Vec<Coordinate>,
+) -> Result<(), TerminalInterpretError> {
+    for segment in path {
+        out.push(match segment {
+            StructuralPathSegment::FixedIndex(index) => (0, *index),
+            StructuralPathSegment::Field(field) => (1, u64::from(field.0)),
+            StructuralPathSegment::Case(case) => (2, case.get()),
+            _ => return Err(malformed()),
+        });
+    }
+    Ok(())
+}
+
 fn path_coordinates(
     path: &[StructuralPathSegment],
 ) -> Result<Vec<Coordinate>, TerminalInterpretError> {
-    path.iter()
-        .map(|segment| match segment {
-            StructuralPathSegment::FixedIndex(index) => Ok((0, *index)),
-            StructuralPathSegment::Field(field) => Ok((1, u64::from(field.0))),
-            StructuralPathSegment::Case(case) => Ok((2, case.get())),
-            _ => Err(malformed()),
-        })
-        .collect()
+    let mut out = Vec::with_capacity(path.len());
+    push_path_coordinates(path, &mut out)?;
+    Ok(out)
 }
 
 impl TerminalExecution<'_> {
@@ -188,8 +198,11 @@ impl TerminalExecution<'_> {
                 (&field.parent, Some((kind, field.field.get())))
             }
         };
-        let mut path = path_coordinates(&home.path)?;
-        path.extend(final_field);
+        let mut path = Vec::with_capacity(home.path.len() + usize::from(final_field.is_some()));
+        push_path_coordinates(&home.path, &mut path)?;
+        if let Some(final_field) = final_field {
+            path.push(final_field);
+        }
         Ok(ScalarStorageAddress {
             namespace: self
                 .local_structural_identities

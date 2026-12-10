@@ -1,0 +1,255 @@
+// Guest address table span allocation, alignment helpers, scalar size/align,
+// and little-endian scalar byte encoding/decoding.
+// Mirrors `source-rust/subsystems/interpreter/memory/primitives/guest_memory.rs`.
+
+public const GUEST_MACHINE_BASE: u64 = 32768u64;
+public const GUEST_MACHINE_LIMIT: u64 = 1048575u64;
+public const GUEST_STORAGE_BASE: u64 = 268435456u64;
+public const GUEST_STORAGE_LIMIT: u64 = 1073741823u64;
+
+public const SCALAR_KIND_BOOL: u8 = 0u8;
+public const SCALAR_KIND_F32: u8 = 1u8;
+public const SCALAR_KIND_F64: u8 = 2u8;
+public const SCALAR_KIND_CALLABLE: u8 = 3u8;
+public const SCALAR_KIND_INT: u8 = 4u8;
+public const SCALAR_KIND_ADDR: u8 = 5u8;
+
+public data SizeAlign [copy] {
+    size: u64;
+    align: u64;
+}
+
+public data GuestSpanRow [copy] {
+    base: u64;
+    byte_len: u64;
+}
+
+public data FindSpanResult [copy] {
+    found: bool;
+    span_idx: u64;
+    offset: u64;
+}
+
+public machine align_up_u64(
+    value: u64,
+    align: u64
+) -> u64 {
+    transition (align <= 1u64) {
+        true -> value,
+        false -> {
+            let rem: u64 = value % align;
+            transition (rem == 0u64) {
+                true -> value,
+                false -> {
+                    let add: u64 = align - rem;
+                    transition (value > 18446744073709551615u64 - add) {
+                        true -> 18446744073709551615u64,
+                        false -> {
+                            value + add
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a >= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine effective_int_bits(
+    bits: u64
+) -> u64 {
+    transition (bits == 0u64) {
+        true -> 64u64,
+        false -> bits
+    }
+}
+
+machine ceil_div8(
+    eff_bits: u64
+) -> u64 {
+    transition (eff_bits <= 18446744073709551608u64) {
+        true -> {
+            (eff_bits + 7u64) / 8u64
+        },
+        false -> 2305843009213693951u64
+    }
+}
+
+// Mirrors `scalar_size_align`.
+public machine scalar_size_align(
+    kind: u8,
+    bits: u64,
+    pointer_bytes: u64
+) -> SizeAlign {
+    transition (kind == SCALAR_KIND_BOOL) {
+        true -> SizeAlign { size: 1u64, align: 1u64 },
+        false -> {
+            transition (kind == SCALAR_KIND_F32) {
+                true -> SizeAlign { size: 4u64, align: 4u64 },
+                false -> {
+                    transition (kind == SCALAR_KIND_F64) {
+                        true -> SizeAlign { size: 8u64, align: 8u64 },
+                        false -> {
+                            transition (kind == SCALAR_KIND_CALLABLE) {
+                                true -> {
+                                    let p: u64 = max_u64(pointer_bytes, 4u64);
+                                    SizeAlign { size: p, align: p }
+                                },
+                                false -> {
+                                    transition (kind == SCALAR_KIND_ADDR) {
+                                        true -> {
+                                            transition (bits == 32u64) {
+                                                true -> SizeAlign { size: 4u64, align: 4u64 },
+                                                false -> {
+                                                    transition (bits == 64u64) {
+                                                        true -> SizeAlign { size: 8u64, align: 8u64 },
+                                                        false -> {
+                                                            let p: u64 = max_u64(pointer_bytes, 4u64);
+                                                            SizeAlign { size: p, align: p }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let eff_bits: u64 = effective_int_bits(bits);
+                                            let raw_bytes: u64 = ceil_div8(eff_bits);
+                                            let bytes: u64 = max_u64(raw_bytes, 1u64);
+                                            let align: u64 = min_u64(bytes, 8u64);
+                                            SizeAlign { size: bytes, align: align }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Binary search `spans` (sorted by ascending `base`) for `partition_point(|s| s.base <= addr)`.
+machine span_partition_point_loop(
+    spans: @[GuestSpanRow],
+    lo: u64,
+    hi: u64,
+    addr: u64
+) -> u64
+    requires lo <= hi && hi <= spans.length
+    terminates?
+{
+    transition (lo >= hi) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition (spans[mid].base <= addr) {
+                true -> span_partition_point_loop(spans, mid + 1u64, hi, addr),
+                false -> span_partition_point_loop(spans, lo, mid, addr)
+            }
+        }
+    }
+}
+
+// Mirrors `GuestAddressTable::find_span`.
+public machine find_guest_span(
+    spans: @[GuestSpanRow],
+    count: u64,
+    address: u64,
+    len: u64
+) -> FindSpanResult
+    requires count <= spans.length
+    terminates?
+{
+    transition (address > 4294967295u64 || len > 4294967295u64 || address > 4294967295u64 - len) {
+        true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
+        false -> {
+            let end: u64 = address + len;
+            let idx: u64 = span_partition_point_loop(spans, 0u64, count, address);
+            transition (idx == 0u64 || idx > count) {
+                true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
+                false -> {
+                    let span_idx: u64 = idx - 1u64;
+                    let span: GuestSpanRow = spans[span_idx];
+                    let base: u64 = span.base;
+                    let byte_len: u64 = span.byte_len;
+                    transition (base > 4294967295u64 || byte_len > 4294967295u64 - base || address < base) {
+                        true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
+                        false -> {
+                            let span_end: u64 = base + byte_len;
+                            transition (end <= span_end) {
+                                true -> FindSpanResult { found: true, span_idx: span_idx, offset: address - base },
+                                false -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `encode_scalar_bytes` for little-endian u64 up to 8 bytes into caller buffer.
+public machine encode_u64_le_loop(
+    raw: u64,
+    byte_count: u64,
+    idx: u64,
+    out: @mutable [u8]
+)
+    terminates?
+{
+    transition (idx >= byte_count || idx >= out.length) {
+        true -> {
+        },
+        false -> {
+            out[idx] = (raw % 256u64) as u8;
+            encode_u64_le_loop(raw / 256u64, byte_count, idx + 1u64, out)
+        }
+    }
+}
+
+machine decode_u64_le_rev_loop(
+    bytes: @[u8],
+    remaining: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    transition (remaining == 0u64 || remaining > bytes.length || acc > 72057594037927935u64) {
+        true -> acc,
+        false -> {
+            let next_rem: u64 = remaining - 1u64;
+            let b: u64 = bytes[next_rem] as u64;
+            decode_u64_le_rev_loop(bytes, next_rem, acc * 256u64 + b)
+        }
+    }
+}
+
+public machine decode_u64_le(
+    bytes: @[u8],
+    byte_count: u64
+) -> u64
+    terminates?
+{
+    let n: u64 = min_u64(min_u64(byte_count, 8u64), bytes.length);
+    decode_u64_le_rev_loop(bytes, n, 0u64)
+}

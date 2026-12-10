@@ -1,0 +1,230 @@
+// Field access authorization and resource profile extent loan restriction.
+// Mirrors `source-rust/subsystems/interpreter/memory/storage_access/{authorization.rs, storage_access.rs}`.
+
+public const POLARITY_SHARED: u8 = 0u8;
+public const POLARITY_EXCLUSIVE: u8 = 1u8;
+
+public const OBS_STABLE: u8 = 0u8;
+public const OBS_VOLATILE: u8 = 1u8;
+
+public const OP_READ: u8 = 0u8;
+public const OP_TAKE: u8 = 1u8;
+public const OP_WRITE: u8 = 2u8;
+public const OP_SWAP: u8 = 3u8;
+public const OP_COMPOUND_MUTATION: u8 = 4u8;
+public const OP_ATOMIC_LOAD: u8 = 5u8;
+public const OP_ATOMIC_STORE: u8 = 6u8;
+public const OP_ATOMIC_RMW: u8 = 7u8;
+public const OP_ATOMIC_CMPXCHG: u8 = 8u8;
+
+public const ORD_RELAXED: u8 = 0u8;
+public const ORD_ACQUIRE: u8 = 1u8;
+public const ORD_RELEASE: u8 = 2u8;
+public const ORD_ACQ_REL: u8 = 3u8;
+public const ORD_SEQ_CST: u8 = 4u8;
+
+public const AUTH_OK: u8 = 0u8;
+public const AUTH_INVALID_ORDERING: u8 = 1u8;
+public const AUTH_DENIED: u8 = 2u8;
+
+public const RESTRICT_OK: u8 = 0u8;
+public const RESTRICT_METADATA_MISMATCH: u8 = 1u8;
+public const RESTRICT_LACKS_RIGHTS: u8 = 2u8;
+public const RESTRICT_OUT_OF_RANGE: u8 = 3u8;
+
+public data FieldPermissions [copy] {
+    observation: u8;
+    read: bool;
+    take: bool;
+    write: bool;
+    swap: bool;
+    atomic_load: bool;
+    atomic_store: bool;
+    atomic_rmw: bool;
+    atomic_cmpxchg: bool;
+}
+
+public data BoundProfileAuthority [copy] {
+    base: u64;
+    length: u64;
+    address_space: u64;
+    provenance: u64;
+    era: u64;
+    origin: u64;
+    lineage_root: u64;
+    required_rights_mask: u64;
+}
+
+public data ExtentLoanMeta [copy] {
+    base: u64;
+    length: u64;
+    address_space: u64;
+    provenance: u64;
+    era: u64;
+    origin: u64;
+    lineage_root: u64;
+    rights_mask: u64;
+}
+
+public machine ordering_valid_for_load(
+    ord: u8
+) -> bool {
+    ord == ORD_RELAXED || ord == ORD_ACQUIRE || ord == ORD_SEQ_CST
+}
+
+public machine ordering_valid_for_store(
+    ord: u8
+) -> bool {
+    ord == ORD_RELAXED || ord == ORD_RELEASE || ord == ORD_SEQ_CST
+}
+
+public machine ordering_valid_cmpxchg_failure(
+    success: u8,
+    failure: u8
+) -> bool {
+    transition (!ordering_valid_for_load(failure)) {
+        true -> false,
+        false -> {
+            transition (failure == ORD_RELAXED) {
+                true -> true,
+                false -> {
+                    transition (failure == ORD_ACQUIRE) {
+                        true -> {
+                            success == ORD_ACQUIRE || success == ORD_ACQ_REL || success == ORD_SEQ_CST
+                        },
+                        false -> {
+                            success == ORD_SEQ_CST
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_operation_ordering(
+    op: u8,
+    ord1: u8,
+    ord2: u8
+) -> bool {
+    transition (op == OP_ATOMIC_LOAD) {
+        true -> ordering_valid_for_load(ord1),
+        false -> {
+            transition (op == OP_ATOMIC_STORE) {
+                true -> ordering_valid_for_store(ord1),
+                false -> {
+                    transition (op == OP_ATOMIC_CMPXCHG) {
+                        true -> ordering_valid_cmpxchg_failure(ord1, ord2),
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine operation_requires_exclusive(
+    op: u8
+) -> bool {
+    op == OP_TAKE || op == OP_WRITE || op == OP_SWAP || op == OP_COMPOUND_MUTATION
+}
+
+public machine permission_admits_op(
+    perms: FieldPermissions,
+    op: u8
+) -> bool {
+    transition (op == OP_READ) {
+        true -> perms.read,
+        false -> {
+            transition (op == OP_TAKE) {
+                true -> perms.take,
+                false -> {
+                    transition (op == OP_WRITE) {
+                        true -> perms.write,
+                        false -> {
+                            transition (op == OP_SWAP) {
+                                true -> {
+                                    perms.observation == OBS_STABLE && perms.swap
+                                },
+                                false -> {
+                                    transition (op == OP_COMPOUND_MUTATION) {
+                                        true -> {
+                                            perms.observation == OBS_STABLE && perms.read && perms.write
+                                        },
+                                        false -> {
+                                            transition (op == OP_ATOMIC_LOAD) {
+                                                true -> perms.atomic_load,
+                                                false -> {
+                                                    transition (op == OP_ATOMIC_STORE) {
+                                                        true -> perms.atomic_store,
+                                                        false -> {
+                                                            transition (op == OP_ATOMIC_RMW) {
+                                                                true -> perms.atomic_rmw,
+                                                                false -> {
+                                                                    op == OP_ATOMIC_CMPXCHG && perms.atomic_cmpxchg
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `authorize_descriptor`.
+public machine authorize_descriptor(
+    perms: FieldPermissions,
+    current_borrow: u8,
+    source_loan: u8,
+    op: u8,
+    ord1: u8,
+    ord2: u8
+) -> u8 {
+    transition (!validate_operation_ordering(op, ord1, ord2)) {
+        true -> AUTH_INVALID_ORDERING,
+        false -> {
+            let borrow_ok: bool = !operation_requires_exclusive(op) || (current_borrow == POLARITY_EXCLUSIVE && source_loan == POLARITY_EXCLUSIVE);
+            transition (borrow_ok && permission_admits_op(perms, op)) {
+                true -> AUTH_OK,
+                false -> AUTH_DENIED
+            }
+        }
+    }
+}
+
+// Mirrors `AdmittedResourceProfile::restrict_to_loan` metadata, rights, and range checks.
+public machine restrict_profile_to_loan(
+    auth: BoundProfileAuthority,
+    loan: ExtentLoanMeta
+) -> u8 {
+    transition (loan.address_space != auth.address_space || loan.provenance != auth.provenance || loan.era != auth.era || loan.origin != auth.origin
+            || loan.lineage_root != auth.lineage_root) {
+        true -> RESTRICT_METADATA_MISMATCH,
+        false -> {
+            transition ((loan.rights_mask & auth.required_rights_mask) != auth.required_rights_mask) {
+                true -> RESTRICT_LACKS_RIGHTS,
+                false -> {
+                    transition (loan.base < auth.base) {
+                        true -> RESTRICT_OUT_OF_RANGE,
+                        false -> {
+                            let offset: u64 = loan.base - auth.base;
+                            transition (offset > auth.length || loan.length > auth.length - offset) {
+                                true -> RESTRICT_OUT_OF_RANGE,
+                                false -> RESTRICT_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

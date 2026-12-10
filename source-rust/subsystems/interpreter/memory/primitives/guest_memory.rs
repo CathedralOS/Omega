@@ -292,14 +292,44 @@ fn zero_scalar_for_type(scalar: ScalarType) -> Result<TerminalScalarValue, Termi
     }
 }
 
+enum EncodedScalar {
+    Inline([u8; 16], usize),
+    Heap(Vec<u8>),
+}
+
+impl std::ops::Deref for EncodedScalar {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Inline(buf, len) => &buf[..*len],
+            Self::Heap(buf) => buf.as_slice(),
+        }
+    }
+}
+
+impl std::ops::DerefMut for EncodedScalar {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        match self {
+            Self::Inline(buf, len) => &mut buf[..*len],
+            Self::Heap(buf) => buf.as_mut_slice(),
+        }
+    }
+}
+
 fn encode_scalar_bytes(
     scalar: ScalarType,
     value: &TerminalScalarValue,
     pointer_bytes: u64,
-) -> Vec<u8> {
+) -> EncodedScalar {
     let (sz, _) = scalar_size_align(scalar, pointer_bytes);
     let len = sz as usize;
-    let mut out = vec![0u8; len];
+    let mut encoded = if len <= 16 {
+        EncodedScalar::Inline([0u8; 16], len)
+    } else {
+        EncodedScalar::Heap(vec![0u8; len])
+    };
+    let out = &mut *encoded;
     match value {
         TerminalScalarValue::Boolean(b) if len >= 1 => out[0] = u8::from(*b),
         TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(bits)) if len >= 4 => {
@@ -324,7 +354,7 @@ fn encode_scalar_bytes(
         }
         _ => {}
     }
-    out
+    encoded
 }
 
 fn decode_scalar_bytes(
@@ -492,11 +522,11 @@ impl TerminalExecution<'_> {
         offset: usize,
         len: usize,
     ) -> Result<Vec<u8>, TerminalInterpretError> {
-        let span = self.guest_address_table.spans[span_idx].clone();
         let mut out = vec![0u8; len];
         if len == 0 {
             return Ok(out);
         }
+        let span = &self.guest_address_table.spans[span_idx];
         if let Some(place) = span.scalar_array_place {
             self.read_scalar_array_range(
                 span.frame_depth,

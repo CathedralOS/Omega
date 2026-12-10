@@ -43,6 +43,10 @@ impl<K: Ord, V> SortedIdMap<K, V> {
     }
 
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.rows.last().is_none_or(|(last, _)| *last < key) {
+            self.rows.push((key, value));
+            return None;
+        }
         match self.rows.binary_search_by(|(k, _)| k.cmp(&key)) {
             Ok(index) => Some(std::mem::replace(&mut self.rows[index].1, value)),
             Err(index) => {
@@ -53,6 +57,10 @@ impl<K: Ord, V> SortedIdMap<K, V> {
     }
 
     pub(crate) fn or_insert(&mut self, key: K, value: V) -> &mut V {
+        if self.rows.last().is_none_or(|(last, _)| *last < key) {
+            self.rows.push((key, value));
+            return &mut self.rows.last_mut().expect("pushed entry").1;
+        }
         match self.rows.binary_search_by(|(k, _)| k.cmp(&key)) {
             Ok(index) => &mut self.rows[index].1,
             Err(index) => {
@@ -96,11 +104,24 @@ impl<K: Ord, V> std::ops::Index<&K> for SortedIdMap<K, V> {
 
 impl<K: Ord, V> FromIterator<(K, V)> for SortedIdMap<K, V> {
     fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
-        let mut map = Self::new();
-        for (key, value) in iter {
-            map.insert(key, value);
+        let mut rows: Vec<(K, V)> = iter.into_iter().collect();
+        if rows.len() > 1 && !rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            // Stable sort preserves insertion order among equal keys so we can
+            // retain the last value for each key, matching repeated `insert`.
+            rows.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut deduped: Vec<(K, V)> = Vec::with_capacity(rows.len());
+            for (key, value) in rows {
+                if let Some(last) = deduped.last_mut()
+                    && last.0 == key
+                {
+                    last.1 = value;
+                } else {
+                    deduped.push((key, value));
+                }
+            }
+            rows = deduped;
         }
-        map
+        Self { rows }
     }
 }
 
@@ -165,6 +186,10 @@ impl<K: Ord> SortedIdSet<K> {
     }
 
     pub(crate) fn insert(&mut self, key: K) -> bool {
+        if self.rows.last().is_none_or(|last| *last < key) {
+            self.rows.push(key);
+            return true;
+        }
         match self.rows.binary_search(&key) {
             Ok(_) => false,
             Err(index) => {
@@ -186,8 +211,10 @@ impl<K: Ord> SortedIdSet<K> {
 impl<K: Ord> FromIterator<K> for SortedIdSet<K> {
     fn from_iter<T: IntoIterator<Item = K>>(iter: T) -> Self {
         let mut rows: Vec<K> = iter.into_iter().collect();
-        rows.sort();
-        rows.dedup();
+        if rows.len() > 1 {
+            rows.sort_unstable();
+            rows.dedup();
+        }
         Self { rows }
     }
 }

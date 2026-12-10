@@ -1,0 +1,198 @@
+// Scalar storage address coordinates, byte address range overlap checks, and
+// Elias-gamma-style prefix encoding into machine words.
+// Mirrors `source-rust/subsystems/interpreter/memory/primitives/storage_addresses.rs`.
+
+public const COORD_FIXED_INDEX: u64 = 0u64;
+public const COORD_FIELD: u64 = 1u64;
+public const COORD_CASE: u64 = 2u64;
+public const COORD_MEMBER_FIELD: u64 = 3u64;
+public const COORD_CASE_PAYLOAD_FIELD: u64 = 4u64;
+
+public data Coordinate [copy] {
+    kind: u64;
+    value: u64;
+}
+
+public data ByteAddressRange [copy] {
+    namespace: u64;
+    root: u64;
+    path_start: u64;
+    path_len: u64;
+    start: u64;
+    end: u64;
+}
+
+public data EncodeResult [copy] {
+    ok: bool;
+    bits: u64;
+}
+
+public machine coord_slices_eq_loop(
+    pool_a: @[Coordinate],
+    start_a: u64,
+    pool_b: @[Coordinate],
+    start_b: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            transition (start_a >= pool_a.length || len > pool_a.length - start_a || start_b >= pool_b.length || len > pool_b.length - start_b) {
+                true -> false,
+                false -> {
+                    let a: Coordinate = pool_a[start_a + idx];
+                    let b: Coordinate = pool_b[start_b + idx];
+                    transition (a.kind == b.kind && a.value == b.value) {
+                        false -> false,
+                        true -> coord_slices_eq_loop(pool_a, start_a, pool_b, start_b, len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ByteAddressRange::overlaps`.
+public machine byte_address_range_overlaps(
+    a: ByteAddressRange,
+    pool_a: @[Coordinate],
+    b: ByteAddressRange,
+    pool_b: @[Coordinate]
+) -> bool
+    terminates?
+{
+    a.namespace == b.namespace && a.root == b.root && a.path_len == b.path_len && a.start < b.end && b.start < a.end && coord_slices_eq_loop(
+        pool_a,
+        a.path_start,
+        pool_b,
+        b.path_start,
+        a.path_len,
+        0u64
+    )
+}
+
+// Bit width of a positive u64 (`64 - value.leading_zeros()`).
+machine bit_width_loop(
+    v: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    transition (v == 0u64) {
+        true -> acc,
+        false -> {
+            transition (acc < 64u64) {
+                true -> bit_width_loop(v / 2u64, acc + 1u64),
+                false -> 64u64
+            }
+        }
+    }
+}
+
+machine shl_checked_loop(
+    bits: u64,
+    shift: u64
+) -> EncodeResult
+    terminates?
+{
+    transition (shift == 0u64) {
+        true -> EncodeResult { ok: true, bits: bits },
+        false -> {
+            transition (bits > 9223372036854775807u64) {
+                true -> EncodeResult { ok: false, bits: 0u64 },
+                false -> shl_checked_loop(bits * 2u64, shift - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `append_code`: Elias-gamma-style prefix encoding of `value + 1`.
+public machine append_code(
+    bits: u64,
+    value: u64
+) -> EncodeResult
+    terminates?
+{
+    transition (value == 18446744073709551615u64) {
+        true -> EncodeResult { ok: false, bits: 0u64 },
+        false -> {
+            let v: u64 = value + 1u64;
+            let width: u64 = bit_width_loop(v, 0u64);
+            transition (width == 0u64 || width > 32u64) {
+                true -> EncodeResult { ok: false, bits: 0u64 },
+                false -> {
+                    let shift: u64 = width * 2u64 - 1u64;
+                    let shifted: EncodeResult = shl_checked_loop(bits, shift);
+                    transition (!shifted.ok || shifted.bits > 18446744073709551615u64 - v) {
+                        true -> EncodeResult { ok: false, bits: 0u64 },
+                        false -> EncodeResult { ok: true, bits: shifted.bits + v }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine encode_path_loop(
+    path: @[Coordinate],
+    len: u64,
+    idx: u64,
+    bits: u64
+) -> EncodeResult
+    terminates?
+{
+    transition (idx >= len || idx >= path.length) {
+        true -> EncodeResult { ok: true, bits: bits },
+        false -> {
+            let c: Coordinate = path[idx];
+            let r1: EncodeResult = append_code(bits, c.kind);
+            transition (!r1.ok) {
+                true -> r1,
+                false -> {
+                    let r2: EncodeResult = append_code(r1.bits, c.value);
+                    transition (!r2.ok) {
+                        true -> r2,
+                        false -> encode_path_loop(path, len, idx + 1u64, r2.bits)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `encode(namespace, root, path)` into an odd non-zero machine word.
+public machine encode_storage_address(
+    namespace: u64,
+    root: u64,
+    path: @[Coordinate],
+    path_len: u64
+) -> EncodeResult
+    terminates?
+{
+    let r1: EncodeResult = append_code(1u64, namespace);
+    transition (!r1.ok) {
+        true -> r1,
+        false -> {
+            let r2: EncodeResult = append_code(r1.bits, root);
+            transition (!r2.ok) {
+                true -> r2,
+                false -> {
+                    let r3: EncodeResult = append_code(r2.bits, path_len);
+                    transition (!r3.ok) {
+                        true -> r3,
+                        false -> {
+                            let r4: EncodeResult = encode_path_loop(path, path_len, 0u64, r3.bits);
+                            transition (!r4.ok || r4.bits > 9223372036854775807u64) {
+                                true -> EncodeResult { ok: false, bits: 0u64 },
+                                false -> EncodeResult { ok: true, bits: r4.bits * 2u64 + 1u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
