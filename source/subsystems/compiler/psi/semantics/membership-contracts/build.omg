@@ -1,0 +1,8 @@
+use membership_contracts_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "membership_contracts" };
+    _ = builder.tests.group::<|test|::MembershipContractsTests::run>();
+}

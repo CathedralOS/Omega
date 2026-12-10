@@ -1,0 +1,542 @@
+// 1:1 Omega port of `proofs/membership_facts/contracts.rs`:
+// - `is_result_subject`: distinguishes normal-return result guarantees from input guarantees
+// - `bind_result`: rebases formal result bindings onto checked realization actuals
+// - `bind_membership_fact`: validates domain carrier, version, and path transport
+// - `collect_structural_declarations`: emits whole & concrete projected structural facts (skipping AllElements)
+// - `restore_mutable_borrow_facts`: restores `@mutable` parameter qualifications on borrowed call arguments
+
+public const BIND_UNIT: u8 = 0u8;
+public const BIND_SCALAR: u8 = 1u8;
+public const BIND_STRUCTURAL: u8 = 2u8;
+
+public const ROW_SCALAR_VALUE: u8 = 0u8;
+public const ROW_SCALAR_FIELD: u8 = 1u8;
+public const ROW_STRUCTURAL: u8 = 2u8;
+
+public const DOM_SCALAR: u8 = 0u8;
+public const DOM_STRUCTURAL: u8 = 1u8;
+
+public const SUBJ_VALUE: u8 = 0u8;
+public const SUBJ_STORAGE: u8 = 1u8;
+
+public const VER_ENTRY: u8 = 0u8;
+public const VER_CURRENT: u8 = 1u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_INDEX: u8 = 1u8;
+public const SEG_ALL_ELEMENTS: u8 = 2u8;
+
+public data SubjectBinding [copy] {
+    kind: u8;
+    formal_id: u64;
+    carrier_id: u64;
+    actual_id: u64;
+}
+
+public data BindResultOut [copy] {
+    ok: bool;
+    binding: SubjectBinding;
+}
+
+public data ContractRow [copy] {
+    kind: u8;
+    root_id: u64;
+    version: u8;
+    subject_carrier_id: u64;
+    domain_id: u64;
+}
+
+public data DomainCarrier [copy] {
+    kind: u8;
+    domain_id: u64;
+    carrier_id: u64;
+}
+
+public data BoundFactOut [copy] {
+    ok: bool;
+    subject_kind: u8;
+    subject_id: u64;
+    path_len: u64;
+    domain_kind: u8;
+    domain_id: u64;
+}
+
+public data PathSeg [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data ProjectedQual [copy] {
+    path_start: u64;
+    path_len: u64;
+    domain_id: u64;
+}
+
+public data EmittedFact [copy] {
+    root_place: u64;
+    path_len: u64;
+    first_seg: u64;
+    last_seg: u64;
+    domain_id: u64;
+}
+
+public data MutableParamPair [copy] {
+    formal_access: u8;
+    actual_access: u8;
+    actual_place: u64;
+    actual_path_start: u64;
+    actual_path_len: u64;
+    whole_start: u64;
+    whole_len: u64;
+    proj_start: u64;
+    proj_len: u64;
+}
+
+/// 1:1 port of `is_result_subject`: selects whether a normal-return guarantee
+/// names the result formal rather than an input parameter.
+public machine is_result_subject(
+    result: SubjectBinding,
+    row: ContractRow
+) -> bool {
+    match result.kind == BIND_SCALAR && row.kind == ROW_SCALAR_VALUE {
+        true -> result.formal_id == row.root_id,
+        _ ->
+            match result.kind == BIND_STRUCTURAL && (row.kind == ROW_STRUCTURAL || row.kind == ROW_SCALAR_FIELD) {
+                true -> result.formal_id == row.root_id,
+                _ -> false
+            }
+    }
+}
+
+/// 1:1 port of `bind_result`: aligns formal contract result with checked
+/// realization result, enforcing exact carrier equality.
+public machine bind_result(
+    formal: SubjectBinding,
+    actual: SubjectBinding
+) -> BindResultOut {
+    let invalid: BindResultOut = BindResultOut {
+        ok: false,
+        binding: SubjectBinding {
+            kind: BIND_UNIT,
+            formal_id: 0u64,
+            carrier_id: 0u64,
+            actual_id: 0u64
+        }
+    };
+    match formal.kind == BIND_UNIT && actual.kind == BIND_UNIT {
+        true -> BindResultOut {
+                ok: true,
+                binding: SubjectBinding {
+                    kind: BIND_UNIT,
+                    formal_id: 0u64,
+                    carrier_id: 0u64,
+                    actual_id: 0u64
+                }
+            },
+        _ ->
+            match formal.kind == actual.kind && formal.carrier_id == actual.carrier_id {
+                true ->
+                    BindResultOut {
+                        ok: true,
+                        binding: SubjectBinding {
+                            kind: formal.kind,
+                            formal_id: formal.formal_id,
+                            carrier_id: formal.carrier_id,
+                            actual_id: actual.actual_id
+                        }
+                    },
+                _ -> invalid
+            }
+    }
+}
+
+/// 1:1 port of `SubjectBinding::membership`: validates domain declaration,
+/// carrier type, `Current` version, and transports path onto `actual_prefix`.
+public machine bind_membership_fact(
+    binding: SubjectBinding,
+    row: ContractRow,
+    domains: @[DomainCarrier],
+    resolved_tip_carrier: u64,
+    formal_path: @[u64],
+    actual_prefix: @[u64],
+    out_path: @mutable [u64]
+) -> BoundFactOut {
+    let invalid: BoundFactOut = BoundFactOut {
+        ok: false,
+        subject_kind: SUBJ_VALUE,
+        subject_id: 0u64,
+        path_len: 0u64,
+        domain_kind: DOM_SCALAR,
+        domain_id: 0u64
+    };
+    match row.kind == ROW_SCALAR_VALUE {
+        true ->
+            match binding.kind == BIND_SCALAR && row.root_id == binding.formal_id && row.subject_carrier_id == binding.carrier_id {
+                false -> invalid,
+                _ -> {
+                    let didx: u64 = find_domain_carrier(domains, DOM_SCALAR, row.domain_id, 0u64);
+                    match didx < domains.length {
+                        false -> invalid,
+                        _ ->
+                            match domains[didx].carrier_id == binding.carrier_id {
+                                true ->
+                                    BoundFactOut {
+                                        ok: true,
+                                        subject_kind: SUBJ_VALUE,
+                                        subject_id: binding.actual_id,
+                                        path_len: 0u64,
+                                        domain_kind: DOM_SCALAR,
+                                        domain_id: row.domain_id
+                                    },
+                                _ -> invalid
+                            }
+                    }
+                }
+            },
+        _ ->
+            match binding.kind == BIND_STRUCTURAL && row.root_id == binding.formal_id && row.version == VER_CURRENT {
+                false -> invalid,
+                _ -> {
+                    let dkind: u8 = match row.kind == ROW_SCALAR_FIELD {
+                        true -> DOM_SCALAR,
+                        _ -> DOM_STRUCTURAL
+                    };
+                    let didx: u64 = find_domain_carrier(domains, dkind, row.domain_id, 0u64);
+                    match didx < domains.length {
+                        false -> invalid,
+                        _ -> {
+                            let declared_carrier: u64 = domains[didx].carrier_id;
+                            let carrier_ok: bool = match row.kind == ROW_SCALAR_FIELD {
+                                true -> declared_carrier == row.subject_carrier_id && resolved_tip_carrier == row.subject_carrier_id,
+                                _ -> resolved_tip_carrier == declared_carrier
+                            };
+                            match carrier_ok && actual_prefix.length <= out_path.length && formal_path.length <= out_path.length - actual_prefix.length {
+                                true -> {
+                                    _ = copy_u64(actual_prefix, out_path, 0u64, 0u64);
+                                    _ = copy_u64(formal_path, out_path, 0u64, actual_prefix.length);
+                                    BoundFactOut {
+                                        ok: true,
+                                        subject_kind: SUBJ_STORAGE,
+                                        subject_id: binding.actual_id,
+                                        path_len: actual_prefix.length + formal_path.length,
+                                        domain_kind: dkind,
+                                        domain_id: row.domain_id
+                                    }
+                                },
+                                _ -> invalid
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+/// 1:1 port of `structural_declaration`: emits whole-place facts followed by
+/// concrete projected facts, skipping any path containing `SEG_ALL_ELEMENTS`.
+public machine collect_structural_declarations(
+    root_place: u64,
+    whole_domains: @[u64],
+    projected: @[ProjectedQual],
+    path_pool: @[PathSeg],
+    out: @mutable [EmittedFact]
+) -> u64 {
+    let after_whole: u64 = emit_whole_loop(root_place, whole_domains, out, 0u64, 0u64);
+    match after_whole <= out.length {
+        true -> emit_projected_loop(root_place, projected, path_pool, out, 0u64, after_whole),
+        _ -> after_whole
+    }
+}
+
+/// 1:1 port of `@mutable` parameter restoration in `call_contract`: skips
+/// non-mutable pairs and unqualified formals, restores whole qualifications at
+/// `actual_path`, and concatenates concrete projected qualifications onto
+/// `actual_path` (skipping `SEG_ALL_ELEMENTS`).
+public machine restore_mutable_borrow_facts(
+    pairs: @[MutableParamPair],
+    whole_pool: @[u64],
+    proj_pool: @[ProjectedQual],
+    path_pool: @[PathSeg],
+    out: @mutable [EmittedFact]
+) -> u64 {
+    restore_pair_loop(pairs, whole_pool, proj_pool, path_pool, out, 0u64, 0u64)
+}
+
+machine find_domain_carrier(
+    domains: @[DomainCarrier],
+    kind: u8,
+    id: u64,
+    idx: u64
+) -> u64
+    requires idx <= domains.length
+    terminates by domains.length - idx
+{
+    match idx >= domains.length {
+        true -> domains.length,
+        _ -> {
+            let d: DomainCarrier = domains[idx];
+            match d.kind == kind && d.domain_id == id {
+                true -> idx,
+                _ -> find_domain_carrier(domains, kind, id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_u64(
+    src: @[u64],
+    dst: @mutable [u64],
+    idx: u64,
+    offset: u64
+) -> u64
+    requires idx <= src.length && offset <= dst.length && src.length <= dst.length - offset
+    terminates by src.length - idx
+{
+    match idx >= src.length {
+        true -> 0u64,
+        _ -> {
+            dst[offset + idx] = src[idx];
+            copy_u64(src, dst, idx + 1u64, offset)
+        }
+    }
+}
+
+machine has_all_elements(
+    pool: @[PathSeg],
+    cur: u64,
+    end: u64
+) -> bool
+    requires cur <= end && end <= pool.length
+    terminates by end - cur
+{
+    match cur >= end {
+        true -> false,
+        _ ->
+            match pool[cur].kind == SEG_ALL_ELEMENTS {
+                true -> true,
+                _ -> has_all_elements(pool, cur + 1u64, end)
+            }
+    }
+}
+
+machine emit_whole_loop(
+    root_place: u64,
+    whole: @[u64],
+    out: @mutable [EmittedFact],
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= whole.length && count <= out.length
+    terminates by whole.length - idx
+{
+    match idx >= whole.length {
+        true -> count,
+        _ ->
+            match count < out.length {
+                true -> {
+                    out[count] = EmittedFact {
+                        root_place: root_place,
+                        path_len: 0u64,
+                        first_seg: 0u64,
+                        last_seg: 0u64,
+                        domain_id: whole[idx]
+                    };
+                    emit_whole_loop(root_place, whole, out, idx + 1u64, count + 1u64)
+                },
+                _ -> count
+            }
+    }
+}
+
+machine emit_projected_loop(
+    root_place: u64,
+    projected: @[ProjectedQual],
+    path_pool: @[PathSeg],
+    out: @mutable [EmittedFact],
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= projected.length && count <= out.length
+    terminates by projected.length - idx
+{
+    match idx >= projected.length {
+        true -> count,
+        _ -> {
+            let p: ProjectedQual = projected[idx];
+            let range_ok: bool = p.path_start <= path_pool.length && p.path_len <= path_pool.length - p.path_start;
+            match range_ok {
+                false -> emit_projected_loop(root_place, projected, path_pool, out, idx + 1u64, count),
+                _ -> {
+                    let end: u64 = p.path_start + p.path_len;
+                    let skip: bool = has_all_elements(path_pool, p.path_start, end);
+                    match !skip && count < out.length {
+                        true -> {
+                            let first_v: u64 = match p.path_len > 0u64 && p.path_start < path_pool.length {
+                                true -> path_pool[p.path_start].value,
+                                _ -> 0u64
+                            };
+                            let last_v: u64 = match p.path_len > 0u64 && end > 0u64 && end - 1u64 < path_pool.length {
+                                true -> path_pool[end - 1u64].value,
+                                _ -> 0u64
+                            };
+                            out[count] = EmittedFact {
+                                root_place: root_place,
+                                path_len: p.path_len,
+                                first_seg: first_v,
+                                last_seg: last_v,
+                                domain_id: p.domain_id
+                            };
+                            emit_projected_loop(root_place, projected, path_pool, out, idx + 1u64, count + 1u64)
+                        },
+                        _ -> emit_projected_loop(root_place, projected, path_pool, out, idx + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine restore_pair_loop(
+    pairs: @[MutableParamPair],
+    whole_pool: @[u64],
+    proj_pool: @[ProjectedQual],
+    path_pool: @[PathSeg],
+    out: @mutable [EmittedFact],
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= pairs.length && count <= out.length
+    terminates by pairs.length - idx
+{
+    match idx >= pairs.length {
+        true -> count,
+        _ -> {
+            let pair: MutableParamPair = pairs[idx];
+            let eligible: bool = pair.formal_access == ACCESS_MUTABLE && pair.actual_access == ACCESS_MUTABLE && (pair.whole_len > 0u64 || pair.proj_len > 0u64);
+            match eligible {
+                false -> restore_pair_loop(pairs, whole_pool, proj_pool, path_pool, out, idx + 1u64, count),
+                _ -> {
+                    let after_whole: u64 = restore_whole_range(pair, whole_pool, path_pool, out, 0u64, count);
+                    let after_proj: u64 = match after_whole <= out.length {
+                        true -> restore_proj_range(pair, proj_pool, path_pool, out, 0u64, after_whole),
+                        _ -> after_whole
+                    };
+                    match after_proj <= out.length {
+                        true -> restore_pair_loop(pairs, whole_pool, proj_pool, path_pool, out, idx + 1u64, after_proj),
+                        _ -> after_proj
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine restore_whole_range(
+    pair: MutableParamPair,
+    whole_pool: @[u64],
+    path_pool: @[PathSeg],
+    out: @mutable [EmittedFact],
+    off: u64,
+    count: u64
+) -> u64
+    requires off <= pair.whole_len && count <= out.length
+    terminates by pair.whole_len - off
+{
+    match off >= pair.whole_len {
+        true -> count,
+        _ -> {
+            let w_ok: bool = pair.whole_start <= whole_pool.length && off < whole_pool.length - pair.whole_start;
+            let p_ok: bool = pair.actual_path_start <= path_pool.length && pair.actual_path_len <= path_pool.length - pair.actual_path_start;
+            match w_ok && p_ok && count < out.length {
+                true -> {
+                    let first_v: u64 = match pair.actual_path_len > 0u64 && pair.actual_path_start < path_pool.length {
+                        true -> path_pool[pair.actual_path_start].value,
+                        _ -> 0u64
+                    };
+                    let last_v: u64 = match pair.actual_path_len > 0u64 && pair.actual_path_start + pair.actual_path_len - 1u64 < path_pool.length {
+                        true -> path_pool[pair.actual_path_start + pair.actual_path_len - 1u64].value,
+                        _ -> 0u64
+                    };
+                    out[count] = EmittedFact {
+                        root_place: pair.actual_place,
+                        path_len: pair.actual_path_len,
+                        first_seg: first_v,
+                        last_seg: last_v,
+                        domain_id: whole_pool[pair.whole_start + off]
+                    };
+                    restore_whole_range(pair, whole_pool, path_pool, out, off + 1u64, count + 1u64)
+                },
+                _ -> restore_whole_range(pair, whole_pool, path_pool, out, off + 1u64, count)
+            }
+        }
+    }
+}
+
+machine restore_proj_range(
+    pair: MutableParamPair,
+    proj_pool: @[ProjectedQual],
+    path_pool: @[PathSeg],
+    out: @mutable [EmittedFact],
+    off: u64,
+    count: u64
+) -> u64
+    requires off <= pair.proj_len && count <= out.length
+    terminates by pair.proj_len - off
+{
+    match off >= pair.proj_len {
+        true -> count,
+        _ -> {
+            let r_ok: bool = pair.proj_start <= proj_pool.length && off < proj_pool.length - pair.proj_start;
+            match r_ok {
+                false -> restore_proj_range(pair, proj_pool, path_pool, out, off + 1u64, count),
+                _ -> {
+                    let p: ProjectedQual = proj_pool[pair.proj_start + off];
+                    match p.path_start <= path_pool.length && p.path_len <= path_pool.length - p.path_start {
+                        false -> restore_proj_range(pair, proj_pool, path_pool, out, off + 1u64, count),
+                        _ ->
+                            match pair.actual_path_start <= path_pool.length && pair.actual_path_len <= path_pool.length - pair.actual_path_start {
+                                false -> restore_proj_range(pair, proj_pool, path_pool, out, off + 1u64, count),
+                                _ -> {
+                                    let end: u64 = p.path_start + p.path_len;
+                                    let skip: bool = has_all_elements(path_pool, p.path_start, end);
+                                    match !skip && count < out.length && p.path_len <= 1000000u64 && pair.actual_path_len <= 1000000u64 {
+                                        true -> {
+                                            let first_v: u64 = match pair.actual_path_len > 0u64 && pair.actual_path_start < path_pool.length {
+                                                true -> path_pool[pair.actual_path_start].value,
+                                                _ ->
+                                                    match p.path_len > 0u64 && p.path_start < path_pool.length {
+                                                        true -> path_pool[p.path_start].value,
+                                                        _ -> 0u64
+                                                    }
+                                            };
+                                            let last_v: u64 = match p.path_len > 0u64 && end > 0u64 && end - 1u64 < path_pool.length {
+                                                true -> path_pool[end - 1u64].value,
+                                                _ ->
+                                                    match pair.actual_path_len > 0u64 && pair.actual_path_start + pair.actual_path_len - 1u64 < path_pool.length {
+                                                        true -> path_pool[pair.actual_path_start + pair.actual_path_len - 1u64].value,
+                                                        _ -> 0u64
+                                                    }
+                                            };
+                                            out[count] = EmittedFact {
+                                                root_place: pair.actual_place,
+                                                path_len: pair.actual_path_len + p.path_len,
+                                                first_seg: first_v,
+                                                last_seg: last_v,
+                                                domain_id: p.domain_id
+                                            };
+                                            restore_proj_range(pair, proj_pool, path_pool, out, off + 1u64, count + 1u64)
+                                        },
+                                        _ -> restore_proj_range(pair, proj_pool, path_pool, out, off + 1u64, count)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
