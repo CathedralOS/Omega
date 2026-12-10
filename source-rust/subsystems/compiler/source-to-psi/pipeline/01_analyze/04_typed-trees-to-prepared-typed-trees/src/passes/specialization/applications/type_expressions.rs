@@ -1,25 +1,46 @@
 //! Calls in a computed type operand select the same specialization as calls in a body.
 
 use super::sites::Site;
-use crate::source_state::expression::ExpressionNode;
+use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_state::references::collect_authored_program_type_occurrences;
 use crate::source_state::types::TypeReferenceNode;
 use crate::source_state::{SubtreeEdges, TypedTrees};
-use std::collections::HashSet;
 use symbols::SymbolHandle;
+
+#[inline]
+fn expression_order(handle: ExpressionHandle) -> (u32, u32) {
+    (handle.arena_index(), handle.generation())
+}
+
+#[inline]
+fn contains_expression(set: &[ExpressionHandle], handle: ExpressionHandle) -> bool {
+    set.binary_search_by_key(&expression_order(handle), |&h| expression_order(h))
+        .is_ok()
+}
+
+#[inline]
+fn insert_expression(set: &mut Vec<ExpressionHandle>, handle: ExpressionHandle) -> bool {
+    match set.binary_search_by_key(&expression_order(handle), |&h| expression_order(h)) {
+        Ok(_) => false,
+        Err(slot) => {
+            set.insert(slot, handle);
+            true
+        }
+    }
+}
 
 pub(super) fn call_sites(program: &TypedTrees) -> Vec<(SymbolHandle, Site)> {
     // Most programs have no generic calls inside computed type operands.
     // Pre-scan the flat type-reference table so we skip the full-program AST
     // occurrence walk (`collect_authored_program_type_occurrences`) whenever
     // no `ConstExpression` root contains a generic call.
-    let mut checked_roots: HashSet<_, arena::BuildIndexHasher> = HashSet::default();
-    let mut candidate_roots: HashSet<_, arena::BuildIndexHasher> = HashSet::default();
+    let mut checked_roots: Vec<ExpressionHandle> = Vec::new();
+    let mut candidate_roots: Vec<ExpressionHandle> = Vec::new();
     for (_, node) in program.type_reference_table.type_reference_rows_from(0) {
         let TypeReferenceNode::ConstExpression(root) = node else {
             continue;
         };
-        if !checked_roots.insert(*root) {
+        if !insert_expression(&mut checked_roots, *root) {
             continue;
         }
         let mut has_generic_call = false;
@@ -32,7 +53,7 @@ pub(super) fn call_sites(program: &TypedTrees) -> Vec<(SymbolHandle, Site)> {
             }
         });
         if has_generic_call {
-            candidate_roots.insert(*root);
+            insert_expression(&mut candidate_roots, *root);
         }
     }
     if candidate_roots.is_empty() {
@@ -40,8 +61,8 @@ pub(super) fn call_sites(program: &TypedTrees) -> Vec<(SymbolHandle, Site)> {
     }
 
     let mut sites = Vec::new();
-    let mut roots: HashSet<_, arena::BuildIndexHasher> = HashSet::default();
-    let mut seen: HashSet<_, arena::BuildIndexHasher> = HashSet::default();
+    let mut roots: Vec<ExpressionHandle> = Vec::new();
+    let mut seen: Vec<ExpressionHandle> = Vec::new();
     for occurrence in collect_authored_program_type_occurrences(program) {
         let TypeReferenceNode::ConstExpression(root) = program
             .type_reference_table
@@ -49,11 +70,11 @@ pub(super) fn call_sites(program: &TypedTrees) -> Vec<(SymbolHandle, Site)> {
         else {
             continue;
         };
-        if candidate_roots.contains(root) && roots.insert(*root) {
+        if contains_expression(&candidate_roots, *root) && insert_expression(&mut roots, *root) {
             program.subtree_for_each(*root, SubtreeEdges::default(), |handle, node| {
                 if let ExpressionNode::Call(call) = node
                     && !call.machine_arguments.is_empty()
-                    && seen.insert(handle)
+                    && insert_expression(&mut seen, handle)
                 {
                     sites.push((occurrence.lexical_owner, Site::Expression(handle)));
                 }
