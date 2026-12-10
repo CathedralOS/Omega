@@ -1,0 +1,184 @@
+use storage_and_results.omg as sr;
+use flow_and_invocations.omg as fi;
+
+public trait PsiSemanticsReplayAnalysisTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_write_target_normalization_and_flow_cache()
+    satisfies PsiSemanticsReplayAnalysisTests::run
+    crashes? Trap
+    terminates?
+{
+    // Target 0: root 1, [Field(2), Case(5), Field(9)] -> truncates to [Field(2)]
+    let wt0: |sr|::WriteTarget = |sr|::WriteTarget {
+        root: 1u64,
+        len: 3u64,
+        kinds: [0u64, 1u64, 0u64, 0u64],
+        ids: [2u64, 5u64, 9u64, 0u64]
+    };
+    // Target 1: root 1, [Field(2), Field(3)] -> subsumed by Target 0's [Field(2)]
+    let wt1: |sr|::WriteTarget = |sr|::WriteTarget {
+        root: 1u64,
+        len: 2u64,
+        kinds: [0u64, 0u64, 0u64, 0u64],
+        ids: [2u64, 3u64, 0u64, 0u64]
+    };
+    // Target 2: root 2, [Field(4)] -> kept
+    let wt2: |sr|::WriteTarget = |sr|::WriteTarget {
+        root: 2u64,
+        len: 1u64,
+        kinds: [0u64, 0u64, 0u64, 0u64],
+        ids: [4u64, 0u64, 0u64, 0u64]
+    };
+    let empty: |sr|::WriteTarget = |sr|::write_target_empty();
+    let list: |sr|::WriteTargetList = |sr|::WriteTargetList { len: 3u64, items: [wt0, wt1, wt2, empty] };
+    let norm: |sr|::WriteTargetList = |sr|::normalize_sorted_write_targets(list);
+    assert_true(norm.len == 2u64);
+    assert_true(norm.items[0u64].root == 1u64 && norm.items[0u64].len == 1u64);
+    assert_true(norm.items[1u64].root == 2u64 && norm.items[1u64].len == 1u64);
+
+    // PreparedFlowCache O(1) append, mid-insert, and overwrite
+    let c0: |sr|::PreparedFlowCache = |sr|::flow_cache_empty();
+    let c1: |sr|::PreparedFlowCache = |sr|::install_prepared_flow(c0, 2u64, 20u64);
+    let c2: |sr|::PreparedFlowCache = |sr|::install_prepared_flow(c1, 5u64, 50u64);
+    let c3: |sr|::PreparedFlowCache = |sr|::install_prepared_flow(c2, 3u64, 30u64);
+    let c4: |sr|::PreparedFlowCache = |sr|::install_prepared_flow(c3, 3u64, 33u64);
+    assert_true(c4.len == 3u64);
+    assert_true(c4.ids[0u64] == 2u64 && c4.handles[0u64] == 20u64);
+    assert_true(c4.ids[1u64] == 3u64 && c4.handles[1u64] == 33u64);
+    assert_true(c4.ids[2u64] == 5u64 && c4.handles[2u64] == 50u64);
+}
+
+public machine test_local_return_backing_classification()
+    satisfies PsiSemanticsReplayAnalysisTests::run
+    crashes? Trap
+    terminates?
+{
+    let none_obs: |sr|::ReturnSlotObservation = |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false };
+    let alt_obs: |sr|::ReturnSlotObservation = |sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: false };
+    let def_obs: |sr|::ReturnSlotObservation = |sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: true };
+
+    // 0 returns -> Unobserved (0)
+    assert_true(|sr|::classify_local_return_backing(0u64, [def_obs, def_obs, def_obs, def_obs]) == 0u64);
+    // All returns definitely local -> EveryReturn (2)
+    assert_true(|sr|::classify_local_return_backing(2u64, [def_obs, def_obs, none_obs, none_obs]) == 2u64);
+    // One definite + one alternative -> Alternative (1)
+    assert_true(|sr|::classify_local_return_backing(2u64, [def_obs, alt_obs, none_obs, none_obs]) == 1u64);
+    // One definite + one non-local -> Alternative (1)
+    assert_true(|sr|::classify_local_return_backing(2u64, [def_obs, none_obs, none_obs, none_obs]) == 1u64);
+    // None local -> Unobserved (0)
+    assert_true(|sr|::classify_local_return_backing(2u64, [none_obs, none_obs, none_obs, none_obs]) == 0u64);
+}
+
+public machine test_invocation_effect_and_authority_rules()
+    satisfies PsiSemanticsReplayAnalysisTests::run
+    crashes? Trap
+    terminates?
+{
+    // All origins keep incoming -> Noop (0)
+    let noop_eff: |fi|::StoredEffectWriteInfo = |fi|::StoredEffectWriteInfo {
+        origin_count: 1u64,
+        all_keep_incoming: true,
+        any_keeps_incoming: true,
+        target_count: 1u64,
+        single_target_open_storage: true
+    };
+    assert_true(|fi|::classify_stored_effect_write(noop_eff) == 0u64);
+
+    // Single open storage target without incoming preservation -> StrongWrite (2)
+    let strong_eff: |fi|::StoredEffectWriteInfo = |fi|::StoredEffectWriteInfo {
+        origin_count: 1u64,
+        all_keep_incoming: false,
+        any_keeps_incoming: false,
+        target_count: 1u64,
+        single_target_open_storage: true
+    };
+    assert_true(|fi|::classify_stored_effect_write(strong_eff) == 2u64);
+
+    // Multiple targets -> WeakWrite (1)
+    let weak_eff: |fi|::StoredEffectWriteInfo = |fi|::StoredEffectWriteInfo {
+        origin_count: 1u64,
+        all_keep_incoming: false,
+        any_keeps_incoming: false,
+        target_count: 2u64,
+        single_target_open_storage: true
+    };
+    assert_true(|fi|::classify_stored_effect_write(weak_eff) == 1u64);
+
+    // Authority transfer: BorrowedStorage allows non-reference parameter projection, blocks reference destination
+    let auth_view: |fi|::AuthorityTransferInput = |fi|::AuthorityTransferInput {
+        spatial: true,
+        strong: true,
+        slot_kind: 2u64,
+        destination_is_reference: false,
+        origin_kind: 0u64,
+        upgraded_mutability: false,
+        has_original_descriptor_path: true,
+        indirect: false,
+        has_window: false,
+        has_captured_at: false,
+        projection_is_empty: true,
+        within_region_enclosing: false,
+        native_enclosing: false
+    };
+    assert_true(|fi|::transfers_invocation_authority(auth_view));
+
+    let auth_ref_dest: |fi|::AuthorityTransferInput = |fi|::AuthorityTransferInput {
+        spatial: true,
+        strong: true,
+        slot_kind: 2u64,
+        destination_is_reference: true,
+        origin_kind: 0u64,
+        upgraded_mutability: false,
+        has_original_descriptor_path: true,
+        indirect: false,
+        has_window: false,
+        has_captured_at: false,
+        projection_is_empty: true,
+        within_region_enclosing: false,
+        native_enclosing: false
+    };
+    assert_true(!|fi|::transfers_invocation_authority(auth_ref_dest));
+
+    // Pure call escape clearing & copied field step resolution
+    let pure_call: |fi|::PureCallEscapeInput = |fi|::PureCallEscapeInput {
+        step_may_escape: true,
+        is_operation_owner: true,
+        is_direct_machine_target: true,
+        has_projected_none_argument: true,
+        has_result: false,
+        summary_is_unobserved: false,
+        summary_invalidates_contents: false,
+        summary_observed_effects_empty: true
+    };
+    assert_true(|fi|::clears_may_escape_for_pure_call(pure_call));
+
+    let copied_ok: |fi|::CopiedFieldStepInput = |fi|::CopiedFieldStepInput {
+        step_may_escape: true,
+        has_derivations: true,
+        has_contents_queries: true,
+        destination_has_unknown_contents: false,
+        has_storage_derivation: false,
+        has_projection: false,
+        all_targets_open_storage: true,
+        target_count: 1u64
+    };
+    assert_true(|fi|::can_resolve_copied_field_step(copied_ok));
+}

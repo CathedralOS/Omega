@@ -1,6 +1,9 @@
 use super::*;
 
 fn normalize_write_targets(targets: &mut Vec<StorageWriteTarget>) {
+    if targets.is_empty() {
+        return;
+    }
     for target in targets.iter_mut() {
         if let StorageWriteTarget::Storage(write) = target {
             write.path.truncate(
@@ -11,6 +14,9 @@ fn normalize_write_targets(targets: &mut Vec<StorageWriteTarget>) {
                     .count(),
             );
         }
+    }
+    if targets.len() <= 1 {
+        return;
     }
     targets.sort_unstable();
     let mut normalized: Vec<StorageWriteTarget> = Vec::with_capacity(targets.len());
@@ -73,9 +79,7 @@ impl<'a> DescriptorAnalysis<'a> {
         let mut current = Some(root_type);
         let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
         for segment in raw {
-            let owner = crate::exactly_one::exactly_one(self.replay.types.iter(), |decl| {
-                Some(decl.id) == current
-            })?;
+            let owner = self.replay.type_index.unique(current?)?;
             match segment {
                 terminal_psi::StructuralPathSegment::Field(identity) => {
                     let fields = match case_fields.take() {
@@ -206,6 +210,9 @@ impl<'a> DescriptorAnalysis<'a> {
             Vec<terminal_psi::StructuralPathSegment>,
         )>,
     ) -> Option<bool> {
+        if pending.is_empty() {
+            return Some(true);
+        }
         if let Some(captures) = self.local_reference_homes(machine, at, input) {
             let types = self.replay.types;
             let flow = self.replay.machine(machine)?;
@@ -493,7 +500,8 @@ impl<'a> DescriptorAnalysis<'a> {
         owner: DescriptorInvocationOwner,
         location: &DescriptorLocation,
     ) -> Result<Vec<DescriptorCallOrigin>, &'static str> {
-        self.replay
+        let machine = self
+            .replay
             .machine(identity)
             .ok_or("captured storage machine is absent or stale")?;
         self.replay
@@ -503,10 +511,6 @@ impl<'a> DescriptorAnalysis<'a> {
                     .detail()
                     .unwrap_or("captured storage snapshots could not be reconstructed")
             })?;
-        let machine = self
-            .replay
-            .machine(identity)
-            .ok_or("captured storage machine is absent or stale")?;
         let package_homes = self.opened_call_homes(identity, position, Some(owner));
         let state = self
             .replay

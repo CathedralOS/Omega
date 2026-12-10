@@ -1,0 +1,8 @@
+use replay_analysis_test.omg as ratest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_replay_analysis" };
+    _ = builder.tests.group::<|ratest|::PsiSemanticsReplayAnalysisTests::run>();
+}

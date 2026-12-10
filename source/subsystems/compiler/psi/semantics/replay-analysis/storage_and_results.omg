@@ -1,0 +1,377 @@
+// 1:1 Omega port of write-target normalization, local return backing
+// classification, and sorted prepared-flow cache from
+// `descriptors/replay/analysis/{storage_queries.rs, results.rs, analysis.rs}`.
+// Storage write target with up to 4 segments (kind: 0 = Field, 1 = Case, 2 = Index, 3 = Referent).
+public data WriteTarget [copy] {
+    root: u64;
+    len: u64;
+    kinds: [u64; 4];
+    ids: [u64; 4];
+}
+
+public data WriteTargetList [copy] {
+    len: u64;
+    items: [WriteTarget; 4];
+}
+
+public machine write_target_empty(
+) -> WriteTarget {
+    WriteTarget {
+        root: 0u64,
+        len: 0u64,
+        kinds: [0u64, 0u64, 0u64, 0u64],
+        ids: [0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    slot: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(slot == 0u64, val, arr[0u64]),
+        pick_u64(slot == 1u64, val, arr[1u64]),
+        pick_u64(slot == 2u64, val, arr[2u64]),
+        pick_u64(slot == 3u64, val, arr[3u64]),
+        pick_u64(slot == 4u64, val, arr[4u64]),
+        pick_u64(slot == 5u64, val, arr[5u64]),
+        pick_u64(slot == 6u64, val, arr[6u64]),
+        pick_u64(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+machine pick_wt(
+    cond: bool,
+    a: WriteTarget,
+    b: WriteTarget
+) -> WriteTarget {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_wt_4(
+    arr: [WriteTarget; 4],
+    slot: u64,
+    val: WriteTarget
+) -> [WriteTarget; 4] {
+    [
+        pick_wt(slot == 0u64, val, arr[0u64]),
+        pick_wt(slot == 1u64, val, arr[1u64]),
+        pick_wt(slot == 2u64, val, arr[2u64]),
+        pick_wt(slot == 3u64, val, arr[3u64])
+    ]
+}
+
+// Count leading Field (kind == 0) segments to widen sum-case payload paths.
+machine leading_field_count(
+    wt: WriteTarget,
+    idx: u64
+) -> u64
+    requires wt.len <= 4u64
+    requires idx <= wt.len
+    ensures result <= 4u64
+    terminates by wt.len - idx
+{
+    transition (idx < wt.len) {
+        false -> idx,
+        true -> {
+            transition (wt.kinds[idx] == 0u64) {
+                false -> idx,
+                true -> leading_field_count(wt, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine truncate_to_field_prefix(
+    wt: WriteTarget
+) -> WriteTarget
+    requires wt.len <= 4u64
+    ensures result.len <= 4u64
+{
+    let n: u64 = leading_field_count(wt, 0u64);
+    WriteTarget { root: wt.root, len: n, kinds: wt.kinds, ids: wt.ids }
+}
+
+machine wt_prefix_loop(
+    prior: WriteTarget,
+    other: WriteTarget,
+    idx: u64
+) -> bool
+    requires prior.len <= 4u64
+    requires other.len <= 4u64
+    requires prior.len <= other.len
+    requires idx <= prior.len
+    terminates by prior.len - idx
+{
+    transition (idx < prior.len) {
+        false -> true,
+        true -> {
+            transition (prior.kinds[idx] == other.kinds[idx] && prior.ids[idx] == other.ids[idx]) {
+                false -> false,
+                true -> wt_prefix_loop(prior, other, idx + 1u64)
+            }
+        }
+    }
+}
+
+// True if `prior` covers `other` (same root and field prefix of `other`).
+public machine write_target_contains(
+    prior: WriteTarget,
+    other: WriteTarget
+) -> bool
+    requires prior.len <= 4u64
+    requires other.len <= 4u64
+{
+    transition (prior.root != other.root || prior.len > other.len) {
+        true -> false,
+        false -> wt_prefix_loop(prior, other, 0u64)
+    }
+}
+
+// Mirrors `normalize_write_targets` on an already-sorted list of write targets
+// (truncates to field prefixes and removes entries covered by an earlier prefix).
+machine normalize_dedup_loop(
+    src: WriteTargetList,
+    idx: u64,
+    out_arr: [WriteTarget; 4],
+    out_len: u64
+) -> WriteTargetList
+    requires src.len <= 4u64
+    requires idx <= src.len
+    requires out_len <= idx
+    ensures result.len <= 4u64
+    terminates by src.len - idx
+{
+    transition (idx < src.len) {
+        false -> WriteTargetList { len: out_len, items: out_arr },
+        true -> {
+            let raw: WriteTarget = src.items[idx];
+            transition (raw.len <= 4u64) {
+                false -> WriteTargetList { len: out_len, items: out_arr },
+                true -> {
+                    let cur: WriteTarget = truncate_to_field_prefix(raw);
+                    transition (out_len == 0u64) {
+                        true -> {
+                            let next_arr: [WriteTarget; 4] = set_wt_4(out_arr, 0u64, cur);
+                            normalize_dedup_loop(src, idx + 1u64, next_arr, 1u64)
+                        },
+                        false -> {
+                            let prev: WriteTarget = out_arr[out_len - 1u64];
+                            transition (prev.len <= 4u64) {
+                                false -> WriteTargetList { len: out_len, items: out_arr },
+                                true -> {
+                                    transition (write_target_contains(prev, cur)) {
+                                        true -> normalize_dedup_loop(src, idx + 1u64, out_arr, out_len),
+                                        false -> {
+                                            let next_arr: [WriteTarget; 4] = set_wt_4(out_arr, out_len, cur);
+                                            normalize_dedup_loop(src, idx + 1u64, next_arr, out_len + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine normalize_sorted_write_targets(
+    src: WriteTargetList
+) -> WriteTargetList
+    requires src.len <= 4u64
+    ensures result.len <= 4u64
+{
+    transition (src.len == 0u64) {
+        true -> src,
+        false -> {
+            let empty: WriteTarget = write_target_empty();
+            normalize_dedup_loop(src, 0u64, [empty, empty, empty, empty], 0u64)
+        }
+    }
+}
+
+// LocalReturnBacking classification mirroring `results.rs`:
+// 0 = Unobserved, 1 = Alternative, 2 = EveryReturn.
+public data ReturnSlotObservation [copy] {
+    any_local: bool;
+    all_local_nonempty: bool;
+}
+
+public machine classify_local_return_backing(
+    return_count: u64,
+    obs: [ReturnSlotObservation; 4]
+) -> u64
+    requires return_count <= 4u64
+{
+    transition (return_count == 0u64) {
+        true -> 0u64,
+        false -> local_backing_loop(return_count, obs, 0u64, false, true)
+    }
+}
+
+machine local_backing_loop(
+    return_count: u64,
+    obs: [ReturnSlotObservation; 4],
+    idx: u64,
+    any_local: bool,
+    every_return: bool
+) -> u64
+    requires return_count <= 4u64
+    requires idx <= return_count
+    terminates by return_count - idx
+{
+    transition (idx < return_count) {
+        false -> {
+            transition (every_return) {
+                true -> 2u64,
+                false -> {
+                    transition (any_local) {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+                }
+            }
+        },
+        true -> {
+            let cur: ReturnSlotObservation = obs[idx];
+            local_backing_loop(return_count, obs, idx + 1u64, any_local || cur.any_local, every_return && cur.all_local_nonempty)
+        }
+    }
+}
+
+// Sorted per-machine prepared-flow cache mirroring `install_prepared_flow` in `analysis.rs`.
+public data PreparedFlowCache [copy] {
+    len: u64;
+    ids: [u64; 8];
+    handles: [u64; 8];
+}
+
+public machine flow_cache_empty(
+) -> PreparedFlowCache
+    ensures result.len == 0u64
+{
+    PreparedFlowCache {
+        len: 0u64,
+        ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        handles: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+machine cache_find_pos(
+    cache: PreparedFlowCache,
+    id: u64,
+    idx: u64
+) -> u64
+    requires cache.len <= 8u64
+    requires idx <= cache.len
+    terminates by cache.len - idx
+{
+    transition (idx < cache.len) {
+        false -> idx,
+        true -> {
+            transition (cache.ids[idx] >= id) {
+                true -> idx,
+                false -> cache_find_pos(cache, id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine cache_shift_insert(
+    ids: [u64; 8],
+    handles: [u64; 8],
+    pos: u64,
+    id: u64,
+    handle: u64,
+    cursor: u64,
+    len: u64
+) -> PreparedFlowCache
+    requires len < 8u64
+    requires pos <= len
+    requires cursor <= len
+    ensures result.len == len + 1u64
+    terminates by cursor
+{
+    transition (cursor > pos) {
+        false -> {
+            let next_ids: [u64; 8] = set_u64_8(ids, pos, id);
+            let next_handles: [u64; 8] = set_u64_8(handles, pos, handle);
+            PreparedFlowCache { len: len + 1u64, ids: next_ids, handles: next_handles }
+        },
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            let next_ids: [u64; 8] = set_u64_8(ids, cursor, ids[prev]);
+            let next_handles: [u64; 8] = set_u64_8(handles, cursor, handles[prev]);
+            cache_shift_insert(next_ids, next_handles, pos, id, handle, prev, len)
+        }
+    }
+}
+
+public machine install_prepared_flow(
+    cache: PreparedFlowCache,
+    id: u64,
+    handle: u64
+) -> PreparedFlowCache
+    requires cache.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition (cache.len == 0u64) {
+        true -> {
+            let next_ids: [u64; 8] = set_u64_8(cache.ids, 0u64, id);
+            let next_handles: [u64; 8] = set_u64_8(cache.handles, 0u64, handle);
+            PreparedFlowCache { len: 1u64, ids: next_ids, handles: next_handles }
+        },
+        false -> {
+            let last_idx: u64 = cache.len - 1u64;
+            transition (cache.ids[last_idx] < id) {
+                true -> {
+                    transition (cache.len < 8u64) {
+                        false -> cache,
+                        true -> {
+                            let next_ids: [u64; 8] = set_u64_8(cache.ids, cache.len, id);
+                            let next_handles: [u64; 8] = set_u64_8(cache.handles, cache.len, handle);
+                            PreparedFlowCache { len: cache.len + 1u64, ids: next_ids, handles: next_handles }
+                        }
+                    }
+                },
+                false -> {
+                    let pos: u64 = cache_find_pos(cache, id, 0u64);
+                    transition (pos < cache.len) {
+                        false -> cache,
+                        true -> {
+                            transition (cache.ids[pos] == id) {
+                                true -> {
+                                    let next_handles: [u64; 8] = set_u64_8(cache.handles, pos, handle);
+                                    PreparedFlowCache { len: cache.len, ids: cache.ids, handles: next_handles }
+                                },
+                                false -> {
+                                    transition (cache.len < 8u64) {
+                                        false -> cache,
+                                        true -> cache_shift_insert(cache.ids, cache.handles, pos, id, handle, cache.len, cache.len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

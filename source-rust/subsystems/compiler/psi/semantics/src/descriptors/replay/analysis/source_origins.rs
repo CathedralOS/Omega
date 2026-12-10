@@ -235,7 +235,10 @@ impl<'a> DescriptorAnalysis<'a> {
                         else {
                             return None;
                         };
-                        if !terminal_psi::find_structural_type(types, *structural_type)?
+                        if !self
+                            .replay
+                            .type_index
+                            .find(*structural_type)?
                             .shape
                             .is_shared_readable_byte_view()
                         {
@@ -485,7 +488,7 @@ impl<'a> DescriptorAnalysis<'a> {
             }
             DescriptorSourceOrigin::IncomingContents { query, projection } => {
                 let (position, _, root_type) = self.replay.parameter(callee, query.root)?;
-                let tip = query.selected_type(self.replay.types, root_type)?;
+                let tip = query.selected_type_indexed(&self.replay.type_index, root_type)?;
                 DescriptorStoredOrigin::IncomingContents {
                     position,
                     steps: query.steps.clone(),

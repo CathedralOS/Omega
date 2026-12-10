@@ -265,18 +265,21 @@ impl<'a> DescriptorAnalysis<'a> {
             // passed in stays live for as long as that slot is used.
             // lifetimes.md, "Carried-loan transport": an unresolved
             // selection "conservatively retains all possible sources".
-            let unknown = if summary.result.is_unobserved() {
-                self.replay
-                    .slot_kind
-                    .owned_slots_indexed(&self.replay.type_index, result.root, result_type)
-                    .ok_or_else(incomplete_step)?
-                    .into_iter()
-                    .map(|slot| slot.path)
-                    .collect::<Vec<_>>()
-            } else {
-                summary.result.unknown().to_vec()
-            };
-            for path in &unknown {
+            let unknown: std::borrow::Cow<'_, [Vec<DescriptorPathSegment>]> =
+                if summary.result.is_unobserved() {
+                    std::borrow::Cow::Owned(
+                        self.replay
+                            .slot_kind
+                            .owned_slots_indexed(&self.replay.type_index, result.root, result_type)
+                            .ok_or_else(incomplete_step)?
+                            .into_iter()
+                            .map(|slot| slot.path)
+                            .collect(),
+                    )
+                } else {
+                    std::borrow::Cow::Borrowed(summary.result.unknown())
+                };
+            for path in unknown.iter() {
                 let mut destination = result.clone();
                 destination.path.extend_from_slice(path);
                 let destination = canonical(&destination)?;
@@ -599,8 +602,10 @@ impl<'a> DescriptorAnalysis<'a> {
             });
             step.definitions.extend(strong_outputs);
             step.definitions.extend(aliases);
-            step.definitions.sort_unstable();
-            step.definitions.dedup();
+            if step.definitions.len() > 1 {
+                step.definitions.sort_unstable();
+                step.definitions.dedup();
+            }
         }
         Ok(())
     }
