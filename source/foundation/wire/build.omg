@@ -1,3 +1,8 @@
-machine build(builder: @mutable BuildPlan) {
+use wire_test.omg as wt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Package { name: "wire" };
+    _ = builder.tests.group::<|wt|::WireTests::run, |wt|::with_wire_bufs>();
 }

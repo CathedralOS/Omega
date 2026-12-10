@@ -1,0 +1,310 @@
+// Bounded little-endian byte cursor for wire decoders.
+// Mirrors `source-rust/foundation/wire/src/cursor.rs` 1:1: fixed-width reads
+// advance `offset` only after every required byte is present; `counted` divides
+// remaining bytes by minimum element width without multiplying an untrusted count.
+
+use codec_bytes.omg as cb;
+
+public const TAKE_OK: u8 = 0;
+public const TAKE_TRUNCATED: u8 = 1;
+public const TAKE_LENGTH_OVERFLOW: u8 = 2;
+
+public const HEADER_OK: u8 = 0;
+public const HEADER_TRUNCATED: u8 = 1;
+public const HEADER_WRONG_MAGIC: u8 = 2;
+public const HEADER_UNSUPPORTED_VERSION: u8 = 3;
+
+public data Cursor [copy] {
+    offset: u64;
+}
+
+public data TakeRangeResult [copy] {
+    ok: bool;
+    start: u64;
+    end: u64;
+}
+
+public data ReadU8Result [copy] {
+    ok: bool;
+    value: u8;
+}
+
+public data ReadU16Result [copy] {
+    ok: bool;
+    value: u16;
+}
+
+public data ReadU32Result [copy] {
+    ok: bool;
+    value: u32;
+}
+
+public data ReadU64Result [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public data ReadI32Result [copy] {
+    ok: bool;
+    value: i32;
+}
+
+public data ReadI64Result [copy] {
+    ok: bool;
+    value: i64;
+}
+
+public data LengthResult [copy] {
+    status: u8;
+    value: u64;
+}
+
+public data HeaderResult [copy] {
+    status: u8;
+    found_version: u32;
+}
+
+public machine cursor_new(
+) -> Cursor {
+    Cursor { offset: 0 }
+}
+
+public machine cursor_remaining(
+    encoded: @[u8],
+    cursor: @Cursor
+) -> u64 {
+    match encoded.length >= cursor.offset {
+        true -> encoded.length - cursor.offset,
+        _ -> 0
+    }
+}
+
+public machine cursor_take(
+    encoded: @[u8],
+    cursor: @mutable Cursor,
+    count: u64
+) -> TakeRangeResult {
+    let start: u64 = cursor.offset;
+    match start <= encoded.length {
+        true -> {
+            let rem: u64 = encoded.length - start;
+            match count <= rem {
+                true -> {
+                    let end: u64 = start + count;
+                    cursor.offset = end;
+                    TakeRangeResult { ok: true, start: start, end: end }
+                },
+                _ -> TakeRangeResult { ok: false, start: 0, end: 0 }
+            }
+        },
+        _ -> TakeRangeResult { ok: false, start: 0, end: 0 }
+    }
+}
+
+public machine cursor_byte(
+    encoded: @[u8],
+    cursor: @mutable Cursor
+) -> ReadU8Result {
+    match cursor.offset < encoded.length {
+        true -> {
+            let p: u64 = cursor.offset;
+            let b: u8 = encoded[p];
+            cursor.offset = p + 1;
+            ReadU8Result { ok: true, value: b }
+        },
+        _ -> ReadU8Result { ok: false, value: 0u8 }
+    }
+}
+
+public machine cursor_u16(
+    encoded: @[u8],
+    cursor: @mutable Cursor
+) -> ReadU16Result {
+    let start: u64 = cursor.offset;
+    match encoded.length >= 2 && start <= encoded.length - 2 {
+        true -> {
+            let r: |cb|::OptU16 = |cb|::u16_at(encoded, start);
+            match r.some {
+                true -> {
+                    cursor.offset = start + 2;
+                    ReadU16Result { ok: true, value: r.value }
+                },
+                _ -> ReadU16Result { ok: false, value: 0u16 }
+            }
+        },
+        _ -> ReadU16Result { ok: false, value: 0u16 }
+    }
+}
+
+public machine cursor_u32(
+    encoded: @[u8],
+    cursor: @mutable Cursor
+) -> ReadU32Result {
+    let start: u64 = cursor.offset;
+    match encoded.length >= 4 && start <= encoded.length - 4 {
+        true -> {
+            let r: |cb|::OptU32 = |cb|::u32_at(encoded, start);
+            match r.some {
+                true -> {
+                    cursor.offset = start + 4;
+                    ReadU32Result { ok: true, value: r.value }
+                },
+                _ -> ReadU32Result { ok: false, value: 0u32 }
+            }
+        },
+        _ -> ReadU32Result { ok: false, value: 0u32 }
+    }
+}
+
+public machine cursor_u64(
+    encoded: @[u8],
+    cursor: @mutable Cursor
+) -> ReadU64Result {
+    let start: u64 = cursor.offset;
+    match encoded.length >= 8 && start <= encoded.length - 8 {
+        true -> {
+            let r: |cb|::OptU64 = |cb|::u64_at(encoded, start);
+            match r.some {
+                true -> {
+                    cursor.offset = start + 8;
+                    ReadU64Result { ok: true, value: r.value }
+                },
+                _ -> ReadU64Result { ok: false, value: 0u64 }
+            }
+        },
+        _ -> ReadU64Result { ok: false, value: 0u64 }
+    }
+}
+
+public machine cursor_i32(
+    encoded: @[u8],
+    cursor: @mutable Cursor
+) -> ReadI32Result {
+    let r: ReadU32Result = cursor_u32(encoded, cursor);
+    match r.ok {
+        true -> {
+            let enc: [u8; 4] = |cb|::u32_to_le_bytes(r.value);
+            ReadI32Result {
+                ok: true,
+                value: |cb|::i32_from_le_bytes(enc[0], enc[1], enc[2], enc[3])
+            }
+        },
+        _ -> ReadI32Result { ok: false, value: 0i32 }
+    }
+}
+
+public machine cursor_i64(
+    encoded: @[u8],
+    cursor: @mutable Cursor
+) -> ReadI64Result {
+    let r: ReadU64Result = cursor_u64(encoded, cursor);
+    match r.ok {
+        true -> {
+            let enc: [u8; 8] = |cb|::u64_to_le_bytes(r.value);
+            ReadI64Result {
+                ok: true,
+                value: |cb|::i64_from_le_bytes(enc[0], enc[1], enc[2], enc[3], enc[4], enc[5], enc[6], enc[7])
+            }
+        },
+        _ -> ReadI64Result { ok: false, value: 0i64 }
+    }
+}
+
+// Reads a u32 count and checks it against `remaining() / width` without
+// multiplying an untrusted count. Consumes the count even when truncated.
+public machine cursor_counted(
+    encoded: @[u8],
+    cursor: @mutable Cursor,
+    width: u64
+) -> ReadU64Result {
+    match width == 0 {
+        true -> ReadU64Result { ok: false, value: 0 },
+        _ -> read_checked(encoded, cursor, width)
+    }
+
+    machine read_checked(
+        encoded: @[u8],
+        cursor: @mutable Cursor,
+        width: u64
+    ) -> ReadU64Result
+        requires width > 0
+    {
+        let r: ReadU32Result = cursor_u32(encoded, cursor);
+        match r.ok {
+            true -> {
+                let count: u64 = r.value as u64;
+                let max_count: u64 = cursor_remaining(encoded, cursor) / width;
+                match count <= max_count {
+                    true -> ReadU64Result { ok: true, value: count },
+                    _ -> ReadU64Result { ok: false, value: 0 }
+                }
+            },
+            _ -> ReadU64Result { ok: false, value: 0 }
+        }
+    }
+}
+
+public machine cursor_length(
+    encoded: @[u8],
+    cursor: @mutable Cursor
+) -> LengthResult {
+    let r: ReadU64Result = cursor_u64(encoded, cursor);
+    match r.ok {
+        true -> LengthResult { status: TAKE_OK, value: r.value },
+        _ -> LengthResult { status: TAKE_TRUNCATED, value: 0 }
+    }
+}
+
+public machine decode_header(
+    encoded: @[u8],
+    cursor: @mutable Cursor,
+    magic: @[u8; 8],
+    expected_version: u32
+) -> HeaderResult
+    terminates?
+{
+    let take_r: TakeRangeResult = cursor_take(encoded, cursor, 8);
+    match take_r.ok && take_r.start <= take_r.end && take_r.end <= encoded.length && take_r.end - take_r.start == 8 {
+        true -> check_magic(encoded, cursor, take_r.start, take_r.end, magic, expected_version, 0),
+        _ -> HeaderResult { status: HEADER_TRUNCATED, found_version: 0u32 }
+    }
+
+    machine check_magic(
+        encoded: @[u8],
+        cursor: @mutable Cursor,
+        pos: u64,
+        end: u64,
+        magic: @[u8; 8],
+        expected_version: u32,
+        i: u64
+    ) -> HeaderResult
+        requires pos <= end && end <= encoded.length
+        requires i <= 8
+        terminates?
+    {
+        transition i < 8 && pos < end {
+            true ->
+                match encoded[pos] == magic[i] {
+                    true -> check_magic(encoded, cursor, pos + 1, end, magic, expected_version, i + 1),
+                    _ -> HeaderResult { status: HEADER_WRONG_MAGIC, found_version: 0u32 }
+                },
+            _ -> check_version(encoded, cursor, expected_version)
+        }
+    }
+
+    machine check_version(
+        encoded: @[u8],
+        cursor: @mutable Cursor,
+        expected_version: u32
+    ) -> HeaderResult {
+        let vr: ReadU32Result = cursor_u32(encoded, cursor);
+        match vr.ok {
+            true ->
+                match vr.value == expected_version {
+                    true -> HeaderResult { status: HEADER_OK, found_version: vr.value },
+                    _ -> HeaderResult { status: HEADER_UNSUPPORTED_VERSION, found_version: vr.value }
+                },
+            _ -> HeaderResult { status: HEADER_TRUNCATED, found_version: 0u32 }
+        }
+    }
+}

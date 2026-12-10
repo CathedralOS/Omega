@@ -15,29 +15,35 @@ impl Fnv1a {
         Self(state)
     }
 
+    #[inline]
     pub fn byte(&mut self, byte: u8) {
         self.0 ^= u64::from(byte);
         self.0 = self.0.wrapping_mul(Self::PRIME);
     }
 
+    #[inline]
     pub fn flag(&mut self, value: bool) {
         self.byte(u8::from(value));
     }
 
+    #[inline]
     pub fn bytes(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.byte(*byte);
+        for &byte in bytes {
+            self.byte(byte);
         }
     }
 
+    #[inline]
     pub fn u16(&mut self, value: u16) {
         self.bytes(&value.to_le_bytes());
     }
 
+    #[inline]
     pub fn u32(&mut self, value: u32) {
         self.bytes(&value.to_le_bytes());
     }
 
+    #[inline]
     pub fn u64(&mut self, value: u64) {
         self.bytes(&value.to_le_bytes());
     }
