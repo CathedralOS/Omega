@@ -1,0 +1,258 @@
+// Minimal Windows x86-64 PE32+ DLL emitter (`omega_host.dll`) exporting
+// `inet_lnaof` and `inet_makeaddr` from pre-encoded machine code.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/windows_provider.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use headers.omg as hdr;
+
+public const PROVIDER_RDATA_LEN: u64 = 100u64;
+public const PROVIDER_RDATA_RAW_LEN: u64 = 512u64;
+public const PROVIDER_IMAGE_BASE: u64 = 6442450944u64; // 0x1_8000_0000
+
+public data ProviderEmitResult [copy] {
+    ok: bool;
+    bytes_written: u64;
+    rdata_file_off: u64;
+}
+
+machine zero_range(
+    dst: @mutable [u8],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= dst.length
+    reaches none
+{
+    loop (dst, start, end)
+
+    machine loop(
+        dst: @mutable [u8],
+        i: u64,
+        end: u64
+    )
+        requires i <= end && end <= dst.length
+        reaches none
+        terminates by end - i
+    {
+        transition i < end {
+            true -> {
+                dst[i] = 0u8;
+                loop (dst, i + 1u64, end)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine copy_at(
+    src: @[u8],
+    dst: @mutable [u8],
+    pos: u64
+)
+    requires src.length <= dst.length && pos <= dst.length - src.length
+    reaches none
+{
+    loop (src, dst, pos, 0u64)
+
+    machine loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        dst_pos: u64,
+        i: u64
+    )
+        requires i <= src.length && dst_pos <= dst.length
+        reaches none
+        terminates by src.length - i
+    {
+        transition i < src.length && dst_pos < dst.length {
+            true -> {
+                dst[dst_pos] = src[i];
+                loop (src, dst, dst_pos + 1u64, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine put_u16(
+    dst: @mutable [u8],
+    off: u64,
+    v: u16
+)
+    requires dst.length >= 2u64 && off <= dst.length - 2u64
+    reaches none
+{
+    let b: [u8; 2] = |cb|::u16_to_le_bytes(v);
+    dst[off] = b[0];
+    dst[off + 1u64] = b[1];
+}
+
+machine put_u32(
+    dst: @mutable [u8],
+    off: u64,
+    v: u32
+)
+    requires dst.length >= 4u64 && off <= dst.length - 4u64
+    reaches none
+{
+    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
+    dst[off] = b[0];
+    dst[off + 1u64] = b[1];
+    dst[off + 2u64] = b[2];
+    dst[off + 3u64] = b[3];
+}
+
+machine put_u64(
+    dst: @mutable [u8],
+    off: u64,
+    v: u64
+)
+    requires dst.length >= 8u64 && off <= dst.length - 8u64
+    reaches none
+{
+    let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
+    dst[off] = b[0];
+    dst[off + 1u64] = b[1];
+    dst[off + 2u64] = b[2];
+    dst[off + 3u64] = b[3];
+    dst[off + 4u64] = b[4];
+    dst[off + 5u64] = b[5];
+    dst[off + 6u64] = b[6];
+    dst[off + 7u64] = b[7];
+}
+
+machine write_section_raw(
+    pe: @mutable [u8],
+    off: u64,
+    name: @[u8],
+    virtual_size: u32,
+    virtual_address: u32,
+    raw_size: u32,
+    raw_pointer: u32,
+    flags: u32
+)
+    requires name.length == 8u64 && pe.length >= 40u64 && off <= pe.length - 40u64
+    reaches none
+{
+    pe[off] = name[0];
+    pe[off + 1u64] = name[1];
+    pe[off + 2u64] = name[2];
+    pe[off + 3u64] = name[3];
+    pe[off + 4u64] = name[4];
+    pe[off + 5u64] = name[5];
+    pe[off + 6u64] = name[6];
+    pe[off + 7u64] = name[7];
+    put_u32(pe, off + 8u64, virtual_size);
+    put_u32(pe, off + 12u64, virtual_address);
+    put_u32(pe, off + 16u64, raw_size);
+    put_u32(pe, off + 20u64, raw_pointer);
+    put_u32(pe, off + 36u64, flags);
+}
+
+// Emits `omega_host.dll` into `out` from pre-encoded `make_bytes` (`inet_makeaddr`)
+// and `host_bytes` (`inet_lnaof`). Mirrors `emit_windows_internet_provider`.
+public machine emit_windows_internet_provider(
+    make_bytes: @[u8],
+    host_bytes: @[u8],
+    out: @mutable [u8]
+) -> ProviderEmitResult
+    ensures result.bytes_written <= out.length
+    reaches none
+{
+    match make_bytes.length > 4096u64 || host_bytes.length > 4096u64 {
+        true -> ProviderEmitResult { ok: false, bytes_written: 0u64, rdata_file_off: 0u64 },
+        false -> {
+            let text_len: u64 = make_bytes.length + host_bytes.length;
+            let text_rva_make: u32 = 4096u32;
+            let text_rva_host: u32 = 4096u32 + (make_bytes.length as u32);
+            let rem: u64 = text_len % 512u64;
+            let text_raw_len: u64 = match rem == 0u64 {
+                true -> text_len,
+                false -> text_len + (512u64 - rem)
+            };
+            let rdata_file_off: u64 = 512u64 + text_raw_len;
+            let total_size: u64 = rdata_file_off + PROVIDER_RDATA_RAW_LEN;
+            match total_size > out.length || 512u64 + text_len > out.length || make_bytes.length > out.length || 512u64 > out.length - make_bytes.length {
+                true -> ProviderEmitResult { ok: false, bytes_written: 0u64, rdata_file_off: 0u64 },
+                false -> {
+                    zero_range(out, 0u64, total_size);
+                    // DOS + PE + COFF + Optional + 2 section headers (0x000..0x200).
+                    out[0] = 77u8; // 'M'
+                    out[1] = 90u8; // 'Z'
+                    put_u32(out, 60u64, 128u32);
+                    copy_at("PE\0\0", out, 128u64);
+                    put_u16(out, 132u64, |hdr|::IMAGE_FILE_MACHINE_AMD64);
+                    put_u16(out, 134u64, 2u16);
+                    put_u16(out, 148u64, 240u16);
+                    put_u16(out, 150u64, |hdr|::FILE_CHAR_DLL);
+                    let opt: u64 = 152u64;
+                    put_u16(out, opt, |hdr|::PE32_PLUS_MAGIC);
+                    out[opt + 2u64] = 14u8;
+                    put_u32(out, opt + 4u64, text_raw_len as u32);
+                    put_u32(out, opt + 8u64, PROVIDER_RDATA_RAW_LEN as u32);
+                    put_u32(out, opt + 20u64, 4096u32);
+                    put_u64(out, opt + 24u64, PROVIDER_IMAGE_BASE);
+                    put_u32(out, opt + 32u64, 4096u32);
+                    put_u32(out, opt + 36u64, 512u32);
+                    put_u16(out, opt + 40u64, 6u16);
+                    put_u16(out, opt + 48u64, 6u16);
+                    put_u32(out, opt + 56u64, 12288u32); // 0x3000
+                    put_u32(out, opt + 60u64, 512u32);
+                    put_u16(out, opt + 68u64, 3u16);
+                    put_u16(out, opt + 70u64, 352u16); // 0x0160
+                    put_u64(out, opt + 72u64, 1048576u64);
+                    put_u64(out, opt + 80u64, 4096u64);
+                    put_u64(out, opt + 88u64, 1048576u64);
+                    put_u64(out, opt + 96u64, 4096u64);
+                    put_u32(out, opt + 108u64, 16u32);
+                    put_u32(out, opt + 112u64, 8192u32); // 0x2000
+                    put_u32(out, opt + 116u64, PROVIDER_RDATA_LEN as u32);
+
+                    write_section_raw(out, 392u64, ".text\0\0\0", text_len as u32, 4096u32, text_raw_len as u32, 512u32, |hdr|::SEC_CHAR_TEXT);
+                    write_section_raw(
+                        out,
+                        432u64,
+                        ".rdata\0\0",
+                        PROVIDER_RDATA_LEN as u32,
+                        8192u32,
+                        PROVIDER_RDATA_RAW_LEN as u32,
+                        rdata_file_off as u32,
+                        |hdr|::SEC_CHAR_RDATA
+                    );
+
+                    // .text payload (0x200..0x200 + text_len).
+                    copy_at(make_bytes, out, 512u64);
+                    copy_at(host_bytes, out, 512u64 + make_bytes.length);
+
+                    // .rdata export directory (rdata_file_off..rdata_file_off + 100).
+                    // names_off=48, ordinals_off=56, str_lna=60 (11B), str_make=71 (14B), str_dll=85 (15B) -> 100B.
+                    let rd: u64 = rdata_file_off;
+                    put_u32(out, rd + 12u64, 8192u32 + 85u32); // dll name RVA
+                    put_u32(out, rd + 16u64, 1u32); // ordinal base
+                    put_u32(out, rd + 20u64, 2u32); // number of functions
+                    put_u32(out, rd + 24u64, 2u32); // number of names
+                    put_u32(out, rd + 28u64, 8192u32 + 40u32); // address table RVA
+                    put_u32(out, rd + 32u64, 8192u32 + 48u32); // name pointer table RVA
+                    put_u32(out, rd + 36u64, 8192u32 + 56u32); // ordinal table RVA
+                    put_u32(out, rd + 40u64, text_rva_host);
+                    put_u32(out, rd + 44u64, text_rva_make);
+                    put_u32(out, rd + 48u64, 8192u32 + 60u32);
+                    put_u32(out, rd + 52u64, 8192u32 + 71u32);
+                    put_u16(out, rd + 56u64, 0u16);
+                    put_u16(out, rd + 58u64, 1u16);
+                    copy_at("inet_lnaof\0", out, rd + 60u64);
+                    copy_at("inet_makeaddr\0", out, rd + 71u64);
+                    copy_at("omega_host.dll\0", out, rd + 85u64);
+
+                    ProviderEmitResult {
+                        ok: true,
+                        bytes_written: total_size,
+                        rdata_file_off: rdata_file_off
+                    }
+                }
+            }
+        }
+    }
+}
