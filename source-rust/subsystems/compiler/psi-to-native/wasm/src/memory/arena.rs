@@ -1,4 +1,4 @@
-﻿//! Linear memory arena, null guard, static data allocation, shadow stack, and heap cursor.
+//! Linear memory arena, null guard, static data allocation, shadow stack, and heap cursor.
 //!
 //! Memory map (`wasm32` / `wasm64`, per SPEC.md Â§6.2):
 //! - `0x0000..0x0400` : null guard region (unmapped/zero-init trap guard)
@@ -7,8 +7,6 @@
 //!   (`global 0 $__stack_pointer` initialized to `__stack_base`)
 //! - `__heap_base..` : `align_up(__stack_base, 65536)` initial heap cursor
 //!   (`global 1 $__heap_cursor` initialized to `__heap_base`)
-
-use std::collections::BTreeMap;
 
 use crate::wasm::codec::{ConstExpr, DataSegment, Global, GlobalType, Limits, MemoryType, ValType};
 use target::WASM_SHADOW_STACK_RESERVE_BYTES;
@@ -29,7 +27,7 @@ pub struct MemoryArena {
     pub is_shared: bool,
     pub max_pages: Option<u64>,
     static_bytes: Vec<u8>,
-    interned_blobs: BTreeMap<Vec<u8>, u64>,
+    interned_blobs: Vec<(Vec<u8>, u64)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +50,7 @@ impl MemoryArena {
             is_shared,
             max_pages,
             static_bytes: Vec::new(),
-            interned_blobs: BTreeMap::new(),
+            interned_blobs: Vec::new(),
         }
     }
 
@@ -67,11 +65,19 @@ impl MemoryArena {
     /// Allocates or deduplicates immutable static bytes starting at `0x0400`.
     pub fn intern_static(&mut self, bytes: &[u8], align: u64) -> u64 {
         let align = align.max(1);
-        if align <= 16
-            && let Some(&addr) = self.interned_blobs.get(bytes)
-            && addr % align == 0
-        {
-            return addr;
+        let lookup = if align <= 16 {
+            Some(
+                self.interned_blobs
+                    .binary_search_by(|(existing, _)| existing.as_slice().cmp(bytes)),
+            )
+        } else {
+            None
+        };
+        if let Some(Ok(idx)) = lookup {
+            let addr = self.interned_blobs[idx].1;
+            if addr.is_multiple_of(align) {
+                return addr;
+            }
         }
         let cur = NULL_GUARD_END + self.static_bytes.len() as u64;
         let aligned = align_up(cur, align);
@@ -80,8 +86,9 @@ impl MemoryArena {
             self.static_bytes.resize(self.static_bytes.len() + pad, 0);
         }
         self.static_bytes.extend_from_slice(bytes);
-        if align <= 16 {
-            self.interned_blobs.entry(bytes.to_vec()).or_insert(aligned);
+        if let Some(Err(insert_at)) = lookup {
+            self.interned_blobs
+                .insert(insert_at, (bytes.to_vec(), aligned));
         }
         aligned
     }

@@ -1,0 +1,8 @@
+use wasm_test.omg as wtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_wasm" };
+    _ = builder.tests.group::<|wtest|::WasmTests::run, |wtest|::with_wasm_bufs>();
+}

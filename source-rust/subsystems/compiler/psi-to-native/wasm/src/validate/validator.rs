@@ -1,4 +1,4 @@
-﻿//! In-process structural & stack-type `.wasm` binary validator.
+//! In-process structural & stack-type `.wasm` binary validator.
 //!
 //! Validates every emitted `.wasm` byte stream directly before publication:
 //! - Magic header & version
@@ -10,7 +10,6 @@
 //! - Exact import equality against `AdmittedNativeProviders` (zero ambient imports)
 
 use core::fmt;
-use std::collections::HashSet;
 
 use crate::wasm::codec::leb128::{
     CodecError, decode_i32, decode_i33, decode_i64, decode_name, decode_u32, decode_u64,
@@ -671,14 +670,17 @@ fn decode_export_section(
     base_off: usize,
 ) -> Result<(), ValidationError> {
     let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
-    let mut names = HashSet::new();
+    let mut names: Vec<&str> = Vec::with_capacity((count as usize).min(256));
     for _ in 0..count {
         let name = decode_name(bytes, pos).map_err(|e| with_off(base_off, e))?;
-        if !names.insert(name.to_string()) {
-            return Err(ValidationError::new(
-                base_off + *pos,
-                format!("duplicate export name `{name}`"),
-            ));
+        match names.binary_search(&name) {
+            Ok(_) => {
+                return Err(ValidationError::new(
+                    base_off + *pos,
+                    format!("duplicate export name `{name}`"),
+                ));
+            }
+            Err(insert_at) => names.insert(insert_at, name),
         }
         let kind_b = read_u8(bytes, pos, base_off)?;
         let idx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
