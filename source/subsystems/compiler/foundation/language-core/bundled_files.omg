@@ -1,0 +1,270 @@
+// 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/bundled_files.rs`.
+// Package-relative identities of the 47 bundled core library files and 5 Build companion files.
+
+public const BUNDLED_FILE_COUNT: u64 = 47u64;
+
+public const BF_CORE_ACCESS: u8 = 0u8;
+public const BF_CORE_ACTIVATION: u8 = 1u8;
+public const BF_CORE_ASSEMBLY: u8 = 2u8;
+public const BF_CORE_ASSEMBLY_MODEL: u8 = 3u8;
+public const BF_CORE_ASSEMBLY_PACKED_INTEGER: u8 = 4u8;
+public const BF_CORE_ATOMIC: u8 = 5u8;
+public const BF_CORE_BYTE_OBSERVATION: u8 = 6u8;
+public const BF_CORE_CODE_LAYOUT: u8 = 7u8;
+public const BF_CORE_CODE_SEGMENT: u8 = 8u8;
+public const BF_CORE_CONTENT: u8 = 9u8;
+public const BF_CORE_DATA_SEGMENT: u8 = 10u8;
+public const BF_CORE_EQUALITY: u8 = 11u8;
+public const BF_CORE_EXTENT: u8 = 12u8;
+public const BF_CORE_EXTERNAL_BINDING: u8 = 13u8;
+public const BF_CORE_FILESYSTEM_AUTHORITY: u8 = 14u8;
+public const BF_CORE_FIXED_VEC: u8 = 15u8;
+public const BF_CORE_FLOAT_FORMAT: u8 = 16u8;
+public const BF_CORE_FLOAT_MEANING: u8 = 17u8;
+public const BF_CORE_FLOAT_OPERATIONS: u8 = 18u8;
+public const BF_CORE_FOUNDATION: u8 = 19u8;
+public const BF_CORE_INDEXING: u8 = 20u8;
+public const BF_CORE_INTEGER: u8 = 21u8;
+public const BF_CORE_INTERRUPT: u8 = 22u8;
+public const BF_CORE_LAYOUT: u8 = 23u8;
+public const BF_CORE_NAT: u8 = 24u8;
+public const BF_CORE_NATIVE_EXECUTION_AUTHORITY: u8 = 25u8;
+public const BF_CORE_NETWORK_AUTHORITY: u8 = 26u8;
+public const BF_CORE_NEVER: u8 = 27u8;
+public const BF_CORE_NUMERIC_POLICY: u8 = 28u8;
+public const BF_CORE_PROCESS_AUTHORITY: u8 = 29u8;
+public const BF_CORE_PROCESS_EXIT: u8 = 30u8;
+public const BF_CORE_PROCESS_EXIT_NATIVE: u8 = 31u8;
+public const BF_CORE_PROGRAM_IMAGE: u8 = 32u8;
+public const BF_CORE_PROGRAM_LAUNCH: u8 = 33u8;
+public const BF_CORE_PROVIDER: u8 = 34u8;
+public const BF_CORE_REFLECT: u8 = 35u8;
+public const BF_CORE_RELATION: u8 = 36u8;
+public const BF_CORE_REPLY: u8 = 37u8;
+public const BF_CORE_REPRESENTATION: u8 = 38u8;
+public const BF_CORE_RUN: u8 = 39u8;
+public const BF_CORE_STATIC_INTERRUPT: u8 = 40u8;
+public const BF_CORE_TASK: u8 = 41u8;
+public const BF_CORE_TASK_REGISTER: u8 = 42u8;
+public const BF_CORE_UEFI_HANDOFF_TERMINATION: u8 = 43u8;
+public const BF_CORE_UNSAFE: u8 = 44u8;
+public const BF_CORE_WAIT_WAKE: u8 = 45u8;
+public const BF_CORE_WASM_PRIMITIVES: u8 = 46u8;
+
+public data BundledFileResult [copy] {
+    found: bool;
+    file: u8;
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+public machine bundled_file_core_relative_path(
+    file: u8
+) -> @[u8]
+    reaches none
+{
+    match file {
+        0u8 -> "memory/access.omg",
+        1u8 -> "concurrency/activation.omg",
+        2u8 -> "hardware/assembly.omg",
+        3u8 -> "hardware/assembly_model.omg",
+        4u8 -> "hardware/assembly_packed_integer.omg",
+        5u8 -> "concurrency/atomic.omg",
+        6u8 -> "collections/byte_observation.omg",
+        7u8 -> "hardware/code_layout.omg",
+        8u8 -> "hardware/code_segment.omg",
+        9u8 -> "memory/content.omg",
+        10u8 -> "hardware/data_segment.omg",
+        11u8 -> "proof/equality.omg",
+        12u8 -> "memory/extent.omg",
+        13u8 -> "process/external_binding.omg",
+        14u8 -> "authority/filesystem_authority.omg",
+        15u8 -> "collections/fixed_vec.omg",
+        16u8 -> "float/float_format.omg",
+        17u8 -> "float/float_meaning.omg",
+        18u8 -> "float/float_operations.omg",
+        19u8 -> "proof/foundation.omg",
+        20u8 -> "collections/indexing.omg",
+        21u8 -> "numeric/integer.omg",
+        22u8 -> "hardware/interrupt.omg",
+        23u8 -> "memory/layout.omg",
+        24u8 -> "math/nat.omg",
+        25u8 -> "authority/native_execution_authority.omg",
+        26u8 -> "authority/network_authority.omg",
+        27u8 -> "types/never.omg",
+        28u8 -> "numeric/numeric_policy.omg",
+        29u8 -> "authority/process_authority.omg",
+        30u8 -> "process/process_exit.omg",
+        31u8 -> "process/process_exit_native.omg",
+        32u8 -> "process/program_image.omg",
+        33u8 -> "process/program_launch.omg",
+        34u8 -> "types/provider.omg",
+        35u8 -> "types/reflect.omg",
+        36u8 -> "proof/relation.omg",
+        37u8 -> "concurrency/reply.omg",
+        38u8 -> "memory/representation.omg",
+        39u8 -> "memory/run.omg",
+        40u8 -> "hardware/static_interrupt.omg",
+        41u8 -> "concurrency/task.omg",
+        42u8 -> "hardware/task_register.omg",
+        43u8 -> "process/uefi_handoff_termination.omg",
+        44u8 -> "memory/unsafe.omg",
+        45u8 -> "concurrency/wait_wake.omg",
+        46u8 -> "wasm_primitives.omg",
+        _ -> ""
+    }
+}
+
+public machine bundled_file_from_core_relative_path(
+    path: @[u8]
+) -> BundledFileResult
+    reaches none
+{
+    transition {
+        bytes_eq(path, "memory/access.omg") -> BundledFileResult { found: true, file: BF_CORE_ACCESS },
+        bytes_eq(path, "concurrency/activation.omg") -> BundledFileResult { found: true, file: BF_CORE_ACTIVATION },
+        bytes_eq(path, "hardware/assembly.omg") -> BundledFileResult { found: true, file: BF_CORE_ASSEMBLY },
+        bytes_eq(path, "hardware/assembly_model.omg") -> BundledFileResult { found: true, file: BF_CORE_ASSEMBLY_MODEL },
+        bytes_eq(path, "hardware/assembly_packed_integer.omg") -> BundledFileResult { found: true, file: BF_CORE_ASSEMBLY_PACKED_INTEGER },
+        bytes_eq(path, "concurrency/atomic.omg") -> BundledFileResult { found: true, file: BF_CORE_ATOMIC },
+        bytes_eq(path, "collections/byte_observation.omg") -> BundledFileResult { found: true, file: BF_CORE_BYTE_OBSERVATION },
+        bytes_eq(path, "hardware/code_layout.omg") -> BundledFileResult { found: true, file: BF_CORE_CODE_LAYOUT },
+        bytes_eq(path, "hardware/code_segment.omg") -> BundledFileResult { found: true, file: BF_CORE_CODE_SEGMENT },
+        bytes_eq(path, "memory/content.omg") -> BundledFileResult { found: true, file: BF_CORE_CONTENT },
+        bytes_eq(path, "hardware/data_segment.omg") -> BundledFileResult { found: true, file: BF_CORE_DATA_SEGMENT },
+        bytes_eq(path, "proof/equality.omg") -> BundledFileResult { found: true, file: BF_CORE_EQUALITY },
+        bytes_eq(path, "memory/extent.omg") -> BundledFileResult { found: true, file: BF_CORE_EXTENT },
+        bytes_eq(path, "process/external_binding.omg") -> BundledFileResult { found: true, file: BF_CORE_EXTERNAL_BINDING },
+        bytes_eq(path, "authority/filesystem_authority.omg") -> BundledFileResult { found: true, file: BF_CORE_FILESYSTEM_AUTHORITY },
+        bytes_eq(path, "collections/fixed_vec.omg") -> BundledFileResult { found: true, file: BF_CORE_FIXED_VEC },
+        bytes_eq(path, "float/float_format.omg") -> BundledFileResult { found: true, file: BF_CORE_FLOAT_FORMAT },
+        bytes_eq(path, "float/float_meaning.omg") -> BundledFileResult { found: true, file: BF_CORE_FLOAT_MEANING },
+        bytes_eq(path, "float/float_operations.omg") -> BundledFileResult { found: true, file: BF_CORE_FLOAT_OPERATIONS },
+        bytes_eq(path, "proof/foundation.omg") -> BundledFileResult { found: true, file: BF_CORE_FOUNDATION },
+        bytes_eq(path, "collections/indexing.omg") -> BundledFileResult { found: true, file: BF_CORE_INDEXING },
+        bytes_eq(path, "numeric/integer.omg") -> BundledFileResult { found: true, file: BF_CORE_INTEGER },
+        bytes_eq(path, "hardware/interrupt.omg") -> BundledFileResult { found: true, file: BF_CORE_INTERRUPT },
+        bytes_eq(path, "memory/layout.omg") -> BundledFileResult { found: true, file: BF_CORE_LAYOUT },
+        bytes_eq(path, "math/nat.omg") -> BundledFileResult { found: true, file: BF_CORE_NAT },
+        bytes_eq(path, "authority/native_execution_authority.omg") -> BundledFileResult { found: true, file: BF_CORE_NATIVE_EXECUTION_AUTHORITY },
+        bytes_eq(path, "authority/network_authority.omg") -> BundledFileResult { found: true, file: BF_CORE_NETWORK_AUTHORITY },
+        bytes_eq(path, "types/never.omg") -> BundledFileResult { found: true, file: BF_CORE_NEVER },
+        bytes_eq(path, "numeric/numeric_policy.omg") -> BundledFileResult { found: true, file: BF_CORE_NUMERIC_POLICY },
+        bytes_eq(path, "authority/process_authority.omg") -> BundledFileResult { found: true, file: BF_CORE_PROCESS_AUTHORITY },
+        bytes_eq(path, "process/process_exit.omg") -> BundledFileResult { found: true, file: BF_CORE_PROCESS_EXIT },
+        bytes_eq(path, "process/process_exit_native.omg") -> BundledFileResult { found: true, file: BF_CORE_PROCESS_EXIT_NATIVE },
+        bytes_eq(path, "process/program_image.omg") -> BundledFileResult { found: true, file: BF_CORE_PROGRAM_IMAGE },
+        bytes_eq(path, "process/program_launch.omg") -> BundledFileResult { found: true, file: BF_CORE_PROGRAM_LAUNCH },
+        bytes_eq(path, "types/provider.omg") -> BundledFileResult { found: true, file: BF_CORE_PROVIDER },
+        bytes_eq(path, "types/reflect.omg") -> BundledFileResult { found: true, file: BF_CORE_REFLECT },
+        bytes_eq(path, "proof/relation.omg") -> BundledFileResult { found: true, file: BF_CORE_RELATION },
+        bytes_eq(path, "concurrency/reply.omg") -> BundledFileResult { found: true, file: BF_CORE_REPLY },
+        bytes_eq(path, "memory/representation.omg") -> BundledFileResult { found: true, file: BF_CORE_REPRESENTATION },
+        bytes_eq(path, "memory/run.omg") -> BundledFileResult { found: true, file: BF_CORE_RUN },
+        bytes_eq(path, "hardware/static_interrupt.omg") -> BundledFileResult { found: true, file: BF_CORE_STATIC_INTERRUPT },
+        bytes_eq(path, "concurrency/task.omg") -> BundledFileResult { found: true, file: BF_CORE_TASK },
+        bytes_eq(path, "hardware/task_register.omg") -> BundledFileResult { found: true, file: BF_CORE_TASK_REGISTER },
+        bytes_eq(path, "process/uefi_handoff_termination.omg") -> BundledFileResult { found: true, file: BF_CORE_UEFI_HANDOFF_TERMINATION },
+        bytes_eq(path, "memory/unsafe.omg") -> BundledFileResult { found: true, file: BF_CORE_UNSAFE },
+        bytes_eq(path, "concurrency/wait_wake.omg") -> BundledFileResult { found: true, file: BF_CORE_WAIT_WAKE },
+        bytes_eq(path, "wasm_primitives.omg") -> BundledFileResult { found: true, file: BF_CORE_WASM_PRIMITIVES },
+        _ -> BundledFileResult { found: false, file: 0u8 }
+    }
+}
+
+public machine bundled_file_has_pinned_revision(
+    file: u8
+) -> bool
+    reaches none
+{
+    file == BF_CORE_ACTIVATION || file == BF_CORE_EXTENT || file == BF_CORE_FILESYSTEM_AUTHORITY || file == BF_CORE_FLOAT_OPERATIONS || file == BF_CORE_LAYOUT
+        || file == BF_CORE_NETWORK_AUTHORITY || file == BF_CORE_NUMERIC_POLICY || file == BF_CORE_PROCESS_AUTHORITY || file == BF_CORE_PROCESS_EXIT
+        || file == BF_CORE_PROCESS_EXIT_NATIVE || file == BF_CORE_PROGRAM_IMAGE || file == BF_CORE_PROGRAM_LAUNCH || file == BF_CORE_REPLY || file == BF_CORE_UEFI_HANDOFF_TERMINATION
+        || file == BF_CORE_UNSAFE || file == BF_CORE_WAIT_WAKE || file == BF_CORE_WASM_PRIMITIVES
+}
+
+// --- BuildCompanionFile -----------------------------------------------------
+
+public const COMPANION_SANDBOX_STREAMS: u8 = 0u8;
+public const COMPANION_BUILD_PROGRAM: u8 = 1u8;
+public const COMPANION_BUILD_FILESYSTEM: u8 = 2u8;
+public const COMPANION_SANDBOX_DATAGRAM: u8 = 3u8;
+public const COMPANION_SYSTEM_FILESYSTEM: u8 = 4u8;
+public const COMPANION_COUNT: u64 = 5u64;
+
+public data BuildCompanionResult [copy] {
+    found: bool;
+    companion: u8;
+}
+
+public machine companion_package_directory(
+    companion: u8
+) -> @[u8]
+    reaches none
+{
+    match companion {
+        0u8 -> "core",
+        1u8 -> "build",
+        2u8 -> "build",
+        3u8 -> "core",
+        4u8 -> "system",
+        _ -> ""
+    }
+}
+
+public machine companion_package_relative_path(
+    companion: u8
+) -> @[u8]
+    reaches none
+{
+    match companion {
+        0u8 -> "sandbox/streams.omg",
+        1u8 -> "program.omg",
+        2u8 -> "filesystem.omg",
+        3u8 -> "sandbox/datagram.omg",
+        4u8 -> "filesystem.omg",
+        _ -> ""
+    }
+}
+
+public machine companion_from_package_path(
+    directory: @[u8],
+    path: @[u8]
+) -> BuildCompanionResult
+    reaches none
+{
+    transition {
+        bytes_eq(directory, "core") && bytes_eq(path, "sandbox/streams.omg") -> BuildCompanionResult { found: true, companion: COMPANION_SANDBOX_STREAMS },
+        bytes_eq(directory, "core") && bytes_eq(path, "sandbox/datagram.omg") -> BuildCompanionResult { found: true, companion: COMPANION_SANDBOX_DATAGRAM },
+        bytes_eq(directory, "build") && bytes_eq(path, "program.omg") -> BuildCompanionResult { found: true, companion: COMPANION_BUILD_PROGRAM },
+        bytes_eq(directory, "build") && bytes_eq(path, "filesystem.omg") -> BuildCompanionResult { found: true, companion: COMPANION_BUILD_FILESYSTEM },
+        bytes_eq(directory, "system") && bytes_eq(path, "filesystem.omg") -> BuildCompanionResult { found: true, companion: COMPANION_SYSTEM_FILESYSTEM },
+        _ -> BuildCompanionResult { found: false, companion: 0u8 }
+    }
+}
