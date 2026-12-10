@@ -1,10 +1,32 @@
 use super::MathematicalProofActualError as Error;
 use semantic_vocabulary::ProofTerm;
-use std::collections::BTreeSet;
 use terminal_psi::{
     Block, CheckedMachineDeclaration, ErasedProofFormal, OperationKind, TerminalMachine,
     TerminalModule, Terminator,
 };
+
+fn all_distinct_fast<T: Copy + Ord>(values: impl Iterator<Item = T>, scratch: &mut Vec<T>) -> bool {
+    scratch.clear();
+    let mut strictly_inc = true;
+    let mut prev: Option<T> = None;
+    for value in values {
+        if let Some(last) = prev {
+            if value == last {
+                return false;
+            }
+            if value < last {
+                strictly_inc = false;
+            }
+        }
+        prev = Some(value);
+        scratch.push(value);
+    }
+    if strictly_inc {
+        return true;
+    }
+    scratch.sort_unstable();
+    scratch.windows(2).all(|pair| pair[0] != pair[1])
+}
 
 pub(crate) struct Slot<'a> {
     pub key: (u64, u64, u8, u64, u64),
@@ -128,32 +150,39 @@ pub(crate) fn bind_slot(
 }
 
 pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
-    let mut identities = BTreeSet::new();
-    let mut texts = BTreeSet::new();
-    for row in &module.types.mathematical_carriers {
-        if !identities.insert(row.type_identity) {
-            return Err(Error::KernelCarrierMismatch);
-        }
-        let text = module
-            .identities
-            .text(row.type_identity)
-            .filter(|text| !text.is_empty())
-            .ok_or(Error::SourceCarrierMismatch)?;
-        if !texts.insert(text) {
-            return Err(Error::SourceCarrierMismatch);
+    if !module.types.mathematical_carriers.is_empty() {
+        let mut identities = Vec::with_capacity(module.types.mathematical_carriers.len());
+        let mut texts = Vec::with_capacity(module.types.mathematical_carriers.len());
+        for row in &module.types.mathematical_carriers {
+            match identities.binary_search(&row.type_identity) {
+                Ok(_) => return Err(Error::KernelCarrierMismatch),
+                Err(slot) => identities.insert(slot, row.type_identity),
+            }
+            let text = module
+                .identities
+                .text(row.type_identity)
+                .filter(|text| !text.is_empty())
+                .ok_or(Error::SourceCarrierMismatch)?;
+            match texts.binary_search(&text) {
+                Ok(_) => return Err(Error::SourceCarrierMismatch),
+                Err(slot) => texts.insert(slot, text),
+            }
         }
     }
-    let mut machine_ids = BTreeSet::new();
+    let mut machine_ids = Vec::new();
+    if !all_distinct_fast(
+        module.machines.iter().map(|owner| owner.id),
+        &mut machine_ids,
+    ) {
+        return Err(Error::SourceCarrierMismatch);
+    }
+    let mut block_ids = Vec::new();
     let mut slots = Vec::new();
     for owner in &module.machines {
-        if !machine_ids.insert(owner.id) {
+        if !all_distinct_fast(owner.blocks.iter().map(|block| block.id), &mut block_ids) {
             return Err(Error::SourceCarrierMismatch);
         }
-        let mut block_ids = BTreeSet::new();
         for block in &owner.blocks {
-            if !block_ids.insert(block.id) {
-                return Err(Error::SourceCarrierMismatch);
-            }
             for (ordinal, operation) in block.operations.iter().enumerate() {
                 let direct = match &operation.kind {
                     OperationKind::Call {
@@ -260,34 +289,40 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
                     });
                 }
             }
-            let edges = match &block.terminator {
+            let (edge_count, edges) = match &block.terminator {
                 Terminator::Jump {
                     edge,
                     target,
                     erased_proof_arguments,
                     ..
-                } => vec![(5, *edge, *target, erased_proof_arguments)],
+                } => (
+                    1,
+                    [Some((5u8, *edge, *target, erased_proof_arguments)), None],
+                ),
                 Terminator::Conditional {
                     when_true,
                     when_false,
                     ..
-                } => vec![
-                    (
-                        6,
-                        when_true.edge,
-                        when_true.target,
-                        &when_true.erased_proof_arguments,
-                    ),
-                    (
-                        7,
-                        when_false.edge,
-                        when_false.target,
-                        &when_false.erased_proof_arguments,
-                    ),
-                ],
-                _ => Vec::new(),
+                } => (
+                    2,
+                    [
+                        Some((
+                            6u8,
+                            when_true.edge,
+                            when_true.target,
+                            &when_true.erased_proof_arguments,
+                        )),
+                        Some((
+                            7u8,
+                            when_false.edge,
+                            when_false.target,
+                            &when_false.erased_proof_arguments,
+                        )),
+                    ],
+                ),
+                _ => (0, [None, None]),
             };
-            for (kind, edge, target, actuals) in edges {
+            for (kind, edge, target, actuals) in edges[..edge_count].iter().flatten().copied() {
                 let mut candidates = owner.blocks.iter().filter(|block| block.id == target);
                 let destination = candidates.next().ok_or(Error::SourceCarrierMismatch)?;
                 if candidates.next().is_some() {
@@ -317,8 +352,8 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
             }
         }
     }
-    let mut keys = BTreeSet::new();
-    if slots.iter().any(|slot| !keys.insert(slot.key)) {
+    let mut keys = Vec::new();
+    if !all_distinct_fast(slots.iter().map(|slot| slot.key), &mut keys) {
         return Err(Error::SourceCarrierMismatch);
     }
     Ok(slots)

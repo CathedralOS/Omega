@@ -52,10 +52,10 @@ pub fn theorem_implication_key(
 ) -> Result<Vec<u8>, CodecError> {
     let prefix = mathematical_kernel::proof_evidence_type_signature_prefix(arena, proof_evidence)
         .map_err(|_| {
-            CodecError::MalformedMathematicalProofEvidence(
-                "mathematical type has an invalid dependency",
-            )
-        })?;
+        CodecError::MalformedMathematicalProofEvidence(
+            "mathematical type has an invalid dependency",
+        )
+    })?;
     encode_mathematical_proof_evidence(
         arena,
         &MathematicalProofEvidence {
@@ -98,8 +98,8 @@ fn prepare_mathematical_proof_actual(
     if type_identity != expected_source_identity {
         return Err(MathematicalProofActualError::SourceCarrierMismatch);
     }
-    let decoded =
-        decode_mathematical_proof_evidence(proof_evidence).map_err(MathematicalProofActualError::Wire)?;
+    let decoded = decode_mathematical_proof_evidence(proof_evidence)
+        .map_err(MathematicalProofActualError::Wire)?;
     if !decoded.proof_evidence.context.is_empty() || decoded.proof_evidence.level_arity != 0 {
         return Err(MathematicalProofActualError::OpenContext);
     }
@@ -200,22 +200,30 @@ pub fn verify_module_mathematical_actuals(
 ) -> Result<(), MathematicalProofActualError> {
     use MathematicalProofActualError as Error;
     let actual_slots = slots::collect(module)?;
-    let expected_slots = slots::collect(expected)?;
+    let mut expected_slots = slots::collect(expected)?;
     slots::bind_rosters(module, expected)?;
     if actual_slots.len() != expected_slots.len() {
         return Err(Error::SourceCarrierMismatch);
     }
+    expected_slots.sort_unstable_by_key(|slot| slot.key);
     let mut pending = Vec::new();
-    let mut matched = BTreeSet::new();
+    let mut matched = vec![false; expected_slots.len()];
     for actual in &actual_slots {
-        let mut candidates = expected_slots
-            .iter()
-            .enumerate()
-            .filter(|(_, slot)| slot.key == actual.key);
-        let (ordinal, trusted) = candidates.next().ok_or(Error::SourceCarrierMismatch)?;
-        if candidates.next().is_some() || !matched.insert(ordinal) {
+        let ordinal = expected_slots.partition_point(|slot| slot.key < actual.key);
+        let Some(trusted) = expected_slots
+            .get(ordinal)
+            .filter(|slot| slot.key == actual.key)
+        else {
+            return Err(Error::SourceCarrierMismatch);
+        };
+        if expected_slots
+            .get(ordinal + 1)
+            .is_some_and(|slot| slot.key == actual.key)
+            || matched[ordinal]
+        {
             return Err(Error::SourceCarrierMismatch);
         }
+        matched[ordinal] = true;
         slots::bind_slot(module, actual, expected, trusted)?;
         if actual.actuals.len() != trusted.formals.len()
             || trusted.actuals.len() != trusted.formals.len()

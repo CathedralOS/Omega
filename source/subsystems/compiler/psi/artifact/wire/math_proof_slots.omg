@@ -1,0 +1,1140 @@
+/*
+1:1 Omega port of:
+- `source-rust/subsystems/compiler/psi/artifact/wire/src/verification/mathematical_proof_actual/slots.rs`
+- `source-rust/subsystems/compiler/psi/artifact/wire/src/verification/mathematical_proof_actual/mathematical_proof_actual.rs` (slot binding)
+- `source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/term_wire.rs` (flat chained byte-slab row deduplication)
+- `source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/module_wire/module_wire.rs` (identity table uniqueness)
+
+Uses dense match bitsets/arrays, O(N) strictly-increasing fast paths, flat sorted
+arrays, fixed 2-entry stack edge tuples, and a flat power-of-2 chained byte-slab
+interner instead of BTreeSet/HashMap allocations.
+*/
+
+public const MP_MAX_ITEMS: u64 = 32u64;
+const MP_ERR_LEN: u64 = 33u64;
+public const MP_MAX_BYTES: u64 = 256u64;
+public const MP_BUCKETS: u64 = 64u64;
+public const MP_NONE: u32 = 4294967295u32;
+
+public const MP_OK: u8 = 0u8;
+public const MP_ERR_KERNEL_CARRIER: u8 = 1u8;
+public const MP_ERR_SOURCE_CARRIER: u8 = 2u8;
+public const MP_ERR_IDENTITY_TABLE: u8 = 3u8;
+public const MP_ERR_OVERFLOW: u8 = 4u8;
+
+public const MP_TERM_NONE: u8 = 0u8;
+public const MP_TERM_JUMP: u8 = 1u8;
+public const MP_TERM_CONDITIONAL: u8 = 2u8;
+
+public data MpCarrierRow [copy] {
+    type_identity: u32;
+    carrier_key_hash: u64;
+}
+
+public data MpOpSlotInput [copy] {
+    kind: u8;
+    ordinal: u64;
+    op_id: u64;
+    callee_id: u64;
+    callee_decl_hash: u64;
+    has_math: bool;
+    formals_sig: u64;
+    actuals_len: u32;
+    formals_len: u32;
+}
+
+public data MpBlockInput [copy] {
+    block_id: u64;
+    ops_start: u32;
+    ops_len: u32;
+    block_formals_sig: u64;
+    term_kind: u8;
+    edge_a: u64;
+    target_a: u64;
+    has_math_a: bool;
+    actuals_a: u32;
+    edge_b: u64;
+    target_b: u64;
+    has_math_b: bool;
+    actuals_b: u32;
+}
+
+public data MpMachineInput [copy] {
+    machine_id: u64;
+    decl_hash: u64;
+    contract_formals_sig: u64;
+    blocks_start: u32;
+    blocks_len: u32;
+}
+
+public data MpSlotRecord [copy] {
+    k0: u64;
+    k1: u64;
+    k2: u8;
+    k3: u64;
+    k4: u64;
+    target_machine: u64;
+    target_block: u64;
+    owner_decl_hash: u64;
+    callee_decl_hash: u64;
+    owner_formals_sig: u64;
+    callee_formals_sig: u64;
+    block_formals_sig: u64;
+    actuals_len: u32;
+    formals_len: u32;
+}
+
+public data MpModuleModel {
+    identities: [u64; 32];
+    identities_len: u64;
+    carriers: [MpCarrierRow; 32];
+    carriers_len: u64;
+    machines: [MpMachineInput; 16];
+    machines_len: u64;
+    blocks: [MpBlockInput; 32];
+    blocks_len: u64;
+    ops: [MpOpSlotInput; 32];
+    ops_len: u64;
+}
+
+public data MpSlotScratch {
+    u32_buf: [u32; 32];
+    u64_buf: [u64; 32];
+    u64_buf2: [u64; 32];
+    actual_slots: [MpSlotRecord; 32];
+    actual_len: u64;
+    expected_slots: [MpSlotRecord; 32];
+    expected_len: u64;
+    matched: [bool; 32];
+}
+
+// Flat power-of-2 chained byte-slab deduplicator (1:1 port of MathematicalTermWriter).
+public data MpTermRowInterner {
+    row_bytes: [u8; 256];
+    row_bytes_len: u64;
+    row_offsets: [u32; 33];
+    row_hashes: [u64; 32];
+    previous: [u32; 32];
+    buckets: [u32; 64];
+    count: u64;
+}
+
+machine mp_fnv1a(
+    data: @[u8],
+    i: u64,
+    acc: u64
+) -> u64
+    requires i <= data.length
+    reaches none
+    terminates?
+{
+    transition i < data.length {
+        true -> {
+            let next: u64 = (acc ^ (data [i] as u64)) *% 1099511628211u64;
+            mp_fnv1a(data, i + 1u64, next)
+        },
+        _ -> acc
+    }
+}
+
+public machine mp_interner_reset(
+    tbl: @mutable MpTermRowInterner
+)
+    reaches none
+    terminates?
+{
+    tbl.row_bytes_len = 0u64;
+    tbl.row_offsets[0u64] = 0u32;
+    tbl.count = 0u64;
+    mp_interner_clear_buckets(tbl, 0u64)
+}
+
+machine mp_interner_clear_buckets(
+    tbl: @mutable MpTermRowInterner,
+    i: u64
+)
+    requires i <= MP_BUCKETS
+    reaches none
+    terminates?
+{
+    transition i < MP_BUCKETS {
+        true -> {
+            tbl.buckets[i] = MP_NONE;
+            mp_interner_clear_buckets(tbl, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mp_bytes_eq(
+    slab: @[u8],
+    start: u64,
+    needle: @[u8],
+    i: u64
+) -> bool
+    requires start <= MP_MAX_BYTES && needle.length <= MP_MAX_BYTES && start + needle.length <= slab.length && i <= needle.length
+    reaches none
+    terminates?
+{
+    transition i < needle.length {
+        true -> {
+            transition slab[start + i] == needle[i] {
+                true -> mp_bytes_eq(slab, start, needle, i + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine mp_copy_bytes(
+    dst: @mutable [u8],
+    start: u64,
+    src: @[u8],
+    i: u64
+)
+    requires start <= MP_MAX_BYTES && src.length <= MP_MAX_BYTES && start + src.length <= dst.length && i <= src.length
+    reaches none
+    terminates?
+{
+    transition i < src.length {
+        true -> {
+            dst[start + i] = src[i];
+            mp_copy_bytes(dst, start, src, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mp_probe_chain(
+    tbl: @MpTermRowInterner,
+    cur: u32,
+    hash: u64,
+    row: @[u8],
+    steps: u64
+) -> u32
+    requires steps <= MP_MAX_ITEMS && tbl.row_bytes_len <= MP_MAX_BYTES && row.length <= MP_MAX_BYTES
+    reaches none
+    terminates?
+{
+    transition cur == MP_NONE || steps >= MP_MAX_ITEMS {
+        true -> MP_NONE,
+        _ -> {
+            let idx: u64 = cur as u64;
+            transition idx < tbl.count && idx < MP_MAX_ITEMS {
+                true -> {
+                    let hit: bool = match tbl.row_hashes[idx] == hash {
+                        true -> {
+                            let s: u64 = tbl.row_offsets[idx] as u64;
+                            let e: u64 = tbl.row_offsets[idx + 1u64] as u64;
+                            match s <= e && e <= tbl.row_bytes_len && (e - s) == row.length && s <= MP_MAX_BYTES && s + row.length <= MP_MAX_BYTES {
+                                true -> mp_bytes_eq(@tbl.row_bytes[..], s, row, 0u64),
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    };
+                    transition hit {
+                        true -> cur,
+                        _ -> mp_probe_chain(tbl, tbl.previous[idx], hash, row, steps + 1u64)
+                    }
+                },
+                _ -> MP_NONE
+            }
+        }
+    }
+}
+
+// Interns a serialized term row into the flat byte slab; returns existing or new row index, or MP_NONE on capacity overflow.
+public machine mp_intern_term_row(
+    tbl: @mutable MpTermRowInterner,
+    row: @[u8]
+) -> u32
+    reaches none
+    terminates?
+{
+    transition tbl.count > MP_MAX_ITEMS || tbl.row_bytes_len > MP_MAX_BYTES || row.length > MP_MAX_BYTES {
+        true -> MP_NONE,
+        _ -> {
+            let hash: u64 = mp_fnv1a(row, 0u64, 14695981039346656037u64);
+            let bucket: u64 = hash & (MP_BUCKETS - 1u64);
+            let found: u32 = mp_probe_chain(tbl, tbl.buckets[bucket], hash, row, 0u64);
+            transition found != MP_NONE {
+                true -> found,
+                _ -> {
+                    let n: u64 = tbl.count;
+                    let off: u64 = tbl.row_bytes_len;
+                    transition n < MP_MAX_ITEMS && off + row.length <= MP_MAX_BYTES {
+                        true -> {
+                            mp_copy_bytes(@mutable tbl.row_bytes[..], off, row, 0u64);
+                            let new_off: u64 = off + row.length;
+                            tbl.row_bytes_len = new_off;
+                            tbl.row_offsets[n + 1u64] = new_off as u32;
+                            tbl.row_hashes[n] = hash;
+                            tbl.previous[n] = tbl.buckets[bucket];
+                            tbl.buckets[bucket] = n as u32;
+                            tbl.count = n + 1u64;
+                            n as u32
+                        },
+                        _ -> MP_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mp_u64_lb(
+    arr: @[u64],
+    lo: u64,
+    hi: u64,
+    key: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition arr[mid] < key {
+                true -> mp_u64_lb(arr, mid + 1u64, hi, key),
+                _ -> mp_u64_lb(arr, lo, mid, key)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine mp_u64_shift(
+    arr: @mutable [u64],
+    pos: u64,
+    idx: u64
+)
+    requires pos <= idx && idx < arr.length
+    reaches none
+    terminates?
+{
+    transition idx > pos {
+        true -> {
+            arr[idx] = arr[idx - 1u64];
+            mp_u64_shift(arr, pos, idx - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// 0 = inserted, 1 = duplicate, 2 = overflow.
+machine mp_u64_insert_unique(
+    arr: @mutable [u64],
+    len: u64,
+    key: u64
+) -> u8
+    requires len <= arr.length
+    reaches none
+    terminates?
+{
+    let pos: u64 = mp_u64_lb(@arr[..], 0u64, len, key);
+    transition pos < len {
+        true -> {
+            transition arr[pos] == key {
+                true -> 1u8,
+                _ -> {
+                    transition len < arr.length {
+                        true -> {
+                            mp_u64_shift(arr, pos, len);
+                            arr[pos] = key;
+                            0u8
+                        },
+                        _ -> 2u8
+                    }
+                }
+            }
+        },
+        _ -> {
+            transition len < arr.length {
+                true -> {
+                    mp_u64_shift(arr, pos, len);
+                    arr[pos] = key;
+                    0u8
+                },
+                _ -> 2u8
+            }
+        }
+    }
+}
+
+machine mp_u32_lb(
+    arr: @[u32],
+    lo: u64,
+    hi: u64,
+    key: u32
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition arr[mid] < key {
+                true -> mp_u32_lb(arr, mid + 1u64, hi, key),
+                _ -> mp_u32_lb(arr, lo, mid, key)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine mp_u32_shift(
+    arr: @mutable [u32],
+    pos: u64,
+    idx: u64
+)
+    requires pos <= idx && idx < arr.length
+    reaches none
+    terminates?
+{
+    transition idx > pos {
+        true -> {
+            arr[idx] = arr[idx - 1u64];
+            mp_u32_shift(arr, pos, idx - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mp_u32_insert_unique(
+    arr: @mutable [u32],
+    len: u64,
+    key: u32
+) -> u8
+    requires len <= arr.length
+    reaches none
+    terminates?
+{
+    let pos: u64 = mp_u32_lb(@arr[..], 0u64, len, key);
+    transition pos < len {
+        true -> {
+            transition arr[pos] == key {
+                true -> 1u8,
+                _ -> {
+                    transition len < arr.length {
+                        true -> {
+                            mp_u32_shift(arr, pos, len);
+                            arr[pos] = key;
+                            0u8
+                        },
+                        _ -> 2u8
+                    }
+                }
+            }
+        },
+        _ -> {
+            transition len < arr.length {
+                true -> {
+                    mp_u32_shift(arr, pos, len);
+                    arr[pos] = key;
+                    0u8
+                },
+                _ -> 2u8
+            }
+        }
+    }
+}
+
+// 1:1 port of module_wire.rs identity table validation: entry 0 must be empty (0), remaining entries non-empty and unique.
+machine mp_validate_id_tail(
+    entries: @[u64],
+    scratch_sorted: @mutable [u64],
+    i: u64,
+    sorted_len: u64
+) -> u8
+    requires i <= entries.length && sorted_len <= scratch_sorted.length
+    reaches none
+    terminates?
+{
+    transition i < entries.length {
+        true -> {
+            let v: u64 = entries[i];
+            transition v == 0u64 {
+                true -> MP_ERR_IDENTITY_TABLE,
+                _ -> {
+                    let res: u8 = mp_u64_insert_unique(scratch_sorted, sorted_len, v);
+                    transition res == 0u8 {
+                        true -> {
+                            transition sorted_len < scratch_sorted.length {
+                                true -> mp_validate_id_tail(entries, scratch_sorted, i + 1u64, sorted_len + 1u64),
+                                _ -> MP_ERR_OVERFLOW
+                            }
+                        },
+                        _ -> MP_ERR_IDENTITY_TABLE
+                    }
+                }
+            }
+        },
+        _ -> MP_OK
+    }
+}
+
+public machine mp_validate_identity_table(
+    entries: @[u64],
+    scratch: @mutable MpSlotScratch
+) -> u8
+    reaches none
+    terminates?
+{
+    transition entries.length == 0u64 || entries.length > MP_MAX_ITEMS {
+        true -> MP_ERR_IDENTITY_TABLE,
+        _ -> {
+            transition entries[0u64] != 0u64 {
+                true -> MP_ERR_IDENTITY_TABLE,
+                _ -> mp_validate_id_tail(entries, @mutable scratch.u64_buf[..], 1u64, 0u64)
+            }
+        }
+    }
+}
+
+// Slot key lexicographical comparison: < -> -1, == -> 0, > -> 1.
+machine mp_slot_key_cmp(
+    a: MpSlotRecord,
+    b: MpSlotRecord
+) -> i8
+    reaches none
+    terminates?
+{
+    transition a.k0 != b.k0 {
+        true -> {
+            transition a.k0 < b.k0 {
+                true -> -1i8,
+                _ -> 1i8
+            }
+        },
+        _ -> {
+            transition a.k1 != b.k1 {
+                true -> {
+                    transition a.k1 < b.k1 {
+                        true -> -1i8,
+                        _ -> 1i8
+                    }
+                },
+                _ -> {
+                    transition a.k2 != b.k2 {
+                        true -> {
+                            transition a.k2 < b.k2 {
+                                true -> -1i8,
+                                _ -> 1i8
+                            }
+                        },
+                        _ -> {
+                            transition a.k3 != b.k3 {
+                                true -> {
+                                    transition a.k3 < b.k3 {
+                                        true -> -1i8,
+                                        _ -> 1i8
+                                    }
+                                },
+                                _ -> {
+                                    transition a.k4 != b.k4 {
+                                        true -> {
+                                            transition a.k4 < b.k4 {
+                                                true -> -1i8,
+                                                _ -> 1i8
+                                            }
+                                        },
+                                        _ -> 0i8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mp_slots_lb(
+    arr: @[MpSlotRecord],
+    lo: u64,
+    hi: u64,
+    key: MpSlotRecord
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition mp_slot_key_cmp(arr[mid], key) < 0i8 {
+                true -> mp_slots_lb(arr, mid + 1u64, hi, key),
+                _ -> mp_slots_lb(arr, lo, mid, key)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine mp_slots_shift(
+    arr: @mutable [MpSlotRecord],
+    pos: u64,
+    idx: u64
+)
+    requires pos <= idx && idx < arr.length
+    reaches none
+    terminates?
+{
+    transition idx > pos {
+        true -> {
+            arr[idx] = arr[idx - 1u64];
+            mp_slots_shift(arr, pos, idx - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mp_slots_insert_unique(
+    arr: @mutable [MpSlotRecord],
+    len: u64,
+    slot: MpSlotRecord
+) -> u8
+    requires len <= arr.length
+    reaches none
+    terminates?
+{
+    let pos: u64 = mp_slots_lb(@arr[..], 0u64, len, slot);
+    transition pos < len {
+        true -> {
+            transition mp_slot_key_cmp(arr[pos], slot) == 0i8 {
+                true -> 1u8,
+                _ -> {
+                    transition len < arr.length {
+                        true -> {
+                            mp_slots_shift(arr, pos, len);
+                            arr[pos] = slot;
+                            0u8
+                        },
+                        _ -> 2u8
+                    }
+                }
+            }
+        },
+        _ -> {
+            transition len < arr.length {
+                true -> {
+                    mp_slots_shift(arr, pos, len);
+                    arr[pos] = slot;
+                    0u8
+                },
+                _ -> 2u8
+            }
+        }
+    }
+}
+
+machine mp_check_carriers(
+    m: @MpModuleModel,
+    ids_buf: @mutable [u32],
+    texts_buf: @mutable [u64],
+    i: u64,
+    ids_len: u64,
+    texts_len: u64
+) -> u8
+    requires m.identities_len <= MP_MAX_ITEMS
+        && m.carriers_len <= MP_MAX_ITEMS
+        && i <= m.carriers_len
+        && ids_len <= ids_buf.length
+        && texts_len <= texts_buf.length
+    reaches none
+    terminates?
+{
+    transition i < m.carriers_len {
+        true -> {
+            let row: MpCarrierRow = m.carriers[i];
+            let r1: u8 = mp_u32_insert_unique(ids_buf, ids_len, row.type_identity);
+            transition r1 != 0u8 {
+                true -> MP_ERR_KERNEL_CARRIER,
+                _ -> {
+                    let tid: u64 = row.type_identity as u64;
+                    transition tid < m.identities_len && tid < MP_MAX_ITEMS {
+                        true -> {
+                            let text: u64 = m.identities[tid];
+                            transition text == 0u64 {
+                                true -> MP_ERR_SOURCE_CARRIER,
+                                _ -> {
+                                    let r2: u8 = mp_u64_insert_unique(texts_buf, texts_len, text);
+                                    transition r2 != 0u8 {
+                                        true -> MP_ERR_SOURCE_CARRIER,
+                                        _ -> {
+                                            transition ids_len < ids_buf.length && texts_len < texts_buf.length {
+                                                true -> mp_check_carriers(m, ids_buf, texts_buf, i + 1u64, ids_len + 1u64, texts_len + 1u64),
+                                                _ -> MP_ERR_OVERFLOW
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> MP_ERR_SOURCE_CARRIER
+                    }
+                }
+            }
+        },
+        _ -> MP_OK
+    }
+}
+
+machine mp_count_block_target(
+    m: @MpModuleModel,
+    b_start: u64,
+    b_end: u64,
+    target_id: u64,
+    i: u64,
+    hits: u64
+) -> u64
+    requires b_start <= b_end && b_end <= MP_MAX_ITEMS && i <= b_end && hits <= MP_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < b_end {
+        true -> {
+            let next_hits: u64 = match m.blocks[i].block_id == target_id && hits < MP_MAX_ITEMS {
+                true -> hits + 1u64,
+                _ -> hits
+            };
+            mp_count_block_target(m, b_start, b_end, target_id, i + 1u64, next_hits)
+        },
+        _ -> hits
+    }
+}
+
+machine mp_find_block_sig(
+    m: @MpModuleModel,
+    i: u64,
+    b_end: u64,
+    target_id: u64
+) -> u64
+    requires i <= b_end && b_end <= MP_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < b_end {
+        true -> {
+            transition m.blocks[i].block_id == target_id {
+                true -> m.blocks[i].block_formals_sig,
+                _ -> mp_find_block_sig(m, i + 1u64, b_end, target_id)
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine mp_collect_ops(
+    m: @MpModuleModel,
+    owner: MpMachineInput,
+    blk: MpBlockInput,
+    out: @mutable [MpSlotRecord],
+    out_len: u64,
+    i: u64,
+    end: u64
+) -> u64
+    requires i <= end && end <= MP_MAX_ITEMS && out_len <= out.length
+    ensures result <= MP_ERR_LEN
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let op: MpOpSlotInput = m.ops[i];
+            transition op.has_math {
+                true -> {
+                    let rec: MpSlotRecord = MpSlotRecord {
+                        k0: owner.machine_id,
+                        k1: blk.block_id,
+                        k2: op.kind,
+                        k3: op.ordinal,
+                        k4: op.op_id,
+                        target_machine: op.callee_id,
+                        target_block: 0u64,
+                        owner_decl_hash: owner.decl_hash,
+                        callee_decl_hash: op.callee_decl_hash,
+                        owner_formals_sig: owner.contract_formals_sig,
+                        callee_formals_sig: op.formals_sig,
+                        block_formals_sig: blk.block_formals_sig,
+                        actuals_len: op.actuals_len,
+                        formals_len: op.formals_len
+                    };
+                    let ins: u8 = mp_slots_insert_unique(out, out_len, rec);
+                    transition ins == 0u8 && out_len < MP_MAX_ITEMS && out_len + 1u64 <= out.length {
+                        true -> mp_collect_ops(m, owner, blk, out, out_len + 1u64, i + 1u64, end),
+                        _ -> MP_ERR_LEN
+                    }
+                },
+                _ -> mp_collect_ops(m, owner, blk, out, out_len, i + 1u64, end)
+            }
+        },
+        _ -> {
+            transition out_len <= MP_MAX_ITEMS {
+                true -> out_len,
+                _ -> MP_ERR_LEN
+            }
+        }
+    }
+}
+
+machine mp_collect_edge_slot(
+    m: @MpModuleModel,
+    owner: MpMachineInput,
+    blk: MpBlockInput,
+    b_start: u64,
+    b_end: u64,
+    kind: u8,
+    edge_id: u64,
+    target_id: u64,
+    has_math: bool,
+    actuals_len: u32,
+    out: @mutable [MpSlotRecord],
+    out_len: u64
+) -> u64
+    requires b_start <= b_end && b_end <= MP_MAX_ITEMS && out_len <= out.length
+    ensures result <= MP_ERR_LEN
+    reaches none
+    terminates?
+{
+    let hits: u64 = mp_count_block_target(m, b_start, b_end, target_id, b_start, 0u64);
+    transition hits != 1u64 {
+        true -> MP_ERR_LEN,
+        _ -> {
+            transition has_math {
+                true -> {
+                    let dst_sig: u64 = mp_find_block_sig(m, b_start, b_end, target_id);
+                    let rec: MpSlotRecord = MpSlotRecord {
+                        k0: owner.machine_id,
+                        k1: blk.block_id,
+                        k2: kind,
+                        k3: 0u64,
+                        k4: edge_id,
+                        target_machine: 0u64,
+                        target_block: target_id,
+                        owner_decl_hash: owner.decl_hash,
+                        callee_decl_hash: 0u64,
+                        owner_formals_sig: owner.contract_formals_sig,
+                        callee_formals_sig: dst_sig,
+                        block_formals_sig: blk.block_formals_sig,
+                        actuals_len: actuals_len,
+                        formals_len: actuals_len
+                    };
+                    let ins: u8 = mp_slots_insert_unique(out, out_len, rec);
+                    transition ins == 0u8 && out_len < MP_MAX_ITEMS {
+                        true -> {
+                            out_len + 1u64
+                        },
+                        _ -> MP_ERR_LEN
+                    }
+                },
+                _ -> {
+                    transition out_len <= MP_MAX_ITEMS {
+                        true -> out_len,
+                        _ -> MP_ERR_LEN
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mp_collect_blocks(
+    m: @MpModuleModel,
+    owner: MpMachineInput,
+    b_start: u64,
+    b_end: u64,
+    bid_buf: @mutable [u64],
+    bid_len: u64,
+    out: @mutable [MpSlotRecord],
+    out_len: u64,
+    i: u64
+) -> u64
+    requires m.ops_len <= MP_MAX_ITEMS && b_start <= b_end && b_end <= MP_MAX_ITEMS && i <= b_end && bid_len <= bid_buf.length && out_len <= out.length
+    ensures result <= MP_ERR_LEN
+    reaches none
+    terminates?
+{
+    transition i < b_end {
+        true -> {
+            let blk: MpBlockInput = m.blocks[i];
+            let r_bid: u8 = mp_u64_insert_unique(bid_buf, bid_len, blk.block_id);
+            transition r_bid != 0u8 || bid_len >= bid_buf.length {
+                true -> MP_ERR_LEN,
+                _ -> {
+                    let op_s: u64 = blk.ops_start as u64;
+                    let op_e: u64 = op_s + (blk.ops_len as u64);
+                    transition op_s <= op_e && op_e <= m.ops_len {
+                        true -> {
+                            let len1: u64 = mp_collect_ops(m, owner, blk, out, out_len, op_s, op_e);
+                            transition len1 > MP_MAX_ITEMS || len1 > out.length {
+                                true -> MP_ERR_LEN,
+                                _ -> {
+                                    transition blk.term_kind == MP_TERM_JUMP {
+                                        true -> {
+                                            let len2: u64 = mp_collect_edge_slot(
+                                                m,
+                                                owner,
+                                                blk,
+                                                b_start,
+                                                b_end,
+                                                5u8,
+                                                blk.edge_a,
+                                                blk.target_a,
+                                                blk.has_math_a,
+                                                blk.actuals_a,
+                                                out,
+                                                len1
+                                            );
+                                            transition len2 > MP_MAX_ITEMS || len2 > out.length {
+                                                true -> MP_ERR_LEN,
+                                                _ -> mp_collect_blocks(m, owner, b_start, b_end, bid_buf, bid_len + 1u64, out, len2, i + 1u64)
+                                            }
+                                        },
+                                        _ -> {
+                                            transition blk.term_kind == MP_TERM_CONDITIONAL {
+                                                true -> {
+                                                    let len2: u64 = mp_collect_edge_slot(
+                                                        m,
+                                                        owner,
+                                                        blk,
+                                                        b_start,
+                                                        b_end,
+                                                        6u8,
+                                                        blk.edge_a,
+                                                        blk.target_a,
+                                                        blk.has_math_a,
+                                                        blk.actuals_a,
+                                                        out,
+                                                        len1
+                                                    );
+                                                    transition len2 > MP_MAX_ITEMS || len2 > out.length {
+                                                        true -> MP_ERR_LEN,
+                                                        _ -> {
+                                                            let len3: u64 = mp_collect_edge_slot(
+                                                                m,
+                                                                owner,
+                                                                blk,
+                                                                b_start,
+                                                                b_end,
+                                                                7u8,
+                                                                blk.edge_b,
+                                                                blk.target_b,
+                                                                blk.has_math_b,
+                                                                blk.actuals_b,
+                                                                out,
+                                                                len2
+                                                            );
+                                                            transition len3 > MP_MAX_ITEMS || len3 > out.length {
+                                                                true -> MP_ERR_LEN,
+                                                                _ -> mp_collect_blocks(m, owner, b_start, b_end, bid_buf, bid_len + 1u64, out, len3, i + 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> mp_collect_blocks(m, owner, b_start, b_end, bid_buf, bid_len + 1u64, out, len1, i + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> MP_ERR_LEN
+                    }
+                }
+            }
+        },
+        _ -> {
+            transition out_len <= MP_MAX_ITEMS {
+                true -> out_len,
+                _ -> MP_ERR_LEN
+            }
+        }
+    }
+}
+
+machine mp_collect_machines(
+    m: @MpModuleModel,
+    mid_buf: @mutable [u64],
+    mid_len: u64,
+    bid_buf: @mutable [u64],
+    out: @mutable [MpSlotRecord],
+    out_len: u64,
+    i: u64
+) -> u64
+    requires m.machines_len <= 16u64
+        && m.blocks_len <= MP_MAX_ITEMS
+        && m.ops_len <= MP_MAX_ITEMS
+        && i <= m.machines_len
+        && mid_len <= mid_buf.length
+        && out_len <= out.length
+    ensures result <= MP_ERR_LEN
+    reaches none
+    terminates?
+{
+    transition i < m.machines_len {
+        true -> {
+            let owner: MpMachineInput = m.machines[i];
+            let r_mid: u8 = mp_u64_insert_unique(mid_buf, mid_len, owner.machine_id);
+            transition r_mid != 0u8 || mid_len >= mid_buf.length {
+                true -> MP_ERR_LEN,
+                _ -> {
+                    let b_s: u64 = owner.blocks_start as u64;
+                    let b_e: u64 = b_s + (owner.blocks_len as u64);
+                    transition b_s <= b_e && b_e <= m.blocks_len {
+                        true -> {
+                            let next_len: u64 = mp_collect_blocks(m, owner, b_s, b_e, bid_buf, 0u64, out, out_len, b_s);
+                            transition next_len > MP_MAX_ITEMS || next_len > out.length {
+                                true -> MP_ERR_LEN,
+                                _ -> mp_collect_machines(m, mid_buf, mid_len + 1u64, bid_buf, out, next_len, i + 1u64)
+                            }
+                        },
+                        _ -> MP_ERR_LEN
+                    }
+                }
+            }
+        },
+        _ -> {
+            transition out_len <= MP_MAX_ITEMS {
+                true -> out_len,
+                _ -> MP_ERR_LEN
+            }
+        }
+    }
+}
+
+machine mp_clear_matched(
+    scratch: @mutable MpSlotScratch,
+    i: u64
+)
+    requires i <= MP_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < MP_MAX_ITEMS {
+        true -> {
+            scratch.matched[i] = false;
+            mp_clear_matched(scratch, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mp_bind_slot_pair(
+    a: MpSlotRecord,
+    b: MpSlotRecord
+) -> bool
+    reaches none
+    terminates?
+{
+    a.target_machine == b.target_machine && a.target_block == b.target_block && a.owner_decl_hash == b.owner_decl_hash && a.callee_decl_hash == b.callee_decl_hash
+        && a.owner_formals_sig == b.owner_formals_sig && a.callee_formals_sig == b.callee_formals_sig && a.block_formals_sig == b.block_formals_sig
+        && a.actuals_len == b.formals_len && b.actuals_len == b.formals_len
+}
+
+// O(N log N) binary-search slot binding with dense `matched` boolean array (no BTreeSet, no O(N^2) scan).
+machine mp_bind_all_slots(
+    scratch: @mutable MpSlotScratch,
+    i: u64,
+    n: u64
+) -> u8
+    requires n <= MP_MAX_ITEMS && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            let a: MpSlotRecord = scratch.actual_slots[i];
+            let pos: u64 = mp_slots_lb(@scratch.expected_slots[..], 0u64, n, a);
+            transition pos < n {
+                true -> {
+                    let b: MpSlotRecord = scratch.expected_slots[pos];
+                    transition mp_slot_key_cmp(b, a) != 0i8 || scratch.matched[pos] || !mp_bind_slot_pair(a, b) {
+                        true -> MP_ERR_SOURCE_CARRIER,
+                        _ -> {
+                            scratch.matched[pos] = true;
+                            mp_bind_all_slots(scratch, i + 1u64, n)
+                        }
+                    }
+                },
+                _ -> MP_ERR_SOURCE_CARRIER
+            }
+        },
+        _ -> MP_OK
+    }
+}
+
+public machine mp_collect_and_bind_modules(
+    actual: @MpModuleModel,
+    expected: @MpModuleModel,
+    scratch: @mutable MpSlotScratch
+) -> u8
+    reaches none
+    terminates?
+{
+    transition actual.identities_len > MP_MAX_ITEMS || actual.carriers_len > MP_MAX_ITEMS || actual.machines_len > 16u64 || actual.blocks_len > MP_MAX_ITEMS
+            || actual.ops_len > MP_MAX_ITEMS || expected.identities_len > MP_MAX_ITEMS || expected.carriers_len > MP_MAX_ITEMS || expected.machines_len > 16u64
+            || expected.blocks_len > MP_MAX_ITEMS || expected.ops_len > MP_MAX_ITEMS {
+        true -> MP_ERR_OVERFLOW,
+        _ -> {
+            let c1: u8 = mp_check_carriers(actual, @mutable scratch.u32_buf[..], @mutable scratch.u64_buf[..], 0u64, 0u64, 0u64);
+            transition c1 != MP_OK {
+                true -> c1,
+                _ -> {
+                    let c2: u8 = mp_check_carriers(expected, @mutable scratch.u32_buf[..], @mutable scratch.u64_buf[..], 0u64, 0u64, 0u64);
+                    transition c2 != MP_OK {
+                        true -> c2,
+                        _ -> {
+                            let alen: u64 = mp_collect_machines(
+                                actual,
+                                @mutable scratch.u64_buf[..],
+                                0u64,
+                                @mutable scratch.u64_buf2[..],
+                                @mutable scratch.actual_slots[..],
+                                0u64,
+                                0u64
+                            );
+                            transition alen > MP_MAX_ITEMS {
+                                true -> MP_ERR_SOURCE_CARRIER,
+                                _ -> {
+                                    let elen: u64 = mp_collect_machines(
+                                        expected,
+                                        @mutable scratch.u64_buf[..],
+                                        0u64,
+                                        @mutable scratch.u64_buf2[..],
+                                        @mutable scratch.expected_slots[..],
+                                        0u64,
+                                        0u64
+                                    );
+                                    transition elen > MP_MAX_ITEMS || alen != elen {
+                                        true -> MP_ERR_SOURCE_CARRIER,
+                                        _ -> {
+                                            scratch.actual_len = alen;
+                                            scratch.expected_len = elen;
+                                            mp_clear_matched(scratch, 0u64);
+                                            mp_bind_all_slots(scratch, 0u64, alen)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

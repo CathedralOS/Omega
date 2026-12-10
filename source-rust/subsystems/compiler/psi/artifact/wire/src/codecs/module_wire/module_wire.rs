@@ -321,13 +321,18 @@ impl Field<TerminalIdentityTable> for Identities {
                 "identity table must begin with the empty identity",
             ));
         }
-        let mut seen = std::collections::BTreeSet::new();
-        for identity in &entries[1..] {
-            if identity.is_empty() || !seen.insert(identity.as_str()) {
-                return Err(CodecError::MalformedStructuralFoundation(
-                    "identity table entries must be non-empty and unique",
-                ));
-            }
+        let tail = &entries[1..];
+        if tail.iter().any(String::is_empty) {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "identity table entries must be non-empty and unique",
+            ));
+        }
+        let mut seen: Vec<&str> = tail.iter().map(String::as_str).collect();
+        seen.sort_unstable();
+        if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "identity table entries must be non-empty and unique",
+            ));
         }
         Ok(TerminalIdentityTable::from(entries))
     }
@@ -350,7 +355,9 @@ impl Field<TerminalIndexedTheorem> for IndexedTheorem {
         let evidence_source_position = reader.u32()?;
         let type_identity = TerminalIdentityIndex(reader.u32()?);
         let proof_evidence = decode_bytes(reader)?;
-        super::super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(&proof_evidence)?;
+        super::super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
+            &proof_evidence,
+        )?;
         let assumption_closure = List::<U32>::read(reader)?;
         if !strictly_increasing(assumption_closure.iter().copied()) || type_identity.is_absent() {
             return Err(CodecError::MalformedMathematicalProofEvidence(
@@ -379,9 +386,10 @@ impl Field<TerminalMathematicalCarrier> for MathematicalCarrier {
     fn read(reader: &mut Reader<'_>) -> Result<TerminalMathematicalCarrier, CodecError> {
         let type_identity = TerminalIdentityIndex(reader.u32()?);
         let carrier_key = decode_bytes(reader)?;
-        let decoded = super::super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
-            &carrier_key,
-        )?;
+        let decoded =
+            super::super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
+                &carrier_key,
+            )?;
         if !decoded
             .arena
             .structurally_equal(decoded.proof_evidence.term, decoded.proof_evidence.expected)
