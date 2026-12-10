@@ -1,0 +1,377 @@
+use borrowed_storage.omg as bs;
+use private_entries.omg as pe;
+use emission_admission.omg as ea;
+use verified_optimization_input.omg as voi;
+
+public data Trap [copy] {}
+
+public data VerifiedOptInputTestBufs {
+    bs_scratch: |bs|::BorrowedStorageScratch;
+    pe_scratch: |pe|::PrivateEntriesScratch;
+    out_roots: [|pe|::CallableInvocationRootSlice; 32];
+    out_flat_entries: [u64; 64];
+    sel_ids: [u64; 16];
+    sel_indices: [u64; 16];
+}
+
+public trait VerifiedOptInputTests {
+    machine run(
+        bufs: @mutable VerifiedOptInputTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data VerifiedOptInputTestFn = machine(bufs: @mutable VerifiedOptInputTestBufs) crashes? Trap terminates?;
+
+public machine with_verified_opt_input_bufs<const Test: VerifiedOptInputTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: VerifiedOptInputTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: select_root_machines (mirrors private_entries.rs test) + worker/helper/callback/interrupt roots.
+machine test_root_machine_selection_and_private_entry_roots(
+    bufs: @mutable VerifiedOptInputTestBufs
+)
+    satisfies VerifiedOptInputTests::run
+    crashes? Trap
+    terminates?
+{
+    let machines: [|pe|::ModuleMachineEntry; 3] = [
+        |pe|::ModuleMachineEntry {
+            machine_id: 1u64,
+            boundary_calls_start: 0u64,
+            boundary_calls_len: 1u64
+        },
+        |pe|::ModuleMachineEntry {
+            machine_id: 2u64,
+            boundary_calls_start: 0u64,
+            boundary_calls_len: 0u64
+        },
+        |pe|::ModuleMachineEntry {
+            machine_id: 3u64,
+            boundary_calls_start: 1u64,
+            boundary_calls_len: 1u64
+        }
+    ];
+    let req_present: [u64; 3] = [3u64, 1u64, 3u64];
+    mutable sel_count: u64 = 0u64;
+    let st_ok: u8 = |pe|::select_root_machines(@machines[..], @req_present[..], @mutable bufs.sel_ids[..], @mutable bufs.sel_indices[..], @mutable sel_count);
+    require_true(st_ok == |pe|::PE_OK);
+    require_true(sel_count == 2u64);
+    require_true(bufs.sel_ids[0u64] == 1u64);
+    require_true(bufs.sel_ids[1u64] == 3u64);
+
+    let req_absent: [u64; 2] = [1u64, 99u64];
+    let st_abs: u8 = |pe|::select_root_machines(@machines[..], @req_absent[..], @mutable bufs.sel_ids[..], @mutable bufs.sel_indices[..], @mutable sel_count);
+    require_true(st_abs == |pe|::PE_ERR_ABSENT_CALLER);
+
+    // Collect worker + helper + callback + interrupt roots on selected machines.
+    let bcalls: [|pe|::BoundaryCallOpSpec; 2] = [
+        |pe|::BoundaryCallOpSpec { operation_id: 10u64, boundary_id: 100u64 },
+        |pe|::BoundaryCallOpSpec { operation_id: 20u64, boundary_id: 200u64 }
+    ];
+    let workers: [|pe|::PreparedWorkerSpec; 1] = [|pe|::PreparedWorkerSpec { boundary_id: 100u64, entry_machine_id: 50u64 }];
+    let helpers: [|pe|::AdmittedInterruptHelperSpec; 1] = [|pe|::AdmittedInterruptHelperSpec { installation_machine_id: 1u64, installation_operation_id: 10u64 }];
+    let helper_groups: [|pe|::InstalledHelperRootGroup; 1] = [|pe|::InstalledHelperRootGroup { machine_id: 1u64, operation_id: 10u64, ok: true, entries_start: 0u64, entries_len: 2u64 }];
+    let helper_entries: [u64; 2] = [60u64, 50u64];
+    let callbacks: [|pe|::AdmittedCallbackEntrySpec; 1] = [|pe|::AdmittedCallbackEntrySpec { registrar_machine_id: 3u64, terminal_operation_id: 20u64, entry_machine_id: 70u64 }];
+    let int_entries: [|pe|::AdmittedInterruptEntrySpec; 1] = [|pe|::AdmittedInterruptEntrySpec { machine_id: 3u64, operation_id: 20u64, entry_machine_id: 65u64 }];
+
+    mutable root_count: u64 = 0u64;
+    mutable flat_count: u64 = 0u64;
+    let r_st: u8 = |voi|::private_entry_roots_wrapper(
+        @machines[..],
+        @bcalls[..],
+        @req_present[..],
+        @workers[..],
+        @helpers[..],
+        @helper_groups[..],
+        @helper_entries[..],
+        @callbacks[..],
+        @int_entries[..],
+        @mutable bufs.pe_scratch,
+        @mutable bufs.out_roots[..],
+        @mutable root_count,
+        @mutable bufs.out_flat_entries[..],
+        @mutable flat_count
+    );
+    require_true(r_st == |pe|::PE_OK);
+    require_true(root_count == 2u64);
+    require_true(bufs.out_roots[0u64].caller_machine_id == 1u64);
+    require_true(bufs.out_roots[0u64].entries_len == 2u64);
+    require_true(bufs.out_flat_entries[0u64] == 50u64);
+    require_true(bufs.out_flat_entries[1u64] == 60u64);
+    require_true(bufs.out_roots[1u64].caller_machine_id == 3u64);
+    require_true(bufs.out_roots[1u64].entries_len == 2u64);
+    require_true(bufs.out_flat_entries[2u64] == 65u64);
+    require_true(bufs.out_flat_entries[3u64] == 70u64);
+
+    // Missing helper declaration for admitted interrupt helper refuses.
+    let empty_groups: [|pe|::InstalledHelperRootGroup; 0] = [];
+    let miss_st: u8 = |voi|::private_entry_roots_wrapper(
+        @machines[..],
+        @bcalls[..],
+        @req_present[..],
+        @workers[..],
+        @helpers[..],
+        @empty_groups[..],
+        @helper_entries[..],
+        @callbacks[..],
+        @int_entries[..],
+        @mutable bufs.pe_scratch,
+        @mutable bufs.out_roots[..],
+        @mutable root_count,
+        @mutable bufs.out_flat_entries[..],
+        @mutable flat_count
+    );
+    require_true(miss_st == |pe|::PE_ERR_MISSING_HELPER_DECL);
+}
+
+// Test 2: Borrowed storage root collection (result referents, reading-borrow backing, opaque skip, replay).
+machine test_borrowed_storage_roots_and_replay(
+    bufs: @mutable VerifiedOptInputTestBufs
+)
+    satisfies VerifiedOptInputTests::run
+    crashes? Trap
+    terminates?
+{
+    let types: [|bs|::StructuralTypeEntry; 4] = [
+        |bs|::StructuralTypeEntry {
+            id: 1u64,
+            shape_kind: |bs|::SHAPE_NON_REF,
+            referent_type_id: 0u64,
+            has_native_layout: true,
+            layout_digest: 111u64
+        },
+        |bs|::StructuralTypeEntry {
+            id: 2u64,
+            shape_kind: |bs|::SHAPE_REFERENCE,
+            referent_type_id: 1u64,
+            has_native_layout: true,
+            layout_digest: 222u64
+        },
+        |bs|::StructuralTypeEntry {
+            id: 3u64,
+            shape_kind: |bs|::SHAPE_NON_REF,
+            referent_type_id: 0u64,
+            has_native_layout: true,
+            layout_digest: 333u64
+        },
+        |bs|::StructuralTypeEntry {
+            id: 4u64,
+            shape_kind: |bs|::SHAPE_OPAQUE,
+            referent_type_id: 0u64,
+            has_native_layout: false,
+            layout_digest: 0u64
+        }
+    ];
+    let boundaries: [|bs|::PlanBoundaryEntry; 1] = [|bs|::PlanBoundaryEntry { has_structural_result: true, result_type_id: 2u64, params_start: 0u64, params_len: 1u64 }];
+    let bparams: [|bs|::BoundaryStructuralParam; 1] = [|bs|::BoundaryStructuralParam { structural_type_id: 4u64, access: |bs|::ACCESS_SHARED_BORROW }];
+    let fns: [|bs|::PlanFunctionStorageEntry; 1] = [|bs|::PlanFunctionStorageEntry { owned_params_start: 0u64, owned_params_len: 1u64, mat_results_start: 0u64, mat_results_len: 0u64 }];
+    let owned_params: [u64; 1] = [3u64];
+    let empty_u64: [u64; 0] = [];
+
+    let sum: |bs|::AdmittedBorrowedStorageSummary = |bs|::admit_borrowed_storage_from_plan(
+        @types[..],
+        @boundaries[..],
+        @bparams[..],
+        @fns[..],
+        @owned_params[..],
+        @empty_u64[..],
+        @mutable bufs.bs_scratch
+    );
+    require_true(sum.status == |bs|::BS_OK);
+    // Roots: 1 (referent of result 2), 2 (result), 3 (backing owned param), 4 (opaque param).
+    require_true(sum.root_count == 4u64);
+    // Opaque type 4 has no native layout -> 3 sealed layouts.
+    require_true(sum.sealed_layout_count == 3u64);
+
+    // Replay on retained roots produces identical summary!
+    let replayed: |bs|::AdmittedBorrowedStorageSummary = |bs|::resolve_borrowed_storage(@types[..], @bufs.bs_scratch.roots[..], 4u64);
+    require_true(replayed.status == |bs|::BS_OK);
+    require_true(replayed.sealed_layout_count == sum.sealed_layout_count);
+    require_true(replayed.sealed_digest == sum.sealed_digest);
+
+    // Non-dense structural IDs refused.
+    let bad_types: [|bs|::StructuralTypeEntry; 1] = [|bs|::StructuralTypeEntry { id: 5u64, shape_kind: |bs|::SHAPE_NON_REF, referent_type_id: 0u64, has_native_layout: true, layout_digest: 1u64 }];
+    let bad_rep: |bs|::AdmittedBorrowedStorageSummary = |bs|::resolve_borrowed_storage(@bad_types[..], @bufs.bs_scratch.roots[..], 1u64);
+    require_true(bad_rep.status == |bs|::BS_ERR_NON_DENSE);
+}
+
+// Test 3: Cleanup source custody, lowered input validation, lowering facts, and emission admission ownership.
+machine test_cleanup_custody_lowered_input_and_emission_ownership(
+    bufs: @mutable VerifiedOptInputTestBufs
+)
+    satisfies VerifiedOptInputTests::run
+    crashes? Trap
+    terminates?
+{
+    let src_machines: [|voi|::SourceCleanupMachineSpec; 1] = [|voi|::SourceCleanupMachineSpec { machine_id: 1u64, source_cleanups_start: 0u64, source_cleanups_len: 2u64 }];
+    let plan_fns: [|voi|::PlanCleanupFunctionSpec; 1] = [|voi|::PlanCleanupFunctionSpec { machine_id: 1u64, lowered_cleanups_start: 0u64, lowered_cleanups_len: 2u64 }];
+    let src_cleanups: [|voi|::CleanupActionSpec; 2] = [
+        |voi|::CleanupActionSpec {
+            edge_id: 10u64,
+            ordinal: 0u32,
+            subject_id: 100u64,
+            requirement_id: 200u64
+        },
+        |voi|::CleanupActionSpec {
+            edge_id: 10u64,
+            ordinal: 1u32,
+            subject_id: 101u64,
+            requirement_id: 201u64
+        }
+    ];
+    // Lowered order reversed — still equal as a map!
+    let low_cleanups_ok: [|voi|::CleanupActionSpec; 2] = [src_cleanups[1u64], src_cleanups[0u64]];
+    let cl_ok: u8 = |voi|::validate_cleanup_source(@plan_fns[..], @src_machines[..], @src_cleanups[..], @low_cleanups_ok[..]);
+    require_true(cl_ok == |voi|::VOI_OK);
+
+    // Altered subject refuses with VOI_ERR_CLEANUP_DIFFERS.
+    let low_cleanups_bad: [|voi|::CleanupActionSpec; 2] = [
+        src_cleanups[1u64],
+        |voi|::CleanupActionSpec {
+            edge_id: 10u64,
+            ordinal: 0u32,
+            subject_id: 999u64,
+            requirement_id: 200u64
+        }
+    ];
+    let cl_bad: u8 = |voi|::validate_cleanup_source(@plan_fns[..], @src_machines[..], @src_cleanups[..], @low_cleanups_bad[..]);
+    require_true(cl_bad == |voi|::VOI_ERR_CLEANUP_DIFFERS);
+
+    // Duplicate machine in plan refuses.
+    let dup_fns: [|voi|::PlanCleanupFunctionSpec; 2] = [plan_fns[0u64], plan_fns[0u64]];
+    let cl_dup: u8 = |voi|::validate_cleanup_source(@dup_fns[..], @src_machines[..], @src_cleanups[..], @low_cleanups_ok[..]);
+    require_true(cl_dup == |voi|::VOI_ERR_DUP_MACHINE);
+
+    // Lowered verified input with full selection custody.
+    let empty_types: [|bs|::StructuralTypeEntry; 0] = [];
+    let empty_bs_b: [|bs|::PlanBoundaryEntry; 0] = [];
+    let empty_bs_p: [|bs|::BoundaryStructuralParam; 0] = [];
+    let empty_bs_f: [|bs|::PlanFunctionStorageEntry; 0] = [];
+    let empty_u64: [u64; 0] = [];
+
+    let sel_ok: |voi|::NativeLoweringSelectionSpec = |voi|::NativeLoweringSelectionSpec {
+        has_selection: true,
+        target_psi_digest: 5000u64,
+        target_id: 10u64,
+        has_scalar_apps: true,
+        scalar_terminal_digest: 5000u64,
+        scalar_has_target: true,
+        scalar_target_id: 10u64,
+        has_entry_call: true,
+        entry_call_digest: 777u64,
+        has_scope: true,
+        scope_artifact_digest: 6000u64,
+        scope_target_psi_digest: 5000u64,
+        scope_entry_id: 1u64,
+        scope_target_id: 10u64,
+        scope_provider_closure_digest: 888u64,
+        scope_has_entry_call: true,
+        scope_entry_call_digest: 777u64,
+        scope_owner_tag: 42u64,
+        provider_closure_digest: 888u64
+    };
+    mutable state: |voi|::VerifiedOptInputState = |voi|::lowered_verified_input(
+        5000u64,
+        1u64,
+        5000u64,
+        6000u64,
+        @plan_fns[..],
+        @src_machines[..],
+        @src_cleanups[..],
+        @low_cleanups_ok[..],
+        @empty_types[..],
+        @empty_bs_b[..],
+        @empty_bs_p[..],
+        @empty_bs_f[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        sel_ok,
+        @mutable bufs.bs_scratch
+    );
+    require_true(state.status == |voi|::VOI_OK);
+
+    // Scope & lowering context checks pass on matching coordinates and refuse drift.
+    require_true(|voi|::require_lowering_context(state, 5000u64, 1u64, 5000u64, 10u64) == |voi|::VOI_OK);
+    require_true(|voi|::require_lowering_context(state, 5000u64, 1u64, 5000u64, 11u64) == |voi|::VOI_ERR_TARGET_DRIFT);
+    require_true(|voi|::native_execution_scope_for(state, 5000u64, 10u64, 1u64, 888u64) == |voi|::VOI_OK);
+    require_true(|voi|::native_execution_scope_for(state, 5000u64, 10u64, 1u64, 889u64) == |voi|::VOI_ERR_SCOPE_MISMATCH);
+    require_true(|voi|::validate_behavior_exclusions_scope(state, true, 888u64, 10u64) == |voi|::VOI_OK);
+    require_true(|voi|::validate_behavior_exclusions_scope(state, true, 889u64, 10u64) == |voi|::VOI_ERR_EXCLUSION_SCOPE_MISMATCH);
+    require_true(|voi|::retain_selected_providers(@mutable state, 888u64) == |voi|::VOI_OK);
+    require_true(|voi|::retain_selected_providers(@mutable state, 999u64) == |voi|::VOI_ERR_SCOPE_MISMATCH);
+
+    |voi|::retain_evidence_seals(@mutable state, |voi|::EVIDENCE_RETAINED_SHARED, 5u64);
+    require_true(state.evidence_kind == |voi|::EVIDENCE_RETAINED_SHARED);
+    require_true(state.evidence_seal_count == 5u64);
+
+    // Emission admission ownership checks exact scope owner tag.
+    let owner_in: |ea|::EmissionOwnerInput = |ea|::EmissionOwnerInput {
+        terminal_digest: 5000u64,
+        entry_machine_id: 1u64,
+        original_entry_id: 1u64,
+        identities_digest: 123u64,
+        entry_has_body: true,
+        has_entry_declaration: true,
+        entry_declaration_id: 321u64,
+        has_target_context: true,
+        target_context_terminal_digest: 5000u64,
+        target_context_target_id: 10u64,
+        target_context_entry_ok: true,
+        has_native_scope: true,
+        native_scope_owner_tag: 42u64,
+        has_provider_closure: true,
+        provider_closure_digest: 888u64,
+        native_callbacks_digest: 55u64,
+        installed_interrupts_digest: 66u64
+    };
+    let issued: |ea|::EmissionAdmissionFacts = |ea|::build_emission_admission(owner_in);
+    require_true(|voi|::check_emission_ownership(state, 1u64, 123u64, true, true, 321u64, true, 55u64, 66u64, issued));
+
+    mutable foreign_owner_facts: |ea|::EmissionAdmissionFacts = issued;
+    foreign_owner_facts.native_scope_owner_tag = 43u64;
+    require_true(!|voi|::check_emission_ownership(state, 1u64, 123u64, true, true, 321u64, true, 55u64, 66u64, foreign_owner_facts));
+
+    // Entry-call mismatch refused on lowered_verified_input.
+    mutable bad_sel: |voi|::NativeLoweringSelectionSpec = sel_ok;
+    bad_sel.scope_entry_call_digest = 778u64;
+    let bad_state: |voi|::VerifiedOptInputState = |voi|::lowered_verified_input(
+        5000u64,
+        1u64,
+        5000u64,
+        6000u64,
+        @plan_fns[..],
+        @src_machines[..],
+        @src_cleanups[..],
+        @low_cleanups_ok[..],
+        @empty_types[..],
+        @empty_bs_b[..],
+        @empty_bs_p[..],
+        @empty_bs_f[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        bad_sel,
+        @mutable bufs.bs_scratch
+    );
+    require_true(bad_state.status == |voi|::VOI_ERR_ENTRY_CALL_MISMATCH);
+}

@@ -1,0 +1,813 @@
+// Private callback, worker, and installed-interrupt entry roots admitted for a program.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input/src/private_entries.rs` 1:1.
+
+public const PE_OK: u8 = 0u8;
+public const PE_ERR_ABSENT_CALLER: u8 = 1u8;
+public const PE_ERR_MISSING_HELPER_DECL: u8 = 2u8;
+public const PE_ERR_HELPER_DECL_ERROR: u8 = 3u8;
+public const PE_ERR_AMBIGUOUS_REGISTRAR: u8 = 4u8;
+public const PE_ERR_CAPACITY: u8 = 5u8;
+
+public data BoundaryCallOpSpec [copy] {
+    operation_id: u64;
+    boundary_id: u64;
+}
+
+public data ModuleMachineEntry [copy] {
+    machine_id: u64;
+    boundary_calls_start: u64;
+    boundary_calls_len: u64;
+}
+
+public data PreparedWorkerSpec [copy] {
+    boundary_id: u64;
+    entry_machine_id: u64;
+}
+
+public data AdmittedInterruptHelperSpec [copy] {
+    installation_machine_id: u64;
+    installation_operation_id: u64;
+}
+
+public data InstalledHelperRootGroup [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    ok: bool;
+    entries_start: u64;
+    entries_len: u64;
+}
+
+public data AdmittedCallbackEntrySpec [copy] {
+    registrar_machine_id: u64;
+    terminal_operation_id: u64;
+    entry_machine_id: u64;
+}
+
+public data AdmittedInterruptEntrySpec [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    entry_machine_id: u64;
+}
+
+public data CallableInvocationRootSlice [copy] {
+    caller_machine_id: u64;
+    operation_id: u64;
+    entries_start: u64;
+    entries_len: u64;
+}
+
+public data PrivateEntriesScratch {
+    selected_ids: [u64; 64];
+    selected_indices: [u64; 64];
+    op_entries: [u64; 64];
+}
+
+machine shift_u64_right(
+    arr: @mutable [u64],
+    pos: u64,
+    target: u64
+)
+    requires pos < arr.length && target <= pos
+    terminates?
+{
+    transition pos > target {
+        true -> {
+            arr[pos] = arr[pos - 1u64];
+            shift_u64_right(arr, pos - 1u64, target)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine insert_sorted_unique_u64(
+    arr: @mutable [u64],
+    count: @mutable u64,
+    val: u64,
+    i: u64
+) -> u8
+    terminates?
+{
+    let n: u64 = $count;
+    transition n > arr.length || i > n {
+        true -> PE_ERR_CAPACITY,
+        _ -> {
+            transition i < n {
+                true -> {
+                    let cur: u64 = arr[i];
+                    transition cur == val {
+                        true -> PE_OK,
+                        _ -> {
+                            transition val < cur {
+                                true -> {
+                                    transition n >= arr.length {
+                                        true -> PE_ERR_CAPACITY,
+                                        _ -> {
+                                            shift_u64_right(arr, n, i);
+                                            arr[i] = val;
+                                            $count = n + 1u64;
+                                            PE_OK
+                                        }
+                                    }
+                                },
+                                _ -> insert_sorted_unique_u64(arr, count, val, i + 1u64)
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition n >= arr.length {
+                        true -> PE_ERR_CAPACITY,
+                        _ -> {
+                            arr[n] = val;
+                            $count = n + 1u64;
+                            PE_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_unique_ids_loop(
+    requested: @[u64],
+    i: u64,
+    out_ids: @mutable [u64],
+    out_count: @mutable u64
+) -> u8
+    requires i <= requested.length
+    terminates?
+{
+    transition i < requested.length {
+        true -> {
+            let st: u8 = insert_sorted_unique_u64(out_ids, out_count, requested[i], 0u64);
+            transition st != PE_OK {
+                true -> st,
+                _ -> collect_unique_ids_loop(requested, i + 1u64, out_ids, out_count)
+            }
+        },
+        _ -> PE_OK
+    }
+}
+
+machine find_machine_loop(
+    machines: @[ModuleMachineEntry],
+    id: u64,
+    i: u64
+) -> u64
+    requires i <= machines.length
+    terminates?
+{
+    transition i < machines.length {
+        true -> {
+            transition machines[i].machine_id == id {
+                true -> i,
+                _ -> find_machine_loop(machines, id, i + 1u64)
+            }
+        },
+        _ -> machines.length
+    }
+}
+
+machine resolve_selected_machines_loop(
+    machines: @[ModuleMachineEntry],
+    ids: @[u64],
+    id_count: u64,
+    i: u64,
+    out_indices: @mutable [u64]
+) -> u8
+    requires id_count <= ids.length && id_count <= out_indices.length && i <= id_count
+    terminates?
+{
+    transition i < id_count {
+        true -> {
+            let midx: u64 = find_machine_loop(machines, ids[i], 0u64);
+            transition midx >= machines.length {
+                true -> PE_ERR_ABSENT_CALLER,
+                _ -> {
+                    out_indices[i] = midx;
+                    resolve_selected_machines_loop(machines, ids, id_count, i + 1u64, out_indices)
+                }
+            }
+        },
+        _ -> PE_OK
+    }
+}
+
+public machine select_root_machines(
+    machines: @[ModuleMachineEntry],
+    requested_ids: @[u64],
+    out_ids: @mutable [u64],
+    out_indices: @mutable [u64],
+    out_count: @mutable u64
+) -> u8
+    terminates?
+{
+    $out_count = 0u64;
+    let st: u8 = collect_unique_ids_loop(requested_ids, 0u64, out_ids, out_count);
+    transition st != PE_OK {
+        true -> st,
+        _ -> {
+            let n: u64 = $out_count;
+            transition n > out_ids.length || n > out_indices.length {
+                true -> PE_ERR_CAPACITY,
+                _ -> resolve_selected_machines_loop(machines, out_ids, n, 0u64, out_indices)
+            }
+        }
+    }
+}
+
+machine find_worker_loop(
+    workers: @[PreparedWorkerSpec],
+    boundary_id: u64,
+    i: u64
+) -> u64
+    requires i <= workers.length
+    terminates?
+{
+    transition i < workers.length {
+        true -> {
+            transition workers[i].boundary_id == boundary_id {
+                true -> i,
+                _ -> find_worker_loop(workers, boundary_id, i + 1u64)
+            }
+        },
+        _ -> workers.length
+    }
+}
+
+machine has_admitted_helper_loop(
+    helpers: @[AdmittedInterruptHelperSpec],
+    machine_id: u64,
+    op_id: u64,
+    i: u64
+) -> bool
+    requires i <= helpers.length
+    terminates?
+{
+    transition i < helpers.length {
+        true -> {
+            let h: AdmittedInterruptHelperSpec = helpers[i];
+            transition h.installation_machine_id == machine_id && h.installation_operation_id == op_id {
+                true -> true,
+                _ -> has_admitted_helper_loop(helpers, machine_id, op_id, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine find_installed_helper_group_loop(
+    groups: @[InstalledHelperRootGroup],
+    machine_id: u64,
+    op_id: u64,
+    i: u64
+) -> u64
+    requires i <= groups.length
+    terminates?
+{
+    transition i < groups.length {
+        true -> {
+            let g: InstalledHelperRootGroup = groups[i];
+            transition g.machine_id == machine_id && g.operation_id == op_id {
+                true -> i,
+                _ -> find_installed_helper_group_loop(groups, machine_id, op_id, i + 1u64)
+            }
+        },
+        _ -> groups.length
+    }
+}
+
+machine append_u64_slice_loop(
+    src: @[u64],
+    start: u64,
+    len: u64,
+    i: u64,
+    out_arr: @mutable [u64],
+    out_count: @mutable u64
+) -> u8
+    requires start <= src.length && len <= src.length - start && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let st: u8 = insert_sorted_unique_u64(out_arr, out_count, src[start + i], 0u64);
+            transition st != PE_OK {
+                true -> st,
+                _ -> append_u64_slice_loop(src, start, len, i + 1u64, out_arr, out_count)
+            }
+        },
+        _ -> PE_OK
+    }
+}
+
+machine collect_matching_callbacks_loop(
+    callbacks: @[AdmittedCallbackEntrySpec],
+    machine_id: u64,
+    op_id: u64,
+    i: u64,
+    out_entries: @mutable [u64],
+    out_count: @mutable u64
+) -> u8
+    requires i <= callbacks.length
+    terminates?
+{
+    transition i < callbacks.length {
+        true -> {
+            let cb: AdmittedCallbackEntrySpec = callbacks[i];
+            transition cb.registrar_machine_id == machine_id && cb.terminal_operation_id == op_id {
+                true -> {
+                    let st: u8 = insert_sorted_unique_u64(out_entries, out_count, cb.entry_machine_id, 0u64);
+                    transition st != PE_OK {
+                        true -> st,
+                        _ -> collect_matching_callbacks_loop(callbacks, machine_id, op_id, i + 1u64, out_entries, out_count)
+                    }
+                },
+                _ -> collect_matching_callbacks_loop(callbacks, machine_id, op_id, i + 1u64, out_entries, out_count)
+            }
+        },
+        _ -> PE_OK
+    }
+}
+
+machine collect_matching_interrupt_entries_loop(
+    entries: @[AdmittedInterruptEntrySpec],
+    machine_id: u64,
+    op_id: u64,
+    i: u64,
+    out_entries: @mutable [u64],
+    out_count: @mutable u64
+) -> u8
+    requires i <= entries.length
+    terminates?
+{
+    transition i < entries.length {
+        true -> {
+            let e: AdmittedInterruptEntrySpec = entries[i];
+            transition e.machine_id == machine_id && e.operation_id == op_id {
+                true -> {
+                    let st: u8 = insert_sorted_unique_u64(out_entries, out_count, e.entry_machine_id, 0u64);
+                    transition st != PE_OK {
+                        true -> st,
+                        _ -> collect_matching_interrupt_entries_loop(entries, machine_id, op_id, i + 1u64, out_entries, out_count)
+                    }
+                },
+                _ -> collect_matching_interrupt_entries_loop(entries, machine_id, op_id, i + 1u64, out_entries, out_count)
+            }
+        },
+        _ -> PE_OK
+    }
+}
+
+machine copy_entries_to_flat_loop(
+    src: @[u64],
+    len: u64,
+    i: u64,
+    dst: @mutable [u64],
+    dst_count: @mutable u64
+) -> u8
+    requires len <= src.length && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let n: u64 = $dst_count;
+            transition n >= dst.length {
+                true -> PE_ERR_CAPACITY,
+                _ -> {
+                    dst[n] = src[i];
+                    $dst_count = n + 1u64;
+                    copy_entries_to_flat_loop(src, len, i + 1u64, dst, dst_count)
+                }
+            }
+        },
+        _ -> PE_OK
+    }
+}
+
+machine root_lt(
+    a: CallableInvocationRootSlice,
+    b: CallableInvocationRootSlice
+) -> bool {
+    match a.caller_machine_id != b.caller_machine_id {
+        true -> a.caller_machine_id < b.caller_machine_id,
+        _ -> a.operation_id < b.operation_id
+    }
+}
+
+machine shift_roots_right(
+    arr: @mutable [CallableInvocationRootSlice],
+    pos: u64,
+    target: u64
+)
+    requires pos < arr.length && target <= pos
+    terminates?
+{
+    transition pos > target {
+        true -> {
+            arr[pos] = arr[pos - 1u64];
+            shift_roots_right(arr, pos - 1u64, target)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine insert_sorted_root_reject_dup(
+    arr: @mutable [CallableInvocationRootSlice],
+    count: @mutable u64,
+    item: CallableInvocationRootSlice,
+    i: u64
+) -> u8
+    terminates?
+{
+    let n: u64 = $count;
+    transition n > arr.length || i > n {
+        true -> PE_ERR_CAPACITY,
+        _ -> {
+            transition i < n {
+                true -> {
+                    let cur: CallableInvocationRootSlice = arr[i];
+                    transition cur.caller_machine_id == item.caller_machine_id && cur.operation_id == item.operation_id {
+                        true -> PE_ERR_AMBIGUOUS_REGISTRAR,
+                        _ -> {
+                            transition root_lt(item, cur) {
+                                true -> {
+                                    transition n >= arr.length {
+                                        true -> PE_ERR_CAPACITY,
+                                        _ -> {
+                                            shift_roots_right(arr, n, i);
+                                            arr[i] = item;
+                                            $count = n + 1u64;
+                                            PE_OK
+                                        }
+                                    }
+                                },
+                                _ -> insert_sorted_root_reject_dup(arr, count, item, i + 1u64)
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition n >= arr.length {
+                        true -> PE_ERR_CAPACITY,
+                        _ -> {
+                            arr[n] = item;
+                            $count = n + 1u64;
+                            PE_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_machine_op_roots_loop(
+    machine_id: u64,
+    boundary_calls: @[BoundaryCallOpSpec],
+    bc_start: u64,
+    bc_len: u64,
+    bi: u64,
+    workers: @[PreparedWorkerSpec],
+    admitted_helpers: @[AdmittedInterruptHelperSpec],
+    installed_helper_groups: @[InstalledHelperRootGroup],
+    installed_helper_entries: @[u64],
+    callbacks: @[AdmittedCallbackEntrySpec],
+    interrupt_entries: @[AdmittedInterruptEntrySpec],
+    op_entries_buf: @mutable [u64],
+    out_roots: @mutable [CallableInvocationRootSlice],
+    out_root_count: @mutable u64,
+    out_flat_entries: @mutable [u64],
+    out_flat_count: @mutable u64
+) -> u8
+    requires bc_start <= boundary_calls.length && bc_len <= boundary_calls.length - bc_start && bi <= bc_len
+    terminates?
+{
+    transition bi < bc_len {
+        true -> {
+            let op: BoundaryCallOpSpec = boundary_calls[bc_start + bi];
+            mutable ec: u64 = 0u64;
+            let widx: u64 = find_worker_loop(workers, op.boundary_id, 0u64);
+            let w_st: u8 = maybe_insert_worker(workers, widx, op_entries_buf, @mutable ec);
+            transition w_st != PE_OK {
+                true -> w_st,
+                _ -> {
+                    let has_h: bool = has_admitted_helper_loop(admitted_helpers, machine_id, op.operation_id, 0u64);
+                    let h_st: u8 = maybe_collect_helper_roots(
+                        has_h,
+                        machine_id,
+                        op.operation_id,
+                        installed_helper_groups,
+                        installed_helper_entries,
+                        op_entries_buf,
+                        @mutable ec
+                    );
+                    transition h_st != PE_OK {
+                        true -> h_st,
+                        _ -> {
+                            let cb_st: u8 = collect_matching_callbacks_loop(callbacks, machine_id, op.operation_id, 0u64, op_entries_buf, @mutable ec);
+                            transition cb_st != PE_OK {
+                                true -> cb_st,
+                                _ -> {
+                                    let ie_st: u8 = collect_matching_interrupt_entries_loop(
+                                        interrupt_entries,
+                                        machine_id,
+                                        op.operation_id,
+                                        0u64,
+                                        op_entries_buf,
+                                        @mutable ec
+                                    );
+                                    transition ie_st != PE_OK {
+                                        true -> ie_st,
+                                        _ -> {
+                                            transition ec == 0u64 {
+                                                true ->
+                                                    collect_machine_op_roots_loop(
+                                                        machine_id,
+                                                        boundary_calls,
+                                                        bc_start,
+                                                        bc_len,
+                                                        bi + 1u64,
+                                                        workers,
+                                                        admitted_helpers,
+                                                        installed_helper_groups,
+                                                        installed_helper_entries,
+                                                        callbacks,
+                                                        interrupt_entries,
+                                                        op_entries_buf,
+                                                        out_roots,
+                                                        out_root_count,
+                                                        out_flat_entries,
+                                                        out_flat_count
+                                                    ),
+                                                _ -> {
+                                                    transition ec > op_entries_buf.length {
+                                                        true -> PE_ERR_CAPACITY,
+                                                        _ -> {
+                                                            let f_start: u64 = $out_flat_count;
+                                                            let cp_st: u8 = copy_entries_to_flat_loop(
+                                                                op_entries_buf,
+                                                                ec,
+                                                                0u64,
+                                                                out_flat_entries,
+                                                                out_flat_count
+                                                            );
+                                                            transition cp_st != PE_OK {
+                                                                true -> cp_st,
+                                                                _ -> {
+                                                                    let root_item: CallableInvocationRootSlice = CallableInvocationRootSlice {
+                                                                        caller_machine_id: machine_id,
+                                                                        operation_id: op.operation_id,
+                                                                        entries_start: f_start,
+                                                                        entries_len: ec
+                                                                    };
+                                                                    let ins_st: u8 = insert_sorted_root_reject_dup(out_roots, out_root_count, root_item, 0u64);
+                                                                    transition ins_st != PE_OK {
+                                                                        true -> ins_st,
+                                                                        _ ->
+                                                                            collect_machine_op_roots_loop(
+                                                                                machine_id,
+                                                                                boundary_calls,
+                                                                                bc_start,
+                                                                                bc_len,
+                                                                                bi + 1u64,
+                                                                                workers,
+                                                                                admitted_helpers,
+                                                                                installed_helper_groups,
+                                                                                installed_helper_entries,
+                                                                                callbacks,
+                                                                                interrupt_entries,
+                                                                                op_entries_buf,
+                                                                                out_roots,
+                                                                                out_root_count,
+                                                                                out_flat_entries,
+                                                                                out_flat_count
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> PE_OK
+    }
+}
+
+machine maybe_insert_worker(
+    workers: @[PreparedWorkerSpec],
+    widx: u64,
+    op_entries_buf: @mutable [u64],
+    ec: @mutable u64
+) -> u8
+    terminates?
+{
+    transition widx < workers.length {
+        true -> insert_sorted_unique_u64(op_entries_buf, ec, workers[widx].entry_machine_id, 0u64),
+        _ -> PE_OK
+    }
+}
+
+machine maybe_collect_helper_roots(
+    has_h: bool,
+    machine_id: u64,
+    op_id: u64,
+    groups: @[InstalledHelperRootGroup],
+    entries: @[u64],
+    op_entries_buf: @mutable [u64],
+    ec: @mutable u64
+) -> u8
+    terminates?
+{
+    transition !has_h {
+        true -> PE_OK,
+        _ -> {
+            let gidx: u64 = find_installed_helper_group_loop(groups, machine_id, op_id, 0u64);
+            transition gidx >= groups.length {
+                true -> PE_ERR_MISSING_HELPER_DECL,
+                _ -> {
+                    let g: InstalledHelperRootGroup = groups[gidx];
+                    transition !g.ok {
+                        true -> PE_ERR_HELPER_DECL_ERROR,
+                        _ -> {
+                            let gs: u64 = g.entries_start;
+                            let gl: u64 = g.entries_len;
+                            transition gs > entries.length {
+                                true -> PE_ERR_CAPACITY,
+                                _ -> {
+                                    transition gl > entries.length - gs {
+                                        true -> PE_ERR_CAPACITY,
+                                        _ -> append_u64_slice_loop(entries, gs, gl, 0u64, op_entries_buf, ec)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_selected_machines_roots_loop(
+    machines: @[ModuleMachineEntry],
+    selected_indices: @[u64],
+    sel_count: u64,
+    si: u64,
+    boundary_calls: @[BoundaryCallOpSpec],
+    workers: @[PreparedWorkerSpec],
+    admitted_helpers: @[AdmittedInterruptHelperSpec],
+    installed_helper_groups: @[InstalledHelperRootGroup],
+    installed_helper_entries: @[u64],
+    callbacks: @[AdmittedCallbackEntrySpec],
+    interrupt_entries: @[AdmittedInterruptEntrySpec],
+    op_entries_buf: @mutable [u64],
+    out_roots: @mutable [CallableInvocationRootSlice],
+    out_root_count: @mutable u64,
+    out_flat_entries: @mutable [u64],
+    out_flat_count: @mutable u64
+) -> u8
+    requires sel_count <= selected_indices.length && si <= sel_count
+    terminates?
+{
+    transition si < sel_count {
+        true -> {
+            let midx: u64 = selected_indices[si];
+            transition midx >= machines.length {
+                true -> PE_ERR_ABSENT_CALLER,
+                _ -> {
+                    let m: ModuleMachineEntry = machines[midx];
+                    let bcs: u64 = m.boundary_calls_start;
+                    let bcl: u64 = m.boundary_calls_len;
+                    transition bcs > boundary_calls.length {
+                        true -> PE_ERR_CAPACITY,
+                        _ -> {
+                            transition bcl > boundary_calls.length - bcs {
+                                true -> PE_ERR_CAPACITY,
+                                _ -> {
+                                    let st: u8 = collect_machine_op_roots_loop(
+                                        m.machine_id,
+                                        boundary_calls,
+                                        bcs,
+                                        bcl,
+                                        0u64,
+                                        workers,
+                                        admitted_helpers,
+                                        installed_helper_groups,
+                                        installed_helper_entries,
+                                        callbacks,
+                                        interrupt_entries,
+                                        op_entries_buf,
+                                        out_roots,
+                                        out_root_count,
+                                        out_flat_entries,
+                                        out_flat_count
+                                    );
+                                    transition st != PE_OK {
+                                        true -> st,
+                                        _ ->
+                                            collect_selected_machines_roots_loop(
+                                                machines,
+                                                selected_indices,
+                                                sel_count,
+                                                si + 1u64,
+                                                boundary_calls,
+                                                workers,
+                                                admitted_helpers,
+                                                installed_helper_groups,
+                                                installed_helper_entries,
+                                                callbacks,
+                                                interrupt_entries,
+                                                op_entries_buf,
+                                                out_roots,
+                                                out_root_count,
+                                                out_flat_entries,
+                                                out_flat_count
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> PE_OK
+    }
+}
+
+public machine private_entry_roots_for_machines(
+    machines: @[ModuleMachineEntry],
+    boundary_calls: @[BoundaryCallOpSpec],
+    requested_machine_ids: @[u64],
+    workers: @[PreparedWorkerSpec],
+    admitted_helpers: @[AdmittedInterruptHelperSpec],
+    installed_helper_groups: @[InstalledHelperRootGroup],
+    installed_helper_entries: @[u64],
+    callbacks: @[AdmittedCallbackEntrySpec],
+    interrupt_entries: @[AdmittedInterruptEntrySpec],
+    scratch: @mutable PrivateEntriesScratch,
+    out_roots: @mutable [CallableInvocationRootSlice],
+    out_root_count: @mutable u64,
+    out_flat_entries: @mutable [u64],
+    out_flat_count: @mutable u64
+) -> u8
+    terminates?
+{
+    $out_root_count = 0u64;
+    $out_flat_count = 0u64;
+    mutable sel_count: u64 = 0u64;
+    let sel_st: u8 = select_root_machines(
+        machines,
+        requested_machine_ids,
+        @mutable scratch.selected_ids[..],
+        @mutable scratch.selected_indices[..],
+        @mutable sel_count
+    );
+    transition sel_st != PE_OK {
+        true -> sel_st,
+        _ -> {
+            // Fast path: when no workers, helpers, callbacks, or interrupt entries exist,
+            // return empty after validating the requested machine subset.
+            let all_empty: bool = workers.length == 0u64 && admitted_helpers.length == 0u64 && callbacks.length == 0u64 && interrupt_entries.length == 0u64;
+            transition all_empty {
+                true -> PE_OK,
+                _ -> {
+                    transition sel_count > scratch.selected_indices.length {
+                        true -> PE_ERR_CAPACITY,
+                        _ ->
+                            collect_selected_machines_roots_loop(
+                                machines,
+                                @scratch.selected_indices[..],
+                                sel_count,
+                                0u64,
+                                boundary_calls,
+                                workers,
+                                admitted_helpers,
+                                installed_helper_groups,
+                                installed_helper_entries,
+                                callbacks,
+                                interrupt_entries,
+                                @mutable scratch.op_entries[..],
+                                out_roots,
+                                out_root_count,
+                                out_flat_entries,
+                                out_flat_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,566 @@
+// Host borrowed-storage root collection and replay before optimization prunes
+// backing locals or boundary calls.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input/src/borrowed_storage.rs` 1:1.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_OTHER: u8 = 3u8;
+
+public const SHAPE_NON_REF: u8 = 0u8;
+public const SHAPE_REFERENCE: u8 = 1u8;
+public const SHAPE_OPAQUE: u8 = 2u8;
+
+public const BS_OK: u8 = 0u8;
+public const BS_ERR_NON_DENSE: u8 = 1u8;
+public const BS_ERR_SEAL_FAILED: u8 = 2u8;
+public const BS_ERR_CAPACITY: u8 = 3u8;
+
+public data StructuralTypeEntry [copy] {
+    id: u64;
+    shape_kind: u8;
+    referent_type_id: u64;
+    has_native_layout: bool;
+    layout_digest: u64;
+}
+
+public data BoundaryStructuralParam [copy] {
+    structural_type_id: u64;
+    access: u8;
+}
+
+public data PlanBoundaryEntry [copy] {
+    has_structural_result: bool;
+    result_type_id: u64;
+    params_start: u64;
+    params_len: u64;
+}
+
+public data PlanFunctionStorageEntry [copy] {
+    owned_params_start: u64;
+    owned_params_len: u64;
+    mat_results_start: u64;
+    mat_results_len: u64;
+}
+
+public data AdmittedBorrowedStorageSummary [copy] {
+    status: u8;
+    root_count: u64;
+    sealed_layout_count: u64;
+    sealed_digest: u64;
+}
+
+public data BorrowedStorageScratch {
+    result_types: [u64; 64];
+    roots: [u64; 128];
+}
+
+machine is_reading_borrow(
+    access: u8
+) -> bool {
+    access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
+}
+
+machine shift_u64_right(
+    arr: @mutable [u64],
+    pos: u64,
+    target: u64
+)
+    requires pos < arr.length && target <= pos
+    terminates?
+{
+    transition pos > target {
+        true -> {
+            arr[pos] = arr[pos - 1u64];
+            shift_u64_right(arr, pos - 1u64, target)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine insert_sorted_unique_u64(
+    arr: @mutable [u64],
+    count: @mutable u64,
+    val: u64,
+    i: u64
+) -> u8
+    terminates?
+{
+    let n: u64 = $count;
+    transition n > arr.length || i > n {
+        true -> BS_ERR_CAPACITY,
+        _ -> {
+            transition i < n {
+                true -> {
+                    let cur: u64 = arr[i];
+                    transition cur == val {
+                        true -> BS_OK,
+                        _ -> {
+                            transition val < cur {
+                                true -> {
+                                    transition n >= arr.length {
+                                        true -> BS_ERR_CAPACITY,
+                                        _ -> {
+                                            shift_u64_right(arr, n, i);
+                                            arr[i] = val;
+                                            $count = n + 1u64;
+                                            BS_OK
+                                        }
+                                    }
+                                },
+                                _ -> insert_sorted_unique_u64(arr, count, val, i + 1u64)
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition n >= arr.length {
+                        true -> BS_ERR_CAPACITY,
+                        _ -> {
+                            arr[n] = val;
+                            $count = n + 1u64;
+                            BS_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine u64_in_prefix_loop(
+    arr: @[u64],
+    len: u64,
+    val: u64,
+    i: u64
+) -> bool
+    requires len <= arr.length && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            transition arr[i] == val {
+                true -> true,
+                _ -> u64_in_prefix_loop(arr, len, val, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine collect_boundary_results_loop(
+    boundaries: @[PlanBoundaryEntry],
+    i: u64,
+    out_results: @mutable [u64],
+    out_count: @mutable u64
+) -> u8
+    requires i <= boundaries.length
+    terminates?
+{
+    transition i < boundaries.length {
+        true -> {
+            let b: PlanBoundaryEntry = boundaries[i];
+            transition b.has_structural_result {
+                true -> {
+                    let st: u8 = insert_sorted_unique_u64(out_results, out_count, b.result_type_id, 0u64);
+                    transition st != BS_OK {
+                        true -> st,
+                        _ -> collect_boundary_results_loop(boundaries, i + 1u64, out_results, out_count)
+                    }
+                },
+                _ -> collect_boundary_results_loop(boundaries, i + 1u64, out_results, out_count)
+            }
+        },
+        _ -> BS_OK
+    }
+}
+
+machine collect_result_referents_loop(
+    types: @[StructuralTypeEntry],
+    results: @[u64],
+    result_count: u64,
+    i: u64,
+    out_roots: @mutable [u64],
+    out_root_count: @mutable u64
+) -> u8
+    requires result_count <= results.length && i <= types.length
+    terminates?
+{
+    transition i < types.length {
+        true -> {
+            let ty: StructuralTypeEntry = types[i];
+            transition ty.shape_kind == SHAPE_REFERENCE {
+                true -> {
+                    let in_res: bool = u64_in_prefix_loop(results, result_count, ty.id, 0u64);
+                    transition in_res {
+                        true -> {
+                            let st: u8 = insert_sorted_unique_u64(out_roots, out_root_count, ty.referent_type_id, 0u64);
+                            transition st != BS_OK {
+                                true -> st,
+                                _ -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
+                            }
+                        },
+                        _ -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
+                    }
+                },
+                _ -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
+            }
+        },
+        _ -> BS_OK
+    }
+}
+
+machine insert_u64_slice_into_roots_loop(
+    src: @[u64],
+    start: u64,
+    len: u64,
+    i: u64,
+    out_roots: @mutable [u64],
+    out_root_count: @mutable u64
+) -> u8
+    requires start <= src.length && len <= src.length - start && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let st: u8 = insert_sorted_unique_u64(out_roots, out_root_count, src[start + i], 0u64);
+            transition st != BS_OK {
+                true -> st,
+                _ -> insert_u64_slice_into_roots_loop(src, start, len, i + 1u64, out_roots, out_root_count)
+            }
+        },
+        _ -> BS_OK
+    }
+}
+
+machine collect_boundary_param_slice_loop(
+    params: @[BoundaryStructuralParam],
+    start: u64,
+    len: u64,
+    i: u64,
+    needs_backing: @mutable bool,
+    out_roots: @mutable [u64],
+    out_root_count: @mutable u64
+) -> u8
+    requires start <= params.length && len <= params.length - start && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let p: BoundaryStructuralParam = params[start + i];
+            let rb: bool = is_reading_borrow(p.access);
+            $needs_backing = $needs_backing || rb;
+            let st: u8 = insert_sorted_unique_u64(out_roots, out_root_count, p.structural_type_id, 0u64);
+            transition st != BS_OK {
+                true -> st,
+                _ -> collect_boundary_param_slice_loop(params, start, len, i + 1u64, needs_backing, out_roots, out_root_count)
+            }
+        },
+        _ -> BS_OK
+    }
+}
+
+machine collect_all_boundary_params_loop(
+    boundaries: @[PlanBoundaryEntry],
+    params: @[BoundaryStructuralParam],
+    bi: u64,
+    needs_backing: @mutable bool,
+    out_roots: @mutable [u64],
+    out_root_count: @mutable u64
+) -> u8
+    requires bi <= boundaries.length
+    terminates?
+{
+    transition bi < boundaries.length {
+        true -> {
+            let b: PlanBoundaryEntry = boundaries[bi];
+            let ps: u64 = b.params_start;
+            let pl: u64 = b.params_len;
+            transition ps > params.length {
+                true -> BS_ERR_CAPACITY,
+                _ -> {
+                    transition pl > params.length - ps {
+                        true -> BS_ERR_CAPACITY,
+                        _ -> {
+                            let st: u8 = collect_boundary_param_slice_loop(params, ps, pl, 0u64, needs_backing, out_roots, out_root_count);
+                            transition st != BS_OK {
+                                true -> st,
+                                _ -> collect_all_boundary_params_loop(boundaries, params, bi + 1u64, needs_backing, out_roots, out_root_count)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> BS_OK
+    }
+}
+
+machine collect_backing_functions_loop(
+    functions: @[PlanFunctionStorageEntry],
+    owned_param_types: @[u64],
+    mat_result_types: @[u64],
+    fi: u64,
+    out_roots: @mutable [u64],
+    out_root_count: @mutable u64
+) -> u8
+    requires fi <= functions.length
+    terminates?
+{
+    transition fi < functions.length {
+        true -> {
+            let f: PlanFunctionStorageEntry = functions[fi];
+            let os: u64 = f.owned_params_start;
+            let ol: u64 = f.owned_params_len;
+            let ms: u64 = f.mat_results_start;
+            let ml: u64 = f.mat_results_len;
+            transition os > owned_param_types.length || ms > mat_result_types.length {
+                true -> BS_ERR_CAPACITY,
+                _ -> {
+                    transition ol > owned_param_types.length - os || ml > mat_result_types.length - ms {
+                        true -> BS_ERR_CAPACITY,
+                        _ -> {
+                            let st1: u8 = insert_u64_slice_into_roots_loop(owned_param_types, os, ol, 0u64, out_roots, out_root_count);
+                            transition st1 != BS_OK {
+                                true -> st1,
+                                _ -> {
+                                    let st2: u8 = insert_u64_slice_into_roots_loop(mat_result_types, ms, ml, 0u64, out_roots, out_root_count);
+                                    transition st2 != BS_OK {
+                                        true -> st2,
+                                        _ ->
+                                            collect_backing_functions_loop(functions, owned_param_types, mat_result_types, fi + 1u64, out_roots, out_root_count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> BS_OK
+    }
+}
+
+machine find_type_entry_loop(
+    types: @[StructuralTypeEntry],
+    type_id: u64,
+    i: u64
+) -> u64
+    requires i <= types.length
+    terminates?
+{
+    transition i < types.length {
+        true -> {
+            transition types[i].id == type_id {
+                true -> i,
+                _ -> find_type_entry_loop(types, type_id, i + 1u64)
+            }
+        },
+        _ -> types.length
+    }
+}
+
+machine mix_digest(
+    acc: u64,
+    v: u64
+) -> u64 {
+    let lo: u64 = v & 144115188075855871u64;
+    ((acc ^ v) ^ (acc >> 13u64)) ^ (lo << 7u64)
+}
+
+machine check_dense_ids_loop(
+    types: @[StructuralTypeEntry],
+    i: u64
+) -> bool
+    requires i <= types.length
+    terminates?
+{
+    transition i < types.length {
+        true -> {
+            transition types[i].id != i + 1u64 {
+                true -> false,
+                _ -> check_dense_ids_loop(types, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine seal_roots_loop(
+    types: @[StructuralTypeEntry],
+    roots: @[u64],
+    root_count: u64,
+    i: u64,
+    layout_count: u64,
+    digest_acc: u64
+) -> AdmittedBorrowedStorageSummary
+    requires root_count <= roots.length && i <= root_count && layout_count <= i
+    terminates?
+{
+    transition i < root_count {
+        true -> {
+            let tid: u64 = roots[i];
+            let tidx: u64 = find_type_entry_loop(types, tid, 0u64);
+            transition tidx < types.length && types[tidx].has_native_layout {
+                true ->
+                    seal_roots_loop(types, roots, root_count, i + 1u64, layout_count + 1u64, mix_digest(mix_digest(digest_acc, tid), types[tidx].layout_digest)),
+                _ -> seal_roots_loop(types, roots, root_count, i + 1u64, layout_count, digest_acc)
+            }
+        },
+        _ -> AdmittedBorrowedStorageSummary {
+                status: BS_OK,
+                root_count: root_count,
+                sealed_layout_count: layout_count,
+                sealed_digest: digest_acc
+            }
+    }
+}
+
+public machine resolve_borrowed_storage(
+    types: @[StructuralTypeEntry],
+    roots: @[u64],
+    root_count: u64
+) -> AdmittedBorrowedStorageSummary
+    requires root_count <= roots.length
+    terminates?
+{
+    transition root_count == 0u64 {
+        true -> AdmittedBorrowedStorageSummary {
+                status: BS_OK,
+                root_count: 0u64,
+                sealed_layout_count: 0u64,
+                sealed_digest: 0u64
+            },
+        _ -> {
+            let dense: bool = check_dense_ids_loop(types, 0u64);
+            transition !dense {
+                true -> AdmittedBorrowedStorageSummary {
+                        status: BS_ERR_NON_DENSE,
+                        root_count: root_count,
+                        sealed_layout_count: 0u64,
+                        sealed_digest: 0u64
+                    },
+                _ -> seal_roots_loop(types, roots, root_count, 0u64, 0u64, 14695981039346656037u64)
+            }
+        }
+    }
+}
+
+public machine admit_borrowed_storage_from_plan(
+    types: @[StructuralTypeEntry],
+    boundaries: @[PlanBoundaryEntry],
+    boundary_params: @[BoundaryStructuralParam],
+    functions: @[PlanFunctionStorageEntry],
+    owned_param_types: @[u64],
+    mat_result_types: @[u64],
+    scratch: @mutable BorrowedStorageScratch
+) -> AdmittedBorrowedStorageSummary
+    terminates?
+{
+    mutable result_count: u64 = 0u64;
+    let st_res: u8 = collect_boundary_results_loop(boundaries, 0u64, @mutable scratch.result_types[..], @mutable result_count);
+    transition st_res != BS_OK || result_count > scratch.result_types.length {
+        true -> AdmittedBorrowedStorageSummary {
+                status: BS_ERR_CAPACITY,
+                root_count: 0u64,
+                sealed_layout_count: 0u64,
+                sealed_digest: 0u64
+            },
+        _ -> {
+            mutable root_count: u64 = 0u64;
+            let st_ref: u8 = maybe_collect_result_referents_and_results(
+                types,
+                @scratch.result_types[..],
+                result_count,
+                @mutable scratch.roots[..],
+                @mutable root_count
+            );
+            transition st_ref != BS_OK {
+                true -> AdmittedBorrowedStorageSummary {
+                        status: st_ref,
+                        root_count: 0u64,
+                        sealed_layout_count: 0u64,
+                        sealed_digest: 0u64
+                    },
+                _ -> {
+                    mutable needs_backing: bool = false;
+                    let st_bp: u8 = collect_all_boundary_params_loop(
+                        boundaries,
+                        boundary_params,
+                        0u64,
+                        @mutable needs_backing,
+                        @mutable scratch.roots[..],
+                        @mutable root_count
+                    );
+                    transition st_bp != BS_OK {
+                        true -> AdmittedBorrowedStorageSummary {
+                                status: st_bp,
+                                root_count: 0u64,
+                                sealed_layout_count: 0u64,
+                                sealed_digest: 0u64
+                            },
+                        _ -> {
+                            let st_bk: u8 = maybe_collect_backing(
+                                needs_backing,
+                                functions,
+                                owned_param_types,
+                                mat_result_types,
+                                @mutable scratch.roots[..],
+                                @mutable root_count
+                            );
+                            transition st_bk != BS_OK || root_count > scratch.roots.length {
+                                true ->
+                                    AdmittedBorrowedStorageSummary {
+                                        status: BS_ERR_CAPACITY,
+                                        root_count: 0u64,
+                                        sealed_layout_count: 0u64,
+                                        sealed_digest: 0u64
+                                    },
+                                _ -> resolve_borrowed_storage(types, @scratch.roots[..], root_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine maybe_collect_result_referents_and_results(
+    types: @[StructuralTypeEntry],
+    results: @[u64],
+    result_count: u64,
+    out_roots: @mutable [u64],
+    out_root_count: @mutable u64
+) -> u8
+    requires result_count <= results.length
+    terminates?
+{
+    transition result_count == 0u64 {
+        true -> BS_OK,
+        _ -> {
+            let st1: u8 = collect_result_referents_loop(types, results, result_count, 0u64, out_roots, out_root_count);
+            transition st1 != BS_OK {
+                true -> st1,
+                _ -> insert_u64_slice_into_roots_loop(results, 0u64, result_count, 0u64, out_roots, out_root_count)
+            }
+        }
+    }
+}
+
+machine maybe_collect_backing(
+    needs_backing: bool,
+    functions: @[PlanFunctionStorageEntry],
+    owned_param_types: @[u64],
+    mat_result_types: @[u64],
+    out_roots: @mutable [u64],
+    out_root_count: @mutable u64
+) -> u8
+    terminates?
+{
+    transition needs_backing {
+        true -> collect_backing_functions_loop(functions, owned_param_types, mat_result_types, 0u64, out_roots, out_root_count),
+        _ -> BS_OK
+    }
+}

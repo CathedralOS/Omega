@@ -25,15 +25,21 @@ impl AdmittedBorrowedStorage {
                 _ => None,
             })
             .collect();
-        results.sort_unstable();
         let mut roots = Vec::new();
         // A returned reference has a carrier recipe and a separate recipe for
         // its provider-owned backing.
         if !results.is_empty() {
+            if results.len() > 1 {
+                results.sort_unstable();
+            }
+            let single_result = (results.len() == 1).then(|| results[0]);
             roots.extend(
                 plan.structural_types
                     .iter()
-                    .filter(|ty| results.binary_search(&ty.id).is_ok())
+                    .filter(|ty| match single_result {
+                        Some(only) => ty.id == only,
+                        None => results.binary_search(&ty.id).is_ok(),
+                    })
                     .filter_map(|ty| match &ty.shape {
                         StructuralTypeShape::Reference { referent, .. } => Some(*referent),
                         _ => None,
@@ -71,8 +77,10 @@ impl AdmittedBorrowedStorage {
                 );
             }
         }
-        roots.sort_unstable();
-        roots.dedup();
+        if roots.len() > 1 {
+            roots.sort_unstable();
+            roots.dedup();
+        }
         let catalog = plan.structural_types.clone();
         let layouts = Self::resolve(&catalog, &roots)?;
         Ok(Self {

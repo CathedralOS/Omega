@@ -17,9 +17,22 @@ impl AdmittedLoweringFacts {
         machines: impl IntoIterator<Item = semantic_vocabulary::MachineId>,
     ) -> Result<CallableInvocationRoots, String> {
         let module = self.module();
-        let installed_helpers =
-            provider_correspondence::CallbackProviderDeclarations::installed_helper_roots(module);
         let selected = select_root_machines(module, machines)?;
+        let helpers = self.installed_interrupts().helpers();
+        let callbacks = self.native_callbacks().callbacks();
+        let interrupt_entries = self.installed_interrupts().entries();
+        if self.native_execution_scope.is_none()
+            && helpers.is_empty()
+            && callbacks.is_empty()
+            && interrupt_entries.is_empty()
+        {
+            return Ok(CallableInvocationRoots::new());
+        }
+        let installed_helpers = if helpers.is_empty() {
+            Vec::new()
+        } else {
+            provider_correspondence::CallbackProviderDeclarations::installed_helper_roots(module)
+        };
         let mut roots = CallableInvocationRoots::new();
         for machine in selected {
             for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
@@ -37,10 +50,12 @@ impl AdmittedLoweringFacts {
                 }
                 // Admission owns which helper operations can execute. Ignore an
                 // unused proposal; retain the admitted helper's exact declarations.
-                if self.installed_interrupts().helpers().iter().any(|helper| {
-                    helper.installation_machine() == machine.id
-                        && helper.installation() == operation.id
-                }) {
+                if !helpers.is_empty()
+                    && helpers.iter().any(|helper| {
+                        helper.installation_machine() == machine.id
+                            && helper.installation() == operation.id
+                    })
+                {
                     let index = installed_helpers
                         .binary_search_by_key(&(machine.id, operation.id), |(operation, _)| {
                             *operation
@@ -57,28 +72,32 @@ impl AdmittedLoweringFacts {
                             .copied(),
                     );
                 }
-                entries.extend(
-                    self.native_callbacks()
-                        .callbacks()
-                        .iter()
-                        .filter(|callback| {
-                            callback.registrar_machine == machine.id
-                                && callback.terminal_operation == operation.id
-                        })
-                        .map(|callback| callback.entry().machine()),
-                );
-                entries.extend(
-                    self.installed_interrupts()
-                        .entries()
-                        .iter()
-                        .filter(|entry| {
-                            entry.machine == machine.id && entry.operation == operation.id
-                        })
-                        .map(|entry| entry.entry().machine()),
-                );
+                if !callbacks.is_empty() {
+                    entries.extend(
+                        callbacks
+                            .iter()
+                            .filter(|callback| {
+                                callback.registrar_machine == machine.id
+                                    && callback.terminal_operation == operation.id
+                            })
+                            .map(|callback| callback.entry().machine()),
+                    );
+                }
+                if !interrupt_entries.is_empty() {
+                    entries.extend(
+                        interrupt_entries
+                            .iter()
+                            .filter(|entry| {
+                                entry.machine == machine.id && entry.operation == operation.id
+                            })
+                            .map(|entry| entry.entry().machine()),
+                    );
+                }
                 if !entries.is_empty() {
-                    entries.sort_unstable();
-                    entries.dedup();
+                    if entries.len() > 1 {
+                        entries.sort_unstable();
+                        entries.dedup();
+                    }
                     roots.push(CallableInvocationRoot {
                         caller: machine.id,
                         operation: operation.id,
@@ -87,12 +106,13 @@ impl AdmittedLoweringFacts {
                 }
             }
         }
-        roots.sort_unstable_by_key(|row| (row.caller, row.operation));
-        if roots
-            .windows(2)
-            .any(|pair| (pair[0].caller, pair[0].operation) == (pair[1].caller, pair[1].operation))
-        {
-            return Err("callable entry roots have ambiguous registrar occurrences".into());
+        if roots.len() > 1 {
+            roots.sort_unstable_by_key(|row| (row.caller, row.operation));
+            if roots.windows(2).any(|pair| {
+                (pair[0].caller, pair[0].operation) == (pair[1].caller, pair[1].operation)
+            }) {
+                return Err("callable entry roots have ambiguous registrar occurrences".into());
+            }
         }
         Ok(roots)
     }
@@ -103,8 +123,10 @@ fn select_root_machines(
     machines: impl IntoIterator<Item = semantic_vocabulary::MachineId>,
 ) -> Result<Vec<&terminal_psi::TerminalMachine>, String> {
     let mut selected: Vec<semantic_vocabulary::MachineId> = machines.into_iter().collect();
-    selected.sort_unstable();
-    selected.dedup();
+    if selected.len() > 1 {
+        selected.sort_unstable();
+        selected.dedup();
+    }
     selected
         .into_iter()
         .map(|machine_id| {

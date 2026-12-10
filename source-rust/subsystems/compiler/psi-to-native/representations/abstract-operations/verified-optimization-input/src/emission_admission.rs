@@ -46,8 +46,9 @@ impl super::AdmittedLoweringFacts {
     /// An explicit audit retains the exact lowering that issued these records.
     /// Equal reached IDs from independent provider selections have distinct owners.
     pub fn owns_emission_admission(&self, admission: &EmissionAdmission) -> bool {
+        let entry_facts = admission.entry_facts();
         let same_scope = match (
-            &admission.entry_facts().native_execution_scope,
+            &entry_facts.native_execution_scope,
             &self.native_execution_scope,
         ) {
             (Some(carried), Some(issued)) => {
@@ -56,6 +57,10 @@ impl super::AdmittedLoweringFacts {
             (None, None) => true,
             _ => false,
         };
-        same_scope && admission == &self.emission_admission()
+        same_scope
+            && entry_facts.entry == self.entry
+            && entry_facts.terminal == self.terminal
+            && entry_facts.selected_provider_closure == self.selected_provider_closure
+            && admission == &self.emission_admission()
     }
 }
