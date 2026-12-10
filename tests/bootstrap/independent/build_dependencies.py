@@ -3,6 +3,7 @@ import struct
 from pathlib import Path
 
 from construct import encode
+from file_local_constants import constants
 
 ROOT = Path(__file__).resolve().parents[3]
 ROOTS = b'pkg/app\0pkg/left\0pkg/right\0pkg/core\0'
@@ -162,6 +163,28 @@ def deployments():
     wire, roots, rows = with_extra([(1, broken_unit)], ['extra.omg'],
                                    left_source=b'use extra.omg; public machine one()->u8 {|extra|::wrong()}')
     yield 'demanded-dependency-checked', wire, roots, b'\0' + struct.pack('<II', 1, rows[3][1] + broken_unit.index(b'true'))
+    # Keep the original capture order and a full body for every dependency
+    # file. The imported leaf and its unused, ill-typed neighbor both follow
+    # ordinal 511. The same leaf path in another supplier has different bytes.
+    capture = [(3, f'public const filler_{i}: u8 = {i % 256};'.encode()) for i in range(509)]
+    paths = [f'filler_{i}.omg' for i in range(509)]
+    capture += [(2, b'public machine value()->u8 {17}'), (1, b'public machine value()->u8 {42}'), (1, broken_unit)]
+    paths += ['late.omg', 'late.omg', 'broken.omg']
+    for name, imported, expected in [
+        ('wide-capture-import', b'public machine one()->u8 {|late|::value()}', 42),
+        ('wide-capture-invalid-import', b'use broken.omg; public machine one()->u8 {|broken|::wrong()}', None),
+    ]:
+        wire, roots, rows = with_extra(capture, paths, left_source=b'use late.omg; ' + imported)
+        if expected is None:
+            expected = b'\0' + struct.pack('<II', 1, rows[-1][1] + broken_unit.index(b'true'))
+        yield name, wire, roots, expected
+
+    wire, roots, _ = with_extra(capture, paths, registrations=left,
+                                left_source=b'use late.omg; public machine one()->u8 {|late|::value()}')
+    arena_size, = struct.unpack_from('<I', wire, 32)
+    build_start = wire[-arena_size:].index(prelude)
+    yield 'wide-capture-unregistered-edge', wire, roots, b'\0' + struct.pack('<II', 2, build_start)
+
     mixed_dep = (
         b'public domain<T> T::CustomPolicy; '
         b'trait HelperTrait { machine tag() -> u8; } '

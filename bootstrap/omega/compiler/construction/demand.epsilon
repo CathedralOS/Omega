@@ -21,7 +21,7 @@ machine OmegaScalarCompiler::reset_demand(@mutable self) {
 
 machine OmegaScalarCompiler::enqueue_demanded_unit(@mutable self, unit: i32, limit: i32) {
     transition (unit >= 0) && (unit < limit) && (self.parser.sources.unit_demanded[unit] == 0) &&
-        (self.construction.demand_tail < 512) {
+        (self.construction.demand_tail < 1024) {
         true -> retain()
         _ -> return
     }

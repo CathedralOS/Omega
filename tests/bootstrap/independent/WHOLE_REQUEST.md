@@ -219,11 +219,58 @@ must account for every remaining table and arena byte. The seed-built
 64 MiB evaluator exercised this payload check on the entire original and
 selected packets, including truncated and trailing views, an undersized
 approval, and the 8 MiB boundary. These are observations of the payload
-check. The complete constructor still has 512 Product source slots and
-separately retained per-unit syntax. The raw 643-unit deployment exceeds
-that capacity. A seed-derived Build selection or a representation that
-separates the complete source inventory from parsed Product units is
-required to process it.
+check.
+
+The independently matched v2 constructor admits the same combined
+1,024 Product and Build source descriptors as the Omega origin reader.
+The temporary Build scope occupies one source descriptor during its
+activation. Original source ordinals, package owners, path spans and byte
+coordinates stay available to the resolver. The per-file directory maps
+a demanded ordinal to one of its 512 retained parsers. Unused dependency
+files have no retained syntax slot. Guest-only requests retain the
+previous 512 Product-row header and 511 Product rows plus one active Build.
+
+The `wide-capture-import` fixture has 515 Product files and four authored
+Build files. It includes two suppliers of `late.omg` with different results.
+The application imports the file at ordinal 513 through its dependency.
+`wide-capture-invalid-import` makes the ill-typed neighboring file at ordinal
+514 reachable. `wide-capture-unregistered-edge` leaves the Product and edge
+tables intact but removes the corresponding registration from the Build.
+
+The 35,743-byte positive packet emitted a 91-byte Alpha tape with SHA-256
+`89c168d0ccac7abe8134e493a4423c4aff7e86703349f974ee9b7d00b43ef15f`.
+The Linux seed and Alpha model both returned 42. Making the ill-typed file
+reachable returned a type diagnostic at its original arena byte 17,317.
+The predecessor constructor refused the identical positive input at its
+header with guest status 3.
+
+A separate stage run checked the full 20,566,032-byte hosted archive against
+its Git tree and entered the Epsilon decoder immediately after custody. All
+643 Product and 13 Build rows reached the root Build. The pre-transfer
+implementation returned guest status 2 at original byte 20,412,716. With
+the executed Build transfer enabled, the actual `source/application/build.omg`
+issued one registration. The constructor matched the physical `system`
+supplier at package ordinal 10 and selected its own 7,021-byte `product.omg`
+at Build ordinal 1, original byte 20,413,045. The stage observation stopped
+at this successor. The 515-file programs separately exercise the ordinary
+constructor's approval comparison through emission and refusal.
+
+With the 2,512,419-byte compiler closure (SHA-256
+`797f5ab76774e4bb6f0e55f796fb828d10eb0961bbdd5d72645486ac672b3455`), the
+complete independently approved constructor for the original archive was
+24,673,233 bytes (SHA-256
+`0519b9bc6327282aac86601616482f3b25b550a7bccb1f6e3173ae30e28a2301`).
+Its sealed Epsilon evaluator request was 45,239,317 bytes (SHA-256
+`4103963d2099f6f7e65bc488a5c06f3dffd94398adb3abd35353faa711452179`).
+These identities can be reproduced with the complete v2 `whole_request.py`
+command above and `revision=$(git rev-parse f1d28572a87d)`.
+
+```sh
+for selection in wide-capture-import wide-capture-invalid-import wide-capture-unregistered-edge; do
+  python3 tests/bootstrap/independent/process_domain.py "$work/$selection" \
+    --deployment "$selection" --evaluator "$work/evaluator-profile/deployed-evaluator"
+done
+```
 
 The Omega construction application has separate limits of 4 MiB of streamed
 input, 192 KiB of retained source, and 64 authored sources. Both its native
