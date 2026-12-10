@@ -44,7 +44,7 @@ use super::{
 };
 use child_batches::{SupplementalChildHandles, SupplementalChildren};
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct SymbolTable {
     symbols: SymbolHierarchy,
     names: SymbolRows<SymbolName>,
@@ -70,6 +70,30 @@ pub struct SymbolTable {
     binding_source_index: Arc<BindingSourceIndex>,
     module_path_index: Arc<ModulePathIndex>,
     module_scope_index: Arc<ModuleScopeIndex>,
+}
+
+impl Default for SymbolTable {
+    fn default() -> Self {
+        static EMPTY: std::sync::OnceLock<SymbolTable> = std::sync::OnceLock::new();
+        EMPTY
+            .get_or_init(|| Self {
+                symbols: SymbolHierarchy::default(),
+                names: SymbolRows::default(),
+                sources: None,
+                source_scoped_top_level_bindings: Arc::default(),
+                root: SymbolHandle::default(),
+                supplemental_children: SupplementalChildren::default(),
+                module_symbols: SymbolRows::default(),
+                source_module_index: Arc::default(),
+                inherited_symbols: Arc::default(),
+                root_names: Arc::default(),
+                module_children: Arc::default(),
+                binding_source_index: Arc::default(),
+                module_path_index: Arc::default(),
+                module_scope_index: Arc::default(),
+            })
+            .clone()
+    }
 }
 
 impl std::fmt::Debug for SymbolTable {
@@ -158,10 +182,10 @@ impl SymbolTable {
             && bindings_eq
             && source_modules_eq
             && inherited_eq
-            && self.symbols == other.symbols
-            && self.names == other.names
+            && self.symbols.nodes().eq_shared(other.symbols.nodes())
+            && self.names.eq_shared(&other.names)
             && self.supplemental_children == other.supplemental_children
-            && self.module_symbols == other.module_symbols
+            && self.module_symbols.eq_shared(&other.module_symbols)
     }
 }
 
@@ -192,6 +216,7 @@ impl record_storage::Record for SymbolTable {
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
         input.record(|input| {
+            let empty = Self::default();
             let mut table = Self {
                 symbols: SymbolHierarchy::read(input)?,
                 names: SymbolRows::<SymbolName>::read(input)?,
@@ -204,11 +229,11 @@ impl record_storage::Record for SymbolTable {
                 module_symbols: SymbolRows::<SymbolHandle>::read(input)?,
                 source_module_index: Arc::<Vec<SymbolHandle>>::read(input)?,
                 inherited_symbols: Arc::<Vec<bool>>::read(input)?,
-                root_names: Arc::default(),
-                module_children: Arc::default(),
-                binding_source_index: Arc::default(),
-                module_path_index: Arc::default(),
-                module_scope_index: Arc::default(),
+                root_names: empty.root_names,
+                module_children: empty.module_children,
+                binding_source_index: empty.binding_source_index,
+                module_path_index: empty.module_path_index,
+                module_scope_index: empty.module_scope_index,
             };
             table.rebuild_all_indexes();
             Ok(table)

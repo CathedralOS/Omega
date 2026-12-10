@@ -145,7 +145,9 @@ fn build_selected_toolchain_identities(
             identities.push((file.source_id, digest.clone()?));
         }
     }
-    identities.sort_by_key(|(source_id, _)| source_id.0);
+    if !identities.windows(2).all(|pair| pair[0].0.0 <= pair[1].0.0) {
+        identities.sort_unstable_by_key(|(source_id, _)| source_id.0);
+    }
     Ok(identities)
 }
 

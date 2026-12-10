@@ -1,0 +1,158 @@
+// Bounded-page symbol row storage and O(1) endpoint-only span validation, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/storage.rs`.
+
+public const SYM_PAGE_ROWS: u64 = 16u64;
+public const SYM_MAX_PAGES: u64 = 8u64;
+public const SYM_MAX_ROWS: u64 = 128u64;
+
+public data SymbolHandle [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data HandleSpan [copy] {
+    start: SymbolHandle;
+    count: u32;
+}
+
+public data SymbolNode [copy] {
+    kind: u8;
+    parent: SymbolHandle;
+    children: HandleSpan;
+    name_id: u32;
+}
+
+public data SymbolRowsTable {
+    len: u64;
+    page_count: u64;
+    pending: u64;
+    generation: u32;
+    rows: [SymbolNode; 128];
+}
+
+public machine sym_handle_invalid(
+) -> SymbolHandle {
+    SymbolHandle { arena_index: 0u32, generation: 0u32 }
+}
+
+public machine sym_handle_is_valid_shape(
+    h: SymbolHandle
+) -> bool {
+    h.arena_index > 0u32 && h.generation > 0u32
+}
+
+public machine sym_span_empty(
+) -> HandleSpan {
+    HandleSpan { start: sym_handle_invalid(), count: 0u32 }
+}
+
+public machine sym_rows_init(
+    tbl: @mutable SymbolRowsTable
+) {
+    tbl.len = 0u64;
+    tbl.page_count = 0u64;
+    tbl.pending = 0u64;
+    tbl.generation = 1u32;
+}
+
+public machine sym_rows_is_valid(
+    tbl: @SymbolRowsTable,
+    h: SymbolHandle
+) -> bool {
+    let idx: u64 = h.arena_index as u64;
+    idx >= 1u64 && idx <= tbl.len && tbl.len <= SYM_MAX_ROWS && h.generation == tbl.generation
+}
+
+// Appends one symbol node, starting a new bounded page every `SYM_PAGE_ROWS` inserts.
+public machine sym_rows_insert(
+    tbl: @mutable SymbolRowsTable,
+    node: SymbolNode
+) -> SymbolHandle {
+    let len: u64 = tbl.len;
+    match len < SYM_MAX_ROWS {
+        false -> sym_handle_invalid(),
+        true -> {
+            match tbl.page_count == 0u64 {
+                true -> {
+                    tbl.page_count = 1u64;
+                    tbl.pending = 0u64;
+                },
+                _ -> {
+                    match tbl.pending == SYM_PAGE_ROWS {
+                        true -> {
+                            let pc: u64 = tbl.page_count;
+                            match pc < SYM_MAX_PAGES {
+                                true -> {
+                                    tbl.page_count = pc + 1u64;
+                                    tbl.pending = 0u64;
+                                },
+                                _ -> {
+                                }
+                            };
+                        },
+                        _ -> {
+                        }
+                    };
+                }
+            };
+            tbl.rows[len] = node;
+            tbl.len = len + 1u64;
+            let pend: u64 = tbl.pending;
+            match pend < SYM_PAGE_ROWS {
+                true -> {
+                    tbl.pending = pend + 1u64;
+                },
+                _ -> {
+                }
+            };
+            let handle_idx: u32 = (len + 1u64) as u32;
+            SymbolHandle { arena_index: handle_idx, generation: tbl.generation }
+        }
+    }
+}
+
+// O(1) endpoint-only span validation across storage pages (matching `HierarchyStorage::contains_span`).
+public machine sym_rows_contains_span(
+    tbl: @SymbolRowsTable,
+    span: HandleSpan
+) -> bool {
+    match span.count == 0u32 {
+        true -> true,
+        _ -> {
+            let start_u64: u64 = span.start.arena_index as u64;
+            let cnt_u64: u64 = span.count as u64;
+            match start_u64 >= 1u64 && cnt_u64 <= SYM_MAX_ROWS && start_u64 <= SYM_MAX_ROWS {
+                true -> {
+                    let last_u64: u64 = start_u64 + cnt_u64 - 1u64;
+                    match last_u64 <= SYM_MAX_ROWS {
+                        true -> {
+                            let last_h: SymbolHandle = SymbolHandle {
+                                arena_index: last_u64 as u32,
+                                generation: span.start.generation
+                            };
+                            sym_rows_is_valid(tbl, span.start) && sym_rows_is_valid(tbl, last_h)
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine sym_rows_get(
+    tbl: @SymbolRowsTable,
+    h: SymbolHandle,
+    out: @mutable SymbolNode
+) -> bool {
+    let h_idx: u64 = h.arena_index as u64;
+    match h_idx >= 1u64 && h_idx <= tbl.len && tbl.len <= SYM_MAX_ROWS && h.generation == tbl.generation {
+        true -> {
+            let idx: u64 = h_idx - 1u64;
+            $out = tbl.rows[idx];
+            true
+        },
+        _ -> false
+    }
+}
