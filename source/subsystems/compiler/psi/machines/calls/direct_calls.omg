@@ -1,0 +1,210 @@
+// Direct call parts classification and open nominal call type correspondence.
+// 1:1 port of source-rust/subsystems/compiler/psi/machines/calls/{direct_calls,generic_calls}.rs.
+
+use call_contexts.omg as cc;
+
+public const ROLE_UNIT: u8 = 0u8;
+public const ROLE_SCALAR: u8 = 1u8;
+public const ROLE_STRUCTURAL: u8 = 2u8;
+public const ROLE_NO_NORMAL: u8 = 3u8;
+
+public const OP_OTHER: u8 = 0u8;
+public const OP_CALL: u8 = 1u8;
+public const OP_CALL_UNIT: u8 = 2u8;
+public const OP_CALL_STRUCTURAL_SCALAR: u8 = 3u8;
+public const OP_CALL_STRUCTURAL: u8 = 4u8;
+public const OP_CALL_STRUCTURAL_WITH_SCALAR: u8 = 5u8;
+public const OP_BOUNDARY_CALL: u8 = 6u8;
+public const OP_CALL_MACHINE: u8 = 7u8;
+public const OP_INSTR_SERVICE: u8 = 8u8;
+public const OP_REGISTER_ACCESS: u8 = 9u8;
+
+public const POS_PARAMETER: u8 = 0u8;
+public const POS_RESULT: u8 = 1u8;
+
+public data CallOperationSummary [copy] {
+    op_id: u32;
+    kind: u8;
+    callee: u32;
+    has_service: bool;
+    service_id: u32;
+    scalar_arg_start: u64;
+    scalar_arg_len: u64;
+    structural_arg_start: u64;
+    structural_arg_len: u64;
+    evidence_len: u64;
+    has_static_reach_binding: bool;
+    static_reach_binding: u32;
+}
+
+public data DirectCallParts [copy] {
+    present: bool;
+    callee: u32;
+    role: u8;
+    scalar_arg_start: u64;
+    scalar_arg_len: u64;
+    structural_arg_start: u64;
+    structural_arg_len: u64;
+    evidence_len: u64;
+}
+
+public data CallTypePosition [copy] {
+    kind: u8;
+    parameter: u32;
+}
+
+public data NominalCallType [copy] {
+    caller: u32;
+    site: |cc|::CallSite;
+    callee: u32;
+    position: CallTypePosition;
+    actual_type: u32;
+    expected_type: u32;
+    same_family_transport: bool;
+}
+
+public data NominalCallTypeKey [copy] {
+    caller: u32;
+    site: |cc|::CallSite;
+    position: CallTypePosition;
+}
+
+public machine direct_call_parts(
+    op: CallOperationSummary
+) -> DirectCallParts {
+    transition op.kind == OP_CALL {
+        true ->
+            DirectCallParts {
+                present: true,
+                callee: op.callee,
+                role: ROLE_SCALAR,
+                scalar_arg_start: op.scalar_arg_start,
+                scalar_arg_len: op.scalar_arg_len,
+                structural_arg_start: 0u64,
+                structural_arg_len: 0u64,
+                evidence_len: 0u64
+            },
+        false -> {
+            transition op.kind == OP_CALL_STRUCTURAL_SCALAR {
+                true ->
+                    DirectCallParts {
+                        present: true,
+                        callee: op.callee,
+                        role: ROLE_SCALAR,
+                        scalar_arg_start: op.scalar_arg_start,
+                        scalar_arg_len: op.scalar_arg_len,
+                        structural_arg_start: op.structural_arg_start,
+                        structural_arg_len: op.structural_arg_len,
+                        evidence_len: 0u64
+                    },
+                false -> {
+                    transition op.kind == OP_CALL_UNIT {
+                        true ->
+                            DirectCallParts {
+                                present: true,
+                                callee: op.callee,
+                                role: ROLE_UNIT,
+                                scalar_arg_start: op.scalar_arg_start,
+                                scalar_arg_len: op.scalar_arg_len,
+                                structural_arg_start: op.structural_arg_start,
+                                structural_arg_len: op.structural_arg_len,
+                                evidence_len: 0u64
+                            },
+                        false -> {
+                            transition op.kind == OP_CALL_STRUCTURAL {
+                                true ->
+                                    DirectCallParts {
+                                        present: true,
+                                        callee: op.callee,
+                                        role: ROLE_STRUCTURAL,
+                                        scalar_arg_start: 0u64,
+                                        scalar_arg_len: 0u64,
+                                        structural_arg_start: op.structural_arg_start,
+                                        structural_arg_len: op.structural_arg_len,
+                                        evidence_len: op.evidence_len
+                                    },
+                                false -> {
+                                    transition op.kind == OP_CALL_STRUCTURAL_WITH_SCALAR {
+                                        true ->
+                                            DirectCallParts {
+                                                present: true,
+                                                callee: op.callee,
+                                                role: ROLE_STRUCTURAL,
+                                                scalar_arg_start: op.scalar_arg_start,
+                                                scalar_arg_len: op.scalar_arg_len,
+                                                structural_arg_start: op.structural_arg_start,
+                                                structural_arg_len: op.structural_arg_len,
+                                                evidence_len: op.evidence_len
+                                            },
+                                        false ->
+                                            DirectCallParts {
+                                                present: false,
+                                                callee: 0u32,
+                                                role: ROLE_UNIT,
+                                                scalar_arg_start: 0u64,
+                                                scalar_arg_len: 0u64,
+                                                structural_arg_start: 0u64,
+                                                structural_arg_len: 0u64,
+                                                evidence_len: 0u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine call_structural_arg_len(
+    op: CallOperationSummary
+) -> u64 {
+    transition op.kind == OP_BOUNDARY_CALL || op.kind == OP_CALL_MACHINE || op.kind == OP_CALL_UNIT || op.kind == OP_CALL_STRUCTURAL_SCALAR || op.kind == OP_CALL_STRUCTURAL
+            || op.kind == OP_CALL_STRUCTURAL_WITH_SCALAR {
+        true -> op.structural_arg_len,
+        false -> 0u64
+    }
+}
+
+public machine nominal_call_type_key(
+    row: NominalCallType
+) -> NominalCallTypeKey {
+    NominalCallTypeKey { caller: row.caller, site: row.site, position: row.position }
+}
+
+public machine nominal_call_type_key_lt(
+    a: NominalCallTypeKey,
+    b: NominalCallTypeKey
+) -> bool {
+    transition a.caller != b.caller {
+        true -> {
+            a.caller < b.caller
+        },
+        false -> {
+            transition a.site.kind != b.site.kind {
+                true -> {
+                    a.site.kind < b.site.kind
+                },
+                false -> {
+                    transition a.site.id != b.site.id {
+                        true -> {
+                            a.site.id < b.site.id
+                        },
+                        false -> {
+                            transition a.position.kind != b.position.kind {
+                                true -> {
+                                    a.position.kind < b.position.kind
+                                },
+                                false -> {
+                                    a.position.parameter < b.position.parameter
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

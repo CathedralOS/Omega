@@ -1,0 +1,106 @@
+// Call sites, invocation owners, call acknowledgements, and call formations.
+// 1:1 port of source-rust/subsystems/compiler/psi/machines/calls/call_contexts.rs.
+
+public const CALL_SITE_OPERATION: u8 = 0u8;
+public const CALL_SITE_EDGE: u8 = 1u8;
+
+public const OWNER_OPERATION: u8 = 0u8;
+public const OWNER_INVOKE_NO_NORMAL: u8 = 1u8;
+public const OWNER_CLEANUP: u8 = 2u8;
+
+public const INV_SITE_OPERATION: u8 = 0u8;
+public const INV_SITE_INVOKE_NO_NORMAL: u8 = 1u8;
+public const INV_SITE_CLEANUP: u8 = 2u8;
+public const INV_SITE_EXTERNAL_COMPLETION: u8 = 3u8;
+
+public const ORIGIN_AUTHORED: u8 = 0u8;
+public const ORIGIN_COMPILER_GENERATED: u8 = 1u8;
+
+public const MODALITY_NEVER: u8 = 0u8;
+public const MODALITY_MAY: u8 = 1u8;
+public const MODALITY_MUST: u8 = 2u8;
+
+public data CallSite [copy] {
+    kind: u8;
+    id: u32;
+}
+
+public data InvocationOwner [copy] {
+    kind: u8;
+    id: u32;
+    action_ordinal: u32;
+}
+
+public data InvocationSite [copy] {
+    kind: u8;
+    id: u32;
+    action_ordinal: u32;
+}
+
+public data CallAcknowledgement [copy] {
+    origin: u8;
+    acknowledges_suspend: bool;
+    acknowledges_block: bool;
+    suspend_modality: u8;
+    block_modality: u8;
+    suspension_position: bool;
+}
+
+public data CallFormation [copy] {
+    site: CallSite;
+    acknowledgement: CallAcknowledgement;
+    has_tail_callee: bool;
+    tail_callee: u32;
+}
+
+public machine invocation_owner_to_site(
+    owner: InvocationOwner
+) -> InvocationSite {
+    transition owner.kind == OWNER_OPERATION {
+        true -> InvocationSite { kind: INV_SITE_OPERATION, id: owner.id, action_ordinal: 0u32 },
+        false -> {
+            transition owner.kind == OWNER_INVOKE_NO_NORMAL {
+                true -> InvocationSite {
+                        kind: INV_SITE_INVOKE_NO_NORMAL,
+                        id: owner.id,
+                        action_ordinal: 0u32
+                    },
+                false -> InvocationSite {
+                        kind: INV_SITE_CLEANUP,
+                        id: owner.id,
+                        action_ordinal: owner.action_ordinal
+                    }
+            }
+        }
+    }
+}
+
+public machine call_acknowledgement_generated(
+) -> CallAcknowledgement {
+    CallAcknowledgement {
+        origin: ORIGIN_COMPILER_GENERATED,
+        acknowledges_suspend: true,
+        acknowledges_block: true,
+        suspend_modality: MODALITY_MAY,
+        block_modality: MODALITY_MAY,
+        suspension_position: true
+    }
+}
+
+public machine effective_suspend_modality(
+    ack: CallAcknowledgement
+) -> u8 {
+    transition ack.suspend_modality == MODALITY_NEVER && ack.acknowledges_suspend {
+        true -> MODALITY_MAY,
+        false -> ack.suspend_modality
+    }
+}
+
+public machine effective_block_modality(
+    ack: CallAcknowledgement
+) -> u8 {
+    transition ack.block_modality == MODALITY_NEVER && ack.acknowledges_block {
+        true -> MODALITY_MAY,
+        false -> ack.block_modality
+    }
+}

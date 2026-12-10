@@ -1,0 +1,192 @@
+// Functional tests for PSI machine call contexts, direct calls, generic call keys, and invocations.
+
+use call_contexts.omg as cc;
+use direct_calls.omg as dc;
+use invocations.omg as inv;
+
+public data TestBufs {
+    ops: [|dc|::CallOperationSummary; 8];
+    cleanups: [|inv|::CleanupActionSummary; 8];
+    boundary_out: [|inv|::BoundaryInvocationRecord; 8];
+    module_out: [|inv|::ModuleInvocationRecord; 8];
+}
+
+public trait MachineCallsTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: Call acknowledgements, invocation owner conversion, direct call parts, and nominal call key ordering.
+public machine call_contexts_and_direct_calls_test(
+    bufs: @mutable TestBufs
+)
+    satisfies MachineCallsTests::run
+    crashes? Trap
+    terminates?
+{
+    let gen: |cc|::CallAcknowledgement = |cc|::call_acknowledgement_generated();
+    require_true(gen.origin == |cc|::ORIGIN_COMPILER_GENERATED);
+    require_true(|cc|::effective_suspend_modality(gen) == |cc|::MODALITY_MAY);
+    require_true(|cc|::effective_block_modality(gen) == |cc|::MODALITY_MAY);
+
+    mutable authored: |cc|::CallAcknowledgement;
+    authored.origin = |cc|::ORIGIN_AUTHORED;
+    authored.acknowledges_suspend = true;
+    authored.acknowledges_block = false;
+    authored.suspend_modality = |cc|::MODALITY_NEVER;
+    authored.block_modality = |cc|::MODALITY_NEVER;
+    require_true(|cc|::effective_suspend_modality(authored) == |cc|::MODALITY_MAY);
+    require_true(|cc|::effective_block_modality(authored) == |cc|::MODALITY_NEVER);
+
+    let owner_c: |cc|::InvocationOwner = |cc|::InvocationOwner { kind: |cc|::OWNER_CLEANUP, id: 9u32, action_ordinal: 2u32 };
+    let site_c: |cc|::InvocationSite = |cc|::invocation_owner_to_site(owner_c);
+    require_true(site_c.kind == |cc|::INV_SITE_CLEANUP && site_c.id == 9u32 && site_c.action_ordinal == 2u32);
+
+    // Direct call parts: Call (scalar, 0 structural args), CallStructural (0 scalar args, keeps evidence).
+    mutable op_call: |dc|::CallOperationSummary;
+    op_call.kind = |dc|::OP_CALL;
+    op_call.callee = 5u32;
+    op_call.scalar_arg_len = 2u64;
+    op_call.structural_arg_len = 99u64;
+    let p_call: |dc|::DirectCallParts = |dc|::direct_call_parts(op_call);
+    require_true(p_call.present && p_call.role == |dc|::ROLE_SCALAR && p_call.structural_arg_len == 0u64);
+    require_true(|dc|::call_structural_arg_len(op_call) == 0u64);
+
+    mutable op_struct: |dc|::CallOperationSummary;
+    op_struct.kind = |dc|::OP_CALL_STRUCTURAL;
+    op_struct.callee = 6u32;
+    op_struct.structural_arg_len = 3u64;
+    op_struct.evidence_len = 2u64;
+    let p_struct: |dc|::DirectCallParts = |dc|::direct_call_parts(op_struct);
+    require_true(p_struct.present && p_struct.role == |dc|::ROLE_STRUCTURAL && p_struct.evidence_len == 2u64);
+    require_true(|dc|::call_structural_arg_len(op_struct) == 3u64);
+
+    // NominalCallType key comparison: Parameter(0) < Parameter(1) < Result.
+    mutable t0: |dc|::NominalCallType;
+    t0.caller = 1u32;
+    t0.site = |cc|::CallSite { kind: |cc|::CALL_SITE_OPERATION, id: 4u32 };
+    t0.position = |dc|::CallTypePosition { kind: |dc|::POS_PARAMETER, parameter: 0u32 };
+
+    mutable t1: |dc|::NominalCallType = t0;
+    t1.position = |dc|::CallTypePosition { kind: |dc|::POS_PARAMETER, parameter: 1u32 };
+
+    mutable t2: |dc|::NominalCallType = t0;
+    t2.position = |dc|::CallTypePosition { kind: |dc|::POS_RESULT, parameter: 0u32 };
+
+    require_true(|dc|::nominal_call_type_key_lt(|dc|::nominal_call_type_key(t0), |dc|::nominal_call_type_key(t1)));
+    require_true(|dc|::nominal_call_type_key_lt(|dc|::nominal_call_type_key(t1), |dc|::nominal_call_type_key(t2)));
+    bufs.ops[0u64] = op_call;
+}
+
+// Test 2: Cleanup calls retain real 0-based action ordinals across RetireHome entries.
+public machine cleanup_and_module_invocations_test(
+    bufs: @mutable TestBufs
+)
+    satisfies MachineCallsTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.cleanups[0u64] = |inv|::CleanupActionSummary {
+        kind: |inv|::CLEANUP_RETIRE_HOME,
+        cleanup_machine: 0u32,
+        obligation_count: 0u64
+    };
+    bufs.cleanups[1u64] = |inv|::CleanupActionSummary {
+        kind: |inv|::CLEANUP_INVOKE_OWNED,
+        cleanup_machine: 2u32,
+        obligation_count: 1u64
+    };
+    bufs.cleanups[2u64] = |inv|::CleanupActionSummary {
+        kind: |inv|::CLEANUP_INVOKE_OWNED,
+        cleanup_machine: 2u32,
+        obligation_count: 1u64
+    };
+
+    mutable term: |inv|::TerminatorSummary;
+    term.kind = |inv|::TERM_RETURN_UNIT;
+    term.edge = 9u32;
+    term.cleanup_len = 3u64;
+
+    let count: u64 = |inv|::collect_block_module_invocations(@bufs.ops[..], 0u64, term, @bufs.cleanups[..], 3u64, @mutable bufs.module_out[..]);
+    require_true(count == 2u64);
+    require_true(bufs.module_out[0u64].site.kind == |cc|::INV_SITE_CLEANUP && bufs.module_out[0u64].site.id == 9u32 && bufs.module_out[0u64].site.action_ordinal == 1u32);
+    require_true(bufs.module_out[0u64].callee == 2u32 && bufs.module_out[0u64].structural_arg_len == 1u64);
+    require_true(bufs.module_out[1u64].site.kind == |cc|::INV_SITE_CLEANUP && bufs.module_out[1u64].site.id == 9u32 && bufs.module_out[1u64].site.action_ordinal == 2u32);
+}
+
+// Test 3: Repeated boundary keeps distinct operands & completions; external reach classifies ops & terminators.
+public machine boundary_and_external_reach_test(
+    bufs: @mutable TestBufs
+)
+    satisfies MachineCallsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable op_b: |dc|::CallOperationSummary;
+    op_b.op_id = 1u32;
+    op_b.kind = |dc|::OP_BOUNDARY_CALL;
+    op_b.callee = 1u32;
+    op_b.scalar_arg_start = 10u64;
+    op_b.scalar_arg_len = 1u64;
+    bufs.ops[0u64] = op_b;
+
+    mutable term_ext: |inv|::TerminatorSummary;
+    term_ext.kind = |inv|::TERM_EXTERNAL_COMPLETION;
+    term_ext.edge = 1u32;
+    term_ext.target = 1u32;
+    term_ext.external_completion_kind = 1u8;
+    term_ext.scalar_arg_start = 20u64;
+    term_ext.scalar_arg_len = 1u64;
+
+    let bcount: u64 = |inv|::collect_block_boundary_invocations(1u32, @bufs.ops[..], 1u64, term_ext, @mutable bufs.boundary_out[..]);
+    require_true(bcount == 2u64);
+    require_true(bufs.boundary_out[0u64].boundary == bufs.boundary_out[1u64].boundary);
+    require_true(bufs.boundary_out[0u64].site.kind == |cc|::INV_SITE_OPERATION && bufs.boundary_out[0u64].completion_kind == |inv|::COMPLETION_NORMAL
+        && bufs.boundary_out[0u64].scalar_arg_start == 10u64);
+    require_true(bufs.boundary_out[1u64].site.kind == |cc|::INV_SITE_EXTERNAL_COMPLETION && bufs.boundary_out[1u64].completion_kind == |inv|::COMPLETION_EXTERNAL
+        && bufs.boundary_out[1u64].scalar_arg_start == 20u64);
+
+    // External reach classification.
+    let r_b: |inv|::ExternalReach = |inv|::operation_external_reach(op_b);
+    require_true(r_b.kind == |inv|::REACH_BOUNDARY && r_b.target_id == 1u32);
+
+    mutable op_cm: |dc|::CallOperationSummary;
+    op_cm.kind = |dc|::OP_CALL_MACHINE;
+    require_true(|inv|::operation_external_reach(op_cm).kind == |inv|::REACH_COMPUTED_CALL);
+
+    mutable op_svc: |dc|::CallOperationSummary;
+    op_svc.kind = |dc|::OP_INSTR_SERVICE;
+    op_svc.service_id = 42u32;
+    let r_svc: |inv|::ExternalReach = |inv|::operation_external_reach(op_svc);
+    require_true(r_svc.kind == |inv|::REACH_INSTRUCTION_SERVICE && r_svc.has_service && r_svc.target_id == 42u32);
+
+    let r_term: |inv|::ExternalReach = |inv|::terminator_external_reach(term_ext);
+    require_true(r_term.kind == |inv|::REACH_BOUNDARY && r_term.target_id == 1u32);
+}

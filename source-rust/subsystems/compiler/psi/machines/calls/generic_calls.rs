@@ -36,7 +36,7 @@ pub struct NominalCallType {
 }
 
 impl NominalCallType {
-    pub fn key(&self) -> (MachineId, CallSite, CallTypePosition) {
+    pub const fn key(&self) -> (MachineId, CallSite, CallTypePosition) {
         (self.caller, self.site, self.position)
     }
 }
