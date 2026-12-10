@@ -1995,27 +1995,79 @@ public data DisjBound [copy] {
 
 public machine set_bounds_from_prior_field_reads(ir: @|fir|::FlatIR, idx: u64, want_op: u8, dst: u64, pid: u64, f_idx: u64, byte_off: u64, raw_ty: u16, ty: u16, cs: @mutable |cst|::CheckState) -> bool
 requires dst < |fir|::MAX_VALS terminates? {
-    scan(ir, idx, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, |cint|::carrier_min(ty), |cint|::carrier_max_sm(ty), cs)
-    machine scan(ir: @|fir|::FlatIR, cur: u64, want_op: u8, dst: u64, pid: u64, f_idx: u64, byte_off: u64, raw_ty: u16, ty: u16, lo: |cint|::SmInt, hi: |cint|::SmInt, cs: @mutable |cst|::CheckState) -> bool
+    scan(ir, idx, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, |cint|::carrier_min(ty), |cint|::carrier_max_sm(ty), false, cs)
+    machine scan(ir: @|fir|::FlatIR, cur: u64, want_op: u8, dst: u64, pid: u64, f_idx: u64, byte_off: u64, raw_ty: u16, ty: u16, lo: |cint|::SmInt, hi: |cint|::SmInt, saw_cf: bool, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS terminates? {
         transition cur > 1 && cur <= |fir|::MAX_VALS {
-            true -> step(ir, cur - 1, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, cs),
+            true -> step(ir, cur - 1, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, saw_cf, cs),
             _ -> finish(dst, ty, lo, hi, cs)
         }
     }
-    machine step(ir: @|fir|::FlatIR, k: u64, want_op: u8, dst: u64, pid: u64, f_idx: u64, byte_off: u64, raw_ty: u16, ty: u16, lo: |cint|::SmInt, hi: |cint|::SmInt, cs: @mutable |cst|::CheckState) -> bool
+    machine step(ir: @|fir|::FlatIR, k: u64, want_op: u8, dst: u64, pid: u64, f_idx: u64, byte_off: u64, raw_ty: u16, ty: u16, lo: |cint|::SmInt, hi: |cint|::SmInt, saw_cf: bool, cs: @mutable |cst|::CheckState) -> bool
     requires k < 1024, dst < |fir|::MAX_VALS terminates? {
         let ki: |fir|::Inst = ir.insts[k];
-        let is_wr_match: bool = (ki.op == |fir|::OP_DEREF_FIELD_WRITE || ki.op == |fir|::OP_FIELD_WRITE)
-            && ki.dst == pid && ki.arg1 == f_idx && ki.arg0 > 0 && ki.arg0 < 1024 && cs.val_known[ki.arg0] == 1;
+        let is_wr: bool = ki.op == |fir|::OP_DEREF_FIELD_WRITE || ki.op == |fir|::OP_FIELD_WRITE;
+        let is_wr_match: bool = is_wr && ki.dst == pid && ki.arg1 == f_idx && ki.imm == byte_off
+            && ki.arg0 > 0 && ki.arg0 < 1024 && cs.val_known[ki.arg0] == 1;
+        let bw: u64 = |fir|::int_bit_width(ty) >> 3;
+        let is_wr_disj: bool = is_wr && (ki.dst != pid
+            || (ki.arg1 != f_idx && ki.imm != byte_off)
+            || (ki.type_id == raw_ty && bw > 0
+                && ((ki.imm <= byte_off && byte_off - ki.imm >= bw)
+                    || (byte_off <= ki.imm && ki.imm - byte_off >= bw))));
+        let is_iw_disj: bool = ki.op == |fir|::OP_INDEX_WRITE && ki.dst == pid && ki.imm != 0 && iw_disjoint(ki.imm, byte_off);
+        let ir_c_ok: bool = ki.op == |fir|::OP_INDEX_READ && ki.arg0 == pid && ki.type_id == raw_ty
+            && ki.dst > 0 && ki.dst < |fir|::MAX_VALS && cs.val_known[ki.dst] == 1
+            && ki.arg1 > 0 && ki.arg1 < |fir|::MAX_VALS && cs.val_known[ki.arg1] == 1
+            && cs.val_lo_neg[ki.arg1] == 0 && cs.val_hi_neg[ki.arg1] == 0
+            && cs.val_lo[ki.arg1] == cs.val_hi[ki.arg1] && cs.val_lo[ki.arg1] <= 65535;
+        let ir_off: u64 = ki.imm & 16777215u64;
+        let ir_stride: u64 = (ki.imm >> 24) & 65535u64;
+        let ir_c_raw: u64 = match ir_c_ok && ki.arg1 < |fir|::MAX_VALS { true -> cs.val_lo[ki.arg1], _ -> 0 };
+        let ir_c: u64 = ir_c_raw & 65535u64;
+        let is_ir_match: bool = ir_c_ok && ir_stride > 0 && ir_off + ir_c * ir_stride == byte_off;
+        let is_zii_store: bool = !saw_cf && ki.op == |fir|::OP_STORE && ki.dst == pid
+            && |cint|::is_interval_int_ty(ty) && val_is_zero_const(ir, ki.arg0);
+        let next_cf: bool = saw_cf || ki.op == |fir|::OP_BRANCH || ki.op == |fir|::OP_JUMP;
         transition {
-            ki.op == want_op && ki.arg0 == pid && ki.arg1 == f_idx && ki.imm == byte_off && ki.type_id == raw_ty && ki.dst > 0 && ki.dst < |fir|::MAX_VALS && cs.val_known[ki.dst] == 1
-                -> intersect_and_cont(ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, ki.dst, cs),
+            ((ki.op == want_op && ki.arg0 == pid && ki.arg1 == f_idx && ki.imm == byte_off && ki.type_id == raw_ty) || is_ir_match)
+                && ki.dst > 0 && ki.dst < |fir|::MAX_VALS && cs.val_known[ki.dst] == 1
+                -> intersect_and_cont(ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, saw_cf, ki.dst, cs),
             is_wr_match && ki.arg0 < 1024 -> intersect_and_stop(dst, ty, lo, hi, ki.arg0, cs),
-            (ki.op == |fir|::OP_DEREF_FIELD_WRITE || ki.op == |fir|::OP_FIELD_WRITE) && (ki.dst != pid || ki.arg1 != f_idx)
-                -> scan(ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, cs),
-            |cint|::is_non_mutating_for_place(ir, ki, pid) -> scan(ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, cs),
+            is_zii_store -> finish_zii(dst, ty, lo, hi, cs),
+            is_wr_disj || is_iw_disj -> scan(ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, saw_cf, cs),
+            |cint|::is_non_mutating_for_place(ir, ki, pid) -> scan(ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, next_cf, cs),
             _ -> finish(dst, ty, lo, hi, cs)
+        }
+    }
+    machine iw_disjoint(imm: u64, byte_off: u64) -> bool terminates? {
+        let arr_off: u64 = imm & 16777215u64;
+        let stride: u64 = (imm >> 24) & 65535u64;
+        let arr_len: u64 = imm >> 40;
+        let ok_rng: bool = stride > 0 && arr_len > 0 && stride <= 65535 && arr_len <= 65535;
+        let span: u64 = match ok_rng { true -> stride * arr_len, _ -> 0 };
+        ok_rng && (byte_off < arr_off || (arr_off <= |cint|::U64_MAX - span && byte_off >= arr_off + span))
+    }
+    machine val_is_zero_const(ir: @|fir|::FlatIR, vid: u64) -> bool terminates? {
+        transition vid > 0 && vid < |fir|::MAX_VALS {
+            true -> chk_z(ir, ir.vals[vid].def_inst),
+            _ -> false
+        }
+        machine chk_z(ir: @|fir|::FlatIR, di: u64) -> bool terminates? {
+            transition di > 0 && di < |fir|::MAX_INSTS {
+                true -> (ir.insts[di].op == |fir|::OP_CONST_INT && ir.insts[di].imm == 0 && ir.insts[di].arg0 == 0),
+                _ -> false
+            }
+        }
+    }
+    machine finish_zii(dst: u64, ty: u16, lo: |cint|::SmInt, hi: |cint|::SmInt, cs: @mutable |cst|::CheckState) -> bool
+    requires dst < |fir|::MAX_VALS terminates? {
+        let z: |cint|::SmInt = |cint|::SmInt { neg: 0, mag: 0 };
+        let nlo: |cint|::SmInt = |cint|::sm_max(lo, z);
+        let nhi: |cint|::SmInt = |cint|::sm_min(hi, z);
+        match |cint|::sm_le(nlo, nhi) {
+            true -> finish(dst, ty, nlo, nhi, cs),
+            _ -> finish(dst, ty, z, z, cs)
         }
     }
     machine intersect_and_stop(dst: u64, ty: u16, lo: |cint|::SmInt, hi: |cint|::SmInt, wv: u64, cs: @mutable |cst|::CheckState) -> bool
@@ -2027,12 +2079,12 @@ requires dst < |fir|::MAX_VALS terminates? {
             _ -> finish(dst, ty, |cint|::SmInt { neg: cs.val_lo_neg[wv], mag: cs.val_lo[wv] }, |cint|::SmInt { neg: cs.val_hi_neg[wv], mag: cs.val_hi[wv] }, cs)
         }
     }
-    machine intersect_and_cont(ir: @|fir|::FlatIR, k: u64, want_op: u8, dst: u64, pid: u64, f_idx: u64, byte_off: u64, raw_ty: u16, ty: u16, lo: |cint|::SmInt, hi: |cint|::SmInt, pv: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine intersect_and_cont(ir: @|fir|::FlatIR, k: u64, want_op: u8, dst: u64, pid: u64, f_idx: u64, byte_off: u64, raw_ty: u16, ty: u16, lo: |cint|::SmInt, hi: |cint|::SmInt, saw_cf: bool, pv: u64, cs: @mutable |cst|::CheckState) -> bool
     requires k < 1024, dst < |fir|::MAX_VALS, pv < 1024 terminates? {
         let nlo: |cint|::SmInt = |cint|::sm_max(lo, |cint|::SmInt { neg: cs.val_lo_neg[pv], mag: cs.val_lo[pv] });
         let nhi: |cint|::SmInt = |cint|::sm_min(hi, |cint|::SmInt { neg: cs.val_hi_neg[pv], mag: cs.val_hi[pv] });
         let ok: bool = |cint|::sm_le(nlo, nhi);
-        scan(ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, match ok { true -> nlo, _ -> lo }, match ok { true -> nhi, _ -> hi }, cs)
+        scan(ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, match ok { true -> nlo, _ -> lo }, match ok { true -> nhi, _ -> hi }, saw_cf, cs)
     }
     machine finish(dst: u64, ty: u16, lo: |cint|::SmInt, hi: |cint|::SmInt, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS terminates? {
@@ -2040,6 +2092,55 @@ requires dst < |fir|::MAX_VALS terminates? {
             true -> |cint|::set_val_bounds(dst, lo, hi, cs),
             _ -> |cint|::set_val_bounds(dst, |cint|::carrier_min(ty), |cint|::carrier_max_sm(ty), cs)
         }
+    }
+}
+
+public machine tighten_from_prior_index_reads(ir: @|fir|::FlatIR, idx: u64, dst: u64, pid: u64, byte_off: u64, raw_ty: u16, cs: @mutable |cst|::CheckState)
+requires dst < |fir|::MAX_VALS terminates? {
+    scan(ir, idx, dst, pid, byte_off, raw_ty, |cint|::SmInt { neg: cs.val_lo_neg[dst], mag: cs.val_lo[dst] }, |cint|::SmInt { neg: cs.val_hi_neg[dst], mag: cs.val_hi[dst] }, cs);
+    machine scan(ir: @|fir|::FlatIR, cur: u64, dst: u64, pid: u64, byte_off: u64, raw_ty: u16, lo: |cint|::SmInt, hi: |cint|::SmInt, cs: @mutable |cst|::CheckState)
+    requires dst < |fir|::MAX_VALS terminates? {
+        transition cur > 1 && cur <= |fir|::MAX_VALS {
+            true -> step(ir, cur - 1, dst, pid, byte_off, raw_ty, lo, hi, cs),
+            _ -> commit(dst, lo, hi, cs)
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, k: u64, dst: u64, pid: u64, byte_off: u64, raw_ty: u16, lo: |cint|::SmInt, hi: |cint|::SmInt, cs: @mutable |cst|::CheckState)
+    requires k < 1024, dst < |fir|::MAX_VALS terminates? {
+        let ki: |fir|::Inst = ir.insts[k];
+        let ir_c_ok: bool = ki.op == |fir|::OP_INDEX_READ && ki.arg0 == pid && ki.type_id == raw_ty
+            && ki.dst > 0 && ki.dst < |fir|::MAX_VALS && cs.val_known[ki.dst] == 1
+            && ki.arg1 > 0 && ki.arg1 < |fir|::MAX_VALS && cs.val_known[ki.arg1] == 1
+            && cs.val_lo_neg[ki.arg1] == 0 && cs.val_hi_neg[ki.arg1] == 0
+            && cs.val_lo[ki.arg1] == cs.val_hi[ki.arg1] && cs.val_lo[ki.arg1] <= 65535;
+        let ir_off: u64 = ki.imm & 16777215u64;
+        let ir_stride: u64 = (ki.imm >> 24) & 65535u64;
+        let ir_c_raw: u64 = match ir_c_ok && ki.arg1 < |fir|::MAX_VALS { true -> cs.val_lo[ki.arg1], _ -> 0 };
+        let ir_c: u64 = ir_c_raw & 65535u64;
+        let is_ir_match: bool = ir_c_ok && ir_stride > 0 && ir_off + ir_c * ir_stride == byte_off;
+        let bw: u64 = |fir|::int_bit_width(raw_ty) >> 3;
+        let is_wr: bool = ki.op == |fir|::OP_FIELD_WRITE || ki.op == |fir|::OP_DEREF_FIELD_WRITE;
+        let is_wr_disj: bool = is_wr && (ki.dst != pid
+            || (ki.type_id == raw_ty && bw > 0
+                && ((ki.imm <= byte_off && byte_off - ki.imm >= bw)
+                    || (byte_off <= ki.imm && ki.imm - byte_off >= bw))));
+        transition {
+            is_ir_match && ki.dst < |fir|::MAX_VALS -> {
+                let nlo: |cint|::SmInt = |cint|::sm_max(lo, |cint|::SmInt { neg: cs.val_lo_neg[ki.dst], mag: cs.val_lo[ki.dst] });
+                let nhi: |cint|::SmInt = |cint|::sm_min(hi, |cint|::SmInt { neg: cs.val_hi_neg[ki.dst], mag: cs.val_hi[ki.dst] });
+                let ok: bool = |cint|::sm_le(nlo, nhi);
+                scan(ir, k, dst, pid, byte_off, raw_ty, match ok { true -> nlo, _ -> lo }, match ok { true -> nhi, _ -> hi }, cs)
+            },
+            is_wr_disj || |cint|::is_non_mutating_for_place(ir, ki, pid) -> scan(ir, k, dst, pid, byte_off, raw_ty, lo, hi, cs),
+            _ -> commit(dst, lo, hi, cs)
+        }
+    }
+    machine commit(dst: u64, lo: |cint|::SmInt, hi: |cint|::SmInt, cs: @mutable |cst|::CheckState)
+    requires dst < |fir|::MAX_VALS terminates? {
+        match |cint|::sm_le(lo, hi) {
+            true -> { _ = |cint|::set_val_bounds(dst, lo, hi, cs); },
+            _ -> {}
+        };
     }
 }
 
@@ -2080,9 +2181,7 @@ public machine vals_struct_equiv(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a0:
     machine chk_const_or_bin(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a: u64, b: u64) -> bool
     requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
         let same_k: bool = cs.val_key[a] != 0 && cs.val_key[a] == cs.val_key[b];
-        let same_c: bool = cs.val_known[a] == 1 && cs.val_known[b] == 1
-            && cs.val_lo_neg[a] == cs.val_hi_neg[a] && cs.val_lo[a] == cs.val_hi[a]
-            && cs.val_lo_neg[b] == cs.val_hi_neg[b] && cs.val_lo[b] == cs.val_hi[b]
+        let same_c: bool = |cint|::is_const_int_val(ir, cs, a) && |cint|::is_const_int_val(ir, cs, b)
             && cs.val_lo_neg[a] == cs.val_lo_neg[b] && cs.val_lo[a] == cs.val_lo[b];
         transition same_k || same_c || is_add_sub_inverse(ir, cs, a, b) || is_add_sub_inverse(ir, cs, b, a) {
             true -> true,
@@ -2209,15 +2308,13 @@ public machine vals_struct_equiv(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a0:
         transition {
             x == y && x > 0 -> true,
             px > 0 && px == py -> true,
-            x > 0 && x < 1024 && y > 0 && y < 1024 -> ((cs.val_key[x] != 0 && cs.val_key[x] == cs.val_key[y]) || same_c(cs, x, y)),
+            x > 0 && x < 1024 && y > 0 && y < 1024 -> ((cs.val_key[x] != 0 && cs.val_key[x] == cs.val_key[y]) || same_c(ir, cs, x, y)),
             _ -> false
         }
     }
-    machine same_c(cs: @|cst|::CheckState, a: u64, b: u64) -> bool
+    machine same_c(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a: u64, b: u64) -> bool
     requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
-        cs.val_known[a] == 1 && cs.val_known[b] == 1
-            && cs.val_lo_neg[a] == cs.val_hi_neg[a] && cs.val_lo[a] == cs.val_hi[a]
-            && cs.val_lo_neg[b] == cs.val_hi_neg[b] && cs.val_lo[b] == cs.val_hi[b]
+        |cint|::is_const_int_val(ir, cs, a) && |cint|::is_const_int_val(ir, cs, b)
             && cs.val_lo_neg[a] == cs.val_lo_neg[b] && cs.val_lo[a] == cs.val_lo[b]
     }
     machine cmp_insts_1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ia: |fir|::Inst, ib: |fir|::Inst) -> bool terminates? {

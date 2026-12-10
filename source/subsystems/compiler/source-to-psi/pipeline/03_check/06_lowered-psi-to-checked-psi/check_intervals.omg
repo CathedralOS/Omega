@@ -1183,7 +1183,43 @@ public machine is_non_mutating_for_place(ir: @|fir|::FlatIR, ins: |fir|::Inst, p
         || (op == |fir|::OP_DEREF_WRITE && ins.dst != pid)
         || (op == |fir|::OP_INDEX_WRITE && ins.dst != pid)
         || (op == |fir|::OP_SLICE_WRITE && ins.dst != pid)
+        || (op == |fir|::OP_MAKE_CASE && ins.dst != pid)
         || (op == |fir|::OP_CALL && imm_val_place)
+}
+
+public machine is_interval_int_ty(ty: u16) -> bool terminates? {
+    transition ty {
+        2 -> true,  // TY_BOOL
+        3 -> true,  // TY_U8
+        4 -> true,  // TY_U32
+        5 -> true,  // TY_U64
+        9 -> true,  // TY_U16
+        11 -> true, // TY_U32_WRAP
+        12 -> true, // TY_U64_WRAP
+        13 -> true, // TY_I8
+        14 -> true, // TY_I16
+        15 -> true, // TY_I32
+        16 -> true, // TY_I64
+        20 -> true, // TY_INT
+        21 -> true, // TY_NAT
+        24 -> true, // TY_ADDRESS
+        _ -> (|fir|::is_uint_width(ty) || |fir|::is_sint_width(ty))
+    }
+}
+
+public machine is_const_int_val(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> bool terminates? {
+    transition v > 0 && v < |fir|::MAX_VALS {
+        true -> chk(ir, cs, v),
+        _ -> false
+    }
+    machine chk(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> bool
+    requires v < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[v].def_inst;
+        let is_ci: bool = di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_CONST_INT;
+        cs.val_known[v] == 1
+            && (is_interval_int_ty(ir.vals[v].type_id) || is_ci)
+            && cs.val_lo_neg[v] == cs.val_hi_neg[v] && cs.val_lo[v] == cs.val_hi[v]
+    }
 }
 
 public machine val_lo_ge(cs: @|cst|::CheckState, v: u64, k: u64) -> bool terminates? {
