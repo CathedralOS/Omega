@@ -37,7 +37,11 @@ pub fn check_decoded_record_requirements<Row, Literal: FnMut(&Row) -> Option<Sca
         return Ok(());
     }
     closed_predicates::check_predicate_evaluation_size(requirements).map_err(|_| LIMIT)?;
-    if rows.len() > 1 {
+    if rows.len() > 1
+        && !rows
+            .windows(2)
+            .all(|pair| field_id(&pair[0]) < field_id(&pair[1]))
+    {
         rows.sort_unstable_by_key(field_id);
         if rows
             .windows(2)

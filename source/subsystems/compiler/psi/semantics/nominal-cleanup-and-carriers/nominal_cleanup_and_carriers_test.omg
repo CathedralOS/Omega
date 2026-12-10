@@ -1,0 +1,265 @@
+use nominal_cleanup.omg as nc;
+use decoded_record_and_carriers.omg as drc;
+
+public trait NominalCleanupAndCarriersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine safe_contract(
+) -> |nc|::MachineContractSummary {
+    |nc|::MachineContractSummary {
+        may_block: false,
+        may_suspend: false,
+        has_crash_routes: false,
+        has_service_ceiling: false,
+        has_sync_entries: false,
+        terminates_unconditionally: true
+    }
+}
+
+machine dummy_machine(
+    id: u64,
+    type_id: u64,
+    callee0: u64,
+    callee1: u64
+) -> |nc|::CleanupMachineSpec {
+    |nc|::CleanupMachineSpec {
+        id: id,
+        structural_param_count: 1u64,
+        scalar_param_count: 0u64,
+        result_is_unit: true,
+        param0_position: 0u64,
+        param0_structural_type: type_id,
+        param0_is_owned: true,
+        param0_multiplicity: 1u64,
+        contract: safe_contract(),
+        has_blocks: true,
+        has_unranked_cycle: false,
+        has_abnormal_terminator: false,
+        has_boundary_call: false,
+        has_unsafe_callable: false,
+        callee0: callee0,
+        callee1: callee1
+    }
+}
+
+public machine test_selection_and_decomposition()
+    satisfies NominalCleanupAndCarriersTests::run
+    crashes? Trap
+    terminates?
+{
+    let m1: |nc|::CleanupMachineSpec = dummy_machine(10u64, 100u64, 20u64, 0u64);
+    let m2: |nc|::CleanupMachineSpec = dummy_machine(20u64, 100u64, 0u64, 0u64);
+    let sorted_table: |nc|::CleanupMachineTable = |nc|::CleanupMachineTable { len: 2u64, m0: m1, m1: m2, m2: m2, m3: m2 };
+    let dup_table: |nc|::CleanupMachineTable = |nc|::CleanupMachineTable { len: 2u64, m0: m1, m1: m1, m2: m2, m3: m2 };
+    let valid_decl: |nc|::CleanupDeclarationSpec = |nc|::CleanupDeclarationSpec {
+        type_id: 100u64,
+        identity: 500u64,
+        multiplicity: 1u64,
+        is_copyable: false,
+        no_code_affine_cleanup: false,
+        has_nominal_cleanup: true,
+        selection_identity: 500u64,
+        selection_package: 77u64,
+        cleanup_machine: 10u64
+    };
+    let copyable_decl: |nc|::CleanupDeclarationSpec = |nc|::CleanupDeclarationSpec {
+        type_id: 100u64,
+        identity: 500u64,
+        multiplicity: 1u64,
+        is_copyable: true,
+        no_code_affine_cleanup: false,
+        has_nominal_cleanup: true,
+        selection_identity: 500u64,
+        selection_package: 77u64,
+        cleanup_machine: 10u64
+    };
+    let ok_sel: |nc|::CleanupStatus = |nc|::validate_selection(sorted_table, valid_decl);
+    let dup_sel: |nc|::CleanupStatus = |nc|::validate_selection(dup_table, valid_decl);
+    let copy_sel: |nc|::CleanupStatus = |nc|::validate_selection(sorted_table, copyable_decl);
+
+    // Decomposition authority: selected consumer allowed; template package allowed;
+    // missing package (0) never compares equal.
+    let auth_consumer: |nc|::CleanupStatus = |nc|::decomposition_authorized(10u64, 77u64, 10u64, false, 0u64, false, 0u64);
+    let auth_template: |nc|::CleanupStatus = |nc|::decomposition_authorized(10u64, 77u64, 99u64, true, 88u64, true, 77u64);
+    let deny_instantiation_pkg: |nc|::CleanupStatus = |nc|::decomposition_authorized(10u64, 77u64, 99u64, true, 77u64, true, 88u64);
+    let deny_missing_pkg: |nc|::CleanupStatus = |nc|::decomposition_authorized(10u64, 0u64, 99u64, true, 0u64, false, 0u64);
+
+    assert_true(|nc|::machines_strictly_sorted(sorted_table));
+    assert_true(!|nc|::machines_have_unique_ids(dup_table));
+    assert_true(ok_sel.code == 0u64);
+    assert_true(dup_sel.code == 1u64);
+    assert_true(copy_sel.code == 2u64);
+    assert_true(auth_consumer.code == 0u64);
+    assert_true(auth_template.code == 0u64);
+    assert_true(deny_instantiation_pkg.code == 5u64);
+    assert_true(deny_missing_pkg.code == 5u64);
+}
+
+public machine test_normal_returns_dfs()
+    satisfies NominalCleanupAndCarriersTests::run
+    crashes? Trap
+    terminates?
+{
+    // Acyclic diamond: 10 -> (20, 30), 20 -> 40, 30 -> 40
+    let m10: |nc|::CleanupMachineSpec = dummy_machine(10u64, 100u64, 20u64, 30u64);
+    let m20: |nc|::CleanupMachineSpec = dummy_machine(20u64, 100u64, 40u64, 0u64);
+    let m30: |nc|::CleanupMachineSpec = dummy_machine(30u64, 100u64, 40u64, 0u64);
+    let m40: |nc|::CleanupMachineSpec = dummy_machine(40u64, 100u64, 0u64, 0u64);
+    let diamond: |nc|::CleanupMachineTable = |nc|::CleanupMachineTable { len: 4u64, m0: m10, m1: m20, m2: m30, m3: m40 };
+    let diamond_ok: |nc|::CleanupStatus = |nc|::validate_normal_returns(diamond, 10u64);
+
+    // Cycle: 10 -> 20 -> 10
+    let cyc10: |nc|::CleanupMachineSpec = dummy_machine(10u64, 100u64, 20u64, 0u64);
+    let cyc20: |nc|::CleanupMachineSpec = dummy_machine(20u64, 100u64, 10u64, 0u64);
+    let cyclic: |nc|::CleanupMachineTable = |nc|::CleanupMachineTable { len: 2u64, m0: cyc10, m1: cyc20, m2: m30, m3: m40 };
+    let cyc_err: |nc|::CleanupStatus = |nc|::validate_normal_returns(cyclic, 10u64);
+
+    // Unsafe blocking callee
+    let blocking: |nc|::CleanupMachineSpec = |nc|::CleanupMachineSpec {
+        id: 20u64,
+        structural_param_count: 1u64,
+        scalar_param_count: 0u64,
+        result_is_unit: true,
+        param0_position: 0u64,
+        param0_structural_type: 100u64,
+        param0_is_owned: true,
+        param0_multiplicity: 1u64,
+        contract: |nc|::MachineContractSummary {
+            may_block: true,
+            may_suspend: false,
+            has_crash_routes: false,
+            has_service_ceiling: false,
+            has_sync_entries: false,
+            terminates_unconditionally: true
+        },
+        has_blocks: true,
+        has_unranked_cycle: false,
+        has_abnormal_terminator: false,
+        has_boundary_call: false,
+        has_unsafe_callable: false,
+        callee0: 0u64,
+        callee1: 0u64
+    };
+    let blocking_tbl: |nc|::CleanupMachineTable = |nc|::CleanupMachineTable {
+        len: 2u64,
+        m0: dummy_machine(10u64, 100u64, 20u64, 0u64),
+        m1: blocking,
+        m2: m30,
+        m3: m40
+    };
+    let blocking_err: |nc|::CleanupStatus = |nc|::validate_normal_returns(blocking_tbl, 10u64);
+
+    assert_true(diamond_ok.code == 0u64);
+    assert_true(cyc_err.code == 6u64);
+    assert_true(blocking_err.code == 7u64);
+}
+
+public machine test_decoded_record_and_inline_carriers()
+    satisfies NominalCleanupAndCarriersTests::run
+    crashes? Trap
+    terminates?
+{
+    let r1: |drc|::DecodedRow = |drc|::DecodedRow { field_id: 1u64, scalar_type: 32u64, value: 3u64 };
+    let r2: |drc|::DecodedRow = |drc|::DecodedRow { field_id: 2u64, scalar_type: 32u64, value: 9u64 };
+    let sorted_rows: |drc|::DecodedRows = |drc|::DecodedRows { len: 2u64, r0: r1, r1: r2, r2: r2, r3: r2 };
+    let unsorted_rows: |drc|::DecodedRows = |drc|::DecodedRows { len: 2u64, r0: r2, r1: r1, r2: r2, r3: r2 };
+    let dup_rows: |drc|::DecodedRows = |drc|::DecodedRows { len: 2u64, r0: r1, r1: r1, r2: r2, r3: r2 };
+
+    let sorted_ok: |drc|::DecodedCheckResult = |drc|::check_less_than_requirement(sorted_rows, true, 1u64, 1u64, 1u64, 32u64, true, 1u64, 1u64, 2u64, 32u64);
+    let unsorted_ok: |drc|::DecodedCheckResult = |drc|::check_less_than_requirement(unsorted_rows, true, 1u64, 1u64, 1u64, 32u64, true, 1u64, 1u64, 2u64, 32u64);
+    let violated: |drc|::DecodedCheckResult = |drc|::check_less_than_requirement(sorted_rows, true, 1u64, 1u64, 2u64, 32u64, true, 1u64, 1u64, 1u64, 32u64);
+    let dup_err: |drc|::DecodedCheckResult = |drc|::check_less_than_requirement(dup_rows, true, 1u64, 1u64, 1u64, 32u64, true, 1u64, 1u64, 2u64, 32u64);
+
+    let c_scalar: |drc|::CarrierTypeSpec = |drc|::CarrierTypeSpec {
+        id: 11u64,
+        shape_kind: 1u64,
+        scalar_or_cell_type: 32u64,
+        has_scalar_restriction: true,
+        restriction_min: 1u64,
+        restriction_max: 10u64,
+        byte_len: 0u64,
+        byte_align: 0u64
+    };
+    let c_bytes: |drc|::CarrierTypeSpec = |drc|::CarrierTypeSpec {
+        id: 22u64,
+        shape_kind: 3u64,
+        scalar_or_cell_type: 0u64,
+        has_scalar_restriction: false,
+        restriction_min: 0u64,
+        restriction_max: 0u64,
+        byte_len: 16u64,
+        byte_align: 4u64
+    };
+    let c_table: |drc|::CarrierTypeTable = |drc|::CarrierTypeTable {
+        len: 2u64,
+        t0: c_scalar,
+        t1: c_bytes,
+        t2: c_bytes,
+        t3: c_bytes
+    };
+    let good_scalar_field: |drc|::InlineFieldSpec = |drc|::InlineFieldSpec {
+        field_id: 1u64,
+        is_erased: false,
+        is_structural: false,
+        inline_carrier_id: 11u64,
+        field_kind: 1u64,
+        scalar_or_cell_type: 32u64,
+        range_min: 2u64,
+        range_max: 8u64,
+        byte_len: 0u64,
+        byte_align: 0u64
+    };
+    let bad_range_field: |drc|::InlineFieldSpec = |drc|::InlineFieldSpec {
+        field_id: 2u64,
+        is_erased: false,
+        is_structural: false,
+        inline_carrier_id: 11u64,
+        field_kind: 1u64,
+        scalar_or_cell_type: 32u64,
+        range_min: 0u64,
+        range_max: 12u64,
+        byte_len: 0u64,
+        byte_align: 0u64
+    };
+    let bytes_field: |drc|::InlineFieldSpec = |drc|::InlineFieldSpec {
+        field_id: 3u64,
+        is_erased: false,
+        is_structural: false,
+        inline_carrier_id: 22u64,
+        field_kind: 3u64,
+        scalar_or_cell_type: 0u64,
+        range_min: 0u64,
+        range_max: 0u64,
+        byte_len: 16u64,
+        byte_align: 4u64
+    };
+
+    assert_true(sorted_ok.status == 0u64);
+    assert_true(sorted_ok.was_already_sorted);
+    assert_true(unsorted_ok.status == 0u64);
+    assert_true(!unsorted_ok.was_already_sorted);
+    assert_true(violated.status == 1u64);
+    assert_true(dup_err.status == 2u64);
+    assert_true(|drc|::validate_inline_carrier(c_table, good_scalar_field) == 0u64);
+    assert_true(|drc|::validate_inline_carrier(c_table, bad_range_field) == 3u64);
+    assert_true(|drc|::inline_field_presentation(c_table, bytes_field, 0u64, false, false, false) == 22u64);
+    assert_true(|drc|::inline_field_presentation(c_table, bytes_field, 22u64, false, false, true) == 22u64);
+    assert_true(|drc|::inline_field_presentation(c_table, bytes_field, 22u64, false, false, false) == 0u64);
+}
