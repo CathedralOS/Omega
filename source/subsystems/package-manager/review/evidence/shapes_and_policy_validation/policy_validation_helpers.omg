@@ -1,0 +1,122 @@
+// O(N) zero-allocation lifetime partition normalization check,
+// O(M+N) sorted subset check, and representation demand group validation.
+// Mirrors: `review/evidence/src/record/{package/provider_policy/validation.rs,representation/policy/validation.rs}`
+// DemandGroupStatus codes: 0 = Ok, 1 = SizeMismatch, 2 = CallingDisagreement, 3 = OpaqueDisagreement
+public machine is_normalized_lifetime_partition(
+    partition: @[u32]
+) -> bool {
+    walk(partition, 0u32, partition.length)
+
+    machine walk(
+        partition: @[u32],
+        next_fresh: u32,
+        remaining: u64
+    ) -> bool
+        requires remaining <= partition.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> true,
+            true -> {
+                let idx: u64 = partition.length - remaining;
+                let v: u32 = partition[idx];
+                match v > next_fresh {
+                    true -> false,
+                    false ->
+                        match v == next_fresh {
+                            true ->
+                                match next_fresh == 4294967295u32 {
+                                    true -> false,
+                                    false -> walk(partition, next_fresh + 1u32, remaining - 1u64)
+                                },
+                            false -> walk(partition, next_fresh, remaining - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine sorted_subset_u32(
+    subset: @[u32],
+    superset: @[u32]
+) -> bool {
+    walk(subset, superset, subset.length, superset.length)
+
+    machine walk(
+        subset: @[u32],
+        superset: @[u32],
+        rem_sub: u64,
+        rem_sup: u64
+    ) -> bool
+        requires rem_sub <= subset.length
+        requires rem_sup <= superset.length
+        terminates by rem_sup
+    {
+        transition rem_sub > 0u64 {
+            false -> true,
+            true ->
+                match rem_sup == 0u64 {
+                    true -> false,
+                    false -> {
+                        let a: u32 = subset[subset.length - rem_sub];
+                        let b: u32 = superset[superset.length - rem_sup];
+                        match a == b {
+                            true -> walk(subset, superset, rem_sub - 1u64, rem_sup - 1u64),
+                            false ->
+                                match b < a {
+                                    true -> walk(subset, superset, rem_sub, rem_sup - 1u64),
+                                    false -> false
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine validate_demand_group(
+    calling_ids: @[u32],
+    demand_opaques: @[u32],
+    expected_opaques: @[u32]
+) -> u8 {
+    match calling_ids.length != demand_opaques.length || calling_ids.length != expected_opaques.length {
+        true -> 1u8,
+        false ->
+            match calling_ids.length == 0u64 {
+                true -> 0u8,
+                false -> {
+                    let head_calling: u32 = calling_ids[0u64];
+                    walk(calling_ids, demand_opaques, expected_opaques, head_calling, calling_ids.length)
+                }
+            }
+    }
+
+    machine walk(
+        calling_ids: @[u32],
+        demand_opaques: @[u32],
+        expected_opaques: @[u32],
+        head_calling: u32,
+        remaining: u64
+    ) -> u8
+        requires calling_ids.length == demand_opaques.length
+        requires calling_ids.length == expected_opaques.length
+        requires remaining <= calling_ids.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> 0u8,
+            true -> {
+                let idx: u64 = calling_ids.length - remaining;
+                match idx > 0u64 && calling_ids[idx] != head_calling {
+                    true -> 2u8,
+                    false ->
+                        match demand_opaques[idx] != expected_opaques[idx] {
+                            true -> 3u8,
+                            false -> walk(calling_ids, demand_opaques, expected_opaques, head_calling, remaining - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}

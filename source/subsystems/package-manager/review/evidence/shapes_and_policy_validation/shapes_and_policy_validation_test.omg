@@ -1,0 +1,168 @@
+use boundary_shape_graph.omg as bsg;
+use policy_validation_helpers.omg as pvh;
+
+public trait ShapesAndPolicyValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
+    satisfies ShapesAndPolicyValidationTests::run
+    crashes? Trap
+{
+    let empty_f: |bsg|::ShapeFrame = |bsg|::ShapeFrame { shape_idx: 0u64, child_pos: 0u64 };
+    let empty_r: |bsg|::ByteRange = |bsg|::ByteRange { start: 0u32, end: 0u32 };
+    mutable colors: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable frames: [|bsg|::ShapeFrame; 8] = [
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f
+    ];
+    mutable occupied: [|bsg|::ByteRange; 8] = [
+        empty_r,
+        empty_r,
+        empty_r,
+        empty_r,
+        empty_r,
+        empty_r,
+        empty_r,
+        empty_r
+    ];
+    let roots: [u64; 1] = [0u64];
+
+    // 1. Valid record with reordered fields at offsets [8, 0, 4] of 4-byte integer (shape 1) + zero-length array (shape 2).
+    let shapes_ok: [|bsg|::BoundaryShape; 3] = [
+        |bsg|::BoundaryShape {
+            class_tag: 4u8,
+            byte_size: 16u32,
+            alignment: 4u32,
+            elem_or_first_field: 0u64,
+            len_or_field_count: 3u64
+        },
+        |bsg|::BoundaryShape {
+            class_tag: 0u8,
+            byte_size: 4u32,
+            alignment: 4u32,
+            elem_or_first_field: 0u64,
+            len_or_field_count: 0u64
+        },
+        |bsg|::BoundaryShape {
+            class_tag: 3u8,
+            byte_size: 0u32,
+            alignment: 4u32,
+            elem_or_first_field: 1u64,
+            len_or_field_count: 0u64
+        }
+    ];
+    let fields_ok: [|bsg|::BoundaryField; 3] = [
+        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 8u32 },
+        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 0u32 },
+        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 4u32 }
+    ];
+    require_true(|bsg|::validate_boundary_shape_graph(
+        @shapes_ok[..],
+        @fields_ok[..],
+        @roots[..],
+        @mutable colors[..],
+        @mutable frames[..],
+        @mutable occupied[..]
+    ) == 0u8);
+
+    // Zero-length array sharing offset 8 with sibling is allowed.
+    let fields_zst: [|bsg|::BoundaryField; 3] = [
+        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 8u32 },
+        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 0u32 },
+        |bsg|::BoundaryField { shape_idx: 2u64, byte_offset: 8u32 }
+    ];
+    require_true(|bsg|::validate_boundary_shape_graph(
+        @shapes_ok[..],
+        @fields_zst[..],
+        @roots[..],
+        @mutable colors[..],
+        @mutable frames[..],
+        @mutable occupied[..]
+    ) == 0u8);
+
+    // Overlapping sibling at offset 1 fails with status 7 (FieldsOverlap).
+    let fields_ovl: [|bsg|::BoundaryField; 3] = [
+        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 8u32 },
+        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 0u32 },
+        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 1u32 }
+    ];
+    require_true(|bsg|::validate_boundary_shape_graph(
+        @shapes_ok[..],
+        @fields_ovl[..],
+        @roots[..],
+        @mutable colors[..],
+        @mutable frames[..],
+        @mutable occupied[..]
+    ) == 7u8);
+
+    // Direct array cycle fails with status 3 (Cycle).
+    let shapes_cyc: [|bsg|::BoundaryShape; 1] = [|bsg|::BoundaryShape { class_tag: 3u8, byte_size: 4u32, alignment: 4u32, elem_or_first_field: 0u64, len_or_field_count: 1u64 }];
+    require_true(|bsg|::validate_boundary_shape_graph(
+        @shapes_cyc[..],
+        @fields_ok[..],
+        @roots[..],
+        @mutable colors[..],
+        @mutable frames[..],
+        @mutable occupied[..]
+    ) == 3u8);
+
+    // Non-power-of-two alignment fails with status 4 (InvalidAlignment).
+    let shapes_align: [|bsg|::BoundaryShape; 1] = [|bsg|::BoundaryShape { class_tag: 0u8, byte_size: 4u32, alignment: 3u32, elem_or_first_field: 0u64, len_or_field_count: 0u64 }];
+    require_true(|bsg|::validate_boundary_shape_graph(
+        @shapes_align[..],
+        @fields_ok[..],
+        @roots[..],
+        @mutable colors[..],
+        @mutable frames[..],
+        @mutable occupied[..]
+    ) == 4u8);
+}
+
+public machine test_normalized_lifetime_partition_and_sorted_subset()
+    satisfies ShapesAndPolicyValidationTests::run
+    crashes? Trap
+{
+    let p_ok: [u32; 5] = [0u32, 1u32, 0u32, 2u32, 1u32];
+    let p_bad_start: [u32; 2] = [1u32, 0u32];
+    let p_bad_gap: [u32; 2] = [0u32, 2u32];
+    require_true(|pvh|::is_normalized_lifetime_partition(@p_ok[..]));
+    require_true(!|pvh|::is_normalized_lifetime_partition(@p_bad_start[..]));
+    require_true(!|pvh|::is_normalized_lifetime_partition(@p_bad_gap[..]));
+
+    let sup: [u32; 6] = [1u32, 2u32, 4u32, 5u32, 7u32, 9u32];
+    let sub_ok: [u32; 3] = [2u32, 5u32, 9u32];
+    let sub_bad: [u32; 2] = [2u32, 6u32];
+    require_true(|pvh|::sorted_subset_u32(@sub_ok[..], @sup[..]));
+    require_true(!|pvh|::sorted_subset_u32(@sub_bad[..], @sup[..]));
+
+    let c_ok: [u32; 2] = [7u32, 7u32];
+    let c_bad: [u32; 2] = [7u32, 8u32];
+    let o_ok: [u32; 2] = [10u32, 20u32];
+    let o_bad: [u32; 2] = [10u32, 99u32];
+    require_true(|pvh|::validate_demand_group(@c_ok[..], @o_ok[..], @o_ok[..]) == 0u8);
+    require_true(|pvh|::validate_demand_group(@c_bad[..], @o_ok[..], @o_ok[..]) == 2u8);
+    require_true(|pvh|::validate_demand_group(@c_ok[..], @o_bad[..], @o_ok[..]) == 3u8);
+}

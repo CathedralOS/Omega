@@ -1,0 +1,8 @@
+use shapes_and_policy_validation_test.omg as spvtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "shapes_and_policy_validation" };
+    _ = builder.tests.group::<|spvtest|::ShapesAndPolicyValidationTests::run>();
+}
