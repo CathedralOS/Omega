@@ -5642,6 +5642,237 @@ machine main() -> u8 terminates? { mutable a: Arena; let _: u64 = match a.c <= 1
     )
 
 
+def double_offset_soundness_copy_let_match_and_match_lower_cases():
+    pos_src = rb"""
+data Set {
+    len: u64;
+    spilled: bool;
+    items: [u32; 16];
+    buckets: [u32; 32];
+}
+
+data Out [copy] {
+    ok: bool;
+    pos: u64;
+}
+
+// 1. Forward sibling helper writing s.buckets inside spill(s) preserves s.len (offset 0)
+//    without double-adding the narrowed offset past sizeof(Set).
+machine spill(s: @mutable Set)
+    terminates?
+{
+    zero(s, 0u64);
+    s.spilled = true;
+
+    machine zero(s: @mutable Set, i: u64)
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                s.buckets[i] = 0u32;
+                zero(s, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine insert_item(s: @mutable Set, v: u32) -> bool
+    terminates?
+{
+    match s.len >= 16u64 {
+        true -> false,
+        _ -> {
+            match !s.spilled && s.len >= 4u64 {
+                true -> spill(s),
+                _ -> {}
+            };
+            let idx: u64 = s.len;
+            s.items[idx] = v;
+            s.len = idx + 1u64;
+            true
+        }
+    }
+}
+
+// 2. Multi-word [copy] record returned from a block-armed let-match (JoinedMatchValue).
+machine step(p: u64) -> Out
+    requires p < 100u64
+{
+    Out { ok: true, pos: p + 10u64 }
+}
+
+machine run_out(flag: bool, s: @mutable Set, pos: u64) -> Out
+    requires pos < 50u64
+{
+    let r: Out = match flag {
+        true -> {
+            s.buckets[0] = 7u32;
+            step(pos)
+        },
+        _ -> {
+            s.buckets[0] = 9u32;
+            Out { ok: false, pos: pos }
+        }
+    };
+    r
+}
+
+// 3. Transitive statement-arm interval + word ceiling and right-hand MatchExpr lower bound.
+machine clamp_span(ds: u64, de: u64, new_end: u64) -> u64 {
+    match ds <= de && de <= 256u64 {
+        true -> {
+            let safe_end: u64 = match new_end >= ds && new_end <= de {
+                true -> new_end,
+                _ -> ds
+            };
+            let e32: u32 = safe_end as u32;
+            let rem: u64 = safe_end - ds;
+            (e32 as u64) + rem
+        },
+        _ -> 0u64
+    }
+}
+
+machine main() -> u8
+    terminates?
+{
+    mutable s: Set;
+    s.len = 4u64;
+    let ok_ins: bool = insert_item(@mutable s, 77u32);
+    let o1: Out = run_out(true, @mutable s, 32u64);
+    let o2: Out = run_out(false, @mutable s, 11u64);
+    let c1: u64 = clamp_span(10u64, 50u64, 26u64); // 26 + 16 = 42
+    let c2: u64 = clamp_span(10u64, 50u64, 5u64);  // 10 + 0 = 10
+    match ok_ins && s.spilled && s.len == 5u64 && s.items[4] == 77u32 &&
+        o1.ok && o1.pos == 42u64 && !o2.ok && o2.pos == 11u64 && s.buckets[0] == 9u32 &&
+        c1 == 42u64 && c2 == 10u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    neg_double_offset = rb"""
+data Ws { a: u64; b: u64; c: u64; }
+machine top(ws: @mutable Ws) {
+    helper(ws);
+    machine helper(ws: @mutable Ws) {
+        ws.b = 18446744073709551615u64;
+    }
+}
+machine caller(ws: @mutable Ws) -> u64 requires ws.b <= 16u64 {
+    top(ws);
+    ws.b + 1u64
+}
+machine main() -> u8 {
+    mutable ws: Ws;
+    ws.b = 5u64;
+    let _: u64 = match ws.b <= 16u64 { true -> caller(@mutable ws), _ -> 0u64 };
+    0
+}
+"""
+
+    neg_non_copy_let_match = rb"""
+data State { a: u64; }
+data NonCopy { ok: bool; pos: u64; }
+machine bad(flag: bool, s: @mutable State) -> u64 {
+    let r: NonCopy = match flag {
+        true -> { s.a = 1u64; NonCopy { ok: true, pos: 1u64 } },
+        _ -> { s.a = 2u64; NonCopy { ok: false, pos: 2u64 } }
+    };
+    r.pos
+}
+machine main() -> u8 { mutable s: State; let _: u64 = bad(true, @mutable s); 0 }
+"""
+
+    neg_wrong_arm_record_type = rb"""
+data State { a: u64; }
+data OutA [copy] { ok: bool; pos: u64; }
+data OutB [copy] { ok: bool; pos: u64; }
+machine bad(flag: bool, s: @mutable State) -> u64 {
+    let r: OutA = match flag {
+        true -> { s.a = 1u64; OutA { ok: true, pos: 1u64 } },
+        _ -> { s.a = 2u64; OutB { ok: false, pos: 2u64 } }
+    };
+    r.pos
+}
+machine main() -> u8 { mutable s: State; let _: u64 = bad(true, @mutable s); 0 }
+"""
+
+    neg_match_lower_weak_fallback = rb"""
+machine bad(ds: u64, de: u64, new_end: u64) -> u64 {
+    match ds <= de && de <= 256u64 {
+        true -> {
+            let safe_end: u64 = match new_end >= ds && new_end <= de {
+                true -> new_end,
+                _ -> 0u64
+            };
+            safe_end - ds
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { let _: u64 = bad(10u64, 50u64, 5u64); 0 }
+"""
+
+    neg_match_lower_mut_left = rb"""
+machine bad(init_ds: u64, de: u64, new_end: u64) -> u64 {
+    mutable ds: u64 = init_ds;
+    match ds <= de && de <= 256u64 {
+        true -> {
+            let safe_end: u64 = match new_end >= ds && new_end <= de {
+                true -> new_end,
+                _ -> ds
+            };
+            ds = 200u64;
+            safe_end - ds
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { let _: u64 = bad(10u64, 50u64, 20u64); 0 }
+"""
+
+    neg_transitive_word_ceiling_too_wide = rb"""
+machine bad(ds: u64, de: u64, new_end: u64) -> u32 {
+    match ds <= de && de <= 4294967296u64 {
+        true -> {
+            let safe_end: u64 = match new_end >= ds && new_end <= de {
+                true -> new_end,
+                _ -> ds
+            };
+            safe_end as u32
+        },
+        _ -> 0u32
+    }
+}
+machine main() -> u8 { let _: u32 = bad(10u64, 4294967296u64, 4294967296u64); 0 }
+"""
+
+    return (
+        [
+            ("double-offset-soundness-copy-let-match-and-match-lower",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("double-offset-forward-sibling-clobber-refused",
+             encode([("app", 0)], [], [(0, neg_double_offset)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("copy-let-match-non-copy-record-refused",
+             encode([("app", 0)], [], [(0, neg_non_copy_let_match)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("copy-let-match-wrong-arm-type-refused",
+             encode([("app", 0)], [], [(0, neg_wrong_arm_record_type)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("match-lower-weak-fallback-refused",
+             encode([("app", 0)], [], [(0, neg_match_lower_weak_fallback)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("match-lower-mutable-left-clobbered-refused",
+             encode([("app", 0)], [], [(0, neg_match_lower_mut_left)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("transitive-stmt-arm-word-ceiling-too-wide-refused",
+             encode([("app", 0)], [], [(0, neg_transitive_word_ceiling_too_wide)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -5786,4 +6017,7 @@ if __name__ == "__main__":
     cs_u32_pos, cs_u32_neg = cast_sub_indexed_u32_and_recursive_fwd_helper_cases()
     programs.extend(cs_u32_pos)
     refusals.extend(cs_u32_neg)
+    dbl_pos, dbl_neg = double_offset_soundness_copy_let_match_and_match_lower_cases()
+    programs.extend(dbl_pos)
+    refusals.extend(dbl_neg)
     run_cases(__doc__, programs, refusals)

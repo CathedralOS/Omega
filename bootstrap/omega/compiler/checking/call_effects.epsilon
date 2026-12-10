@@ -9,6 +9,7 @@ data OmegaCallEffect {
     offset: i32;
     size: i32;
     callee_param: i32;
+    arg_offset: i32;
 }
 
 data OmegaCallEffects {
@@ -17,7 +18,7 @@ data OmegaCallEffects {
     events: [OmegaCallEffect; 16384];
 }
 
-machine OmegaCallEffects::record(@mutable self, state: i32, before: i32, root: i32, offset: i32, size: i32, callee_param: i32) -> i32 {
+machine OmegaCallEffects::record(@mutable self, state: i32, before: i32, root: i32, offset: i32, size: i32, callee_param: i32, arg_offset: i32) -> i32 {
     transition self.count < 16384 {
         true -> append(self.count)
         _ -> return 0
@@ -31,6 +32,7 @@ machine OmegaCallEffects::record(@mutable self, state: i32, before: i32, root: i
         event.offset = offset;
         event.size = size;
         event.callee_param = callee_param;
+        event.arg_offset = arg_offset;
         self.events[index] = event;
         self.latest[state] = index + 1;
         self.count = index + 1;
@@ -232,7 +234,7 @@ machine OmegaScalarCompiler::summarize_machine_writes(@mutable self, machine_ind
         }
     }
     machine prop_from_param(round: i32, rounds: i32, first_state: i32, end_state: i32, state: i32, eff: OmegaCallEffect) {
-        self.propagate_param_write(eff.root, eff.offset, eff.callee_param);
+        self.propagate_param_write(eff.root, eff.arg_offset, eff.callee_param);
         transition true { true -> prop_effects(round, rounds, first_state, end_state, state, eff.previous) }
     }
     machine prop_invocations(round: i32, rounds: i32, first_state: i32, end_state: i32, edge: i32) {

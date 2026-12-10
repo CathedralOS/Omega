@@ -973,9 +973,23 @@ machine OmegaScalarCompiler::derived_scalar_order(
     }
     machine right_sum_kind(rhs: i32) {
         transition self.value_kinds[rhs] {
+            OmegaCheckedValueKind::MatchExpr -> right_match(rhs)
             OmegaCheckedValueKind::ExactAddition -> add_contains(self.parser.binary_expressions[self.value_payloads[rhs]])
             OmegaCheckedValueKind::ExactWordArithmetic -> add_word(self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> add_word(self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
+            _ -> shifted_left()
+        }
+    }
+    machine right_match(rhs: i32) {
+        transition (rhs == right) || (self.stable_predicate(state_index, left) == 1) {
+            true -> right_match_check(rhs, self.value_befores[rhs])
+            _ -> shifted_left()
+        }
+    }
+    machine right_match_check(rhs: i32, rhs_before: i32) {
+        transition self.match_meets_bound(source, state_index, rhs_before,
+            self.parser.expressions[rhs], OmegaMatchBound::ScalarLower(left, strict)) {
+            1 -> return 1
             _ -> shifted_left()
         }
     }
