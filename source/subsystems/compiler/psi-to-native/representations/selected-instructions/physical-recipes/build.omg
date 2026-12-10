@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use physical_recipes_test.omg as prtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "physical_recipes" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../post-allocation-machine" }));
+    _ = builder.tests.group::<|prtest|::PhysicalRecipesTests::run>();
+}

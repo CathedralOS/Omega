@@ -1,0 +1,356 @@
+// Callable entry ABI request construction, identity-transport detection,
+// native entry/foreign bridges, and physical stack-switch bridge validation.
+// Mirrors `callable_entry.rs`, `native_entry_bridge.rs`, `native_foreign_bridge.rs`,
+// `physical_stack_switch.rs`, and `physical_entry.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+
+// EntryRequestError codes.
+public const ENTRY_REQ_OK: u8 = 0u8;
+public const ENTRY_REQ_ERR_FORMAL_COUNT: u8 = 1u8;
+public const ENTRY_REQ_ERR_BODY_PARAMS: u8 = 2u8;
+public const ENTRY_REQ_ERR_NOT_PERMUTATION: u8 = 3u8;
+public const ENTRY_REQ_ERR_MISSING_CONVERSION: u8 = 4u8;
+public const ENTRY_REQ_ERR_UNSUPPORTED_CODEC: u8 = 5u8;
+public const ENTRY_REQ_ERR_OVERFLOW: u8 = 6u8;
+
+// StackSwitch Fixup Destination tags.
+public const DEST_SAVED_STACK: u8 = 0u8;
+public const DEST_SAVED_ACCUMULATOR: u8 = 1u8;
+public const DEST_SAVED_SCRATCH: u8 = 2u8;
+public const DEST_STACK_TOP: u8 = 3u8;
+public const DEST_BODY: u8 = 4u8;
+
+// StackSwitch validation error codes.
+public const SWITCH_OK: u8 = 0u8;
+public const SWITCH_ERR_BRIDGE_TOO_LONG: u8 = 1u8;
+public const SWITCH_ERR_BRIDGE_BYTES_MISMATCH: u8 = 2u8;
+public const SWITCH_ERR_BODY_CALL_OFFSET: u8 = 3u8;
+public const SWITCH_ERR_BODY_FIXUP_MISMATCH: u8 = 4u8;
+public const SWITCH_ERR_COMPLETE_EFFECTS: u8 = 5u8;
+
+// InstalledPhysicalCpuRequirement tags.
+public const CPU_REQ_NONE: u8 = 0u8;
+public const CPU_REQ_X86_LONG_MODE_CPL0_WITHOUT_CET: u8 = 1u8;
+
+public data NativeEntryParameter [copy] {
+    inbound_ordinal: u32;
+    scalar_codec: u64;
+}
+
+public data EntryScalarCodecOpt [copy] {
+    present: bool;
+    codec: u64;
+}
+
+public data ParameterTransport [copy] {
+    kind: u8;
+    reg_or_slot: u32;
+    width_bytes: u32;
+}
+
+public data CallPlanSummary [copy] {
+    policy: u8;
+    entry_control: u8;
+    result_kind: u8;
+    result_reg: u32;
+    callback_materialization_hash: u64;
+    stack_alignment: u32;
+    shadow_bytes: u32;
+    ordinary_clobbers_mask: u64;
+}
+
+public data StateEffectsMask [copy] {
+    used_mask: u8;
+    clobbered_mask: u8;
+}
+
+public data StateCeilingMask [copy] {
+    permitted_use_mask: u8;
+    saved_state_mask: u8;
+}
+
+public data PhysicalIncomingStackRequirement [copy] {
+    bytes_below_entry_rsp: u64;
+    readable_bytes_from_entry_rsp: u64;
+    caller_alignment: u64;
+    caller_rsp_bias: u64;
+}
+
+public data StackTransfer [copy] {
+    source: u32;
+    destination: u32;
+    width: u32;
+}
+
+public data Fixup [copy] {
+    field: u64;
+    destination: u8;
+}
+
+public data NativeEntryBridgeCodeSummary [copy] {
+    arch: u8;
+    frame_bytes: u32;
+    call_field_offset: u64;
+    has_body_footprint: bool;
+    body_footprint: StateEffectsMask;
+    inbound_ceiling: StateCeilingMask;
+}
+
+public data StackSwitchSummary [copy] {
+    outgoing_frame_bytes: u32;
+    incoming: PhysicalIncomingStackRequirement;
+    effects: StateEffectsMask;
+    body_call: u32;
+    complete_effects: StateEffectsMask;
+}
+
+// Mirrors `native_entry_bridge::call_stack_bias`.
+public machine call_stack_bias(
+    arch: u8
+) -> u32 {
+    match arch == |tp|::ARCH_X86_64 {
+        true -> 8u32,
+        _ -> 0u32
+    }
+}
+
+// Mirrors `StackSwitch::stack_overhead_bytes`.
+public machine stack_overhead_bytes(
+    outgoing_frame_bytes: u32
+) -> u64 {
+    (outgoing_frame_bytes as u64) + 8u64
+}
+
+public machine state_effects_compose(
+    a: StateEffectsMask,
+    b: StateEffectsMask
+) -> StateEffectsMask {
+    StateEffectsMask {
+        used_mask: a.used_mask | b.used_mask,
+        clobbered_mask: a.clobbered_mask | b.clobbered_mask
+    }
+}
+
+public machine state_effects_validate(
+    eff: StateEffectsMask,
+    ceiling: StateCeilingMask
+) -> bool {
+    let used_ok: bool = (eff.used_mask & ceiling.permitted_use_mask) == eff.used_mask;
+    let clob_ok: bool = (eff.clobbered_mask & ceiling.saved_state_mask) == eff.clobbered_mask;
+    used_ok && clob_ok
+}
+
+// Validates `inbound_ordinals` as a permutation of `0..param_count` in O(N) using a u64 bitmask
+// (for up to 64 formals) and populates `out_params`. Mirrors `callable_entry::native_entry_request_from_abi`.
+public machine build_native_entry_parameters(
+    internal_param_count: u64,
+    inbound_param_count: u64,
+    scalar_param_count: u64,
+    structural_param_count: u64,
+    inbound_ordinals: @[u32],
+    entry_scalar_codecs: @[EntryScalarCodecOpt],
+    out_params: @mutable [NativeEntryParameter]
+) -> u8
+    requires out_params.length >= inbound_ordinals.length
+{
+    match inbound_ordinals.length != internal_param_count || inbound_param_count != internal_param_count {
+        true -> ENTRY_REQ_ERR_FORMAL_COUNT,
+        _ ->
+            match scalar_param_count > internal_param_count || structural_param_count != internal_param_count - scalar_param_count {
+                true -> ENTRY_REQ_ERR_BODY_PARAMS,
+                _ ->
+                    match internal_param_count > 64u64 {
+                        true -> ENTRY_REQ_ERR_OVERFLOW,
+                        _ -> build_entry_params_loop(inbound_param_count, inbound_ordinals, entry_scalar_codecs, out_params, 0u64, 0u64)
+                    }
+            }
+    }
+}
+
+machine bit64(
+    k: u8
+) -> u64 {
+    match k < 64u8 {
+        true -> 1u64 << (k as u64),
+        _ -> 0u64
+    }
+}
+
+machine build_entry_params_loop(
+    inbound_param_count: u64,
+    inbound_ordinals: @[u32],
+    entry_scalar_codecs: @[EntryScalarCodecOpt],
+    out_params: @mutable [NativeEntryParameter],
+    used_mask: u64,
+    i: u64
+) -> u8
+    requires inbound_param_count <= 64u64 && out_params.length >= inbound_ordinals.length && i <= inbound_ordinals.length
+    terminates by inbound_ordinals.length - i
+{
+    match i < inbound_ordinals.length {
+        false -> ENTRY_REQ_OK,
+        _ -> {
+            let ord: u32 = inbound_ordinals[i];
+            let ord_idx: u64 = ord as u64;
+            match ord_idx < inbound_param_count && ord < 64u32 {
+                false -> ENTRY_REQ_ERR_NOT_PERMUTATION,
+                _ -> {
+                    let bit: u64 = bit64(ord as u8);
+                    match (used_mask & bit) != 0u64 {
+                        true -> ENTRY_REQ_ERR_NOT_PERMUTATION,
+                        _ ->
+                            match i >= entry_scalar_codecs.length {
+                                true -> ENTRY_REQ_ERR_MISSING_CONVERSION,
+                                _ -> {
+                                    let opt: EntryScalarCodecOpt = entry_scalar_codecs[i];
+                                    match !opt.present {
+                                        true -> ENTRY_REQ_ERR_UNSUPPORTED_CODEC,
+                                        _ -> {
+                                            out_params[i] = NativeEntryParameter { inbound_ordinal: ord, scalar_codec: opt.codec };
+                                            build_entry_params_loop(
+                                                inbound_param_count,
+                                                inbound_ordinals,
+                                                entry_scalar_codecs,
+                                                out_params,
+                                                used_mask | bit,
+                                                i + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `callable_entry::identity_transport`.
+public machine identity_transport(
+    internal: CallPlanSummary,
+    inbound: CallPlanSummary,
+    internal_params: @[ParameterTransport],
+    inbound_params: @[ParameterTransport],
+    entry_params: @[NativeEntryParameter]
+) -> bool {
+    let header_ok: bool = internal.policy == inbound.policy && internal.entry_control == inbound.entry_control && internal.result_kind == inbound.result_kind
+        && internal.result_reg == inbound.result_reg && internal.callback_materialization_hash == inbound.callback_materialization_hash && internal.stack_alignment == inbound.stack_alignment
+        && internal.shadow_bytes == inbound.shadow_bytes && internal.ordinary_clobbers_mask == inbound.ordinary_clobbers_mask;
+    match header_ok && internal_params.length == entry_params.length {
+        false -> false,
+        _ -> identity_transport_loop(internal_params, inbound_params, entry_params, 0u64)
+    }
+}
+
+machine identity_transport_loop(
+    internal_params: @[ParameterTransport],
+    inbound_params: @[ParameterTransport],
+    entry_params: @[NativeEntryParameter],
+    i: u64
+) -> bool
+    requires internal_params.length == entry_params.length && i <= internal_params.length
+    terminates by internal_params.length - i
+{
+    match i < internal_params.length {
+        false -> true,
+        _ -> {
+            let ord: u64 = entry_params[i].inbound_ordinal as u64;
+            match ord < inbound_params.length {
+                false -> false,
+                _ -> {
+                    let ip: ParameterTransport = internal_params[i];
+                    let np: ParameterTransport = inbound_params[ord];
+                    match ip.kind == np.kind && ip.reg_or_slot == np.reg_or_slot && ip.width_bytes == np.width_bytes {
+                        true -> identity_transport_loop(internal_params, inbound_params, entry_params, i + 1u64),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bytes_eq_loop(
+    a: @[u8],
+    b: @[u8],
+    i: u64
+) -> bool
+    requires a.length == b.length && i <= a.length
+    terminates by a.length - i
+{
+    match i < a.length {
+        false -> true,
+        _ ->
+            match a[i] == b[i] {
+                true -> bytes_eq_loop(a, b, i + 1u64),
+                _ -> false
+            }
+    }
+}
+
+machine check_unique_body_fixup_loop(
+    fixups: @[Fixup],
+    expected_field: u64,
+    i: u64,
+    seen: bool
+) -> bool
+    requires i <= fixups.length
+    terminates by fixups.length - i
+{
+    match i < fixups.length {
+        false -> seen,
+        _ ->
+            match fixups[i].destination == DEST_BODY {
+                true ->
+                    match seen || fixups[i].field != expected_field {
+                        true -> false,
+                        _ -> check_unique_body_fixup_loop(fixups, expected_field, i + 1u64, true)
+                    },
+                _ -> check_unique_body_fixup_loop(fixups, expected_field, i + 1u64, seen)
+            }
+    }
+}
+
+// Mirrors `physical_stack_switch::StackSwitch::validate_bridge`.
+public machine validate_stack_switch_bridge(
+    sw: StackSwitchSummary,
+    sw_bytes: @[u8],
+    fixups: @[Fixup],
+    bridge: NativeEntryBridgeCodeSummary,
+    bridge_bytes: @[u8]
+) -> u8 {
+    match sw_bytes.length < bridge_bytes.length {
+        true -> SWITCH_ERR_BRIDGE_TOO_LONG,
+        _ -> {
+            let offset: u64 = sw_bytes.length - bridge_bytes.length;
+            let tail: @[u8] = @sw_bytes[offset..sw_bytes.length];
+            match !bytes_eq_loop(tail, bridge_bytes, 0u64) {
+                true -> SWITCH_ERR_BRIDGE_BYTES_MISMATCH,
+                _ -> {
+                    let body_call: u64 = sw.body_call as u64;
+                    match bridge.call_field_offset > body_call || offset != body_call - bridge.call_field_offset {
+                        true -> SWITCH_ERR_BODY_CALL_OFFSET,
+                        _ ->
+                            match !check_unique_body_fixup_loop(fixups, body_call, 0u64, false) {
+                                true -> SWITCH_ERR_BODY_FIXUP_MISMATCH,
+                                _ ->
+                                    match !bridge.has_body_footprint {
+                                        true -> SWITCH_ERR_COMPLETE_EFFECTS,
+                                        _ -> {
+                                            let complete: StateEffectsMask = state_effects_compose(sw.effects, bridge.body_footprint);
+                                            let valid: bool = state_effects_validate(complete, bridge.inbound_ceiling);
+                                            match valid && complete.used_mask == sw.complete_effects.used_mask && complete.clobbered_mask == sw.complete_effects.clobbered_mask {
+                                                true -> SWITCH_OK,
+                                                _ -> SWITCH_ERR_COMPLETE_EFFECTS
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

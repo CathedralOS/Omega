@@ -1,0 +1,192 @@
+// Locations retained by a hosted x86-64 or AArch64 activation while its worker or caller is parked.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/physical-recipes/src/fixed_activation.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+
+public const WORD_BYTES: u32 = 8u32;
+public const SYSV_SAVED_GPR_COUNT: u32 = 7u32;
+public const WIN64_SAVED_GPR_COUNT: u32 = 9u32;
+public const AARCH64_SAVED_GPR_COUNT: u32 = 12u32;
+public const AARCH64_SAVED_D_REG_COUNT: u32 = 8u32;
+
+public const MXCSR: u32 = SYSV_SAVED_GPR_COUNT * WORD_BYTES; // 56
+public const X87_CONTROL: u32 = MXCSR + 4u32; // 60
+public const SYSV_CONTEXT_BYTES: u32 = MXCSR + WORD_BYTES; // 64
+
+// Default SysV x86-64 offsets from the start of the exclusive retained byte loan.
+public const CALLER_CONTEXT: u32 = 0u32;
+public const WORKER_CONTEXT: u32 = CALLER_CONTEXT + SYSV_CONTEXT_BYTES;
+public const BACKING_LENGTH: u32 = WORKER_CONTEXT + SYSV_CONTEXT_BYTES;
+public const PENDING_PUBLICATION: u32 = BACKING_LENGTH + WORD_BYTES;
+public const REPLY_DESTINATION: u32 = PENDING_PUBLICATION + WORD_BYTES;
+public const REPLY_TYPE: u32 = REPLY_DESTINATION + WORD_BYTES;
+public const REPLY_SIZE: u32 = REPLY_TYPE + WORD_BYTES;
+public const PHASE: u32 = REPLY_SIZE + WORD_BYTES;
+public const BACKING_BASE: u32 = PHASE + WORD_BYTES;
+public const LEASE_PAYLOAD: u32 = BACKING_BASE + WORD_BYTES;
+public const LEASE_TAG: u32 = LEASE_PAYLOAD + WORD_BYTES;
+public const EXECUTION_STACK_TOP: u32 = LEASE_TAG + WORD_BYTES;
+public const CONTROL_BYTES: u32 = EXECUTION_STACK_TOP + WORD_BYTES;
+
+// Activation phase tags.
+public const PHASE_READY: u8 = 0u8;
+public const PHASE_RUNNING: u8 = 1u8;
+public const PHASE_PARKED: u8 = 2u8;
+public const PHASE_FINISHED: u8 = 3u8;
+public const PHASE_LEASED: u8 = 4u8;
+
+// Calling policy tags for target control-block layout selection.
+public const POLICY_SYSV_AMD64: u8 = 0u8;
+public const POLICY_MICROSOFT_X64: u8 = 1u8;
+public const POLICY_AAPCS64: u8 = 2u8;
+public const POLICY_DARWIN_AAPCS64: u8 = 3u8;
+public const POLICY_LINUX_SYSCALL_X86_64: u8 = 4u8;
+public const POLICY_LINUX_SYSCALL_AARCH64: u8 = 5u8;
+public const POLICY_WASM32_CORE: u8 = 6u8;
+public const POLICY_WASM64_CORE: u8 = 7u8;
+public const POLICY_WASM_CANONICAL_ABI: u8 = 8u8;
+
+public data FixedControlLayout [copy] {
+    caller_context: u32;
+    worker_context: u32;
+    backing_length: u32;
+    pending_publication: u32;
+    reply_destination: u32;
+    reply_type: u32;
+    reply_size: u32;
+    phase: u32;
+    backing_base: u32;
+    lease_payload: u32;
+    lease_tag: u32;
+    execution_stack_top: u32;
+    control_bytes: u32;
+    fp_control_offset: u32;
+    vector_offset: u32;
+}
+
+public data SplitSwitchSite [copy] {
+    caller_machine_id: u64;
+    callee_machine_id: u64;
+    outgoing_copy_bytes: u32;
+}
+
+public data FixedTransferSummary [copy] {
+    arch: u8;
+    worker_machine_id: u64;
+    root_may_suspend: bool;
+    stack_top: u32;
+    alignment: u32;
+    execution_stack_bytes: u32;
+    execution_alignment: u32;
+    argument_offset: u32;
+    argument_bytes: u32;
+    result_offset: u32;
+    result_bytes: u32;
+    split_switch_count: u32;
+}
+
+// Mirrors `CallingPolicy::native_for_target` for hosted targets.
+public machine native_policy_for_target(
+    arch: u8,
+    family: u8
+) -> u8 {
+    match arch == |tp|::ARCH_X86_64 {
+        true ->
+            match family == |tp|::FAMILY_WINDOWS {
+                true -> POLICY_MICROSOFT_X64,
+                _ -> POLICY_SYSV_AMD64
+            },
+        _ ->
+            match arch == |tp|::ARCH_AARCH64 {
+                true ->
+                    match family == |tp|::FAMILY_MACOS {
+                        true -> POLICY_DARWIN_AAPCS64,
+                        _ -> POLICY_AAPCS64
+                    },
+                _ -> POLICY_WASM32_CORE
+            }
+    }
+}
+
+public machine fixed_control_layout_for_policy(
+    policy: u8
+) -> FixedControlLayout {
+    let context_bytes: u32 = match policy {
+        0u8 -> SYSV_CONTEXT_BYTES, // POLICY_SYSV_AMD64: 64
+        4u8 -> SYSV_CONTEXT_BYTES, // POLICY_LINUX_SYSCALL_X86_64: 64
+        1u8 -> { // POLICY_MICROSOFT_X64: 9*8 + 8 + 10*16 = 240
+            let mxcsr: u32 = WIN64_SAVED_GPR_COUNT * WORD_BYTES;
+            let xmm: u32 = mxcsr + WORD_BYTES;
+            xmm + 10u32 * 16u32
+        },
+        2u8 -> { // POLICY_AAPCS64: (1+12)*8 + 8*8 + 8 = 176
+            let d_regs: u32 = (1u32 + AARCH64_SAVED_GPR_COUNT) * WORD_BYTES;
+            let fpcr: u32 = d_regs + AARCH64_SAVED_D_REG_COUNT * WORD_BYTES;
+            fpcr + WORD_BYTES
+        },
+        3u8 -> { // POLICY_DARWIN_AAPCS64: 176
+            let d_regs: u32 = (1u32 + AARCH64_SAVED_GPR_COUNT) * WORD_BYTES;
+            let fpcr: u32 = d_regs + AARCH64_SAVED_D_REG_COUNT * WORD_BYTES;
+            fpcr + WORD_BYTES
+        },
+        5u8 -> { // POLICY_LINUX_SYSCALL_AARCH64: 176
+            let d_regs: u32 = (1u32 + AARCH64_SAVED_GPR_COUNT) * WORD_BYTES;
+            let fpcr: u32 = d_regs + AARCH64_SAVED_D_REG_COUNT * WORD_BYTES;
+            fpcr + WORD_BYTES
+        },
+        _ -> 0u32 // Wasm targets
+    };
+    let fp_control_offset: u32 = match policy {
+        0u8 -> MXCSR,
+        4u8 -> MXCSR,
+        1u8 -> WIN64_SAVED_GPR_COUNT * WORD_BYTES,
+        2u8 -> (1u32 + AARCH64_SAVED_GPR_COUNT) * WORD_BYTES + AARCH64_SAVED_D_REG_COUNT * WORD_BYTES,
+        3u8 -> (1u32 + AARCH64_SAVED_GPR_COUNT) * WORD_BYTES + AARCH64_SAVED_D_REG_COUNT * WORD_BYTES,
+        5u8 -> (1u32 + AARCH64_SAVED_GPR_COUNT) * WORD_BYTES + AARCH64_SAVED_D_REG_COUNT * WORD_BYTES,
+        _ -> 0u32
+    };
+    let vector_offset: u32 = match policy {
+        1u8 -> WIN64_SAVED_GPR_COUNT * WORD_BYTES + WORD_BYTES,
+        2u8 -> (1u32 + AARCH64_SAVED_GPR_COUNT) * WORD_BYTES,
+        3u8 -> (1u32 + AARCH64_SAVED_GPR_COUNT) * WORD_BYTES,
+        5u8 -> (1u32 + AARCH64_SAVED_GPR_COUNT) * WORD_BYTES,
+        _ -> 0u32
+    };
+    let caller_context: u32 = 0u32;
+    let worker_context: u32 = caller_context + context_bytes;
+    let backing_length: u32 = worker_context + context_bytes;
+    let pending_publication: u32 = backing_length + WORD_BYTES;
+    let reply_destination: u32 = pending_publication + WORD_BYTES;
+    let reply_type: u32 = reply_destination + WORD_BYTES;
+    let reply_size: u32 = reply_type + WORD_BYTES;
+    let phase: u32 = reply_size + WORD_BYTES;
+    let backing_base: u32 = phase + WORD_BYTES;
+    let lease_payload: u32 = backing_base + WORD_BYTES;
+    let lease_tag: u32 = lease_payload + WORD_BYTES;
+    let execution_stack_top: u32 = lease_tag + WORD_BYTES;
+    let control_bytes: u32 = execution_stack_top + WORD_BYTES;
+    FixedControlLayout {
+        caller_context: caller_context,
+        worker_context: worker_context,
+        backing_length: backing_length,
+        pending_publication: pending_publication,
+        reply_destination: reply_destination,
+        reply_type: reply_type,
+        reply_size: reply_size,
+        phase: phase,
+        backing_base: backing_base,
+        lease_payload: lease_payload,
+        lease_tag: lease_tag,
+        execution_stack_top: execution_stack_top,
+        control_bytes: control_bytes,
+        fp_control_offset: fp_control_offset,
+        vector_offset: vector_offset
+    }
+}
+
+public machine fixed_control_layout_for_target(
+    arch: u8,
+    os: u8
+) -> FixedControlLayout {
+    fixed_control_layout_for_policy(native_policy_for_target(arch, os))
+}

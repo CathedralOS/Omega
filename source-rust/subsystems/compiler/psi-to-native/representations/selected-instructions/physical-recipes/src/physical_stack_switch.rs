@@ -94,14 +94,21 @@ impl StackSwitch {
             .len()
             .checked_sub(bridge.bytes().len())
             .ok_or_else(|| invalid("stack switch lost its inline entry bridge"))?;
+        let body_call = self.body_call as usize;
+        let mut saw_body_fixup = false;
+        for (_, fixup) in self.fixups.iter() {
+            if fixup.destination == Destination::Body {
+                if saw_body_fixup || fixup.field != body_call {
+                    return Err(invalid(
+                        "stack switch does not contain its exact entry bridge and body call",
+                    ));
+                }
+                saw_body_fixup = true;
+            }
+        }
         if self.bytes.get(offset..) != Some(bridge.bytes())
-            || offset.checked_add(bridge.call_field_offset()) != Some(self.body_call as usize)
-            || self
-                .fixups
-                .iter()
-                .filter(|(_, fixup)| fixup.destination == Destination::Body)
-                .map(|(_, fixup)| fixup.field)
-                .ne(std::iter::once(self.body_call as usize))
+            || offset.checked_add(bridge.call_field_offset()) != Some(body_call)
+            || !saw_body_fixup
             || bridge
                 .request()
                 .checked_complete_effects(&self.effects)

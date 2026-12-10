@@ -1,0 +1,144 @@
+// Target frame protocol recipes, import stub recipes, hosted stack layouts,
+// and Windows auxiliary export step sequences.
+// Mirrors `frame_protocol.rs`, `imports.rs`, `hosted_program.rs`, and `windows_internet.rs` 1:1.
+
+use {post_allocation_machine}/adapters.omg as pam_ad;
+
+// ImportRecipe variants.
+public const IMPORT_RECIPE_EMPTY: u8 = 0u8;
+public const IMPORT_RECIPE_X86_INDIRECT: u8 = 1u8;
+public const IMPORT_RECIPE_AARCH64_INDIRECT: u8 = 2u8;
+public const IMPORT_RECIPE_X86_ELF: u8 = 3u8;
+public const IMPORT_RECIPE_AARCH64_ELF: u8 = 4u8;
+
+// FrameRecipe variants.
+public const FRAME_RECIPE_X86: u8 = 0u8;
+public const FRAME_RECIPE_AARCH64: u8 = 1u8;
+
+// HostedStackBacking variants.
+public const HOSTED_BACKING_LOADER: u8 = 0u8;
+public const HOSTED_BACKING_LINUX_ARGUMENTS: u8 = 1u8;
+public const HOSTED_BACKING_OWNED: u8 = 2u8;
+public const HOSTED_BACKING_RECEIVER: u8 = 3u8;
+
+// WindowsInternet Step / Condition tags.
+public const WIN_STEP_INSTRUCTION: u8 = 0u8;
+public const WIN_STEP_LABEL: u8 = 1u8;
+public const WIN_STEP_BRANCH: u8 = 2u8;
+
+public const WIN_COND_UNCONDITIONAL: u8 = 0u8;
+public const WIN_COND_UNSIGNED_GE: u8 = 1u8;
+public const WIN_COND_NOT_EQUAL: u8 = 2u8;
+
+public data PlannedFrameFunction [copy] {
+    machine_id: u64;
+    used_state_mask: u8;
+    clobbered_state_mask: u8;
+    recipe_kind: u8;
+    frame_bytes: u32;
+}
+
+public data FrameEffectsLookup [copy] {
+    found: bool;
+    used_state_mask: u8;
+    clobbered_state_mask: u8;
+}
+
+public machine find_frame_function_effects(
+    functions: @[PlannedFrameFunction],
+    machine_id: u64
+) -> FrameEffectsLookup {
+    find_frame_effects_loop(functions, machine_id, 0u64)
+}
+
+machine find_frame_effects_loop(
+    functions: @[PlannedFrameFunction],
+    machine_id: u64,
+    i: u64
+) -> FrameEffectsLookup
+    requires i <= functions.length
+    terminates by functions.length - i
+{
+    match i < functions.length {
+        false -> FrameEffectsLookup {
+                found: false,
+                used_state_mask: 0u8,
+                clobbered_state_mask: 0u8
+            },
+        _ ->
+            match functions[i].machine_id == machine_id {
+                true ->
+                    FrameEffectsLookup {
+                        found: true,
+                        used_state_mask: functions[i].used_state_mask,
+                        clobbered_state_mask: functions[i].clobbered_state_mask
+                    },
+                _ -> find_frame_effects_loop(functions, machine_id, i + 1u64)
+            }
+    }
+}
+
+public data ImportInstructionsSummary [copy] {
+    arch: u8;
+    os: u8;
+    recipe: u8;
+    import_count: u32;
+    has_resolver_resources: bool;
+}
+
+public data PrivateRamExtent [copy] {
+    alignment: u64;
+    contents_bytes: u64;
+    observation_header_bytes: u64;
+}
+
+public data HostedProgramContextSummary [copy] {
+    has_profile: bool;
+    stack_byte_count: u64;
+    backing_kind: u8;
+    receiver_receipt_id: u64;
+}
+
+public machine hosted_context_has_receiver(
+    ctx: HostedProgramContextSummary
+) -> bool {
+    ctx.backing_kind == HOSTED_BACKING_RECEIVER || ctx.backing_kind == HOSTED_BACKING_LINUX_ARGUMENTS
+}
+
+public data WindowsInternetStep [copy] {
+    kind: u8;
+    condition: u8;
+    label_or_target: u64;
+    instruction: |pam_ad|::AdapterOperation;
+}
+
+// Single-pass effect summary across a Windows auxiliary export step list.
+public machine windows_steps_effects(
+    steps: @[WindowsInternetStep],
+    arch: u8
+) -> |pam_ad|::AdapterEffects {
+    windows_steps_loop(steps, arch, |pam_ad|::effects_empty(), 0u64)
+}
+
+machine windows_steps_loop(
+    steps: @[WindowsInternetStep],
+    arch: u8,
+    acc: |pam_ad|::AdapterEffects,
+    i: u64
+) -> |pam_ad|::AdapterEffects
+    requires i <= steps.length
+    terminates by steps.length - i
+{
+    match i < steps.length {
+        false -> acc,
+        _ -> {
+            mutable next: |pam_ad|::AdapterEffects = acc;
+            match steps[i].kind == WIN_STEP_INSTRUCTION {
+                true -> |pam_ad|::adapter_operation_record_effects(steps[i].instruction, arch, @mutable next),
+                _ -> {
+                }
+            };
+            windows_steps_loop(steps, arch, next, i + 1u64)
+        }
+    }
+}
