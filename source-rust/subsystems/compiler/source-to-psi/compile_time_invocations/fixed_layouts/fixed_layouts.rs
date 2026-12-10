@@ -523,7 +523,6 @@ impl<'scope> Layouts<'scope> {
         holders.sort_unstable_by_key(|&symbol| sym_key(symbol));
         holders.dedup_by_key(|symbol| sym_key(*symbol));
 
-        let rows = dependencies.rows();
         let mut plans = Vec::new();
         for demand in &self.demands {
             let policy_roots = collect_type_symbol_dependencies(typed, demand.storage.policy);
@@ -543,8 +542,8 @@ impl<'scope> Layouts<'scope> {
                     }
                     if let Err(pos) = seen.binary_search_by_key(&k, |&s| sym_key(s)) {
                         seen.insert(pos, symbol);
-                        if let Ok(idx) = rows.binary_search_by_key(&k, |(s, _)| sym_key(*s)) {
-                            pending.extend(rows[idx].1.iter().copied());
+                        if let Some((edges, _)) = dependencies.dependencies_of(typed, symbol) {
+                            pending.extend(edges.iter().copied());
                         }
                     }
                 }

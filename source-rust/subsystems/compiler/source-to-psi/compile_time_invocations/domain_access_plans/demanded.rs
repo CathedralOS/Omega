@@ -1398,8 +1398,7 @@ pub(super) fn demanded_policy_domains(
         specialized_calls.sort_unstable_by_key(|(req, _)| symbol_key(*req));
     }
 
-    let rows = dependencies.rows();
-    let mut visited = vec![false; rows.len()];
+    let mut visited = vec![false; dependencies.len()];
     let mut seen_unindexed: Vec<SymbolHandle> = Vec::new();
     collector.pending_roots = initial;
 
@@ -1411,14 +1410,12 @@ pub(super) fn demanded_policy_domains(
         if !program.symbols.symbols().nodes().is_valid(symbol) {
             continue;
         }
-        if let Ok(index) =
-            rows.binary_search_by_key(&symbol_key(symbol), |(sym, _)| symbol_key(*sym))
-        {
+        if let Some(index) = dependencies.slot_index(symbol) {
             if std::mem::replace(&mut visited[index], true) {
                 continue;
             }
-            let only_described = dependencies.described_dependencies(symbol);
-            for &edge in &rows[index].1 {
+            let (edges, only_described) = dependencies.row_at(program, index);
+            for &edge in edges {
                 if !edge.is_valid() {
                     continue;
                 }

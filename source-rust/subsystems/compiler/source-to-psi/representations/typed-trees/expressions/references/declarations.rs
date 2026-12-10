@@ -2,6 +2,292 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum DeclarationUnit {
+    TypeAlias(usize),
+    Data(usize),
+    Trait(usize),
+    Conformance(usize),
+    Proposition(usize),
+    Mathematical(usize),
+    Measure(usize),
+    Const(usize),
+    Operator(usize),
+    MachineTokenBinding(usize),
+    DomainOperator(usize, usize),
+    Domain(usize),
+    AppliedDomainApplication(usize),
+    WireSchema(usize),
+    Machine(usize),
+}
+
+pub(super) fn collect_computation_declaration_units(
+    program: &TypedTrees,
+) -> Vec<(SymbolHandle, DeclarationUnit)> {
+    let domain_op_count: usize = program
+        .domain_definitions()
+        .iter()
+        .map(|domain| program.domain_operators(domain).len())
+        .sum();
+    let capacity = program.type_aliases().len()
+        + program.data_definitions().len()
+        + program.traits().len()
+        + program.conformances().len()
+        + program.propositions().len()
+        + program.mathematical_definitions().len()
+        + program.measures().len()
+        + program.const_declarations().len()
+        + program.operators().len()
+        + program.machine_token_bindings().len()
+        + domain_op_count
+        + program.domain_definitions().len()
+        + program.wire_schemas().len()
+        + program.machines().len();
+    let mut entries = Vec::with_capacity(capacity);
+    for (i, alias) in program.type_aliases().iter().enumerate() {
+        entries.push((alias.symbol, DeclarationUnit::TypeAlias(i)));
+    }
+    for (i, data) in program.data_definitions().iter().enumerate() {
+        entries.push((data.symbol, DeclarationUnit::Data(i)));
+    }
+    for (i, definition) in program.traits().iter().enumerate() {
+        entries.push((definition.symbol, DeclarationUnit::Trait(i)));
+    }
+    for (i, conformance) in program.conformances().iter().enumerate() {
+        entries.push((conformance.symbol, DeclarationUnit::Conformance(i)));
+    }
+    for (i, proposition) in program.propositions().iter().enumerate() {
+        entries.push((proposition.symbol, DeclarationUnit::Proposition(i)));
+    }
+    for (i, definition) in program.mathematical_definitions().iter().enumerate() {
+        entries.push((definition.symbol, DeclarationUnit::Mathematical(i)));
+    }
+    for (i, measure) in program.measures().iter().enumerate() {
+        entries.push((measure.symbol, DeclarationUnit::Measure(i)));
+    }
+    for (i, declaration) in program.const_declarations().iter().enumerate() {
+        entries.push((declaration.symbol, DeclarationUnit::Const(i)));
+    }
+    for (i, operator) in program.operators().iter().enumerate() {
+        entries.push((operator.symbol, DeclarationUnit::Operator(i)));
+    }
+    for (i, operator) in program.machine_token_bindings().iter().enumerate() {
+        entries.push((operator.symbol, DeclarationUnit::MachineTokenBinding(i)));
+    }
+    for (domain_idx, domain) in program.domain_definitions().iter().enumerate() {
+        for (op_idx, operator) in program.domain_operators(domain).iter().enumerate() {
+            entries.push((
+                operator.symbol,
+                DeclarationUnit::DomainOperator(domain_idx, op_idx),
+            ));
+        }
+        entries.push((domain.symbol, DeclarationUnit::Domain(domain_idx)));
+    }
+    for (i, application) in program.applied_domain_applications.iter().enumerate() {
+        entries.push((
+            application.declaration,
+            DeclarationUnit::AppliedDomainApplication(i),
+        ));
+    }
+    for (i, schema) in program.wire_schemas().iter().enumerate() {
+        entries.push((schema.symbol, DeclarationUnit::WireSchema(i)));
+    }
+    for (i, machine) in program.machines().iter().enumerate() {
+        entries.push((machine.symbol, DeclarationUnit::Machine(i)));
+    }
+    entries
+}
+
+pub(super) fn visit_declaration_unit(
+    program: &TypedTrees,
+    retained: &mut impl TypedReferences,
+    sidecars: &MachineSidecarIndex,
+    unit: DeclarationUnit,
+) {
+    match unit {
+        DeclarationUnit::TypeAlias(i) => {
+            visit_alias(program, retained, &program.type_aliases()[i]);
+        }
+        DeclarationUnit::Data(i) => {
+            visit_data(
+                program,
+                retained,
+                &program.data_definitions()[i],
+                Some(sidecars),
+            );
+        }
+        DeclarationUnit::Trait(i) => {
+            visit_trait(program, retained, &program.traits()[i], Some(sidecars));
+        }
+        DeclarationUnit::Conformance(i) => {
+            let conformance = &program.conformances()[i];
+            visit_declaration_dependencies(program, retained, conformance.symbol, Some(sidecars));
+            visit_symbol(retained, conformance.symbol);
+            visit_conformance_header(program, retained, conformance);
+            for row in &conformance.rows {
+                visit_symbol(retained, row.declaring_trait);
+                visit_symbol(retained, row.requirement);
+                visit_symbol(retained, row.realization_machine);
+                visit_symbol(retained, row.realization_state);
+            }
+        }
+        DeclarationUnit::Proposition(i) => {
+            let proposition = &program.propositions()[i];
+            visit_declaration_dependencies(program, retained, proposition.symbol, Some(sidecars));
+            visit_symbol(retained, proposition.symbol);
+            for binder in program.proposition_binders(proposition) {
+                visit_symbol(retained, binder.symbol);
+                if let crate::source_state::proposition::PropositionBinderKind::Const {
+                    type_reference,
+                } = binder.kind
+                {
+                    visit_type_reference(program, retained, type_reference);
+                }
+            }
+            for parameter in program.proposition_parameters(proposition) {
+                visit_type_reference(program, retained, parameter.type_reference);
+            }
+        }
+        DeclarationUnit::Mathematical(i) => {
+            let definition = &program.mathematical_definitions()[i];
+            visit_declaration_dependencies(program, retained, definition.symbol, Some(sidecars));
+            if let Some(application) = &definition.application {
+                visit_symbol(retained, application.template);
+                for &argument in &application.arguments {
+                    visit_type_reference(program, retained, argument);
+                }
+            }
+            visit_type_parameters(program, retained, definition.binders);
+            for parameter in program.mathematical_parameters(definition.parameters) {
+                visit_mathematical_type(program, retained, parameter.ty);
+            }
+            visit_mathematical_type(program, retained, definition.result);
+            match definition.body {
+                crate::source_state::mathematical::MathematicalBody::Definition(expression) => {
+                    visit_expression(program, retained, expression);
+                }
+                crate::source_state::mathematical::MathematicalBody::DependentArrow {
+                    binders,
+                    body,
+                } => {
+                    for binder in program.mathematical_parameters(binders) {
+                        visit_mathematical_type(program, retained, binder.ty);
+                    }
+                    visit_expression(program, retained, body);
+                }
+                crate::source_state::mathematical::MathematicalBody::Assumption => {}
+            }
+        }
+        DeclarationUnit::Measure(i) => {
+            let measure = &program.measures()[i];
+            visit_declaration_dependencies(program, retained, measure.symbol, Some(sidecars));
+            visit_symbol(retained, measure.symbol);
+            if let Some(parameter) = &measure.parameter {
+                visit_type_reference(program, retained, parameter.type_reference);
+            }
+            visit_type_reference(program, retained, measure.return_type);
+            for expression in program.expression_table.expression_handles(measure.body) {
+                visit_expression(program, retained, *expression);
+            }
+        }
+        DeclarationUnit::Const(i) => {
+            visit_const(
+                program,
+                retained,
+                &program.const_declarations()[i],
+                Some(sidecars),
+            );
+        }
+        DeclarationUnit::Operator(i) => {
+            visit_operator_declaration(program, retained, &program.operators()[i], sidecars);
+        }
+        DeclarationUnit::MachineTokenBinding(i) => {
+            visit_operator_declaration(
+                program,
+                retained,
+                &program.machine_token_bindings()[i],
+                sidecars,
+            );
+        }
+        DeclarationUnit::DomainOperator(domain_idx, op_idx) => {
+            let domain = &program.domain_definitions()[domain_idx];
+            visit_operator_declaration(
+                program,
+                retained,
+                &program.domain_operators(domain)[op_idx],
+                sidecars,
+            );
+        }
+        DeclarationUnit::Domain(i) => {
+            let domain = &program.domain_definitions()[i];
+            visit_declaration_dependencies(program, retained, domain.symbol, Some(sidecars));
+            visit_symbol(retained, domain.symbol);
+            visit_type_parameters(program, retained, domain.type_parameters);
+            if let Some(selection) = &domain.cleanup_selection {
+                visit_cleanup_selection(program, retained, selection);
+            }
+            visit_type_reference(program, retained, domain.target_type);
+            for argument in &domain.index_arguments {
+                visit_type_reference(program, retained, *argument);
+            }
+            visit_proof_facts(program, retained, domain.facts);
+            if let crate::source_state::domain::DomainIssuance::Only(routes) = domain.issuance() {
+                visit_domain_establishment_routes(retained, routes);
+            }
+            retained.extend(domain.content_projections.iter().copied());
+            if let Some(policy) = &domain.access_policy {
+                visit_static_argument(program, retained, &policy.selection);
+            }
+        }
+        DeclarationUnit::AppliedDomainApplication(i) => {
+            if retained.inferred_type_references()
+                && let Some(application) = program.applied_domain_applications.get(i)
+            {
+                visit_applied_domain_application(program, retained, application);
+            }
+        }
+        DeclarationUnit::WireSchema(i) => {
+            let schema = &program.wire_schemas()[i];
+            visit_declaration_dependencies(program, retained, schema.symbol, Some(sidecars));
+            visit_symbol(retained, schema.symbol);
+            for member in program.tables.wire_members.span_or_empty(schema.members) {
+                if let crate::source_state::wire::WireMember::Field(field) = member {
+                    visit_type_reference(program, retained, field.type_reference);
+                }
+            }
+        }
+        DeclarationUnit::Machine(i) => {
+            visit_machine_with_sidecars(program, retained, &program.machines()[i], Some(sidecars));
+        }
+    }
+}
+
+fn visit_operator_declaration(
+    program: &TypedTrees,
+    retained: &mut impl TypedReferences,
+    operator: &crate::source_state::operator::OperatorDefinition,
+    sidecars: &MachineSidecarIndex,
+) {
+    visit_declaration_dependencies(program, retained, operator.symbol, Some(sidecars));
+    visit_symbol(retained, operator.symbol);
+    visit_type_parameters(program, retained, operator.type_parameters);
+    for parameter in program
+        .tables
+        .state_parameters
+        .span_or_empty(operator.parameters)
+    {
+        visit_type_reference(program, retained, parameter.type_reference);
+    }
+    visit_type_reference(program, retained, operator.return_type);
+    for contract in program
+        .tables
+        .signature_contracts
+        .span_or_empty(operator.contracts)
+    {
+        visit_contract(program, retained, contract);
+    }
+}
+
 pub fn visit_declarations(program: &TypedTrees, retained: &mut impl TypedReferences) {
     visit_declarations_with_sidecars(program, retained, &MachineSidecarIndex::default());
 }

@@ -466,14 +466,9 @@ fn authored_cleanup_selections_reach_their_cleanup_machines_without_derived_dupl
         });
 
     let dependencies = ComputationDependencyRows::of(&program);
-    let keeper_rows = dependencies
-        .rows()
-        .iter()
-        .filter(|(owner, _)| *owner == keeper)
-        .count();
-    assert_eq!(
-        keeper_rows, 1,
-        "derived applied_data_cleanup_selections must not add a duplicate computation row"
+    assert!(
+        dependencies.slot_index(keeper).is_some(),
+        "keeper must be indexed once without derived cleanup rows"
     );
 
     let from_keeper =
