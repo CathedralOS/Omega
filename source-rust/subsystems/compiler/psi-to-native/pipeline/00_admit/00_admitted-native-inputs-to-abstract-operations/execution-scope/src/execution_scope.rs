@@ -35,6 +35,7 @@ pub fn derive_native_scope(
     binding
         .bind_target_reach(
             reach.emitted,
+            reach.direct_only,
             reach.selected_candidate_positions,
             reach.assembly_returns,
             reach.assembly_hardware_entries,
@@ -60,6 +61,7 @@ struct ScopeInputs<'a> {
 }
 
 struct TargetReach {
+    direct_only: Vec<MachineId>,
     prepared_workers: Vec<target_bound_program::PreparedWorker>,
     assembly_returns: Vec<target_bound_program::AssemblyCallingPlan>,
     assembly_hardware_entries: Vec<target_bound_program::AssemblyHardwareEntryPlan>,
@@ -221,17 +223,19 @@ impl TargetReach {
         }
         callback_entries.sort_by_key(|(key, _)| *key);
         let mut visited = vec![false; module.machines.len()];
+        let mut direct_only = vec![true; module.machines.len()];
         let mut pending = Vec::with_capacity(1 + extra_roots.len());
-        pending.push(entry);
-        pending.extend_from_slice(extra_roots);
+        pending.push((entry, false));
+        pending.extend(extra_roots.iter().map(|&id| (id, false)));
         let mut machines = Vec::new();
         let mut assembly_returns = Vec::new();
         let mut assembly_hardware_entries = Vec::new();
-        while let Some(machine) = pending.pop() {
+        while let Some((machine, is_direct)) = pending.pop() {
             let position = function_positions
                 .binary_search_by_key(&machine, |(identity, _)| *identity)
                 .map_err(|_| NativeExecutionScopeError::MissingMachine(machine))?;
             let function_position = function_positions[position].1;
+            direct_only[function_position] &= is_direct;
             if std::mem::replace(&mut visited[function_position], true) {
                 continue;
             }
@@ -323,7 +327,7 @@ impl TargetReach {
                                         )
                                     })?
                                     .iter()
-                                    .copied(),
+                                    .map(|&id| (id, false)),
                             );
                         }
                         if !callback_entries.is_empty() {
@@ -335,12 +339,15 @@ impl TargetReach {
                                 .take_while(|(entry_key, _)| *entry_key == key)
                             {
                                 reached_callbacks[position] = true;
-                                pending.push(callbacks[position].callback_thunk_artifact().entry());
+                                pending.push((
+                                    callbacks[position].callback_thunk_artifact().entry(),
+                                    false,
+                                ));
                             }
                         }
                     }
                     if let Some(invocation) = operation.kind.module_invocation() {
-                        pending.push(invocation.callee);
+                        pending.push((invocation.callee, invocation.required_contract.is_none()));
                     }
                     match &operation.kind {
                         OperationKind::SelectMachine { descriptor } => {
@@ -368,10 +375,12 @@ impl TargetReach {
                                     "selected descriptor changes its callable contract",
                                 ));
                             }
-                            pending.push(selected.machine);
+                            pending.push((selected.machine, false));
                         }
                         OperationKind::EstablishNativeCodeLayout { machine }
-                        | OperationKind::MachineAddress { machine } => pending.push(*machine),
+                        | OperationKind::MachineAddress { machine } => {
+                            pending.push((*machine, false))
+                        }
                         OperationKind::RegisterAccess {
                             event:
                                 terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite {
@@ -379,7 +388,7 @@ impl TargetReach {
                                     ..
                                 },
                             ..
-                        } => pending.push(*target),
+                        } => pending.push((*target, false)),
                         OperationKind::BoundaryCall { boundary, .. } => {
                             index.retain_boundary(
                                 module,
@@ -397,12 +406,12 @@ impl TargetReach {
                         if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
                             action
                         {
-                            pending.push(cleanup.cleanup_machine);
+                            pending.push((cleanup.cleanup_machine, false));
                         }
                     }
                 }
                 if let Some(invocation) = block.terminator.module_invocation() {
-                    pending.push(invocation.callee);
+                    pending.push((invocation.callee, invocation.required_contract.is_none()));
                 }
                 if let Terminator::ExternalCompletion { boundary, .. } = block.terminator {
                     index.retain_boundary(
@@ -435,7 +444,22 @@ impl TargetReach {
                 })
                 .collect(),
         );
+        let direct_only = function_positions
+            .into_iter()
+            .filter_map(|(id, pos)| {
+                let body = &module.machines[pos];
+                (visited[pos]
+                    && direct_only[pos]
+                    && body.parameters.len() > 8
+                    && body
+                        .blocks
+                        .iter()
+                        .all(|block| block.assembly_exit.is_none()))
+                .then_some(id)
+            })
+            .collect();
         Ok(Self {
+            direct_only,
             assembly_returns,
             assembly_hardware_entries,
             prepared_workers: index.prepared_workers,
@@ -452,7 +476,7 @@ impl ScopeBoundaryIndex<'_> {
         entry_call: Option<(BoundaryMachineId, MachineId)>,
         function_positions: &[(MachineId, usize)],
         boundary: BoundaryMachineId,
-        pending: &mut Vec<MachineId>,
+        pending: &mut Vec<(MachineId, bool)>,
     ) -> Result<(), NativeExecutionScopeError> {
         let index = self
             .boundaries
@@ -467,12 +491,12 @@ impl ScopeBoundaryIndex<'_> {
                     .map_err(|reason| NativeExecutionScopeError::TargetContext(reason.into()))?;
             // Preparation executes nothing. Keep the separately entered worker
             // and its callees in the image for a later step by this owner.
-            pending.push(worker.shape().selected.entry_machine);
+            pending.push((worker.shape().selected.entry_machine, false));
             self.prepared_workers.push(worker);
             return Ok(());
         }
         if let Some(entry) = entry_call.filter(|(required, _)| *required == boundary) {
-            pending.push(entry.1);
+            pending.push((entry.1, false));
             return Ok(());
         }
         if self.selected_by_req.is_empty() || self.candidates_by_boundary.is_empty() {
@@ -533,7 +557,7 @@ impl ScopeBoundaryIndex<'_> {
             ));
         };
         self.selected_candidate_positions.push(candidate_pos);
-        pending.push(candidate_machine);
+        pending.push((candidate_machine, false));
         Ok(())
     }
 

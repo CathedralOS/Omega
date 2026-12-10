@@ -25,7 +25,10 @@ pub const AARCH64_AAPCS64_CALL: RegisterConstraintKey = RegisterConstraintKey::c
 pub const AARCH64_DARWIN_CALL: RegisterConstraintKey = RegisterConstraintKey::call(1);
 
 pub fn aarch64_darwin_register_call_keys() -> Vec<RegisterConstraintKey> {
-    (11..=19).map(RegisterConstraintKey::call).collect()
+    (11..=19)
+        .chain(40000..40007)
+        .map(RegisterConstraintKey::call)
+        .collect()
 }
 
 pub fn aarch64_register_aggregate_call_keys(darwin: bool) -> Vec<RegisterConstraintKey> {
@@ -41,16 +44,17 @@ pub fn aarch64_register_aggregate_return_keys(darwin: bool) -> Vec<RegisterConst
 }
 
 pub fn aarch64_aapcs64_register_unit_call_keys() -> Vec<RegisterConstraintKey> {
-    (700..=708).map(RegisterConstraintKey::call).collect()
+    (700..=715).map(RegisterConstraintKey::call).collect()
 }
 
 pub fn aarch64_darwin_register_unit_call_keys() -> Vec<RegisterConstraintKey> {
-    (720..=728).map(RegisterConstraintKey::call).collect()
+    (720..=735).map(RegisterConstraintKey::call).collect()
 }
 
 pub fn aarch64_aapcs64_register_call_keys() -> Vec<RegisterConstraintKey> {
     [3, 4, 2, 5, 6, 7, 8, 9, 10]
         .into_iter()
+        .chain(40007..40014)
         .map(RegisterConstraintKey::call)
         .collect()
 }

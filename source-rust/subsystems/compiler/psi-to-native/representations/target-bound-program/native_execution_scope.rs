@@ -310,6 +310,7 @@ impl<'a> NativeScopeBinding<'a> {
     pub fn bind_target_reach(
         self,
         emitted: ExecutionReach,
+        direct_only: Vec<MachineId>,
         selected_candidate_positions: Vec<usize>,
         mut assembly_returns: Vec<AssemblyCallingPlan>,
         mut assembly_hardware_entries: Vec<AssemblyHardwareEntryPlan>,
@@ -345,6 +346,7 @@ impl<'a> NativeScopeBinding<'a> {
             self.parent.map(NativeExecutionScope::reach),
         )?;
         Ok(NativeExecutionScope {
+            direct_only,
             assembly_returns,
             assembly_hardware_entries,
             prepared_workers,
@@ -361,6 +363,7 @@ impl<'a> NativeScopeBinding<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeExecutionScope {
+    direct_only: Vec<MachineId>,
     assembly_returns: Vec<AssemblyCallingPlan>,
     assembly_hardware_entries: Vec<AssemblyHardwareEntryPlan>,
     prepared_workers: Vec<crate::PreparedWorker>,
@@ -371,6 +374,10 @@ pub struct NativeExecutionScope {
 }
 
 impl NativeExecutionScope {
+    pub fn permits_extended_arguments(&self, machine: MachineId) -> bool {
+        self.program_entry && self.direct_only.binary_search(&machine).is_ok()
+    }
+
     pub fn prepared_worker(
         &self,
         boundary: semantic_vocabulary::BoundaryMachineId,

@@ -2173,7 +2173,12 @@ pub fn aarch64_register_constraint_catalog(
         AARCH64_FRAME_ADDRESS,
         vec![allocatable(0, RegisterOperandAccess::Def, GPR64)],
     ));
-    const ARG_REGS: &[&str] = &["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
+    // The first eight placements are shared with ordinary AAPCS64. Private
+    // direct calls skip the indirect-result register and stop before IP0.
+    const ARG_REGS: &[&str] = &[
+        "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x9", "x10", "x11", "x12", "x13", "x14",
+        "x15",
+    ];
     const RET_REGS: &[&str] = &["x0", "x1"];
     for (arity, key) in aarch64_aapcs64_register_call_keys().into_iter().enumerate() {
         if key == AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64 {
@@ -2715,6 +2720,14 @@ pub fn aarch64_register_constraint_catalog(
         architecture: Architecture::Aarch64,
         required: {
             let mut required = AARCH64_REQUIRED_REGISTER_CONSTRAINTS.to_vec();
+            for keys in [
+                aarch64_aapcs64_register_call_keys(),
+                aarch64_darwin_register_call_keys(),
+                aarch64_aapcs64_register_unit_call_keys(),
+                aarch64_darwin_register_unit_call_keys(),
+            ] {
+                required.extend(keys.into_iter().skip(9));
+            }
             required.extend(aarch64_aapcs64_mixed_unit_call_keys());
             required.extend(aarch64_darwin_mixed_unit_call_keys());
             for darwin in [false, true] {

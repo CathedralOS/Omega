@@ -385,13 +385,15 @@ fn expected_call_mechanics(
     let arity = views
         .len()
         .checked_sub(1)
-        .filter(|&a| a <= 8)
         .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
-    let key = if darwin {
-        crate::aarch64_darwin_register_call_keys()[arity]
+    let keys = if darwin {
+        crate::aarch64_darwin_register_call_keys()
     } else {
-        aarch64_aapcs64_register_call_keys()[arity]
+        aarch64_aapcs64_register_call_keys()
     };
+    let key = *keys
+        .get(arity)
+        .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
     let row = catalog
         .constraints
         .iter()
@@ -445,6 +447,13 @@ pub fn encode_aarch64_selected_dynamic_call_template(
         .position(|v| *v == selector)
         .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
     ordinary.remove(pos);
+    if physical
+        .model()
+        .view_named("x9")
+        .is_some_and(|view| ordinary.contains(&view.id))
+    {
+        return Err(Aarch64ScalarCallTemplateError::OperandViewMismatch);
+    }
     let baseline = expected_call_mechanics(abi, physical, kind, &ordinary)?;
     if pos != baseline.external_operand_reads.len() {
         return Err(Aarch64ScalarCallTemplateError::OperandViewMismatch);
