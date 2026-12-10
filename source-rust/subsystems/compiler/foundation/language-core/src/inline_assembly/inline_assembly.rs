@@ -137,9 +137,11 @@ macro_rules! instruction_kinds {
             }
 
             pub fn from_intrinsic_name(name: &str) -> Option<Self> {
-                Self::ALL
-                    .into_iter()
-                    .find(|kind| kind.intrinsic_name() == name)
+                #[allow(unreachable_patterns)]
+                match name {
+                    $(intrinsic_name!($($suffix)? $mnemonic) => Some(Self::$variant),)+
+                    _ => None,
+                }
             }
         }
     };
@@ -170,7 +172,7 @@ and the catalog operands carry the register name as the target register. A
 `via` variant forwards every query to the wrapped register family.
 */
 macro_rules! register_table {
-    ($register:ident $(via $family:ident)? {
+    ($register:ident $(via $family:ident ($family_ty:ty))? {
         $($variant:ident: $name:literal, $read:literal $(, $write:literal)?;)+
     }) => {
         impl $register {
@@ -224,27 +226,51 @@ macro_rules! register_table {
             }
 
             pub fn from_read_mnemonic(name: &str) -> Option<Self> {
-                Self::ALL
-                    .into_iter()
-                    .find(|register| register.read_mnemonic() == name)
+                match name {
+                    $($read => Some(Self::$variant),)+
+                    _ => {
+                        $(if let Some(register) = <$family_ty>::from_read_mnemonic(name) {
+                            return Some(Self::$family(register));
+                        })?
+                        None
+                    }
+                }
             }
 
             pub fn from_write_mnemonic(name: &str) -> Option<Self> {
-                Self::ALL
-                    .into_iter()
-                    .find(|register| register.write_mnemonic() == Some(name))
+                match name {
+                    $($($write => Some(Self::$variant),)?)+
+                    _ => {
+                        $(if let Some(register) = <$family_ty>::from_write_mnemonic(name) {
+                            return Some(Self::$family(register));
+                        })?
+                        None
+                    }
+                }
             }
 
             pub fn from_read_intrinsic_name(name: &str) -> Option<Self> {
-                Self::ALL
-                    .into_iter()
-                    .find(|register| register.read_intrinsic_name() == name)
+                match name {
+                    $(concat!("asm#", $read) => Some(Self::$variant),)+
+                    _ => {
+                        $(if let Some(register) = <$family_ty>::from_read_intrinsic_name(name) {
+                            return Some(Self::$family(register));
+                        })?
+                        None
+                    }
+                }
             }
 
             pub fn from_write_intrinsic_name(name: &str) -> Option<Self> {
-                Self::ALL
-                    .into_iter()
-                    .find(|register| register.write_intrinsic_name() == Some(name))
+                match name {
+                    $($(concat!("asm#", $write) => Some(Self::$variant),)?)+
+                    _ => {
+                        $(if let Some(register) = <$family_ty>::from_write_intrinsic_name(name) {
+                            return Some(Self::$family(register));
+                        })?
+                        None
+                    }
+                }
             }
         }
     };
@@ -543,8 +569,9 @@ register_table! {
     }
 }
 
+#[cfg(test)]
 impl AsmControlRegister {
-    const ALL: [Self; 4] = [Self::Cr0, Self::Cr2, Self::Cr3, Self::Cr4];
+    pub(crate) const ALL: [Self; 4] = [Self::Cr0, Self::Cr2, Self::Cr3, Self::Cr4];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -563,7 +590,7 @@ pub enum AsmSystemRegister {
 }
 
 register_table! {
-    AsmSystemRegister via Control {
+    AsmSystemRegister via Control(AsmControlRegister) {
         Rflags: "rflags", "pushfq", "popfq";
         SctlrEl1: "sctlr_el1", "read_sctlr_el1", "write_sctlr_el1";
         TcrEl1: "tcr_el1", "read_tcr_el1", "write_tcr_el1";
@@ -605,17 +632,27 @@ impl AsmSystemRegister {
     }
 
     pub const fn from_catalog_id(identity: u8) -> Option<Self> {
-        let mut index = 0;
-        while index < Self::ALL.len() {
-            if Self::ALL[index].catalog_id() == identity {
-                return Some(Self::ALL[index]);
-            }
-            index += 1;
-        }
-        None
+        Some(match identity {
+            0 => Self::SctlrEl1,
+            1 => Self::TcrEl1,
+            2 => Self::Ttbr0El1,
+            3 => Self::Ttbr1El1,
+            4 => Self::MairEl1,
+            5 => Self::VbarEl1,
+            6 => Self::TpidrEl1,
+            7 => Self::EsrEl1,
+            8 => Self::FarEl1,
+            9 => Self::Rflags,
+            10 => Self::Control(AsmControlRegister::Cr0),
+            11 => Self::Control(AsmControlRegister::Cr2),
+            12 => Self::Control(AsmControlRegister::Cr3),
+            13 => Self::Control(AsmControlRegister::Cr4),
+            _ => return None,
+        })
     }
 
-    const ALL: [Self; 14] = [
+    #[cfg(test)]
+    pub(crate) const ALL: [Self; 14] = [
         Self::Control(AsmControlRegister::Cr0),
         Self::Control(AsmControlRegister::Cr2),
         Self::Control(AsmControlRegister::Cr3),
