@@ -21,20 +21,32 @@ impl<'a> crate::StructuralDeclarations<'a> for SortedUniqueDeclarations<'a> {
         view: StructuralTypeId,
         stored: Option<ScalarType>,
     ) -> Option<&'a StructuralTypeDeclaration> {
-        terminal_psi::types::representation_views::declaration(self.0.iter().copied(), view, stored)
+        let declaration = self.unique(view)?;
+        terminal_psi::types::representation_views::declaration(
+            std::iter::once(declaration),
+            view,
+            stored,
+        )
     }
 
     fn inline_carrier(
         &self,
         field: &StructuralFieldDeclaration,
     ) -> Option<&'a StructuralTypeDeclaration> {
-        crate::inline_carrier_declaration(self.0.iter().copied(), field)
+        if field.relevance.is_erased() {
+            return None;
+        }
+        let carrier = self.unique(field.inline_carrier?)?;
+        crate::inline_carrier_declaration(std::iter::once(carrier), field)
     }
 
     fn leaf_declaration(
         &self,
         field_type: &StructuralFieldType,
     ) -> Option<&'a StructuralTypeDeclaration> {
+        if let StructuralFieldType::Structural(id) = field_type {
+            return self.unique(*id);
+        }
         field_type.leaf_declaration(self.0.iter().copied())
     }
 }
@@ -78,11 +90,13 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
         crate::canonical_static_projection(lookup, root, &binding.path)
             .ok_or(ResultClaimCatalogError::NonStaticOwnedPath)?;
     }
-    if catalogue.iter().enumerate().any(|(index, binding)| {
-        catalogue[index + 1..].iter().any(|other| {
-            binding.path.starts_with(&other.path) || other.path.starts_with(&binding.path)
+    if catalogue.len() > 1
+        && catalogue.iter().enumerate().any(|(index, binding)| {
+            catalogue[index + 1..].iter().any(|other| {
+                binding.path.starts_with(&other.path) || other.path.starts_with(&binding.path)
+            })
         })
-    }) {
+    {
         return Err(ResultClaimCatalogError::OverlappingPaths);
     }
     // This is the guarded type catalogue, not evidence of a selected live
@@ -130,11 +144,16 @@ fn matches_paths<'catalogue, 'returns>(
             unconditional_count += 1;
         }
     }
+    if catalogue_paths.is_empty() {
+        return returns.into_iter().all(|bindings| bindings.is_empty());
+    }
     let mut seen_paths = BTreeSet::new();
     for bindings in returns {
-        if bindings
-            .windows(2)
-            .any(|pair| pair[0].claim >= pair[1].claim)
+        if bindings.len() < unconditional_count
+            || bindings.len() > catalogue_paths.len()
+            || bindings
+                .windows(2)
+                .any(|pair| pair[0].claim >= pair[1].claim)
         {
             return false;
         }

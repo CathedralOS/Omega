@@ -1,0 +1,351 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/substitution/substitution.rs`.
+
+public const SCALAR_EXPRESSION_DEPTH: u64 = 64u64;
+public const SCALAR_EXPRESSION_NODES: u64 = 4096u64;
+
+public const NODE_LITERAL: u8 = 0u8;
+public const NODE_VALUE: u8 = 1u8;
+public const NODE_UNARY: u8 = 2u8;
+public const NODE_BINARY: u8 = 3u8;
+
+public data TermNode [copy] {
+    kind: u8;
+    scalar_type: u32;
+    value_id: u32;
+    left_idx: u64;
+    right_idx: u64;
+}
+
+public data SortedArgBinding [copy] {
+    value_id: u32;
+    root_idx: u64;
+    scalar_type: u32;
+}
+
+public data RebaseResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+data BoundFrame [copy] {
+    node_idx: u64;
+    bind: bool;
+    depth: u64;
+}
+
+machine bsearch_arg_step(
+    args: @[SortedArgBinding],
+    lo: u64,
+    hi: u64,
+    value_id: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= args.length
+    terminates?
+{
+    transition lo == hi {
+        true -> args.length,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> args.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_id: u32 = args[mid].value_id;
+                    transition mid_id == value_id {
+                        true -> mid,
+                        false -> {
+                            transition mid_id < value_id {
+                                true -> bsearch_arg_step(args, mid + 1u64, hi, value_id),
+                                false -> bsearch_arg_step(args, lo, mid, value_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_sorted_value(
+    args: @[SortedArgBinding],
+    value_id: u32
+) -> u64
+    terminates?
+{
+    transition args.length == 0u64 {
+        true -> 0u64,
+        false -> bsearch_arg_step(args, 0u64, args.length, value_id)
+    }
+}
+
+// Tail-recursive explicit-stack validation mirroring `substitute_bound_scalar_term`.
+machine check_bound_loop(
+    nodes: @[TermNode],
+    args: @[SortedArgBinding],
+    stack: @mutable [BoundFrame],
+    sp: u64,
+    remaining: u64,
+    max_depth: u64
+) -> bool
+    requires sp <= stack.length
+    terminates?
+{
+    transition sp == 0u64 {
+        true -> true,
+        false -> {
+            transition remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let fr: BoundFrame = stack[top];
+                    transition fr.depth > max_depth {
+                        true -> false,
+                        false -> {
+                            transition fr.node_idx < nodes.length {
+                                false -> false,
+                                true -> {
+                                    let n: TermNode = nodes[fr.node_idx];
+                                    transition n.kind == NODE_VALUE && fr.bind {
+                                        true -> {
+                                            let pos: u64 = lookup_sorted_value(args, n.value_id);
+                                            transition pos < args.length {
+                                                false -> false,
+                                                true -> {
+                                                    let arg: SortedArgBinding = args[pos];
+                                                    transition arg.scalar_type == n.scalar_type {
+                                                        false -> false,
+                                                        true -> {
+                                                            transition arg.root_idx < nodes.length {
+                                                                false -> false,
+                                                                true -> {
+                                                                    // Bound replacement is inspected with bind=false so caller ValueIds are not rebound.
+                                                                    let rn: TermNode = nodes[arg.root_idx];
+                                                                    transition rn.kind {
+                                                                        2u8 -> {
+                                                                            transition fr.depth < max_depth {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    stack[top] = BoundFrame {
+                                                                                        node_idx: rn.left_idx,
+                                                                                        bind: false,
+                                                                                        depth: fr.depth + 1u64
+                                                                                    };
+                                                                                    check_bound_loop(nodes, args, stack, sp, remaining - 1u64, max_depth)
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        3u8 -> {
+                                                                            transition fr.depth < max_depth {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    transition sp < stack.length {
+                                                                                        false -> false,
+                                                                                        true -> {
+                                                                                            stack[top] = BoundFrame {
+                                                                                                node_idx: rn.left_idx,
+                                                                                                bind: false,
+                                                                                                depth: fr.depth + 1u64
+                                                                                            };
+                                                                                            stack[sp] = BoundFrame {
+                                                                                                node_idx: rn.right_idx,
+                                                                                                bind: false,
+                                                                                                depth: fr.depth + 1u64
+                                                                                            };
+                                                                                            check_bound_loop(
+                                                                                                nodes,
+                                                                                                args,
+                                                                                                stack,
+                                                                                                sp + 1u64,
+                                                                                                remaining - 1u64,
+                                                                                                max_depth
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        _ -> check_bound_loop(nodes, args, stack, top, remaining - 1u64, max_depth)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition n.kind {
+                                                2u8 -> {
+                                                    transition fr.depth < max_depth {
+                                                        false -> false,
+                                                        true -> {
+                                                            stack[top] = BoundFrame { node_idx: n.left_idx, bind: fr.bind, depth: fr.depth + 1u64 };
+                                                            check_bound_loop(nodes, args, stack, sp, remaining - 1u64, max_depth)
+                                                        }
+                                                    }
+                                                },
+                                                3u8 -> {
+                                                    transition fr.depth < max_depth {
+                                                        false -> false,
+                                                        true -> {
+                                                            transition sp < stack.length {
+                                                                false -> false,
+                                                                true -> {
+                                                                    stack[top] = BoundFrame { node_idx: n.left_idx, bind: fr.bind, depth: fr.depth + 1u64 };
+                                                                    stack[sp] = BoundFrame { node_idx: n.right_idx, bind: fr.bind, depth: fr.depth + 1u64 };
+                                                                    check_bound_loop(nodes, args, stack, sp + 1u64, remaining - 1u64, max_depth)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> check_bound_loop(nodes, args, stack, top, remaining - 1u64, max_depth)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_bound_scalar_limits(
+    nodes: @[TermNode],
+    root_idx: u64,
+    args: @[SortedArgBinding],
+    max_depth: u64,
+    max_nodes: u64
+) -> bool
+    terminates?
+{
+    transition root_idx < nodes.length {
+        false -> false,
+        true -> {
+            let root: TermNode = nodes[root_idx];
+            // Leaf literal fast-path matching Rust backport.
+            transition root.kind == NODE_LITERAL {
+                true -> {
+                    max_nodes > 0u64
+                },
+                false -> {
+                    let empty: BoundFrame = BoundFrame { node_idx: 0u64, bind: false, depth: 0u64 };
+                    mutable stack: [BoundFrame; 32] = [
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty,
+                        empty
+                    ];
+                    stack[0u64] = BoundFrame { node_idx: root_idx, bind: true, depth: 0u64 };
+                    check_bound_loop(nodes, args, @mutable stack[..], 1u64, max_nodes, max_depth)
+                }
+            }
+        }
+    }
+}
+
+machine copy_u32_step(
+    src: @[u32],
+    src_idx: u64,
+    dst: @mutable [u32],
+    dst_idx: u64
+)
+    requires src_idx <= src.length
+    requires dst_idx <= dst.length
+    terminates?
+{
+    transition src_idx == src.length {
+        true -> {
+        },
+        false -> {
+            transition dst_idx < dst.length {
+                false -> {
+                },
+                true -> {
+                    dst[dst_idx] = src[src_idx];
+                    copy_u32_step(src, src_idx + 1u64, dst, dst_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors place path rebasing (`prefix ++ suffix`, with empty-prefix fast-path).
+public machine rebase_place_path(
+    prefix: @[u32],
+    suffix: @[u32],
+    out: @mutable [u32]
+) -> RebaseResult
+    terminates?
+{
+    transition prefix.length == 0u64 {
+        true -> {
+            transition suffix.length <= out.length {
+                false -> RebaseResult { ok: false, len: 0u64 },
+                true -> {
+                    copy_u32_step(suffix, 0u64, out, 0u64);
+                    RebaseResult { ok: true, len: suffix.length }
+                }
+            }
+        },
+        false -> {
+            transition prefix.length <= out.length {
+                false -> RebaseResult { ok: false, len: 0u64 },
+                true -> {
+                    transition suffix.length <= out.length - prefix.length {
+                        false -> RebaseResult { ok: false, len: 0u64 },
+                        true -> {
+                            copy_u32_step(prefix, 0u64, out, 0u64);
+                            copy_u32_step(suffix, 0u64, out, prefix.length);
+                            RebaseResult { ok: true, len: prefix.length + suffix.length }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `IntegerMathTerm::MathValue` replacement type check.
+public machine can_embed_math_replacement(
+    source_type: u32,
+    replacement_is_int: bool,
+    replacement_type: u32
+) -> bool
+    terminates?
+{
+    replacement_is_int && replacement_type == source_type
+}

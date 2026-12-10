@@ -1,0 +1,464 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_claims.rs`.
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+
+public data ClaimPathSeg [copy] {
+    kind: u8;
+    id: u32;
+}
+
+public data PathSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ReturnClaimBinding [copy] {
+    claim_id: u32;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data ReturnSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+machine seg_eq(
+    a: ClaimPathSeg,
+    b: ClaimPathSeg
+) -> bool
+    terminates?
+{
+    a.kind == b.kind && a.id == b.id
+}
+
+machine segs_prefix_step(
+    segs: @[ClaimPathSeg],
+    a_start: u64,
+    b_start: u64,
+    offset: u64,
+    prefix_len: u64
+) -> bool
+    requires offset <= prefix_len
+    terminates?
+{
+    transition offset == prefix_len {
+        true -> true,
+        false -> {
+            transition a_start <= segs.length && b_start <= segs.length {
+                false -> false,
+                true -> {
+                    transition offset < segs.length - a_start {
+                        false -> false,
+                        true -> {
+                            transition offset < segs.length - b_start {
+                                false -> false,
+                                true -> {
+                                    transition seg_eq(segs[a_start + offset], segs[b_start + offset]) {
+                                        false -> false,
+                                        true -> segs_prefix_step(segs, a_start, b_start, offset + 1u64, prefix_len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine path_starts_with(
+    segs: @[ClaimPathSeg],
+    full: PathSlice,
+    prefix: PathSlice
+) -> bool
+    terminates?
+{
+    transition prefix.len <= full.len {
+        false -> false,
+        true -> segs_prefix_step(segs, full.start, prefix.start, 0u64, prefix.len)
+    }
+}
+
+public machine path_equals(
+    segs: @[ClaimPathSeg],
+    a: PathSlice,
+    b: PathSlice
+) -> bool
+    terminates?
+{
+    transition a.len == b.len {
+        false -> false,
+        true -> segs_prefix_step(segs, a.start, b.start, 0u64, a.len)
+    }
+}
+
+// Mirrors `structural_claim_paths_may_overlap`.
+public machine paths_may_overlap(
+    segs: @[ClaimPathSeg],
+    left: PathSlice,
+    right: PathSlice
+) -> bool
+    terminates?
+{
+    path_starts_with(segs, left, right) || path_starts_with(segs, right, left)
+}
+
+machine overlap_inner_step(
+    paths: @[PathSlice],
+    segs: @[ClaimPathSeg],
+    i: u64,
+    j: u64
+) -> bool
+    requires i < paths.length
+    requires j <= paths.length
+    terminates?
+{
+    transition j == paths.length {
+        true -> false,
+        false -> {
+            transition paths_may_overlap(segs, paths[i], paths[j]) {
+                true -> true,
+                false -> overlap_inner_step(paths, segs, i, j + 1u64)
+            }
+        }
+    }
+}
+
+machine overlap_outer_step(
+    paths: @[PathSlice],
+    segs: @[ClaimPathSeg],
+    i: u64
+) -> bool
+    requires i <= paths.length
+    terminates?
+{
+    transition i == paths.length {
+        true -> false,
+        false -> {
+            transition overlap_inner_step(paths, segs, i, i + 1u64) {
+                true -> true,
+                false -> overlap_outer_step(paths, segs, i + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors overlap check in `validate_result_claim_catalog` (fast-paths len <= 1).
+public machine catalogue_has_overlap(
+    paths: @[PathSlice],
+    segs: @[ClaimPathSeg]
+) -> bool
+    terminates?
+{
+    transition paths.length <= 1u64 {
+        true -> false,
+        false -> overlap_outer_step(paths, segs, 0u64)
+    }
+}
+
+machine strictly_increasing_u32_step(
+    ids: @[u32],
+    idx: u64
+) -> bool
+    requires idx < ids.length
+    terminates?
+{
+    transition idx + 1u64 == ids.length {
+        true -> true,
+        false -> {
+            transition ids[idx] < ids[idx + 1u64] {
+                false -> false,
+                true -> strictly_increasing_u32_step(ids, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_strictly_increasing_ids(
+    ids: @[u32]
+) -> bool
+    terminates?
+{
+    transition ids.length <= 1u64 {
+        true -> true,
+        false -> strictly_increasing_u32_step(ids, 0u64)
+    }
+}
+
+machine path_has_case_step(
+    segs: @[ClaimPathSeg],
+    start: u64,
+    offset: u64,
+    len: u64
+) -> bool
+    requires offset <= len
+    terminates?
+{
+    transition offset == len {
+        true -> false,
+        false -> {
+            transition start <= segs.length {
+                false -> false,
+                true -> {
+                    transition offset < segs.length - start {
+                        false -> false,
+                        true -> {
+                            transition segs[start + offset].kind == SEG_CASE {
+                                true -> true,
+                                false -> path_has_case_step(segs, start, offset + 1u64, len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine path_is_unconditional(
+    segs: @[ClaimPathSeg],
+    p: PathSlice
+) -> bool
+    terminates?
+{
+    !path_has_case_step(segs, p.start, 0u64, p.len)
+}
+
+machine find_catalogue_path_step(
+    cat_paths: @[PathSlice],
+    segs: @[ClaimPathSeg],
+    idx: u64,
+    target: PathSlice
+) -> u64
+    requires idx <= cat_paths.length
+    terminates?
+{
+    transition idx == cat_paths.length {
+        true -> cat_paths.length,
+        false -> {
+            transition path_equals(segs, cat_paths[idx], target) {
+                true -> idx,
+                false -> find_catalogue_path_step(cat_paths, segs, idx + 1u64, target)
+            }
+        }
+    }
+}
+
+machine check_catalogue_unique_and_count(
+    cat_paths: @[PathSlice],
+    segs: @[ClaimPathSeg],
+    idx: u64,
+    uncond_acc: u64
+) -> u64
+    requires idx <= cat_paths.length
+    requires cat_paths.length < 64u64
+    terminates?
+{
+    transition idx == cat_paths.length {
+        true -> uncond_acc,
+        false -> {
+            let cur: PathSlice = cat_paths[idx];
+            // Check duplicate against earlier entries.
+            let prev: u64 = find_catalogue_path_step(cat_paths, segs, 0u64, cur);
+            transition prev < idx {
+                true -> {
+                    cat_paths.length + 1u64
+                },
+                false -> {
+                    transition path_is_unconditional(segs, cur) {
+                        true -> {
+                            transition uncond_acc < cat_paths.length {
+                                false -> {
+                                    cat_paths.length + 1u64
+                                },
+                                true -> check_catalogue_unique_and_count(cat_paths, segs, idx + 1u64, uncond_acc + 1u64)
+                            }
+                        },
+                        false -> check_catalogue_unique_and_count(cat_paths, segs, idx + 1u64, uncond_acc)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine binding_order_ok(
+    bindings: @[ReturnClaimBinding],
+    start: u64,
+    offset: u64
+) -> bool
+    requires start <= bindings.length
+    requires offset < bindings.length - start
+    terminates?
+{
+    transition offset == 0u64 {
+        true -> true,
+        false -> {
+            bindings[start + offset - 1u64].claim_id < bindings[start + offset].claim_id
+        }
+    }
+}
+
+machine check_return_bindings_step(
+    cat_paths: @[PathSlice],
+    segs: @[ClaimPathSeg],
+    bindings: @[ReturnClaimBinding],
+    start: u64,
+    offset: u64,
+    len: u64,
+    seen_mask: u64,
+    uncond_seen: u64,
+    expected_uncond: u64
+) -> bool
+    requires offset <= len
+    terminates?
+{
+    transition offset == len {
+        true -> {
+            uncond_seen == expected_uncond
+        },
+        false -> {
+            transition start <= bindings.length {
+                false -> false,
+                true -> {
+                    transition offset < bindings.length - start {
+                        false -> false,
+                        true -> {
+                            let cur: ReturnClaimBinding = bindings[start + offset];
+                            transition !binding_order_ok(bindings, start, offset) {
+                                true -> false,
+                                false -> {
+                                    let p: PathSlice = PathSlice { start: cur.path_start, len: cur.path_len };
+                                    let pos: u64 = find_catalogue_path_step(cat_paths, segs, 0u64, p);
+                                    transition pos < cat_paths.length {
+                                        false -> false,
+                                        true -> {
+                                            transition pos >= 64u64 {
+                                                true -> false,
+                                                false -> {
+                                                    let bit: u64 = 1u64 << pos;
+                                                    transition (seen_mask & bit) != 0u64 {
+                                                        true -> false,
+                                                        false -> {
+                                                            transition path_is_unconditional(segs, p) {
+                                                                true -> {
+                                                                    transition uncond_seen < expected_uncond {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            check_return_bindings_step(
+                                                                                cat_paths,
+                                                                                segs,
+                                                                                bindings,
+                                                                                start,
+                                                                                offset + 1u64,
+                                                                                len,
+                                                                                seen_mask | bit,
+                                                                                uncond_seen + 1u64,
+                                                                                expected_uncond
+                                                                            )
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    check_return_bindings_step(
+                                                                        cat_paths,
+                                                                        segs,
+                                                                        bindings,
+                                                                        start,
+                                                                        offset + 1u64,
+                                                                        len,
+                                                                        seen_mask | bit,
+                                                                        uncond_seen,
+                                                                        expected_uncond
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_all_returns_empty_step(
+    returns: @[ReturnSlice],
+    idx: u64
+) -> bool
+    requires idx <= returns.length
+    terminates?
+{
+    transition idx == returns.length {
+        true -> true,
+        false -> {
+            transition returns[idx].len == 0u64 {
+                false -> false,
+                true -> check_all_returns_empty_step(returns, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_all_returns_step(
+    cat_paths: @[PathSlice],
+    segs: @[ClaimPathSeg],
+    returns: @[ReturnSlice],
+    bindings: @[ReturnClaimBinding],
+    idx: u64,
+    expected_uncond: u64
+) -> bool
+    requires idx <= returns.length
+    terminates?
+{
+    transition idx == returns.length {
+        true -> true,
+        false -> {
+            let r: ReturnSlice = returns[idx];
+            transition r.len < expected_uncond || r.len > cat_paths.length {
+                true -> false,
+                false -> {
+                    transition check_return_bindings_step(cat_paths, segs, bindings, r.start, 0u64, r.len, 0u64, 0u64, expected_uncond) {
+                        false -> false,
+                        true -> check_all_returns_step(cat_paths, segs, returns, bindings, idx + 1u64, expected_uncond)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `matches_paths` / `result_claim_paths_match_returns` with empty-catalogue fast-path.
+public machine matches_claim_paths(
+    cat_paths: @[PathSlice],
+    segs: @[ClaimPathSeg],
+    returns: @[ReturnSlice],
+    bindings: @[ReturnClaimBinding]
+) -> bool
+    terminates?
+{
+    transition cat_paths.length == 0u64 {
+        true -> check_all_returns_empty_step(returns, 0u64),
+        false -> {
+            transition cat_paths.length >= 64u64 {
+                true -> false,
+                false -> {
+                    let uncond: u64 = check_catalogue_unique_and_count(cat_paths, segs, 0u64, 0u64);
+                    transition uncond > cat_paths.length {
+                        true -> false,
+                        false -> check_all_returns_step(cat_paths, segs, returns, bindings, 0u64, uncond)
+                    }
+                }
+            }
+        }
+    }
+}
