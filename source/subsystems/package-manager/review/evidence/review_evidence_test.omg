@@ -5,6 +5,7 @@ use {compiler_foundation}/semantic-records/source_selections.omg as ssel;
 use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
 use policy_rows.omg as pr;
 use permission_acceptance.omg as pa;
+use baseline_validation.omg as bv;
 
 public data ReviewEvidenceTestBufs {
     accepted: [|pa|::AcceptedPermissionRow; 8];
@@ -281,4 +282,236 @@ public machine test_runtime_consent_matches_across_lock_order(
         @mutable bufs.scratch_acc[..]
     );
     assert_true(r5.status == |pa|::ACCEPT_ERR_UNACCEPTED_COMPONENT && r5.unaccepted_component_count == 1u64);
+}
+
+public machine test_baseline_validation_external_and_capabilities(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.key_pool[0];
+    // Service pool:
+    //   [0..2] = declared reach {10, 20}
+    //   [2..3] = realized reach {10}
+    //   [3..4] = concrete reach {10}
+    let service_pool: [u64; 4] = [10u64, 20u64, 10u64, 10u64];
+    let c0: |bv|::CallableSummary = |bv|::CallableSummary {
+        identity_id: 100u64,
+        role: |bv|::CALLABLE_ROLE_PUBLIC,
+        supply: |bv|::CALLABLE_SUPPLY_CHECKED_BODY,
+        target_context_id: 1u64,
+        has_declared_reach: true,
+        declared_reach_start: 0u64,
+        declared_reach_len: 2u64,
+        has_realized_reach: true,
+        realized_reach_start: 2u64,
+        realized_reach_len: 1u64,
+        concrete_reach_start: 3u64,
+        concrete_reach_len: 1u64,
+        type_param_start: 0u64,
+        type_param_len: 2u64,
+        signature_hash: 111u64,
+        requirement_hash: 222u64
+    };
+    let c1: |bv|::CallableSummary = |bv|::CallableSummary {
+        identity_id: 200u64,
+        role: |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL,
+        supply: |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION,
+        target_context_id: 1u64,
+        has_declared_reach: false,
+        declared_reach_start: 0u64,
+        declared_reach_len: 0u64,
+        has_realized_reach: false,
+        realized_reach_start: 0u64,
+        realized_reach_len: 0u64,
+        concrete_reach_start: 0u64,
+        concrete_reach_len: 0u64,
+        type_param_start: 0u64,
+        type_param_len: 0u64,
+        signature_hash: 333u64,
+        requirement_hash: 444u64
+    };
+    let callables: [|bv|::CallableSummary; 2] = [c0, c1];
+
+    // Valid external supply matching c1.
+    let s_ok: |bv|::ExternalSupplySummary = |bv|::ExternalSupplySummary {
+        callable_id: 200u64,
+        owner_kind: |bv|::OWNER_KIND_PACKAGE,
+        owner_pkg_id: 7u64,
+        target_context_id: 1u64,
+        expected_target_id: 9u64,
+        has_binding_target: true,
+        binding_target_id: 9u64,
+        signature_hash: 333u64,
+        requirement_hash: 444u64
+    };
+    let supplies_ok: [|bv|::ExternalSupplySummary; 1] = [s_ok];
+    assert_true(|bv|::validate_external_associations(7u64, @callables[..], @supplies_ok[..]) == |bv|::BASELINE_OK);
+
+    // Duplicate external supply callable id -> rejected.
+    let supplies_dup: [|bv|::ExternalSupplySummary; 2] = [s_ok, s_ok];
+    assert_true(|bv|::validate_external_associations(7u64, @callables[..], @supplies_dup[..]) == |bv|::BASELINE_ERR_DUPLICATE_EXTERNAL_CALLABLE);
+
+    // External callable missing supply -> rejected.
+    let supplies_empty: [|bv|::ExternalSupplySummary; 0] = [];
+    assert_true(|bv|::validate_external_associations(7u64, @callables[..], @supplies_empty[..]) == |bv|::BASELINE_ERR_MISSING_EXTERNAL_SUPPLY);
+
+    // Mismatched signature -> rejected.
+    let s_bad_sig: |bv|::ExternalSupplySummary = |bv|::ExternalSupplySummary {
+        callable_id: 200u64,
+        owner_kind: |bv|::OWNER_KIND_PACKAGE,
+        owner_pkg_id: 7u64,
+        target_context_id: 1u64,
+        expected_target_id: 9u64,
+        has_binding_target: true,
+        binding_target_id: 9u64,
+        signature_hash: 999u64,
+        requirement_hash: 444u64
+    };
+    let supplies_bad_sig: [|bv|::ExternalSupplySummary; 1] = [s_bad_sig];
+    assert_true(|bv|::validate_external_associations(7u64, @callables[..], @supplies_bad_sig[..]) == |bv|::BASELINE_ERR_EXTERNAL_SIGNATURE);
+
+    // Valid dangerous capabilities + slack (service 20 is in c0 ceiling, absent from realized).
+    let audits_ok: [u64; 1] = [20u64];
+    let dangerous_ok: [|bv|::DangerousAuthorityRow; 2] = [
+        |bv|::DangerousAuthorityRow { class: |bv|::DANGEROUS_CLASS_FILESYSTEM, service_id: 10u64 },
+        |bv|::DangerousAuthorityRow {
+            class: |bv|::DANGEROUS_CLASS_CONSUMER_AUDIT,
+            service_id: 20u64
+        }
+    ];
+    let slack_ok: [|bv|::DangerousAuthoritySlackRow; 1] = [|bv|::DangerousAuthoritySlackRow { class: |bv|::DANGEROUS_CLASS_CONSUMER_AUDIT, callable_id: 100u64, service_id: 20u64 }];
+    assert_true(|bv|::validate_dangerous_capabilities_and_slack(@callables[..], @service_pool[..], @audits_ok[..], @dangerous_ok[..], @slack_ok[..]) == |bv|::BASELINE_OK);
+
+    // ConsumerAudit without retained audit registration -> rejected.
+    let audits_empty: [u64; 0] = [];
+    assert_true(|bv|::validate_dangerous_capabilities_and_slack(@callables[..], @service_pool[..], @audits_empty[..], @dangerous_ok[..], @slack_ok[..]) == |bv|::BASELINE_ERR_UNREGISTERED_CONSUMER_AUDIT);
+
+    // Slack on realized service 10 -> BASELINE_ERR_SLACK_MISMATCH.
+    let slack_realized: [|bv|::DangerousAuthoritySlackRow; 1] = [|bv|::DangerousAuthoritySlackRow { class: |bv|::DANGEROUS_CLASS_FILESYSTEM, callable_id: 100u64, service_id: 10u64 }];
+    assert_true(|bv|::validate_dangerous_capabilities_and_slack(@callables[..], @service_pool[..], @audits_ok[..], @dangerous_ok[..], @slack_realized[..]) == |bv|::BASELINE_ERR_SLACK_MISMATCH);
+}
+
+public machine test_baseline_semantic_demands_assumptions_and_audits(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.key_pool[0];
+    let service_pool: [u64; 4] = [10u64, 20u64, 10u64, 10u64];
+    let tp_kinds: [u8; 3] = [
+        |bv|::TYPE_PARAM_TYPE,
+        |bv|::TYPE_PARAM_CONST,
+        |bv|::TYPE_PARAM_TYPE
+    ];
+    let c0: |bv|::CallableSummary = |bv|::CallableSummary {
+        identity_id: 100u64,
+        role: |bv|::CALLABLE_ROLE_PUBLIC,
+        supply: |bv|::CALLABLE_SUPPLY_CHECKED_BODY,
+        target_context_id: 1u64,
+        has_declared_reach: true,
+        declared_reach_start: 0u64,
+        declared_reach_len: 2u64,
+        has_realized_reach: true,
+        realized_reach_start: 2u64,
+        realized_reach_len: 1u64,
+        concrete_reach_start: 3u64,
+        concrete_reach_len: 1u64,
+        type_param_start: 0u64,
+        type_param_len: 2u64,
+        signature_hash: 111u64,
+        requirement_hash: 222u64
+    };
+    let callables: [|bv|::CallableSummary; 1] = [c0];
+
+    // Semantic dependencies: valid declaration + carried type from foreign package 9.
+    let deps_ok: [|bv|::SemanticDependencyRow; 2] = [
+        |bv|::SemanticDependencyRow {
+            kind: |bv|::SEMANTIC_DEP_DECLARATION,
+            dep_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+            dep_owner_pkg_id: 9u64,
+            dep_id: 1u64,
+            consumer_kind: |bv|::SEMANTIC_CONSUMER_CALLABLE,
+            consumer_callable_id: 100u64,
+            exposure: |bv|::EXPOSURE_PUBLIC,
+            supplier_commitment_id: 0u64
+        },
+        |bv|::SemanticDependencyRow {
+            kind: |bv|::SEMANTIC_DEP_CARRIED_TYPE,
+            dep_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+            dep_owner_pkg_id: 9u64,
+            dep_id: 2u64,
+            consumer_kind: |bv|::SEMANTIC_CONSUMER_PACKAGE_IMPL,
+            consumer_callable_id: 0u64,
+            exposure: |bv|::EXPOSURE_PRIVATE_IMPL,
+            supplier_commitment_id: 55u64
+        }
+    ];
+    assert_true(|bv|::validate_semantic_dependencies(12u16, 7u64, @callables[..], @deps_ok[..]) == |bv|::BASELINE_OK);
+    // Schema too old for carried type -> rejected.
+    assert_true(|bv|::validate_semantic_dependencies(7u16, 7u64, @callables[..], @deps_ok[..]) == |bv|::BASELINE_ERR_CARRIED_TYPE_VERSION_OR_OWNER);
+
+    // Carried types disagreeing on supplier commitment -> rejected.
+    let deps_bad_supplier: [|bv|::SemanticDependencyRow; 2] = [
+        deps_ok[1],
+        |bv|::SemanticDependencyRow {
+            kind: |bv|::SEMANTIC_DEP_CARRIED_TYPE,
+            dep_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+            dep_owner_pkg_id: 9u64,
+            dep_id: 3u64,
+            consumer_kind: |bv|::SEMANTIC_CONSUMER_PACKAGE_IMPL,
+            consumer_callable_id: 0u64,
+            exposure: |bv|::EXPOSURE_PRIVATE_IMPL,
+            supplier_commitment_id: 99u64
+        }
+    ];
+    assert_true(|bv|::validate_semantic_dependencies(12u16, 7u64, @callables[..], @deps_bad_supplier[..]) == |bv|::BASELINE_ERR_CARRIED_TYPE_SUPPLIER_MISMATCH);
+
+    // Symbolic demand against local boundary operator.
+    let ops: [|bv|::BoundaryOperatorSummary; 1] = [|bv|::BoundaryOperatorSummary { operator_id: 500u64, is_boundary: true, type_param_start: 2u64, type_param_len: 1u64 }];
+    let demands_ok: [|bv|::SymbolicDemandRow; 1] = [|bv|::SymbolicDemandRow { producer_callable_id: 100u64, operator_owner_kind: |bv|::OWNER_KIND_PACKAGE, operator_owner_pkg_id: 7u64, operator_id: 500u64, arg_start: 0u64, arg_len: 1u64 }];
+    let args_ok: [|bv|::SymbolicDemandArg; 1] = [|bv|::SymbolicDemandArg { producer_binder_ordinal: 0u32, requirement_binder_ordinal: 0u32 }];
+    assert_true(|bv|::validate_symbolic_demands(7u64, @callables[..], @ops[..], @tp_kinds[..], @demands_ok[..], @args_ok[..]) == |bv|::BASELINE_OK);
+
+    // Producer binder ordinal 1 is CONST (not TYPE) -> rejected.
+    let args_bad_prod: [|bv|::SymbolicDemandArg; 1] = [|bv|::SymbolicDemandArg { producer_binder_ordinal: 1u32, requirement_binder_ordinal: 0u32 }];
+    assert_true(|bv|::validate_symbolic_demands(7u64, @callables[..], @ops[..], @tp_kinds[..], @demands_ok[..], @args_bad_prod[..]) == |bv|::BASELINE_ERR_DEMAND_PRODUCER_BINDER);
+
+    // Component assumptions: valid vs empty bound rows.
+    let bound_ids: [u64; 2] = [1u64, 2u64];
+    let ca_ok: [|bv|::ComponentAssumptionRow; 1] = [|bv|::ComponentAssumptionRow { component_id: 1u64, assumption_id: 10u64, bound_row_start: 0u64, bound_row_len: 2u64 }];
+    assert_true(|bv|::validate_component_assumptions(@ca_ok[..], @bound_ids[..]) == |bv|::BASELINE_OK);
+    let ca_empty: [|bv|::ComponentAssumptionRow; 1] = [|bv|::ComponentAssumptionRow { component_id: 1u64, assumption_id: 10u64, bound_row_start: 0u64, bound_row_len: 0u64 }];
+    assert_true(|bv|::validate_component_assumptions(@ca_empty[..], @bound_ids[..]) == |bv|::BASELINE_ERR_ASSUMPTION_EMPTY_ROWS);
+
+    // In-place apply_service_audit_policy: strips stale ConsumerAudit, adds exposed audit 20 + slack on c0, skips unexposed 99.
+    mutable dangerous_buf: [|bv|::DangerousAuthorityRow; 4];
+    dangerous_buf[0] = |bv|::DangerousAuthorityRow { class: |bv|::DANGEROUS_CLASS_FILESYSTEM, service_id: 10u64 };
+    dangerous_buf[1] = |bv|::DangerousAuthorityRow {
+        class: |bv|::DANGEROUS_CLASS_CONSUMER_AUDIT,
+        service_id: 77u64
+    };
+    mutable slack_buf: [|bv|::DangerousAuthoritySlackRow; 4];
+    slack_buf[0] = |bv|::DangerousAuthoritySlackRow {
+        class: |bv|::DANGEROUS_CLASS_CONSUMER_AUDIT,
+        callable_id: 100u64,
+        service_id: 77u64
+    };
+    let new_audits: [u64; 3] = [20u64, 20u64, 99u64];
+    let res: |bv|::AuditApplyResult = |bv|::apply_service_audit_policy(
+        @callables[..],
+        @service_pool[..],
+        @new_audits[..],
+        @mutable dangerous_buf[..],
+        2u64,
+        @mutable slack_buf[..],
+        1u64
+    );
+    assert_true(res.dangerous_count == 2u64 && res.slack_count == 1u64);
+    assert_true(dangerous_buf[0].class == |bv|::DANGEROUS_CLASS_FILESYSTEM && dangerous_buf[1].class == |bv|::DANGEROUS_CLASS_CONSUMER_AUDIT && dangerous_buf[1].service_id == 20u64);
+    assert_true(slack_buf[0].class == |bv|::DANGEROUS_CLASS_CONSUMER_AUDIT && slack_buf[0].callable_id == 100u64 && slack_buf[0].service_id == 20u64);
 }

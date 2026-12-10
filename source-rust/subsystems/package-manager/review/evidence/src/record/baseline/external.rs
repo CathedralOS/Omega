@@ -22,10 +22,7 @@ impl PackagePolicyBaseline {
         for supply in &self.external_supplies {
             supply.validate_canonical_structure()?;
             let callable = self
-                .callables
-                .callables
-                .iter()
-                .find(|callable| &callable.identity == supply.callable())
+                .find_callable(supply.callable())
                 .ok_or("external policy has no exact retained callable")?;
             if callable.supply != PackageReviewCallableSupply::ExternalRealization
                 || !matches!(
@@ -79,10 +76,10 @@ impl PackagePolicyBaseline {
         }
         for callable in &self.callables.callables {
             if callable.supply == PackageReviewCallableSupply::ExternalRealization
-                && !self
+                && self
                     .external_supplies
-                    .iter()
-                    .any(|supply| supply.callable() == &callable.identity)
+                    .binary_search_by(|supply| supply.callable().cmp(&callable.identity))
+                    .is_err()
             {
                 return Err("external callable omits its exact executable supply policy");
             }
