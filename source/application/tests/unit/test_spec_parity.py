@@ -34,6 +34,7 @@ class RejectionReasonTests(unittest.TestCase):
                 self.assertEqual(row["rust"]["status"], "fail")
                 self.assertEqual(row["omega"]["status"], "reject_semantic")
                 self.assertEqual(row["omega"]["detail"], "expected expression")
+                self.assertIn("linear", row["omega"]["oracle_mismatch"])
                 self.assertEqual(row["rust"]["first_diagnostic"], rust.decode())
                 self.assertEqual(row["omega"]["first_diagnostic"], omega.decode())
 
@@ -68,6 +69,7 @@ class RejectionReasonTests(unittest.TestCase):
         project = replace(project, rel_path=f"samples/{pin}: directory/provider")
         product = f"{project.rel_path}/{project.product_entry_name}"
         checked = (0, b"", b"", False)
+        rows = []
         for rust_message, omega_message, rust_status, omega_status, parity_status in [
             (pin, pin, "native-rejected", "native_reject_exact", "agree"),
             (pin, "different error", "native-rejected", "native_reject_semantic", "reject_semantic"),
@@ -86,6 +88,16 @@ class RejectionReasonTests(unittest.TestCase):
                 self.assertEqual(row["rust"]["status"], rust_status)
                 self.assertEqual(row["omega"]["status"], omega_status)
                 self.assertEqual(row["parity_status"], parity_status)
+
+                if omega_status == "native_reject_semantic":
+                    self.assertIn(pin, row["omega"]["oracle_mismatch"])
+                rows.append(row)
+
+        report = spec_parity.build_report(rows, 0, "linux_x86_64", "full", Path("rust"), Path("omega"), [])
+        self.assertEqual(report["summary"]["executed"], 4)
+        self.assertEqual(report["summary"]["parity_agree"], 2)
+        self.assertEqual(report["summary"]["oracle_agree"], 1)
+        self.assertEqual(report["summary"]["by_category"][project.category]["oracle_agree"], 1)
 
     def test_echoed_path_cannot_supply_a_stage_record(self):
         path = "samples/a.omg (err=99, stage=load, pos=1): old/main.omg"
