@@ -10321,7 +10321,7 @@ fn logical_immediates_fold_across_aarch64_and_x86_64() {
                     },
                 }]),
             };
-            super::cleanup::fold_scalar_immediates(&mut func, &env, &keys, &HashSet::new());
+            super::cleanup::fold_scalar_immediates(&mut func, &env, &keys, |_| false);
             func.blocks[0].instructions.last().unwrap().kind
         };
 
