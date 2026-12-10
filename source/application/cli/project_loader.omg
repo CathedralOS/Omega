@@ -503,7 +503,14 @@ reaches |fsauth|::FilesystemContentRead
             _ -> pkg_id
         };
         transition child_pkg == |arena|::PKG_INVALID {
-            true -> { pool.err_file_idx = cur; |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP) },
+            true -> {
+                pool.err_file_idx = cur;
+                pool.err_dep_pkg_s = |pl_stm|::pool_copy_span_to_meta(pool, rs, rl);
+                pool.err_dep_pkg_l = rl;
+                pool.err_dep_rel_s = |pl_stm|::pool_copy_span_to_meta(pool, uses.rel_s[i], uses.rel_l[i]);
+                pool.err_dep_rel_l = uses.rel_l[i];
+                |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_UNDECLARED_DEP)
+            },
             _ -> do_enq_child(pool, cur, pkg_id, child_pkg, uses, i, prog)
         }
     }
@@ -1783,7 +1790,17 @@ reaches |fsauth|::FilesystemContentRead
         transition {
             !dep_ok -> {
                 pool.err_is_sum_case_call = deps.is_sum_case_call;
-                |pl_pool|::pool_fail(pool, dep_err)
+                let final_err: u8 = match dep_err == |pl_pool|::LOAD_ERR_MISSING_DEP {
+                    true -> {
+                        let ns: u64 = match info.app_name_l > 0 { true -> info.app_name_s, _ -> info.pkg_name_s };
+                        let nl: u64 = match info.app_name_l > 0 { true -> info.app_name_l, _ -> info.pkg_name_l };
+                        pool.err_dep_pkg_s = |pl_stm|::pool_copy_span_to_meta(pool, ns, nl);
+                        pool.err_dep_pkg_l = nl;
+                        |pl_pool|::LOAD_ERR_GIT_SOURCE
+                    },
+                    _ -> dep_err
+                };
+                |pl_pool|::pool_fail(pool, final_err)
             },
             !reg_ok -> false,
             _ -> blocks? follow_plan(dir_s, dir_l, @uses, @info, pool, ts, prog, sidx, chain_depth)
@@ -1819,15 +1836,15 @@ reaches |fsauth|::FilesystemContentRead
         }
     }
 
-    machine validate_build_dep_uses(pool: @|pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, prog: @|pops|::ProgramArena) -> bool terminates? {
+    machine validate_build_dep_uses(pool: @mutable |pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, prog: @|pops|::ProgramArena) -> bool terminates? {
         walk(pool, uses, prog, 0)
-        machine walk(pool: @|pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, prog: @|pops|::ProgramArena, i: u64) -> bool terminates? {
+        machine walk(pool: @mutable |pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, prog: @|pops|::ProgramArena, i: u64) -> bool terminates? {
             transition i < uses.count && i < 16 {
                 true -> step_v(pool, uses, prog, i),
                 _ -> true
             }
         }
-        machine step_v(pool: @|pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, prog: @|pops|::ProgramArena, i: u64) -> bool
+        machine step_v(pool: @mutable |pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, prog: @|pops|::ProgramArena, i: u64) -> bool
         requires i < 16 terminates? {
             let dep_ok: bool = match uses.pkg_l[i] > 0 {
                 true -> |arena|::resolve_pkg_dep(@pool.buf[..], prog, |arena|::PKG_ROOT, uses.pkg_s[i], uses.pkg_l[i]) != |arena|::PKG_INVALID,
@@ -1835,7 +1852,13 @@ reaches |fsauth|::FilesystemContentRead
             };
             transition dep_ok {
                 true -> walk(pool, uses, prog, i + 1),
-                _ -> false
+                _ -> {
+                    pool.err_dep_pkg_s = |pl_stm|::pool_copy_span_to_meta(pool, uses.pkg_s[i], uses.pkg_l[i]);
+                    pool.err_dep_pkg_l = uses.pkg_l[i];
+                    pool.err_dep_rel_s = |pl_stm|::pool_copy_span_to_meta(pool, uses.rel_s[i], uses.rel_l[i]);
+                    pool.err_dep_rel_l = uses.rel_l[i];
+                    false
+                }
             }
         }
     }
@@ -1883,7 +1906,7 @@ reaches |fsauth|::FilesystemContentRead
             || info.has_await_provider
             || req_missing;
         transition {
-            !dep_uses_ok -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP),
+            !dep_uses_ok -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_UNDECLARED_DEP),
             bad_build -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE),
             info.has_interp_entry -> blocks? follow_interp(dir_s, dir_l, info.interp_s, info.interp_l, pool, ts, prog, sidx, chain_depth),
             info.has_bind && sel_alias_l > 0 -> blocks? load_bound_entry(uses, info, pool, ts, prog, sidx),
@@ -2545,6 +2568,8 @@ public const LOAD_ERR_INDEX: u8 = |pl_pool|::LOAD_ERR_INDEX;
 public const LOAD_ERR_INVALID_PATH: u8 = |pl_pool|::LOAD_ERR_INVALID_PATH;
 public const LOAD_ERR_IO_READ: u8 = |pl_pool|::LOAD_ERR_IO_READ;
 public const LOAD_ERR_MATHEMATICAL_DECLARATION: u8 = |pl_pool|::LOAD_ERR_MATHEMATICAL_DECLARATION;
+public const LOAD_ERR_UNDECLARED_DEP: u8 = |pl_pool|::LOAD_ERR_UNDECLARED_DEP;
+public const LOAD_ERR_GIT_SOURCE: u8 = |pl_pool|::LOAD_ERR_GIT_SOURCE;
 public const LOAD_ERR_MISSING_DEP: u8 = |pl_pool|::LOAD_ERR_MISSING_DEP;
 public const LOAD_ERR_MISSING_SUCCESSOR_ENTRY: u8 = |pl_pool|::LOAD_ERR_MISSING_SUCCESSOR_ENTRY;
 public const LOAD_ERR_NO_BUILD_ENTRY: u8 = |pl_pool|::LOAD_ERR_NO_BUILD_ENTRY;

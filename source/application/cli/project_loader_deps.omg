@@ -195,6 +195,8 @@ public machine inspect_build_tokens(
     info.has_pkg_name = false;
     info.pkg_name_s = 0;
     info.pkg_name_l = 0;
+    info.app_name_s = 0;
+    info.app_name_l = 0;
     info.is_package = false;
     info.is_non_app_product = false;
     info.is_application = false;
@@ -403,7 +405,7 @@ public machine inspect_build_tokens(
         let ttok: |lex|::Token = ts.tokens[c1 + 1];
         let tgt: u8 = |cli|::parse_target_name(buf, ttok.start, ttok.len);
         let tgt_idx: u64 = tgt as u64;
-        let is_win: bool = tgt == |cli|::TGT_WINDOWS_X86_64 || tgt == |cli|::TGT_WINDOWS_ARM64;
+        let is_win: bool = tgt == |cli|::TGT_WINDOWS_X86_64;
         info.bound_targets = info.bound_targets | |cli|::target_bit(tgt);
         let should_take: bool = !info.has_bind || (is_win && !info.bind_is_win);
         let e0: u64 = c1 + 5;
@@ -414,7 +416,7 @@ public machine inspect_build_tokens(
             && ts.tokens[e0 + 3].kind == |lex|::TOK_COLON2
             && ts.tokens[e0 + 4].kind == |lex|::TOK_IDENT;
         let is_ident_entry: bool = !is_pipe && ts.tokens[e0].kind == |lex|::TOK_IDENT;
-        match (is_pipe || is_ident_entry) && tgt_idx >= 1 && tgt_idx <= 6 {
+        match (is_pipe || is_ident_entry) && tgt_idx >= 1 && tgt_idx <= 6 && !info.tgt_bound[tgt_idx] {
             true -> {
                 info.tgt_bound[tgt_idx] = true;
                 info.tgt_alias_s[tgt_idx] = match is_pipe { true -> ts.tokens[e0 + 1].start, _ -> 0 };
@@ -668,6 +670,10 @@ public machine inspect_build_tokens(
                 info.pkg_name_s = vs;
                 info.pkg_name_l = vl;
             },
+            _ -> {}
+        };
+        match !is_interp && is_name_f && got_str && info.app_name_l == 0 {
+            true -> { info.app_name_s = vs; info.app_name_l = vl; },
             _ -> {}
         };
     }

@@ -1687,7 +1687,11 @@ requires did < |arena|::MAX_DECLS terminates? {
     let ok_unopt: bool = |lower|::lower_machine_mono_prov(src, prog, mt, prov, did, @sub, 0, ts, ir)
         && |chk|::check_machine_prov(prog, prov, ir, cs);
     transition ok_unopt {
-        true -> run_opt_stage(src, prog, prov, ef, did, ir, cs, disable_opt_mask),
+        true -> match run_opt_stage(src, prog, prov, ef, did, ir, cs, disable_opt_mask) {
+            true -> true,
+            _ -> |lower|::lower_machine_mono_prov(src, prog, mt, prov, did, @sub, 0, ts, ir)
+                && |chk|::check_machine_prov(prog, prov, ir, cs)
+        },
         _ -> false
     }
 
