@@ -75,11 +75,8 @@ impl TermEncoding for IntegerMathTable {
         children: &mut TableChildren<'_, Self::Term>,
     ) -> Result<Self::Term, CodecError> {
         let mut pair = |reader: &mut Reader<'_>| {
-            let mut operands = children.take(reader, 2)?.into_iter();
-            match (operands.next(), operands.next()) {
-                (Some(left), Some(right)) => Ok((Box::new(left), Box::new(right))),
-                _ => Err(CodecError::NonCanonicalTermTable(Self::LABEL)),
-            }
+            let (left, right) = children.take_two(reader)?;
+            Ok::<_, CodecError>((Box::new(left), Box::new(right)))
         };
         Ok(match reader.u8()? {
             7 => IntegerMathTerm::Embed(Box::new(decode_scalar_term(reader)?)),

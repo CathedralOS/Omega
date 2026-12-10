@@ -249,8 +249,7 @@ pub struct TableChildren<'stack, T> {
 }
 
 impl<T> TableChildren<'_, T> {
-    /// Reads `count` handles and returns the entries they name, in order.
-    pub fn take(&mut self, reader: &mut Reader<'_>, count: usize) -> Result<Vec<T>, CodecError> {
+    fn validate_handles(&self, reader: &mut Reader<'_>, count: usize) -> Result<usize, CodecError> {
         let base = self.pending.len().checked_sub(count);
         for position in 0..count {
             let handle = reader.u32()?;
@@ -262,13 +261,38 @@ impl<T> TableChildren<'_, T> {
                 return Err(CodecError::NonCanonicalTermTable(self.label));
             }
         }
-        let base = base.ok_or(CodecError::NonCanonicalTermTable(self.label))?;
-        Ok(self
-            .pending
-            .split_off(base)
-            .into_iter()
+        base.ok_or(CodecError::NonCanonicalTermTable(self.label))
+    }
+
+    /// Reads one handle and pops the completed child without allocating a `Vec`.
+    pub fn take_one(&mut self, reader: &mut Reader<'_>) -> Result<T, CodecError> {
+        let _base = self.validate_handles(reader, 1)?;
+        self.pending
+            .pop()
             .map(|(_, term)| term)
-            .collect())
+            .ok_or(CodecError::NonCanonicalTermTable(self.label))
+    }
+
+    /// Reads two handles and pops the two completed children in order without allocating a `Vec`.
+    pub fn take_two(&mut self, reader: &mut Reader<'_>) -> Result<(T, T), CodecError> {
+        let _base = self.validate_handles(reader, 2)?;
+        let right = self
+            .pending
+            .pop()
+            .map(|(_, term)| term)
+            .ok_or(CodecError::NonCanonicalTermTable(self.label))?;
+        let left = self
+            .pending
+            .pop()
+            .map(|(_, term)| term)
+            .ok_or(CodecError::NonCanonicalTermTable(self.label))?;
+        Ok((left, right))
+    }
+
+    /// Reads `count` handles and returns the entries they name, in order.
+    pub fn take(&mut self, reader: &mut Reader<'_>, count: usize) -> Result<Vec<T>, CodecError> {
+        let base = self.validate_handles(reader, count)?;
+        Ok(self.pending.drain(base..).map(|(_, term)| term).collect())
     }
 }
 
