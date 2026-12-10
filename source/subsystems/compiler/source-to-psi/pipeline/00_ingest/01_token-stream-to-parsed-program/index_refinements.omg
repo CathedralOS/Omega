@@ -26,7 +26,10 @@ public machine check_operational_clauses(
                         let all: bool = |icor|::span_eq_lit(src, clause.name_start, clause.name_len, @star[..]);
                         let ok: bool = (flags & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS)) == 0
                             || requirements(src, prog, clause, flags, all, base.first_member, base.member_count);
-                        ok && clauses(src, prog, slot + 1, remaining - 1, base)
+                        transition ok {
+                            true -> clauses(src, prog, slot + 1, remaining - 1, base),
+                            _ -> false
+                        }
                     },
                     _ -> |arena|::fail_program(prog, base.name_start)
                 }
