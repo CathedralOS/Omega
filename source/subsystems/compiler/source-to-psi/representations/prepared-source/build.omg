@@ -1,0 +1,8 @@
+use prepared_source_test.omg as ptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "prepared_source" };
+    _ = builder.tests.group::<|ptest|::PreparedSourceTests::run, |ptest|::with_prepared_bufs>();
+}

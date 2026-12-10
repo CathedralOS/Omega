@@ -8,9 +8,9 @@ pub mod issuer;
 
 mod constant_reads;
 mod values;
+use crate::issuer::PreparationIssuer;
 pub use constant_reads::ConstantRead;
 use diagnostics::Diagnostic;
-use crate::issuer::PreparationIssuer;
 use symbols::SymbolHandle;
 use typed_trees::source_state::static_applications::StaticMachineApplicationHandle;
 use typed_trees::source_state::{self, FrozenTypedTrees, TypedTrees};
@@ -54,7 +54,7 @@ pub struct DomainSchema {
 ///
 /// ```
 /// use prepared_source::PreparedTypedTrees;
-/// use crate::issuer::PREPARATION;
+/// use prepared_source::issuer::PREPARATION;
 /// use typed_trees::source_state::TypedTrees;
 /// let prepared = PreparedTypedTrees::new(PREPARATION, TypedTrees::default(), &[], Vec::new(), Vec::new()).unwrap();
 /// assert!(std::sync::Arc::ptr_eq(prepared.trees(), prepared.clone().trees()));
@@ -67,7 +67,7 @@ pub struct DomainSchema {
 /// use typed_trees::source_state::FrozenTypedTrees;
 /// let _: PreparedTypedTrees = FrozenTypedTrees::default().into();
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PreparedTypedTrees {
     typed: std::sync::Arc<FrozenTypedTrees>,
     /// Only tests read the inputs back, to re-prepare changed trees.
@@ -77,6 +77,25 @@ pub struct PreparedTypedTrees {
     entries: std::sync::Arc<[(EntryApplication, SymbolHandle)]>,
     domain_schemas: std::sync::Arc<[DomainSchema]>,
 }
+
+fn arc_slice_eq<T: PartialEq>(left: &std::sync::Arc<[T]>, right: &std::sync::Arc<[T]>) -> bool {
+    std::sync::Arc::ptr_eq(left, right) || left.as_ref() == right.as_ref()
+}
+
+impl PartialEq for PreparedTypedTrees {
+    fn eq(&self, other: &Self) -> bool {
+        #[cfg(feature = "test-support")]
+        if !arc_slice_eq(&self.values, &other.values) {
+            return false;
+        }
+        (std::sync::Arc::ptr_eq(&self.typed, &other.typed) || self.typed == other.typed)
+            && arc_slice_eq(&self.constants, &other.constants)
+            && arc_slice_eq(&self.entries, &other.entries)
+            && arc_slice_eq(&self.domain_schemas, &other.domain_schemas)
+    }
+}
+
+impl Eq for PreparedTypedTrees {}
 
 impl PreparedTypedTrees {
     /// Check that demanded computations belong to this source and retain its

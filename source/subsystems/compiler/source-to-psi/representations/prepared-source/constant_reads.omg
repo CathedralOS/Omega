@@ -1,0 +1,189 @@
+// Immutable toolchain literal constant filtering for Build rejoin reads.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/constant_reads.rs`
+// in the self-host Omega subset with zero heap allocations.
+
+public const ORIGIN_USER: u8 = 0u8;
+public const ORIGIN_TOOLCHAIN: u8 = 1u8;
+
+public const SCOPE_PRODUCT: u8 = 0u8;
+public const SCOPE_BUILD: u8 = 1u8;
+
+public const STRATUM_BASE: u8 = 0u8;
+public const STRATUM_LOCAL: u8 = 1u8;
+
+public const PATH_OTHER: u8 = 0u8;
+public const PATH_BUILD_PRELUDE: u8 = 1u8;
+public const PATH_DEFAULT_BUILD: u8 = 2u8;
+public const PATH_CORE_ROOT: u8 = 3u8;
+
+public const EXPR_LITERAL: u8 = 0u8;
+public const EXPR_UNARY_BIT_OR_LOG_NOT: u8 = 1u8;
+public const EXPR_BINARY_NEGATED: u8 = 2u8;
+public const EXPR_ARRAY_LITERAL: u8 = 3u8;
+public const EXPR_STRUCT_LITERAL: u8 = 4u8;
+public const EXPR_VARIANT_NAME: u8 = 5u8;
+public const EXPR_OTHER: u8 = 6u8;
+
+public const MAX_EXPRS: u64 = 64u64;
+public const MAX_CHILDREN: u64 = 64u64;
+
+public data SourceFileMeta [copy] {
+    origin: u8;
+    has_package_identity: bool;
+    dependency_scope: u8;
+    resolution_stratum: u8;
+    toolchain_path_kind: u8;
+}
+
+public data ExprNodeDesc [copy] {
+    kind: u8;
+    child_start: u64;
+    child_len: u64;
+    zero_omitted_fields: bool;
+    type_is_toolchain_build: bool;
+    case_is_toolchain_build: bool;
+    variant_is_toolchain_build: bool;
+}
+
+public data ConstReadDesc [copy] {
+    handle: u32;
+    source_file: SourceFileMeta;
+    has_evaluated_value: bool;
+    pending_target_observation: bool;
+    has_evaluation_entry: bool;
+    has_evaluation_expression: bool;
+    has_authored_initializer: bool;
+    initializer_expr: u64;
+}
+
+public machine is_immutable_toolchain_build_file(
+    file: SourceFileMeta
+) -> bool {
+    file.origin == ORIGIN_TOOLCHAIN && !file.has_package_identity && file.dependency_scope == SCOPE_BUILD && file.resolution_stratum == STRATUM_BASE
+        && (file.toolchain_path_kind == PATH_BUILD_PRELUDE || file.toolchain_path_kind == PATH_DEFAULT_BUILD || file.toolchain_path_kind == PATH_CORE_ROOT)
+}
+
+// Iterative bounded-stack check matching `is_pure_literal_initializer` without
+// recursion depth hazards or heap allocations.
+public machine is_pure_literal_initializer(
+    exprs: @[ExprNodeDesc],
+    children: @[u64],
+    root: u64
+) -> bool {
+    match root < exprs.length {
+        true -> {
+            mutable stack: [u64; 64];
+            stack[0u64] = root;
+            walk(exprs, children, @mutable stack, 1u64, 128u64)
+        },
+        _ -> false
+    }
+
+    machine push_children(
+        children: @[u64],
+        start: u64,
+        len: u64,
+        i: u64,
+        stack: @mutable [u64; 64],
+        sp: u64
+    ) -> u64
+        requires start <= children.length && len <= children.length - start && i <= len && sp <= MAX_EXPRS
+        terminates by len - i
+    {
+        transition i < len {
+            true ->
+                match sp < MAX_EXPRS {
+                    true -> {
+                        let sub: @[u64] = @children[start..start + len];
+                        stack[sp] = sub[i];
+                        push_children(children, start, len, i + 1u64, stack, sp + 1u64)
+                    },
+                    _ -> MAX_EXPRS + 1u64
+                },
+            _ -> sp
+        }
+    }
+
+    machine walk(
+        exprs: @[ExprNodeDesc],
+        children: @[u64],
+        stack: @mutable [u64; 64],
+        sp: u64,
+        fuel: u64
+    ) -> bool
+        requires sp <= MAX_EXPRS
+        terminates by fuel
+    {
+        transition sp > 0u64 && fuel > 0u64 {
+            true -> {
+                let top_idx: u64 = sp - 1u64;
+                let expr_id: u64 = stack[top_idx];
+                match expr_id < exprs.length {
+                    false -> false,
+                    _ -> {
+                        let node: ExprNodeDesc = exprs[expr_id];
+                        match node.kind {
+                            0u8 -> walk(exprs, children, stack, top_idx, fuel - 1u64),
+                            1u8 -> push_and_continue(exprs, children, node, stack, top_idx, fuel - 1u64),
+                            2u8 -> push_and_continue(exprs, children, node, stack, top_idx, fuel - 1u64),
+                            3u8 -> push_and_continue(exprs, children, node, stack, top_idx, fuel - 1u64),
+                            4u8 ->
+                                match !node.zero_omitted_fields && node.type_is_toolchain_build && node.case_is_toolchain_build {
+                                    true -> push_and_continue(exprs, children, node, stack, top_idx, fuel - 1u64),
+                                    _ -> false
+                                },
+                            5u8 ->
+                                match node.variant_is_toolchain_build {
+                                    true -> walk(exprs, children, stack, top_idx, fuel - 1u64),
+                                    _ -> false
+                                },
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            _ -> {
+                sp == 0u64
+            }
+        }
+    }
+
+    machine push_and_continue(
+        exprs: @[ExprNodeDesc],
+        children: @[u64],
+        node: ExprNodeDesc,
+        stack: @mutable [u64; 64],
+        sp: u64,
+        fuel: u64
+    ) -> bool
+        requires sp <= MAX_EXPRS
+        terminates by fuel
+    {
+        match node.child_start <= children.length && node.child_len <= children.length - node.child_start {
+            true -> {
+                let next_sp: u64 = push_children(children, node.child_start, node.child_len, 0u64, stack, sp);
+                match next_sp <= MAX_EXPRS {
+                    true -> walk(exprs, children, stack, next_sp, fuel),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine should_omit_constant_read(
+    desc: @ConstReadDesc,
+    exprs: @[ExprNodeDesc],
+    children: @[u64]
+) -> bool {
+    match !is_immutable_toolchain_build_file(desc.source_file) {
+        true -> false,
+        _ ->
+            match !desc.has_evaluated_value || desc.pending_target_observation || desc.has_evaluation_entry || desc.has_evaluation_expression
+                    || !desc.has_authored_initializer {
+                true -> false,
+                _ -> is_pure_literal_initializer(exprs, children, desc.initializer_expr)
+            }
+    }
+}

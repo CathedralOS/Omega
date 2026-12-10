@@ -59,7 +59,7 @@ pub(super) fn constant_inputs(
     if values.is_empty() {
         return Ok(Vec::new());
     }
-    let mut wanted = Vec::new();
+    let mut wanted = Vec::with_capacity(values.len());
     for row in values {
         if row.source != program.identity.get() {
             return Err(vec![
@@ -114,35 +114,46 @@ pub(super) fn constant_inputs(
         }
         wanted.extend_from_slice(&row.constants);
     }
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
     let key = |symbol: &SymbolHandle| (symbol.arena_index(), symbol.generation());
+    if wanted.len() == 1 {
+        let target = key(&wanted[0]);
+        for handle in program.roots.const_declarations.handles() {
+            if key(&program.tables.const_declarations.get(handle).symbol) == target {
+                return Ok(vec![handle]);
+            }
+        }
+        return Err(vec![
+            Diagnostic::error("source preparation lost a demanded constant declaration")
+                .with_refusal_kind(PreparationRefusalKind::MissingDemandedConstant),
+        ]);
+    }
     wanted.sort_unstable_by_key(key);
     wanted.dedup();
-    let mut declarations = program
-        .roots
-        .const_declarations
-        .handles()
-        .map(|handle| {
-            (
-                key(&program.tables.const_declarations.get(handle).symbol),
-                handle,
-            )
-        })
-        .collect::<Vec<_>>();
-    declarations.sort_unstable_by_key(|&(key, _)| key);
-    wanted
+    let mut found = vec![None; wanted.len()];
+    let mut remaining = wanted.len();
+    for handle in program.roots.const_declarations.handles() {
+        let decl_key = key(&program.tables.const_declarations.get(handle).symbol);
+        if let Ok(slot) = wanted.binary_search_by_key(&decl_key, key)
+            && found[slot].is_none()
+        {
+            found[slot] = Some(handle);
+            remaining -= 1;
+            if remaining == 0 {
+                break;
+            }
+        }
+    }
+    if remaining != 0 {
+        return Err(vec![
+            Diagnostic::error("source preparation lost a demanded constant declaration")
+                .with_refusal_kind(PreparationRefusalKind::MissingDemandedConstant),
+        ]);
+    }
+    Ok(found
         .into_iter()
-        .map(|symbol| {
-            declarations
-                .binary_search_by_key(&key(&symbol), |&(key, _)| key)
-                .map(|index| declarations[index].1)
-                .map_err(|_| {
-                    vec![
-                        Diagnostic::error(
-                            "source preparation lost a demanded constant declaration",
-                        )
-                        .with_refusal_kind(PreparationRefusalKind::MissingDemandedConstant),
-                    ]
-                })
-        })
-        .collect()
+        .map(|handle| handle.expect("remaining == 0 guarantees all slots populated"))
+        .collect())
 }
