@@ -19,6 +19,7 @@ use semantic-records/clause_identity.omg as ci;
 use semantic-records/storage_records.omg as str;
 use semantic-records/source_records.omg as src;
 use semantic-records/float_integer_conversions.omg as fic;
+use semantic-records/integer_types.omg as it;
 use numerics/integer_carrier.omg as ic;
 use numerics/float_projection.omg as fp;
 use numerics/float_semantics.omg as fs;
@@ -1240,4 +1241,95 @@ public machine test_float_integer_conversions_and_refinements(
 {
     check_fic_validation(bufs);
     check_fic_bounds_and_refinement();
+}
+
+machine check_int_types_carriers_and_casts(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    crashes? Trap
+    terminates?
+{
+    let u8_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 8u16);
+    let i16_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_SIGNED, 16u16);
+    let i8_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_SIGNED, 8u16);
+    let addr64: |it|::IntegerType = |it|::int_type_supported_address();
+    let count64: |it|::IntegerType = |it|::int_type_width_binder();
+    let unb_u: |it|::IntegerType = |it|::int_type_unbounded(|ic|::SIGN_UNSIGNED);
+    let unb_i: |it|::IntegerType = |it|::int_type_unbounded(|ic|::SIGN_SIGNED);
+    let param_u: |it|::IntegerType = |it|::int_type_parameterized(|ic|::SIGN_UNSIGNED, |it|::WidthParameter { owner: 3u64, value: 9u64 });
+
+    require_true(u8_t.some && i16_t.some && i8_t.some);
+    require_true(!|it|::int_type_new(|ic|::SIGN_UNSIGNED, 0u16).some);
+    require_true(!|it|::int_type_new(|ic|::SIGN_UNSIGNED, 4097u16).some);
+    require_true(!|it|::int_type_address(129u16).some);
+    require_true(|it|::int_type_is_address(addr64) && !|it|::int_type_is_computational(addr64));
+    require_true(|it|::int_type_is_unbounded(unb_u) && |it|::int_type_is_computational(unb_u));
+
+    // Exact add/subtract operand admission including address + u64 count.
+    require_true(|it|::int_type_admits_exact_add_operands(addr64, addr64, count64));
+    require_true(|it|::int_type_admits_exact_add_operands(addr64, count64, addr64));
+    require_true(!|it|::int_type_admits_exact_add_operands(addr64, addr64, addr64));
+    require_true(|it|::int_type_admits_exact_subtract_operands(count64, addr64, addr64));
+    require_true(|it|::int_type_admits_exact_subtract_operands(addr64, addr64, count64));
+
+    // Widening and exact casts.
+    require_true(|it|::int_type_can_widen_to(u8_t.value, i16_t.value));
+    require_true(!|it|::int_type_can_widen_to(i8_t.value, u8_t.value));
+    require_true(|it|::int_type_can_widen_to(unb_u, unb_i));
+    require_true(!|it|::int_type_can_widen_to(addr64, count64));
+    require_true(|it|::int_type_can_exact_cast_to(addr64, count64));
+    require_true(!|it|::int_type_can_exact_cast_to(addr64, unb_u));
+
+    let widened: |it|::OptIntegerVal = |it|::int_type_widen_val(u8_t.value, i16_t.value, |it|::int_val_u(200u64));
+    require_true(widened.some && widened.value.is_signed && widened.value.signed_val == 200i64);
+    require_true(!|it|::int_type_exact_cast_val(i8_t.value, u8_t.value, |it|::int_val_s(-1i64)).some);
+    require_true(!|it|::int_type_admits_val(param_u, |it|::int_val_u(0u64)));
+
+    // Width identity encoding: 2 bytes for closed width, 18 bytes (0xFFFF + owner + value) for parameter.
+    let w_closed: |cb|::WriteResult = |it|::encode_integer_width_identity(u8_t.value.width, @mutable bufs.buf[..], 0u64);
+    require_true(w_closed.ok && w_closed.next_pos == 2u64 && bufs.buf[0u64] == 8u8 && bufs.buf[1u64] == 0u8);
+    let w_param: |cb|::WriteResult = |it|::encode_integer_width_identity(param_u.width, @mutable bufs.buf[..], 0u64);
+    require_true(w_param.ok && w_param.next_pos == 18u64 && bufs.buf[0u64] == 255u8 && bufs.buf[1u64] == 255u8 && bufs.buf[2u64] == 3u8 && bufs.buf[10u64] == 9u8);
+}
+
+machine check_int_types_arith_and_cmp()
+    crashes? Trap
+    terminates?
+{
+    let u8_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 8u16);
+    let i8_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_SIGNED, 8u16);
+    let addr64: |it|::IntegerType = |it|::int_type_supported_address();
+    let count64: |it|::IntegerType = |it|::int_type_width_binder();
+    require_true(u8_t.some && i8_t.some);
+
+    // Exact vs wrapping arithmetic on 8-bit carriers.
+    require_true(!|it|::int_type_exact_add(u8_t.value, |it|::int_val_u(250u64), |it|::int_val_u(10u64)).some);
+    let w_u8: |it|::OptIntegerVal = |it|::int_type_wrapping_add(u8_t.value, |it|::int_val_u(250u64), |it|::int_val_u(10u64));
+    require_true(w_u8.some && w_u8.value.unsigned_val == 4u64);
+    let w_i8: |it|::OptIntegerVal = |it|::int_type_wrapping_add(i8_t.value, |it|::int_val_s(127i64), |it|::int_val_s(1i64));
+    require_true(w_i8.some && w_i8.value.signed_val == -128i64);
+    let w_sub: |it|::OptIntegerVal = |it|::int_type_wrapping_sub(i8_t.value, |it|::int_val_s(-128i64), |it|::int_val_s(1i64));
+    require_true(w_sub.some && w_sub.value.signed_val == 127i64);
+
+    // Bitwise NOT masks unsigned to width and preserves two's complement for signed.
+    let not_u8: |it|::OptIntegerVal = |it|::int_type_bitwise_not(u8_t.value, |it|::int_val_u(15u64));
+    require_true(not_u8.some && not_u8.value.unsigned_val == 240u64);
+    let not_i8: |it|::OptIntegerVal = |it|::int_type_bitwise_not(i8_t.value, |it|::int_val_s(0i64));
+    require_true(not_i8.some && not_i8.value.signed_val == -1i64);
+
+    // Cross-type comparisons (valid for computational, invalid when mixing address and non-address).
+    require_true(|it|::int_type_compare_with(i8_t.value, |it|::int_val_s(-1i64), u8_t.value, |it|::int_val_u(0u64)) == |it|::INT_CMP_LT);
+    require_true(|it|::int_type_compare_with(u8_t.value, |it|::int_val_u(5u64), i8_t.value, |it|::int_val_s(5i64)) == |it|::INT_CMP_EQ);
+    require_true(|it|::int_type_compare_with(addr64, |it|::int_val_u(1u64), count64, |it|::int_val_u(1u64)) == |it|::INT_CMP_INVALID);
+}
+
+public machine test_integer_types_carriers_casts_and_arithmetic(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    check_int_types_carriers_and_casts(bufs);
+    check_int_types_arith_and_cmp();
 }

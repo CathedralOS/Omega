@@ -1834,3 +1834,103 @@ fn proof_term_leaf_and_deep_nested_paths_preserve_validation_order_and_visits() 
     assert_eq!(math_app.validate(), Ok(()));
     assert!(math_app < leaf_scalar);
 }
+
+#[test]
+fn proposition_context_dedup_conflicts_and_deep_term_validation() {
+    use crate::{PlaceId, StructuralPlaceKind};
+    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let v1 = ValueId::new(1).unwrap();
+    let v2 = ValueId::new(2).unwrap();
+    let v3 = ValueId::new(3).unwrap();
+    let p1 = PlaceId::new(1).unwrap();
+    let p2 = PlaceId::new(2).unwrap();
+
+    // Unsorted inputs with exact duplicates deduplicate cleanly.
+    let ctx = PropositionContext::from_value_types_and_places(
+        [
+            (v3, ScalarType::Integer(u32_ty)),
+            (v1, ScalarType::Boolean),
+            (v2, ScalarType::Integer(u32_ty)),
+            (v1, ScalarType::Boolean),
+        ],
+        [
+            (p2, StructuralPlaceKind::Parameter { position: 1 }),
+            (p1, StructuralPlaceKind::Parameter { position: 0 }),
+            (p2, StructuralPlaceKind::Parameter { position: 1 }),
+        ],
+    )
+    .expect("unsorted duplicate-consistent context builds cleanly");
+
+    // Conflicting value types preserve first/second order.
+    assert_eq!(
+        PropositionContext::from_value_types([
+            (v2, ScalarType::Integer(u32_ty)),
+            (v1, ScalarType::Boolean),
+            (v2, ScalarType::Boolean),
+        ]),
+        Err(PropositionError::ConflictingValueType {
+            id: v2,
+            first: ScalarType::Integer(u32_ty),
+            second: ScalarType::Boolean,
+        })
+    );
+
+    // Conflicting structural place kinds preserve first/second order.
+    assert_eq!(
+        PropositionContext::from_value_types_and_places(
+            [],
+            [
+                (p1, StructuralPlaceKind::Parameter { position: 0 }),
+                (p1, StructuralPlaceKind::Result),
+            ]
+        ),
+        Err(PropositionError::ConflictingStructuralPlaceKind {
+            id: p1,
+            first: StructuralPlaceKind::Parameter { position: 0 },
+            second: StructuralPlaceKind::Result,
+        })
+    );
+
+    // Deep scalar and integer-math expressions (> INLINE_PROP_VALIDATE_DEPTH = 32) validate cleanly.
+    let mut deep_scalar = ScalarTerm::Value {
+        id: v2,
+        scalar_type: ScalarType::Integer(u32_ty),
+    };
+    for _ in 0..48 {
+        deep_scalar = ScalarTerm::ExactIntegerAdd {
+            scalar_type: u32_ty,
+            left: Box::new(deep_scalar),
+            right: Box::new(ScalarTerm::Integer {
+                scalar_type: u32_ty,
+                value: IntegerValue::Unsigned(1),
+            }),
+        };
+    }
+    let eq_prop = Proposition::Equal(
+        deep_scalar,
+        ScalarTerm::Value {
+            id: v3,
+            scalar_type: ScalarType::Integer(u32_ty),
+        },
+    );
+    assert_eq!(ctx.validate(&eq_prop), Ok(()));
+
+    let mut deep_math = IntegerMathTerm::MathValue {
+        source_type: u32_ty,
+        value: v2,
+    };
+    for _ in 0..48 {
+        deep_math = IntegerMathTerm::Add(
+            Box::new(deep_math),
+            Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
+        );
+    }
+    let math_prop = Proposition::IntegerMathLessThan(
+        deep_math,
+        IntegerMathTerm::MathValue {
+            source_type: u32_ty,
+            value: v3,
+        },
+    );
+    assert_eq!(ctx.validate(&math_prop), Ok(()));
+}

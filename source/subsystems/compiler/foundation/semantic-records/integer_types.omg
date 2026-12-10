@@ -1,0 +1,668 @@
+// Integer carrier types (`Fixed(bits | WidthParameter)`, `Address(bits)`, `Unbounded`),
+// canonical width identity encoding, widening/exact-cast admission, and closed arithmetic.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/integer_types/integer_types.rs` 1:1.
+
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {wire}/codec_bytes.omg as cb;
+use numerics/integer_carrier.omg as ic;
+use semantic-records/scalars.omg as sc;
+use semantic-records/bit_ranges.omg as br;
+
+public const INT_CMP_LT: u8 = 0u8;
+public const INT_CMP_EQ: u8 = 1u8;
+public const INT_CMP_GT: u8 = 2u8;
+public const INT_CMP_INVALID: u8 = 3u8;
+
+public data WidthParameter [copy] {
+    owner: u64;
+    value: u64;
+}
+
+public data IntegerWidth [copy] {
+    is_param: bool;
+    bits: u16;
+    param: WidthParameter;
+}
+
+public data IntegerType [copy] {
+    carrier: u8;
+    sign: u8;
+    width: IntegerWidth;
+}
+
+public data OptIntegerType [copy] {
+    some: bool;
+    value: IntegerType;
+}
+
+public data IntegerVal [copy] {
+    is_signed: bool;
+    unsigned_val: u64;
+    signed_val: i64;
+}
+
+public data OptIntegerVal [copy] {
+    some: bool;
+    value: IntegerVal;
+}
+
+machine zero_param(
+) -> WidthParameter {
+    WidthParameter { owner: 0u64, value: 0u64 }
+}
+
+machine wrap_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    let rw: u64 in |numeric_policy|::Wrapping = aw + bw;
+    rw as - |numeric_policy|::Wrapping
+}
+
+machine wrap_sub_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    let rw: u64 in |numeric_policy|::Wrapping = aw - bw;
+    rw as - |numeric_policy|::Wrapping
+}
+
+machine i64_to_u64_bits(
+    v: i64
+) -> u64 {
+    match v >= 0i64 {
+        true -> v as u64,
+        _ -> {
+            let shifted: i64 = v + 9223372036854775807i64 + 1i64;
+            (shifted as u64) | 9223372036854775808u64
+        }
+    }
+}
+
+machine u64_bits_to_i64(
+    raw: u64
+) -> i64 {
+    match raw < 9223372036854775808u64 {
+        true -> raw as i64,
+        _ -> ((raw - 9223372036854775808u64) as i64) - 9223372036854775807i64 - 1i64
+    }
+}
+
+machine sign_extend_u64(
+    bits: u64,
+    width: u64
+) -> i64
+    requires width >= 1u64 && width <= 64u64
+{
+    let mask: u64 = |br|::bit_width_mask_u64(width);
+    let masked: u64 = bits & mask;
+    match width == 64u64 {
+        true -> u64_bits_to_i64(masked),
+        _ -> {
+            let sign_bit: u64 = 1u64 << (width - 1u64);
+            match (masked & sign_bit) == 0u64 {
+                true -> u64_bits_to_i64(masked),
+                _ -> u64_bits_to_i64(masked | (~mask))
+            }
+        }
+    }
+}
+
+public machine int_val_u(
+    v: u64
+) -> IntegerVal {
+    IntegerVal { is_signed: false, unsigned_val: v, signed_val: 0i64 }
+}
+
+public machine int_val_s(
+    v: i64
+) -> IntegerVal {
+    IntegerVal { is_signed: true, unsigned_val: 0u64, signed_val: v }
+}
+
+machine none_val(
+) -> OptIntegerVal {
+    OptIntegerVal { some: false, value: int_val_u(0u64) }
+}
+
+machine some_val(
+    v: IntegerVal
+) -> OptIntegerVal {
+    OptIntegerVal { some: true, value: v }
+}
+
+public machine int_type_supported_address(
+) -> IntegerType {
+    IntegerType {
+        carrier: |sc|::INT_CARRIER_ADDRESS,
+        sign: |ic|::SIGN_UNSIGNED,
+        width: IntegerWidth { is_param: false, bits: 64u16, param: zero_param() }
+    }
+}
+
+public machine int_type_width_binder(
+) -> IntegerType {
+    IntegerType {
+        carrier: |sc|::INT_CARRIER_FIXED,
+        sign: |ic|::SIGN_UNSIGNED,
+        width: IntegerWidth { is_param: false, bits: 64u16, param: zero_param() }
+    }
+}
+
+public machine int_type_new(
+    sign: u8,
+    bits: u16
+) -> OptIntegerType {
+    match (sign == |ic|::SIGN_SIGNED || sign == |ic|::SIGN_UNSIGNED) && bits >= 1u16 && bits <= |sc|::MAX_CLOSED_FIXED_WIDTH {
+        true ->
+            OptIntegerType {
+                some: true,
+                value: IntegerType {
+                    carrier: |sc|::INT_CARRIER_FIXED,
+                    sign: sign,
+                    width: IntegerWidth { is_param: false, bits: bits, param: zero_param() }
+                }
+            },
+        _ -> OptIntegerType { some: false, value: int_type_supported_address() }
+    }
+}
+
+public machine int_type_parameterized(
+    sign: u8,
+    param: WidthParameter
+) -> IntegerType {
+    IntegerType {
+        carrier: |sc|::INT_CARRIER_FIXED,
+        sign: sign,
+        width: IntegerWidth { is_param: true, bits: 0u16, param: param }
+    }
+}
+
+public machine int_type_address(
+    bits: u16
+) -> OptIntegerType {
+    match bits >= 1u16 && bits <= |sc|::MAX_CLOSED_ADDRESS_WIDTH {
+        true ->
+            OptIntegerType {
+                some: true,
+                value: IntegerType {
+                    carrier: |sc|::INT_CARRIER_ADDRESS,
+                    sign: |ic|::SIGN_UNSIGNED,
+                    width: IntegerWidth { is_param: false, bits: bits, param: zero_param() }
+                }
+            },
+        _ -> OptIntegerType { some: false, value: int_type_supported_address() }
+    }
+}
+
+public machine int_type_unbounded(
+    sign: u8
+) -> IntegerType {
+    IntegerType {
+        carrier: |sc|::INT_CARRIER_UNBOUNDED,
+        sign: sign,
+        width: IntegerWidth { is_param: false, bits: 0u16, param: zero_param() }
+    }
+}
+
+public machine int_type_is_address(
+    t: IntegerType
+) -> bool {
+    t.carrier == |sc|::INT_CARRIER_ADDRESS
+}
+
+public machine int_type_is_unbounded(
+    t: IntegerType
+) -> bool {
+    t.carrier == |sc|::INT_CARRIER_UNBOUNDED
+}
+
+public machine int_type_is_computational(
+    t: IntegerType
+) -> bool {
+    t.carrier == |sc|::INT_CARRIER_FIXED || t.carrier == |sc|::INT_CARRIER_UNBOUNDED
+}
+
+public machine int_type_has_closed_bits(
+    t: IntegerType
+) -> bool {
+    match t.carrier {
+        1u8 -> !t.width.is_param,
+        2u8 -> true,
+        _ -> false
+    }
+}
+
+public machine int_type_eq(
+    a: IntegerType,
+    b: IntegerType
+) -> bool {
+    match a.carrier == b.carrier && a.sign == b.sign {
+        false -> false,
+        true ->
+            match a.carrier {
+                3u8 -> true,
+                2u8 -> a.width.bits == b.width.bits,
+                1u8 ->
+                    match a.width.is_param == b.width.is_param {
+                        false -> false,
+                        true ->
+                            match a.width.is_param {
+                                true -> a.width.param.owner == b.width.param.owner && a.width.param.value == b.width.param.value,
+                                _ -> a.width.bits == b.width.bits
+                            }
+                    },
+                _ -> false
+            }
+    }
+}
+
+// Encodes `IntegerWidth::write_identity`:
+// - closed bits: 2-byte LE u16
+// - width parameter: 0xFFFF (2-byte LE) || owner (8-byte LE) || value (8-byte LE)
+public machine encode_integer_width_identity(
+    w: IntegerWidth,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    match w.is_param {
+        false -> |cb|::write_u16(out, pos, w.bits),
+        true -> {
+            let r0: |cb|::WriteResult = |cb|::write_u16(out, pos, 65535u16);
+            match r0.ok && r0.next_pos <= out.length {
+                false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                true -> {
+                    let r1: |cb|::WriteResult = |cb|::write_u64(out, r0.next_pos, w.param.owner);
+                    match r1.ok && r1.next_pos <= out.length {
+                        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                        true -> |cb|::write_u64(out, r1.next_pos, w.param.value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine int_type_admits_exact_add_operands(
+    result_type: IntegerType,
+    left: IntegerType,
+    right: IntegerType
+) -> bool {
+    let count: IntegerType = int_type_width_binder();
+    match int_type_is_address(result_type) {
+        true -> (int_type_eq(left, result_type) && int_type_eq(right, count)) || (int_type_eq(left, count) && int_type_eq(right, result_type)),
+        _ -> int_type_eq(left, result_type) && int_type_eq(right, result_type)
+    }
+}
+
+public machine int_type_admits_exact_subtract_operands(
+    result_type: IntegerType,
+    left: IntegerType,
+    right: IntegerType
+) -> bool {
+    let count: IntegerType = int_type_width_binder();
+    match int_type_is_address(left) {
+        true -> (int_type_eq(result_type, left) && int_type_eq(right, count)) || (int_type_eq(result_type, count) && int_type_eq(right, left)),
+        _ -> !int_type_is_address(result_type) && int_type_eq(left, result_type) && int_type_eq(right, result_type)
+    }
+}
+
+public machine int_type_can_exact_cast_to(
+    src: IntegerType,
+    dst: IntegerType
+) -> bool {
+    match src.carrier {
+        1u8 -> dst.carrier == 1u8 || dst.carrier == 2u8 || dst.carrier == 3u8,
+        2u8 -> dst.carrier == 1u8,
+        3u8 -> dst.carrier == 1u8 || dst.carrier == 3u8,
+        _ -> false
+    }
+}
+
+public machine int_type_can_widen_to(
+    src: IntegerType,
+    dst: IntegerType
+) -> bool {
+    match int_type_eq(src, dst) || int_type_is_address(src) || int_type_is_address(dst) {
+        true -> false,
+        _ ->
+            match src.carrier {
+                1u8 ->
+                    match dst.carrier {
+                        1u8 ->
+                            match !src.width.is_param && !dst.width.is_param {
+                                true ->
+                                    src.width.bits < dst.width.bits && (src.sign == dst.sign || (src.sign == |ic|::SIGN_UNSIGNED && dst.sign == |ic|::SIGN_SIGNED)),
+                                _ -> false
+                            },
+                        3u8 -> dst.sign == |ic|::SIGN_SIGNED || src.sign == |ic|::SIGN_UNSIGNED,
+                        _ -> false
+                    },
+                3u8 -> dst.carrier == 3u8 && src.sign == |ic|::SIGN_UNSIGNED && dst.sign == |ic|::SIGN_SIGNED,
+                _ -> false
+            }
+    }
+}
+
+public machine int_type_admits_val(
+    t: IntegerType,
+    v: IntegerVal
+) -> bool {
+    match t.carrier == |sc|::INT_CARRIER_UNBOUNDED {
+        true ->
+            match t.sign == |ic|::SIGN_SIGNED {
+                true -> v.is_signed,
+                _ -> !v.is_signed
+            },
+        _ ->
+            match int_type_has_closed_bits(t) {
+                false -> false,
+                true -> admit_closed(t.sign, t.width.bits as u64, v)
+            }
+    }
+
+    machine admit_closed(
+        sign: u8,
+        bits: u64,
+        v: IntegerVal
+    ) -> bool {
+        match bits == 0u64 {
+            true -> false,
+            _ ->
+                match sign == |ic|::SIGN_SIGNED {
+                    true ->
+                        match v.is_signed {
+                            false -> false,
+                            true ->
+                                match bits >= 64u64 {
+                                    true -> true,
+                                    _ -> {
+                                        let lim_u: u64 = 1u64 << (bits - 1u64);
+                                        let lim: i64 = lim_u as i64;
+                                        v.signed_val >= (0i64 - lim) && v.signed_val < lim
+                                    }
+                                }
+                        },
+                    _ ->
+                        match v.is_signed {
+                            true -> false,
+                            false ->
+                                match bits >= 64u64 {
+                                    true -> true,
+                                    _ -> v.unsigned_val < (1u64 << bits)
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine int_type_exact_cast_val(
+    src: IntegerType,
+    dst: IntegerType,
+    v: IntegerVal
+) -> OptIntegerVal {
+    match int_type_can_exact_cast_to(src, dst) && int_type_admits_val(src, v) {
+        false -> none_val(),
+        true -> convert_cast(dst, v)
+    }
+
+    machine convert_cast(
+        dst: IntegerType,
+        v: IntegerVal
+    ) -> OptIntegerVal {
+        let converted: OptIntegerVal = match dst.sign == |ic|::SIGN_SIGNED {
+            true ->
+                match v.is_signed {
+                    true -> some_val(v),
+                    false ->
+                        match v.unsigned_val <= 9223372036854775807u64 {
+                            true -> some_val(int_val_s(v.unsigned_val as i64)),
+                            _ -> none_val()
+                        }
+                },
+            false ->
+                match v.is_signed {
+                    false -> some_val(v),
+                    true ->
+                        match v.signed_val >= 0i64 {
+                            true -> some_val(int_val_u(v.signed_val as u64)),
+                            _ -> none_val()
+                        }
+                }
+        };
+        match converted.some && int_type_admits_val(dst, converted.value) {
+            true -> converted,
+            _ -> none_val()
+        }
+    }
+}
+
+public machine int_type_widen_val(
+    src: IntegerType,
+    dst: IntegerType,
+    v: IntegerVal
+) -> OptIntegerVal {
+    match int_type_can_widen_to(src, dst) && int_type_admits_val(src, v) {
+        false -> none_val(),
+        true -> int_type_exact_cast_val(src, dst, v)
+    }
+}
+
+public machine int_type_compare_with(
+    lt: IntegerType,
+    lv: IntegerVal,
+    rt: IntegerType,
+    rv: IntegerVal
+) -> u8 {
+    let ok: bool = int_type_admits_val(lt, lv) && int_type_admits_val(rt, rv) && (int_type_eq(lt, rt) || (!int_type_is_address(lt) && !int_type_is_address(rt)));
+    match ok {
+        false -> INT_CMP_INVALID,
+        true -> cmp_vals(lv, rv)
+    }
+
+    machine cmp_vals(
+        a: IntegerVal,
+        b: IntegerVal
+    ) -> u8 {
+        match a.is_signed {
+            false ->
+                match b.is_signed {
+                    false ->
+                        match a.unsigned_val < b.unsigned_val {
+                            true -> INT_CMP_LT,
+                            _ ->
+                                match a.unsigned_val > b.unsigned_val {
+                                    true -> INT_CMP_GT,
+                                    _ -> INT_CMP_EQ
+                                }
+                        },
+                    true ->
+                        match b.signed_val < 0i64 {
+                            true -> INT_CMP_GT,
+                            _ -> {
+                                let bu: u64 = b.signed_val as u64;
+                                match a.unsigned_val < bu {
+                                    true -> INT_CMP_LT,
+                                    _ ->
+                                        match a.unsigned_val > bu {
+                                            true -> INT_CMP_GT,
+                                            _ -> INT_CMP_EQ
+                                        }
+                                }
+                            }
+                        }
+                },
+            true ->
+                match b.is_signed {
+                    true ->
+                        match a.signed_val < b.signed_val {
+                            true -> INT_CMP_LT,
+                            _ ->
+                                match a.signed_val > b.signed_val {
+                                    true -> INT_CMP_GT,
+                                    _ -> INT_CMP_EQ
+                                }
+                        },
+                    false ->
+                        match a.signed_val < 0i64 {
+                            true -> INT_CMP_LT,
+                            _ -> {
+                                let au: u64 = a.signed_val as u64;
+                                match au < b.unsigned_val {
+                                    true -> INT_CMP_LT,
+                                    _ ->
+                                        match au > b.unsigned_val {
+                                            true -> INT_CMP_GT,
+                                            _ -> INT_CMP_EQ
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+public machine int_type_exact_add(
+    t: IntegerType,
+    a: IntegerVal,
+    b: IntegerVal
+) -> OptIntegerVal {
+    match int_type_admits_val(t, a) && int_type_admits_val(t, b) {
+        false -> none_val(),
+        true -> do_add(t, a, b)
+    }
+
+    machine do_add(
+        t: IntegerType,
+        a: IntegerVal,
+        b: IntegerVal
+    ) -> OptIntegerVal {
+        let candidate: OptIntegerVal = match t.sign == |ic|::SIGN_UNSIGNED && !a.is_signed && !b.is_signed {
+            true ->
+                match b.unsigned_val <= 18446744073709551615u64 - a.unsigned_val {
+                    true -> some_val(int_val_u(a.unsigned_val + b.unsigned_val)),
+                    _ -> none_val()
+                },
+            false ->
+                match t.sign == |ic|::SIGN_SIGNED && a.is_signed && b.is_signed {
+                    true -> checked_add_i64(a.signed_val, b.signed_val),
+                    _ -> none_val()
+                }
+        };
+        match candidate.some && int_type_admits_val(t, candidate.value) {
+            true -> candidate,
+            _ -> none_val()
+        }
+    }
+
+    machine checked_add_i64(
+        x: i64,
+        y: i64
+    ) -> OptIntegerVal {
+        match y >= 0i64 {
+            true ->
+                match x <= 9223372036854775807i64 - y {
+                    true -> some_val(int_val_s(x + y)),
+                    _ -> none_val()
+                },
+            false ->
+                match x >= -9223372036854775808i64 - y {
+                    true -> some_val(int_val_s(x + y)),
+                    _ -> none_val()
+                }
+        }
+    }
+}
+
+public machine int_type_wrapping_add(
+    t: IntegerType,
+    a: IntegerVal,
+    b: IntegerVal
+) -> OptIntegerVal {
+    let ok: bool = int_type_admits_val(t, a) && int_type_admits_val(t, b) && int_type_has_closed_bits(t) && t.width.bits >= 1u16 && t.width.bits <= 64u16;
+    match ok {
+        false -> none_val(),
+        true -> do_wrap(t.sign, t.width.bits as u64, a, b)
+    }
+
+    machine do_wrap(
+        sign: u8,
+        width: u64,
+        a: IntegerVal,
+        b: IntegerVal
+    ) -> OptIntegerVal
+        requires width >= 1u64 && width <= 64u64
+    {
+        let mask: u64 = |br|::bit_width_mask_u64(width);
+        match sign == |ic|::SIGN_UNSIGNED {
+            true -> some_val(int_val_u(wrap_add_u64(a.unsigned_val, b.unsigned_val) & mask)),
+            false -> {
+                let raw: u64 = wrap_add_u64(i64_to_u64_bits(a.signed_val), i64_to_u64_bits(b.signed_val)) & mask;
+                some_val(int_val_s(sign_extend_u64(raw, width)))
+            }
+        }
+    }
+}
+
+public machine int_type_wrapping_sub(
+    t: IntegerType,
+    a: IntegerVal,
+    b: IntegerVal
+) -> OptIntegerVal {
+    let ok: bool = int_type_admits_val(t, a) && int_type_admits_val(t, b) && int_type_has_closed_bits(t) && t.width.bits >= 1u16 && t.width.bits <= 64u16;
+    match ok {
+        false -> none_val(),
+        true -> do_wrap(t.sign, t.width.bits as u64, a, b)
+    }
+
+    machine do_wrap(
+        sign: u8,
+        width: u64,
+        a: IntegerVal,
+        b: IntegerVal
+    ) -> OptIntegerVal
+        requires width >= 1u64 && width <= 64u64
+    {
+        let mask: u64 = |br|::bit_width_mask_u64(width);
+        match sign == |ic|::SIGN_UNSIGNED {
+            true -> some_val(int_val_u(wrap_sub_u64(a.unsigned_val, b.unsigned_val) & mask)),
+            false -> {
+                let raw: u64 = wrap_sub_u64(i64_to_u64_bits(a.signed_val), i64_to_u64_bits(b.signed_val)) & mask;
+                some_val(int_val_s(sign_extend_u64(raw, width)))
+            }
+        }
+    }
+}
+
+public machine int_type_bitwise_not(
+    t: IntegerType,
+    v: IntegerVal
+) -> OptIntegerVal {
+    let ok: bool = int_type_admits_val(t, v) && int_type_has_closed_bits(t) && t.width.bits >= 1u16 && t.width.bits <= 64u16;
+    match ok {
+        false -> none_val(),
+        true -> do_not(t.sign, t.width.bits as u64, v)
+    }
+
+    machine do_not(
+        sign: u8,
+        width: u64,
+        v: IntegerVal
+    ) -> OptIntegerVal
+        requires width >= 1u64 && width <= 64u64
+    {
+        match sign == |ic|::SIGN_UNSIGNED {
+            true -> some_val(int_val_u((~v.unsigned_val) & |br|::bit_width_mask_u64(width))),
+            false -> some_val(int_val_s(~v.signed_val))
+        }
+    }
+}
