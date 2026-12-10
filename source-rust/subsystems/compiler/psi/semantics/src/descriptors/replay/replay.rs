@@ -1195,7 +1195,9 @@ fn compute_slot_inventory_template(
     }
     // Stable sort keeps later pushes after earlier equal paths so last-write-wins
     // deduplication reproduces the exact sequential initialization result.
-    entries.sort_by_key(|(a, _)| *a);
+    if entries.len() > 1 {
+        entries.sort_by_key(|(a, _)| *a);
+    }
     let mut sorted_non_empty: Vec<crate::descriptor_lifetimes::locations::SortedInitialSlot> =
         Vec::with_capacity(entries.len());
     for (path, entry_kind) in entries {
@@ -1217,11 +1219,13 @@ fn compute_slot_inventory_template(
     let mut sorted_slot_indices: Vec<u32> = (0..result.slots.len())
         .map(|i| u32::try_from(i).expect("slot inventory index fits u32"))
         .collect();
-    sorted_slot_indices.sort_by(|&a, &b| {
-        result.slots[a as usize]
-            .as_slice()
-            .cmp(result.slots[b as usize].as_slice())
-    });
+    if sorted_slot_indices.len() > 1 {
+        sorted_slot_indices.sort_by(|&a, &b| {
+            result.slots[a as usize]
+                .as_slice()
+                .cmp(result.slots[b as usize].as_slice())
+        });
+    }
     result.sorted_slot_indices = sorted_slot_indices;
     result.sorted_non_empty = sorted_non_empty;
     Some(result)
@@ -1353,12 +1357,12 @@ impl DescriptorSlotKind {
     pub fn tracks_returned_value_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
-        place: PlaceId,
+        _place: PlaceId,
         structural_type: StructuralTypeId,
     ) -> bool {
-        self.owned_inventory_indexed(types, place, structural_type)
-            .is_some_and(|inventory| {
-                !inventory.slots.is_empty() || !inventory.unknown_contents.is_empty()
+        self.owned_inventory_template_indexed(types, structural_type)
+            .is_some_and(|template| {
+                !template.slots.is_empty() || !template.unknown_contents.is_empty()
             })
             || case_flow::contains_case(types, structural_type, &mut Vec::new(), &mut Vec::new())
     }
@@ -1385,11 +1389,17 @@ impl DescriptorSlotKind {
         root: PlaceId,
         structural_type: StructuralTypeId,
     ) -> Option<Vec<DescriptorLocation>> {
-        let inventory = self.inventory_indexed(types, root, structural_type)?;
-        inventory
-            .unknown_contents
-            .is_empty()
-            .then_some(inventory.slots)
+        let template = self.inventory_template_indexed(types, structural_type)?;
+        template.unknown_contents.is_empty().then(|| {
+            template
+                .slots
+                .iter()
+                .map(|path| DescriptorLocation {
+                    root,
+                    path: path.clone(),
+                })
+                .collect()
+        })
     }
 
     pub(crate) fn entry_inventory_template_indexed<'t>(
@@ -1517,11 +1527,17 @@ impl DescriptorSlotKind {
         root: PlaceId,
         structural_type: StructuralTypeId,
     ) -> Option<Vec<DescriptorLocation>> {
-        let inventory = self.owned_inventory_indexed(types, root, structural_type)?;
-        inventory
-            .unknown_contents
-            .is_empty()
-            .then_some(inventory.slots)
+        let template = self.owned_inventory_template_indexed(types, structural_type)?;
+        template.unknown_contents.is_empty().then(|| {
+            template
+                .slots
+                .iter()
+                .map(|path| DescriptorLocation {
+                    root,
+                    path: path.clone(),
+                })
+                .collect()
+        })
     }
 
     pub(crate) fn overwritten_slots_indexed(
@@ -1533,15 +1549,18 @@ impl DescriptorSlotKind {
         field: Option<semantic_vocabulary::StructuralFieldId>,
         transfers: &[DescriptorContentsTransfer],
     ) -> Option<Vec<DescriptorLocation>> {
-        let mut destination = path.to_vec();
-        if let Some(field) = field {
+        let destination: std::borrow::Cow<'_, [StructuralPathSegment]> = if let Some(field) = field
+        {
             let declaration =
                 crate::projected_field_declaration(types, structural_type, path, field)?;
+            let mut destination = Vec::with_capacity(path.len() + 1);
+            destination.extend_from_slice(path);
             destination.push(StructuralPathSegment::Field(declaration.identity));
+            std::borrow::Cow::Owned(destination)
         } else {
             runtime_structural_path_tip(types, structural_type, path)?;
-        }
-        let mut overwritten = Vec::new();
+            std::borrow::Cow::Borrowed(path)
+        };
         let template = slot_inventory_template_indexed(
             self,
             DescriptorStorageScope::Owned,
@@ -1555,6 +1574,10 @@ impl DescriptorSlotKind {
         {
             return None;
         }
+        if template.slots.is_empty() && template.unknown_contents.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut overwritten = Vec::new();
         for slot_path in template
             .slots
             .iter()
@@ -1664,7 +1687,7 @@ impl DescriptorSlotKind {
         {
             return Some(DescriptorSlotInventory::default());
         }
-        let inventory = self.inventory_indexed(types, root, structural_type)?;
+        let template = self.inventory_template_indexed(types, structural_type)?;
         let writable = |path: &[DescriptorPathSegment]| -> Option<bool> {
             let mut external = access != StructuralAccess::Owned;
             let mut permission = access;
@@ -1688,14 +1711,23 @@ impl DescriptorSlotKind {
             Some(external && matches!(permission, terminal_psi::exclusive_borrow_pair_pattern!()))
         };
         let mut result = DescriptorSlotInventory::default();
-        for opaque in inventory.unknown_contents {
-            if writable(&opaque.location.path)? {
-                result.unknown_contents.push(opaque);
+        for (path, kind) in &template.unknown_contents {
+            if writable(path)? {
+                result.unknown_contents.push(UnknownDescriptorContents {
+                    location: DescriptorLocation {
+                        root,
+                        path: path.clone(),
+                    },
+                    kind: *kind,
+                });
             }
         }
-        for slot in inventory.slots {
-            if writable(&slot.path)? {
-                result.slots.push(slot);
+        for path in &template.slots {
+            if writable(path)? {
+                result.slots.push(DescriptorLocation {
+                    root,
+                    path: path.clone(),
+                });
             }
         }
         Some(result)

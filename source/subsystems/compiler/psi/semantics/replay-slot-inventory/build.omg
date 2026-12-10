@@ -1,0 +1,8 @@
+use replay_slot_inventory_test.omg as rsitest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_replay_slot_inventory" };
+    _ = builder.tests.group::<|rsitest|::PsiSemanticsReplaySlotInventoryTests::run>();
+}

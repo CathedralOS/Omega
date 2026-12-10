@@ -1,0 +1,191 @@
+use slot_kind_and_keys.omg as sk;
+use write_targets_and_overwrites.omg as wto;
+
+public trait PsiSemanticsReplaySlotInventoryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_slot_kind_classification_and_keys()
+    satisfies PsiSemanticsReplaySlotInventoryTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|sk|::tracks_views(0u64) && |sk|::tracks_views(2u64));
+    assert_true(!|sk|::tracks_views(1u64) && !|sk|::tracks_views(3u64));
+    assert_true(|sk|::tracks_references(1u64) && |sk|::tracks_references(2u64));
+    assert_true(!|sk|::tracks_references(0u64) && !|sk|::tracks_references(3u64));
+
+    let ref_props: |sk|::TypeSlotProps = |sk|::TypeSlotProps {
+        is_view_descriptor: false,
+        is_reference: true,
+        is_access_view_or_accessor: false,
+        is_borrowed_descriptor: true,
+        has_erased_lifetimes: false
+    };
+    let erased_props: |sk|::TypeSlotProps = |sk|::TypeSlotProps {
+        is_view_descriptor: false,
+        is_reference: false,
+        is_access_view_or_accessor: false,
+        is_borrowed_descriptor: false,
+        has_erased_lifetimes: true
+    };
+    let view_props: |sk|::TypeSlotProps = |sk|::TypeSlotProps {
+        is_view_descriptor: true,
+        is_reference: false,
+        is_access_view_or_accessor: true,
+        is_borrowed_descriptor: true,
+        has_erased_lifetimes: false
+    };
+
+    assert_true(!|sk|::is_slot_declaration(0u64, ref_props));
+    assert_true(|sk|::is_slot_declaration(1u64, ref_props));
+    assert_true(|sk|::is_slot_declaration(2u64, erased_props));
+    assert_true(|sk|::is_slot_declaration(3u64, view_props));
+
+    assert_true(!|sk|::parameter_is_incoming_slot(0u64, view_props));
+    assert_true(|sk|::parameter_is_incoming_slot(2u64, erased_props));
+    assert_true(!|sk|::parameter_is_incoming_slot(2u64, view_props));
+
+    let k_owned_bs: |sk|::InventoryKey = |sk|::slot_inventory_key(2u64, 0u64);
+    assert_true(k_owned_bs.valid && k_owned_bs.key == 2u64);
+    let k_reach_ao: |sk|::InventoryKey = |sk|::slot_inventory_key(3u64, 1u64);
+    assert_true(k_reach_ao.valid && k_reach_ao.key == 7u64);
+    let k_ref_scope: |sk|::InventoryKey = |sk|::slot_inventory_key(1u64, 2u64);
+    assert_true(!k_ref_scope.valid);
+
+    assert_true(|sk|::entry_inventory_scope(0u64) == 1u64);
+    assert_true(|sk|::entry_inventory_scope(2u64) == 0u64);
+    assert_true(|sk|::entry_template_admitted(true, true));
+    assert_true(!|sk|::entry_template_admitted(false, true));
+    assert_true(|sk|::entry_template_admitted(false, false));
+}
+
+public machine test_write_targets_and_overwrites()
+    satisfies PsiSemanticsReplaySlotInventoryTests::run
+    crashes? Trap
+    terminates?
+{
+    let t_root: |wto|::WriteTarget = |wto|::WriteTarget {
+        kind: 0u64,
+        id: 5u64,
+        path_len: 1u64,
+        segs: [2u64, 0u64, 0u64, 0u64]
+    };
+    let t_child: |wto|::WriteTarget = |wto|::WriteTarget {
+        kind: 0u64,
+        id: 5u64,
+        path_len: 2u64,
+        segs: [2u64, 9u64, 0u64, 0u64]
+    };
+    let t_native1: |wto|::WriteTarget = |wto|::WriteTarget {
+        kind: 1u64,
+        id: 42u64,
+        path_len: 0u64,
+        segs: [0u64, 0u64, 0u64, 0u64]
+    };
+    let t_unloc: |wto|::WriteTarget = |wto|::WriteTarget {
+        kind: 2u64,
+        id: 0u64,
+        path_len: 0u64,
+        segs: [0u64, 0u64, 0u64, 0u64]
+    };
+
+    assert_true(|wto|::write_target_contains(t_root, t_child));
+    assert_true(!|wto|::write_target_contains(t_child, t_root));
+    assert_true(|wto|::write_target_contains(t_native1, t_native1));
+    assert_true(!|wto|::write_target_contains(t_native1, t_unloc));
+    assert_true(|wto|::write_target_contains(t_unloc, t_unloc));
+
+    let z: |wto|::StructSeg = |wto|::sseg_field(0u64);
+    // Destination [Field(1), RuntimeIndex(7)] overlaps resident [Field(1), FixedIndex(3), Field(2)]
+    let dest: [|wto|::StructSeg; 8] = [
+        |wto|::sseg_field(1u64),
+        |wto|::sseg_runtime(7u64),
+        z,
+        z,
+        z,
+        z,
+        z,
+        z
+    ];
+    let res_hit: [|wto|::StructSeg; 8] = [
+        |wto|::sseg_field(1u64),
+        |wto|::sseg_fixed(3u64),
+        |wto|::sseg_field(2u64),
+        z,
+        z,
+        z,
+        z,
+        z
+    ];
+    let res_miss: [|wto|::StructSeg; 8] = [
+        |wto|::sseg_field(2u64),
+        |wto|::sseg_fixed(3u64),
+        z,
+        z,
+        z,
+        z,
+        z,
+        z
+    ];
+    assert_true(|wto|::destination_overwrites_resident(dest, 2u64, res_hit, 3u64));
+    assert_true(!|wto|::destination_overwrites_resident(dest, 2u64, res_miss, 2u64));
+
+    // RepresentationView stops comparison early => overlaps any resident with matching prefix
+    let dest_rv: [|wto|::StructSeg; 8] = [
+        |wto|::sseg_field(1u64),
+        |wto|::sseg_repr_view(99u64),
+        z,
+        z,
+        z,
+        z,
+        z,
+        z
+    ];
+    assert_true(|wto|::destination_overwrites_resident(dest_rv, 2u64, res_hit, 3u64));
+}
+
+public machine test_writable_path_referent_crossings()
+    satisfies PsiSemanticsReplaySlotInventoryTests::run
+    crashes? Trap
+    terminates?
+{
+    let inl: |wto|::PathAccessStep = |wto|::step_inline();
+    let ref_mut: |wto|::PathAccessStep = |wto|::step_referent(2u64);
+    let ref_shared: |wto|::PathAccessStep = |wto|::step_referent(1u64);
+
+    // Owned root with no referent crossing is NOT external writable
+    let p_inline: [|wto|::PathAccessStep; 8] = [inl, inl, inl, inl, inl, inl, inl, inl];
+    assert_true(!|wto|::path_is_writable(0u64, p_inline, 2u64));
+    // MutableBorrow root with inline fields IS writable
+    assert_true(|wto|::path_is_writable(2u64, p_inline, 2u64));
+    // SharedBorrow root is never writable
+    assert_true(!|wto|::path_is_writable(1u64, p_inline, 2u64));
+
+    // Owned root crossing a MutableBorrow referent becomes external & writable
+    let p_owned_mut: [|wto|::PathAccessStep; 8] = [inl, ref_mut, inl, inl, inl, inl, inl, inl];
+    assert_true(|wto|::path_is_writable(0u64, p_owned_mut, 3u64));
+
+    // WriteOnlyBorrow root cannot cross a referent
+    assert_true(!|wto|::path_is_writable(3u64, p_owned_mut, 3u64));
+
+    // Crossing a SharedBorrow referent blocks any subsequent referent crossing
+    let p_shared_then_mut: [|wto|::PathAccessStep; 8] = [ref_shared, ref_mut, inl, inl, inl, inl, inl, inl];
+    assert_true(!|wto|::path_is_writable(0u64, p_shared_then_mut, 2u64));
+}
