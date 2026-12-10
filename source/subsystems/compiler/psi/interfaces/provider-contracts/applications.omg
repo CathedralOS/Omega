@@ -1,0 +1,173 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/provider_contracts/applications.rs`.
+
+public const ARG_KIND_TYPE: u8 = 0u8;
+public const ARG_KIND_CONST: u8 = 1u8;
+
+public data BoundaryTypeIdentity [copy] {
+    identity: u32;
+}
+
+public data BoundaryOperatorRequirement [copy] {
+    declaration_identity: u32;
+    overload_len: u64;
+    has_package: bool;
+    package_id: u64;
+}
+
+public machine operator_requirement_valid(
+    req: BoundaryOperatorRequirement
+) -> bool {
+    req.overload_len > 0u64
+}
+
+public data BoundaryApplicationArg [copy] {
+    kind: u8;
+    binder_ordinal: u32;
+    type_or_carrier_identity: u32;
+    value_type_len: u64;
+    value_encoding_len: u64;
+}
+
+public machine arg_type(
+    binder_ordinal: u32,
+    type_identity: u32
+) -> BoundaryApplicationArg {
+    BoundaryApplicationArg {
+        kind: ARG_KIND_TYPE,
+        binder_ordinal: binder_ordinal,
+        type_or_carrier_identity: type_identity,
+        value_type_len: 0u64,
+        value_encoding_len: 0u64
+    }
+}
+
+public machine arg_const_valid(
+    arg: BoundaryApplicationArg
+) -> bool {
+    arg.kind == ARG_KIND_CONST && arg.value_type_len > 0u64 && arg.value_encoding_len > 0u64
+}
+
+public machine arg_valid(
+    arg: BoundaryApplicationArg
+) -> bool {
+    match arg.kind == ARG_KIND_TYPE {
+        true -> true,
+        false -> arg_const_valid(arg)
+    }
+}
+
+machine exact_args_step(
+    args: @[BoundaryApplicationArg],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= args.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let a: BoundaryApplicationArg = args[idx];
+            let ord: u64 = a.binder_ordinal as u64;
+            transition ord == idx && arg_valid(a) {
+                false -> false,
+                true -> exact_args_step(args, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+// Mirrors `BoundaryApplication::exact`: non-empty, valid arguments in exact contiguous 0..len binder order.
+public machine boundary_application_exact_valid(
+    args: @[BoundaryApplicationArg],
+    len: u64
+) -> bool
+    requires len <= args.length
+    terminates?
+{
+    transition len == 0u64 {
+        true -> false,
+        false -> exact_args_step(args, 0u64, len)
+    }
+}
+
+public data BoundaryApplicationDemand [copy] {
+    terminal_operation: u64;
+    requirement: BoundaryOperatorRequirement;
+    is_exact: bool;
+    args_start: u64;
+    args_len: u64;
+}
+
+machine machines_sorted_step(
+    machines: @[u64],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= machines.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let next: u64 = idx + 1u64;
+            transition next == len {
+                true -> true,
+                false -> {
+                    transition machines[idx] <= machines[next] {
+                        false -> false,
+                        true -> machines_sorted_step(machines, next, len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine demands_strictly_ordered_step(
+    demands: @[BoundaryApplicationDemand],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= demands.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let next: u64 = idx + 1u64;
+            transition next == len {
+                true -> true,
+                false -> {
+                    transition demands[idx].terminal_operation < demands[next].terminal_operation {
+                        false -> false,
+                        true -> demands_strictly_ordered_step(demands, next, len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine demands_catalog_strictly_ordered(
+    demands: @[BoundaryApplicationDemand],
+    len: u64
+) -> bool
+    requires len <= demands.length
+    terminates?
+{
+    demands_strictly_ordered_step(demands, 0u64, len)
+}
+
+public machine machine_roster_sorted(
+    machines: @[u64],
+    len: u64
+) -> bool
+    requires len <= machines.length
+    terminates?
+{
+    machines_sorted_step(machines, 0u64, len)
+}

@@ -49,7 +49,7 @@ pub struct ProviderSignature {
 }
 
 impl ProviderSignature {
-    pub fn empty() -> Self {
+    pub const fn empty() -> Self {
         Self {
             parameters: Vec::new(),
         }
@@ -79,7 +79,7 @@ pub struct ProviderRefinement {
     pub realized_service_ceiling: Vec<ServiceId>,
 }
 impl ProviderRefinement {
-    pub fn empty() -> Self {
+    pub const fn empty() -> Self {
         Self {
             positional_parameters: Vec::new(),
             required_domains: Vec::new(),

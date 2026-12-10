@@ -1,0 +1,196 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/provider_contracts/conformances.rs`.
+
+public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
+public const FNV1A_PRIME: u64 = 1099511628211u64;
+
+public machine fnv1a_byte(
+    hash: u64,
+    b: u8
+) -> u64 {
+    let x: u64 = hash ^ (b as u64);
+    x *% FNV1A_PRIME
+}
+
+public machine fnv1a_u64_le(
+    hash: u64,
+    v: u64
+) -> u64 {
+    let h0: u64 = fnv1a_byte(hash, (v & 255u64) as u8);
+    let h1: u64 = fnv1a_byte(h0, ((v / 256u64) & 255u64) as u8);
+    let h2: u64 = fnv1a_byte(h1, ((v / 65536u64) & 255u64) as u8);
+    let h3: u64 = fnv1a_byte(h2, ((v / 16777216u64) & 255u64) as u8);
+    let h4: u64 = fnv1a_byte(h3, ((v / 4294967296u64) & 255u64) as u8);
+    let h5: u64 = fnv1a_byte(h4, ((v / 1099511627776u64) & 255u64) as u8);
+    let h6: u64 = fnv1a_byte(h5, ((v / 281474976710656u64) & 255u64) as u8);
+    fnv1a_byte(h6, ((v / 72057594037927936u64) & 255u64) as u8)
+}
+
+machine fnv1a_slice_step(
+    hash: u64,
+    bytes: @[u8],
+    idx: u64,
+    end: u64
+) -> u64
+    requires idx <= end
+    requires end <= bytes.length
+    terminates?
+{
+    transition idx == end {
+        true -> hash,
+        false -> fnv1a_slice_step(fnv1a_byte(hash, bytes[idx]), bytes, idx + 1u64, end)
+    }
+}
+
+public machine fnv1a_length_prefixed(
+    hash: u64,
+    bytes: @[u8],
+    start: u64,
+    len: u64
+) -> u64
+    requires start <= bytes.length
+    requires len <= bytes.length - start
+    terminates?
+{
+    let h1: u64 = fnv1a_u64_le(hash, len);
+    fnv1a_slice_step(h1, bytes, start, start + len)
+}
+
+public data TextSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ConformanceRow [copy] {
+    requirement_decl_text: u64;
+    declaring_trait_text: u64;
+    public_requirement_text: u64;
+    family_tuple_start: u64;
+    family_tuple_len: u64;
+    requirement_text: u64;
+    realization_text: u64;
+    has_realization_callable: bool;
+    realization_callable_text: u64;
+}
+
+public data ClosedConformanceSummary [copy] {
+    declaration_text: u64;
+    trait_text: u64;
+    rows_start: u64;
+    rows_len: u64;
+}
+
+machine hash_text_id(
+    hash: u64,
+    text_spans: @[TextSpan],
+    text_pool: @[u8],
+    text_id: u64
+) -> u64
+    terminates?
+{
+    transition text_id < text_spans.length {
+        false -> fnv1a_u64_le(hash, 0u64),
+        true -> {
+            let sp: TextSpan = text_spans[text_id];
+            let s: u64 = sp.start;
+            let l: u64 = sp.len;
+            transition s <= text_pool.length {
+                false -> fnv1a_u64_le(hash, 0u64),
+                true -> {
+                    transition l <= text_pool.length - s {
+                        false -> fnv1a_u64_le(hash, 0u64),
+                        true -> fnv1a_length_prefixed(hash, text_pool, s, l)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hash_family_tuple_step(
+    hash: u64,
+    tuple_ids: @[u64],
+    idx: u64,
+    end: u64,
+    text_spans: @[TextSpan],
+    text_pool: @[u8]
+) -> u64
+    requires idx <= end
+    requires end <= tuple_ids.length
+    terminates?
+{
+    transition idx == end {
+        true -> hash,
+        false -> {
+            let h1: u64 = hash_text_id(hash, text_spans, text_pool, tuple_ids[idx]);
+            hash_family_tuple_step(h1, tuple_ids, idx + 1u64, end, text_spans, text_pool)
+        }
+    }
+}
+
+machine hash_rows_step(
+    hash: u64,
+    rows: @[ConformanceRow],
+    idx: u64,
+    end: u64,
+    tuple_ids: @[u64],
+    text_spans: @[TextSpan],
+    text_pool: @[u8]
+) -> u64
+    requires idx <= end
+    requires end <= rows.length
+    terminates?
+{
+    transition idx == end {
+        true -> hash,
+        false -> {
+            let r: ConformanceRow = rows[idx];
+            let h1: u64 = hash_text_id(hash, text_spans, text_pool, r.requirement_decl_text);
+            let h2: u64 = hash_text_id(h1, text_spans, text_pool, r.declaring_trait_text);
+            let h3: u64 = hash_text_id(h2, text_spans, text_pool, r.public_requirement_text);
+            let h4: u64 = fnv1a_u64_le(h3, r.family_tuple_len);
+            let ts: u64 = r.family_tuple_start;
+            let tl: u64 = r.family_tuple_len;
+            let h5: u64 = match ts <= tuple_ids.length {
+                false -> h4,
+                true ->
+                    match tl <= tuple_ids.length - ts {
+                        false -> h4,
+                        true -> hash_family_tuple_step(h4, tuple_ids, ts, ts + tl, text_spans, text_pool)
+                    }
+            };
+            let h6: u64 = hash_text_id(h5, text_spans, text_pool, r.requirement_text);
+            let h7: u64 = hash_text_id(h6, text_spans, text_pool, r.realization_text);
+            let h8: u64 = match r.has_realization_callable {
+                false -> fnv1a_byte(h7, 0u8),
+                true -> hash_text_id(fnv1a_byte(h7, 1u8), text_spans, text_pool, r.realization_callable_text)
+            };
+            hash_rows_step(h8, rows, idx + 1u64, end, tuple_ids, text_spans, text_pool)
+        }
+    }
+}
+
+// Streaming zero-allocation FNV-1a report fingerprint mirroring `closed_conformance_application_report_fingerprint`.
+public machine conformance_report_fingerprint(
+    app: ClosedConformanceSummary,
+    rows: @[ConformanceRow],
+    tuple_ids: @[u64],
+    text_spans: @[TextSpan],
+    text_pool: @[u8]
+) -> u64
+    terminates?
+{
+    let h0: u64 = hash_text_id(FNV1A_OFFSET_BASIS, text_spans, text_pool, app.declaration_text);
+    let h1: u64 = hash_text_id(h0, text_spans, text_pool, app.trait_text);
+    let h2: u64 = fnv1a_u64_le(h1, app.rows_len);
+    let rs: u64 = app.rows_start;
+    let rl: u64 = app.rows_len;
+    transition rs <= rows.length {
+        false -> h2,
+        true -> {
+            transition rl <= rows.length - rs {
+                false -> h2,
+                true -> hash_rows_step(h2, rows, rs, rs + rl, tuple_ids, text_spans, text_pool)
+            }
+        }
+    }
+}

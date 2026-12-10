@@ -9,15 +9,16 @@ pub fn validate_numeric_intrinsic_signature(
     let signature = meaning
         .signature()
         .ok_or("unsupported numeric intrinsic meaning")?;
+    let expected_operand = semantic_vocabulary::ScalarType::from_numeric_type(signature.operand);
     if boundary.role != crate::BoundaryDeclarationRole::Callable
         || boundary.completion != crate::BoundaryCompletion::NormalReturn
         || boundary.attachment.is_some()
         || !boundary.structural_parameters.is_empty()
         || boundary.scalar_parameters.len() != signature.operand_count
-        || boundary.scalar_parameters.iter().any(|parameter| {
-            Some(*parameter)
-                != semantic_vocabulary::ScalarType::from_numeric_type(signature.operand)
-        })
+        || boundary
+            .scalar_parameters
+            .iter()
+            .any(|parameter| Some(*parameter) != expected_operand)
     {
         return Err("numeric intrinsic has a mismatched boundary parameter signature");
     }
@@ -30,9 +31,7 @@ pub fn validate_numeric_intrinsic_signature(
             result.scalar_type == semantic_vocabulary::ScalarType::Boolean
         }
         (crate::BoundaryMachineResult::Structural(result), NumericResult::FloatClass) => {
-            structural_types
-                .iter()
-                .find(|declaration| declaration.id == result.structural_type)
+            crate::find_structural_type(structural_types, result.structural_type)
                 .is_some_and(crate::StructuralTypeDeclaration::is_float_class_shape)
         }
         _ => false,

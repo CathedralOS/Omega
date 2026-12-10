@@ -6,11 +6,11 @@ use semantic_vocabulary::OperationId;
 pub struct BoundaryTypeIdentity(TerminalIdentityIndex);
 
 impl BoundaryTypeIdentity {
-    pub fn new(identity: TerminalIdentityIndex) -> Self {
+    pub const fn new(identity: TerminalIdentityIndex) -> Self {
         Self(identity)
     }
 
-    pub fn identity(&self) -> TerminalIdentityIndex {
+    pub const fn identity(&self) -> TerminalIdentityIndex {
         self.0
     }
 }
@@ -82,10 +82,10 @@ impl BoundaryApplication {
         Ok(Self::Exact(arguments))
     }
 
-    pub fn arguments(&self) -> &[BoundaryApplicationArgument] {
+    pub const fn arguments(&self) -> &[BoundaryApplicationArgument] {
         match self {
             Self::Empty => &[],
-            Self::Exact(arguments) => arguments,
+            Self::Exact(arguments) => arguments.as_slice(),
         }
     }
 }
@@ -105,7 +105,7 @@ pub enum BoundaryApplicationArgument {
 }
 
 impl BoundaryApplicationArgument {
-    pub fn type_argument(binder_ordinal: u32, type_identity: BoundaryTypeIdentity) -> Self {
+    pub const fn type_argument(binder_ordinal: u32, type_identity: BoundaryTypeIdentity) -> Self {
         Self::Type {
             binder_ordinal,
             type_identity,
@@ -146,7 +146,7 @@ pub struct TerminalBoundaryApplicationDemand {
 }
 
 impl TerminalBoundaryApplicationDemand {
-    pub fn new(
+    pub const fn new(
         terminal_operation: OperationId,
         requirement: BoundaryOperatorRequirement,
         application: BoundaryApplication,
@@ -193,14 +193,20 @@ impl crate::TerminalModule {
         if catalog.is_empty() {
             return Ok(Vec::new());
         }
+        let min_op = catalog[0].terminal_operation().get();
+        let max_op = catalog[catalog.len() - 1].terminal_operation().get();
         // Only operations named by a demand need an owner. Still visit every
         // machine so a duplicate in dormant code cannot satisfy the check.
         let mut owners = vec![None; catalog.len()];
         for machine in &self.machines {
             for operation in machine.operations() {
-                if let Ok(position) = catalog.binary_search_by_key(&operation.id.get(), |demand| {
-                    demand.terminal_operation().get()
-                }) && owners[position].replace(machine.id).is_some()
+                let op_id = operation.id.get();
+                if op_id < min_op || op_id > max_op {
+                    continue;
+                }
+                if let Ok(position) =
+                    catalog.binary_search_by_key(&op_id, |demand| demand.terminal_operation().get())
+                    && owners[position].replace(machine.id).is_some()
                 {
                     return Err("Terminal boundary demand has no unique operation owner");
                 }
