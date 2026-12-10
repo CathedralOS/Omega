@@ -1,0 +1,8 @@
+use substitution_clauses_test.omg as sctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_substitution_clauses" };
+    _ = builder.tests.group::<|sctest|::PsiSemanticsSubstitutionClausesTests::run>();
+}

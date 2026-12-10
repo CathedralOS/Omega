@@ -24,8 +24,10 @@ pub fn substitute_sufficient_clause<Error: From<&'static str>>(
                 _ => goals.push(goal),
             }
         }
-        goals.sort();
-        goals.dedup();
+        if goals.len() > 1 {
+            goals.sort();
+            goals.dedup();
+        }
         return Ok(match goals.len() {
             0 => Proposition::Truth,
             1 => goals.pop().expect("one goal"),
@@ -118,7 +120,11 @@ fn substitute_observed_goal<Error: From<&'static str>>(
         .observation
         .as_ref()
         .map_or(1, |(_, values)| values.len());
-    let mut goals = vec![first];
+    if count <= 1 {
+        return Ok(first);
+    }
+    let mut goals = Vec::with_capacity(count);
+    goals.push(first);
     for selected in 1..count {
         alternatives.selected = selected;
         goals.push(substitute_clause(proposition, &mut alternatives)?);
@@ -155,7 +161,7 @@ struct GoalAlternatives<'a, Error> {
 impl<Error: From<&'static str>> GoalAlternatives<'_, Error> {
     fn select(
         &mut self,
-        key: GoalObservation,
+        make_key: impl FnOnce() -> GoalObservation,
         scalar_type: ScalarType,
         mut values: Vec<ScalarTerm>,
     ) -> Result<ScalarTerm, Error> {
@@ -168,8 +174,10 @@ impl<Error: From<&'static str>> GoalAlternatives<'_, Error> {
                 "a scalar observation has no typed reaching alternatives",
             ));
         }
-        values.sort();
-        values.dedup();
+        if values.len() > 1 {
+            values.sort();
+            values.dedup();
+        }
         if values.len() == 1 {
             return Ok(values.pop().expect("one value"));
         }
@@ -179,7 +187,7 @@ impl<Error: From<&'static str>> GoalAlternatives<'_, Error> {
             ));
         }
         let result = values[self.selected].clone();
-        self.observation = Some((key, values));
+        self.observation = Some((make_key(), values));
         Ok(result)
     }
 }
@@ -188,14 +196,18 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
     type Error = Error;
 
     fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Error> {
-        let key = GoalObservation::Value(id, scalar_type);
-        if let Some((saved, values)) = &self.observation
-            && saved == &key
+        if let Some((GoalObservation::Value(saved_id, saved_type), values)) = &self.observation
+            && *saved_id == id
+            && *saved_type == scalar_type
         {
             return Ok(values[self.selected].clone());
         }
         let values = self.bindings.value_alternatives(id, scalar_type)?;
-        self.select(key, scalar_type, values)
+        self.select(
+            || GoalObservation::Value(id, scalar_type),
+            scalar_type,
+            values,
+        )
     }
 
     fn field(
@@ -205,16 +217,22 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, Error> {
-        let key = GoalObservation::Field(version, root, path.to_vec(), scalar_type);
-        if let Some((saved, values)) = &self.observation
-            && saved == &key
+        if let Some((GoalObservation::Field(sv, sr, sp, st), values)) = &self.observation
+            && *sv == version
+            && *sr == root
+            && *st == scalar_type
+            && sp.as_slice() == path
         {
             return Ok(values[self.selected].clone());
         }
         let values = self
             .bindings
             .field_alternatives(version, root, path, scalar_type)?;
-        self.select(key, scalar_type, values)
+        self.select(
+            || GoalObservation::Field(version, root, path.to_vec(), scalar_type),
+            scalar_type,
+            values,
+        )
     }
 
     fn structural_read(
@@ -223,14 +241,19 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
         path: &[ScalarReadProjection],
         ty: ScalarType,
     ) -> Result<ScalarTerm, Error> {
-        let key = GoalObservation::StructuralRead(root, path.to_vec(), ty);
-        if let Some((saved, values)) = &self.observation
-            && saved == &key
+        if let Some((GoalObservation::StructuralRead(sr, sp, st), values)) = &self.observation
+            && *sr == root
+            && *st == ty
+            && sp.as_slice() == path
         {
             return Ok(values[self.selected].clone());
         }
         let values = self.bindings.structural_read_alternatives(root, path, ty)?;
-        self.select(key, ty, values)
+        self.select(
+            || GoalObservation::StructuralRead(root, path.to_vec(), ty),
+            ty,
+            values,
+        )
     }
 
     fn extent(

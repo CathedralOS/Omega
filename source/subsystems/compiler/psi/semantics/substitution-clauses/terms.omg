@@ -1,0 +1,248 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/substitution/clauses/terms.rs`.
+
+public const PART_KEPT: u8 = 0u8;
+public const PART_TRUTH: u8 = 1u8;
+public const PART_FALSEHOOD: u8 = 2u8;
+public const PART_UNBOUND: u8 = 3u8;
+
+public const CONN_TRUTH: u8 = 0u8;
+public const CONN_FALSEHOOD: u8 = 1u8;
+public const CONN_SINGLE: u8 = 2u8;
+public const CONN_COMPOUND: u8 = 3u8;
+public const CONN_ERR_UNBOUND: u8 = 4u8;
+
+public const NEG_LT: u8 = 0u8;
+public const NEG_LE: u8 = 1u8;
+public const NEG_EQ_BOOL: u8 = 2u8;
+public const NEG_OTHER: u8 = 3u8;
+
+public const NEG_OUT_LE_SWAPPED: u8 = 0u8;
+public const NEG_OUT_LT_SWAPPED: u8 = 1u8;
+public const NEG_OUT_EQ_FLIPPED: u8 = 2u8;
+public const NEG_OUT_IMPLIES_FALSE: u8 = 3u8;
+
+public data CompNameRow [copy] {
+    source_key: u64;
+    target_key: u64;
+}
+
+public data ConnectiveResult [copy] {
+    kind: u8;
+    kept_count: u64;
+}
+
+machine bsearch_comp_name_step(
+    rows: @[CompNameRow],
+    lo: u64,
+    hi: u64,
+    key: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates?
+{
+    transition lo == hi {
+        true -> rows.length,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> rows.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_key: u64 = rows[mid].source_key;
+                    transition mid_key == key {
+                        true -> mid,
+                        false -> {
+                            transition mid_key < key {
+                                true -> bsearch_comp_name_step(rows, mid + 1u64, hi, key),
+                                false -> bsearch_comp_name_step(rows, lo, mid, key)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `computation_names.binary_search_by` with empty-slice fast path.
+public machine lookup_computation_name(
+    rows: @[CompNameRow],
+    source_key: u64
+) -> u64
+    terminates?
+{
+    transition rows.length == 0u64 {
+        true -> 0u64,
+        false -> bsearch_comp_name_step(rows, 0u64, rows.length, source_key)
+    }
+}
+
+machine connective_step(
+    parts: @[u8],
+    idx: u64,
+    conjunction: bool,
+    requires_complete: bool,
+    deciding: u8,
+    unit: u8,
+    kept: u64,
+    has_unbound: bool,
+    decided: bool
+) -> ConnectiveResult
+    requires idx <= parts.length
+    terminates?
+{
+    transition idx == parts.length {
+        true -> {
+            transition has_unbound {
+                true -> ConnectiveResult { kind: CONN_ERR_UNBOUND, kept_count: 0u64 },
+                false -> {
+                    transition decided {
+                        true -> {
+                            transition conjunction {
+                                true -> ConnectiveResult { kind: CONN_FALSEHOOD, kept_count: 0u64 },
+                                false -> ConnectiveResult { kind: CONN_TRUTH, kept_count: 0u64 }
+                            }
+                        },
+                        false -> {
+                            transition kept == 0u64 {
+                                true -> {
+                                    transition conjunction {
+                                        true -> ConnectiveResult { kind: CONN_TRUTH, kept_count: 0u64 },
+                                        false -> ConnectiveResult { kind: CONN_FALSEHOOD, kept_count: 0u64 }
+                                    }
+                                },
+                                false -> {
+                                    transition kept == 1u64 {
+                                        true -> ConnectiveResult { kind: CONN_SINGLE, kept_count: 1u64 },
+                                        false -> ConnectiveResult { kind: CONN_COMPOUND, kept_count: kept }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let p: u8 = parts[idx];
+            transition p == deciding {
+                true -> {
+                    transition !requires_complete {
+                        true -> {
+                            transition conjunction {
+                                true -> ConnectiveResult { kind: CONN_FALSEHOOD, kept_count: 0u64 },
+                                false -> ConnectiveResult { kind: CONN_TRUTH, kept_count: 0u64 }
+                            }
+                        },
+                        false -> connective_step(parts, idx + 1u64, conjunction, requires_complete, deciding, unit, kept, has_unbound, true)
+                    }
+                },
+                false -> {
+                    transition p == unit {
+                        true -> connective_step(parts, idx + 1u64, conjunction, requires_complete, deciding, unit, kept, has_unbound, decided),
+                        false -> {
+                            transition p == PART_UNBOUND {
+                                true -> connective_step(parts, idx + 1u64, conjunction, requires_complete, deciding, unit, kept, true, decided),
+                                false -> {
+                                    transition kept < parts.length {
+                                        false -> ConnectiveResult { kind: CONN_COMPOUND, kept_count: kept },
+                                        true ->
+                                            connective_step(
+                                                parts,
+                                                idx + 1u64,
+                                                conjunction,
+                                                requires_complete,
+                                                deciding,
+                                                unit,
+                                                kept + 1u64,
+                                                has_unbound,
+                                                decided
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `connective` folding with empty-parts fast-path and complete-terms vs short-circuit semantics.
+public machine fold_connective(
+    parts: @[u8],
+    conjunction: bool,
+    requires_complete: bool
+) -> ConnectiveResult
+    terminates?
+{
+    transition parts.length == 0u64 {
+        true -> {
+            transition conjunction {
+                true -> ConnectiveResult { kind: CONN_TRUTH, kept_count: 0u64 },
+                false -> ConnectiveResult { kind: CONN_FALSEHOOD, kept_count: 0u64 }
+            }
+        },
+        false -> {
+            transition conjunction {
+                true -> connective_step(parts, 0u64, true, requires_complete, PART_FALSEHOOD, PART_TRUTH, 0u64, false, false),
+                false -> connective_step(parts, 0u64, false, requires_complete, PART_TRUTH, PART_FALSEHOOD, 0u64, false, false)
+            }
+        }
+    }
+}
+
+// Mirrors `negate_short_circuit_disjunct`.
+public machine negate_disjunct_form(
+    kind: u8
+) -> u8
+    terminates?
+{
+    transition kind {
+        0u8 -> NEG_OUT_LE_SWAPPED,
+        1u8 -> NEG_OUT_LT_SWAPPED,
+        2u8 -> NEG_OUT_EQ_FLIPPED,
+        _ -> NEG_OUT_IMPLIES_FALSE
+    }
+}
+
+// Mirrors `equal_observations`: recognizes `(A && B) || (!A && !B)` in either branch or operand order.
+public machine equal_observations_match(
+    b0_0_id: u32,
+    b0_0_neg: bool,
+    b0_1_id: u32,
+    b0_1_neg: bool,
+    b1_0_id: u32,
+    b1_0_neg: bool,
+    b1_1_id: u32,
+    b1_1_neg: bool
+) -> bool
+    terminates?
+{
+    let b0_pos_b1_neg: bool = !b0_0_neg && !b0_1_neg && b1_0_neg && b1_1_neg && ((b0_0_id == b1_0_id && b0_1_id == b1_1_id) || (b0_0_id == b1_1_id
+        && b0_1_id == b1_0_id));
+    let b1_pos_b0_neg: bool = !b1_0_neg && !b1_1_neg && b0_0_neg && b0_1_neg && ((b1_0_id == b0_0_id && b1_1_id == b0_1_id) || (b1_0_id == b0_1_id
+        && b1_1_id == b0_0_id));
+    b0_pos_b1_neg || b1_pos_b0_neg
+}
+
+// Mirrors `align_parameter_width`: replaces parameterized integer width when resolved carrier matches sign.
+public machine align_parameter_width(
+    declared_is_param: bool,
+    declared_signed: bool,
+    declared_bits: u16,
+    resolved_is_int: bool,
+    resolved_signed: bool,
+    resolved_has_width: bool,
+    resolved_bits: u16
+) -> u16
+    terminates?
+{
+    transition declared_is_param && resolved_is_int && resolved_signed == declared_signed && resolved_has_width {
+        true -> resolved_bits,
+        false -> declared_bits
+    }
+}
