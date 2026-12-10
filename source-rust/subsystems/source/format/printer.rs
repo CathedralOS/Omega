@@ -1726,9 +1726,9 @@ impl<'a> Printer<'a> {
     }
 
     #[inline]
-    fn find_matching_delim(&self, open: usize, limit: usize) -> Option<usize> {
+    fn find_matching_delim(&self, opening_index: usize, end_index: usize) -> Option<usize> {
         if !matches!(
-            self.tokens[open].kind,
+            self.tokens[opening_index].kind,
             TokenKind::Punctuation(
                 PunctuationKind::LeftParen
                     | PunctuationKind::LeftBracket
@@ -1737,11 +1737,11 @@ impl<'a> Printer<'a> {
         ) {
             return None;
         }
-        let m = self.delim_match[open];
-        if m != 0 {
-            let close = (m - 1) as usize;
-            if close < limit {
-                return Some(close);
+        let encoded_closing_index = self.delim_match[opening_index];
+        if encoded_closing_index != 0 {
+            let closing_index = (encoded_closing_index - 1) as usize;
+            if closing_index < end_index {
+                return Some(closing_index);
             }
         }
         None
@@ -2377,36 +2377,36 @@ fn is_keyword_like_space_before_bracket(text: &str) -> bool {
 
 /// Precompute 1-based matching delimiter indices for `( )`, `[ ]`, `{ }` in O(N).
 fn compute_delim_match(tokens: &[CodeToken<'_>]) -> Vec<u32> {
-    let mut matched = vec![0u32; tokens.len()];
-    let mut stack: Vec<(usize, PunctuationKind)> = Vec::with_capacity(64);
-    for (i, tok) in tokens.iter().enumerate() {
-        match tok.kind {
+    let mut matching_indexes = vec![0u32; tokens.len()];
+    let mut opening_delimiters: Vec<(usize, PunctuationKind)> = Vec::with_capacity(64);
+    for (token_index, token) in tokens.iter().enumerate() {
+        match token.kind {
             TokenKind::Punctuation(PunctuationKind::LeftParen) => {
-                stack.push((i, PunctuationKind::RightParen));
+                opening_delimiters.push((token_index, PunctuationKind::RightParen));
             }
             TokenKind::Punctuation(PunctuationKind::LeftBracket) => {
-                stack.push((i, PunctuationKind::RightBracket));
+                opening_delimiters.push((token_index, PunctuationKind::RightBracket));
             }
             TokenKind::Punctuation(PunctuationKind::LeftBrace) => {
-                stack.push((i, PunctuationKind::RightBrace));
+                opening_delimiters.push((token_index, PunctuationKind::RightBrace));
             }
             TokenKind::Punctuation(
-                close @ (PunctuationKind::RightParen
+                closing_kind @ (PunctuationKind::RightParen
                 | PunctuationKind::RightBracket
                 | PunctuationKind::RightBrace),
             ) => {
-                if let Some(&(open_idx, expected)) = stack.last()
-                    && expected == close
+                if let Some(&(opening_index, expected_closing_kind)) = opening_delimiters.last()
+                    && expected_closing_kind == closing_kind
                 {
-                    stack.pop();
-                    matched[open_idx] = (i + 1) as u32;
-                    matched[i] = (open_idx + 1) as u32;
+                    opening_delimiters.pop();
+                    matching_indexes[opening_index] = (token_index + 1) as u32;
+                    matching_indexes[token_index] = (opening_index + 1) as u32;
                 }
             }
             _ => {}
         }
     }
-    matched
+    matching_indexes
 }
 
 /// Precompute matching `<` / `>` pairs that represent generic parameter or
