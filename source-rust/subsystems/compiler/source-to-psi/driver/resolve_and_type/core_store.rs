@@ -820,29 +820,43 @@ fn decode_base_entry(
     }
     let stored_digest = &bytes[BASE_MAGIC.len()..header_len];
     let payload = &bytes[header_len..];
-    let actual_digest = core_store::hash_domain(BASE_PAYLOAD_DOMAIN, &[expected_key, payload]);
+    let decode_payload = || -> Option<PrecheckedBaseEntry> {
+        let mut reader =
+            record_storage::RecordReader::<()>::new(payload, core_record_limits()).ok()?;
+        let stored_sources = SourceMap::read(&mut reader).ok()?;
+        if !stored_sources.equivalent_selected_for_base_reuse(activation_sources) {
+            return None;
+        }
+        let mut typed = typed_trees::TypedTrees::read(&mut reader).ok()?;
+        typed.replace_sources(Arc::clone(activation_sources));
+        let resolved = SeededTypingBase::read_resolved_deduplicated(
+            &typed.symbols,
+            activation_sources,
+            &mut reader,
+        )
+        .ok()?;
+        let stored_pre_checks = Vec::<StoredPreCheck>::read(&mut reader).ok()?;
+        reader.finish().ok()?;
+        Some(PrecheckedBaseEntry {
+            typing: SeededTypingBase::from_parts(resolved, Arc::new(typed)),
+            pending_pre_checks: restore_pre_checks(stored_pre_checks),
+        })
+    };
+    let (actual_digest, decoded) = if worker_budget::current_workers() > 1 {
+        worker_budget::join(
+            || core_store::hash_domain(BASE_PAYLOAD_DOMAIN, &[expected_key, payload]),
+            decode_payload,
+        )
+    } else {
+        (
+            core_store::hash_domain(BASE_PAYLOAD_DOMAIN, &[expected_key, payload]),
+            decode_payload(),
+        )
+    };
     if stored_digest != actual_digest {
         return None;
     }
-    let mut reader = record_storage::RecordReader::<()>::new(payload, core_record_limits()).ok()?;
-    let stored_sources = SourceMap::read(&mut reader).ok()?;
-    if !stored_sources.equivalent_selected_for_base_reuse(activation_sources) {
-        return None;
-    }
-    let mut typed = typed_trees::TypedTrees::read(&mut reader).ok()?;
-    typed.replace_sources(Arc::clone(activation_sources));
-    let resolved = SeededTypingBase::read_resolved_deduplicated(
-        &typed.symbols,
-        activation_sources,
-        &mut reader,
-    )
-    .ok()?;
-    let stored_pre_checks = Vec::<StoredPreCheck>::read(&mut reader).ok()?;
-    reader.finish().ok()?;
-    Some(PrecheckedBaseEntry {
-        typing: SeededTypingBase::from_parts(resolved, Arc::new(typed)),
-        pending_pre_checks: restore_pre_checks(stored_pre_checks),
-    })
+    decoded
 }
 
 fn encode_core_payloads(
@@ -991,23 +1005,35 @@ fn decode_core_entry(
     if !has_full && (!full_payload.is_empty() || full_digest != [0u8; 32]) {
         return None;
     }
-    let actual_fast_digest =
-        core_store::hash_domain(PAYLOAD_DOMAIN, &[expected_key, &[flags], fast_payload]);
+    let decode_fast = || -> Option<(typed_trees::TypedTrees, Vec<PreCheckEvaluation>)> {
+        let mut fast_reader =
+            record_storage::RecordReader::<()>::new(fast_payload, core_record_limits()).ok()?;
+        let stored_sources = SourceMap::read(&mut fast_reader).ok()?;
+        if !stored_sources.equivalent_for_core_reuse(sources.as_ref()) {
+            return None;
+        }
+        let mut typed = typed_trees::TypedTrees::read(&mut fast_reader).ok()?;
+        let stored_pre_checks = Vec::<StoredPreCheck>::read(&mut fast_reader).ok()?;
+        fast_reader.finish().ok()?;
+        typed.replace_sources(Arc::clone(sources));
+        let pending_pre_checks = restore_pre_checks(stored_pre_checks);
+        Some((typed, pending_pre_checks))
+    };
+    let (actual_fast_digest, fast_decoded) = if worker_budget::current_workers() > 1 {
+        worker_budget::join(
+            || core_store::hash_domain(PAYLOAD_DOMAIN, &[expected_key, &[flags], fast_payload]),
+            decode_fast,
+        )
+    } else {
+        (
+            core_store::hash_domain(PAYLOAD_DOMAIN, &[expected_key, &[flags], fast_payload]),
+            decode_fast(),
+        )
+    };
     if fast_digest != actual_fast_digest {
         return None;
     }
-
-    let mut fast_reader =
-        record_storage::RecordReader::<()>::new(fast_payload, core_record_limits()).ok()?;
-    let stored_sources = SourceMap::read(&mut fast_reader).ok()?;
-    if !stored_sources.equivalent_for_core_reuse(sources.as_ref()) {
-        return None;
-    }
-    let mut typed = typed_trees::TypedTrees::read(&mut fast_reader).ok()?;
-    let stored_pre_checks = Vec::<StoredPreCheck>::read(&mut fast_reader).ok()?;
-    fast_reader.finish().ok()?;
-    typed.replace_sources(Arc::clone(sources));
-    let pending_pre_checks = restore_pre_checks(stored_pre_checks);
+    let (typed, pending_pre_checks) = fast_decoded?;
 
     if !need_full && has_no_pending {
         return Some(LoadedPrecheckedCore::Finalized {

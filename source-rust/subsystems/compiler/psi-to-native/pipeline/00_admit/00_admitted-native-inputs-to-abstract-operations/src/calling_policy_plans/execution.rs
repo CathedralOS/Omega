@@ -103,19 +103,23 @@ pub(super) fn evaluate_terminal_calling_policy(
         providers,
         &mut meter,
     )?;
-    let installation = program
-        .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
-            native_code_layouts: None,
-            x86_flags: None,
-            memory_ordering: None,
-            installation: Some(providers),
-            host_imports: &[],
-            external_completions: &[],
-            entry: Some(entry),
-            target_machines: Some(&selected),
-            target_layouts: scalars.primary().layouts(),
-        })
-        .map_err(|error| format!("calling policy scalar installation: {error:?}"))?;
+    let installation = if scalars.primary().layouts() == Some(&layouts) {
+        installation
+    } else {
+        program
+            .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+                native_code_layouts: None,
+                x86_flags: None,
+                memory_ordering: None,
+                installation: Some(providers),
+                host_imports: &[],
+                external_completions: &[],
+                entry: Some(entry),
+                target_machines: Some(&selected),
+                target_layouts: scalars.primary().layouts(),
+            })
+            .map_err(|error| format!("calling policy scalar installation: {error:?}"))?
+    };
     let entry = program
         .entry_installed(&installation)
         .map_err(|error| format!("calling policy entry: {error:?}"))?;

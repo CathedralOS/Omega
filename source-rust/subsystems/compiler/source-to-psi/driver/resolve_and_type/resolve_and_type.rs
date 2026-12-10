@@ -217,9 +217,11 @@ impl ResolveAndTypeRequest {
             })
             .flatten();
         let will_retain = retain_frontend && self.frontends.is_shared();
+        let retain_full_core =
+            will_retain && self.purpose == source_provenance::DependencyScope::Product;
         if let Some(key) = core_key
             && let Some(loaded) =
-                core_store::load_prechecked_core_by_key(key, &self.sources, will_retain)
+                core_store::load_prechecked_core_by_key(key, &self.sources, retain_full_core)
         {
             match loaded {
                 core_store::LoadedPrecheckedCore::Finalized {
@@ -464,7 +466,12 @@ impl ResolveAndTypeRequest {
             demand_completed,
         });
         if !used_base && let Some(key) = core_key {
-            core_store::store_prechecked_core_with_key(key, &self.sources, &input, will_retain);
+            core_store::store_prechecked_core_with_key(
+                key,
+                &self.sources,
+                &input,
+                retain_full_core,
+            );
         }
         if !will_retain && has_no_pending {
             let (typed, pending_pre_checks) = match Arc::try_unwrap(input) {
