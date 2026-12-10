@@ -89,6 +89,7 @@ pub(super) fn emit_functions(
     let mut selected_machines: Vec<_> = selected.functions.iter().map(|f| f.machine).collect();
     selected_machines.sort_unstable();
     selected_machines.dedup();
+    let pgo_profile = crate::pgo_layout::PgoProfile::from_env();
     let emit_one =
         |(function, controls): (&FragmentFunctionOrigin, &machine_code::EncodedControlIndex)| {
             let resolved = layout_by_machine
@@ -121,14 +122,21 @@ pub(super) fn emit_functions(
             let writer =
                 FrameWriter::new(function.machine, resolved.byte_count, prologue, epilogue)?;
             let (mut fragment, mut frame) = emit_function(function, resolved, writer)?;
-            let branch_origins = check_branches
-                .then(|| crate::frame_application::branch_origins(&fragment, controls));
             let original = if retain_original {
                 let writer = FrameWriter::new(function.machine, resolved.byte_count, &[], &[])?;
                 Some(emit_function(function, resolved, writer)?.0)
             } else {
                 None
             };
+            let resolved_controls = crate::pgo_layout::reorder_function_fragment(
+                &mut fragment,
+                &mut frame.epilogues,
+                selected.target.architecture,
+                controls,
+                &pgo_profile,
+            )?;
+            let branch_origins = check_branches
+                .then(|| crate::frame_application::branch_origins(&fragment, &resolved_controls));
             crate::post_alloc_opt::optimize_function_fragment(
                 &mut fragment,
                 &mut frame.epilogues,
@@ -138,7 +146,7 @@ pub(super) fn emit_functions(
                 &mut fragment,
                 &mut frame.epilogues,
                 selected.target.architecture,
-                controls,
+                &resolved_controls,
             )?;
             Ok::<_, FunctionTextLayoutError>((fragment, frame, branch_origins, original))
         };

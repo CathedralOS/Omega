@@ -105,11 +105,19 @@ fn apply_frame_protocol_to_fragments(
         )?;
         let (mut framed, mut frame) =
             crate::fragment_emission::emit_function(&origin, &layout, writer)?;
-        super::patch_branches(
+        let pgo_profile = crate::pgo_layout::PgoProfile::from_env();
+        let resolved_controls = crate::pgo_layout::reorder_function_fragment(
             &mut framed,
             &mut frame.epilogues,
             source.target.architecture,
             &controls,
+            &pgo_profile,
+        )?;
+        super::patch_branches(
+            &mut framed,
+            &mut frame.epilogues,
+            source.target.architecture,
+            &resolved_controls,
         )?;
         *function = framed;
         frames.push(frame);
@@ -1282,7 +1290,8 @@ fn an_elided_jump_falls_into_the_next_blocks_return_epilogue() {
     assert_eq!(row.offset, placed.functions[0].epilogues[0].function_offset);
     assert!(row.bytes.is_empty());
     let controls = fixture_controls(&source, physical());
-    let origins = [super::branch_origins(&source.functions[0], &controls[0])];
+    let resolved_controls = crate::pgo_layout::ResolvedControls::unchanged(controls[0].clone());
+    let origins = [super::branch_origins(&source.functions[0], &resolved_controls)];
     check_published_branch_bytes(&placed.fragments, &origins, machine, row);
     let mut forged = placed.clone();
     forged.fragments.functions[0].blocks[1].offset += 1;

@@ -91,6 +91,8 @@ mod jump_threading;
 #[cfg(test)]
 mod order_suite;
 mod ordinary;
+#[path = "pgo_layout/pgo_layout.rs"]
+mod pgo_layout;
 #[path = "post_alloc_opt/post_alloc_opt.rs"]
 mod post_alloc_opt;
 mod program_entry_layout;

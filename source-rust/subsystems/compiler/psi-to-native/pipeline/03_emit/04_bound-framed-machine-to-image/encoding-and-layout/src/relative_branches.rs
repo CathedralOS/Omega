@@ -11,7 +11,7 @@ use target::Architecture;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FunctionFrameBranchOrigins {
     pub(super) machine: MachineId,
-    pub(super) controls: machine_code::EncodedControlIndex,
+    pub(super) controls: crate::pgo_layout::ResolvedControls,
     pub(super) branches: Vec<FrameBranchOrigin>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,7 +212,7 @@ pub(super) fn validate_branch_row(
     candidate: &FunctionFragmentInstructionSpan,
     bytes: &[u8],
     architecture: Architecture,
-    controls: &machine_code::EncodedControlIndex,
+    controls: &crate::pgo_layout::ResolvedControls,
     block_offset: impl Fn(SelectedBlockId) -> Option<u64>,
 ) -> Result<(), RelativeBranchError> {
     use FunctionFragmentBranchEvidence as Branch;
