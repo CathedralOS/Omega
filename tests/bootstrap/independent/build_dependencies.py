@@ -16,6 +16,7 @@ def registration(binding, location):
 
 
 def deployments():
+    yield from staged_hosted_inputs()
     left = registration('first', '../left')
     right = registration('second', '../right')
     main = (b'use {left}/one.omg; use {right}/two.omg; public machine entry_start()->u8 { '
@@ -683,3 +684,37 @@ def deployments():
     size, = struct.unpack_from('<I', wire, 32)
     yield 'transitive-disconnected-cycle-refused', wire, disc_roots, b'\0' + struct.pack('<II', 2, wire[-size:].index(prelude))
 
+
+def staged_hosted_inputs():
+    root = (ROOT / 'source/application/build.omg').read_bytes()
+    install = b'    _ = |dependency|::add(builder, system);\n'
+    if root.count(install) != 1:
+        raise ValueError('revisit the hosted stage-registration controls')
+    register = (b'_ = |dependency|::add(builder, |dependency|::from_source('
+                b'Source::Bundled { name: "system" }));')
+    final = (b'use {omega}/build/dependency.omg; use main.omg as app; use {system}/clock.omg; '
+             b'machine build(builder: @mutable BuildPlan) { '
+             b'builder.product = BuildProduct::Application { name: "app" }; ' + register +
+             b'Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::entry_start); }')
+    product = [(0, b'use {system}/clock.omg; public machine entry_start()->u8 { |clock|::value() }'),
+               (1, b'public machine value()->u8 { 42 }')]
+    supplier = b'machine build(plan:@mutable BuildPlan){plan.product=BuildProduct::Package{name:"system"};}'
+    default = (ROOT / 'source/library/core/defaults/build.omg').read_bytes()
+    roots = b'pkg/app\0pkg/system\0pkg/core\0'
+    for name, preparing, terminal, role, expected in [
+        ('stage-hosted-registration', root, final, 2, 42),
+        ('stage-missing-imported-file', root, final.replace(b'{system}/clock.omg', b'{system}/missing.omg'), 2, None),
+        ('stage-description-only', root.replace(install, b''), final, 2, 42),
+        ('stage-does-not-register-product', root, final.replace(register, b''), 2, None),
+        ('stage-rejects-lookalike-bundle', root, final, 0, None),
+        ('stage-unknown-preparing-supplier', root.replace(b'"system"', b'"absent"'), final, 2, None),
+        ('stage-duplicate-preparing-supplier', root.replace(install, install + install), final, 2, None),
+        ('stage-path-registration', root.replace(b'Source::Bundled', b'Source::Path').replace(b'name: "system"', b'location: "../system"'), final, 2, 42),
+    ]:
+        files = [(0, 'build.omg', preparing), (1, 'build.omg', supplier), (2, 'defaults/build.omg', default),
+                 (0, 'product.omg', terminal)]
+        wire = encode([('app', 0), ('system', role), ('core', 1)], [(0, 1, 'system')], product, 0, b'entry_start',
+                      paths=['main.omg', 'clock.omg'], build_sources=files, build_entries=[(0, 0), (1, 1), (2, 2)])[0]
+        size, = struct.unpack_from('<I', wire, 32)
+        refusal = b'\0' + struct.pack('<II', 2, wire[-size:].index(preparing))
+        yield name, wire, roots, expected if expected is not None else refusal

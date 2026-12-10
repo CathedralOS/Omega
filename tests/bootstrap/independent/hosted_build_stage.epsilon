@@ -1,0 +1,90 @@
+// Observe the production ground Build evaluator. Input 0 is the elected
+// Build's source. Input 1 asks for the leading imports of the file it selected.
+// Every returned coordinate refers to that invocation's exact source bytes.
+machine Main::observe_stage(@mutable self) {
+    let mode: i32 = self.console.read_byte();
+    transition mode {
+        0 -> self.observe_preparation(self.console.remaining_input)
+        1 -> self.observe_leading_imports(self.console.remaining_input)
+        _ -> self.console.exit_process(2)
+    }
+}
+
+machine Main::observe_preparation(@mutable self, source: @[u8]) {
+    self.compiler.parser.sources.single(source.len);
+    let expression: i32 = self.compiler.prepare_current_build(source, 0, source.len, 0);
+    transition expression >= 0 { true -> successor(self.compiler.parser.expressions[expression]) _ -> self.console.exit_process(2) }
+    machine successor(row: OmegaExpressionSyntax) {
+        transition self.valid_build_path(source[row.payload0 + 1..row.payload1 - 1]) {
+            1 -> publish_entry(row.payload0 + 1, row.payload1 - 1)
+            _ -> self.console.exit_process(2)
+        }
+    }
+    machine publish_entry(start: i32, end: i32) {
+        self.observe_word(start);
+        self.observe_word(end);
+        transition true { true -> registrations(0) }
+    }
+    machine registrations(index: i32) {
+        transition index < self.compiler.build.registration_count {
+            true -> registration(index, self.compiler.build.registrations[index])
+            _ -> return
+        }
+    }
+    machine registration(index: i32, selection: GroundSource) {
+        transition selection {
+            GroundSource::Bundled{name} -> publish(index, 1, name)
+            GroundSource::Path{location} -> publish(index, 2, location)
+        }
+    }
+    machine publish(index: i32, kind: i32, value: OmegaRelativeSpan) {
+        self.observe_word(kind);
+        self.observe_word(value.start);
+        self.observe_word(value.end);
+        transition true { true -> registrations(index + 1) }
+    }
+}
+
+machine Main::observe_leading_imports(@mutable self, source: @[u8]) {
+    self.compiler.parser.sources.single(source.len);
+    self.compiler.parser.reset_syntax();
+    self.compiler.parser.cursor = 0;
+    transition true { true -> next() }
+    machine next() {
+        transition self.compiler.parser.scan_significant_token(source) {
+            OmegaParserScanResult::Token -> token()
+            OmegaParserScanResult::End -> return
+            _ -> self.console.exit_process(2)
+        }
+    }
+    machine token() {
+        transition self.compiler.parser.scan.token_kind {
+            OmegaTokenKind::Keyword -> keyword()
+            _ -> return
+        }
+    }
+    machine keyword() {
+        transition self.compiler.parser.scan.keyword { OmegaKeywordKind::Use -> file() _ -> return }
+    }
+    machine file() {
+        self.compiler.parser.cursor = self.compiler.parser.scan.next_cursor;
+        self.compiler.parser.use_count = 0;
+        self.compiler.parser.member_count = 0;
+        transition self.compiler.parser.file_import(source) { 1 -> publish(self.compiler.parser.uses[0]) _ -> self.console.exit_process(2) }
+    }
+    machine publish(row: OmegaUseSyntax) {
+        self.observe_word(row.package_root.start);
+        self.observe_word(row.package_root.end);
+        self.observe_word(row.file_path.start);
+        self.observe_word(row.file_path.end);
+        self.compiler.parser.cursor = self.compiler.parser.scan.next_cursor;
+        transition true { true -> next() }
+    }
+}
+
+machine Main::observe_word(@mutable self, value: i32) {
+    self.console.write_byte(value & 255);
+    self.console.write_byte((value >> 8) & 255);
+    self.console.write_byte((value >> 16) & 255);
+    self.console.write_byte((value >> 24) & 255);
+}

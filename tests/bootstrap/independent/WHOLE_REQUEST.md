@@ -138,6 +138,31 @@ the 16,777,212-byte Alpha tape payload by 310,286 bytes before any code or
 metadata. The Alpha VM has a separate 128 GiB address space. An
 independently supplied deployment can therefore serve as sealed input for
 an interpreter or native stage without embedding all source in one tape.
+The seed-derived Epsilon evaluator can run the first authored hosted Build
+on its captured bytes. At `f1d28572a87d` it selected `product.omg` and
+registered the bundled `system` supplier. The parser found 25 leading
+imports in the selected successor. Its `{system}/time_host.omg` import
+resolved to the 2,751-byte supplier source with SHA-256
+`2cb1ca38809fa707c81e7e667ad6552c0ac35235ef28929256010e8682353d9e`.
+The ordinary planner independently selected those bytes in Build scope.
+Removing the registration kept the successor path and produced an empty
+registration list on Epsilon.
+
+```sh
+python3 tests/bootstrap/independent/hosted_build_stage.py /tmp/omega-hosted-plan \
+  "$work/hosted-stage" --evaluator "$epsilon_evaluator"
+python3 tests/bootstrap/independent/process_domain.py "$work/hosted-stage-product" \
+  --deployment stage-hosted-registration --evaluator "$epsilon_evaluator"
+```
+
+The second command executes the same checked-in preparing Build followed by
+a small authored final Build. The resulting Alpha program calls a function
+from the registered supplier and exits 42. This construction path supports
+default path and bundled registrations with an empty service ceiling for
+a supplier independently present in the final dependency graph. Each stage receives a fresh set of Build
+registrations. The final Product's edges still require final registrations.
+The ordinary hosted `product.omg` uses additional helpers, permissions,
+providers and optimization selections.
 
 The planner here came from the Rust compiler. The seed-origin route must
 still emit and run the hosted CLI using its platform providers, then use
@@ -188,8 +213,9 @@ The Epsilon constructor follows literal `BuildProduct::InterpretedBuild`
 entries in a dependency-free application. Each preparing file contains
 one checked Build entry that assigns the next package-relative file. The
 constructor consumes every supplied Build row and runs the final entry
-with a fresh plan. Additional preparing operations, external Build inputs,
-generated roots and directory grants require further evaluator support.
+with a fresh plan. Preparing stages can also register the suppliers described above. Explicit
+aliases, distinct Build-only suppliers, generated roots and directory grants
+require further evaluator support.
 
 ```sh
 python3 tests/bootstrap/independent/process_domain.py "$work/staged" \

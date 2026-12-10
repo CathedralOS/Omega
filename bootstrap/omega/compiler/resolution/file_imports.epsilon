@@ -4,7 +4,7 @@ machine OmegaScalarCompiler::imported_file(@mutable self, source: @[u8], row: Om
     let requester: i32 = self.parser.sources.units[owner].package;
     transition row.package_root.end > row.package_root.start {
         true -> root(requester)
-        _ -> file(0, requester, row.file_path, -1)
+        _ -> return self.package_file(source, requester, row.file_path)
     }
     machine root(requester: i32) {
         transition self.span_equals(source, row.package_root.start, row.package_root.end, "omega") {
@@ -35,7 +35,7 @@ machine OmegaScalarCompiler::imported_file(@mutable self, source: @[u8], row: Om
     machine core_file(package: i32) {
         let path: OmegaRelativeSpan = row.file_path;
         path.start = path.start + 14;
-        transition true { true -> file(0, package, path, -1) }
+        return self.package_file(source, package, path);
     }
     machine dependency(index: i32, requester: i32) {
         transition index < self.parser.sources.dependency_count {
@@ -45,25 +45,31 @@ machine OmegaScalarCompiler::imported_file(@mutable self, source: @[u8], row: Om
     }
     machine edge(index: i32, requester: i32, edge: OmegaSourceDependency) {
         transition (edge.requester == requester) && (self.parser.sources.equal_name(source, row.package_root, edge.alias) == 1) {
-            true -> file(0, edge.target, row.file_path, -1)
+            true -> return self.package_file(source, edge.target, row.file_path)
             _ -> dependency(index + 1, requester)
         }
     }
-    machine file(index: i32, package: i32, path: OmegaRelativeSpan, selected: i32) {
+}
+
+// Find one physical source unit at an already resolved package identity.
+// Build and Product binding tables can independently select that supplier.
+machine OmegaScalarCompiler::package_file(@mutable self, source: @[u8], package: i32, path: OmegaRelativeSpan) -> i32 {
+    transition true { true -> file(0, -1) }
+    machine file(index: i32, selected: i32) {
         transition index < self.parser.sources.unit_count {
-            true -> candidate(index, package, path, selected, self.parser.sources.units[index])
+            true -> candidate(index, selected, self.parser.sources.units[index])
             _ -> return selected
         }
     }
-    machine candidate(index: i32, package: i32, path: OmegaRelativeSpan, selected: i32, unit: OmegaSourceUnit) {
+    machine candidate(index: i32, selected: i32, unit: OmegaSourceUnit) {
         transition (unit.package == package) && (self.parser.sources.equal_name(source, path, unit.path) == 1) {
-            true -> found(index, package, path, selected)
-            _ -> file(index + 1, package, path, selected)
+            true -> found(index, selected)
+            _ -> file(index + 1, selected)
         }
     }
-    machine found(index: i32, package: i32, path: OmegaRelativeSpan, selected: i32) {
+    machine found(index: i32, selected: i32) {
         transition selected < 0 {
-            true -> file(index + 1, package, path, index)
+            true -> file(index + 1, index)
             _ -> return -2
         }
     }
