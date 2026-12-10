@@ -91,34 +91,50 @@ impl Location {
     }
 
     pub(in super::super) fn includes_shared(&self) -> bool {
-        let mut shared = false;
-        self.each_home(|home, _| shared |= matches!(home, Allocation::SharedInput(_)));
-        shared
+        match &self.root {
+            Root::Allocation(home) => matches!(home, Allocation::SharedInput(_)),
+            Root::Choice(homes) => homes
+                .iter()
+                .any(|w| matches!(w.value.allocation, Allocation::SharedInput(_))),
+        }
     }
 
     pub(in super::super) fn is_async_shared(&self, shared_allocations: &[usize]) -> bool {
         if shared_allocations.is_empty() {
             return false;
         }
-        let mut any = false;
-        let mut all_shared = true;
-        self.each_home(|home, _| {
-            any = true;
-            all_shared &= home
+        match &self.root {
+            Root::Allocation(home) => home
                 .local_id()
-                .is_some_and(|id| shared_allocations.contains(&id));
-        });
-        any && all_shared
+                .is_some_and(|id| shared_allocations.contains(&id)),
+            Root::Choice(homes) => {
+                !homes.is_empty()
+                    && homes.iter().all(|w| {
+                        w.value
+                            .allocation
+                            .local_id()
+                            .is_some_and(|id| shared_allocations.contains(&id))
+                    })
+            }
+        }
     }
 
     pub(in super::super) fn collect_local_ids(&self, out: &mut Vec<usize>) {
-        self.each_home(|home, _| {
+        let mut record = |home: Allocation| {
             if let Some(id) = home.local_id()
                 && !out.contains(&id)
             {
                 out.push(id);
             }
-        });
+        };
+        match &self.root {
+            Root::Allocation(home) => record(*home),
+            Root::Choice(homes) => {
+                for w in homes.iter() {
+                    record(w.value.allocation);
+                }
+            }
+        }
     }
 
     pub(super) fn select(
@@ -136,15 +152,18 @@ impl Location {
     }
 
     pub(in super::super) fn stable(&self) -> bool {
-        let mut known = true;
-        self.each_home(|_, path| {
-            let ranges = path
-                .iter()
+        let count_ranges = |path: &[Segment]| {
+            path.iter()
                 .filter(|s| matches!(s, Segment::FixedRange { .. }))
-                .count();
-            known &= ranges == self.indices.len();
-        });
-        known
+                .count()
+        };
+        let tail_ranges = count_ranges(&self.path);
+        match &self.root {
+            Root::Allocation(_) => tail_ranges == self.indices.len(),
+            Root::Choice(homes) => homes
+                .iter()
+                .all(|w| count_ranges(&w.value.path) + tail_ranges == self.indices.len()),
+        }
     }
 
     pub(super) fn tracks_selection(&self) -> bool {
@@ -256,14 +275,17 @@ impl Location {
 
     fn replace_candidates(&mut self, mut candidates: Vec<Witness<Home>>) {
         self.indices.clear();
-        candidates.sort_unstable_by(|left, right| left.value.cmp(&right.value));
+        if candidates.len() > 1 {
+            candidates.sort_unstable_by(|left, right| left.value.cmp(&right.value));
+        }
         if let Some(first) = candidates.first()
             && candidates
                 .last()
                 .is_some_and(|last| first.value == last.value)
         {
+            let first = candidates.swap_remove(0);
             self.root = Root::Allocation(first.value.allocation);
-            self.path = first.value.path.clone();
+            self.path = first.value.path;
         } else {
             self.root = Root::Choice(candidates.into());
             self.path.clear();
@@ -271,10 +293,18 @@ impl Location {
     }
 
     pub(super) fn may_be_written_by(&self, other: &Self) -> bool {
+        if let (Root::Allocation(left), Root::Allocation(right)) = (&self.root, &other.root) {
+            return left == right && crate::structural_paths_may_overlap(&self.path, &other.path);
+        }
         let mut overlap = false;
         self.each_home(|left, first| {
+            if overlap {
+                return;
+            }
             other.each_home(|right, second| {
-                overlap |= left == right && crate::structural_paths_may_overlap(first, second);
+                if !overlap && left == right && crate::structural_paths_may_overlap(first, second) {
+                    overlap = true;
+                }
             });
         });
         overlap
