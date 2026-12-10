@@ -1,0 +1,422 @@
+// Scoped direct provider selection checking nominated leaf indices against
+// unbound reached boundaries and attaching receipts to exact sources.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence/direct-boundaries/scoped_selection.rs` 1:1.
+
+use schemas.omg as sch;
+use bindings.omg as bnd;
+
+public const SCOPED_OK: u8 = 0u8;
+public const SCOPED_ERR_EMPTY_BOUNDARY_ID: u8 = 1u8;
+public const SCOPED_ERR_NOMINEES_DIFFER: u8 = 2u8;
+public const SCOPED_ERR_NOMINEES_EXTRA: u8 = 3u8;
+public const SCOPED_ERR_CUSTODY_FAILED: u8 = 4u8;
+public const SCOPED_ERR_ATTACHMENT_MISMATCH: u8 = 5u8;
+public const SCOPED_ERR_CAPACITY: u8 = 6u8;
+
+public data VerifiedDirectProviderReceipt [copy] {
+    status: u8;
+    module_tag: u64;
+    source_tag: u64;
+    leaves_tag: u64;
+    reach_tag: u64;
+    selected_direct_count: u64;
+}
+
+machine u64_in_slice_loop(
+    arr: @[u64],
+    len: u64,
+    val: u64,
+    i: u64
+) -> bool
+    requires len <= arr.length && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            transition arr[i] == val {
+                true -> true,
+                _ -> u64_in_slice_loop(arr, len, val, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine check_nominees_loop(
+    nominees: @[u64],
+    nom_pos: u64,
+    leaf_matches: @[bool],
+    leaf_pos: u64
+) -> u8
+    requires nom_pos <= nominees.length && leaf_pos <= leaf_matches.length
+    terminates?
+{
+    transition leaf_pos < leaf_matches.length {
+        true -> {
+            let nominated: bool = nom_pos < nominees.length && nominees[nom_pos] == leaf_pos;
+            let next_nom: u64 = match nominated {
+                true -> nom_pos + 1u64,
+                _ -> nom_pos
+            };
+            transition nominated != leaf_matches[leaf_pos] {
+                true -> SCOPED_ERR_NOMINEES_DIFFER,
+                _ -> check_nominees_loop(nominees, next_nom, leaf_matches, leaf_pos + 1u64)
+            }
+        },
+        _ ->
+            match nom_pos < nominees.length {
+                true -> SCOPED_ERR_NOMINEES_EXTRA,
+                _ -> SCOPED_OK
+            }
+    }
+}
+
+public machine check_nominees(
+    nominees: @[u64],
+    leaf_matches: @[bool]
+) -> u8
+    terminates?
+{
+    check_nominees_loop(nominees, 0u64, leaf_matches, 0u64)
+}
+
+machine collect_unbound_boundaries_loop(
+    boundaries: @[|sch|::BoundaryDeclInput],
+    reached_boundary_ids: @[u64],
+    authored_req_ids: @[u64],
+    bi: u64,
+    out_unbound: @mutable [u64],
+    out_count: @mutable u64
+) -> u8
+    requires bi <= boundaries.length
+    terminates?
+{
+    transition bi < boundaries.length {
+        true -> {
+            let b: |sch|::BoundaryDeclInput = boundaries[bi];
+            let reached: bool = u64_in_slice_loop(reached_boundary_ids, reached_boundary_ids.length, b.id, 0u64);
+            transition !reached {
+                true -> collect_unbound_boundaries_loop(boundaries, reached_boundary_ids, authored_req_ids, bi + 1u64, out_unbound, out_count),
+                _ -> {
+                    transition b.identity_id == 0u64 {
+                        true -> SCOPED_ERR_EMPTY_BOUNDARY_ID,
+                        _ -> {
+                            let authored: bool = u64_in_slice_loop(authored_req_ids, authored_req_ids.length, b.identity_id, 0u64);
+                            transition authored {
+                                true -> collect_unbound_boundaries_loop(boundaries, reached_boundary_ids, authored_req_ids, bi + 1u64, out_unbound, out_count),
+                                _ -> {
+                                    let n: u64 = $out_count;
+                                    transition n > out_unbound.length {
+                                        true -> SCOPED_ERR_CAPACITY,
+                                        _ -> {
+                                            let exists: bool = u64_in_slice_loop(out_unbound, n, b.identity_id, 0u64);
+                                            transition exists {
+                                                true ->
+                                                    collect_unbound_boundaries_loop(
+                                                        boundaries,
+                                                        reached_boundary_ids,
+                                                        authored_req_ids,
+                                                        bi + 1u64,
+                                                        out_unbound,
+                                                        out_count
+                                                    ),
+                                                _ -> {
+                                                    transition n >= out_unbound.length {
+                                                        true -> SCOPED_ERR_CAPACITY,
+                                                        _ -> {
+                                                            out_unbound[n] = b.identity_id;
+                                                            $out_count = n + 1u64;
+                                                            collect_unbound_boundaries_loop(
+                                                                boundaries,
+                                                                reached_boundary_ids,
+                                                                authored_req_ids,
+                                                                bi + 1u64,
+                                                                out_unbound,
+                                                                out_count
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SCOPED_OK
+    }
+}
+
+machine compute_leaf_matches_loop(
+    leaves: @[|bnd|::DirectBoundaryLeafSpec],
+    unbound: @[u64],
+    unbound_len: u64,
+    i: u64,
+    out_matches: @mutable [bool]
+)
+    requires unbound_len <= unbound.length && leaves.length <= out_matches.length && i <= leaves.length
+    terminates?
+{
+    transition i < leaves.length {
+        true -> {
+            let matched: bool = |bnd|::leaf_matches_any_requirement(leaves[i], unbound, unbound_len);
+            out_matches[i] = matched;
+            compute_leaf_matches_loop(leaves, unbound, unbound_len, i + 1u64, out_matches)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine validate_nominated_leaves_loop(
+    nominees: @[u64],
+    leaves: @[|bnd|::DirectBoundaryLeafSpec],
+    boundaries: @[|sch|::BoundaryDeclInput],
+    services: @[|sch|::ServiceDeclInput],
+    param_types: @[u64],
+    service_ceilings: @[u64],
+    sync_inv_service_ids: @[u64],
+    terminal_schemas: @[|bnd|::TerminalServiceSchemaSpec],
+    schema_methods: @[|bnd|::SchemaMethodEntry],
+    calling_apps: @[|bnd|::CallingAppEntry],
+    abis: @[|bnd|::CallingAbiSpec],
+    abi_operands: @[u64],
+    abi_cb_formals: @[u64],
+    float_entries: @[|bnd|::FloatTargetEntry],
+    ni: u64,
+    sch_scratch: @mutable |sch|::SchemaScratch
+) -> u8
+    requires ni <= nominees.length
+    terminates?
+{
+    transition ni < nominees.length {
+        true -> {
+            let idx: u64 = nominees[ni];
+            transition idx >= leaves.length {
+                true -> SCOPED_ERR_NOMINEES_EXTRA,
+                _ -> {
+                    let bres: |bnd|::LookupResult = |bnd|::bound_calling_declaration(
+                        leaves[idx],
+                        boundaries,
+                        services,
+                        param_types,
+                        service_ceilings,
+                        sync_inv_service_ids,
+                        terminal_schemas,
+                        schema_methods,
+                        calling_apps,
+                        abis,
+                        abi_operands,
+                        abi_cb_formals,
+                        float_entries,
+                        sch_scratch
+                    );
+                    transition bres.status != |bnd|::DB_OK {
+                        true -> SCOPED_ERR_CUSTODY_FAILED,
+                        _ ->
+                            validate_nominated_leaves_loop(
+                                nominees,
+                                leaves,
+                                boundaries,
+                                services,
+                                param_types,
+                                service_ceilings,
+                                sync_inv_service_ids,
+                                terminal_schemas,
+                                schema_methods,
+                                calling_apps,
+                                abis,
+                                abi_operands,
+                                abi_cb_formals,
+                                float_entries,
+                                ni + 1u64,
+                                sch_scratch
+                            )
+                    }
+                }
+            }
+        },
+        _ -> SCOPED_OK
+    }
+}
+
+public data ScopedSelectionScratch {
+    unbound_reqs: [u64; 64];
+    leaf_matches: [bool; 64];
+    sch_scratch: |sch|::SchemaScratch;
+}
+
+public machine verify_direct_provider_selection(
+    module_tag: u64,
+    source_tag: u64,
+    leaves_tag: u64,
+    reach_tag: u64,
+    boundaries: @[|sch|::BoundaryDeclInput],
+    services: @[|sch|::ServiceDeclInput],
+    param_types: @[u64],
+    service_ceilings: @[u64],
+    sync_inv_service_ids: @[u64],
+    terminal_schemas: @[|bnd|::TerminalServiceSchemaSpec],
+    schema_methods: @[|bnd|::SchemaMethodEntry],
+    calling_apps: @[|bnd|::CallingAppEntry],
+    abis: @[|bnd|::CallingAbiSpec],
+    abi_operands: @[u64],
+    abi_cb_formals: @[u64],
+    float_entries: @[|bnd|::FloatTargetEntry],
+    reached_boundary_ids: @[u64],
+    authored_req_ids: @[u64],
+    leaves: @[|bnd|::DirectBoundaryLeafSpec],
+    nominees: @[u64],
+    scratch: @mutable ScopedSelectionScratch
+) -> VerifiedDirectProviderReceipt
+    terminates?
+{
+    mutable unbound_count: u64 = 0u64;
+    let u_st: u8 = collect_unbound_boundaries_loop(
+        boundaries,
+        reached_boundary_ids,
+        authored_req_ids,
+        0u64,
+        @mutable scratch.unbound_reqs[..],
+        @mutable unbound_count
+    );
+    transition u_st != SCOPED_OK {
+        true ->
+            VerifiedDirectProviderReceipt {
+                status: u_st,
+                module_tag: 0u64,
+                source_tag: 0u64,
+                leaves_tag: 0u64,
+                reach_tag: 0u64,
+                selected_direct_count: 0u64
+            },
+        _ -> {
+            transition leaves.length > scratch.leaf_matches.length || unbound_count > scratch.unbound_reqs.length {
+                true ->
+                    VerifiedDirectProviderReceipt {
+                        status: SCOPED_ERR_CAPACITY,
+                        module_tag: 0u64,
+                        source_tag: 0u64,
+                        leaves_tag: 0u64,
+                        reach_tag: 0u64,
+                        selected_direct_count: 0u64
+                    },
+                _ -> {
+                    compute_leaf_matches_loop(leaves, @scratch.unbound_reqs[..], unbound_count, 0u64, @mutable scratch.leaf_matches[..]);
+                    let n_st: u8 = check_nominees_prefix(nominees, @scratch.leaf_matches[..], leaves.length);
+                    transition n_st != SCOPED_OK {
+                        true ->
+                            VerifiedDirectProviderReceipt {
+                                status: n_st,
+                                module_tag: 0u64,
+                                source_tag: 0u64,
+                                leaves_tag: 0u64,
+                                reach_tag: 0u64,
+                                selected_direct_count: 0u64
+                            },
+                        _ -> {
+                            let v_st: u8 = validate_nominated_leaves_loop(
+                                nominees,
+                                leaves,
+                                boundaries,
+                                services,
+                                param_types,
+                                service_ceilings,
+                                sync_inv_service_ids,
+                                terminal_schemas,
+                                schema_methods,
+                                calling_apps,
+                                abis,
+                                abi_operands,
+                                abi_cb_formals,
+                                float_entries,
+                                0u64,
+                                @mutable scratch.sch_scratch
+                            );
+                            transition v_st != SCOPED_OK {
+                                true ->
+                                    VerifiedDirectProviderReceipt {
+                                        status: v_st,
+                                        module_tag: 0u64,
+                                        source_tag: 0u64,
+                                        leaves_tag: 0u64,
+                                        reach_tag: 0u64,
+                                        selected_direct_count: 0u64
+                                    },
+                                _ ->
+                                    VerifiedDirectProviderReceipt {
+                                        status: SCOPED_OK,
+                                        module_tag: module_tag,
+                                        source_tag: source_tag,
+                                        leaves_tag: leaves_tag,
+                                        reach_tag: reach_tag,
+                                        selected_direct_count: nominees.length
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_nominees_prefix_loop(
+    nominees: @[u64],
+    nom_pos: u64,
+    leaf_matches: @[bool],
+    leaf_count: u64,
+    leaf_pos: u64
+) -> u8
+    requires nom_pos <= nominees.length && leaf_count <= leaf_matches.length && leaf_pos <= leaf_count
+    terminates?
+{
+    transition leaf_pos < leaf_count {
+        true -> {
+            let nominated: bool = nom_pos < nominees.length && nominees[nom_pos] == leaf_pos;
+            let next_nom: u64 = match nominated {
+                true -> nom_pos + 1u64,
+                _ -> nom_pos
+            };
+            transition nominated != leaf_matches[leaf_pos] {
+                true -> SCOPED_ERR_NOMINEES_DIFFER,
+                _ -> check_nominees_prefix_loop(nominees, next_nom, leaf_matches, leaf_count, leaf_pos + 1u64)
+            }
+        },
+        _ ->
+            match nom_pos < nominees.length {
+                true -> SCOPED_ERR_NOMINEES_EXTRA,
+                _ -> SCOPED_OK
+            }
+    }
+}
+
+machine check_nominees_prefix(
+    nominees: @[u64],
+    leaf_matches: @[bool],
+    leaf_count: u64
+) -> u8
+    requires leaf_count <= leaf_matches.length
+    terminates?
+{
+    check_nominees_prefix_loop(nominees, 0u64, leaf_matches, leaf_count, 0u64)
+}
+
+public machine into_selection(
+    receipt: VerifiedDirectProviderReceipt,
+    module_tag: u64,
+    source_tag: u64,
+    leaves_tag: u64,
+    reach_tag: u64
+) -> u8 {
+    let ok: bool = receipt.status == SCOPED_OK && receipt.module_tag == module_tag && receipt.source_tag == source_tag && receipt.leaves_tag == leaves_tag
+        && receipt.reach_tag == reach_tag;
+    match ok {
+        true -> SCOPED_OK,
+        _ -> SCOPED_ERR_ATTACHMENT_MISMATCH
+    }
+}

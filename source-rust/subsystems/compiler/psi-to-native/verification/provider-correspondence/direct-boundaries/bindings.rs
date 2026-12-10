@@ -40,10 +40,10 @@ pub enum DirectBindingSource {
     CompilerCatalog,
 }
 
-impl TryFrom<terminal_psi::CheckedBoundaryExecution> for DirectBindingSource {
-    type Error = &'static str;
-
-    fn try_from(execution: terminal_psi::CheckedBoundaryExecution) -> Result<Self, Self::Error> {
+impl DirectBindingSource {
+    pub const fn from_execution(
+        execution: terminal_psi::CheckedBoundaryExecution,
+    ) -> Result<Self, &'static str> {
         use terminal_psi::CheckedBoundaryExecution;
         match execution {
             CheckedBoundaryExecution::Provider => Ok(Self::Provider),
@@ -51,6 +51,14 @@ impl TryFrom<terminal_psi::CheckedBoundaryExecution> for DirectBindingSource {
             | CheckedBoundaryExecution::NumericPrimitive => Ok(Self::CompilerCatalog),
             _ => Err("a direct native binding cannot supply this compiler-owned operation"),
         }
+    }
+}
+
+impl TryFrom<terminal_psi::CheckedBoundaryExecution> for DirectBindingSource {
+    type Error = &'static str;
+
+    fn try_from(execution: terminal_psi::CheckedBoundaryExecution) -> Result<Self, Self::Error> {
+        Self::from_execution(execution)
     }
 }
 
@@ -104,6 +112,14 @@ impl DirectBoundaryLeaf {
         module: &terminal_psi::TerminalModule,
         id: semantic_vocabulary::BoundaryMachineId,
     ) -> Result<&terminal_psi::TerminalServiceSchema, String> {
+        Self::declared_schema_with_abi(module, id, None)
+    }
+
+    fn declared_schema_with_abi<'module>(
+        module: &'module terminal_psi::TerminalModule,
+        id: semantic_vocabulary::BoundaryMachineId,
+        cached_abi: Option<&'module terminal_psi::CallingAbiDeclaration>,
+    ) -> Result<&'module terminal_psi::TerminalServiceSchema, String> {
         let boundary = module
             .boundary_machine(id)
             .ok_or("direct binding names an absent boundary")?;
@@ -130,7 +146,10 @@ impl DirectBoundaryLeaf {
             return Err("direct foreign requirement has no unique service application".into());
         };
         let schema = module.service_schema(boundary.owner.identity(), service.identity)?;
-        let abi = Self::declared_calling_abi(module, id)?;
+        let abi = match cached_abi {
+            Some(abi) => abi,
+            None => Self::declared_calling_abi(module, id)?,
+        };
         let requirement = module
             .identities
             .text(abi.requirement_identity)
@@ -165,16 +184,15 @@ impl DirectBoundaryLeaf {
         {
             return Err("plain binding changes its target or invents a named provider".into());
         }
+        let requirement_text = self
+            .plan
+            .identities
+            .text(self.plan.rows[0].requirement_identity);
         let mut receipts = evaluated.iter().filter(|row| {
             row.target().target_name() == self.plan.target
                 && row.receipt().producer_package().is_some()
                 && row.receipt().build_origin().is_some_and(|origin| {
-                    identities.text(origin.requirement_identity)
-                        == Some(
-                            self.plan
-                                .identities
-                                .text(self.plan.rows[0].requirement_identity),
-                        )
+                    identities.text(origin.requirement_identity) == Some(requirement_text)
                 })
         });
         let (Some(receipt), None) = (receipts.next(), receipts.next()) else {
@@ -548,15 +566,12 @@ impl DirectBoundaryLeaf {
         if numeric {
             return Ok(boundary);
         }
-        if let Some(terminal_psi::CheckedBoundaryExecution::HostedPrimitive {
+        if let terminal_psi::CheckedBoundaryExecution::HostedPrimitive {
             operation,
             requirement,
-        }) = boundary
-            .declaration
-            .as_ref()
-            .map(|declaration| &declaration.execution)
+        } = execution
         {
-            let expected = schemas::hosted_requirement_schema(module, *operation, *requirement)?;
+            let expected = schemas::hosted_requirement_schema(module, operation, requirement)?;
             let execution = match operation {
                 language_core::sealed_intrinsics::HostedOperation::ProcessExit => {
                     native_intrinsics::CompilerIntrinsicExecutionIdentity::HostedExitProcessI32
@@ -570,6 +585,7 @@ impl DirectBoundaryLeaf {
             }
             return Ok(boundary);
         }
+        let mut cached_declaration = None;
         if let Some(signature) = self.plan.rows[0].calling_signature {
             let declaration = Self::declared_calling_abi(module, boundary.id)?;
             if signature != declaration.id
@@ -578,10 +594,14 @@ impl DirectBoundaryLeaf {
             {
                 return Err("direct selected ABI changes its bound original declaration".into());
             }
+            cached_declaration = Some(declaration);
         }
         if boundary.kind == semantic_vocabulary::BoundaryRequirementKind::Trait {
-            let schema = Self::declared_schema(module, boundary.id)?;
-            let declaration = Self::declared_calling_abi(module, boundary.id)?;
+            let declaration = match cached_declaration {
+                Some(declaration) => declaration,
+                None => Self::declared_calling_abi(module, boundary.id)?,
+            };
+            let schema = Self::declared_schema_with_abi(module, boundary.id, Some(declaration))?;
             let requirement = module
                 .identities
                 .text(declaration.requirement_identity)

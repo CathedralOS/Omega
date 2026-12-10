@@ -1,0 +1,676 @@
+use schemas.omg as sch;
+use bindings.omg as bnd;
+use scoped_selection.omg as sc;
+
+public data Trap [copy] {}
+
+public data DirectBoundariesTestBufs {
+    scoped_scratch: |sc|::ScopedSelectionScratch;
+    out_schemas: [|sch|::ProjectedServiceSchema; 16];
+}
+
+public trait DirectBoundariesTests {
+    machine run(
+        bufs: @mutable DirectBoundariesTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data DirectBoundariesTestFn = machine(bufs: @mutable DirectBoundariesTestBufs) crashes? Trap terminates?;
+
+public machine with_direct_boundaries_bufs<const Test: DirectBoundariesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: DirectBoundariesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: DirectBindingSource refuses compiler-owned operations (mirrors bindings.rs test).
+machine test_direct_binding_source_refuses_compiler_operations(
+    bufs: @mutable DirectBoundariesTestBufs
+)
+    satisfies DirectBoundariesTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_PROVIDER) == |bnd|::SOURCE_PROVIDER);
+    require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_HOSTED_PRIMITIVE) == |bnd|::SOURCE_COMPILER_CATALOG);
+    require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_NUMERIC_PRIMITIVE) == |bnd|::SOURCE_COMPILER_CATALOG);
+    require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_ACCESS_MOVE_OUT) == |bnd|::SOURCE_ERR_COMPILER_OWNED);
+    require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_OTHER_COMPILER) == |bnd|::SOURCE_ERR_COMPILER_OWNED);
+    require_true(bufs.out_schemas.length == 16u64);
+}
+
+// Test 2: Scoped selection nominees and receipt attachment custody (mirrors scoped_selection.rs tests).
+machine test_scoped_selection_nominees_and_receipt_custody(
+    bufs: @mutable DirectBoundariesTestBufs
+)
+    satisfies DirectBoundariesTests::run
+    crashes? Trap
+    terminates?
+{
+    let matches: [bool; 4] = [false, true, false, true];
+    let ok_nom: [u64; 2] = [1u64, 3u64];
+    let st_ok: u8 = |sc|::check_nominees(@ok_nom[..], @matches[..]);
+    require_true(st_ok == |sc|::SCOPED_OK);
+
+    let empty_nom: [u64; 0] = [];
+    let no_matches: [bool; 2] = [false, false];
+    let st_empty: u8 = |sc|::check_nominees(@empty_nom[..], @no_matches[..]);
+    require_true(st_empty == |sc|::SCOPED_OK);
+
+    let bad1: [u64; 1] = [1u64];
+    let bad2: [u64; 3] = [1u64, 2u64, 3u64];
+    let bad3: [u64; 3] = [1u64, 1u64, 3u64];
+    let bad4: [u64; 2] = [3u64, 1u64];
+    let bad5: [u64; 3] = [1u64, 3u64, 4u64];
+    let r1: u8 = |sc|::check_nominees(@bad1[..], @matches[..]);
+    let r2: u8 = |sc|::check_nominees(@bad2[..], @matches[..]);
+    let r3: u8 = |sc|::check_nominees(@bad3[..], @matches[..]);
+    let r4: u8 = |sc|::check_nominees(@bad4[..], @matches[..]);
+    let r5: u8 = |sc|::check_nominees(@bad5[..], @matches[..]);
+    require_true(r1 == |sc|::SCOPED_ERR_NOMINEES_DIFFER);
+    require_true(r2 == |sc|::SCOPED_ERR_NOMINEES_DIFFER);
+    require_true(r3 == |sc|::SCOPED_ERR_NOMINEES_DIFFER);
+    require_true(r4 == |sc|::SCOPED_ERR_NOMINEES_DIFFER);
+    require_true(r5 == |sc|::SCOPED_ERR_NOMINEES_EXTRA);
+
+    // Empty module receipt cannot attach to another program, selection, leaves, or reach.
+    let empty_b: [|sch|::BoundaryDeclInput; 0] = [];
+    let empty_s: [|sch|::ServiceDeclInput; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_ts: [|bnd|::TerminalServiceSchemaSpec; 0] = [];
+    let empty_sm: [|bnd|::SchemaMethodEntry; 0] = [];
+    let empty_ca: [|bnd|::CallingAppEntry; 0] = [];
+    let empty_abi: [|bnd|::CallingAbiSpec; 0] = [];
+    let empty_fe: [|bnd|::FloatTargetEntry; 0] = [];
+    let empty_leaves: [|bnd|::DirectBoundaryLeafSpec; 0] = [];
+
+    let rcpt: |sc|::VerifiedDirectProviderReceipt = |sc|::verify_direct_provider_selection(
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_ts[..],
+        @empty_sm[..],
+        @empty_ca[..],
+        @empty_abi[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_fe[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_leaves[..],
+        @empty_nom[..],
+        @mutable bufs.scoped_scratch
+    );
+    require_true(rcpt.status == |sc|::SCOPED_OK);
+    require_true(|sc|::into_selection(rcpt, 10u64, 20u64, 30u64, 40u64) == |sc|::SCOPED_OK);
+    require_true(|sc|::into_selection(rcpt, 11u64, 20u64, 30u64, 40u64) == |sc|::SCOPED_ERR_ATTACHMENT_MISMATCH);
+    require_true(|sc|::into_selection(rcpt, 10u64, 21u64, 30u64, 40u64) == |sc|::SCOPED_ERR_ATTACHMENT_MISMATCH);
+    require_true(|sc|::into_selection(rcpt, 10u64, 20u64, 31u64, 40u64) == |sc|::SCOPED_ERR_ATTACHMENT_MISMATCH);
+    require_true(|sc|::into_selection(rcpt, 10u64, 20u64, 30u64, 41u64) == |sc|::SCOPED_ERR_ATTACHMENT_MISMATCH);
+
+    let extra_nom: [u64; 1] = [0u64];
+    let bad_rcpt: |sc|::VerifiedDirectProviderReceipt = |sc|::verify_direct_provider_selection(
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_ts[..],
+        @empty_sm[..],
+        @empty_ca[..],
+        @empty_abi[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_fe[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_leaves[..],
+        @extra_nom[..],
+        @mutable bufs.scoped_scratch
+    );
+    require_true(bad_rcpt.status == |sc|::SCOPED_ERR_NOMINEES_EXTRA);
+}
+
+// Test 3: Hosted & numeric compiler primitive schema projection and deduplication.
+machine test_compiler_primitive_schemas(
+    bufs: @mutable DirectBoundariesTestBufs
+)
+    satisfies DirectBoundariesTests::run
+    crashes? Trap
+    terminates?
+{
+    let services: [|sch|::ServiceDeclInput; 2] = [
+        |sch|::ServiceDeclInput { id: 1u64, identity_id: 500u64, parents_len: 0u64 },
+        |sch|::ServiceDeclInput { id: 2u64, identity_id: 501u64, parents_len: 1u64 }
+    ];
+    let param_types: [u64; 2] = [601u64, 602u64];
+    let ceilings: [u64; 2] = [1u64, 1u64];
+    let sync_svcs: [u64; 0] = [];
+    let boundaries: [|sch|::BoundaryDeclInput; 3] = [
+        |sch|::BoundaryDeclInput {
+            id: 10u64,
+            kind: |sch|::BKIND_TRAIT,
+            role: |sch|::BROLE_CALLABLE,
+            identity_id: 700u64,
+            owner_id: 500u64,
+            has_declaration: true,
+            execution_kind: |sch|::EXEC_HOSTED_PRIMITIVE,
+            hosted_op: |sch|::HOSTED_OP_PROCESS_EXIT,
+            hosted_requirement_id: 10u64,
+            has_numeric_intrinsic: false,
+            numeric_intrinsic_id: 0u64,
+            numeric_owner_id: 0u64,
+            numeric_method_id: 0u64,
+            numeric_valid: false,
+            source_semantic_decl_id: 800u64,
+            source_machine_id: 801u64,
+            source_callable_id: 802u64,
+            has_owning_service: true,
+            owning_service_id: 1u64,
+            has_contract_obligations: false,
+            unconditional_termination: true,
+            has_method_arguments: false,
+            method_argument_count: 0u64,
+            has_specialization: false,
+            parameter_order_len: 1u64,
+            param_types_start: 0u64,
+            param_types_len: 1u64,
+            result_type_id: 602u64,
+            result_is_unit: true,
+            completion_tag: 1u8,
+            may_suspend: false,
+            may_block: false,
+            service_ceiling_start: 0u64,
+            service_ceiling_len: 2u64,
+            has_envelope: true,
+            sync_inv_start: 0u64,
+            sync_inv_len: 0u64,
+            memberships_valid: true
+        },
+        // Duplicate hosted requirement pointing at boundary 10 -> deduplicated.
+        |sch|::BoundaryDeclInput {
+            id: 11u64,
+            kind: |sch|::BKIND_TRAIT,
+            role: |sch|::BROLE_CALLABLE,
+            identity_id: 700u64,
+            owner_id: 500u64,
+            has_declaration: true,
+            execution_kind: |sch|::EXEC_HOSTED_PRIMITIVE,
+            hosted_op: |sch|::HOSTED_OP_PROCESS_EXIT,
+            hosted_requirement_id: 10u64,
+            has_numeric_intrinsic: false,
+            numeric_intrinsic_id: 0u64,
+            numeric_owner_id: 0u64,
+            numeric_method_id: 0u64,
+            numeric_valid: false,
+            source_semantic_decl_id: 800u64,
+            source_machine_id: 801u64,
+            source_callable_id: 802u64,
+            has_owning_service: true,
+            owning_service_id: 1u64,
+            has_contract_obligations: false,
+            unconditional_termination: true,
+            has_method_arguments: false,
+            method_argument_count: 0u64,
+            has_specialization: false,
+            parameter_order_len: 1u64,
+            param_types_start: 0u64,
+            param_types_len: 1u64,
+            result_type_id: 602u64,
+            result_is_unit: true,
+            completion_tag: 1u8,
+            may_suspend: false,
+            may_block: false,
+            service_ceiling_start: 0u64,
+            service_ceiling_len: 0u64,
+            has_envelope: true,
+            sync_inv_start: 0u64,
+            sync_inv_len: 0u64,
+            memberships_valid: true
+        },
+        // Numeric operator boundary.
+        |sch|::BoundaryDeclInput {
+            id: 20u64,
+            kind: |sch|::BKIND_OPERATOR,
+            role: |sch|::BROLE_CALLABLE,
+            identity_id: 720u64,
+            owner_id: 720u64,
+            has_declaration: true,
+            execution_kind: |sch|::EXEC_NUMERIC_PRIMITIVE,
+            hosted_op: 0u8,
+            hosted_requirement_id: 0u64,
+            has_numeric_intrinsic: true,
+            numeric_intrinsic_id: 901u64,
+            numeric_owner_id: 720u64,
+            numeric_method_id: 721u64,
+            numeric_valid: true,
+            source_semantic_decl_id: 820u64,
+            source_machine_id: 821u64,
+            source_callable_id: 822u64,
+            has_owning_service: false,
+            owning_service_id: 0u64,
+            has_contract_obligations: false,
+            unconditional_termination: true,
+            has_method_arguments: false,
+            method_argument_count: 0u64,
+            has_specialization: false,
+            parameter_order_len: 2u64,
+            param_types_start: 0u64,
+            param_types_len: 2u64,
+            result_type_id: 601u64,
+            result_is_unit: false,
+            completion_tag: 0u8,
+            may_suspend: false,
+            may_block: false,
+            service_ceiling_start: 0u64,
+            service_ceiling_len: 0u64,
+            has_envelope: true,
+            sync_inv_start: 0u64,
+            sync_inv_len: 0u64,
+            memberships_valid: true
+        }
+    ];
+
+    mutable out_count: u64 = 0u64;
+    let st: u8 = |sch|::compiler_primitive_schemas(
+        @boundaries[..],
+        @services[..],
+        @param_types[..],
+        @ceilings[..],
+        @sync_svcs[..],
+        @mutable bufs.scoped_scratch.sch_scratch,
+        @mutable bufs.out_schemas[..],
+        @mutable out_count
+    );
+    require_true(st == |sch|::SCH_OK);
+    require_true(out_count == 2u64);
+    require_true(bufs.out_schemas[0u64].method_name_id == |sch|::ID_METHOD_EXIT_PROCESS);
+    require_true(bufs.out_schemas[0u64].service_reach_count == 1u64);
+    require_true(bufs.out_schemas[1u64].method_name_id == |sch|::ID_METHOD_REALIZE);
+    require_true(bufs.out_schemas[1u64].has_result);
+
+    // Unsupported hosted op rejected.
+    let bad_op: |sch|::SchemaProjectResult = |sch|::hosted_requirement_schema(
+        @boundaries[..],
+        @services[..],
+        @param_types[..],
+        @ceilings[..],
+        @sync_svcs[..],
+        |sch|::HOSTED_OP_OTHER,
+        10u64,
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(bad_op.status == |sch|::SCH_ERR_UNSUPPORTED_HOSTED_OP);
+}
+
+// Test 4: Calling ABI operands, declared schema, calling custody, bind_to_terminal,
+// plain execution verification, and numeric checked-machine/catalog verification.
+machine test_direct_leaf_custody_binding_and_plain_execution(
+    bufs: @mutable DirectBoundariesTestBufs
+)
+    satisfies DirectBoundariesTests::run
+    crashes? Trap
+    terminates?
+{
+    let services: [|sch|::ServiceDeclInput; 1] = [|sch|::ServiceDeclInput { id: 1u64, identity_id: 500u64, parents_len: 0u64 }];
+    let param_types: [u64; 1] = [601u64];
+    let empty_u64: [u64; 0] = [];
+    let boundaries: [|sch|::BoundaryDeclInput; 2] = [
+        // Boundary 1: ordinary checked trait foreign requirement.
+        |sch|::BoundaryDeclInput {
+            id: 1u64,
+            kind: |sch|::BKIND_TRAIT,
+            role: |sch|::BROLE_CALLABLE,
+            identity_id: 3001u64,
+            owner_id: 500u64,
+            has_declaration: true,
+            execution_kind: |sch|::EXEC_PROVIDER,
+            hosted_op: 0u8,
+            hosted_requirement_id: 0u64,
+            has_numeric_intrinsic: false,
+            numeric_intrinsic_id: 0u64,
+            numeric_owner_id: 0u64,
+            numeric_method_id: 0u64,
+            numeric_valid: false,
+            source_semantic_decl_id: 4001u64,
+            source_machine_id: 4002u64,
+            source_callable_id: 4003u64,
+            has_owning_service: true,
+            owning_service_id: 1u64,
+            has_contract_obligations: false,
+            unconditional_termination: true,
+            has_method_arguments: true,
+            method_argument_count: 2u64,
+            has_specialization: false,
+            parameter_order_len: 1u64,
+            param_types_start: 0u64,
+            param_types_len: 1u64,
+            result_type_id: 601u64,
+            result_is_unit: false,
+            completion_tag: 0u8,
+            may_suspend: false,
+            may_block: false,
+            service_ceiling_start: 0u64,
+            service_ceiling_len: 0u64,
+            has_envelope: true,
+            sync_inv_start: 0u64,
+            sync_inv_len: 0u64,
+            memberships_valid: true
+        },
+        // Boundary 2: numeric primitive.
+        |sch|::BoundaryDeclInput {
+            id: 2u64,
+            kind: |sch|::BKIND_OPERATOR,
+            role: |sch|::BROLE_CALLABLE,
+            identity_id: 3002u64,
+            owner_id: 3002u64,
+            has_declaration: true,
+            execution_kind: |sch|::EXEC_NUMERIC_PRIMITIVE,
+            hosted_op: 0u8,
+            hosted_requirement_id: 0u64,
+            has_numeric_intrinsic: true,
+            numeric_intrinsic_id: 901u64,
+            numeric_owner_id: 3002u64,
+            numeric_method_id: 3003u64,
+            numeric_valid: true,
+            source_semantic_decl_id: 4010u64,
+            source_machine_id: 4011u64,
+            source_callable_id: 4012u64,
+            has_owning_service: false,
+            owning_service_id: 0u64,
+            has_contract_obligations: false,
+            unconditional_termination: true,
+            has_method_arguments: false,
+            method_argument_count: 0u64,
+            has_specialization: false,
+            parameter_order_len: 1u64,
+            param_types_start: 0u64,
+            param_types_len: 1u64,
+            result_type_id: 601u64,
+            result_is_unit: false,
+            completion_tag: 0u8,
+            may_suspend: false,
+            may_block: false,
+            service_ceiling_start: 0u64,
+            service_ceiling_len: 0u64,
+            has_envelope: true,
+            sync_inv_start: 0u64,
+            sync_inv_len: 0u64,
+            memberships_valid: true
+        }
+    ];
+    let abi_operands: [u64; 1] = [0u64];
+    let abi_cb_formals: [u64; 1] = [1u64];
+    let abis: [|bnd|::CallingAbiSpec; 1] = [|bnd|::CallingAbiSpec { boundary_id: 1u64, abi_id: 77u64, requirement_identity: 3000u64, matches_declaration: true, operands_start: 0u64, operands_len: 1u64, callback_formals_start: 0u64, callback_formals_len: 1u64 }];
+    let terminal_schemas: [|bnd|::TerminalServiceSchemaSpec; 1] = [|bnd|::TerminalServiceSchemaSpec { owner_id: 500u64, service_identity_id: 500u64, surface_digest: 5555u64, methods_start: 0u64, methods_len: 1u64 }];
+    let schema_methods: [|bnd|::SchemaMethodEntry; 2] = [
+        |bnd|::SchemaMethodEntry { requirement_identity: 3000u64, contract_digest: 8888u64 },
+        |bnd|::SchemaMethodEntry { requirement_identity: 3002u64, contract_digest: 8889u64 }
+    ];
+    let calling_apps: [|bnd|::CallingAppEntry; 1] = [|bnd|::CallingAppEntry { abi_id: 77u64, requirement_identity: 3000u64, report_fingerprint: 999u64, commitment: 12345u64, recomputed_commitment: 12345u64 }];
+    let evaluated: [|bnd|::EvaluatedReceiptSpec; 1] = [|bnd|::EvaluatedReceiptSpec { target_id: 10u64, has_producer_package: true, producer_valid: true, has_build_origin: true, origin_requirement_id: 3001u64, provider_binding_digest: 4444u64, mechanism_kind: |bnd|::EXT_MECH_SYSCALL, mechanism_value: 42u64 }];
+
+    // declared_calling_abi accepts ordinal 0 in operands + ordinal 1 as callback formal;
+    // omitting callback formal refuses!
+    let abi_ok: |bnd|::LookupResult = |bnd|::declared_calling_abi(@boundaries[..], @abis[..], @abi_operands[..], @abi_cb_formals[..], 1u64);
+    require_true(abi_ok.status == |bnd|::DB_OK);
+    let abi_missing_cb: |bnd|::LookupResult = |bnd|::declared_calling_abi(@boundaries[..], @abis[..], @abi_operands[..], @empty_u64[..], 1u64);
+    require_true(abi_missing_cb.status == |bnd|::DB_ERR_OMITTED_STATIC_OPERAND);
+
+    // declared_schema succeeds on ordinary checked trait boundary.
+    let sch_ok: |bnd|::LookupResult = |bnd|::declared_schema(
+        @boundaries[..],
+        @services[..],
+        @terminal_schemas[..],
+        @schema_methods[..],
+        @abis[..],
+        @abi_operands[..],
+        @abi_cb_formals[..],
+        1u64
+    );
+    require_true(sch_ok.status == |bnd|::DB_OK);
+
+    // Plain foreign leaf: bind_to_terminal rebinds route from 2999 -> 3001 and validates plain execution!
+    mutable foreign_leaf: |bnd|::DirectBoundaryLeafSpec = |bnd|::DirectBoundaryLeafSpec {
+        declaration_identity: 4001u64,
+        callable_identity: 4003u64,
+        satisfied_requirement_identity: 3000u64,
+        satisfied_schema_digest: 5555u64,
+        satisfied_schema_valid: true,
+        satisfied_methods_start: 0u64,
+        satisfied_methods_len: 1u64,
+        satisfied_calling_start: 0u64,
+        satisfied_calling_len: 1u64,
+        target_id: 10u64,
+        has_provider_declaration: false,
+        provider_declaration_id: 0u64,
+        provider_type_id: 0u64,
+        origin_package_key: 0u64,
+        row_count: 1u64,
+        row_requirement_identity: 2999u64,
+        row_declared_requirement_identity: 3000u64,
+        has_row_calling_signature: true,
+        row_calling_signature: 77u64,
+        row_binding_kind: |bnd|::ROW_BIND_OTHER,
+        row_binding_digest: 4444u64,
+        row_machine_identity: 0u64,
+        row_machine_package_key: 0u64,
+        plan_method_count: 1u64,
+        plan_method_req_id: 3000u64,
+        plan_method_contract_digest: 8888u64,
+        plan_trait_name_id: 2999u64,
+        plan_has_receivers: false,
+        plan_has_calling_apps: false,
+        plan_has_original_coord: true,
+        float_realization_kind: |bnd|::FLOAT_REAL_NONE,
+        execution_kind: |bnd|::LEAF_EXEC_FOREIGN_OK,
+        foreign_target_id: 10u64,
+        foreign_provider_type_id: 0u64,
+        foreign_trait_name_id: 2999u64,
+        foreign_requirement_id: 2999u64,
+        foreign_mechanism_kind: |bnd|::EXT_MECH_SYSCALL,
+        foreign_mechanism_value: 42u64,
+        foreign_calling_start: 0u64,
+        foreign_calling_len: 1u64,
+        has_intrinsic_id: false,
+        intrinsic_id: 0u64,
+        checked_provider_decl_id: 0u64,
+        checked_provider_id: 0u64,
+        checked_machine_id: 0u64
+    };
+    let empty_fe: [|bnd|::FloatTargetEntry; 0] = [];
+    let bind_res: |bnd|::BindToTerminalResult = |bnd|::bind_to_terminal(
+        @mutable foreign_leaf,
+        @boundaries[..],
+        @services[..],
+        @param_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @terminal_schemas[..],
+        @schema_methods[..],
+        @calling_apps[..],
+        @abis[..],
+        @abi_operands[..],
+        @abi_cb_formals[..],
+        @empty_fe[..],
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(bind_res.status == |bnd|::DB_OK);
+    require_true(bind_res.bound);
+    require_true(foreign_leaf.row_requirement_identity == 3001u64);
+
+    let plain_ok: |bnd|::LookupResult = |bnd|::validate_plain_execution(
+        foreign_leaf,
+        @boundaries[..],
+        @services[..],
+        @param_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @terminal_schemas[..],
+        @schema_methods[..],
+        @calling_apps[..],
+        @abis[..],
+        @abi_operands[..],
+        @abi_cb_formals[..],
+        @empty_fe[..],
+        @evaluated[..],
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(plain_ok.status == |bnd|::DB_OK);
+
+    // Tampering with mechanism value rejects with DB_ERR_MECHANISM_DRIFT.
+    mutable bad_mech_leaf: |bnd|::DirectBoundaryLeafSpec = foreign_leaf;
+    bad_mech_leaf.foreign_mechanism_value = 99u64;
+    let plain_bad: |bnd|::LookupResult = |bnd|::validate_plain_execution(
+        bad_mech_leaf,
+        @boundaries[..],
+        @services[..],
+        @param_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @terminal_schemas[..],
+        @schema_methods[..],
+        @calling_apps[..],
+        @abis[..],
+        @abi_operands[..],
+        @abi_cb_formals[..],
+        @empty_fe[..],
+        @evaluated[..],
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(plain_bad.status == |bnd|::DB_ERR_MECHANISM_DRIFT);
+
+    // Numeric leaf checked-machine realization verification.
+    let num_sch: |sch|::SchemaProjectResult = |sch|::numeric_requirement_schema(
+        boundaries[1u64],
+        @services[..],
+        @param_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(num_sch.status == |sch|::SCH_OK);
+    let float_entries: [|bnd|::FloatTargetEntry; 1] = [|bnd|::FloatTargetEntry { target_id: 10u64, route_id: 3002u64, realization_kind: |bnd|::FLOAT_REAL_CHECKED_MACHINE, machine_name_id: 6001u64, cand_boundary_id: 2u64, cand_provider_decl_id: 6010u64, cand_provider_id: 6011u64, cand_machine_id: 6012u64, cand_package_key: 777u64 }];
+    let num_leaf: |bnd|::DirectBoundaryLeafSpec = |bnd|::DirectBoundaryLeafSpec {
+        declaration_identity: 4010u64,
+        callable_identity: 4012u64,
+        satisfied_requirement_identity: 3002u64,
+        satisfied_schema_digest: num_sch.schema.schema_fingerprint,
+        satisfied_schema_valid: true,
+        satisfied_methods_start: 1u64,
+        satisfied_methods_len: 1u64,
+        satisfied_calling_start: 0u64,
+        satisfied_calling_len: 0u64,
+        target_id: 10u64,
+        has_provider_declaration: true,
+        provider_declaration_id: 6010u64,
+        provider_type_id: 6011u64,
+        origin_package_key: 777u64,
+        row_count: 1u64,
+        row_requirement_identity: 3002u64,
+        row_declared_requirement_identity: 3002u64,
+        has_row_calling_signature: false,
+        row_calling_signature: 0u64,
+        row_binding_kind: |bnd|::ROW_BIND_CHECKED_ADAPTER,
+        row_binding_digest: 0u64,
+        row_machine_identity: 6012u64,
+        row_machine_package_key: 777u64,
+        plan_method_count: 1u64,
+        plan_method_req_id: 3002u64,
+        plan_method_contract_digest: 8889u64,
+        plan_trait_name_id: 3002u64,
+        plan_has_receivers: false,
+        plan_has_calling_apps: false,
+        plan_has_original_coord: true,
+        float_realization_kind: |bnd|::FLOAT_REAL_CHECKED_MACHINE,
+        execution_kind: |bnd|::LEAF_EXEC_CHECKED_MACHINE,
+        foreign_target_id: 0u64,
+        foreign_provider_type_id: 0u64,
+        foreign_trait_name_id: 0u64,
+        foreign_requirement_id: 0u64,
+        foreign_mechanism_kind: 0u8,
+        foreign_mechanism_value: 0u64,
+        foreign_calling_start: 0u64,
+        foreign_calling_len: 0u64,
+        has_intrinsic_id: false,
+        intrinsic_id: 0u64,
+        checked_provider_decl_id: 6010u64,
+        checked_provider_id: 6011u64,
+        checked_machine_id: 6012u64
+    };
+    let num_ok: |bnd|::LookupResult = |bnd|::bound_calling_declaration(
+        num_leaf,
+        @boundaries[..],
+        @services[..],
+        @param_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @terminal_schemas[..],
+        @schema_methods[..],
+        @calling_apps[..],
+        @abis[..],
+        @abi_operands[..],
+        @abi_cb_formals[..],
+        @float_entries[..],
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(num_ok.status == |bnd|::DB_OK);
+
+    // Scoped selection nominating both leaves when boundaries 1 & 2 are reached and unbound succeeds!
+    let leaves: [|bnd|::DirectBoundaryLeafSpec; 2] = [foreign_leaf, num_leaf];
+    let reached_ids: [u64; 2] = [1u64, 2u64];
+    let noms: [u64; 2] = [0u64, 1u64];
+    let scoped_ok: |sc|::VerifiedDirectProviderReceipt = |sc|::verify_direct_provider_selection(
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        @boundaries[..],
+        @services[..],
+        @param_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @terminal_schemas[..],
+        @schema_methods[..],
+        @calling_apps[..],
+        @abis[..],
+        @abi_operands[..],
+        @abi_cb_formals[..],
+        @float_entries[..],
+        @reached_ids[..],
+        @empty_u64[..],
+        @leaves[..],
+        @noms[..],
+        @mutable bufs.scoped_scratch
+    );
+    require_true(scoped_ok.status == |sc|::SCOPED_OK);
+    require_true(scoped_ok.selected_direct_count == 2u64);
+}

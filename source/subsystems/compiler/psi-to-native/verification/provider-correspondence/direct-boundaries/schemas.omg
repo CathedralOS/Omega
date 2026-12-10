@@ -1,0 +1,717 @@
+// Direct primitive schema projection for hosted and numeric boundaries.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence/direct-boundaries/schemas.rs` 1:1.
+
+public const EXEC_PROVIDER: u8 = 0u8;
+public const EXEC_HOSTED_PRIMITIVE: u8 = 1u8;
+public const EXEC_NUMERIC_PRIMITIVE: u8 = 2u8;
+public const EXEC_ACCESS_MOVE_OUT: u8 = 3u8;
+public const EXEC_OTHER_COMPILER: u8 = 4u8;
+
+public const HOSTED_OP_PROCESS_EXIT: u8 = 1u8;
+public const HOSTED_OP_OTHER: u8 = 2u8;
+
+public const BKIND_MACHINE: u8 = 0u8;
+public const BKIND_TRAIT: u8 = 1u8;
+public const BKIND_OPERATOR: u8 = 2u8;
+
+public const BROLE_CALLABLE: u8 = 0u8;
+public const BROLE_OTHER: u8 = 1u8;
+
+public const SCH_OK: u8 = 0u8;
+public const SCH_ERR_NO_REQUIREMENT: u8 = 1u8;
+public const SCH_ERR_NO_DECLARATION: u8 = 2u8;
+public const SCH_ERR_UNSUPPORTED_HOSTED_OP: u8 = 3u8;
+public const SCH_ERR_INCOMPLETE_CONTRACT: u8 = 4u8;
+public const SCH_ERR_NO_OWNING_SERVICE: u8 = 5u8;
+public const SCH_ERR_INHERITED_SERVICE: u8 = 6u8;
+public const SCH_ERR_MISSING_IDENTITY: u8 = 7u8;
+public const SCH_ERR_MISSING_SERVICE: u8 = 8u8;
+public const SCH_ERR_MISSING_ENVELOPE: u8 = 9u8;
+public const SCH_ERR_INVALID_NUMERIC: u8 = 10u8;
+public const SCH_ERR_CAPACITY: u8 = 11u8;
+
+public const ID_METHOD_EXIT_PROCESS: u64 = 9001u64;
+public const ID_METHOD_REALIZE: u64 = 9002u64;
+
+public data BoundaryDeclInput [copy] {
+    id: u64;
+    kind: u8;
+    role: u8;
+    identity_id: u64;
+    owner_id: u64;
+    has_declaration: bool;
+    execution_kind: u8;
+    hosted_op: u8;
+    hosted_requirement_id: u64;
+    has_numeric_intrinsic: bool;
+    numeric_intrinsic_id: u64;
+    numeric_owner_id: u64;
+    numeric_method_id: u64;
+    numeric_valid: bool;
+    source_semantic_decl_id: u64;
+    source_machine_id: u64;
+    source_callable_id: u64;
+    has_owning_service: bool;
+    owning_service_id: u64;
+    has_contract_obligations: bool;
+    unconditional_termination: bool;
+    has_method_arguments: bool;
+    method_argument_count: u64;
+    has_specialization: bool;
+    parameter_order_len: u64;
+    param_types_start: u64;
+    param_types_len: u64;
+    result_type_id: u64;
+    result_is_unit: bool;
+    completion_tag: u8;
+    may_suspend: bool;
+    may_block: bool;
+    service_ceiling_start: u64;
+    service_ceiling_len: u64;
+    has_envelope: bool;
+    sync_inv_start: u64;
+    sync_inv_len: u64;
+    memberships_valid: bool;
+}
+
+public data ServiceDeclInput [copy] {
+    id: u64;
+    identity_id: u64;
+    parents_len: u64;
+}
+
+public data ProjectedServiceSchema [copy] {
+    requirement_boundary_id: u64;
+    trait_name_id: u64;
+    method_name_id: u64;
+    requirement_owner_id: u64;
+    requirement_identity: u64;
+    parameter_count: u64;
+    has_result: bool;
+    result_type_id: u64;
+    has_receiver_app: bool;
+    completion_tag: u8;
+    may_suspend: bool;
+    may_block: bool;
+    terminates_guarantee: bool;
+    service_reach_count: u64;
+    sync_inv_count: u64;
+    schema_fingerprint: u64;
+}
+
+public data SchemaProjectResult [copy] {
+    status: u8;
+    schema: ProjectedServiceSchema;
+}
+
+public machine empty_projected_schema(
+) -> ProjectedServiceSchema {
+    ProjectedServiceSchema {
+        requirement_boundary_id: 0u64,
+        trait_name_id: 0u64,
+        method_name_id: 0u64,
+        requirement_owner_id: 0u64,
+        requirement_identity: 0u64,
+        parameter_count: 0u64,
+        has_result: false,
+        result_type_id: 0u64,
+        has_receiver_app: false,
+        completion_tag: 0u8,
+        may_suspend: false,
+        may_block: false,
+        terminates_guarantee: false,
+        service_reach_count: 0u64,
+        sync_inv_count: 0u64,
+        schema_fingerprint: 0u64
+    }
+}
+
+public machine sch_err(
+    status: u8
+) -> SchemaProjectResult {
+    SchemaProjectResult { status: status, schema: empty_projected_schema() }
+}
+
+machine find_boundary_loop(
+    boundaries: @[BoundaryDeclInput],
+    id: u64,
+    i: u64
+) -> u64
+    requires i <= boundaries.length
+    terminates?
+{
+    transition i < boundaries.length {
+        true -> {
+            transition boundaries[i].id == id {
+                true -> i,
+                _ -> find_boundary_loop(boundaries, id, i + 1u64)
+            }
+        },
+        _ -> boundaries.length
+    }
+}
+
+machine find_service_loop(
+    services: @[ServiceDeclInput],
+    id: u64,
+    i: u64
+) -> u64
+    requires i <= services.length
+    terminates?
+{
+    transition i < services.length {
+        true -> {
+            transition services[i].id == id {
+                true -> i,
+                _ -> find_service_loop(services, id, i + 1u64)
+            }
+        },
+        _ -> services.length
+    }
+}
+
+machine check_param_types_nonempty_loop(
+    param_types: @[u64],
+    start: u64,
+    len: u64,
+    i: u64
+) -> bool
+    requires start <= param_types.length && len <= param_types.length - start && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            transition param_types[start + i] == 0u64 {
+                true -> false,
+                _ -> check_param_types_nonempty_loop(param_types, start, len, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine shift_u64_right(
+    arr: @mutable [u64],
+    pos: u64,
+    target: u64
+)
+    requires pos < arr.length && target <= pos
+    terminates?
+{
+    transition pos > target {
+        true -> {
+            arr[pos] = arr[pos - 1u64];
+            shift_u64_right(arr, pos - 1u64, target)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine insert_sorted_unique_u64(
+    arr: @mutable [u64],
+    count: @mutable u64,
+    val: u64,
+    i: u64
+) -> u8
+    terminates?
+{
+    let n: u64 = $count;
+    transition n > arr.length || i > n {
+        true -> SCH_ERR_CAPACITY,
+        _ -> {
+            transition i < n {
+                true -> {
+                    let cur: u64 = arr[i];
+                    transition cur == val {
+                        true -> SCH_OK,
+                        _ -> {
+                            transition val < cur {
+                                true -> {
+                                    transition n >= arr.length {
+                                        true -> SCH_ERR_CAPACITY,
+                                        _ -> {
+                                            shift_u64_right(arr, n, i);
+                                            arr[i] = val;
+                                            $count = n + 1u64;
+                                            SCH_OK
+                                        }
+                                    }
+                                },
+                                _ -> insert_sorted_unique_u64(arr, count, val, i + 1u64)
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition n >= arr.length {
+                        true -> SCH_ERR_CAPACITY,
+                        _ -> {
+                            arr[n] = val;
+                            $count = n + 1u64;
+                            SCH_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_service_names_loop(
+    svc_ids: @[u64],
+    start: u64,
+    len: u64,
+    i: u64,
+    services: @[ServiceDeclInput],
+    out_names: @mutable [u64],
+    out_count: @mutable u64
+) -> u8
+    requires start <= svc_ids.length && len <= svc_ids.length - start && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let sid: u64 = svc_ids[start + i];
+            let sidx: u64 = find_service_loop(services, sid, 0u64);
+            transition sidx >= services.length {
+                true -> SCH_ERR_MISSING_SERVICE,
+                _ -> {
+                    let ident: u64 = services[sidx].identity_id;
+                    transition ident == 0u64 {
+                        true -> SCH_ERR_MISSING_IDENTITY,
+                        _ -> {
+                            let st: u8 = insert_sorted_unique_u64(out_names, out_count, ident, 0u64);
+                            transition st != SCH_OK {
+                                true -> st,
+                                _ -> resolve_service_names_loop(svc_ids, start, len, i + 1u64, services, out_names, out_count)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SCH_OK
+    }
+}
+
+machine mix_fp(
+    acc: u64,
+    v: u64
+) -> u64 {
+    let lo: u64 = v & 144115188075855871u64;
+    ((acc ^ v) ^ (acc >> 13u64)) ^ (lo << 7u64)
+}
+
+machine fold_u64_fp_loop(
+    arr: @[u64],
+    start: u64,
+    len: u64,
+    i: u64,
+    acc: u64
+) -> u64
+    requires start <= arr.length && len <= arr.length - start && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> fold_u64_fp_loop(arr, start, len, i + 1u64, mix_fp(acc, arr[start + i])),
+        _ -> acc
+    }
+}
+
+public data SchemaScratch {
+    reach_names: [u64; 32];
+    sync_names: [u64; 32];
+    seen_reqs: [u64; 64];
+}
+
+machine project_requirement_schema(
+    boundary: BoundaryDeclInput,
+    services: @[ServiceDeclInput],
+    param_types: @[u64],
+    service_ceilings: @[u64],
+    sync_inv_service_ids: @[u64],
+    schema_name_id: u64,
+    owner_id: u64,
+    method_name_id: u64,
+    scratch: @mutable SchemaScratch
+) -> SchemaProjectResult
+    terminates?
+{
+    transition !boundary.has_declaration {
+        true -> sch_err(SCH_ERR_NO_DECLARATION),
+        _ -> {
+            transition boundary.identity_id == 0u64 || boundary.result_type_id == 0u64 || schema_name_id == 0u64 || owner_id == 0u64 || method_name_id == 0u64 {
+                true -> sch_err(SCH_ERR_MISSING_IDENTITY),
+                _ -> {
+                    transition !boundary.has_envelope {
+                        true -> sch_err(SCH_ERR_MISSING_ENVELOPE),
+                        _ -> {
+                            let pt_s: u64 = boundary.param_types_start;
+                            let pt_l: u64 = boundary.param_types_len;
+                            let sc_s: u64 = boundary.service_ceiling_start;
+                            let sc_l: u64 = boundary.service_ceiling_len;
+                            let si_s: u64 = boundary.sync_inv_start;
+                            let si_l: u64 = boundary.sync_inv_len;
+                            transition pt_s > param_types.length || sc_s > service_ceilings.length || si_s > sync_inv_service_ids.length {
+                                true -> sch_err(SCH_ERR_CAPACITY),
+                                _ -> {
+                                    transition pt_l > param_types.length - pt_s || sc_l > service_ceilings.length - sc_s || si_l > sync_inv_service_ids.length - si_s {
+                                        true -> sch_err(SCH_ERR_CAPACITY),
+                                        _ -> {
+                                            let params_ok: bool = check_param_types_nonempty_loop(param_types, pt_s, pt_l, 0u64);
+                                            transition !params_ok {
+                                                true -> sch_err(SCH_ERR_MISSING_IDENTITY),
+                                                _ -> {
+                                                    mutable reach_count: u64 = 0u64;
+                                                    let r_st: u8 = resolve_service_names_loop(
+                                                        service_ceilings,
+                                                        sc_s,
+                                                        sc_l,
+                                                        0u64,
+                                                        services,
+                                                        @mutable scratch.reach_names[..],
+                                                        @mutable reach_count
+                                                    );
+                                                    transition r_st != SCH_OK {
+                                                        true -> sch_err(r_st),
+                                                        _ -> {
+                                                            mutable sync_count: u64 = 0u64;
+                                                            let s_st: u8 = resolve_service_names_loop(
+                                                                sync_inv_service_ids,
+                                                                si_s,
+                                                                si_l,
+                                                                0u64,
+                                                                services,
+                                                                @mutable scratch.sync_names[..],
+                                                                @mutable sync_count
+                                                            );
+                                                            transition s_st != SCH_OK {
+                                                                true -> sch_err(s_st),
+                                                                _ -> {
+                                                                    transition reach_count > scratch.reach_names.length || sync_count > scratch.sync_names.length {
+                                                                        true -> sch_err(SCH_ERR_CAPACITY),
+                                                                        _ -> {
+                                                                            let fp0: u64 = mix_fp(schema_name_id, owner_id);
+                                                                            let fp1: u64 = mix_fp(mix_fp(fp0, method_name_id), boundary.identity_id);
+                                                                            let fp2: u64 = mix_fp(fp1, boundary.result_type_id);
+                                                                            let fp3: u64 = fold_u64_fp_loop(param_types, pt_s, pt_l, 0u64, fp2);
+                                                                            let fp4: u64 = fold_u64_fp_loop(
+                                                                                @scratch.reach_names[..],
+                                                                                0u64,
+                                                                                reach_count,
+                                                                                0u64,
+                                                                                fp3
+                                                                            );
+                                                                            let fp5: u64 = fold_u64_fp_loop(
+                                                                                @scratch.sync_names[..],
+                                                                                0u64,
+                                                                                sync_count,
+                                                                                0u64,
+                                                                                fp4
+                                                                            );
+                                                                            SchemaProjectResult {
+                                                                                status: SCH_OK,
+                                                                                schema: ProjectedServiceSchema {
+                                                                                    requirement_boundary_id: boundary.id,
+                                                                                    trait_name_id: schema_name_id,
+                                                                                    method_name_id: method_name_id,
+                                                                                    requirement_owner_id: owner_id,
+                                                                                    requirement_identity: boundary.identity_id,
+                                                                                    parameter_count: boundary.parameter_order_len,
+                                                                                    has_result: !boundary.result_is_unit,
+                                                                                    result_type_id: boundary.result_type_id,
+                                                                                    has_receiver_app: boundary.kind == BKIND_TRAIT,
+                                                                                    completion_tag: boundary.completion_tag,
+                                                                                    may_suspend: boundary.may_suspend,
+                                                                                    may_block: boundary.may_block,
+                                                                                    terminates_guarantee: boundary.unconditional_termination,
+                                                                                    service_reach_count: reach_count,
+                                                                                    sync_inv_count: sync_count,
+                                                                                    schema_fingerprint: fp5
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine hosted_requirement_schema(
+    boundaries: @[BoundaryDeclInput],
+    services: @[ServiceDeclInput],
+    param_types: @[u64],
+    service_ceilings: @[u64],
+    sync_inv_service_ids: @[u64],
+    operation: u8,
+    requirement_id: u64,
+    scratch: @mutable SchemaScratch
+) -> SchemaProjectResult
+    terminates?
+{
+    let bidx: u64 = find_boundary_loop(boundaries, requirement_id, 0u64);
+    transition bidx >= boundaries.length {
+        true -> sch_err(SCH_ERR_NO_REQUIREMENT),
+        _ -> {
+            let b: BoundaryDeclInput = boundaries[bidx];
+            transition !b.has_declaration {
+                true -> sch_err(SCH_ERR_NO_DECLARATION),
+                _ -> {
+                    transition operation != HOSTED_OP_PROCESS_EXIT {
+                        true -> sch_err(SCH_ERR_UNSUPPORTED_HOSTED_OP),
+                        _ -> {
+                            let contract_bad: bool = b.has_contract_obligations || !b.unconditional_termination || b.has_method_arguments || b.has_specialization
+                                || b.param_types_len != b.parameter_order_len;
+                            transition contract_bad {
+                                true -> sch_err(SCH_ERR_INCOMPLETE_CONTRACT),
+                                _ -> {
+                                    transition !b.has_owning_service {
+                                        true -> sch_err(SCH_ERR_NO_OWNING_SERVICE),
+                                        _ -> {
+                                            let sidx: u64 = find_service_loop(services, b.owning_service_id, 0u64);
+                                            transition sidx >= services.length {
+                                                true -> sch_err(SCH_ERR_NO_OWNING_SERVICE),
+                                                _ -> {
+                                                    let svc: ServiceDeclInput = services[sidx];
+                                                    transition svc.parents_len != 0u64 {
+                                                        true -> sch_err(SCH_ERR_INHERITED_SERVICE),
+                                                        _ ->
+                                                            project_requirement_schema(
+                                                                b,
+                                                                services,
+                                                                param_types,
+                                                                service_ceilings,
+                                                                sync_inv_service_ids,
+                                                                svc.identity_id,
+                                                                svc.identity_id,
+                                                                ID_METHOD_EXIT_PROCESS,
+                                                                scratch
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine numeric_requirement_schema(
+    boundary: BoundaryDeclInput,
+    services: @[ServiceDeclInput],
+    param_types: @[u64],
+    service_ceilings: @[u64],
+    sync_inv_service_ids: @[u64],
+    scratch: @mutable SchemaScratch
+) -> SchemaProjectResult
+    terminates?
+{
+    transition !boundary.numeric_valid || !boundary.has_numeric_intrinsic {
+        true -> sch_err(SCH_ERR_INVALID_NUMERIC),
+        _ -> {
+            let owner: u64 = match boundary.kind == BKIND_OPERATOR {
+                true -> boundary.identity_id,
+                _ -> boundary.numeric_owner_id
+            };
+            let method: u64 = match boundary.kind == BKIND_OPERATOR {
+                true -> ID_METHOD_REALIZE,
+                _ -> boundary.numeric_method_id
+            };
+            project_requirement_schema(boundary, services, param_types, service_ceilings, sync_inv_service_ids, boundary.identity_id, owner, method, scratch)
+        }
+    }
+}
+
+machine u64_in_prefix_loop(
+    arr: @[u64],
+    len: u64,
+    val: u64,
+    i: u64
+) -> bool
+    requires len <= arr.length && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            transition arr[i] == val {
+                true -> true,
+                _ -> u64_in_prefix_loop(arr, len, val, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine compiler_primitive_schemas_loop(
+    boundaries: @[BoundaryDeclInput],
+    services: @[ServiceDeclInput],
+    param_types: @[u64],
+    service_ceilings: @[u64],
+    sync_inv_service_ids: @[u64],
+    bi: u64,
+    scratch: @mutable SchemaScratch,
+    seen_count: @mutable u64,
+    out_schemas: @mutable [ProjectedServiceSchema],
+    out_count: @mutable u64
+) -> u8
+    requires bi <= boundaries.length
+    terminates?
+{
+    transition bi < boundaries.length {
+        true -> {
+            let b: BoundaryDeclInput = boundaries[bi];
+            let is_hosted: bool = b.has_declaration && b.execution_kind == EXEC_HOSTED_PRIMITIVE;
+            let is_numeric: bool = b.has_declaration && b.execution_kind == EXEC_NUMERIC_PRIMITIVE;
+            transition !is_hosted && !is_numeric {
+                true ->
+                    compiler_primitive_schemas_loop(
+                        boundaries,
+                        services,
+                        param_types,
+                        service_ceilings,
+                        sync_inv_service_ids,
+                        bi + 1u64,
+                        scratch,
+                        seen_count,
+                        out_schemas,
+                        out_count
+                    ),
+                _ -> {
+                    let req_id: u64 = match is_hosted {
+                        true -> b.hosted_requirement_id,
+                        _ -> b.id
+                    };
+                    let sc: u64 = $seen_count;
+                    transition sc > scratch.seen_reqs.length {
+                        true -> SCH_ERR_CAPACITY,
+                        _ -> {
+                            let dup: bool = u64_in_prefix_loop(@scratch.seen_reqs[..], sc, req_id, 0u64);
+                            transition dup {
+                                true ->
+                                    compiler_primitive_schemas_loop(
+                                        boundaries,
+                                        services,
+                                        param_types,
+                                        service_ceilings,
+                                        sync_inv_service_ids,
+                                        bi + 1u64,
+                                        scratch,
+                                        seen_count,
+                                        out_schemas,
+                                        out_count
+                                    ),
+                                _ -> {
+                                    let res: SchemaProjectResult = project_one_primitive_schema(
+                                        is_hosted,
+                                        b,
+                                        boundaries,
+                                        services,
+                                        param_types,
+                                        service_ceilings,
+                                        sync_inv_service_ids,
+                                        scratch
+                                    );
+                                    transition res.status != SCH_OK {
+                                        true -> res.status,
+                                        _ -> {
+                                            let oc: u64 = $out_count;
+                                            transition oc >= out_schemas.length || sc >= scratch.seen_reqs.length {
+                                                true -> SCH_ERR_CAPACITY,
+                                                _ -> {
+                                                    out_schemas[oc] = res.schema;
+                                                    $out_count = oc + 1u64;
+                                                    scratch.seen_reqs[sc] = req_id;
+                                                    $seen_count = sc + 1u64;
+                                                    compiler_primitive_schemas_loop(
+                                                        boundaries,
+                                                        services,
+                                                        param_types,
+                                                        service_ceilings,
+                                                        sync_inv_service_ids,
+                                                        bi + 1u64,
+                                                        scratch,
+                                                        seen_count,
+                                                        out_schemas,
+                                                        out_count
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SCH_OK
+    }
+}
+
+machine project_one_primitive_schema(
+    is_hosted: bool,
+    b: BoundaryDeclInput,
+    boundaries: @[BoundaryDeclInput],
+    services: @[ServiceDeclInput],
+    param_types: @[u64],
+    service_ceilings: @[u64],
+    sync_inv_service_ids: @[u64],
+    scratch: @mutable SchemaScratch
+) -> SchemaProjectResult
+    terminates?
+{
+    transition is_hosted {
+        true ->
+            hosted_requirement_schema(boundaries, services, param_types, service_ceilings, sync_inv_service_ids, b.hosted_op, b.hosted_requirement_id, scratch),
+        _ -> numeric_requirement_schema(b, services, param_types, service_ceilings, sync_inv_service_ids, scratch)
+    }
+}
+
+public machine compiler_primitive_schemas(
+    boundaries: @[BoundaryDeclInput],
+    services: @[ServiceDeclInput],
+    param_types: @[u64],
+    service_ceilings: @[u64],
+    sync_inv_service_ids: @[u64],
+    scratch: @mutable SchemaScratch,
+    out_schemas: @mutable [ProjectedServiceSchema],
+    out_count: @mutable u64
+) -> u8
+    terminates?
+{
+    $out_count = 0u64;
+    mutable seen_count: u64 = 0u64;
+    compiler_primitive_schemas_loop(
+        boundaries,
+        services,
+        param_types,
+        service_ceilings,
+        sync_inv_service_ids,
+        0u64,
+        scratch,
+        @mutable seen_count,
+        out_schemas,
+        out_count
+    )
+}
