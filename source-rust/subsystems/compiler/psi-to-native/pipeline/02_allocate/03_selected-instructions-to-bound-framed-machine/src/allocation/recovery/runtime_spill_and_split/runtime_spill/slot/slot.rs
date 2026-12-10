@@ -73,7 +73,7 @@ pub(crate) struct Assignment {
 
 #[derive(Debug, Default)]
 pub(crate) struct BlockLoads {
-    pub instructions: std::collections::BTreeMap<usize, LocalStorageSlotId>,
+    pub instructions: Vec<(usize, LocalStorageSlotId)>,
     pub end_of_block: Option<LocalStorageSlotId>,
 }
 
@@ -85,7 +85,13 @@ impl Assignment {
     pub(crate) fn load_slot(&self, block: usize, index: usize) -> LocalStorageSlotId {
         self.loads
             .get(block)
-            .and_then(|loads| loads.instructions.get(&index).copied())
+            .and_then(|loads| {
+                loads
+                    .instructions
+                    .binary_search_by_key(&index, |&(inst_idx, _)| inst_idx)
+                    .ok()
+                    .map(|pos| loads.instructions[pos].1)
+            })
             .unwrap_or(self.private)
     }
 
@@ -503,22 +509,22 @@ pub(crate) fn assign(
     for mapped in &mut window_of_end {
         *mapped = mapped.map(|definition| find(&mut parent, definition));
     }
-    let mut windows: Vec<std::collections::BTreeSet<usize>> = Vec::new();
+    let mut windows: Vec<Vec<usize>> = Vec::new();
     let mut window_index: Vec<usize> = vec![usize::MAX; definitions.len()];
     for definition in 0..definitions.len() {
         let root = find(&mut parent, definition);
         let window = if window_index[root] != usize::MAX {
             window_index[root]
         } else {
-            windows.push(std::collections::BTreeSet::new());
+            windows.push(Vec::new());
             let w = windows.len() - 1;
             window_index[root] = w;
             w
         };
-        windows[window].insert(definition);
+        windows[window].push(definition);
     }
     let windowless = windows.len();
-    windows.push(std::collections::BTreeSet::new());
+    windows.push(Vec::new());
     let mut assignment = Assignment {
         stores: vec![private; definitions.len()],
         loads: (0..block_count).map(|_| BlockLoads::default()).collect(),
@@ -743,9 +749,15 @@ pub(crate) fn assign(
             .and_then(|root| window_index.get(root).copied())
             .filter(|&w| w != usize::MAX)
             .unwrap_or(windowless);
-        assignment.loads[block_index]
-            .instructions
-            .insert(index, window_slot[window]);
+        let slot = window_slot[window];
+        let entries = &mut assignment.loads[block_index].instructions;
+        if let Some((last_idx, last_slot)) = entries.last_mut()
+            && *last_idx == index
+        {
+            *last_slot = slot;
+        } else {
+            entries.push((index, slot));
+        }
     }
     for (block_index, &mapped) in window_of_end.iter().enumerate() {
         if uses[block_index].end_of_block {
@@ -797,7 +809,7 @@ fn summarize_window(
     touched_load_blocks: &[usize],
     touched_end_blocks: &[usize],
     summary_blocks: &mut Vec<usize>,
-    window_definitions: &std::collections::BTreeSet<usize>,
+    window_definitions: &[usize],
     load_marks: &[Vec<usize>],
     end_marks: &[bool],
     summary: &mut WindowSummary,
@@ -814,7 +826,7 @@ fn summarize_window(
         let has_boundary = !boundary[block_index].is_empty()
             && boundary[block_index]
                 .iter()
-                .any(|definition| window_definitions.contains(definition));
+                .any(|definition| window_definitions.binary_search(definition).is_ok());
         let block_has_loads = !load_marks[block_index].is_empty() || end_marks[block_index];
         if !has_boundary && anchored[block_index].is_empty() && !block_has_loads {
             continue;
@@ -824,7 +836,7 @@ fn summarize_window(
         let inst_len = block.instructions.len();
         for &(index, definition) in &anchored[block_index] {
             if index < inst_len
-                && window_definitions.contains(&definition)
+                && window_definitions.binary_search(&definition).is_ok()
                 && stores.last() != Some(&index)
             {
                 stores.push(index);
@@ -2074,11 +2086,10 @@ fn plan_same_slot_elisions(
             let next_close = closes[closes.partition_point(|&c| c < use_pos)..]
                 .first()
                 .copied();
-            let next_use = assignment.loads[block_index]
-                .instructions
-                .range((use_pos + 1)..)
-                .next()
-                .map(|(&idx, _)| idx);
+            let load_insts = &assignment.loads[block_index].instructions;
+            let next_use = load_insts
+                .get(load_insts.partition_point(|&(idx, _)| idx <= use_pos))
+                .map(|&(idx, _)| idx);
             let starves_later_shared_use = if let Some(later) = next_use {
                 next_close.is_none_or(|c| c >= later)
             } else {

@@ -1,0 +1,128 @@
+use runtime_spill_slots.omg as sl;
+
+public trait RuntimeSpillSlotsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_reaching_definitions_and_union_find_windows()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Diamond CFG:
+    // B0 (def 0) -> B1 (def 1), B2 (no def) -> B3 (join, no def) -> B4 (no def).
+    // B1 reaches B3 with {def 1}; B2 passes {def 0} to B3; B3 entry = {0, 1} = 0b11 = 3.
+    let last_def: [u32; 5] = [0u32, 1u32, |sl|::NO_DEF, |sl|::NO_DEF, |sl|::NO_DEF];
+    let succ_offsets: [u64; 6] = [0u64, 2u64, 3u64, 4u64, 5u64, 5u64];
+    let succ_targets: [u64; 5] = [1u64, 2u64, 3u64, 3u64, 4u64];
+    mutable entry_masks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable queued: [bool; 5] = [false, false, false, false, false];
+    mutable queue: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    |sl|::compute_reaching_entries(
+        @last_def[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable entry_masks[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    );
+    require_ok(entry_masks[0u64] == 0u64);
+    require_ok(entry_masks[1u64] == 1u64);
+    require_ok(entry_masks[2u64] == 1u64);
+    require_ok(entry_masks[3u64] == 3u64);
+    require_ok(entry_masks[4u64] == 3u64);
+
+    // Union-find merges defs 0 and 1 at B3 while keeping independent def 2 separate.
+    mutable parent: [u64; 3] = [0u64, 1u64, 2u64];
+    let rep: u64 = |sl|::merge_reaching_mask(@mutable parent[..], entry_masks[3u64]);
+    require_ok(rep == 0u64);
+    require_ok(|sl|::uf_find(@parent[..], 0u64) == |sl|::uf_find(@parent[..], 1u64));
+    require_ok(|sl|::uf_find(@parent[..], 2u64) == 2u64);
+}
+
+public machine test_flat_sorted_block_loads_lookup()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+    terminates?
+{
+    let loads: [|sl|::InstSlotEntry; 4] = [
+        |sl|::InstSlotEntry { inst_idx: 2u64, slot_id: 10u32 },
+        |sl|::InstSlotEntry { inst_idx: 5u64, slot_id: 11u32 },
+        |sl|::InstSlotEntry { inst_idx: 9u64, slot_id: 10u32 },
+        |sl|::InstSlotEntry { inst_idx: 20u64, slot_id: 12u32 }
+    ];
+    require_ok(|sl|::lookup_sorted_load_slot(@loads[..], 2u64, 99u32) == 10u32);
+    require_ok(|sl|::lookup_sorted_load_slot(@loads[..], 5u64, 99u32) == 11u32);
+    require_ok(|sl|::lookup_sorted_load_slot(@loads[..], 9u64, 99u32) == 10u32);
+    require_ok(|sl|::lookup_sorted_load_slot(@loads[..], 20u64, 99u32) == 12u32);
+    // Unmapped instruction indices fall back to the private spill slot.
+    require_ok(|sl|::lookup_sorted_load_slot(@loads[..], 0u64, 99u32) == 99u32);
+    require_ok(|sl|::lookup_sorted_load_slot(@loads[..], 7u64, 99u32) == 99u32);
+    require_ok(|sl|::lookup_sorted_load_slot(@loads[..], 25u64, 99u32) == 99u32);
+}
+
+public machine test_block_slot_sharing_interference()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Disjoint lifetimes in one block: existing store -> existing load -> new store -> new load.
+    let disjoint: [|sl|::SlotTimelineEvent; 4] = [
+        |sl|::SlotTimelineEvent { inst_idx: 1u64, kind: |sl|::EVENT_EXISTING_STORE },
+        |sl|::SlotTimelineEvent { inst_idx: 3u64, kind: |sl|::EVENT_EXISTING_LOAD },
+        |sl|::SlotTimelineEvent { inst_idx: 5u64, kind: |sl|::EVENT_NEW_STORE },
+        |sl|::SlotTimelineEvent { inst_idx: 8u64, kind: |sl|::EVENT_NEW_LOAD }
+    ];
+    let ok_res: |sl|::BlockSlotStepResult = |sl|::check_block_slot_interference(|sl|::STATE_NONE, @disjoint[..]);
+    require_ok(ok_res.ok);
+    require_ok(ok_res.exit_state == |sl|::STATE_NEW);
+
+    // Clobber conflict: existing store -> new store -> existing load must be rejected.
+    let conflict: [|sl|::SlotTimelineEvent; 3] = [
+        |sl|::SlotTimelineEvent { inst_idx: 1u64, kind: |sl|::EVENT_EXISTING_STORE },
+        |sl|::SlotTimelineEvent { inst_idx: 4u64, kind: |sl|::EVENT_NEW_STORE },
+        |sl|::SlotTimelineEvent { inst_idx: 6u64, kind: |sl|::EVENT_EXISTING_LOAD }
+    ];
+    let bad_res: |sl|::BlockSlotStepResult = |sl|::check_block_slot_interference(|sl|::STATE_NONE, @conflict[..]);
+    require_ok(!bad_res.ok);
+    require_ok(bad_res.exit_state == |sl|::STATE_CONFLICT);
+
+    // Entry-state conflict: entering with EXISTING and hitting NEW_LOAD before NEW_STORE must fail.
+    let entry_bad: [|sl|::SlotTimelineEvent; 1] = [|sl|::SlotTimelineEvent { inst_idx: 2u64, kind: |sl|::EVENT_NEW_LOAD }];
+    let entry_res: |sl|::BlockSlotStepResult = |sl|::check_block_slot_interference(|sl|::STATE_EXISTING, @entry_bad[..]);
+    require_ok(!entry_res.ok);
+}

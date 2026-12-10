@@ -300,7 +300,7 @@ fn record_claimed_shared_slots(
         push(slot);
     }
     for block_loads in &admitted.assignment.loads {
-        for &slot in block_loads.instructions.values() {
+        for &(_, slot) in &block_loads.instructions {
             push(slot);
         }
         if let Some(slot) = block_loads.end_of_block {
