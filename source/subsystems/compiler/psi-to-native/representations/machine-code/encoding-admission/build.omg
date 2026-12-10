@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use encoding_admission_test.omg as eatest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_encoding_admission" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
+    _ = builder.tests.group::<|eatest|::EncodingAdmissionTests::run, |eatest|::with_ea_bufs>();
+}

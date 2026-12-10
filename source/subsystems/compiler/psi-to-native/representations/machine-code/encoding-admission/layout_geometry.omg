@@ -1,0 +1,480 @@
+// Layout geometry, signed byte displacements, AArch64 branch reach, path-compressed
+// trampoline exit resolution, backward fallthrough jump elision, and flat sorted
+// block-offset lookup. Mirrors `encoding-admission/src/layout/`.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+
+public const MAX_BLOCKS: u64 = 32u64;
+
+public const TRAMP_NONE: u64 = 18446744073709551615u64;
+public const STATE_FORWARD: u8 = 0u8;
+public const STATE_VISITING: u8 = 1u8;
+public const STATE_CYCLE: u8 = 2u8;
+public const STATE_END: u8 = 3u8;
+
+public data OptI64 [copy] {
+    some: bool;
+    value: i64;
+}
+
+public data TrampolineBlock [copy] {
+    block_id: u32;
+    offset: u64;
+    zero_body: bool;
+    has_deferred_jump: bool;
+    jump_target_idx: u64;
+}
+
+public data TrampolineExit [copy] {
+    state: u8;
+    target_block_id: u32;
+    target_offset: u64;
+    elided_jump: bool;
+}
+
+public data TrampolineTable {
+    count: u64;
+    exits: [TrampolineExit; 32];
+}
+
+public data BlockOffsetEntry [copy] {
+    block_id: u32;
+    offset: u64;
+}
+
+public data BlockOffsetTable {
+    count: u64;
+    entries: [BlockOffsetEntry; 32];
+}
+
+public machine branch_size(
+    arch: u8
+) -> |cb|::OptU64 {
+    match arch == |tp|::ARCH_X86_64 {
+        true -> |cb|::OptU64 { some: true, value: 6u64 },
+        _ ->
+            match arch == |tp|::ARCH_AARCH64 {
+                true -> |cb|::OptU64 { some: true, value: 4u64 },
+                _ -> |cb|::OptU64 { some: false, value: 0u64 }
+            }
+    }
+}
+
+public machine declared_size_matches(
+    is_exact: bool,
+    min_or_exact: u32,
+    has_max: bool,
+    max_bytes: u32,
+    actual: u64
+) -> bool {
+    match is_exact {
+        true -> actual == (min_or_exact as u64),
+        _ -> actual >= (min_or_exact as u64) && (!has_max || actual <= (max_bytes as u64))
+    }
+}
+
+public machine byte_displacement(
+    target: u64,
+    base: u64
+) -> OptI64 {
+    match target >= base {
+        true -> {
+            let diff: u64 = target -base;
+            match diff <= 9223372036854775807u64 {
+                true -> OptI64 { some: true, value: diff as i64 },
+                _ -> OptI64 { some: false, value: 0i64 }
+            }
+        },
+        _ -> {
+            let diff: u64 = base - target;
+            match diff == 9223372036854775808u64 {
+                true -> OptI64 { some: true, value: -9223372036854775807i64 - 1i64 },
+                _ ->
+                    match diff <= 9223372036854775807u64 {
+                        true -> OptI64 { some: true, value: -(diff as i64) },
+                        _ -> OptI64 { some: false, value: 0i64 }
+                    }
+            }
+        }
+    }
+}
+
+public machine aarch64_cond_branch_in_range(
+    displacement: i64
+) -> bool {
+    displacement >= -1048576i64 && displacement <= 1048572i64 && (displacement % 4i64) == 0i64
+}
+
+public machine resolve_trampolines_and_elide(
+    out: @mutable TrampolineTable,
+    blocks: @[TrampolineBlock]
+) -> bool {
+    match blocks.length > MAX_BLOCKS {
+        true -> false,
+        _ -> {
+            let n: u64 = blocks.length;
+            out.count = n;
+            mutable next_idx: [u64; 32];
+            init_states(out, @mutable next_idx, blocks, 0u64, n);
+            resolve_all(out, @next_idx, 0u64, n);
+            elide_backward(out, blocks, n);
+            true
+        }
+    }
+
+    machine init_states(
+        out: @mutable TrampolineTable,
+        next_idx: @mutable [u64; 32],
+        blocks: @[TrampolineBlock],
+        i: u64,
+        n: u64
+    )
+        requires n <= MAX_BLOCKS && n ==
+        blocks.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let b: TrampolineBlock = blocks[i];
+                let is_tramp: bool = b.zero_body && b.has_deferred_jump && b.jump_target_idx < n && b.jump_target_idx != i;
+                next_idx[i] = match is_tramp {
+                    true -> b.jump_target_idx,
+                    _ -> TRAMP_NONE
+                };
+                out.exits[i] = match is_tramp {
+                    true -> TrampolineExit {
+                            state: STATE_FORWARD,
+                            target_block_id: b.block_id,
+                            target_offset: b.offset,
+                            elided_jump: false
+                        },
+                    _ -> TrampolineExit {
+                            state: STATE_END,
+                            target_block_id: b.block_id,
+                            target_offset: b.offset,
+                            elided_jump: false
+                        }
+                };
+                init_states(out, next_idx, blocks, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine walk_chain(
+        out: @mutable TrampolineTable,
+        next_idx: @[u64; 32],
+        path: @mutable [u64; 32],
+        path_len: u64,
+        cur: u64,
+        n: u64,
+        rem: u64
+    ) -> TrampolineExit
+        requires n <= MAX_BLOCKS && cur < n && path_len <= MAX_BLOCKS
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let st: TrampolineExit = out.exits[cur];
+                match st.state == STATE_FORWARD {
+                    true -> {
+                        let nxt: u64 = next_idx[cur];
+                        match nxt < n && path_len < MAX_BLOCKS {
+                            true -> {
+                                path[path_len] = cur;
+                                out.exits[cur] = TrampolineExit {
+                                    state: STATE_VISITING,
+                                    target_block_id: 0u32,
+                                    target_offset: 0u64,
+                                    elided_jump: false
+                                };
+                                walk_chain(out, next_idx, path, path_len + 1u64, nxt, n, rem - 1u64)
+                            },
+                            _ -> TrampolineExit {
+                                    state: STATE_CYCLE,
+                                    target_block_id: 0u32,
+                                    target_offset: 0u64,
+                                    elided_jump: false
+                                }
+                        }
+                    },
+                    _ ->
+                        match st.state == STATE_VISITING {
+                            true -> TrampolineExit {
+                                    state: STATE_CYCLE,
+                                    target_block_id: 0u32,
+                                    target_offset: 0u64,
+                                    elided_jump: false
+                                },
+                            _ -> st
+                        }
+                }
+            },
+            _ -> TrampolineExit {
+                    state: STATE_CYCLE,
+                    target_block_id: 0u32,
+                    target_offset: 0u64,
+                    elided_jump: false
+                }
+        }
+    }
+
+    machine apply_path(
+        out: @mutable TrampolineTable,
+        path: @[u64; 32],
+        i: u64,
+        n: u64,
+        exit_val: TrampolineExit
+    )
+        requires n <= MAX_BLOCKS && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let node: u64 = path[i];
+                match node < MAX_BLOCKS {
+                    true -> {
+                        out.exits[node] = exit_val;
+                    },
+                    _ -> {
+                    }
+                };
+                apply_path(out, path, i + 1u64, n, exit_val)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine count_visiting(
+        out: @TrampolineTable,
+        i: u64,
+        n: u64,
+        path: @mutable [u64; 32],
+        len: u64
+    ) -> u64
+        requires n <= MAX_BLOCKS && i <= n && len <= MAX_BLOCKS
+        ensures result <= MAX_BLOCKS
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match out.exits[i].state == STATE_VISITING && len < MAX_BLOCKS {
+                    true -> {
+                        path[len] = i;
+                        count_visiting(out, i + 1u64, n, path, len + 1u64)
+                    },
+                    _ -> count_visiting(out, i + 1u64, n, path, len)
+                },
+            _ -> len
+        }
+    }
+
+    machine resolve_all(
+        out: @mutable TrampolineTable,
+        next_idx: @[u64; 32],
+        start: u64,
+        n: u64
+    )
+        requires n <= MAX_BLOCKS && start <= n
+        terminates by n - start
+    {
+        transition start < n {
+            true -> {
+                match out.exits[start].state == STATE_FORWARD {
+                    true -> {
+                        mutable path: [u64; 32];
+                        let exit_val: TrampolineExit = walk_chain(out, next_idx, @mutable path, 0u64, start, n, MAX_BLOCKS);
+                        let vis_count: u64 = count_visiting(out, 0u64, n, @mutable path, 0u64);
+                        apply_path(out, @path, 0u64, vis_count, exit_val);
+                    },
+                    _ -> {
+                    }
+                };
+                resolve_all(out, next_idx, start + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine id_in_set(
+        ids: @[u32; 32],
+        len: u64,
+        i: u64,
+        target: u32
+    ) -> bool
+        requires len <= MAX_BLOCKS && i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            true ->
+                match ids[i] == target {
+                    true -> true,
+                    _ -> id_in_set(ids, len, i + 1u64, target)
+                },
+            _ -> false
+        }
+    }
+
+    machine elide_backward(
+        out: @mutable TrampolineTable,
+        blocks: @[TrampolineBlock],
+        n: u64
+    )
+        requires n <= MAX_BLOCKS && n ==
+        blocks.length
+    {
+        mutable at_end: [u32; 32];
+        step(out, blocks, @mutable at_end, 0u64, n)
+
+        machine step(
+            out: @mutable TrampolineTable,
+            blocks: @[TrampolineBlock],
+            at_end: @mutable [u32; 32],
+            at_end_len: u64,
+            rem: u64
+        )
+            requires
+            blocks.length <= MAX_BLOCKS && rem <=
+            blocks.length && at_end_len <= MAX_BLOCKS
+            terminates by rem
+        {
+            transition rem > 0u64 {
+                true -> {
+                    let idx: u64 = rem - 1u64;
+                    let b: TrampolineBlock = blocks[idx];
+                    let elided: bool = match b.has_deferred_jump && b.jump_target_idx < blocks.length {
+                        true -> {
+                            let succ_id: u32 = blocks[b.jump_target_idx].block_id;
+                            let res_ex: TrampolineExit = out.exits[b.jump_target_idx];
+                            let res_hit: bool = res_ex.state == STATE_END && id_in_set(at_end, at_end_len, 0u64, res_ex.target_block_id);
+                            res_hit || id_in_set(at_end, at_end_len, 0u64, succ_id)
+                        },
+                        _ -> false
+                    };
+                    let cur: TrampolineExit = out.exits[idx];
+                    out.exits[idx] = TrampolineExit {
+                        state: cur.state,
+                        target_block_id: cur.target_block_id,
+                        target_offset: cur.target_offset,
+                        elided_jump: elided
+                    };
+                    let next_len: u64 = match elided && b.zero_body && at_end_len < MAX_BLOCKS {
+                        true -> {
+                            at_end[at_end_len] = b.block_id;
+                            at_end_len + 1u64
+                        },
+                        _ -> {
+                            at_end[0u64] = b.block_id;
+                            1u64
+                        }
+                    };
+                    step(out, blocks, at_end, next_len, rem - 1u64)
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+}
+
+public machine insert_block_offset(
+    table: @mutable BlockOffsetTable,
+    block_id: u32,
+    offset: u64
+) -> bool {
+    match table.count >= MAX_BLOCKS {
+        true -> false,
+        _ -> {
+            let n: u64 = table.count;
+            let slot: u64 = find_slot(table, 0u64, n, block_id);
+            match slot < n && table.entries[slot].block_id == block_id {
+                true -> false,
+                _ -> {
+                    shift_right(table, slot, n);
+                    table.entries[slot] = BlockOffsetEntry { block_id: block_id, offset: offset };
+                    table.count = n + 1u64;
+                    true
+                }
+            }
+        }
+    }
+
+    machine find_slot(
+        table: @BlockOffsetTable,
+        i: u64,
+        n: u64,
+        block_id: u32
+    ) -> u64
+        requires n < MAX_BLOCKS && i <= n
+        ensures result <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match table.entries[i].block_id >= block_id {
+                    true -> i,
+                    _ -> find_slot(table, i + 1u64, n, block_id)
+                },
+            _ -> n
+        }
+    }
+
+    machine shift_right(
+        table: @mutable BlockOffsetTable,
+        slot: u64,
+        pos: u64
+    )
+        requires slot <= pos && pos < MAX_BLOCKS
+        terminates by pos - slot
+    {
+        transition pos > slot {
+            true -> {
+                table.entries[pos] = table.entries[pos - 1u64];
+                shift_right(table, slot, pos - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine lookup_block_offset(
+    table: @BlockOffsetTable,
+    block_id: u32
+) -> |cb|::OptU64 {
+    match table.count > MAX_BLOCKS {
+        true -> |cb|::OptU64 { some: false, value: 0u64 },
+        _ -> bsearch(table, 0u64, table.count, 7u64, block_id)
+    }
+
+    machine bsearch(
+        table: @BlockOffsetTable,
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        block_id: u32
+    ) -> |cb|::OptU64
+        requires lo <= hi && hi <= MAX_BLOCKS
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let e: BlockOffsetEntry = table.entries[mid];
+                match e.block_id == block_id {
+                    true -> |cb|::OptU64 { some: true, value: e.offset },
+                    _ ->
+                        match e.block_id < block_id {
+                            true -> bsearch(table, mid + 1u64, hi, rem - 1u64, block_id),
+                            _ -> bsearch(table, lo, mid, rem - 1u64, block_id)
+                        }
+                }
+            },
+            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+        }
+    }
+}

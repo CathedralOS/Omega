@@ -146,6 +146,28 @@ pub fn validate_layout_transition(
     validate_transition(baseline, output, controls, false)
 }
 
+pub(super) struct BlockOffsets(Vec<(selected_instructions::SelectedBlockId, u64)>);
+
+impl BlockOffsets {
+    fn from_blocks(blocks: &[machine_code::ResolvedSelectedBlockLayout]) -> Self {
+        let mut entries: Vec<_> = blocks
+            .iter()
+            .map(|block| (block.block, block.offset))
+            .collect();
+        if !entries.is_sorted_by_key(|(id, _)| *id) {
+            entries.sort_unstable_by_key(|(id, _)| *id);
+        }
+        Self(entries)
+    }
+
+    pub(super) fn get(&self, block: selected_instructions::SelectedBlockId) -> Option<u64> {
+        self.0
+            .binary_search_by_key(&block, |(id, _)| *id)
+            .ok()
+            .map(|pos| self.0[pos].1)
+    }
+}
+
 pub(super) fn validate_transition(
     baseline: &ResolvedMachineLayout,
     output: &ResolvedMachineLayout,
@@ -173,11 +195,7 @@ pub(super) fn validate_transition(
         if before.machine != after.machine || before.blocks.len() != after.blocks.len() {
             return Err(mismatch);
         }
-        let offsets: std::collections::BTreeMap<_, _> = after
-            .blocks
-            .iter()
-            .map(|block| (block.block, block.offset))
-            .collect();
+        let offsets = BlockOffsets::from_blocks(&after.blocks);
         let mut offset = 0_u64;
         for (index, (original, block)) in before.blocks.iter().zip(&after.blocks).enumerate() {
             if original.block != block.block
@@ -218,7 +236,7 @@ pub(super) fn validate_transition(
                                 || before.decoded_effects != after.decoded_effects
                                 || after.byte_displacement != 0
                                 || after.target_offset != row.offset
-                                || offsets.get(&after.target_block) != Some(&row.offset)
+                                || offsets.get(after.target_block) != Some(row.offset)
                             {
                                 return Err(mismatch);
                             }
@@ -283,7 +301,7 @@ fn branch_preserves_edge(
     form: &machine_code::EncodedBranchAlternative,
     row: &machine_code::ResolvedSelectedFormRow,
     end: u64,
-    offsets: &std::collections::BTreeMap<selected_instructions::SelectedBlockId, u64>,
+    offsets: &BlockOffsets,
 ) -> bool {
     use machine_code::ResolvedBranchEvidence::{Conditional, Jump};
     let (target_block, target_offset, displacement) = match (original, current) {
@@ -307,7 +325,7 @@ fn branch_preserves_edge(
                 && before.when_taken_block == after.when_taken_block
                 && before.when_fallthrough_edge == after.when_fallthrough_edge
                 && before.when_fallthrough_block == after.when_fallthrough_block
-                && offsets.get(&after.when_fallthrough_block) == Some(&end)
+                && offsets.get(after.when_fallthrough_block) == Some(end)
                 && after.when_fallthrough_offset == end
                 && before.decoded_effects == after.decoded_effects
                 && after.decoded_effects == form.footprint.encoded
@@ -322,7 +340,7 @@ fn branch_preserves_edge(
         }
         _ => return false,
     };
-    offsets.get(&target_block) == Some(&target_offset)
+    offsets.get(target_block) == Some(target_offset)
         && i128::from(displacement) == i128::from(target_offset) - i128::from(end)
         && form.read_target(&row.bytes, row.offset, target::Architecture::X86_64)
             == Some(target_offset)
