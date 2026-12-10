@@ -1,0 +1,113 @@
+// 1:1 Omega port of byte sequence field carrier access, readable field capacity,
+// and field store checks from
+// `source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/field_store.rs`.
+
+public const CARRIER_BOUNDED_OWNED: u64 = 0u64;
+public const CARRIER_BORROWED_VIEW: u64 = 1u64;
+public const CARRIER_BOUNDED_VIEW: u64 = 2u64;
+
+public const ACCESS_NONE: u64 = 0u64;
+public const ACCESS_OWNED: u64 = 1u64;
+public const ACCESS_SHARED: u64 = 2u64;
+public const ACCESS_MUTABLE: u64 = 3u64;
+public const ACCESS_WRITE_ONLY: u64 = 4u64;
+
+public data ReadableFieldResult [copy] {
+    ok: bool;
+    has_capacity: bool;
+    capacity: u64;
+}
+
+public data ByteFieldStoreInput [copy] {
+    dest_place: u64;
+    src_place: u64;
+    source_is_claimed: bool;
+    claimed_length: u64;
+    capacity: u64;
+    snapshot_length: u64;
+    source_has_projected_quals: bool;
+    source_shape_valid: bool;
+    matches_shared_home: bool;
+}
+
+// Mirrors `readable_byte_field`: WriteOnlyBorrow views are refused; BoundedOwned
+// and readable BoundedView report their capacity; BorrowedView has no capacity.
+public machine readable_byte_field_capacity(
+    carrier_kind: u64,
+    carrier_access: u64,
+    capacity: u64
+) -> ReadableFieldResult {
+    transition (carrier_kind == CARRIER_BOUNDED_OWNED) {
+        true -> ReadableFieldResult { ok: true, has_capacity: true, capacity: capacity },
+        false -> {
+            transition (carrier_kind == CARRIER_BORROWED_VIEW) {
+                true -> {
+                    let readable: bool = carrier_access == ACCESS_NONE || carrier_access == ACCESS_SHARED || carrier_access == ACCESS_MUTABLE;
+                    transition (readable) {
+                        true -> ReadableFieldResult { ok: true, has_capacity: false, capacity: 0u64 },
+                        false -> ReadableFieldResult { ok: false, has_capacity: false, capacity: 0u64 }
+                    }
+                },
+                false -> {
+                    transition (carrier_kind == CARRIER_BOUNDED_VIEW && carrier_access != ACCESS_WRITE_ONLY) {
+                        true -> ReadableFieldResult { ok: true, has_capacity: true, capacity: capacity },
+                        false -> ReadableFieldResult { ok: false, has_capacity: false, capacity: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `execute_structural_byte_sequence_field_store` validation.
+public machine byte_field_store_check(
+    input: ByteFieldStoreInput
+) -> bool {
+    input.dest_place != input.src_place && !input.source_is_claimed && input.claimed_length <= input.capacity && !input.source_has_projected_quals
+        && input.source_shape_valid && input.matches_shared_home && input.snapshot_length == input.claimed_length
+}
+
+machine access_covers(
+    source_access: u64,
+    requested: u64
+) -> bool {
+    transition (source_access == requested) {
+        true -> true,
+        false -> {
+            transition (source_access == ACCESS_OWNED) {
+                true -> true,
+                false -> {
+                    source_access == ACCESS_MUTABLE && (requested == ACCESS_SHARED || requested == ACCESS_WRITE_ONLY)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `resolve_byte_field_carrier` access/referent/element-view guards.
+public machine byte_field_access_policy(
+    root_access: u64,
+    parameter_root: bool,
+    is_element_view_root: bool,
+    requires_mutation: bool,
+    length_metadata: bool,
+    path_has_referent: bool
+) -> bool {
+    transition (length_metadata && root_access == ACCESS_WRITE_ONLY && path_has_referent) {
+        true -> false,
+        false -> {
+            transition (is_element_view_root) {
+                true -> {
+                    !(parameter_root && requires_mutation && root_access != ACCESS_MUTABLE)
+                },
+                false -> {
+                    let want_write_only: bool = requires_mutation || (length_metadata && root_access == ACCESS_WRITE_ONLY);
+                    transition (want_write_only) {
+                        true -> access_covers(root_access, ACCESS_WRITE_ONLY),
+                        false -> access_covers(root_access, ACCESS_SHARED)
+                    }
+                }
+            }
+        }
+    }
+}

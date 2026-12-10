@@ -68,11 +68,10 @@ impl TerminalExecution<'_> {
         if !binding.matches_shared_home(source_value) || bytes.len() as u128 != *length {
             return Err(malformed());
         }
-        self.structural_byte_sequence_fields.insert(
-            destination_field.clone(),
-            ByteSequenceBinding::Immutable(bytes),
-        )?;
-        self.invalidate_stored_provenance(&destination_field.parent);
+        let parent = destination_field.parent.clone();
+        self.structural_byte_sequence_fields
+            .insert(destination_field, ByteSequenceBinding::Immutable(bytes))?;
+        self.invalidate_stored_provenance(&parent);
         Ok(())
     }
 
@@ -155,10 +154,11 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let view = self.byte_sequence_values.require(source)?.clone();
+        let view = self.byte_sequence_values.require(source)?;
         if !view.matches_shared_home(source_value) {
             return Err(malformed());
         }
+        let view = view.clone();
         match destination_field {
             Some(destination_field) => {
                 let types = self.structural_types();
@@ -173,12 +173,24 @@ impl TerminalExecution<'_> {
                     terminal_semantics::inline_carrier_declaration(types.values(), selected)
                 {
                     // The resolved receiver still owns its physical field path.
-                    let mut hole = destination_field.parent.clone();
-                    if let Some(StructuralPathSegment::Case(case)) = path.last() {
-                        hole.path.push(StructuralPathSegment::Case(*case));
+                    let trailing_case = match path.last() {
+                        Some(StructuralPathSegment::Case(case)) => Some(*case),
+                        _ => None,
+                    };
+                    let mut hole_path = Vec::with_capacity(
+                        destination_field.parent.path.len()
+                            + 1
+                            + usize::from(trailing_case.is_some()),
+                    );
+                    hole_path.extend_from_slice(&destination_field.parent.path);
+                    if let Some(case) = trailing_case {
+                        hole_path.push(StructuralPathSegment::Case(case));
                     }
-                    hole.path
-                        .push(StructuralPathSegment::Field(selected.identity));
+                    hole_path.push(StructuralPathSegment::Field(selected.identity));
+                    let hole = StructuralRuntimePlace {
+                        opaque_identity: destination_field.parent.opaque_identity,
+                        path: hole_path,
+                    };
                     let mut frontier = self.live_affine_frontier.clone();
                     self.restore_store_frontier(
                         &mut frontier,
@@ -269,17 +281,14 @@ impl TerminalExecution<'_> {
             else {
                 return Err(malformed());
             };
-            let (collection, selected_path) = view.structural_projection(
-                &self.structural_types(),
-                carrier_path,
-                requires_mutation,
-            )?;
-            let (backing_element, _) =
-                literal_fixed_array(&self.structural_types(), collection.structural_type)?;
+            let types = self.structural_types();
+            let (collection, selected_path) =
+                view.structural_projection(&types, carrier_path, requires_mutation)?;
+            let (backing_element, _) = literal_fixed_array(&types, collection.structural_type)?;
             if element != backing_element {
                 return Err(malformed());
             }
-            project_structural_value(&self.structural_types(), &collection, &selected_path)?
+            project_structural_value(&types, &collection, &selected_path)?
         } else {
             let requested = if requires_mutation
                 || (length_metadata && access == StructuralAccess::WriteOnlyBorrow)
@@ -293,11 +302,9 @@ impl TerminalExecution<'_> {
             }
             self.resolve_live_projection(root, carrier_path, requested)?
         };
-        let (fields, namespace) = self.active_field_declarations(
-            parent.structural_type,
-            &StructuralRuntimePlace::from(&parent),
-            selected_case,
-        )?;
+        let parent_place = StructuralRuntimePlace::from(&parent);
+        let (fields, namespace) =
+            self.active_field_declarations(parent.structural_type, &parent_place, selected_case)?;
         let field_declaration = live_field_by_id(fields, field).ok_or(malformed())?;
         let carrier = field_declaration
             .field_type
@@ -305,7 +312,7 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
         Ok((
             StructuralByteSequenceRuntimeField {
-                parent: StructuralRuntimePlace::from(&parent),
+                parent: parent_place,
                 namespace,
                 field,
             },

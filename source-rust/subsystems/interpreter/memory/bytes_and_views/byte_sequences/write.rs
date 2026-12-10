@@ -27,6 +27,7 @@ impl TerminalExecution<'_> {
         &self,
         place: PlaceId,
     ) -> Result<(MutableByteSequenceStorage, u64), TerminalInterpretError> {
+        let types = self.structural_types();
         let machine = self.program.machine(self.current_machine)?;
         let result = machine
             .structural_place(place)
@@ -37,7 +38,7 @@ impl TerminalExecution<'_> {
             .map(|parameter| parameter.structural_type)
             .or_else(|| result.map(|(_, structural_type)| structural_type));
         if owned_type.is_some_and(|structural_type| {
-            self.structural_types()
+            types
                 .get(&structural_type)
                 .is_some_and(|declaration| declaration.shape.is_bounded_owned_byte_sequence())
         }) {
@@ -47,8 +48,7 @@ impl TerminalExecution<'_> {
             if let Some((producer, structural_type)) = result {
                 let operation = machine.operation(producer).ok_or(malformed())?;
                 let result = operation.result.structural().ok_or(malformed())?;
-                if result_access(self.structural_types().values(), result)
-                    != Some(StructuralAccess::MutableBorrow)
+                if result_access(types.values(), result) != Some(StructuralAccess::MutableBorrow)
                     || result.place != place
                     || result.structural_type != structural_type
                     || result.multiplicity != StructuralMultiplicity::Affine
@@ -69,7 +69,7 @@ impl TerminalExecution<'_> {
                 let parameter = machine.structural_parameter(place).ok_or(malformed())?;
                 if parameter.access != StructuralAccess::MutableBorrow
                     || (parameter.multiplicity != StructuralMultiplicity::Unrestricted
-                        && !view_descriptor_parameter(parameter, self.structural_types().values()))
+                        && !view_descriptor_parameter(parameter, types.values()))
                 {
                     return Err(malformed());
                 }
@@ -79,9 +79,8 @@ impl TerminalExecution<'_> {
                     &parameter.projected_qualifications,
                 )
             };
-        let bounded_owner = self
-            .structural_types()
-            .get(&structural_type)
+        let declaration = types.get(&structural_type);
+        let bounded_owner = declaration
             .is_some_and(|declaration| declaration.shape.is_bounded_owned_byte_sequence());
         if terminal_semantics::byte_qualification_predicates_in(
             self.program.catalogs.types.structural_domains.iter(),
@@ -96,8 +95,9 @@ impl TerminalExecution<'_> {
         }
         let value = self.structural_value(place)?;
         if value.structural_type != structural_type
-            || !matches!(self.structural_types().get(&structural_type), Some(declaration)
-                    if declaration.shape.is_borrowed_byte_carrier() || bounded_owner)
+            || !declaration.is_some_and(|declaration| {
+                declaration.shape.is_borrowed_byte_carrier() || bounded_owner
+            })
         {
             return Err(malformed());
         }
@@ -361,10 +361,6 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let changed_parent = match &storage {
-            MutableByteSequenceStorage::Field(field) => Some(field.parent.clone()),
-            _ => None,
-        };
         match storage {
             MutableByteSequenceStorage::Owned(home) => {
                 let bytes = self.byte_owner_bytes_mut(&home)?;
@@ -389,6 +385,7 @@ impl TerminalExecution<'_> {
                         byte,
                     )?;
                 }
+                self.invalidate_stored_provenance(&field.parent);
             }
             MutableByteSequenceStorage::Array { backing, offset } => {
                 for lane in 0..width {
@@ -398,14 +395,14 @@ impl TerminalExecution<'_> {
                     let byte = ((raw_value >> (lane * 8)) & 0xff) as u8;
                     self.stored_byte_array_write(&backing, index, byte)?;
                 }
-                return Ok(());
             }
             MutableByteSequenceStorage::Representation(view) => {
+                let byte_type =
+                    IntegerType::new(IntegerSign::Unsigned, 8).map_err(|_| malformed())?;
                 for lane in 0..width {
                     let byte = ((raw_value >> (lane * 8)) & 0xff) as u8;
                     let scalar = crate::TerminalScalarValue::Integer {
-                        scalar_type: IntegerType::new(IntegerSign::Unsigned, 8)
-                            .map_err(|_| malformed())?,
+                        scalar_type: byte_type,
                         value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(byte)),
                     };
                     self.write_representation_element(
@@ -415,11 +412,7 @@ impl TerminalExecution<'_> {
                         scalar,
                     )?;
                 }
-                return Ok(());
             }
-        }
-        if let Some(parent) = changed_parent {
-            self.invalidate_stored_provenance(&parent);
         }
         Ok(())
     }
