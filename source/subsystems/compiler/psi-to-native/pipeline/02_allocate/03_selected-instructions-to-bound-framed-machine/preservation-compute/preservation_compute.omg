@@ -1,0 +1,1383 @@
+// Direct callee-saved preservation requirement derivation, hardware-entry bypass,
+// flat sorted witness collection, and bounded work-usage accounting.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/preservation/compute/{compute.rs,ordinary.rs}`
+// and `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/dataflow/register_writes/{state.rs,work.rs}`.
+
+public const PRES_OK: u32 = 0u32;
+public const PRES_ERR_UNSUPPORTED_POLICY: u32 = 1u32;
+public const PRES_ERR_ROOT_MISMATCH: u32 = 2u32;
+public const PRES_ERR_FUNCTION_ROSTER_MISMATCH: u32 = 3u32;
+public const PRES_ERR_HOME_ROSTER_MISMATCH: u32 = 4u32;
+public const PRES_ERR_DUPLICATE_HOME: u32 = 5u32;
+public const PRES_ERR_MISSING_HOME: u32 = 6u32;
+public const PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW: u32 = 7u32;
+public const PRES_ERR_WORK_OVERFLOW: u32 = 8u32;
+public const PRES_ERR_BUDGET_EXCEEDED: u32 = 9u32;
+public const PRES_ERR_CAPACITY_EXCEEDED: u32 = 10u32;
+
+public const POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1: u32 = 1u32;
+
+public const ACCESS_USE: u8 = 0u8;
+public const ACCESS_DEF: u8 = 1u8;
+public const ACCESS_USE_DEF: u8 = 2u8;
+
+public const WITNESS_OPERAND_DEF: u8 = 0u8;
+public const WITNESS_IMPLICIT_DEF: u8 = 1u8;
+public const WITNESS_IMPLICIT_CLOBBER: u8 = 2u8;
+
+public data HomeRow [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    view_id: u16;
+}
+
+public data PhysicalViewRow [copy] {
+    view_id: u16;
+    class_id: u16;
+    write_start: u64;
+    write_end: u64;
+}
+
+public data OperandRow [copy] {
+    block_id: u32;
+    instruction_id: u32;
+    operand_ordinal: u16;
+    virtual_register: u32;
+    access: u8;
+    class_id: u16;
+    has_fixed_view: bool;
+    fixed_view_id: u16;
+}
+
+public data InstructionRow [copy] {
+    block_id: u32;
+    instruction_id: u32;
+    operand_start: u64;
+    operand_end: u64;
+    implicit_def_start: u64;
+    implicit_def_end: u64;
+    clobber_start: u64;
+    clobber_end: u64;
+}
+
+public data FunctionRow [copy] {
+    machine_id: u32;
+    home_machine_id: u32;
+    is_hardware_entry: bool;
+    block_count: u64;
+    inst_start: u64;
+    inst_end: u64;
+    home_start: u64;
+    home_end: u64;
+}
+
+public data WitnessRow [copy] {
+    function_index: u32;
+    unit: u16;
+    kind: u8;
+    block_id: u32;
+    instruction_id: u32;
+    operand_ordinal: u16;
+    virtual_register: u32;
+    home_view: u16;
+}
+
+public data CalleeSavedFilter [copy] {
+    low_mask: u64;
+    high_count: u64;
+}
+
+public data WorkUsage [copy] {
+    rule_evaluations: u64;
+    candidates: u64;
+    validation_steps: u64;
+    commits: u64;
+    iterations: u64;
+}
+
+public data PreservationResult [copy] {
+    status: u32;
+    function_count: u64;
+    block_count: u64;
+    instruction_count: u64;
+    operand_count: u64;
+    write_count: u64;
+    witness_count: u64;
+    modified_unit_count: u64;
+    usage: WorkUsage;
+}
+
+machine insert_u16_sorted_step(
+    buf: @mutable [u16],
+    pos: u64
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    transition (pos == 0u64) {
+        true -> {
+        },
+        false -> {
+            let prev: u16 = buf[pos - 1u64];
+            let cur: u16 = buf[pos];
+            match cur < prev {
+                true -> {
+                    buf[pos - 1u64] = cur;
+                    buf[pos] = prev;
+                    insert_u16_sorted_step(buf, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine sort_u16_loop(
+    buf: @mutable [u16],
+    len: u64,
+    idx: u64
+)
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> {
+        },
+        true -> {
+            insert_u16_sorted_step(buf, idx);
+            sort_u16_loop(buf, len, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_u16_loop(
+    buf: @mutable [u16],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires len <= buf.length && read_idx <= len && write_idx <= read_idx
+    ensures result <= len
+    terminates by len - read_idx
+{
+    transition (read_idx < len) {
+        false -> write_idx,
+        true -> {
+            let v: u16 = buf[read_idx];
+            let is_dup: bool = match write_idx > 0u64 {
+                true -> buf[write_idx - 1u64] == v,
+                false -> false
+            };
+            match is_dup {
+                true -> dedup_u16_loop(buf, len, read_idx + 1u64, write_idx),
+                false -> {
+                    buf[write_idx] = v;
+                    dedup_u16_loop(buf, len, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine build_filter_loop(
+    callee_saved: @[u16],
+    len: u64,
+    idx: u64,
+    low_mask: u64,
+    high_out: @mutable [u16],
+    high_len: u64
+) -> CalleeSavedFilter
+    requires len <= callee_saved.length && idx <= len && high_len <= high_out.length
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> {
+            match high_len > 1u64 {
+                true -> {
+                    sort_u16_loop(high_out, high_len, 1u64);
+                    let dedup_len: u64 = dedup_u16_loop(high_out, high_len, 0u64, 0u64);
+                    CalleeSavedFilter { low_mask: low_mask, high_count: dedup_len }
+                },
+                false -> CalleeSavedFilter { low_mask: low_mask, high_count: high_len }
+            }
+        },
+        true -> {
+            let u: u16 = callee_saved[idx];
+            match u < 64u16 {
+                true -> build_filter_loop(callee_saved, len, idx + 1u64, low_mask | (1u64 << (u as u64)), high_out, high_len),
+                false -> {
+                    match high_len < high_out.length {
+                        true -> {
+                            high_out[high_len] = u;
+                            build_filter_loop(callee_saved, len, idx + 1u64, low_mask, high_out, high_len + 1u64)
+                        },
+                        false -> build_filter_loop(callee_saved, len, idx + 1u64, low_mask, high_out, high_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_callee_saved_filter(
+    callee_saved: @[u16],
+    len: u64,
+    high_out: @mutable [u16]
+) -> CalleeSavedFilter
+    requires len <= callee_saved.length
+{
+    build_filter_loop(callee_saved, len, 0u64, 0u64, high_out, 0u64)
+}
+
+machine binary_search_u16_loop(
+    buf: @[u16],
+    target: u16,
+    lo: u64,
+    hi: u64,
+    budget: u64
+) -> bool
+    requires lo <= hi && hi <= buf.length
+    terminates by budget
+{
+    transition (lo >= hi || budget == 0u64) {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> false,
+                true -> {
+                    let v: u16 = buf[mid];
+                    match v == target {
+                        true -> true,
+                        false -> {
+                            match v < target {
+                                true -> binary_search_u16_loop(buf, target, mid + 1u64, hi, budget - 1u64),
+                                false -> binary_search_u16_loop(buf, target, lo, mid, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_callee_saved(
+    filter: CalleeSavedFilter,
+    high_units: @[u16],
+    unit: u16
+) -> bool {
+    match unit < 64u16 {
+        true -> (filter.low_mask & (1u64 << (unit as u64))) != 0u64,
+        false -> {
+            match filter.high_count > 0u64 && filter.high_count <= high_units.length {
+                true -> binary_search_u16_loop(high_units, unit, 0u64, filter.high_count, 64u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine insert_home_step(
+    homes: @mutable [HomeRow],
+    pos: u64
+)
+    requires pos < homes.length
+    terminates by pos
+{
+    transition (pos == 0u64) {
+        true -> {
+        },
+        false -> {
+            let prev: HomeRow = homes[pos - 1u64];
+            let cur: HomeRow = homes[pos];
+            match cur.virtual_register < prev.virtual_register {
+                true -> {
+                    homes[pos - 1u64] = cur;
+                    homes[pos] = prev;
+                    insert_home_step(homes, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine sort_homes_loop(
+    homes: @mutable [HomeRow],
+    len: u64,
+    idx: u64
+)
+    requires len <= homes.length && idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> {
+        },
+        true -> {
+            insert_home_step(homes, idx);
+            sort_homes_loop(homes, len, idx + 1u64)
+        }
+    }
+}
+
+machine copy_homes_loop(
+    src: @[HomeRow],
+    start: u64,
+    count: u64,
+    idx: u64,
+    dst: @mutable [HomeRow]
+)
+    requires start <= src.length && count <= src.length - start && count <= dst.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> {
+        },
+        true -> {
+            let src_idx: u64 = start + idx;
+            match src_idx < src.length {
+                true -> {
+                    dst[idx] = src[src_idx];
+                },
+                false -> {
+                }
+            };
+            copy_homes_loop(src, start, count, idx + 1u64, dst)
+        }
+    }
+}
+
+machine has_dup_home_loop(
+    homes: @[HomeRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= homes.length && idx <= len
+    terminates by len - idx
+{
+    transition (len > 1u64 && idx < len - 1u64) {
+        false -> false,
+        true -> {
+            match homes[idx].virtual_register == homes[idx + 1u64].virtual_register {
+                true -> true,
+                false -> has_dup_home_loop(homes, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_home_loop(
+    homes: @[HomeRow],
+    vreg: u32,
+    lo: u64,
+    hi: u64,
+    budget: u64
+) -> u64
+    requires lo <= hi && hi <= homes.length
+    terminates by budget
+{
+    transition (lo >= hi || budget == 0u64) {
+        true -> homes.length,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> homes.length,
+                true -> {
+                    let cur: u32 = homes[mid].virtual_register;
+                    match cur == vreg {
+                        true -> mid,
+                        false -> {
+                            match cur < vreg {
+                                true -> find_home_loop(homes, vreg, mid + 1u64, hi, budget - 1u64),
+                                false -> find_home_loop(homes, vreg, lo, mid, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_view_loop(
+    views: @[PhysicalViewRow],
+    view_id: u16,
+    idx: u64
+) -> u64
+    requires idx <= views.length
+    terminates by views.length - idx
+{
+    transition (idx < views.length) {
+        false -> views.length,
+        true -> {
+            match views[idx].view_id == view_id {
+                true -> idx,
+                false -> find_view_loop(views, view_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine unit_recorded_loop(
+    units: @[u16],
+    count: u64,
+    target: u16,
+    idx: u64
+) -> bool
+    requires count <= units.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> false,
+        true -> {
+            match units[idx] == target {
+                true -> true,
+                false -> unit_recorded_loop(units, count, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+public data ScanCounts [copy] {
+    status: u32;
+    write_count: u64;
+    witness_count: u64;
+    fn_unit_count: u64;
+}
+
+machine scan_unit_slice_loop(
+    writes: @[u16],
+    write_end: u64,
+    idx: u64,
+    filter: CalleeSavedFilter,
+    high_units: @[u16],
+    fn_index: u32,
+    kind: u8,
+    block_id: u32,
+    inst_id: u32,
+    operand_ordinal: u16,
+    vreg: u32,
+    home_view: u16,
+    counts: ScanCounts,
+    witness_out: @mutable [WitnessRow],
+    fn_units_out: @mutable [u16]
+) -> ScanCounts
+    requires write_end <= writes.length && idx <= write_end && counts.witness_count <= witness_out.length && counts.fn_unit_count <= fn_units_out.length
+    terminates by write_end - idx
+{
+    transition (idx < write_end) {
+        false -> counts,
+        true -> {
+            match counts.write_count >= 1000000000000u64 {
+                true ->
+                    ScanCounts {
+                        status: PRES_ERR_WORK_OVERFLOW,
+                        write_count: counts.write_count,
+                        witness_count: counts.witness_count,
+                        fn_unit_count: counts.fn_unit_count
+                    },
+                false -> {
+                    let u: u16 = writes[idx];
+                    let next_writes: u64 = counts.write_count + 1u64;
+                    match is_callee_saved(filter, high_units, u) {
+                        false ->
+                            scan_unit_slice_loop(
+                                writes,
+                                write_end,
+                                idx + 1u64,
+                                filter,
+                                high_units,
+                                fn_index,
+                                kind,
+                                block_id,
+                                inst_id,
+                                operand_ordinal,
+                                vreg,
+                                home_view,
+                                ScanCounts {
+                                    status: PRES_OK,
+                                    write_count: next_writes,
+                                    witness_count: counts.witness_count,
+                                    fn_unit_count: counts.fn_unit_count
+                                },
+                                witness_out,
+                                fn_units_out
+                            ),
+                        true -> {
+                            match counts.witness_count >= witness_out.length {
+                                true ->
+                                    ScanCounts {
+                                        status: PRES_ERR_CAPACITY_EXCEEDED,
+                                        write_count: next_writes,
+                                        witness_count: counts.witness_count,
+                                        fn_unit_count: counts.fn_unit_count
+                                    },
+                                false -> {
+                                    witness_out[counts.witness_count] = WitnessRow {
+                                        function_index: fn_index,
+                                        unit: u,
+                                        kind: kind,
+                                        block_id: block_id,
+                                        instruction_id: inst_id,
+                                        operand_ordinal: operand_ordinal,
+                                        virtual_register: vreg,
+                                        home_view: home_view
+                                    };
+                                    let already: bool = unit_recorded_loop(fn_units_out, counts.fn_unit_count, u, 0u64);
+                                    match already {
+                                        true ->
+                                            scan_unit_slice_loop(
+                                                writes,
+                                                write_end,
+                                                idx + 1u64,
+                                                filter,
+                                                high_units,
+                                                fn_index,
+                                                kind,
+                                                block_id,
+                                                inst_id,
+                                                operand_ordinal,
+                                                vreg,
+                                                home_view,
+                                                ScanCounts {
+                                                    status: PRES_OK,
+                                                    write_count: next_writes,
+                                                    witness_count: counts.witness_count + 1u64,
+                                                    fn_unit_count: counts.fn_unit_count
+                                                },
+                                                witness_out,
+                                                fn_units_out
+                                            ),
+                                        false -> {
+                                            match counts.fn_unit_count >= fn_units_out.length {
+                                                true ->
+                                                    ScanCounts {
+                                                        status: PRES_ERR_CAPACITY_EXCEEDED,
+                                                        write_count: next_writes,
+                                                        witness_count: counts.witness_count + 1u64,
+                                                        fn_unit_count: counts.fn_unit_count
+                                                    },
+                                                false -> {
+                                                    fn_units_out[counts.fn_unit_count] = u;
+                                                    scan_unit_slice_loop(
+                                                        writes,
+                                                        write_end,
+                                                        idx + 1u64,
+                                                        filter,
+                                                        high_units,
+                                                        fn_index,
+                                                        kind,
+                                                        block_id,
+                                                        inst_id,
+                                                        operand_ordinal,
+                                                        vreg,
+                                                        home_view,
+                                                        ScanCounts {
+                                                            status: PRES_OK,
+                                                            write_count: next_writes,
+                                                            witness_count: counts.witness_count + 1u64,
+                                                            fn_unit_count: counts.fn_unit_count + 1u64
+                                                        },
+                                                        witness_out,
+                                                        fn_units_out
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data InstCounts [copy] {
+    status: u32;
+    operand_count: u64;
+    write_count: u64;
+    witness_count: u64;
+    fn_unit_count: u64;
+}
+
+machine scan_operands_loop(
+    operands: @[OperandRow],
+    op_end: u64,
+    op_idx: u64,
+    sorted_homes: @[HomeRow],
+    home_count: u64,
+    views: @[PhysicalViewRow],
+    view_write_units: @[u16],
+    filter: CalleeSavedFilter,
+    high_units: @[u16],
+    fn_index: u32,
+    counts: InstCounts,
+    witness_out: @mutable [WitnessRow],
+    fn_units_out: @mutable [u16]
+) -> InstCounts
+    requires op_end <= operands.length
+        && op_idx <= op_end
+        && home_count <= sorted_homes.length
+        && counts.witness_count <= witness_out.length
+        && counts.fn_unit_count <= fn_units_out.length
+    terminates by op_end - op_idx
+{
+    transition (op_idx < op_end) {
+        false -> counts,
+        true -> {
+            match counts.operand_count >= 1000000000000u64 {
+                true ->
+                    InstCounts {
+                        status: PRES_ERR_WORK_OVERFLOW,
+                        operand_count: counts.operand_count,
+                        write_count: counts.write_count,
+                        witness_count: counts.witness_count,
+                        fn_unit_count: counts.fn_unit_count
+                    },
+                false -> {
+                    let op: OperandRow = operands[op_idx];
+                    let next_ops: u64 = counts.operand_count + 1u64;
+                    match op.access != ACCESS_DEF && op.access != ACCESS_USE_DEF {
+                        true ->
+                            scan_operands_loop(
+                                operands,
+                                op_end,
+                                op_idx + 1u64,
+                                sorted_homes,
+                                home_count,
+                                views,
+                                view_write_units,
+                                filter,
+                                high_units,
+                                fn_index,
+                                InstCounts {
+                                    status: PRES_OK,
+                                    operand_count: next_ops,
+                                    write_count: counts.write_count,
+                                    witness_count: counts.witness_count,
+                                    fn_unit_count: counts.fn_unit_count
+                                },
+                                witness_out,
+                                fn_units_out
+                            ),
+                        false -> {
+                            let h_pos: u64 = find_home_loop(sorted_homes, op.virtual_register, 0u64, home_count, 64u64);
+                            match h_pos < home_count && h_pos < sorted_homes.length {
+                                false ->
+                                    InstCounts {
+                                        status: PRES_ERR_MISSING_HOME,
+                                        operand_count: next_ops,
+                                        write_count: counts.write_count,
+                                        witness_count: counts.witness_count,
+                                        fn_unit_count: counts.fn_unit_count
+                                    },
+                                true -> {
+                                    let home: HomeRow = sorted_homes[h_pos];
+                                    let fixed_ok: bool = !op.has_fixed_view || op.fixed_view_id == home.view_id;
+                                    match home.class_id != op.class_id || !fixed_ok {
+                                        true ->
+                                            InstCounts {
+                                                status: PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW,
+                                                operand_count: next_ops,
+                                                write_count: counts.write_count,
+                                                witness_count: counts.witness_count,
+                                                fn_unit_count: counts.fn_unit_count
+                                            },
+                                        false -> {
+                                            let v_pos: u64 = find_view_loop(views, home.view_id, 0u64);
+                                            match v_pos < views.length {
+                                                false ->
+                                                    InstCounts {
+                                                        status: PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW,
+                                                        operand_count: next_ops,
+                                                        write_count: counts.write_count,
+                                                        witness_count: counts.witness_count,
+                                                        fn_unit_count: counts.fn_unit_count
+                                                    },
+                                                true -> {
+                                                    let view: PhysicalViewRow = views[v_pos];
+                                                    match view.class_id != op.class_id {
+                                                        true ->
+                                                            InstCounts {
+                                                                status: PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW,
+                                                                operand_count: next_ops,
+                                                                write_count: counts.write_count,
+                                                                witness_count: counts.witness_count,
+                                                                fn_unit_count: counts.fn_unit_count
+                                                            },
+                                                        false -> {
+                                                            match view.write_start <= view.write_end && view.write_end <= view_write_units.length {
+                                                                false ->
+                                                                    InstCounts {
+                                                                        status: PRES_ERR_CAPACITY_EXCEEDED,
+                                                                        operand_count: next_ops,
+                                                                        write_count: counts.write_count,
+                                                                        witness_count: counts.witness_count,
+                                                                        fn_unit_count: counts.fn_unit_count
+                                                                    },
+                                                                true -> {
+                                                                    let sc: ScanCounts = scan_unit_slice_loop(
+                                                                        view_write_units,
+                                                                        view.write_end,
+                                                                        view.write_start,
+                                                                        filter,
+                                                                        high_units,
+                                                                        fn_index,
+                                                                        WITNESS_OPERAND_DEF,
+                                                                        op.block_id,
+                                                                        op.instruction_id,
+                                                                        op.operand_ordinal,
+                                                                        op.virtual_register,
+                                                                        home.view_id,
+                                                                        ScanCounts {
+                                                                            status: PRES_OK,
+                                                                            write_count: counts.write_count,
+                                                                            witness_count: counts.witness_count,
+                                                                            fn_unit_count: counts.fn_unit_count
+                                                                        },
+                                                                        witness_out,
+                                                                        fn_units_out
+                                                                    );
+                                                                    match sc.status != PRES_OK || sc.witness_count > witness_out.length || sc.fn_unit_count > fn_units_out.length {
+                                                                        true ->
+                                                                            InstCounts {
+                                                                                status: sc.status,
+                                                                                operand_count: next_ops,
+                                                                                write_count: sc.write_count,
+                                                                                witness_count: sc.witness_count,
+                                                                                fn_unit_count: sc.fn_unit_count
+                                                                            },
+                                                                        false ->
+                                                                            scan_operands_loop(
+                                                                                operands,
+                                                                                op_end,
+                                                                                op_idx + 1u64,
+                                                                                sorted_homes,
+                                                                                home_count,
+                                                                                views,
+                                                                                view_write_units,
+                                                                                filter,
+                                                                                high_units,
+                                                                                fn_index,
+                                                                                InstCounts {
+                                                                                    status: PRES_OK,
+                                                                                    operand_count: next_ops,
+                                                                                    write_count: sc.write_count,
+                                                                                    witness_count: sc.witness_count,
+                                                                                    fn_unit_count: sc.fn_unit_count
+                                                                                },
+                                                                                witness_out,
+                                                                                fn_units_out
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data FnScanState [copy] {
+    status: u32;
+    instruction_count: u64;
+    operand_count: u64;
+    write_count: u64;
+    witness_count: u64;
+    fn_unit_count: u64;
+}
+
+machine scan_instructions_loop(
+    insts: @[InstructionRow],
+    inst_end: u64,
+    inst_idx: u64,
+    operands: @[OperandRow],
+    implicit_units: @[u16],
+    sorted_homes: @[HomeRow],
+    home_count: u64,
+    views: @[PhysicalViewRow],
+    view_write_units: @[u16],
+    filter: CalleeSavedFilter,
+    high_units: @[u16],
+    fn_index: u32,
+    state: FnScanState,
+    witness_out: @mutable [WitnessRow],
+    fn_units_out: @mutable [u16]
+) -> FnScanState
+    requires inst_end <= insts.length
+        && inst_idx <= inst_end
+        && home_count <= sorted_homes.length
+        && state.witness_count <= witness_out.length
+        && state.fn_unit_count <= fn_units_out.length
+    terminates by inst_end - inst_idx
+{
+    transition (inst_idx < inst_end) {
+        false -> state,
+        true -> {
+            match state.instruction_count >= 1000000000000u64 {
+                true ->
+                    FnScanState {
+                        status: PRES_ERR_WORK_OVERFLOW,
+                        instruction_count: state.instruction_count,
+                        operand_count: state.operand_count,
+                        write_count: state.write_count,
+                        witness_count: state.witness_count,
+                        fn_unit_count: state.fn_unit_count
+                    },
+                false -> {
+                    let inst: InstructionRow = insts[inst_idx];
+                    let next_insts: u64 = state.instruction_count + 1u64;
+                    match inst.operand_start <= inst.operand_end && inst.operand_end <= operands.length && inst.implicit_def_start <= inst.implicit_def_end
+                            && inst.implicit_def_end <= implicit_units.length && inst.clobber_start <= inst.clobber_end && inst.clobber_end <= implicit_units.length {
+                        false ->
+                            FnScanState {
+                                status: PRES_ERR_CAPACITY_EXCEEDED,
+                                instruction_count: next_insts,
+                                operand_count: state.operand_count,
+                                write_count: state.write_count,
+                                witness_count: state.witness_count,
+                                fn_unit_count: state.fn_unit_count
+                            },
+                        true -> {
+                            let ic: InstCounts = scan_operands_loop(
+                                operands,
+                                inst.operand_end,
+                                inst.operand_start,
+                                sorted_homes,
+                                home_count,
+                                views,
+                                view_write_units,
+                                filter,
+                                high_units,
+                                fn_index,
+                                InstCounts {
+                                    status: PRES_OK,
+                                    operand_count: state.operand_count,
+                                    write_count: state.write_count,
+                                    witness_count: state.witness_count,
+                                    fn_unit_count: state.fn_unit_count
+                                },
+                                witness_out,
+                                fn_units_out
+                            );
+                            match ic.status != PRES_OK || ic.witness_count > witness_out.length || ic.fn_unit_count > fn_units_out.length {
+                                true ->
+                                    FnScanState {
+                                        status: ic.status,
+                                        instruction_count: next_insts,
+                                        operand_count: ic.operand_count,
+                                        write_count: ic.write_count,
+                                        witness_count: ic.witness_count,
+                                        fn_unit_count: ic.fn_unit_count
+                                    },
+                                false -> {
+                                    let sc1: ScanCounts = scan_unit_slice_loop(
+                                        implicit_units,
+                                        inst.implicit_def_end,
+                                        inst.implicit_def_start,
+                                        filter,
+                                        high_units,
+                                        fn_index,
+                                        WITNESS_IMPLICIT_DEF,
+                                        inst.block_id,
+                                        inst.instruction_id,
+                                        0u16,
+                                        0u32,
+                                        0u16,
+                                        ScanCounts {
+                                            status: PRES_OK,
+                                            write_count: ic.write_count,
+                                            witness_count: ic.witness_count,
+                                            fn_unit_count: ic.fn_unit_count
+                                        },
+                                        witness_out,
+                                        fn_units_out
+                                    );
+                                    match sc1.status != PRES_OK || sc1.witness_count > witness_out.length || sc1.fn_unit_count > fn_units_out.length {
+                                        true ->
+                                            FnScanState {
+                                                status: sc1.status,
+                                                instruction_count: next_insts,
+                                                operand_count: ic.operand_count,
+                                                write_count: sc1.write_count,
+                                                witness_count: sc1.witness_count,
+                                                fn_unit_count: sc1.fn_unit_count
+                                            },
+                                        false -> {
+                                            let sc2: ScanCounts = scan_unit_slice_loop(
+                                                implicit_units,
+                                                inst.clobber_end,
+                                                inst.clobber_start,
+                                                filter,
+                                                high_units,
+                                                fn_index,
+                                                WITNESS_IMPLICIT_CLOBBER,
+                                                inst.block_id,
+                                                inst.instruction_id,
+                                                0u16,
+                                                0u32,
+                                                0u16,
+                                                sc1,
+                                                witness_out,
+                                                fn_units_out
+                                            );
+                                            match sc2.status != PRES_OK || sc2.witness_count > witness_out.length || sc2.fn_unit_count > fn_units_out.length {
+                                                true ->
+                                                    FnScanState {
+                                                        status: sc2.status,
+                                                        instruction_count: next_insts,
+                                                        operand_count: ic.operand_count,
+                                                        write_count: sc2.write_count,
+                                                        witness_count: sc2.witness_count,
+                                                        fn_unit_count: sc2.fn_unit_count
+                                                    },
+                                                false ->
+                                                    scan_instructions_loop(
+                                                        insts,
+                                                        inst_end,
+                                                        inst_idx + 1u64,
+                                                        operands,
+                                                        implicit_units,
+                                                        sorted_homes,
+                                                        home_count,
+                                                        views,
+                                                        view_write_units,
+                                                        filter,
+                                                        high_units,
+                                                        fn_index,
+                                                        FnScanState {
+                                                            status: PRES_OK,
+                                                            instruction_count: next_insts,
+                                                            operand_count: ic.operand_count,
+                                                            write_count: sc2.write_count,
+                                                            witness_count: sc2.witness_count,
+                                                            fn_unit_count: sc2.fn_unit_count
+                                                        },
+                                                        witness_out,
+                                                        fn_units_out
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_functions_loop(
+    functions: @[FunctionRow],
+    fn_count: u64,
+    fn_idx: u64,
+    insts: @[InstructionRow],
+    operands: @[OperandRow],
+    implicit_units: @[u16],
+    homes: @[HomeRow],
+    views: @[PhysicalViewRow],
+    view_write_units: @[u16],
+    filter: CalleeSavedFilter,
+    high_units: @[u16],
+    block_total: u64,
+    inst_total: u64,
+    op_total: u64,
+    write_total: u64,
+    witness_total: u64,
+    modified_unit_total: u64,
+    home_scratch: @mutable [HomeRow],
+    witness_out: @mutable [WitnessRow],
+    fn_units_scratch: @mutable [u16]
+) -> PreservationResult
+    requires fn_count <= functions.length && fn_idx <= fn_count && witness_total <= witness_out.length
+    terminates by fn_count - fn_idx
+{
+    transition (fn_idx < fn_count) {
+        false -> {
+            let safe_extent: u64 = match fn_count <= 1000000000000u64 && block_total <= 1000000000000u64 && inst_total <= 1000000000000u64 && op_total <= 1000000000000u64
+                    && write_total <= 1000000000000u64 {
+                true -> fn_count + block_total + inst_total + op_total + write_total,
+                false -> 0u64
+            };
+            let safe_commits: u64 = match fn_count <= 1000000000000u64 && modified_unit_total <= 1000000000000u64 && witness_total <= 1000000000000u64 {
+                true -> 1u64 + fn_count + modified_unit_total + witness_total,
+                false -> 0u64
+            };
+            let rule_evals: u64 = match fn_count <= 1000000000000u64 {
+                true -> fn_count + 1u64,
+                false -> fn_count
+            };
+            PreservationResult {
+                status: PRES_OK,
+                function_count: fn_count,
+                block_count: block_total,
+                instruction_count: inst_total,
+                operand_count: op_total,
+                write_count: write_total,
+                witness_count: witness_total,
+                modified_unit_count: modified_unit_total,
+                usage: WorkUsage {
+                    rule_evaluations: rule_evals,
+                    candidates: modified_unit_total,
+                    validation_steps: safe_extent,
+                    commits: safe_commits,
+                    iterations: safe_extent
+                }
+            }
+        },
+        true -> {
+            let f: FunctionRow = functions[fn_idx];
+            match f.machine_id != f.home_machine_id {
+                true ->
+                    PreservationResult {
+                        status: PRES_ERR_HOME_ROSTER_MISMATCH,
+                        function_count: fn_idx,
+                        block_count: block_total,
+                        instruction_count: inst_total,
+                        operand_count: op_total,
+                        write_count: write_total,
+                        witness_count: witness_total,
+                        modified_unit_count: modified_unit_total,
+                        usage: WorkUsage {
+                            rule_evaluations: 0u64,
+                            candidates: 0u64,
+                            validation_steps: 0u64,
+                            commits: 0u64,
+                            iterations: 0u64
+                        }
+                    },
+                false -> {
+                    match f.home_start <= f.home_end && f.home_end <= homes.length {
+                        false ->
+                            PreservationResult {
+                                status: PRES_ERR_CAPACITY_EXCEEDED,
+                                function_count: fn_idx,
+                                block_count: block_total,
+                                instruction_count: inst_total,
+                                operand_count: op_total,
+                                write_count: write_total,
+                                witness_count: witness_total,
+                                modified_unit_count: modified_unit_total,
+                                usage: WorkUsage {
+                                    rule_evaluations: 0u64,
+                                    candidates: 0u64,
+                                    validation_steps: 0u64,
+                                    commits: 0u64,
+                                    iterations: 0u64
+                                }
+                            },
+                        true -> {
+                            let h_count: u64 = f.home_end - f.home_start;
+                            match h_count <= home_scratch.length && h_count <= homes.length - f.home_start {
+                                false ->
+                                    PreservationResult {
+                                        status: PRES_ERR_CAPACITY_EXCEEDED,
+                                        function_count: fn_idx,
+                                        block_count: block_total,
+                                        instruction_count: inst_total,
+                                        operand_count: op_total,
+                                        write_count: write_total,
+                                        witness_count: witness_total,
+                                        modified_unit_count: modified_unit_total,
+                                        usage: WorkUsage {
+                                            rule_evaluations: 0u64,
+                                            candidates: 0u64,
+                                            validation_steps: 0u64,
+                                            commits: 0u64,
+                                            iterations: 0u64
+                                        }
+                                    },
+                                true -> {
+                                    copy_homes_loop(homes, f.home_start, h_count, 0u64, home_scratch);
+                                    match h_count > 1u64 {
+                                        true -> {
+                                            sort_homes_loop(home_scratch, h_count, 1u64);
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match has_dup_home_loop(home_scratch, h_count, 0u64) {
+                                        true ->
+                                            PreservationResult {
+                                                status: PRES_ERR_DUPLICATE_HOME,
+                                                function_count: fn_idx,
+                                                block_count: block_total,
+                                                instruction_count: inst_total,
+                                                operand_count: op_total,
+                                                write_count: write_total,
+                                                witness_count: witness_total,
+                                                modified_unit_count: modified_unit_total,
+                                                usage: WorkUsage {
+                                                    rule_evaluations: 0u64,
+                                                    candidates: 0u64,
+                                                    validation_steps: 0u64,
+                                                    commits: 0u64,
+                                                    iterations: 0u64
+                                                }
+                                            },
+                                        false -> {
+                                            // Exact-control hardware-entry asm machines incur zero compiler-inserted preservation slots.
+                                            match f.is_hardware_entry {
+                                                true ->
+                                                    walk_functions_loop(
+                                                        functions,
+                                                        fn_count,
+                                                        fn_idx + 1u64,
+                                                        insts,
+                                                        operands,
+                                                        implicit_units,
+                                                        homes,
+                                                        views,
+                                                        view_write_units,
+                                                        filter,
+                                                        high_units,
+                                                        block_total,
+                                                        inst_total,
+                                                        op_total,
+                                                        write_total,
+                                                        witness_total,
+                                                        modified_unit_total,
+                                                        home_scratch,
+                                                        witness_out,
+                                                        fn_units_scratch
+                                                    ),
+                                                false -> {
+                                                    match f.inst_start <= f.inst_end && f.inst_end <= insts.length && block_total <= 1000000000000u64
+                                                            && f.block_count <= 1000000000000u64 && fn_idx <= 4294967295u64 {
+                                                        false ->
+                                                            PreservationResult {
+                                                                status: PRES_ERR_CAPACITY_EXCEEDED,
+                                                                function_count: fn_idx,
+                                                                block_count: block_total,
+                                                                instruction_count: inst_total,
+                                                                operand_count: op_total,
+                                                                write_count: write_total,
+                                                                witness_count: witness_total,
+                                                                modified_unit_count: modified_unit_total,
+                                                                usage: WorkUsage {
+                                                                    rule_evaluations: 0u64,
+                                                                    candidates: 0u64,
+                                                                    validation_steps: 0u64,
+                                                                    commits: 0u64,
+                                                                    iterations: 0u64
+                                                                }
+                                                            },
+                                                        true -> {
+                                                            let fs: FnScanState = scan_instructions_loop(
+                                                                insts,
+                                                                f.inst_end,
+                                                                f.inst_start,
+                                                                operands,
+                                                                implicit_units,
+                                                                home_scratch,
+                                                                h_count,
+                                                                views,
+                                                                view_write_units,
+                                                                filter,
+                                                                high_units,
+                                                                fn_idx as u32,
+                                                                FnScanState {
+                                                                    status: PRES_OK,
+                                                                    instruction_count: inst_total,
+                                                                    operand_count: op_total,
+                                                                    write_count: write_total,
+                                                                    witness_count: witness_total,
+                                                                    fn_unit_count: 0u64
+                                                                },
+                                                                witness_out,
+                                                                fn_units_scratch
+                                                            );
+                                                            match fs.status != PRES_OK || fs.witness_count > witness_out.length || modified_unit_total > 1000000000000u64
+                                                                    || fs.fn_unit_count > 1000000000000u64 {
+                                                                true ->
+                                                                    PreservationResult {
+                                                                        status: fs.status,
+                                                                        function_count: fn_idx,
+                                                                        block_count: block_total + f.block_count,
+                                                                        instruction_count: fs.instruction_count,
+                                                                        operand_count: fs.operand_count,
+                                                                        write_count: fs.write_count,
+                                                                        witness_count: fs.witness_count,
+                                                                        modified_unit_count: modified_unit_total,
+                                                                        usage: WorkUsage {
+                                                                            rule_evaluations: 0u64,
+                                                                            candidates: 0u64,
+                                                                            validation_steps: 0u64,
+                                                                            commits: 0u64,
+                                                                            iterations: 0u64
+                                                                        }
+                                                                    },
+                                                                false ->
+                                                                    walk_functions_loop(
+                                                                        functions,
+                                                                        fn_count,
+                                                                        fn_idx + 1u64,
+                                                                        insts,
+                                                                        operands,
+                                                                        implicit_units,
+                                                                        homes,
+                                                                        views,
+                                                                        view_write_units,
+                                                                        filter,
+                                                                        high_units,
+                                                                        block_total + f.block_count,
+                                                                        fs.instruction_count,
+                                                                        fs.operand_count,
+                                                                        fs.write_count,
+                                                                        fs.witness_count,
+                                                                        modified_unit_total + fs.fn_unit_count,
+                                                                        home_scratch,
+                                                                        witness_out,
+                                                                        fn_units_scratch
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine derive_callee_saved_requirements(
+    policy: u32,
+    roots_match: bool,
+    selected_fn_count: u64,
+    home_fn_count: u64,
+    functions: @[FunctionRow],
+    insts: @[InstructionRow],
+    operands: @[OperandRow],
+    implicit_units: @[u16],
+    homes: @[HomeRow],
+    views: @[PhysicalViewRow],
+    view_write_units: @[u16],
+    callee_saved_units: @[u16],
+    callee_saved_count: u64,
+    max_commits_budget: u64,
+    high_units_scratch: @mutable [u16],
+    home_scratch: @mutable [HomeRow],
+    witness_out: @mutable [WitnessRow],
+    fn_units_scratch: @mutable [u16]
+) -> PreservationResult
+    requires selected_fn_count <= functions.length && callee_saved_count <= callee_saved_units.length
+{
+    let zero_usage: WorkUsage = WorkUsage {
+        rule_evaluations: 0u64,
+        candidates: 0u64,
+        validation_steps: 0u64,
+        commits: 0u64,
+        iterations: 0u64
+    };
+    match policy != POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1 {
+        true ->
+            PreservationResult {
+                status: PRES_ERR_UNSUPPORTED_POLICY,
+                function_count: 0u64,
+                block_count: 0u64,
+                instruction_count: 0u64,
+                operand_count: 0u64,
+                write_count: 0u64,
+                witness_count: 0u64,
+                modified_unit_count: 0u64,
+                usage: zero_usage
+            },
+        false -> {
+            match !roots_match {
+                true ->
+                    PreservationResult {
+                        status: PRES_ERR_ROOT_MISMATCH,
+                        function_count: 0u64,
+                        block_count: 0u64,
+                        instruction_count: 0u64,
+                        operand_count: 0u64,
+                        write_count: 0u64,
+                        witness_count: 0u64,
+                        modified_unit_count: 0u64,
+                        usage: zero_usage
+                    },
+                false -> {
+                    match selected_fn_count != home_fn_count {
+                        true ->
+                            PreservationResult {
+                                status: PRES_ERR_FUNCTION_ROSTER_MISMATCH,
+                                function_count: 0u64,
+                                block_count: 0u64,
+                                instruction_count: 0u64,
+                                operand_count: 0u64,
+                                write_count: 0u64,
+                                witness_count: 0u64,
+                                modified_unit_count: 0u64,
+                                usage: zero_usage
+                            },
+                        false -> {
+                            let filter: CalleeSavedFilter = build_callee_saved_filter(callee_saved_units, callee_saved_count, high_units_scratch);
+                            let res: PreservationResult = walk_functions_loop(
+                                functions,
+                                selected_fn_count,
+                                0u64,
+                                insts,
+                                operands,
+                                implicit_units,
+                                homes,
+                                views,
+                                view_write_units,
+                                filter,
+                                high_units_scratch,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                home_scratch,
+                                witness_out,
+                                fn_units_scratch
+                            );
+                            match res.status == PRES_OK && res.usage.commits > max_commits_budget {
+                                true ->
+                                    PreservationResult {
+                                        status: PRES_ERR_BUDGET_EXCEEDED,
+                                        function_count: res.function_count,
+                                        block_count: res.block_count,
+                                        instruction_count: res.instruction_count,
+                                        operand_count: res.operand_count,
+                                        write_count: res.write_count,
+                                        witness_count: res.witness_count,
+                                        modified_unit_count: res.modified_unit_count,
+                                        usage: res.usage
+                                    },
+                                false -> res
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

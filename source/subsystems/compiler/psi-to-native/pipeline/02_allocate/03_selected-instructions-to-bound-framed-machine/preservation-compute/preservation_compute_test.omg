@@ -1,0 +1,384 @@
+use preservation_compute.omg as pc;
+
+public trait PreservationComputeTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_ordinary_and_hardware_entry_traversal()
+    satisfies PreservationComputeTests::run
+    crashes? Trap
+    terminates?
+{
+    // Two functions:
+    //   fn 0 (ordinary): 1 block, 1 instruction with 2 operands (Use v0, Def v1 -> view 10 writing units 3 & 140),
+    //                    implicit_def unit 140, clobber unit 5 (not callee-saved).
+    //   fn 1 (hardware entry): homes valid, zero preservation slots even if instructions exist.
+    let funcs: [|pc|::FunctionRow; 2] = [
+        |pc|::FunctionRow {
+            machine_id: 10u32,
+            home_machine_id: 10u32,
+            is_hardware_entry: false,
+            block_count: 1u64,
+            inst_start: 0u64,
+            inst_end: 1u64,
+            home_start: 0u64,
+            home_end: 2u64
+        },
+        |pc|::FunctionRow {
+            machine_id: 20u32,
+            home_machine_id: 20u32,
+            is_hardware_entry: true,
+            block_count: 1u64,
+            inst_start: 0u64,
+            inst_end: 1u64,
+            home_start: 0u64,
+            home_end: 2u64
+        }
+    ];
+    let insts: [|pc|::InstructionRow; 1] = [|pc|::InstructionRow { block_id: 0u32, instruction_id: 7u32, operand_start: 0u64, operand_end: 2u64, implicit_def_start: 0u64, implicit_def_end: 1u64, clobber_start: 1u64, clobber_end: 2u64 }];
+    let operands: [|pc|::OperandRow; 2] = [
+        |pc|::OperandRow {
+            block_id: 0u32,
+            instruction_id: 7u32,
+            operand_ordinal: 0u16,
+            virtual_register: 1u32,
+            access: |pc|::ACCESS_USE,
+            class_id: 1u16,
+            has_fixed_view: false,
+            fixed_view_id: 0u16
+        },
+        |pc|::OperandRow {
+            block_id: 0u32,
+            instruction_id: 7u32,
+            operand_ordinal: 1u16,
+            virtual_register: 2u32,
+            access: |pc|::ACCESS_DEF,
+            class_id: 1u16,
+            has_fixed_view: true,
+            fixed_view_id: 10u16
+        }
+    ];
+    let implicit_units: [u16; 2] = [140u16, 5u16];
+    // Unsorted homes to exercise sort + binary search.
+    let homes: [|pc|::HomeRow; 2] = [
+        |pc|::HomeRow { virtual_register: 2u32, class_id: 1u16, view_id: 10u16 },
+        |pc|::HomeRow { virtual_register: 1u32, class_id: 1u16, view_id: 11u16 }
+    ];
+    let views: [|pc|::PhysicalViewRow; 1] = [|pc|::PhysicalViewRow { view_id: 10u16, class_id: 1u16, write_start: 0u64, write_end: 2u64 }];
+    let view_write_units: [u16; 2] = [3u16, 140u16];
+    // Callee-saved units: 3 (low mask) and 140 (high sorted slice, with duplicate 140).
+    let callee_saved: [u16; 3] = [140u16, 3u16, 140u16];
+
+    mutable high_scratch: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
+    mutable home_scratch: [|pc|::HomeRow; 4] = [
+        |pc|::HomeRow { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 },
+        |pc|::HomeRow { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 },
+        |pc|::HomeRow { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 },
+        |pc|::HomeRow { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 }
+    ];
+    mutable witness_out: [|pc|::WitnessRow; 8] = [
+        |pc|::WitnessRow {
+            function_index: 0u32,
+            unit: 0u16,
+            kind: 0u8,
+            block_id: 0u32,
+            instruction_id: 0u32,
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            home_view: 0u16
+        },
+        |pc|::WitnessRow {
+            function_index: 0u32,
+            unit: 0u16,
+            kind: 0u8,
+            block_id: 0u32,
+            instruction_id: 0u32,
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            home_view: 0u16
+        },
+        |pc|::WitnessRow {
+            function_index: 0u32,
+            unit: 0u16,
+            kind: 0u8,
+            block_id: 0u32,
+            instruction_id: 0u32,
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            home_view: 0u16
+        },
+        |pc|::WitnessRow {
+            function_index: 0u32,
+            unit: 0u16,
+            kind: 0u8,
+            block_id: 0u32,
+            instruction_id: 0u32,
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            home_view: 0u16
+        },
+        |pc|::WitnessRow {
+            function_index: 0u32,
+            unit: 0u16,
+            kind: 0u8,
+            block_id: 0u32,
+            instruction_id: 0u32,
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            home_view: 0u16
+        },
+        |pc|::WitnessRow {
+            function_index: 0u32,
+            unit: 0u16,
+            kind: 0u8,
+            block_id: 0u32,
+            instruction_id: 0u32,
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            home_view: 0u16
+        },
+        |pc|::WitnessRow {
+            function_index: 0u32,
+            unit: 0u16,
+            kind: 0u8,
+            block_id: 0u32,
+            instruction_id: 0u32,
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            home_view: 0u16
+        },
+        |pc|::WitnessRow {
+            function_index: 0u32,
+            unit: 0u16,
+            kind: 0u8,
+            block_id: 0u32,
+            instruction_id: 0u32,
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            home_view: 0u16
+        }
+    ];
+    mutable fn_units_scratch: [u16; 8] = [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16];
+
+    let res: |pc|::PreservationResult = |pc|::derive_callee_saved_requirements(
+        |pc|::POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1,
+        true,
+        2u64,
+        2u64,
+        @funcs[..],
+        @insts[..],
+        @operands[..],
+        @implicit_units[..],
+        @homes[..],
+        @views[..],
+        @view_write_units[..],
+        @callee_saved[..],
+        3u64,
+        100u64,
+        @mutable high_scratch[..],
+        @mutable home_scratch[..],
+        @mutable witness_out[..],
+        @mutable fn_units_scratch[..]
+    );
+    // Witnesses: operand def unit 3, operand def unit 140, implicit def unit 140 -> 3 witnesses, 2 distinct modified units.
+    // Writes: 2 (view) + 1 (implicit def) + 1 (clobber) = 4.
+    // Extent = 2 fns + 1 block + 1 inst + 2 ops + 4 writes = 10.
+    // Commits = 1 + 2 fns + 2 modified_units + 3 witnesses = 8.
+    let ok_counts: bool = res.status == |pc|::PRES_OK && res.function_count == 2u64 && res.block_count == 1u64 && res.instruction_count == 1u64
+        && res.operand_count == 2u64 && res.write_count == 4u64 && res.witness_count == 3u64 && res.modified_unit_count == 2u64;
+    let ok_usage: bool = res.usage.rule_evaluations == 3u64 && res.usage.candidates == 2u64 && res.usage.validation_steps == 10u64 && res.usage.commits == 8u64;
+    let ok_witnesses: bool = witness_out[0].unit == 3u16 && witness_out[0].kind == |pc|::WITNESS_OPERAND_DEF && witness_out[1].unit == 140u16
+        && witness_out[2].unit == 140u16 && witness_out[2].kind == |pc|::WITNESS_IMPLICIT_DEF;
+    require_ok(ok_counts && ok_usage && ok_witnesses);
+}
+
+public machine test_duplicate_home_and_budget_rejection()
+    satisfies PreservationComputeTests::run
+    crashes? Trap
+    terminates?
+{
+    let funcs: [|pc|::FunctionRow; 1] = [|pc|::FunctionRow { machine_id: 1u32, home_machine_id: 1u32, is_hardware_entry: false, block_count: 1u64, inst_start: 0u64, inst_end: 0u64, home_start: 0u64, home_end: 2u64 }];
+    let insts: [|pc|::InstructionRow; 1] = [|pc|::InstructionRow { block_id: 0u32, instruction_id: 0u32, operand_start: 0u64, operand_end: 0u64, implicit_def_start: 0u64, implicit_def_end: 0u64, clobber_start: 0u64, clobber_end: 0u64 }];
+    let operands: [|pc|::OperandRow; 1] = [|pc|::OperandRow { block_id: 0u32, instruction_id: 0u32, operand_ordinal: 0u16, virtual_register: 0u32, access: |pc|::ACCESS_USE, class_id: 0u16, has_fixed_view: false, fixed_view_id: 0u16 }];
+    let implicit_units: [u16; 1] = [0u16];
+    // Duplicate virtual_register = 5u32!
+    let dup_homes: [|pc|::HomeRow; 2] = [
+        |pc|::HomeRow { virtual_register: 5u32, class_id: 1u16, view_id: 1u16 },
+        |pc|::HomeRow { virtual_register: 5u32, class_id: 1u16, view_id: 2u16 }
+    ];
+    let ok_homes: [|pc|::HomeRow; 2] = [
+        |pc|::HomeRow { virtual_register: 5u32, class_id: 1u16, view_id: 1u16 },
+        |pc|::HomeRow { virtual_register: 6u32, class_id: 1u16, view_id: 2u16 }
+    ];
+    let views: [|pc|::PhysicalViewRow; 1] = [|pc|::PhysicalViewRow { view_id: 1u16, class_id: 1u16, write_start: 0u64, write_end: 0u64 }];
+    let view_write_units: [u16; 1] = [0u16];
+    let callee_saved: [u16; 1] = [3u16];
+
+    mutable high_scratch: [u16; 2] = [0u16, 0u16];
+    mutable home_scratch: [|pc|::HomeRow; 2] = [
+        |pc|::HomeRow { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 },
+        |pc|::HomeRow { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 }
+    ];
+    mutable witness_out: [|pc|::WitnessRow; 2] = [
+        |pc|::WitnessRow {
+            function_index: 0u32,
+            unit: 0u16,
+            kind: 0u8,
+            block_id: 0u32,
+            instruction_id: 0u32,
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            home_view: 0u16
+        },
+        |pc|::WitnessRow {
+            function_index: 0u32,
+            unit: 0u16,
+            kind: 0u8,
+            block_id: 0u32,
+            instruction_id: 0u32,
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            home_view: 0u16
+        }
+    ];
+    mutable fn_units_scratch: [u16; 2] = [0u16, 0u16];
+
+    let dup_res: |pc|::PreservationResult = |pc|::derive_callee_saved_requirements(
+        |pc|::POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1,
+        true,
+        1u64,
+        1u64,
+        @funcs[..],
+        @insts[..],
+        @operands[..],
+        @implicit_units[..],
+        @dup_homes[..],
+        @views[..],
+        @view_write_units[..],
+        @callee_saved[..],
+        1u64,
+        10u64,
+        @mutable high_scratch[..],
+        @mutable home_scratch[..],
+        @mutable witness_out[..],
+        @mutable fn_units_scratch[..]
+    );
+    let budget_res: |pc|::PreservationResult = |pc|::derive_callee_saved_requirements(
+        |pc|::POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1,
+        true,
+        1u64,
+        1u64,
+        @funcs[..],
+        @insts[..],
+        @operands[..],
+        @implicit_units[..],
+        @ok_homes[..],
+        @views[..],
+        @view_write_units[..],
+        @callee_saved[..],
+        1u64,
+        1u64,
+        @mutable high_scratch[..],
+        @mutable home_scratch[..],
+        @mutable witness_out[..],
+        @mutable fn_units_scratch[..]
+    );
+    require_ok(dup_res.status == |pc|::PRES_ERR_DUPLICATE_HOME && budget_res.status == |pc|::PRES_ERR_BUDGET_EXCEEDED);
+}
+
+public machine test_policy_and_root_validation()
+    satisfies PreservationComputeTests::run
+    crashes? Trap
+    terminates?
+{
+    let funcs: [|pc|::FunctionRow; 1] = [|pc|::FunctionRow { machine_id: 1u32, home_machine_id: 1u32, is_hardware_entry: false, block_count: 0u64, inst_start: 0u64, inst_end: 0u64, home_start: 0u64, home_end: 0u64 }];
+    let insts: [|pc|::InstructionRow; 1] = [|pc|::InstructionRow { block_id: 0u32, instruction_id: 0u32, operand_start: 0u64, operand_end: 0u64, implicit_def_start: 0u64, implicit_def_end: 0u64, clobber_start: 0u64, clobber_end: 0u64 }];
+    let operands: [|pc|::OperandRow; 1] = [|pc|::OperandRow { block_id: 0u32, instruction_id: 0u32, operand_ordinal: 0u16, virtual_register: 0u32, access: |pc|::ACCESS_USE, class_id: 0u16, has_fixed_view: false, fixed_view_id: 0u16 }];
+    let implicit_units: [u16; 1] = [0u16];
+    let homes: [|pc|::HomeRow; 1] = [|pc|::HomeRow { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 }];
+    let views: [|pc|::PhysicalViewRow; 1] = [|pc|::PhysicalViewRow { view_id: 0u16, class_id: 0u16, write_start: 0u64, write_end: 0u64 }];
+    let view_write_units: [u16; 1] = [0u16];
+    let callee_saved: [u16; 1] = [0u16];
+    mutable high_scratch: [u16; 1] = [0u16];
+    mutable home_scratch: [|pc|::HomeRow; 1] = [|pc|::HomeRow { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 }];
+    mutable witness_out: [|pc|::WitnessRow; 1] = [|pc|::WitnessRow { function_index: 0u32, unit: 0u16, kind: 0u8, block_id: 0u32, instruction_id: 0u32, operand_ordinal: 0u16, virtual_register: 0u32, home_view: 0u16 }];
+    mutable fn_units_scratch: [u16; 1] = [0u16];
+
+    let bad_pol: |pc|::PreservationResult = |pc|::derive_callee_saved_requirements(
+        99u32,
+        true,
+        1u64,
+        1u64,
+        @funcs[..],
+        @insts[..],
+        @operands[..],
+        @implicit_units[..],
+        @homes[..],
+        @views[..],
+        @view_write_units[..],
+        @callee_saved[..],
+        1u64,
+        10u64,
+        @mutable high_scratch[..],
+        @mutable home_scratch[..],
+        @mutable witness_out[..],
+        @mutable fn_units_scratch[..]
+    );
+    let bad_root: |pc|::PreservationResult = |pc|::derive_callee_saved_requirements(
+        |pc|::POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1,
+        false,
+        1u64,
+        1u64,
+        @funcs[..],
+        @insts[..],
+        @operands[..],
+        @implicit_units[..],
+        @homes[..],
+        @views[..],
+        @view_write_units[..],
+        @callee_saved[..],
+        1u64,
+        10u64,
+        @mutable high_scratch[..],
+        @mutable home_scratch[..],
+        @mutable witness_out[..],
+        @mutable fn_units_scratch[..]
+    );
+    let bad_roster: |pc|::PreservationResult = |pc|::derive_callee_saved_requirements(
+        |pc|::POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1,
+        true,
+        1u64,
+        2u64,
+        @funcs[..],
+        @insts[..],
+        @operands[..],
+        @implicit_units[..],
+        @homes[..],
+        @views[..],
+        @view_write_units[..],
+        @callee_saved[..],
+        1u64,
+        10u64,
+        @mutable high_scratch[..],
+        @mutable home_scratch[..],
+        @mutable witness_out[..],
+        @mutable fn_units_scratch[..]
+    );
+    require_ok(bad_pol.status == |pc|::PRES_ERR_UNSUPPORTED_POLICY && bad_root.status == |pc|::PRES_ERR_ROOT_MISMATCH && bad_roster.status == |pc|::PRES_ERR_FUNCTION_ROSTER_MISMATCH);
+}

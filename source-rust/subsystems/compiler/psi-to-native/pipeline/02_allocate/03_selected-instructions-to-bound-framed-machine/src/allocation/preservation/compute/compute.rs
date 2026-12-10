@@ -1,8 +1,6 @@
 pub(crate) mod ordinary;
 use selected_instruction_analyses::register_writes::{self as work, DirectTraversal};
 
-use std::collections::BTreeSet;
-
 use optimization_core::OptimizationWorkBudget;
 
 use crate::allocation::AllocationOutput;
@@ -37,13 +35,10 @@ pub(crate) fn derive(
     }
     let preservation = selected_abi_preservation(environment)
         .map_err(|_| AllocatedCalleeSavedRequirementError::UnsupportedTargetConvention)?;
-    let callee_saved = preservation
-        .convention
-        .callee_saved
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>();
-    let mut traversal = DirectTraversal::new(environment.physical(), &callee_saved);
+    let mut traversal = DirectTraversal::new(
+        environment.physical(),
+        &preservation.convention.callee_saved,
+    );
     ordinary::derive(
         &mut traversal,
         &selected.plan().functions,
