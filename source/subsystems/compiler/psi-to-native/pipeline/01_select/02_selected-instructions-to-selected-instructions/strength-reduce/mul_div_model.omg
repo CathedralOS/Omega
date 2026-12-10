@@ -1,0 +1,349 @@
+// Constant multiply decomposition and Hacker's Delight Ch. 10 magic division multipliers.
+// 1:1 port of `MulDecomp`, `decompose_mul_constant`, `magic_unsigned_u64`, and
+// `magic_signed_i64` from `source-rust/.../src/selected_rewrites/vector_promotion/strength_reduce.rs`.
+
+public const MUL_NONE: u8 = 0u8;
+public const MUL_ZERO: u8 = 1u8;
+public const MUL_ONE: u8 = 2u8;
+public const MUL_SHIFT: u8 = 3u8;
+public const MUL_ADD_SHIFTED: u8 = 4u8;
+
+public const TWO63: u64 = 9223372036854775808u64;
+public const MAX_U64: u64 = 18446744073709551615u64;
+public const MAX_I64_AS_U64: u64 = 9223372036854775807u64;
+
+public data MulDecomp [copy] {
+    kind: u8;
+    a: u8;
+    b: u8;
+}
+
+public data MagicUnsigned [copy] {
+    magic: u64;
+    shift: u8;
+    add: bool;
+}
+
+public data MagicSigned [copy] {
+    magic_bits: u64;
+    shift: u8;
+    add: bool;
+}
+
+public machine wrap_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let rem: u64 = MAX_U64 - a;
+    transition b <= rem {
+        true -> {
+            a + b
+        },
+        false -> {
+            let diff: u64 = b - rem;
+            transition diff > 0u64 {
+                true -> {
+                    diff - 1u64
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine wrap_neg_u64(
+    a: u64
+) -> u64 {
+    transition a == 0u64 {
+        true -> 0u64,
+        false -> {
+            let inv: u64 = MAX_U64 - a;
+            wrap_add_u64(inv, 1u64)
+        }
+    }
+}
+
+public machine wrap_sub_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    wrap_add_u64(a, wrap_neg_u64(b))
+}
+
+public machine is_power_of_two_u64(
+    x: u64
+) -> bool {
+    transition x == 0u64 {
+        true -> false,
+        false -> {
+            (x & (x - 1u64)) == 0u64
+        }
+    }
+}
+
+machine ctz_loop(
+    v: u64,
+    acc: u8
+) -> u8
+    terminates?
+{
+    transition acc >= 64u8 || (v & 1u64) != 0u64 {
+        true -> acc,
+        false -> ctz_loop(v / 2u64, acc + 1u8)
+    }
+}
+
+public machine trailing_zeros_u64(
+    x: u64
+) -> u8
+    terminates?
+{
+    transition x == 0u64 {
+        true -> 64u8,
+        false -> ctz_loop(x, 0u8)
+    }
+}
+
+machine shr_u64_loop(
+    v: u64,
+    rem: u8
+) -> u64
+    terminates?
+{
+    transition rem == 0u8 {
+        true -> v,
+        false -> shr_u64_loop(v / 2u64, rem - 1u8)
+    }
+}
+
+public machine shr_u64(
+    v: u64,
+    shift: u8
+) -> u64
+    terminates?
+{
+    transition shift >= 64u8 {
+        true -> 0u64,
+        false -> shr_u64_loop(v, shift)
+    }
+}
+
+public machine decompose_mul_constant(
+    c: u64,
+    max_add_shift: u8,
+    max_final_shift: u8
+) -> MulDecomp
+    terminates?
+{
+    let none: MulDecomp = MulDecomp { kind: MUL_NONE, a: 0u8, b: 0u8 };
+    transition c == 0u64 {
+        true -> MulDecomp { kind: MUL_ZERO, a: 0u8, b: 0u8 },
+        false -> {
+            transition c == 1u64 {
+                true -> MulDecomp { kind: MUL_ONE, a: 0u8, b: 0u8 },
+                false -> {
+                    transition is_power_of_two_u64(c) {
+                        true -> {
+                            let b: u8 = trailing_zeros_u64(c);
+                            transition b <= max_final_shift {
+                                true -> MulDecomp { kind: MUL_SHIFT, a: 0u8, b: b },
+                                false -> none
+                            }
+                        },
+                        false -> {
+                            let b: u8 = trailing_zeros_u64(c);
+                            transition b > max_final_shift {
+                                true -> none,
+                                false -> {
+                                    let odd: u64 = shr_u64(c, b);
+                                    transition odd == 0u64 {
+                                        true -> none,
+                                        false -> {
+                                            let delta: u64 = odd - 1u64;
+                                            transition is_power_of_two_u64(delta) {
+                                                true -> {
+                                                    let a: u8 = trailing_zeros_u64(delta);
+                                                    transition a >= 1u8 && a <= max_add_shift {
+                                                        true -> MulDecomp { kind: MUL_ADD_SHIFTED, a: a, b: b },
+                                                        false -> none
+                                                    }
+                                                },
+                                                false -> none
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data StepPair [copy] {
+    q: u64;
+    r: u64;
+    add: bool;
+}
+
+machine step_u_q1(
+    q1: u64,
+    r1: u64,
+    nc: u64
+) -> StepPair {
+    let nc_minus_r1: u64 = wrap_sub_u64(nc, r1);
+    let q2x: u64 = wrap_add_u64(q1, q1);
+    let r2x: u64 = wrap_add_u64(r1, r1);
+    transition r1 >= nc_minus_r1 {
+        true -> StepPair {
+                q: wrap_add_u64(q2x, 1u64),
+                r: wrap_sub_u64(r2x, nc),
+                add: false
+            },
+        false -> StepPair { q: q2x, r: r2x, add: false }
+    }
+}
+
+machine step_u_q2(
+    q2: u64,
+    r2: u64,
+    d: u64,
+    cur_add: bool
+) -> StepPair {
+    let r2_plus1: u64 = wrap_add_u64(r2, 1u64);
+    let d_minus_r2: u64 = wrap_sub_u64(d, r2);
+    let q2x: u64 = wrap_add_u64(q2, q2);
+    let r2x_plus1: u64 = wrap_add_u64(wrap_add_u64(r2, r2), 1u64);
+    transition r2_plus1 >= d_minus_r2 {
+        true -> StepPair {
+                q: wrap_add_u64(q2x, 1u64),
+                r: wrap_sub_u64(r2x_plus1, d),
+                add: cur_add || q2 >= (TWO63 - 1u64)
+            },
+        false -> StepPair { q: q2x, r: r2x_plus1, add: cur_add || q2 >= TWO63 }
+    }
+}
+
+machine magic_unsigned_loop(
+    d: u64,
+    nc: u64,
+    p: u8,
+    q1: u64,
+    r1: u64,
+    q2: u64,
+    r2: u64,
+    add: bool
+) -> MagicUnsigned
+    requires p >= 63u8
+    requires p <= 128u8
+    terminates?
+{
+    transition p >= 128u8 {
+        true -> MagicUnsigned { magic: wrap_add_u64(q2, 1u64), shift: 64u8, add: add },
+        false -> {
+            let np: u8 = p + 1u8;
+            let s1: StepPair = step_u_q1(q1, r1, nc);
+            let s2: StepPair = step_u_q2(q2, r2, d, add);
+            let delta: u64 = wrap_sub_u64(wrap_sub_u64(d, 1u64), s2.r);
+            let keep_going: bool = np < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
+            transition keep_going {
+                true -> magic_unsigned_loop(d, nc, np, s1.q, s1.r, s2.q, s2.r, s2.add),
+                false -> MagicUnsigned {
+                        magic: wrap_add_u64(s2.q, 1u64),
+                        shift: np - 64u8,
+                        add: s2.add
+                    }
+            }
+        }
+    }
+}
+
+public machine magic_unsigned_u64(
+    d: u64
+) -> MagicUnsigned
+    requires d >= 3u64
+    terminates?
+{
+    let rem_neg_d: u64 = wrap_neg_u64(d) % d;
+    let nc: u64 = MAX_U64 - rem_neg_d;
+    let q1: u64 = TWO63 / nc;
+    let r1: u64 = TWO63 % nc;
+    let q2: u64 = (TWO63 - 1u64) / d;
+    let r2: u64 = (TWO63 - 1u64) % d;
+    magic_unsigned_loop(d, nc, 63u8, q1, r1, q2, r2, false)
+}
+
+machine step_s_qr(
+    q: u64,
+    r: u64,
+    modulus: u64
+) -> StepPair {
+    let q2x: u64 = wrap_add_u64(q, q);
+    let r2x: u64 = wrap_add_u64(r, r);
+    transition r2x >= modulus {
+        true -> StepPair {
+                q: wrap_add_u64(q2x, 1u64),
+                r: wrap_sub_u64(r2x, modulus),
+                add: false
+            },
+        false -> StepPair { q: q2x, r: r2x, add: false }
+    }
+}
+
+machine magic_signed_loop(
+    d: u64,
+    nc: u64,
+    p: u8,
+    q1: u64,
+    r1: u64,
+    q2: u64,
+    r2: u64
+) -> MagicSigned
+    requires p >= 63u8
+    requires p <= 128u8
+    terminates?
+{
+    transition p >= 128u8 {
+        true -> {
+            let m: u64 = wrap_add_u64(q2, 1u64);
+            MagicSigned { magic_bits: m, shift: 64u8, add: m >= TWO63 }
+        },
+        false -> {
+            let np: u8 = p + 1u8;
+            let s1: StepPair = step_s_qr(q1, r1, nc);
+            let s2: StepPair = step_s_qr(q2, r2, d);
+            let delta: u64 = wrap_sub_u64(d, s2.r);
+            let keep_going: bool = np < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
+            transition keep_going {
+                true -> magic_signed_loop(d, nc, np, s1.q, s1.r, s2.q, s2.r),
+                false -> {
+                    let m: u64 = wrap_add_u64(s2.q, 1u64);
+                    MagicSigned { magic_bits: m, shift: np - 64u8, add: m >= TWO63 }
+                }
+            }
+        }
+    }
+}
+
+public machine magic_signed_i64(
+    d: u64
+) -> MagicSigned
+    requires d >= 3u64
+    requires d <= MAX_I64_AS_U64
+    terminates?
+{
+    let rem: u64 = TWO63 % d;
+    let nc: u64 = (TWO63 - 1u64) - rem;
+    transition nc == 0u64 {
+        true -> MagicSigned { magic_bits: 0u64, shift: 0u8, add: false },
+        false -> {
+            let q1: u64 = TWO63 / nc;
+            let r1: u64 = TWO63 % nc;
+            let q2: u64 = TWO63 / d;
+            let r2: u64 = TWO63 % d;
+            magic_signed_loop(d, nc, 63u8, q1, r1, q2, r2)
+        }
+    }
+}

@@ -39,7 +39,6 @@ use selected_instructions::{
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 
 use super::cleanup::{make_operands, merge_provenance_into};
-use super::slot_analysis::collect_multi_def_vregs;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MulDecomp {
@@ -49,7 +48,7 @@ enum MulDecomp {
     AddShifted { a: u8, b: u8 },
 }
 
-fn magic_unsigned_u64(d: u64) -> (u64, u8, bool) {
+const fn magic_unsigned_u64(d: u64) -> (u64, u8, bool) {
     debug_assert!(d >= 3 && !d.is_power_of_two());
     let two63: u64 = 1u64 << 63;
     let nc: u64 = u64::MAX - (0u64.wrapping_sub(d) % d);
@@ -89,7 +88,7 @@ fn magic_unsigned_u64(d: u64) -> (u64, u8, bool) {
     (q2.wrapping_add(1), p - 64, add)
 }
 
-fn magic_signed_i64(d: u64) -> (i64, u8, bool) {
+const fn magic_signed_i64(d: u64) -> (i64, u8, bool) {
     debug_assert!(d >= 3 && d <= i64::MAX as u64 && !d.is_power_of_two());
     let two63: u64 = 1u64 << 63;
     let nc: u64 = (two63 - 1) - (two63 % d);
@@ -122,7 +121,11 @@ fn magic_signed_i64(d: u64) -> (i64, u8, bool) {
     (magic_s, p - 64, add)
 }
 
-fn decompose_mul_constant(c: u64, max_add_shift: u8, max_final_shift: u8) -> Option<MulDecomp> {
+const fn decompose_mul_constant(
+    c: u64,
+    max_add_shift: u8,
+    max_final_shift: u8,
+) -> Option<MulDecomp> {
     if c == 0 {
         return Some(MulDecomp::Zero);
     }
@@ -131,21 +134,42 @@ fn decompose_mul_constant(c: u64, max_add_shift: u8, max_final_shift: u8) -> Opt
     }
     if c.is_power_of_two() {
         let b = c.trailing_zeros() as u8;
-        return (b <= max_final_shift).then_some(MulDecomp::Shift(b));
+        return if b <= max_final_shift {
+            Some(MulDecomp::Shift(b))
+        } else {
+            None
+        };
     }
     let b = c.trailing_zeros() as u8;
     if b > max_final_shift {
         return None;
     }
     let odd = c >> b;
-    let delta = odd.checked_sub(1)?;
+    let Some(delta) = odd.checked_sub(1) else {
+        return None;
+    };
     if delta.is_power_of_two() {
         let a = delta.trailing_zeros() as u8;
-        if (1..=max_add_shift).contains(&a) {
+        if a >= 1 && a <= max_add_shift {
             return Some(MulDecomp::AddShifted { a, b });
         }
     }
     None
+}
+
+const fn is_strength_reduce_candidate_kind(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::MultiplyAddI64
+            | SelectedInstructionKind::WrappingMultiplyI64
+            | SelectedInstructionKind::ExactMultiplyI64 { .. }
+            | SelectedInstructionKind::ExactDivideU64 { .. }
+            | SelectedInstructionKind::ExactRemainderU64 { .. }
+            | SelectedInstructionKind::ExactDivideI64 { .. }
+            | SelectedInstructionKind::WrappingDivideI64 { .. }
+            | SelectedInstructionKind::ExactRemainderI64 { .. }
+            | SelectedInstructionKind::WrappingRemainderI64 { .. }
+    )
 }
 
 fn is_untied_row(row: &RegisterInstructionConstraint, arity: usize) -> bool {
@@ -161,17 +185,41 @@ fn row_clobbers_beyond(row: &RegisterInstructionConstraint, existing: &[Register
         || row.implicit_defs.iter().any(|u| !existing.contains(u))
 }
 
-fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {
+const fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {
     match value {
-        IntegerValue::Unsigned(v) => u64::try_from(v).ok(),
-        IntegerValue::Signed(v) => i64::try_from(v).ok().map(|s| s as u64),
+        IntegerValue::Unsigned(v) => {
+            if v <= u64::MAX as u128 {
+                Some(v as u64)
+            } else {
+                None
+            }
+        }
+        IntegerValue::Signed(v) => {
+            if v >= i64::MIN as i128 && v <= i64::MAX as i128 {
+                Some((v as i64) as u64)
+            } else {
+                None
+            }
+        }
     }
 }
 
-fn integer_value_to_i64(value: IntegerValue) -> Option<i64> {
+const fn integer_value_to_i64(value: IntegerValue) -> Option<i64> {
     match value {
-        IntegerValue::Unsigned(v) => i64::try_from(v).ok(),
-        IntegerValue::Signed(v) => i64::try_from(v).ok(),
+        IntegerValue::Unsigned(v) => {
+            if v <= i64::MAX as u128 {
+                Some(v as i64)
+            } else {
+                None
+            }
+        }
+        IntegerValue::Signed(v) => {
+            if v >= i64::MIN as i128 && v <= i64::MAX as i128 {
+                Some(v as i64)
+            } else {
+                None
+            }
+        }
     }
 }
 
@@ -226,44 +274,84 @@ fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>>
     for vr in &function.virtual_registers {
         max_vreg = max_vreg.max(vr.id.0 as usize);
     }
-    let multi_def = collect_multi_def_vregs(function);
-    let mut consts = vec![None; max_vreg + 1];
+    let len = max_vreg + 1;
+    let mut def_counts = vec![0u8; len];
+    for reg in &function.virtual_registers {
+        if matches!(
+            reg.origin,
+            VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. }
+        ) {
+            let idx = reg.id.0 as usize;
+            def_counts[idx] = def_counts[idx].saturating_add(1);
+        }
+    }
+    for block in &function.blocks {
+        for inst in block
+            .instructions
+            .iter()
+            .chain(std::iter::once(terminator_instruction(&block.terminator)))
+        {
+            for op in &inst.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    let idx = op.virtual_register.0 as usize;
+                    if idx < len {
+                        def_counts[idx] = def_counts[idx].saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut consts = vec![None; len];
+    let mut has_copy_candidates = false;
     for block in &function.blocks {
         for inst in &block.instructions {
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                 && inst.operands.len() == 1
                 && let Some(c) = integer_value_to_u64(value)
             {
-                let dst = inst.operands[0].virtual_register;
-                if !multi_def.contains(&dst) && (dst.0 as usize) < consts.len() {
-                    consts[dst.0 as usize] = Some(c);
+                let dst = inst.operands[0].virtual_register.0 as usize;
+                if dst < len && def_counts[dst] <= 1 {
+                    consts[dst] = Some(c);
                 }
+            } else if matches!(inst.kind, SelectedInstructionKind::CopyI64)
+                && inst.operands.len() == 2
+            {
+                has_copy_candidates = true;
             }
         }
     }
     // Propagate through single-def CopyI64 chains (such as x86-64 fixed-register
     // divisor copies emitted before ExactDivideU64 / ExactRemainderU64).
-    for _ in 0..2 {
-        let mut changed = false;
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                if matches!(inst.kind, SelectedInstructionKind::CopyI64) && inst.operands.len() == 2
-                {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if !multi_def.contains(&dst)
-                        && (dst.0 as usize) < consts.len()
-                        && consts[dst.0 as usize].is_none()
-                        && let Some(c) = consts.get(src.0 as usize).copied().flatten()
+    if has_copy_candidates {
+        for _ in 0..2 {
+            let mut changed = false;
+            for block in &function.blocks {
+                for inst in &block.instructions {
+                    if matches!(inst.kind, SelectedInstructionKind::CopyI64)
+                        && inst.operands.len() == 2
                     {
-                        consts[dst.0 as usize] = Some(c);
-                        changed = true;
+                        let src = inst.operands[0].virtual_register.0 as usize;
+                        let dst = inst.operands[1].virtual_register.0 as usize;
+                        if dst < len
+                            && def_counts[dst] <= 1
+                            && consts[dst].is_none()
+                            && let Some(c) = consts.get(src).copied().flatten()
+                        {
+                            consts[dst] = Some(c);
+                            changed = true;
+                        }
                     }
                 }
             }
-        }
-        if !changed {
-            break;
+            if !changed {
+                break;
+            }
         }
     }
     consts
@@ -367,6 +455,15 @@ pub(crate) fn strength_reduce_constant_multiplies(
     if !is_untied_row(add_row, 3) {
         return false;
     }
+    // Zero-allocation early exit when no block contains any mul/div/rem candidate.
+    if !function.blocks.iter().any(|block| {
+        block
+            .instructions
+            .iter()
+            .any(|inst| is_strength_reduce_candidate_kind(&inst.kind))
+    }) {
+        return false;
+    }
     let shift_row = environment
         .constraint(keys.extend_integer_word)
         .filter(|row| is_untied_row(row, 2));
@@ -397,9 +494,17 @@ pub(crate) fn strength_reduce_constant_multiplies(
     let (mut next_inst, mut next_vreg) = alloc_ids(function);
 
     let mut any_changed = false;
+    let mut local_consts: Vec<(VirtualRegisterId, u64)> = Vec::new();
     let block_count = function.blocks.len();
     for block_idx in 0..block_count {
-        let mut local_consts: Vec<(VirtualRegisterId, u64)> = Vec::new();
+        if !function.blocks[block_idx]
+            .instructions
+            .iter()
+            .any(|inst| is_strength_reduce_candidate_kind(&inst.kind))
+        {
+            continue;
+        }
+        local_consts.clear();
         let old_insts = std::mem::take(&mut function.blocks[block_idx].instructions);
         let mut new_insts = Vec::with_capacity(old_insts.len());
         let mut block_changed = false;
@@ -1401,16 +1506,28 @@ fn decompose_cmp_branch(term: &SelectedTerminator) -> Option<CmpBranchView<'_>> 
 }
 
 /// Returns the bound that holds when the edge NOT going to `shared` is taken.
-fn stay_bound_for_cmp_branch(
+const fn stay_bound_for_cmp_branch(
     signed: bool,
     shared_is_less: bool,
     immediate: IntegerValue,
 ) -> Option<BoundKind> {
     match (signed, shared_is_less) {
-        (false, true) => Some(BoundKind::UnsignedLo(integer_value_to_u64(immediate)?)),
-        (false, false) => Some(BoundKind::UnsignedHiExcl(integer_value_to_u64(immediate)?)),
-        (true, true) => Some(BoundKind::SignedLo(integer_value_to_i64(immediate)?)),
-        (true, false) => Some(BoundKind::SignedHiExcl(integer_value_to_i64(immediate)?)),
+        (false, true) => match integer_value_to_u64(immediate) {
+            Some(v) => Some(BoundKind::UnsignedLo(v)),
+            None => None,
+        },
+        (false, false) => match integer_value_to_u64(immediate) {
+            Some(v) => Some(BoundKind::UnsignedHiExcl(v)),
+            None => None,
+        },
+        (true, true) => match integer_value_to_i64(immediate) {
+            Some(v) => Some(BoundKind::SignedLo(v)),
+            None => None,
+        },
+        (true, false) => match integer_value_to_i64(immediate) {
+            Some(v) => Some(BoundKind::SignedHiExcl(v)),
+            None => None,
+        },
     }
 }
 
@@ -1426,13 +1543,13 @@ fn same_edge_bindings(a: &[SelectedValueBinding], b: &[SelectedValueBinding]) ->
 /// Combines two range bounds into `(lo, width)` representing `lo <= x < lo + width`,
 /// verifiable as `(x.wrapping_sub(lo)) < width` unsigned, when `lo` and `width`
 /// both fit in `1..=4095`.
-fn combine_half_open_range(a: BoundKind, b: BoundKind) -> Option<(u64, u64)> {
+const fn combine_half_open_range(a: BoundKind, b: BoundKind) -> Option<(u64, u64)> {
     match (a, b) {
         (BoundKind::UnsignedLo(lo), BoundKind::UnsignedHiExcl(hi))
         | (BoundKind::UnsignedHiExcl(hi), BoundKind::UnsignedLo(lo)) => {
-            if (1..=4095).contains(&lo) && hi > lo {
+            if lo >= 1 && lo <= 4095 && hi > lo {
                 let width = hi - lo;
-                if (1..=4095).contains(&width) {
+                if width >= 1 && width <= 4095 {
                     return Some((lo, width));
                 }
             }
@@ -1440,9 +1557,9 @@ fn combine_half_open_range(a: BoundKind, b: BoundKind) -> Option<(u64, u64)> {
         }
         (BoundKind::SignedLo(lo), BoundKind::SignedHiExcl(hi))
         | (BoundKind::SignedHiExcl(hi), BoundKind::SignedLo(lo)) => {
-            if (1..=4095).contains(&lo) && hi > lo {
+            if lo >= 1 && lo <= 4095 && hi > lo {
                 let width = (hi as u64) - (lo as u64);
-                if (1..=4095).contains(&width) {
+                if width >= 1 && width <= 4095 {
                     return Some((lo as u64, width));
                 }
             }
@@ -1545,6 +1662,18 @@ fn fold_branch_range_checks(
         || !sub_row.clobbers.is_empty()
         || !is_untied_row(cmp_row, 1)
         || !br_row.operands.is_empty()
+    {
+        return false;
+    }
+    // Zero-allocation early exit when fewer than 2 blocks exist or no block
+    // ends with a CompareI64Immediate + eligible compare-branch terminator.
+    if function.blocks.len() < 2
+        || !function.blocks.iter().any(|block| {
+            matches!(
+                block.instructions.last().map(|i| &i.kind),
+                Some(SelectedInstructionKind::CompareI64Immediate { .. })
+            ) && decompose_cmp_branch(&block.terminator).is_some()
+        })
     {
         return false;
     }
@@ -1977,6 +2106,31 @@ fn fold_select_range_checks(
     if flag_units.is_empty() {
         return false;
     }
+    // Zero-allocation early exit when no block with len >= 4 has both a SelectI64
+    // and a CompareI64Immediate.
+    if !function.blocks.iter().any(|block| {
+        if block.instructions.len() < 4 {
+            return false;
+        }
+        let mut has_sel = false;
+        let mut has_cmp = false;
+        for inst in &block.instructions {
+            if matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }) {
+                has_sel = true;
+            } else if matches!(
+                inst.kind,
+                SelectedInstructionKind::CompareI64Immediate { .. }
+            ) {
+                has_cmp = true;
+            }
+            if has_sel && has_cmp {
+                return true;
+            }
+        }
+        false
+    }) {
+        return false;
+    }
 
     let mut max_vreg = 0usize;
     for vr in &function.virtual_registers {
@@ -2027,15 +2181,24 @@ fn fold_select_range_checks(
     let global_consts = collect_single_def_constants(function);
     let (mut next_inst, mut next_vreg) = alloc_ids(function);
     let mut any_changed = false;
+    let mut local_consts: Vec<(VirtualRegisterId, u64)> = Vec::new();
+    let mut deleted: Vec<bool> = Vec::new();
+    let mut insertions: Vec<(usize, SelectedInstruction)> = Vec::new();
 
     for block_idx in 0..function.blocks.len() {
         let len = function.blocks[block_idx].instructions.len();
-        if len < 4 {
+        if len < 4
+            || !function.blocks[block_idx]
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }))
+        {
             continue;
         }
-        let mut local_consts: Vec<(VirtualRegisterId, u64)> = Vec::new();
-        let mut deleted = vec![false; len];
-        let mut insertions: Vec<(usize, SelectedInstruction)> = Vec::new();
+        local_consts.clear();
+        deleted.clear();
+        deleted.resize(len, false);
+        insertions.clear();
         let mut block_changed = false;
 
         // Track the immediately preceding compare instruction and any active
@@ -2226,7 +2389,7 @@ fn fold_select_range_checks(
         if block_changed {
             let old = std::mem::take(&mut function.blocks[block_idx].instructions);
             let mut out = Vec::with_capacity(old.len() + insertions.len());
-            let mut ins_iter = insertions.into_iter().peekable();
+            let mut ins_iter = insertions.drain(..).peekable();
             for (idx, inst) in old.into_iter().enumerate() {
                 while ins_iter.peek().is_some_and(|(at, _)| *at == idx) {
                     out.push(ins_iter.next().expect("peeked").1);
@@ -2253,17 +2416,17 @@ pub(crate) fn fold_range_checks(
     a || b
 }
 
-fn immediate_shift_kind(kind: SelectedInstructionKind) -> Option<(ShiftDirection, u8)> {
+const fn immediate_shift_kind(kind: SelectedInstructionKind) -> Option<(ShiftDirection, u8)> {
     #[allow(clippy::wildcard_enum_match_arm)]
     // Recognizes only 64-bit immediate shifts; all other kinds return None.
     match kind {
-        SelectedInstructionKind::ShiftLeftI64Immediate { shift } if (1..=63).contains(&shift) => {
+        SelectedInstructionKind::ShiftLeftI64Immediate { shift } if shift >= 1 && shift <= 63 => {
             Some((ShiftDirection::Left, shift))
         }
-        SelectedInstructionKind::ShiftRightU64Immediate { shift } if (1..=63).contains(&shift) => {
+        SelectedInstructionKind::ShiftRightU64Immediate { shift } if shift >= 1 && shift <= 63 => {
             Some((ShiftDirection::RightUnsigned, shift))
         }
-        SelectedInstructionKind::ShiftRightI64Immediate { shift } if (1..=63).contains(&shift) => {
+        SelectedInstructionKind::ShiftRightI64Immediate { shift } if shift >= 1 && shift <= 63 => {
             Some((ShiftDirection::RightSigned, shift))
         }
         _ => None,
@@ -2293,6 +2456,16 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     if !is_untied_row(add_row, 3) {
         return false;
     }
+    // Zero-allocation early exit when no block with len >= 2 contains an immediate shift.
+    if !function.blocks.iter().any(|block| {
+        block.instructions.len() >= 2
+            && block
+                .instructions
+                .iter()
+                .any(|inst| immediate_shift_kind(inst.kind).is_some())
+    }) {
+        return false;
+    }
     let ext_row = environment
         .constraint(keys.extend_integer_word)
         .filter(|row| is_untied_row(row, 2));
@@ -2314,14 +2487,21 @@ pub(crate) fn fuse_shifted_alu_and_adds(
         .collect();
     let has_settlements = !settlement_positions.is_empty();
     let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
+    let mut deleted: Vec<bool> = Vec::new();
     let mut any_fused = false;
 
     for block in &mut function.blocks {
         let len = block.instructions.len();
-        if len < 2 {
+        if len < 2
+            || !block
+                .instructions
+                .iter()
+                .any(|inst| immediate_shift_kind(inst.kind).is_some())
+        {
             continue;
         }
-        let mut deleted = vec![false; len];
+        deleted.clear();
+        deleted.resize(len, false);
         let mut block_changed = false;
 
         for k in 1..len {

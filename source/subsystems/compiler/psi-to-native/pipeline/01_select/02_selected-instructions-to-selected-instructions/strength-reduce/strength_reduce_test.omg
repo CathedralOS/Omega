@@ -1,0 +1,316 @@
+// Functional tests for constant multiply/divide strength reduction, range-check folding,
+// fallthrough-forest invariants, and shifted-ALU / ubfx fusion.
+
+use mul_div_model.omg as md;
+use range_and_shift.omg as rs;
+
+public data TestBufs {
+    dead_blocks: [u8; 8];
+    fallthrough_next: [u64; 8];
+    fallthrough_preds: [u64; 8];
+    insts: [|rs|::FuseInst; 16];
+    deleted: [u8; 16];
+    defs: [u32; 32];
+    uses: [u32; 32];
+    settlements: [u64; 8];
+    prefix_map: [u64; 17];
+}
+
+public trait StrengthReduceTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_inst2(
+    kind: u8,
+    op0: u32,
+    op1: u32,
+    shift: u8,
+    width: u8,
+    mask: u64
+) -> |rs|::FuseInst {
+    |rs|::FuseInst {
+        kind: kind,
+        op0: op0,
+        op1: op1,
+        op2: 0u32,
+        op_count: 2u8,
+        shift: shift,
+        width: width,
+        alu_op: |rs|::ALU_NONE,
+        shift_dir: |rs|::SH_NONE,
+        imm_mask: mask,
+        has_work_or_obl: false,
+        is_pinned_or_mem: false
+    }
+}
+
+machine mk_inst3(
+    kind: u8,
+    op0: u32,
+    op1: u32,
+    op2: u32
+) -> |rs|::FuseInst {
+    |rs|::FuseInst {
+        kind: kind,
+        op0: op0,
+        op1: op1,
+        op2: op2,
+        op_count: 3u8,
+        shift: 0u8,
+        width: 0u8,
+        alu_op: |rs|::ALU_NONE,
+        shift_dir: |rs|::SH_NONE,
+        imm_mask: 0u64,
+        has_work_or_obl: false,
+        is_pinned_or_mem: false
+    }
+}
+
+// Test 1: Multiply constant decomposition (AArch64 vs x86-64) and Hacker's Delight magic multipliers.
+machine test_mul_decomp_and_magic_div_multipliers(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.dead_blocks[0u64] = 0u8;
+
+    let d0: |md|::MulDecomp = |md|::decompose_mul_constant(0u64, 63u8, 63u8);
+    require_true(d0.kind == |md|::MUL_ZERO);
+
+    let d1: |md|::MulDecomp = |md|::decompose_mul_constant(1u64, 63u8, 63u8);
+    require_true(d1.kind == |md|::MUL_ONE);
+
+    let d8: |md|::MulDecomp = |md|::decompose_mul_constant(8u64, 63u8, 63u8);
+    require_true(d8.kind == |md|::MUL_SHIFT && d8.b == 3u8);
+
+    // 24 = (2^1 + 1) * 2^3 -> a=1, b=3
+    let d24: |md|::MulDecomp = |md|::decompose_mul_constant(24u64, 3u8, 63u8);
+    require_true(d24.kind == |md|::MUL_ADD_SHIFTED && d24.a == 1u8 && d24.b == 3u8);
+
+    // 17 = 2^4 + 1 -> accepted on AArch64 (max_add_shift=63), rejected on x86-64 (max_add_shift=3)
+    let d17_arm: |md|::MulDecomp = |md|::decompose_mul_constant(17u64, 63u8, 63u8);
+    require_true(d17_arm.kind == |md|::MUL_ADD_SHIFTED && d17_arm.a == 4u8 && d17_arm.b == 0u8);
+    let d17_x86: |md|::MulDecomp = |md|::decompose_mul_constant(17u64, 3u8, 63u8);
+    require_true(d17_x86.kind == |md|::MUL_NONE);
+
+    // 7 cannot be decomposed as (2^a + 1) * 2^b
+    let d7: |md|::MulDecomp = |md|::decompose_mul_constant(7u64, 63u8, 63u8);
+    require_true(d7.kind == |md|::MUL_NONE);
+
+    // Hacker's Delight unsigned magic multipliers:
+    // d = 3 -> (0xAAAA_AAAA_AAAA_AAAB, shift=1, add=false)
+    let mu3: |md|::MagicUnsigned = |md|::magic_unsigned_u64(3u64);
+    require_true(mu3.magic == 12297829382473034411u64 && mu3.shift == 1u8 && !mu3.add);
+
+    // d = 7 -> (0x2492_4924_9249_2493, shift=3, add=true)
+    let mu7: |md|::MagicUnsigned = |md|::magic_unsigned_u64(7u64);
+    require_true(mu7.magic == 2635249153387078803u64 && mu7.shift == 3u8 && mu7.add);
+
+    // d = 10 -> (0xCCCC_CCCC_CCCC_CCCD, shift=3, add=false)
+    let mu10: |md|::MagicUnsigned = |md|::magic_unsigned_u64(10u64);
+    require_true(mu10.magic == 14757395258967641293u64 && mu10.shift == 3u8 && !mu10.add);
+
+    // Hacker's Delight signed magic multipliers:
+    // d = 3 -> (0x5555_5555_5555_5556, shift=0, add=false)
+    let ms3: |md|::MagicSigned = |md|::magic_signed_i64(3u64);
+    require_true(ms3.magic_bits == 6148914691236517206u64 && ms3.shift == 0u8 && !ms3.add);
+
+    // d = 7 -> (0x4924_9249_2492_4925, shift=1, add=false)
+    let ms7: |md|::MagicSigned = |md|::magic_signed_i64(7u64);
+    require_true(ms7.magic_bits == 5270498306774157605u64 && ms7.shift == 1u8 && !ms7.add);
+
+    // d = 10 -> (0x6666_6666_6666_6667, shift=2, add=false)
+    let ms10: |md|::MagicSigned = |md|::magic_signed_i64(10u64);
+    require_true(ms10.magic_bits == 7378697629483820647u64 && ms10.shift == 2u8 && !ms10.add);
+}
+
+// Test 2: Half-open range folding (unsigned & signed) and layout fallthrough forest checks.
+machine test_range_check_combine_and_fallthrough_forest(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+    terminates?
+{
+    // ASCII digit range: 48 <= x && x <= 57 -> lo=48, width=10
+    let b_lo: |rs|::Bound = |rs|::true_bound_for_select_cond(|rs|::COND_UGE, 48u64, 0i64);
+    let b_hi: |rs|::Bound = |rs|::true_bound_for_select_cond(|rs|::COND_ULE, 57u64, 0i64);
+    let r_digit: |rs|::RangeFold = |rs|::combine_half_open_range(b_lo, b_hi);
+    require_true(r_digit.valid && r_digit.lo == 48u64 && r_digit.width == 10u64);
+
+    // Signed range: 10 <= x < 25 -> lo=10, width=15
+    let s_lo: |rs|::Bound = |rs|::true_bound_for_select_cond(|rs|::COND_IGE, 0u64, 10i64);
+    let s_hi: |rs|::Bound = |rs|::true_bound_for_select_cond(|rs|::COND_ILT, 0u64, 25i64);
+    let r_signed: |rs|::RangeFold = |rs|::combine_half_open_range(s_lo, s_hi);
+    require_true(r_signed.valid && r_signed.lo == 10u64 && r_signed.width == 15u64);
+
+    // Mismatched signedness or out-of-u12 range rejected
+    let r_mismatch: |rs|::RangeFold = |rs|::combine_half_open_range(b_lo, s_hi);
+    require_true(!r_mismatch.valid);
+    let b_big: |rs|::Bound = |rs|::true_bound_for_select_cond(|rs|::COND_ULE, 5000u64, 0i64);
+    let r_big: |rs|::RangeFold = |rs|::combine_half_open_range(b_lo, b_big);
+    require_true(!r_big.valid);
+
+    // Fallthrough forest: 0 (entry) -> 1 -> 2 -> 3, and 4 -> 5 -> 1 (cycle test)
+    bufs.dead_blocks[0u64] = 0u8;
+    bufs.dead_blocks[1u64] = 0u8;
+    bufs.dead_blocks[2u64] = 0u8;
+    bufs.dead_blocks[3u64] = 0u8;
+    bufs.dead_blocks[4u64] = 0u8;
+    bufs.dead_blocks[5u64] = 0u8;
+    bufs.dead_blocks[6u64] = 0u8;
+    bufs.dead_blocks[7u64] = 0u8;
+
+    bufs.fallthrough_next[0u64] = 1u64;
+    bufs.fallthrough_next[1u64] = 2u64;
+    bufs.fallthrough_next[2u64] = 3u64;
+    bufs.fallthrough_next[3u64] = |rs|::NONE_IDX;
+    bufs.fallthrough_next[4u64] = 5u64;
+    bufs.fallthrough_next[5u64] = |rs|::NONE_IDX;
+    bufs.fallthrough_next[6u64] = |rs|::NONE_IDX;
+    bufs.fallthrough_next[7u64] = |rs|::NONE_IDX;
+
+    bufs.fallthrough_preds[0u64] = 0u64;
+    bufs.fallthrough_preds[1u64] = 1u64;
+    bufs.fallthrough_preds[2u64] = 1u64;
+    bufs.fallthrough_preds[3u64] = 1u64;
+    bufs.fallthrough_preds[4u64] = 0u64;
+    bufs.fallthrough_preds[5u64] = 1u64;
+    bufs.fallthrough_preds[6u64] = 0u64;
+    bufs.fallthrough_preds[7u64] = 0u64;
+
+    // Contracting b1=1, b2=2 to target=3: valid (b2 releases its fallthrough pred on 3)
+    require_true(|rs|::can_assign_folded_fallthrough(1u64, 2u64, 3u64, 0u64, @bufs.dead_blocks[..], @bufs.fallthrough_next[..], @bufs.fallthrough_preds[..]));
+
+    // Rejects entry block (target=0)
+    require_true(!|rs|::can_assign_folded_fallthrough(1u64, 2u64, 0u64, 0u64, @bufs.dead_blocks[..], @bufs.fallthrough_next[..], @bufs.fallthrough_preds[..]));
+
+    // Rejects target=5 (already has fallthrough pred from block 4)
+    require_true(!|rs|::can_assign_folded_fallthrough(1u64, 2u64, 5u64, 0u64, @bufs.dead_blocks[..], @bufs.fallthrough_next[..], @bufs.fallthrough_preds[..]));
+
+    // Rejects cycle: if block 3 falls through to block 1 (pred=0 on 3? set 6 -> 1)
+    bufs.fallthrough_next[6u64] = 1u64;
+    require_true(!|rs|::can_assign_folded_fallthrough(1u64, 2u64, 6u64, 0u64, @bufs.dead_blocks[..], @bufs.fallthrough_next[..], @bufs.fallthrough_preds[..]));
+}
+
+machine zero_u32_buf(
+    buf: @mutable [u32],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = 0u32;
+            zero_u32_buf(buf, idx + 1u64)
+        }
+    }
+}
+
+// Test 3: ubfx + AddShiftedLeftI64 + ShiftedAluI64 fusion, settlement guard, and prefix remapping.
+machine test_fuse_ubfx_and_shifted_alu_with_settlement_remap(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
+    _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
+
+    // [0] ShiftRightU64Immediate(v1, 8) -> v2     (fused into [1] ubfx!)
+    // [1] BitwiseAndI64Immediate(v2, 0xFF) -> v3  -> ExtractBitsU64 { shift: 8, width: 8 }
+    // [2] ShiftLeftI64Immediate(v4, 3) -> v5      (fused into [3] AddShiftedLeftI64!)
+    // [3] WrappingAddI64(v6, v5) -> v7            -> AddShiftedLeftI64 { shift: 3 }
+    // [4] ShiftRightI64Immediate(v8, 2) -> v9     (fused into [5] ShiftedAluI64!)
+    // [5] BitwiseOrI64(v10, v9) -> v11            -> ShiftedAluI64 { op: Or, dir: RightSigned, shift: 2 }
+    // [6] ShiftLeftI64Immediate(v12, 1) -> v13    (BLOCKED by settlement at idx 6!)
+    // [7] WrappingAddI64(v14, v13) -> v15         (must NOT fuse)
+    bufs.insts[0u64] = mk_inst2(|rs|::IK_SHR_U_IMM, 1u32, 2u32, 8u8, 0u8, 0u64);
+    bufs.insts[1u64] = mk_inst2(|rs|::IK_AND_IMM, 2u32, 3u32, 0u8, 0u8, 255u64);
+    bufs.insts[2u64] = mk_inst2(|rs|::IK_SHL_IMM, 4u32, 5u32, 3u8, 0u8, 0u64);
+    bufs.insts[3u64] = mk_inst3(|rs|::IK_ADD, 6u32, 5u32, 7u32);
+    bufs.insts[4u64] = mk_inst2(|rs|::IK_SHR_S_IMM, 8u32, 9u32, 2u8, 0u8, 0u64);
+    bufs.insts[5u64] = mk_inst3(|rs|::IK_OR, 10u32, 9u32, 11u32);
+    bufs.insts[6u64] = mk_inst2(|rs|::IK_SHL_IMM, 12u32, 13u32, 1u8, 0u8, 0u64);
+    bufs.insts[7u64] = mk_inst3(|rs|::IK_ADD, 14u32, 13u32, 15u32);
+
+    // Single-def, single-use shift outputs v2, v5, v9, v13
+    bufs.defs[2u64] = 1u32;
+    bufs.uses[2u64] = 1u32;
+    bufs.defs[5u64] = 1u32;
+    bufs.uses[5u64] = 1u32;
+    bufs.defs[9u64] = 1u32;
+    bufs.uses[9u64] = 1u32;
+    bufs.defs[13u64] = 1u32;
+    bufs.uses[13u64] = 1u32;
+
+    bufs.settlements[0u64] = 6u64;
+
+    let res: |rs|::FuseResult = |rs|::fuse_block_shifted_alu_and_ubfx(
+        @mutable bufs.insts[..],
+        8u64,
+        @mutable bufs.deleted[..],
+        @bufs.defs[..],
+        @mutable bufs.uses[..],
+        @bufs.settlements[..],
+        1u64,
+        @mutable bufs.prefix_map[..],
+        true,
+        63u8
+    );
+
+    require_true(res.changed);
+    require_true(res.fused_count == 3u64);
+    require_true(res.new_len == 5u64);
+
+    // [0] ExtractBitsU64(v1 -> v3, shift=8, width=8)
+    require_true(bufs.insts[0u64].kind == |rs|::IK_EXTRACT_BITS_U64);
+    require_true(bufs.insts[0u64].op0 == 1u32 && bufs.insts[0u64].op1 == 3u32);
+    require_true(bufs.insts[0u64].shift == 8u8 && bufs.insts[0u64].width == 8u8);
+
+    // [1] AddShiftedLeftI64(v6, v4 -> v7, shift=3)
+    require_true(bufs.insts[1u64].kind == |rs|::IK_ADD_SHIFTED_LEFT);
+    require_true(bufs.insts[1u64].op0 == 6u32 && bufs.insts[1u64].op1 == 4u32 && bufs.insts[1u64].op2 == 7u32);
+    require_true(bufs.insts[1u64].shift == 3u8);
+
+    // [2] ShiftedAluI64(v10, v8 -> v11, op=Or, dir=RightSigned, shift=2)
+    require_true(bufs.insts[2u64].kind == |rs|::IK_SHIFTED_ALU);
+    require_true(bufs.insts[2u64].alu_op == |rs|::ALU_OR && bufs.insts[2u64].shift_dir == |rs|::SH_RIGHT_S && bufs.insts[2u64].shift == 2u8);
+
+    // [3] and [4] remain unfused because settlement at original idx 6 blocked fusion; prefix_map[6] == 3
+    require_true(bufs.insts[3u64].kind == |rs|::IK_SHL_IMM);
+    require_true(bufs.insts[4u64].kind == |rs|::IK_ADD);
+    require_true(bufs.prefix_map[6u64] == 3u64);
+}

@@ -1,0 +1,8 @@
+use strength_reduce_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_strength_reduce" };
+    _ = builder.tests.group::<|test|::StrengthReduceTests::run, |test|::with_bufs>();
+}

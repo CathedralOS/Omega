@@ -1,0 +1,907 @@
+// Range-check combination, fallthrough forest invariant verification, and shifted-ALU / ubfx fusion.
+// 1:1 port of `BoundKind`, `combine_half_open_range`, `true_bound_for_select_cond`,
+// `can_assign_folded_fallthrough`, and `fuse_shifted_alu_and_adds` from `strength_reduce.rs`.
+
+use mul_div_model.omg as md;
+
+public const NONE_IDX: u64 = 18446744073709551615u64;
+
+// BoundKind tags
+public const BOUND_NONE: u8 = 0u8;
+public const BOUND_ULO: u8 = 1u8;
+public const BOUND_UHI_EXCL: u8 = 2u8;
+public const BOUND_SLO: u8 = 3u8;
+public const BOUND_SHI_EXCL: u8 = 4u8;
+
+// SelectI64Condition tags
+public const COND_EQ: u8 = 0u8;
+public const COND_NE: u8 = 1u8;
+public const COND_ULT: u8 = 2u8;
+public const COND_ULE: u8 = 3u8;
+public const COND_UGE: u8 = 4u8;
+public const COND_UGT: u8 = 5u8;
+public const COND_ILT: u8 = 6u8;
+public const COND_ILE: u8 = 7u8;
+public const COND_IGE: u8 = 8u8;
+public const COND_IGT: u8 = 9u8;
+
+// ShiftDirection tags
+public const SH_NONE: u8 = 0u8;
+public const SH_LEFT: u8 = 1u8;
+public const SH_RIGHT_U: u8 = 2u8;
+public const SH_RIGHT_S: u8 = 3u8;
+
+// ShiftedAluOp tags
+public const ALU_NONE: u8 = 0u8;
+public const ALU_OR: u8 = 1u8;
+public const ALU_XOR: u8 = 2u8;
+public const ALU_AND: u8 = 3u8;
+public const ALU_SUB: u8 = 4u8;
+
+// Instruction kinds for shifted-ALU / ubfx fusion
+public const IK_OTHER: u8 = 0u8;
+public const IK_SHL_IMM: u8 = 1u8;
+public const IK_SHR_U_IMM: u8 = 2u8;
+public const IK_SHR_S_IMM: u8 = 3u8;
+public const IK_AND_MASK: u8 = 4u8;
+public const IK_ZEXT_U8: u8 = 5u8;
+public const IK_ZEXT_U16: u8 = 6u8;
+public const IK_ZEXT_U32: u8 = 7u8;
+public const IK_AND_IMM: u8 = 8u8;
+public const IK_ADD: u8 = 9u8;
+public const IK_OR: u8 = 10u8;
+public const IK_XOR: u8 = 11u8;
+public const IK_AND: u8 = 12u8;
+public const IK_SUB: u8 = 13u8;
+public const IK_EXTRACT_BITS_U64: u8 = 14u8;
+public const IK_ADD_SHIFTED_LEFT: u8 = 15u8;
+public const IK_SHIFTED_ALU: u8 = 16u8;
+public const IK_BARRIER: u8 = 17u8;
+
+public data Bound [copy] {
+    kind: u8;
+    uval: u64;
+    sval: i64;
+}
+
+public data RangeFold [copy] {
+    valid: bool;
+    lo: u64;
+    width: u64;
+}
+
+public data FuseInst [copy] {
+    kind: u8;
+    op0: u32;
+    op1: u32;
+    op2: u32;
+    op_count: u8;
+    shift: u8;
+    width: u8;
+    alu_op: u8;
+    shift_dir: u8;
+    imm_mask: u64;
+    has_work_or_obl: bool;
+    is_pinned_or_mem: bool;
+}
+
+public data FuseResult [copy] {
+    changed: bool;
+    new_len: u64;
+    fused_count: u64;
+}
+
+public machine empty_bound(
+) -> Bound {
+    Bound { kind: BOUND_NONE, uval: 0u64, sval: 0i64 }
+}
+
+public machine true_bound_for_select_cond(
+    cond: u8,
+    imm_u: u64,
+    imm_s: i64
+) -> Bound {
+    transition cond == COND_UGE {
+        true -> Bound { kind: BOUND_ULO, uval: imm_u, sval: 0i64 },
+        false -> {
+            transition cond == COND_UGT {
+                true -> {
+                    transition imm_u < |md|::MAX_U64 {
+                        true -> Bound { kind: BOUND_ULO, uval: imm_u + 1u64, sval: 0i64 },
+                        false -> empty_bound()
+                    }
+                },
+                false -> {
+                    transition cond == COND_ULT {
+                        true -> Bound { kind: BOUND_UHI_EXCL, uval: imm_u, sval: 0i64 },
+                        false -> {
+                            transition cond == COND_ULE {
+                                true -> {
+                                    transition imm_u < |md|::MAX_U64 {
+                                        true -> Bound { kind: BOUND_UHI_EXCL, uval: imm_u + 1u64, sval: 0i64 },
+                                        false -> empty_bound()
+                                    }
+                                },
+                                false -> {
+                                    transition cond == COND_IGE {
+                                        true -> Bound { kind: BOUND_SLO, uval: 0u64, sval: imm_s },
+                                        false -> {
+                                            transition cond == COND_IGT {
+                                                true -> {
+                                                    transition imm_s < 9223372036854775807i64 {
+                                                        true -> Bound { kind: BOUND_SLO, uval: 0u64, sval: imm_s + 1i64 },
+                                                        false -> empty_bound()
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition cond == COND_ILT {
+                                                        true -> Bound { kind: BOUND_SHI_EXCL, uval: 0u64, sval: imm_s },
+                                                        false -> {
+                                                            transition cond == COND_ILE {
+                                                                true -> {
+                                                                    transition imm_s < 9223372036854775807i64 {
+                                                                        true -> Bound { kind: BOUND_SHI_EXCL, uval: 0u64, sval: imm_s + 1i64 },
+                                                                        false -> empty_bound()
+                                                                    }
+                                                                },
+                                                                false -> empty_bound()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine combine_unsigned_pair(
+    lo: u64,
+    hi: u64
+) -> RangeFold {
+    let none: RangeFold = RangeFold { valid: false, lo: 0u64, width: 0u64 };
+    transition lo >= 1u64 && lo <= 4095u64 && hi > lo {
+        true -> {
+            let width: u64 = hi - lo;
+            transition width >= 1u64 && width <= 4095u64 {
+                true -> RangeFold { valid: true, lo: lo, width: width },
+                false -> none
+            }
+        },
+        false -> none
+    }
+}
+
+machine combine_signed_pair(
+    lo: i64,
+    hi: i64
+) -> RangeFold {
+    let none: RangeFold = RangeFold { valid: false, lo: 0u64, width: 0u64 };
+    transition lo >= 1i64 && lo <= 4095i64 && hi > lo {
+        true -> {
+            let lo_u: u64 = lo as u64;
+            let hi_u: u64 = hi as u64;
+            let width: u64 = hi_u - lo_u;
+            transition width >= 1u64 && width <= 4095u64 {
+                true -> RangeFold { valid: true, lo: lo_u, width: width },
+                false -> none
+            }
+        },
+        false -> none
+    }
+}
+
+public machine combine_half_open_range(
+    a: Bound,
+    b: Bound
+) -> RangeFold {
+    let none: RangeFold = RangeFold { valid: false, lo: 0u64, width: 0u64 };
+    transition a.kind == BOUND_ULO && b.kind == BOUND_UHI_EXCL {
+        true -> combine_unsigned_pair(a.uval, b.uval),
+        false -> {
+            transition a.kind == BOUND_UHI_EXCL && b.kind == BOUND_ULO {
+                true -> combine_unsigned_pair(b.uval, a.uval),
+                false -> {
+                    transition a.kind == BOUND_SLO && b.kind == BOUND_SHI_EXCL {
+                        true -> combine_signed_pair(a.sval, b.sval),
+                        false -> {
+                            transition a.kind == BOUND_SHI_EXCL && b.kind == BOUND_SLO {
+                                true -> combine_signed_pair(b.sval, a.sval),
+                                false -> none
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_fallthrough_acyclic(
+    cursor: u64,
+    steps_left: u64,
+    b1_idx: u64,
+    b2_idx: u64,
+    fallthrough_next: @[u64]
+) -> bool
+    terminates?
+{
+    transition cursor == NONE_IDX {
+        true -> true,
+        false -> {
+            transition steps_left == 0u64 {
+                true -> false,
+                false -> {
+                    transition cursor == b1_idx {
+                        true -> false,
+                        false -> {
+                            transition cursor == b2_idx {
+                                true -> true,
+                                false -> {
+                                    transition cursor < fallthrough_next.length {
+                                        true -> walk_fallthrough_acyclic(fallthrough_next[cursor], steps_left - 1u64, b1_idx, b2_idx, fallthrough_next),
+                                        false -> true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_two_bools(
+    a: bool,
+    b: bool
+) -> u64 {
+    transition a {
+        true -> {
+            transition b {
+                true -> 2u64,
+                false -> 1u64
+            }
+        },
+        false -> {
+            transition b {
+                true -> 1u64,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine can_assign_folded_fallthrough(
+    b1_idx: u64,
+    b2_idx: u64,
+    target_idx: u64,
+    entry_idx: u64,
+    dead_blocks: @[u8],
+    fallthrough_next: @[u64],
+    fallthrough_pred_counts: @[u64]
+) -> bool
+    requires b1_idx < fallthrough_next.length
+    requires b2_idx < fallthrough_next.length
+    requires target_idx < dead_blocks.length
+    requires target_idx < fallthrough_pred_counts.length
+    terminates?
+{
+    transition target_idx == b1_idx || target_idx == b2_idx || target_idx == entry_idx || dead_blocks[target_idx] != 0u8 {
+        true -> false,
+        false -> {
+            let released: u64 = count_two_bools(fallthrough_next[b1_idx] == target_idx, fallthrough_next[b2_idx] == target_idx);
+            let cur_preds: u64 = fallthrough_pred_counts[target_idx];
+            transition cur_preds > released {
+                true -> false,
+                false -> walk_fallthrough_acyclic(target_idx, fallthrough_next.length, b1_idx, b2_idx, fallthrough_next)
+            }
+        }
+    }
+}
+
+public machine immediate_shift_dir(
+    kind: u8,
+    shift: u8
+) -> u8 {
+    transition shift >= 1u8 && shift <= 63u8 {
+        true -> {
+            transition kind == IK_SHL_IMM {
+                true -> SH_LEFT,
+                false -> {
+                    transition kind == IK_SHR_U_IMM {
+                        true -> SH_RIGHT_U,
+                        false -> {
+                            transition kind == IK_SHR_S_IMM {
+                                true -> SH_RIGHT_S,
+                                false -> SH_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> SH_NONE
+    }
+}
+
+public machine ubfx_mask_width(
+    inst: FuseInst
+) -> u8
+    terminates?
+{
+    transition inst.kind == IK_AND_MASK && inst.width >= 1u8 && inst.width <= 63u8 {
+        true -> inst.width,
+        false -> {
+            transition inst.kind == IK_ZEXT_U8 {
+                true -> 8u8,
+                false -> {
+                    transition inst.kind == IK_ZEXT_U16 {
+                        true -> 16u8,
+                        false -> {
+                            transition inst.kind == IK_ZEXT_U32 {
+                                true -> 32u8,
+                                false -> {
+                                    let m: u64 = inst.imm_mask;
+                                    transition inst.kind == IK_AND_IMM && m > 0u64 && m < |md|::MAX_U64 {
+                                        true -> {
+                                            let m1: u64 = m + 1u64;
+                                            transition (m & m1) == 0u64 {
+                                                true -> |md|::trailing_zeros_u64(m1),
+                                                false -> 0u8
+                                            }
+                                        },
+                                        false -> 0u8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine get_u32_at(
+    buf: @[u32],
+    idx: u32
+) -> u32 {
+    let i: u64 = idx as u64;
+    transition i < buf.length {
+        true -> buf[i],
+        false -> 0u32
+    }
+}
+
+machine set_u32_if(
+    buf: @mutable [u32],
+    idx: u32,
+    val: u32
+) -> u64 {
+    let i: u64 = idx as u64;
+    let blen: u64 = buf.length;
+    transition i < blen {
+        true -> {
+            buf[i] = val;
+            1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine is_settlement_blocked_loop(
+    settlements: @[u64],
+    s_idx: u64,
+    s_count: u64,
+    sh_pos: u64,
+    k: u64,
+    has_work: bool
+) -> bool
+    requires s_count <= settlements.length
+    terminates?
+{
+    transition s_idx >= s_count {
+        true -> false,
+        false -> {
+            let pos: u64 = settlements[s_idx];
+            let hit: bool = pos == sh_pos || (has_work && pos > sh_pos && pos <= k);
+            transition hit {
+                true -> true,
+                false -> is_settlement_blocked_loop(settlements, s_idx + 1u64, s_count, sh_pos, k, has_work)
+            }
+        }
+    }
+}
+
+machine inst_def_reg(
+    inst: FuseInst
+) -> u32 {
+    transition inst.op_count == 2u8 {
+        true -> inst.op1,
+        false -> {
+            transition inst.op_count == 3u8 {
+                true -> inst.op2,
+                false -> 4294967295u32
+            }
+        }
+    }
+}
+
+machine is_intervening_blocked_loop(
+    insts: @[FuseInst],
+    deleted: @[u8],
+    m: u64,
+    k: u64,
+    src_reg: u32,
+    has_work: bool
+) -> bool
+    requires k <= insts.length
+    requires k <= deleted.length
+    terminates?
+{
+    transition m >= k {
+        true -> false,
+        false -> {
+            transition deleted[m] != 0u8 {
+                true -> is_intervening_blocked_loop(insts, deleted, m + 1u64, k, src_reg, has_work),
+                false -> {
+                    let mid: FuseInst = insts[m];
+                    let redefs_src: bool = inst_def_reg(mid) == src_reg;
+                    let barrier: bool = has_work && mid.kind == IK_BARRIER;
+                    transition redefs_src || barrier {
+                        true -> true,
+                        false -> is_intervening_blocked_loop(insts, deleted, m + 1u64, k, src_reg, has_work)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_shift_producer_rev(
+    insts: @[FuseInst],
+    deleted: @[u8],
+    p_plus1: u64,
+    sh_reg: u32
+) -> u64
+    requires p_plus1 <= insts.length
+    requires p_plus1 <= deleted.length
+    terminates?
+{
+    transition p_plus1 == 0u64 {
+        true -> NONE_IDX,
+        false -> {
+            let p: u64 = p_plus1 - 1u64;
+            transition deleted[p] != 0u8 {
+                true -> find_shift_producer_rev(insts, deleted, p, sh_reg),
+                false -> {
+                    let inst: FuseInst = insts[p];
+                    transition inst.op_count == 2u8 && inst.op1 == sh_reg {
+                        true -> p,
+                        false -> find_shift_producer_rev(insts, deleted, p, sh_reg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine consumer_alu_op(
+    kind: u8,
+    is_aarch64: bool
+) -> u8 {
+    transition kind == IK_OR && is_aarch64 {
+        true -> ALU_OR,
+        false -> {
+            transition kind == IK_XOR && is_aarch64 {
+                true -> ALU_XOR,
+                false -> {
+                    transition kind == IK_AND && is_aarch64 {
+                        true -> ALU_AND,
+                        false -> {
+                            transition kind == IK_SUB && is_aarch64 {
+                                true -> ALU_SUB,
+                                false -> ALU_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_alu_consumer(
+    kind: u8,
+    is_aarch64: bool
+) -> bool {
+    kind == IK_ADD || consumer_alu_op(kind, is_aarch64) != ALU_NONE
+}
+
+machine try_fuse_alu_operand(
+    insts: @mutable [FuseInst],
+    deleted: @mutable [u8],
+    defs: @[u32],
+    uses: @mutable [u32],
+    settlements: @[u64],
+    settlement_count: u64,
+    k: u64,
+    alu_op: u8,
+    sh_reg: u32,
+    other_reg: u32,
+    dst_reg: u32,
+    is_aarch64: bool,
+    max_add_shift: u8
+) -> bool
+    requires k < insts.length
+    requires k < deleted.length
+    requires settlement_count <= settlements.length
+    terminates?
+{
+    transition get_u32_at(defs, sh_reg) != 1u32 || get_u32_at(uses, sh_reg) != 1u32 {
+        true -> false,
+        false -> {
+            let sh_pos: u64 = find_shift_producer_rev(insts, deleted, k, sh_reg);
+            transition sh_pos == NONE_IDX || sh_pos >= k {
+                true -> false,
+                false -> {
+                    let prod: FuseInst = insts[sh_pos];
+                    let dir: u8 = immediate_shift_dir(prod.kind, prod.shift);
+                    let valid_dir: bool = (alu_op == ALU_NONE && dir == SH_LEFT && prod.shift <= max_add_shift) || (alu_op != ALU_NONE && is_aarch64
+                        && dir != SH_NONE);
+                    transition prod.is_pinned_or_mem || !valid_dir {
+                        true -> false,
+                        false -> {
+                            let s_blk: bool = is_settlement_blocked_loop(settlements, 0u64, settlement_count, sh_pos, k, prod.has_work_or_obl);
+                            let m_blk: bool = is_intervening_blocked_loop(insts, deleted, sh_pos + 1u64, k, prod.op0, prod.has_work_or_obl);
+                            transition s_blk || m_blk {
+                                true -> false,
+                                false -> {
+                                    let new_kind: u8 = select_fuse_kind(alu_op);
+                                    let orig: FuseInst = insts[k];
+                                    insts[k] = FuseInst {
+                                        kind: new_kind,
+                                        op0: other_reg,
+                                        op1: prod.op0,
+                                        op2: dst_reg,
+                                        op_count: 3u8,
+                                        shift: prod.shift,
+                                        width: 0u8,
+                                        alu_op: alu_op,
+                                        shift_dir: dir,
+                                        imm_mask: 0u64,
+                                        has_work_or_obl: orig.has_work_or_obl || prod.has_work_or_obl,
+                                        is_pinned_or_mem: false
+                                    };
+                                    deleted[sh_pos] = 1u8;
+                                    _ = set_u32_if(uses, sh_reg, 0u32);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_fuse_kind(
+    alu_op: u8
+) -> u8 {
+    transition alu_op == ALU_NONE {
+        true -> IK_ADD_SHIFTED_LEFT,
+        false -> IK_SHIFTED_ALU
+    }
+}
+
+machine try_fuse_ubfx_at(
+    insts: @mutable [FuseInst],
+    deleted: @mutable [u8],
+    defs: @[u32],
+    uses: @mutable [u32],
+    settlements: @[u64],
+    settlement_count: u64,
+    k: u64,
+    is_aarch64: bool
+) -> bool
+    requires k < insts.length
+    requires k < deleted.length
+    requires settlement_count <= settlements.length
+    terminates?
+{
+    let inst: FuseInst = insts[k];
+    let width: u8 = ubfx_mask_width(inst);
+    transition !is_aarch64 || width == 0u8 || inst.op_count != 2u8 || inst.is_pinned_or_mem {
+        true -> false,
+        false -> {
+            let sh_reg: u32 = inst.op0;
+            let dst_reg: u32 = inst.op1;
+            transition get_u32_at(defs, sh_reg) != 1u32 || get_u32_at(uses, sh_reg) != 1u32 {
+                true -> false,
+                false -> {
+                    let sh_pos: u64 = find_shift_producer_rev(insts, deleted, k, sh_reg);
+                    transition sh_pos == NONE_IDX || sh_pos >= k {
+                        true -> false,
+                        false -> {
+                            let prod: FuseInst = insts[sh_pos];
+                            let sum_bits: u64 = (prod.shift as u64) + (width as u64);
+                            transition prod.kind != IK_SHR_U_IMM || prod.shift < 1u8 || sum_bits > 64u64 || prod.is_pinned_or_mem {
+                                true -> false,
+                                false -> {
+                                    let s_blk: bool = is_settlement_blocked_loop(settlements, 0u64, settlement_count, sh_pos, k, prod.has_work_or_obl);
+                                    let m_blk: bool = is_intervening_blocked_loop(insts, deleted, sh_pos + 1u64, k, prod.op0, prod.has_work_or_obl);
+                                    transition s_blk || m_blk {
+                                        true -> false,
+                                        false -> {
+                                            insts[k] = FuseInst {
+                                                kind: IK_EXTRACT_BITS_U64,
+                                                op0: prod.op0,
+                                                op1: dst_reg,
+                                                op2: 0u32,
+                                                op_count: 2u8,
+                                                shift: prod.shift,
+                                                width: width,
+                                                alu_op: ALU_NONE,
+                                                shift_dir: SH_NONE,
+                                                imm_mask: 0u64,
+                                                has_work_or_obl: inst.has_work_or_obl || prod.has_work_or_obl,
+                                                is_pinned_or_mem: false
+                                            };
+                                            deleted[sh_pos] = 1u8;
+                                            _ = set_u32_if(uses, sh_reg, 0u32);
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reset_u8_loop(
+    buf: @mutable [u8],
+    idx: u64,
+    count: u64
+) -> u64
+    requires count <= buf.length
+    terminates?
+{
+    transition idx >= count {
+        true -> 0u64,
+        false -> {
+            buf[idx] = 0u8;
+            reset_u8_loop(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine copy_fuse_inst_if(
+    insts: @mutable [FuseInst],
+    dst: u64,
+    val: FuseInst
+) -> u64 {
+    let ilen: u64 = insts.length;
+    transition dst < ilen {
+        true -> {
+            insts[dst] = val;
+            1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine build_prefix_and_compact(
+    insts: @mutable [FuseInst],
+    deleted: @[u8],
+    prefix_map: @mutable [u64],
+    r: u64,
+    w: u64,
+    len: u64
+) -> u64
+    requires len <= insts.length
+    requires len <= deleted.length
+    requires len < prefix_map.length
+    requires w <= r
+    terminates?
+{
+    transition r >= len {
+        true -> {
+            prefix_map[len] = w;
+            w
+        },
+        false -> {
+            prefix_map[r] = w;
+            transition deleted[r] == 0u8 {
+                true -> {
+                    let cur: FuseInst = insts[r];
+                    _ = copy_fuse_inst_if(insts, w, cur);
+                    build_prefix_and_compact(insts, deleted, prefix_map, r + 1u64, w + 1u64, len)
+                },
+                false -> build_prefix_and_compact(insts, deleted, prefix_map, r + 1u64, w, len)
+            }
+        }
+    }
+}
+
+machine fuse_block_loop(
+    insts: @mutable [FuseInst],
+    deleted: @mutable [u8],
+    defs: @[u32],
+    uses: @mutable [u32],
+    settlements: @[u64],
+    settlement_count: u64,
+    k: u64,
+    len: u64,
+    is_aarch64: bool,
+    max_add_shift: u8,
+    fused_acc: u64
+) -> u64
+    requires len <= insts.length
+    requires len <= deleted.length
+    requires settlement_count <= settlements.length
+    requires fused_acc <= k
+    terminates?
+{
+    transition k >= len {
+        true -> fused_acc,
+        false -> {
+            let did_ubfx: bool = try_fuse_ubfx_at(insts, deleted, defs, uses, settlements, settlement_count, k, is_aarch64);
+            transition did_ubfx {
+                true -> fuse_block_loop(insts, deleted, defs, uses, settlements, settlement_count, k + 1u64, len, is_aarch64, max_add_shift, fused_acc + 1u64),
+                false -> {
+                    let inst: FuseInst = insts[k];
+                    transition inst.op_count == 3u8 && !inst.is_pinned_or_mem && is_alu_consumer(inst.kind, is_aarch64) {
+                        true -> {
+                            let alu_op: u8 = consumer_alu_op(inst.kind, is_aarch64);
+                            let comm: bool = alu_op != ALU_SUB;
+                            let did_rhs: bool = try_fuse_alu_operand(
+                                insts,
+                                deleted,
+                                defs,
+                                uses,
+                                settlements,
+                                settlement_count,
+                                k,
+                                alu_op,
+                                inst.op1,
+                                inst.op0,
+                                inst.op2,
+                                is_aarch64,
+                                max_add_shift
+                            );
+                            transition did_rhs {
+                                true ->
+                                    fuse_block_loop(
+                                        insts,
+                                        deleted,
+                                        defs,
+                                        uses,
+                                        settlements,
+                                        settlement_count,
+                                        k + 1u64,
+                                        len,
+                                        is_aarch64,
+                                        max_add_shift,
+                                        fused_acc + 1u64
+                                    ),
+                                false -> {
+                                    transition comm {
+                                        true -> {
+                                            let did_lhs: bool = try_fuse_alu_operand(
+                                                insts,
+                                                deleted,
+                                                defs,
+                                                uses,
+                                                settlements,
+                                                settlement_count,
+                                                k,
+                                                alu_op,
+                                                inst.op0,
+                                                inst.op1,
+                                                inst.op2,
+                                                is_aarch64,
+                                                max_add_shift
+                                            );
+                                            transition did_lhs {
+                                                true ->
+                                                    fuse_block_loop(
+                                                        insts,
+                                                        deleted,
+                                                        defs,
+                                                        uses,
+                                                        settlements,
+                                                        settlement_count,
+                                                        k + 1u64,
+                                                        len,
+                                                        is_aarch64,
+                                                        max_add_shift,
+                                                        fused_acc + 1u64
+                                                    ),
+                                                false ->
+                                                    fuse_block_loop(
+                                                        insts,
+                                                        deleted,
+                                                        defs,
+                                                        uses,
+                                                        settlements,
+                                                        settlement_count,
+                                                        k + 1u64,
+                                                        len,
+                                                        is_aarch64,
+                                                        max_add_shift,
+                                                        fused_acc
+                                                    )
+                                            }
+                                        },
+                                        false ->
+                                            fuse_block_loop(
+                                                insts,
+                                                deleted,
+                                                defs,
+                                                uses,
+                                                settlements,
+                                                settlement_count,
+                                                k + 1u64,
+                                                len,
+                                                is_aarch64,
+                                                max_add_shift,
+                                                fused_acc
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        false -> fuse_block_loop(insts, deleted, defs, uses, settlements, settlement_count, k + 1u64, len, is_aarch64, max_add_shift, fused_acc)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fuse_block_shifted_alu_and_ubfx(
+    insts: @mutable [FuseInst],
+    len: u64,
+    deleted: @mutable [u8],
+    defs: @[u32],
+    uses: @mutable [u32],
+    settlements: @[u64],
+    settlement_count: u64,
+    prefix_map: @mutable [u64],
+    is_aarch64: bool,
+    max_add_shift: u8
+) -> FuseResult
+    requires len <= insts.length
+    requires len <= deleted.length
+    requires len < prefix_map.length
+    requires settlement_count <= settlements.length
+    terminates?
+{
+    transition len < 2u64 {
+        true -> FuseResult { changed: false, new_len: len, fused_count: 0u64 },
+        false -> {
+            _ = reset_u8_loop(deleted, 0u64, len);
+            let fused: u64 = fuse_block_loop(insts, deleted, defs, uses, settlements, settlement_count, 1u64, len, is_aarch64, max_add_shift, 0u64);
+            transition fused > 0u64 {
+                true -> {
+                    let new_len: u64 = build_prefix_and_compact(insts, deleted, prefix_map, 0u64, 0u64, len);
+                    FuseResult { changed: true, new_len: new_len, fused_count: fused }
+                },
+                false -> FuseResult { changed: false, new_len: len, fused_count: 0u64 }
+            }
+        }
+    }
+}
