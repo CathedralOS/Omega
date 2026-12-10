@@ -99,13 +99,43 @@ fn inst_touches_vreg(inst: &SelectedInstruction, vreg: VirtualRegisterId) -> boo
     inst.operands.iter().any(|o| o.virtual_register == vreg)
 }
 
-fn intervals_disjoint(off1: u32, width1: u32, off2: u32, width2: u32) -> bool {
+const fn intervals_disjoint(off1: u32, width1: u32, off2: u32, width2: u32) -> bool {
     let end1 = off1.checked_add(width1);
     let end2 = off2.checked_add(width2);
     match (end1, end2) {
         (Some(e1), Some(e2)) => e1 <= off2 || e2 <= off1,
         _ => false,
     }
+}
+
+fn block_has_two_pair_candidates(
+    insts: &[SelectedInstruction],
+    has_load64: bool,
+    has_store64: bool,
+    has_vec_load: bool,
+    has_vec_store: bool,
+) -> bool {
+    if insts.len() < 2 {
+        return false;
+    }
+    let mut found = 0usize;
+    for inst in insts {
+        if let Some(c) = classify_candidate(inst) {
+            let enabled = match c.kind {
+                PairKind::Load64 => has_load64,
+                PairKind::Store64 => has_store64,
+                PairKind::PackedLoad128 => has_vec_load,
+                PairKind::PackedStore128 => has_vec_store,
+            };
+            if enabled {
+                found += 1;
+                if found >= 2 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 #[derive(Clone, Copy)]
@@ -118,9 +148,11 @@ enum SlotAccessOrigin {
 /// within a block (propagated through single-block `CopyI64`/`AddressOffset`)
 /// and tracks which `Local` slots never escape the function and which `Outgoing`
 /// slots have not escaped before each instruction index in the current block.
-struct BlockDisjointInfo {
-    /// Non-escaping local slots (never passed as a value/call/edge/escape op anywhere).
-    non_escaping_locals: Vec<LocalStorageSlotId>,
+struct BlockDisjointInfo<'a> {
+    /// Sorted non-escaping local slots (never passed as a value/call/edge/escape op anywhere).
+    non_escaping_locals: &'a [LocalStorageSlotId],
+    /// Global non-escaping local pointers (defined in dominating blocks).
+    global_local_ptrs: &'a StampMap<(LocalStorageSlotId, u32)>,
     /// Per-vreg tracked slot origin valid at the current point in the block.
     vreg_slot: StampMap<(FrameStorageSlotId, u32)>,
     /// For each `OutgoingArgumentSlotId` defined in this block, the earliest
@@ -129,17 +161,41 @@ struct BlockDisjointInfo {
     outgoing_escape_idx: Vec<(selected_instructions::OutgoingArgumentSlotId, usize)>,
 }
 
-impl BlockDisjointInfo {
+impl<'a> BlockDisjointInfo<'a> {
+    fn new(
+        vreg_len: usize,
+        non_escaping_locals: &'a [LocalStorageSlotId],
+        global_local_ptrs: &'a StampMap<(LocalStorageSlotId, u32)>,
+    ) -> Self {
+        let mut vreg_slot = StampMap::new();
+        vreg_slot.prepare_len(vreg_len);
+        Self {
+            non_escaping_locals,
+            global_local_ptrs,
+            vreg_slot,
+            outgoing_escape_idx: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn is_non_escaping_local(&self, local: LocalStorageSlotId) -> bool {
+        !self.non_escaping_locals.is_empty()
+            && self.non_escaping_locals.binary_search(&local).is_ok()
+    }
+
     fn collect_non_escaping_locals(
         function: &SelectedFunction,
         multi_def: &StampSet,
     ) -> Vec<LocalStorageSlotId> {
+        if function.local_storage_slots.is_empty() {
+            return Vec::new();
+        }
         let mut ptr_slot: StampMap<LocalStorageSlotId> = StampMap::new();
         ptr_slot.prepare_len(function.virtual_registers.len());
         let mut escaped: Vec<LocalStorageSlotId> = Vec::new();
         let mark_escaped = |escaped: &mut Vec<LocalStorageSlotId>, slot: LocalStorageSlotId| {
-            if !escaped.contains(&slot) {
-                escaped.push(slot);
+            if let Err(pos) = escaped.binary_search(&slot) {
+                escaped.insert(pos, slot);
             }
         };
 
@@ -233,25 +289,20 @@ impl BlockDisjointInfo {
             }
         }
 
-        function
+        let mut non_escaping: Vec<LocalStorageSlotId> = function
             .local_storage_slots
             .iter()
             .map(|s| s.id)
-            .filter(|id| !escaped.contains(id))
-            .collect()
+            .filter(|id| escaped.binary_search(id).is_err())
+            .collect();
+        non_escaping.sort_unstable();
+        non_escaping.dedup();
+        non_escaping
     }
 
-    fn build_for_block(
-        insts: &[SelectedInstruction],
-        vreg_len: usize,
-        non_escaping_locals: Vec<LocalStorageSlotId>,
-        global_local_ptrs: &StampMap<(LocalStorageSlotId, u32)>,
-        multi_def: &StampSet,
-    ) -> Self {
-        let mut vreg_slot: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
-        vreg_slot.prepare_len(vreg_len);
-        let mut outgoing_escape_idx: Vec<(selected_instructions::OutgoingArgumentSlotId, usize)> =
-            Vec::new();
+    fn reset_for_block(&mut self, insts: &[SelectedInstruction], multi_def: &StampSet) {
+        self.vreg_slot.clear();
+        self.outgoing_escape_idx.clear();
 
         // Track block-local FrameAddress(Outgoing/Local) definitions and copies.
         for (idx, inst) in insts.iter().enumerate() {
@@ -265,14 +316,14 @@ impl BlockDisjointInfo {
                     if !multi_def.contains(dst.0) {
                         match slot {
                             FrameStorageSlotId::Local(local)
-                                if non_escaping_locals.contains(&local) =>
+                                if self.is_non_escaping_local(local) =>
                             {
-                                vreg_slot.insert(dst.0, (slot, byte_offset));
+                                self.vreg_slot.insert(dst.0, (slot, byte_offset));
                             }
                             FrameStorageSlotId::Outgoing(out) => {
-                                vreg_slot.insert(dst.0, (slot, byte_offset));
-                                if !outgoing_escape_idx.iter().any(|&(o, _)| o == out) {
-                                    outgoing_escape_idx.push((out, usize::MAX));
+                                self.vreg_slot.insert(dst.0, (slot, byte_offset));
+                                if !self.outgoing_escape_idx.iter().any(|&(o, _)| o == out) {
+                                    self.outgoing_escape_idx.push((out, usize::MAX));
                                 }
                             }
                             FrameStorageSlotId::Local(_)
@@ -285,13 +336,13 @@ impl BlockDisjointInfo {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
                     if !multi_def.contains(dst.0) {
-                        let origin = vreg_slot.get(src.0).copied().or_else(|| {
-                            global_local_ptrs
+                        let origin = self.vreg_slot.get(src.0).copied().or_else(|| {
+                            self.global_local_ptrs
                                 .get(src.0)
                                 .map(|&(l, o)| (FrameStorageSlotId::Local(l), o))
                         });
                         if let Some(entry) = origin {
-                            vreg_slot.insert(dst.0, entry);
+                            self.vreg_slot.insert(dst.0, entry);
                         }
                     }
                 }
@@ -301,15 +352,15 @@ impl BlockDisjointInfo {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
                     if !multi_def.contains(dst.0) {
-                        let origin = vreg_slot.get(src.0).copied().or_else(|| {
-                            global_local_ptrs
+                        let origin = self.vreg_slot.get(src.0).copied().or_else(|| {
+                            self.global_local_ptrs
                                 .get(src.0)
                                 .map(|&(l, o)| (FrameStorageSlotId::Local(l), o))
                         });
                         if let Some((slot, off)) = origin
                             && let Some(sum) = off.checked_add(byte_offset)
                         {
-                            vreg_slot.insert(dst.0, (slot, sum));
+                            self.vreg_slot.insert(dst.0, (slot, sum));
                         }
                     }
                 }
@@ -317,49 +368,30 @@ impl BlockDisjointInfo {
             }
 
             // Record the first index where an Outgoing slot address escapes.
-            for (pos, op) in inst.operands.iter().enumerate() {
-                if !op.access.reads() {
-                    continue;
-                }
-                if let Some(&(FrameStorageSlotId::Outgoing(out), _)) =
-                    vreg_slot.get(op.virtual_register.0)
-                {
-                    let safe_use = pos == 0
-                        && (inst.kind.pointer_access().is_some()
-                            || matches!(
-                                inst.kind,
-                                SelectedInstructionKind::CopyI64
-                                    | SelectedInstructionKind::AddressOffset { .. }
-                            ));
-                    if !safe_use
-                        && let Some((_, esc)) =
-                            outgoing_escape_idx.iter_mut().find(|(o, _)| *o == out)
+            if !self.outgoing_escape_idx.is_empty() {
+                for (pos, op) in inst.operands.iter().enumerate() {
+                    if !op.access.reads() {
+                        continue;
+                    }
+                    if let Some(&(FrameStorageSlotId::Outgoing(out), _)) =
+                        self.vreg_slot.get(op.virtual_register.0)
                     {
-                        *esc = (*esc).min(idx);
+                        let safe_use = pos == 0
+                            && (inst.kind.pointer_access().is_some()
+                                || matches!(
+                                    inst.kind,
+                                    SelectedInstructionKind::CopyI64
+                                        | SelectedInstructionKind::AddressOffset { .. }
+                                ));
+                        if !safe_use
+                            && let Some((_, esc)) =
+                                self.outgoing_escape_idx.iter_mut().find(|(o, _)| *o == out)
+                        {
+                            *esc = (*esc).min(idx);
+                        }
                     }
                 }
             }
-        }
-
-        // Seed global non-escaping local pointers (defined in dominating blocks).
-        for inst in insts {
-            for op in &inst.operands {
-                if op.access.reads()
-                    && vreg_slot.get(op.virtual_register.0).is_none()
-                    && let Some(&(local, off)) = global_local_ptrs.get(op.virtual_register.0)
-                {
-                    vreg_slot.insert(
-                        op.virtual_register.0,
-                        (FrameStorageSlotId::Local(local), off),
-                    );
-                }
-            }
-        }
-
-        Self {
-            non_escaping_locals,
-            vreg_slot,
-            outgoing_escape_idx,
         }
     }
 
@@ -369,10 +401,14 @@ impl BlockDisjointInfo {
         extra_offset: u32,
         before_idx: usize,
     ) -> Option<SlotAccessOrigin> {
-        let &(slot, base_off) = self.vreg_slot.get(ptr.0)?;
+        let (slot, base_off) = self.vreg_slot.get(ptr.0).copied().or_else(|| {
+            self.global_local_ptrs
+                .get(ptr.0)
+                .map(|&(l, o)| (FrameStorageSlotId::Local(l), o))
+        })?;
         let total = base_off.checked_add(extra_offset)?;
         match slot {
-            FrameStorageSlotId::Local(local) if self.non_escaping_locals.contains(&local) => {
+            FrameStorageSlotId::Local(local) if self.is_non_escaping_local(local) => {
                 Some(SlotAccessOrigin::NonEscapingLocal(local, total))
             }
             FrameStorageSlotId::Outgoing(out) => {
@@ -397,7 +433,7 @@ impl BlockDisjointInfo {
         let (slot, _writes, byte_offset, width) = inst.kind.direct_frame_access()?;
         let width = u32::try_from(width).ok()?;
         let origin = match slot {
-            FrameStorageSlotId::Local(local) if self.non_escaping_locals.contains(&local) => {
+            FrameStorageSlotId::Local(local) if self.is_non_escaping_local(local) => {
                 SlotAccessOrigin::NonEscapingLocal(local, byte_offset)
             }
             FrameStorageSlotId::Outgoing(out) => {
@@ -537,10 +573,10 @@ fn collect_global_non_escaping_local_ptrs(
     multi_def: &StampSet,
 ) -> StampMap<(LocalStorageSlotId, u32)> {
     let mut map = StampMap::new();
-    map.prepare_len(function.virtual_registers.len());
     if non_escaping_locals.is_empty() {
         return map;
     }
+    map.prepare_len(function.virtual_registers.len());
     let mut edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -550,7 +586,9 @@ fn collect_global_non_escaping_local_ptrs(
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(local),
                     byte_offset,
-                } if inst.operands.len() == 1 && non_escaping_locals.contains(&local) => {
+                } if inst.operands.len() == 1
+                    && non_escaping_locals.binary_search(&local).is_ok() =>
+                {
                     let dst = inst.operands[0].virtual_register;
                     if !multi_def.contains(dst.0) {
                         map.insert(dst.0, (local, byte_offset));
@@ -655,11 +693,24 @@ pub(super) fn pair_aarch64_loads_and_stores(
     let vec_store_pair = keys
         .packed_store128_pair
         .and_then(|k| environment.constraint(k).map(|r| (k, r)));
-    if load64_pair.is_none()
-        && store64_pair.is_none()
-        && vec_load_pair.is_none()
-        && vec_store_pair.is_none()
-    {
+    let has_load64 = load64_pair.is_some();
+    let has_store64 = store64_pair.is_some();
+    let has_vec_load = vec_load_pair.is_some();
+    let has_vec_store = vec_store_pair.is_some();
+    if !has_load64 && !has_store64 && !has_vec_load && !has_vec_store {
+        return false;
+    }
+
+    // Zero-allocation early exit when no block has at least 2 pairable instructions.
+    if !function.blocks.iter().any(|block| {
+        block_has_two_pair_candidates(
+            &block.instructions,
+            has_load64,
+            has_store64,
+            has_vec_load,
+            has_vec_store,
+        )
+    }) {
         return false;
     }
 
@@ -687,47 +738,59 @@ pub(super) fn pair_aarch64_loads_and_stores(
     protected_address_ops.dedup();
 
     let mut protected_structural_obs = StampSet::new();
+    let mut has_protected_structural_obs = false;
     for r in &function.virtual_registers {
         if let VirtualRegisterOrigin::StructuralObservation { instruction, .. } = r.origin {
             protected_structural_obs.insert(instruction.0);
+            has_protected_structural_obs = true;
         }
     }
 
-    let mut protected_foreign_places: Vec<semantic_vocabulary::PlaceId> = function
-        .normalized_foreign_calls
-        .iter()
-        .filter_map(|call| call.call.result.structural_home().map(|home| home.place()))
-        .collect();
+    let mut protected_foreign_places: Vec<semantic_vocabulary::PlaceId> =
+        if function.normalized_foreign_calls.is_empty() {
+            Vec::new()
+        } else {
+            function
+                .normalized_foreign_calls
+                .iter()
+                .filter_map(|call| call.call.result.structural_home().map(|home| home.place()))
+                .collect()
+        };
     protected_foreign_places.sort_unstable();
     protected_foreign_places.dedup();
 
     let mut protected_abi_vregs = StampSet::new();
+    let mut has_protected_abi_vregs = false;
     if !protected_foreign_places.is_empty() {
         for r in &function.virtual_registers {
             if let VirtualRegisterOrigin::AbiTransport { place, .. } = r.origin
                 && protected_foreign_places.binary_search(&place).is_ok()
             {
                 protected_abi_vregs.insert(r.id.0);
+                has_protected_abi_vregs = true;
             }
         }
     }
 
     let is_protected = |inst: &SelectedInstruction| -> bool {
-        protected_structural_obs.contains(inst.id.0)
-            || inst
-                .provenance
-                .operations
-                .iter()
-                .any(|op| protected_foreign_ops.binary_search(op).is_ok())
-            || inst
-                .provenance
-                .operations
-                .last()
-                .is_some_and(|op| protected_address_ops.binary_search(op).is_ok())
-            || inst
-                .operands
-                .iter()
-                .any(|o| protected_abi_vregs.contains(o.virtual_register.0))
+        (has_protected_structural_obs && protected_structural_obs.contains(inst.id.0))
+            || (!protected_foreign_ops.is_empty()
+                && inst
+                    .provenance
+                    .operations
+                    .iter()
+                    .any(|op| protected_foreign_ops.binary_search(op).is_ok()))
+            || (!protected_address_ops.is_empty()
+                && inst
+                    .provenance
+                    .operations
+                    .last()
+                    .is_some_and(|op| protected_address_ops.binary_search(op).is_ok()))
+            || (has_protected_abi_vregs
+                && inst
+                    .operands
+                    .iter()
+                    .any(|o| protected_abi_vregs.contains(o.virtual_register.0)))
     };
 
     let multi_def = collect_multi_def_stamp(function);
@@ -736,6 +799,8 @@ pub(super) fn pair_aarch64_loads_and_stores(
         collect_global_non_escaping_local_ptrs(function, &non_escaping_locals, &multi_def);
     let vreg_len = function.virtual_registers.len();
 
+    let mut disjoint = BlockDisjointInfo::new(vreg_len, &non_escaping_locals, &global_local_ptrs);
+    let mut removed: Vec<bool> = Vec::new();
     let mut origin_remaps: Vec<(
         SelectedInstructionId,
         SelectedInstructionId,
@@ -746,19 +811,20 @@ pub(super) fn pair_aarch64_loads_and_stores(
     let mut changed = false;
 
     for block in &mut function.blocks {
-        if block.instructions.len() < 2 {
+        if !block_has_two_pair_candidates(
+            &block.instructions,
+            has_load64,
+            has_store64,
+            has_vec_load,
+            has_vec_store,
+        ) {
             continue;
         }
-        let disjoint = BlockDisjointInfo::build_for_block(
-            &block.instructions,
-            vreg_len,
-            non_escaping_locals.clone(),
-            &global_local_ptrs,
-            &multi_def,
-        );
+        disjoint.reset_for_block(&block.instructions, &multi_def);
 
         let n = block.instructions.len();
-        let mut removed = vec![false; n];
+        removed.clear();
+        removed.resize(n, false);
         let mut block_changed = false;
 
         let mut i1 = 0;

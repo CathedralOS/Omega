@@ -1,0 +1,1407 @@
+// AArch64 adjacent 64-bit GPR and 128-bit vector load/store pairing pass.
+// Mirrors `pair_memory.rs`: BlockDisjointInfo + window pairing + remap recording + compaction.
+
+use pair_model.omg as pm;
+
+public data PairResult [copy] {
+    changed: u8;
+    new_inst_count: u64;
+    origin_remap_count: u64;
+    mem_remap_count: u64;
+}
+
+data AdjacentMatch [copy] {
+    matched: u8;
+    low_off: u32;
+    rt1: u32;
+    rt2: u32;
+    first_is_low: u8;
+}
+
+data PairSearchHit [copy] {
+    found: u8;
+    i2: u64;
+    low_off: u32;
+    rt1: u32;
+    rt2: u32;
+    first_is_low: u8;
+}
+
+data LoopState [copy] {
+    changed: u8;
+    orig_count: u64;
+    mem_count: u64;
+}
+
+machine is_u8_flag_set(
+    flags: @[u8],
+    idx: u32
+) -> bool {
+    let i: u64 = idx as u64;
+    transition i < flags.length {
+        true -> {
+            flags[i] != 0u8
+        },
+        false -> false
+    }
+}
+
+machine get_slot_origin_raw(
+    kinds: @[u8],
+    ids: @[u32],
+    offs: @[u32],
+    vreg: u32
+) -> |pm|::SlotOrigin {
+    let i: u64 = vreg as u64;
+    transition i < kinds.length && i < ids.length && i < offs.length {
+        true -> |pm|::SlotOrigin { kind: kinds[i], slot_id: ids[i], offset: offs[i] },
+        false -> |pm|::empty_slot_origin()
+    }
+}
+
+machine set_slot_origin_if(
+    kinds: @mutable [u8],
+    ids: @mutable [u32],
+    offs: @mutable [u32],
+    vreg: u32,
+    kind: u8,
+    slot_id: u32,
+    offset: u32
+) -> u64 {
+    let i: u64 = vreg as u64;
+    let klen: u64 = kinds.length;
+    let ilen: u64 = ids.length;
+    let olen: u64 = offs.length;
+    transition i < klen && i < ilen && i < olen {
+        true -> {
+            kinds[i] = kind;
+            ids[i] = slot_id;
+            offs[i] = offset;
+            1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine get_escape_idx(
+    escape_idxs: @[u64],
+    slot_id: u32
+) -> u64 {
+    let i: u64 = slot_id as u64;
+    transition i < escape_idxs.length {
+        true -> escape_idxs[i],
+        false -> 0u64
+    }
+}
+
+machine lower_escape_idx(
+    escape_idxs: @mutable [u64],
+    slot_id: u32,
+    idx: u64
+) -> u64 {
+    let i: u64 = slot_id as u64;
+    let elen: u64 = escape_idxs.length;
+    transition i < elen {
+        true -> {
+            let cur: u64 = escape_idxs[i];
+            escape_idxs[i] = |pm|::min_u64(cur, idx);
+            1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine resolve_vreg_origin(
+    vreg_kind: @[u8],
+    vreg_id: @[u32],
+    vreg_off: @[u32],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    vreg: u32
+) -> |pm|::SlotOrigin {
+    let local_orig: |pm|::SlotOrigin = get_slot_origin_raw(vreg_kind, vreg_id, vreg_off, vreg);
+    transition local_orig.kind != |pm|::SLOT_NONE {
+        true -> local_orig,
+        false -> get_slot_origin_raw(global_kind, global_id, global_off, vreg)
+    }
+}
+
+machine record_outgoing_escape_for_op(
+    vreg_kind: @[u8],
+    vreg_id: @[u32],
+    vreg_off: @[u32],
+    outgoing_escape: @mutable [u64],
+    inst_kind: u8,
+    op_vreg: u32,
+    op_reads: u8,
+    op_pos: u8,
+    inst_idx: u64
+) -> u64 {
+    transition op_reads != 0u8 {
+        true -> {
+            let orig: |pm|::SlotOrigin = get_slot_origin_raw(vreg_kind, vreg_id, vreg_off, op_vreg);
+            let safe_use: bool = op_pos == 0u8 && (|pm|::inst_is_pointer_access(inst_kind) || inst_kind == |pm|::IK_COPY_I64 || inst_kind == |pm|::IK_ADDRESS_OFFSET);
+            transition orig.kind == |pm|::SLOT_OUTGOING && !safe_use {
+                true -> lower_escape_idx(outgoing_escape, orig.slot_id, inst_idx),
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine reset_u8_loop(
+    buf: @mutable [u8],
+    idx: u64,
+    count: u64
+) -> u64
+    requires count <= buf.length
+    terminates?
+{
+    transition idx >= count {
+        true -> 0u64,
+        false -> {
+            buf[idx] = 0u8;
+            reset_u8_loop(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine reset_escape_loop(
+    buf: @mutable [u64],
+    idx: u64,
+    count: u64
+) -> u64
+    requires count <= buf.length
+    terminates?
+{
+    transition idx >= count {
+        true -> 0u64,
+        false -> {
+            buf[idx] = |pm|::MAX_ESCAPE_IDX;
+            reset_escape_loop(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine track_disjoint_def(
+    inst: |pm|::InstRec,
+    non_escaping_locals: @[u8],
+    multi_def: @[u8],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    vreg_kind: @mutable [u8],
+    vreg_id: @mutable [u32],
+    vreg_off: @mutable [u32]
+) -> u64 {
+    transition inst.kind == |pm|::IK_FRAME_ADDRESS && inst.op_count == 1u8 {
+        true -> {
+            let dst: u32 = inst.op0;
+            transition !is_u8_flag_set(multi_def, dst) {
+                true -> {
+                    transition inst.slot_kind == |pm|::SLOT_LOCAL && is_u8_flag_set(non_escaping_locals, inst.slot_id) {
+                        true -> set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, |pm|::SLOT_LOCAL, inst.slot_id, inst.byte_offset),
+                        false -> {
+                            transition inst.slot_kind == |pm|::SLOT_OUTGOING {
+                                true -> set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, |pm|::SLOT_OUTGOING, inst.slot_id, inst.byte_offset),
+                                false -> 0u64
+                            }
+                        }
+                    }
+                },
+                false -> 0u64
+            }
+        },
+        false -> {
+            transition inst.kind == |pm|::IK_COPY_I64 && inst.op_count == 2u8 {
+                true -> {
+                    let src: u32 = inst.op0;
+                    let dst: u32 = inst.op1;
+                    transition !is_u8_flag_set(multi_def, dst) {
+                        true -> {
+                            let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, src);
+                            transition orig.kind != |pm|::SLOT_NONE {
+                                true -> set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, orig.kind, orig.slot_id, orig.offset),
+                                false -> 0u64
+                            }
+                        },
+                        false -> 0u64
+                    }
+                },
+                false -> {
+                    transition inst.kind == |pm|::IK_ADDRESS_OFFSET && inst.op_count == 2u8 {
+                        true -> {
+                            let src: u32 = inst.op0;
+                            let dst: u32 = inst.op1;
+                            transition !is_u8_flag_set(multi_def, dst) {
+                                true -> {
+                                    let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, src);
+                                    transition orig.kind != |pm|::SLOT_NONE && |pm|::checked_add_u32_ok(orig.offset, inst.byte_offset) {
+                                        true -> {
+                                            let sum: u32 = |pm|::checked_add_u32_val(orig.offset, inst.byte_offset);
+                                            set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, orig.kind, orig.slot_id, sum)
+                                        },
+                                        false -> 0u64
+                                    }
+                                },
+                                false -> 0u64
+                            }
+                        },
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_disjoint_loop(
+    insts: @[|pm|::InstRec],
+    idx: u64,
+    inst_count: u64,
+    non_escaping_locals: @[u8],
+    multi_def: @[u8],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    vreg_kind: @mutable [u8],
+    vreg_id: @mutable [u32],
+    vreg_off: @mutable [u32],
+    outgoing_escape: @mutable [u64]
+) -> u64
+    requires inst_count <= insts.length
+    terminates?
+{
+    transition idx >= inst_count {
+        true -> 0u64,
+        false -> {
+            let inst: |pm|::InstRec = insts[idx];
+            _ = track_disjoint_def(inst, non_escaping_locals, multi_def, global_kind, global_id, global_off, vreg_kind, vreg_id, vreg_off);
+            _ = record_outgoing_escape_for_op(vreg_kind, vreg_id, vreg_off, outgoing_escape, inst.kind, inst.op0, inst.op0_reads, 0u8, idx);
+            _ = record_outgoing_escape_for_op(vreg_kind, vreg_id, vreg_off, outgoing_escape, inst.kind, inst.op1, inst.op1_reads, 1u8, idx);
+            build_disjoint_loop(
+                insts,
+                idx + 1u64,
+                inst_count,
+                non_escaping_locals,
+                multi_def,
+                global_kind,
+                global_id,
+                global_off,
+                vreg_kind,
+                vreg_id,
+                vreg_off,
+                outgoing_escape
+            )
+        }
+    }
+}
+
+public machine build_block_disjoint_info(
+    insts: @[|pm|::InstRec],
+    inst_count: u64,
+    non_escaping_locals: @[u8],
+    multi_def: @[u8],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    vreg_kind: @mutable [u8],
+    vreg_id: @mutable [u32],
+    vreg_off: @mutable [u32],
+    outgoing_escape: @mutable [u64]
+) -> u64
+    requires inst_count <= insts.length
+    terminates?
+{
+    let vlen: u64 = vreg_kind.length;
+    let olen: u64 = outgoing_escape.length;
+    _ = reset_u8_loop(vreg_kind, 0u64, vlen);
+    _ = reset_escape_loop(outgoing_escape, 0u64, olen);
+    build_disjoint_loop(
+        insts,
+        0u64,
+        inst_count,
+        non_escaping_locals,
+        multi_def,
+        global_kind,
+        global_id,
+        global_off,
+        vreg_kind,
+        vreg_id,
+        vreg_off,
+        outgoing_escape
+    )
+}
+
+public machine slot_origin_at(
+    non_escaping_locals: @[u8],
+    vreg_kind: @[u8],
+    vreg_id: @[u32],
+    vreg_off: @[u32],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    outgoing_escape: @[u64],
+    ptr: u32,
+    extra_offset: u32,
+    before_idx: u64
+) -> |pm|::SlotOrigin {
+    let raw: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, ptr);
+    transition raw.kind == |pm|::SLOT_NONE || !|pm|::checked_add_u32_ok(raw.offset, extra_offset) {
+        true -> |pm|::empty_slot_origin(),
+        false -> {
+            let total: u32 = |pm|::checked_add_u32_val(raw.offset, extra_offset);
+            transition raw.kind == |pm|::SLOT_LOCAL && is_u8_flag_set(non_escaping_locals, raw.slot_id) {
+                true -> |pm|::SlotOrigin { kind: |pm|::SLOT_LOCAL, slot_id: raw.slot_id, offset: total },
+                false -> {
+                    transition raw.kind == |pm|::SLOT_OUTGOING {
+                        true -> {
+                            let esc: u64 = get_escape_idx(outgoing_escape, raw.slot_id);
+                            transition before_idx < esc {
+                                true -> |pm|::SlotOrigin {
+                                        kind: |pm|::SLOT_OUTGOING,
+                                        slot_id: raw.slot_id,
+                                        offset: total
+                                    },
+                                false -> |pm|::empty_slot_origin()
+                            }
+                        },
+                        false -> |pm|::empty_slot_origin()
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine direct_frame_origin(
+    non_escaping_locals: @[u8],
+    outgoing_escape: @[u64],
+    inst: |pm|::InstRec,
+    before_idx: u64
+) -> |pm|::SlotOrigin {
+    transition !|pm|::inst_is_direct_frame_access(inst.kind) {
+        true -> |pm|::empty_slot_origin(),
+        false -> {
+            transition inst.slot_kind == |pm|::SLOT_LOCAL && is_u8_flag_set(non_escaping_locals, inst.slot_id) {
+                true -> |pm|::SlotOrigin {
+                        kind: |pm|::SLOT_LOCAL,
+                        slot_id: inst.slot_id,
+                        offset: inst.byte_offset
+                    },
+                false -> {
+                    transition inst.slot_kind == |pm|::SLOT_OUTGOING {
+                        true -> {
+                            let esc: u64 = get_escape_idx(outgoing_escape, inst.slot_id);
+                            transition before_idx < esc {
+                                true -> |pm|::SlotOrigin {
+                                        kind: |pm|::SLOT_OUTGOING,
+                                        slot_id: inst.slot_id,
+                                        offset: inst.byte_offset
+                                    },
+                                false -> |pm|::empty_slot_origin()
+                            }
+                        },
+                        false -> |pm|::empty_slot_origin()
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_disjoint_from_ptr_access(
+    non_escaping_locals: @[u8],
+    vreg_kind: @[u8],
+    vreg_id: @[u32],
+    vreg_off: @[u32],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    outgoing_escape: @[u64],
+    mid: |pm|::InstRec,
+    base: u32,
+    off: u32,
+    width: u32,
+    before_idx: u64
+) -> bool {
+    let target_slot: |pm|::SlotOrigin = slot_origin_at(
+        non_escaping_locals,
+        vreg_kind,
+        vreg_id,
+        vreg_off,
+        global_kind,
+        global_id,
+        global_off,
+        outgoing_escape,
+        base,
+        off,
+        before_idx
+    );
+
+    // Case 1: direct frame slot access
+    let direct_orig: |pm|::SlotOrigin = direct_frame_origin(non_escaping_locals, outgoing_escape, mid, before_idx);
+    transition direct_orig.kind != |pm|::SLOT_NONE {
+        true -> |pm|::origins_disjoint(direct_orig, mid.access_width, target_slot, width),
+        false -> {
+            // Case 2: pointer-based load/store with known offset and width
+            transition |pm|::inst_is_pointer_access(mid.kind) && mid.op_count >= 1u8 {
+                true -> {
+                    let mid_base: u32 = mid.op0;
+                    let mid_width: u32 = |pm|::inst_pointer_access_width(mid);
+                    transition mid_base == base && |pm|::intervals_disjoint(mid.byte_offset, mid_width, off, width) {
+                        true -> true,
+                        false -> {
+                            let mid_slot: |pm|::SlotOrigin = slot_origin_at(
+                                non_escaping_locals,
+                                vreg_kind,
+                                vreg_id,
+                                vreg_off,
+                                global_kind,
+                                global_id,
+                                global_off,
+                                outgoing_escape,
+                                mid_base,
+                                mid.byte_offset,
+                                before_idx
+                            );
+                            |pm|::origins_disjoint(mid_slot, mid_width, target_slot, width)
+                        }
+                    }
+                },
+                false -> {
+                    // Case 3: indexed pointer access disjoint from non-escaping slot if base not derived from a slot
+                    transition target_slot.kind != |pm|::SLOT_NONE && |pm|::inst_is_indexed_access(mid.kind) && mid.op_count >= 1u8 {
+                        true -> {
+                            let idx_slot: |pm|::SlotOrigin = slot_origin_at(
+                                non_escaping_locals,
+                                vreg_kind,
+                                vreg_id,
+                                vreg_off,
+                                global_kind,
+                                global_id,
+                                global_off,
+                                outgoing_escape,
+                                mid.op0,
+                                0u32,
+                                before_idx
+                            );
+                            idx_slot.kind == |pm|::SLOT_NONE
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_adjacent(
+    c1: |pm|::PairCandidate,
+    c2: |pm|::PairCandidate,
+    stride: u32
+) -> AdjacentMatch {
+    let none: AdjacentMatch = AdjacentMatch {
+        matched: 0u8,
+        low_off: 0u32,
+        rt1: 0u32,
+        rt2: 0u32,
+        first_is_low: 0u8
+    };
+    let c1_plus: u64 = (c1.byte_offset as u64) + (stride as u64);
+    let c2_plus: u64 = (c2.byte_offset as u64) + (stride as u64);
+    transition c1_plus == (c2.byte_offset as u64) {
+        true -> AdjacentMatch {
+                matched: 1u8,
+                low_off: c1.byte_offset,
+                rt1: c1.val_or_dst,
+                rt2: c2.val_or_dst,
+                first_is_low: 1u8
+            },
+        false -> {
+            transition c2_plus == (c1.byte_offset as u64) {
+                true -> AdjacentMatch {
+                        matched: 1u8,
+                        low_off: c2.byte_offset,
+                        rt1: c2.val_or_dst,
+                        rt2: c1.val_or_dst,
+                        first_is_low: 0u8
+                    },
+                false -> none
+            }
+        }
+    }
+}
+
+machine verify_one_intervening(
+    non_escaping_locals: @[u8],
+    vreg_kind: @[u8],
+    vreg_id: @[u32],
+    vreg_off: @[u32],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    outgoing_escape: @[u64],
+    mid: |pm|::InstRec,
+    i2: u64,
+    c1: |pm|::PairCandidate,
+    c2: |pm|::PairCandidate,
+    stride: u32
+) -> bool {
+    let is_load: bool = |pm|::pair_kind_is_load(c1.kind);
+    transition |pm|::inst_is_barrier_or_trap(mid.kind) || |pm|::inst_writes_vreg(mid, c1.base) {
+        true -> false,
+        false -> {
+            transition is_load {
+                true -> {
+                    transition |pm|::inst_touches_vreg(mid, c2.val_or_dst) {
+                        true -> false,
+                        false -> {
+                            transition |pm|::inst_may_write_memory(mid.kind) {
+                                true ->
+                                    is_disjoint_from_ptr_access(
+                                        non_escaping_locals,
+                                        vreg_kind,
+                                        vreg_id,
+                                        vreg_off,
+                                        global_kind,
+                                        global_id,
+                                        global_off,
+                                        outgoing_escape,
+                                        mid,
+                                        c2.base,
+                                        c2.byte_offset,
+                                        stride,
+                                        i2
+                                    ),
+                                false -> true
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition |pm|::inst_writes_vreg(mid, c1.val_or_dst) {
+                        true -> false,
+                        false -> {
+                            transition |pm|::inst_has_memory_effect(mid.kind) {
+                                true ->
+                                    is_disjoint_from_ptr_access(
+                                        non_escaping_locals,
+                                        vreg_kind,
+                                        vreg_id,
+                                        vreg_off,
+                                        global_kind,
+                                        global_id,
+                                        global_off,
+                                        outgoing_escape,
+                                        mid,
+                                        c1.base,
+                                        c1.byte_offset,
+                                        stride,
+                                        i2
+                                    ),
+                                false -> true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_intervening_loop(
+    insts: @[|pm|::InstRec],
+    removed: @[u8],
+    non_escaping_locals: @[u8],
+    vreg_kind: @[u8],
+    vreg_id: @[u32],
+    vreg_off: @[u32],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    outgoing_escape: @[u64],
+    k: u64,
+    i2: u64,
+    c1: |pm|::PairCandidate,
+    c2: |pm|::PairCandidate,
+    stride: u32
+) -> bool
+    requires i2 <= insts.length
+    requires i2 <= removed.length
+    terminates?
+{
+    transition k >= i2 {
+        true -> true,
+        false -> {
+            transition removed[k] != 0u8 {
+                true ->
+                    verify_intervening_loop(
+                        insts,
+                        removed,
+                        non_escaping_locals,
+                        vreg_kind,
+                        vreg_id,
+                        vreg_off,
+                        global_kind,
+                        global_id,
+                        global_off,
+                        outgoing_escape,
+                        k + 1u64,
+                        i2,
+                        c1,
+                        c2,
+                        stride
+                    ),
+                false -> {
+                    let mid: |pm|::InstRec = insts[k];
+                    let ok: bool = verify_one_intervening(
+                        non_escaping_locals,
+                        vreg_kind,
+                        vreg_id,
+                        vreg_off,
+                        global_kind,
+                        global_id,
+                        global_off,
+                        outgoing_escape,
+                        mid,
+                        i2,
+                        c1,
+                        c2,
+                        stride
+                    );
+                    transition ok {
+                        true ->
+                            verify_intervening_loop(
+                                insts,
+                                removed,
+                                non_escaping_locals,
+                                vreg_kind,
+                                vreg_id,
+                                vreg_off,
+                                global_kind,
+                                global_id,
+                                global_off,
+                                outgoing_escape,
+                                k + 1u64,
+                                i2,
+                                c1,
+                                c2,
+                                stride
+                            ),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine empty_search_hit(
+) -> PairSearchHit {
+    PairSearchHit {
+        found: 0u8,
+        i2: 0u64,
+        low_off: 0u32,
+        rt1: 0u32,
+        rt2: 0u32,
+        first_is_low: 0u8
+    }
+}
+
+machine should_stop_scan_at(
+    non_escaping_locals: @[u8],
+    vreg_kind: @[u8],
+    vreg_id: @[u32],
+    vreg_off: @[u32],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    outgoing_escape: @[u64],
+    mid: |pm|::InstRec,
+    i2: u64,
+    c1: |pm|::PairCandidate,
+    stride: u32
+) -> bool {
+    let is_load: bool = |pm|::pair_kind_is_load(c1.kind);
+    transition |pm|::inst_is_barrier_or_trap(mid.kind) || |pm|::inst_writes_vreg(mid, c1.base) || (!is_load && |pm|::inst_writes_vreg(mid, c1.val_or_dst)) {
+        true -> true,
+        false -> {
+            transition !is_load && |pm|::inst_has_memory_effect(mid.kind) {
+                true -> {
+                    let ok: bool = is_disjoint_from_ptr_access(
+                        non_escaping_locals,
+                        vreg_kind,
+                        vreg_id,
+                        vreg_off,
+                        global_kind,
+                        global_id,
+                        global_off,
+                        outgoing_escape,
+                        mid,
+                        c1.base,
+                        c1.byte_offset,
+                        stride,
+                        i2
+                    );
+                    !ok
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine search_pair_loop(
+    insts: @[|pm|::InstRec],
+    limit: u64,
+    removed: @[u8],
+    non_escaping_locals: @[u8],
+    vreg_kind: @[u8],
+    vreg_id: @[u32],
+    vreg_off: @[u32],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    outgoing_escape: @[u64],
+    i1: u64,
+    i2: u64,
+    c1: |pm|::PairCandidate,
+    stride: u32,
+    max_off: u32
+) -> PairSearchHit
+    requires limit <= insts.length
+    requires limit <= removed.length
+    requires i1 < limit
+    terminates?
+{
+    transition i2 >= limit {
+        true -> empty_search_hit(),
+        false -> {
+            transition removed[i2] != 0u8 {
+                true ->
+                    search_pair_loop(
+                        insts,
+                        limit,
+                        removed,
+                        non_escaping_locals,
+                        vreg_kind,
+                        vreg_id,
+                        vreg_off,
+                        global_kind,
+                        global_id,
+                        global_off,
+                        outgoing_escape,
+                        i1,
+                        i2 + 1u64,
+                        c1,
+                        stride,
+                        max_off
+                    ),
+                false -> {
+                    let cand_inst: |pm|::InstRec = insts[i2];
+                    let is_load: bool = |pm|::pair_kind_is_load(c1.kind);
+                    let c2: |pm|::PairCandidate = |pm|::classify_candidate(cand_inst);
+                    let adj: AdjacentMatch = match_adjacent(c1, c2, stride);
+                    let aligned: bool = stride != 0u32 && (adj.low_off % stride) == 0u32;
+                    let can_pair: bool = cand_inst.is_protected == 0u8 && c2.valid != 0u8 && c2.kind == c1.kind && c2.base == c1.base && adj.matched != 0u8
+                        && aligned && adj.low_off <= max_off && (!is_load || adj.rt1 != adj.rt2);
+                    transition can_pair {
+                        true -> {
+                            let ok: bool = verify_intervening_loop(
+                                insts,
+                                removed,
+                                non_escaping_locals,
+                                vreg_kind,
+                                vreg_id,
+                                vreg_off,
+                                global_kind,
+                                global_id,
+                                global_off,
+                                outgoing_escape,
+                                i1 + 1u64,
+                                i2,
+                                c1,
+                                c2,
+                                stride
+                            );
+                            transition ok {
+                                true -> PairSearchHit {
+                                        found: 1u8,
+                                        i2: i2,
+                                        low_off: adj.low_off,
+                                        rt1: adj.rt1,
+                                        rt2: adj.rt2,
+                                        first_is_low: adj.first_is_low
+                                    },
+                                false -> {
+                                    let stop_now: bool = should_stop_scan_at(
+                                        non_escaping_locals,
+                                        vreg_kind,
+                                        vreg_id,
+                                        vreg_off,
+                                        global_kind,
+                                        global_id,
+                                        global_off,
+                                        outgoing_escape,
+                                        cand_inst,
+                                        i2,
+                                        c1,
+                                        stride
+                                    );
+                                    transition stop_now {
+                                        true -> empty_search_hit(),
+                                        false ->
+                                            search_pair_loop(
+                                                insts,
+                                                limit,
+                                                removed,
+                                                non_escaping_locals,
+                                                vreg_kind,
+                                                vreg_id,
+                                                vreg_off,
+                                                global_kind,
+                                                global_id,
+                                                global_off,
+                                                outgoing_escape,
+                                                i1,
+                                                i2 + 1u64,
+                                                c1,
+                                                stride,
+                                                max_off
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let stop_now: bool = should_stop_scan_at(
+                                non_escaping_locals,
+                                vreg_kind,
+                                vreg_id,
+                                vreg_off,
+                                global_kind,
+                                global_id,
+                                global_off,
+                                outgoing_escape,
+                                cand_inst,
+                                i2,
+                                c1,
+                                stride
+                            );
+                            transition stop_now {
+                                true -> empty_search_hit(),
+                                false ->
+                                    search_pair_loop(
+                                        insts,
+                                        limit,
+                                        removed,
+                                        non_escaping_locals,
+                                        vreg_kind,
+                                        vreg_id,
+                                        vreg_off,
+                                        global_kind,
+                                        global_id,
+                                        global_off,
+                                        outgoing_escape,
+                                        i1,
+                                        i2 + 1u64,
+                                        c1,
+                                        stride,
+                                        max_off
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine search_pair_partner(
+    insts: @[|pm|::InstRec],
+    inst_count: u64,
+    removed: @[u8],
+    non_escaping_locals: @[u8],
+    vreg_kind: @[u8],
+    vreg_id: @[u32],
+    vreg_off: @[u32],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    outgoing_escape: @[u64],
+    i1: u64,
+    c1: |pm|::PairCandidate
+) -> PairSearchHit
+    requires inst_count <= insts.length
+    requires inst_count <= removed.length
+    requires i1 < inst_count
+    terminates?
+{
+    let stride: u32 = |pm|::pair_kind_stride(c1.kind);
+    let max_off: u32 = |pm|::pair_kind_max_offset(c1.kind);
+    let span: u64 = |pm|::MAX_PAIR_WINDOW + 1u64;
+    transition inst_count - i1 > span {
+        true ->
+            search_pair_loop(
+                insts,
+                i1 + span,
+                removed,
+                non_escaping_locals,
+                vreg_kind,
+                vreg_id,
+                vreg_off,
+                global_kind,
+                global_id,
+                global_off,
+                outgoing_escape,
+                i1,
+                i1 + 1u64,
+                c1,
+                stride,
+                max_off
+            ),
+        false ->
+            search_pair_loop(
+                insts,
+                inst_count,
+                removed,
+                non_escaping_locals,
+                vreg_kind,
+                vreg_id,
+                vreg_off,
+                global_kind,
+                global_id,
+                global_off,
+                outgoing_escape,
+                i1,
+                i1 + 1u64,
+                c1,
+                stride,
+                max_off
+            )
+    }
+}
+
+machine count_pairable_loop(
+    insts: @[|pm|::InstRec],
+    idx: u64,
+    inst_count: u64,
+    caps: |pm|::PairCapabilities,
+    acc: u64
+) -> u64
+    requires inst_count <= insts.length
+    terminates?
+{
+    transition idx >= inst_count || acc >= 2u64 {
+        true -> acc,
+        false -> {
+            let inst: |pm|::InstRec = insts[idx];
+            let c: |pm|::PairCandidate = |pm|::classify_candidate(inst);
+            transition inst.is_protected == 0u8 && c.valid != 0u8 && |pm|::pair_kind_is_enabled(c.kind, caps) {
+                true -> count_pairable_loop(insts, idx + 1u64, inst_count, caps, acc + 1u64),
+                false -> count_pairable_loop(insts, idx + 1u64, inst_count, caps, acc)
+            }
+        }
+    }
+}
+
+machine push_origin_remap(
+    remaps: @mutable [|pm|::OriginRemap],
+    count: u64,
+    entry: |pm|::OriginRemap
+) -> u64 {
+    let rlen: u64 = remaps.length;
+    transition count < rlen {
+        true -> {
+            remaps[count] = entry;
+            count + 1u64
+        },
+        false -> count
+    }
+}
+
+machine push_mem_remap(
+    remaps: @mutable [|pm|::MemRemap],
+    count: u64,
+    entry: |pm|::MemRemap
+) -> u64 {
+    let rlen: u64 = remaps.length;
+    transition count < rlen {
+        true -> {
+            remaps[count] = entry;
+            count + 1u64
+        },
+        false -> count
+    }
+}
+
+machine copy_inst_if(
+    insts: @mutable [|pm|::InstRec],
+    dst: u64,
+    val: |pm|::InstRec
+) -> u64 {
+    let ilen: u64 = insts.length;
+    transition dst < ilen {
+        true -> {
+            insts[dst] = val;
+            1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine compact_loop(
+    insts: @mutable [|pm|::InstRec],
+    removed: @[u8],
+    r: u64,
+    w: u64,
+    inst_count: u64
+) -> u64
+    requires inst_count <= insts.length
+    requires inst_count <= removed.length
+    requires w <= r
+    terminates?
+{
+    transition r >= inst_count {
+        true -> w,
+        false -> {
+            transition removed[r] == 0u8 {
+                true -> {
+                    let cur: |pm|::InstRec = insts[r];
+                    _ = copy_inst_if(insts, w, cur);
+                    compact_loop(insts, removed, r + 1u64, w + 1u64, inst_count)
+                },
+                false -> compact_loop(insts, removed, r + 1u64, w, inst_count)
+            }
+        }
+    }
+}
+
+machine maybe_compact_block_insts(
+    insts: @mutable [|pm|::InstRec],
+    removed: @[u8],
+    inst_count: u64,
+    block_changed: u8
+) -> u64
+    requires inst_count <= insts.length
+    requires inst_count <= removed.length
+    terminates?
+{
+    transition block_changed != 0u8 {
+        true -> compact_loop(insts, removed, 0u64, 0u64, inst_count),
+        false -> inst_count
+    }
+}
+
+machine apply_pair_hit(
+    insts: @mutable [|pm|::InstRec],
+    inst_count: u64,
+    removed: @mutable [u8],
+    origin_remaps: @mutable [|pm|::OriginRemap],
+    mem_remaps: @mutable [|pm|::MemRemap],
+    i1: u64,
+    hit_i2: u64,
+    c1: |pm|::PairCandidate,
+    hit: PairSearchHit,
+    st: LoopState
+) -> LoopState
+    requires inst_count <= insts.length
+    requires inst_count <= removed.length
+    requires i1 < inst_count
+    requires hit_i2 < inst_count
+{
+    let is_load: bool = |pm|::pair_kind_is_load(c1.kind);
+    let new_kind: u8 = |pm|::paired_inst_kind(c1.kind);
+    let pair_width: u32 = |pm|::pair_kind_pair_width(c1.kind);
+    let cur1: |pm|::InstRec = insts[i1];
+    let cur2: |pm|::InstRec = insts[hit_i2];
+    transition is_load {
+        true -> {
+            let del_op: u16 = |pm|::select_u16(hit.first_is_low != 0u8, 2u16, 1u16);
+            let updated: |pm|::InstRec = |pm|::InstRec {
+                id: cur1.id,
+                kind: new_kind,
+                op0: c1.base,
+                op1: hit.rt1,
+                op2: hit.rt2,
+                op_count: 3u8,
+                op0_reads: 1u8,
+                op0_writes: 0u8,
+                op1_reads: 0u8,
+                op1_writes: 1u8,
+                byte_offset: hit.low_off,
+                access_width: pair_width,
+                slot_kind: |pm|::SLOT_NONE,
+                slot_id: 0u32,
+                is_protected: 0u8,
+                has_disqualifying_attr: 0u8
+            };
+            insts[i1] = updated;
+            removed[hit_i2] = 1u8;
+            let next_orig: u64 = push_origin_remap(
+                origin_remaps,
+                st.orig_count,
+                |pm|::OriginRemap {
+                    deleted_id: cur2.id,
+                    surviving_id: cur1.id,
+                    moved_vreg: cur2.op1,
+                    new_op: del_op
+                }
+            );
+            let next_mem: u64 = push_mem_remap(mem_remaps, st.mem_count, |pm|::MemRemap { deleted_id: cur2.id, target_is_read: 1u8, surviving_id: cur1.id });
+            LoopState { changed: 1u8, orig_count: next_orig, mem_count: next_mem }
+        },
+        false -> {
+            let del_op: u16 = |pm|::select_u16(hit.first_is_low != 0u8, 1u16, 2u16);
+            let updated: |pm|::InstRec = |pm|::InstRec {
+                id: cur2.id,
+                kind: new_kind,
+                op0: c1.base,
+                op1: hit.rt1,
+                op2: hit.rt2,
+                op_count: 3u8,
+                op0_reads: 1u8,
+                op0_writes: 0u8,
+                op1_reads: 1u8,
+                op1_writes: 0u8,
+                byte_offset: hit.low_off,
+                access_width: pair_width,
+                slot_kind: |pm|::SLOT_NONE,
+                slot_id: 0u32,
+                is_protected: 0u8,
+                has_disqualifying_attr: 0u8
+            };
+            insts[hit_i2] = updated;
+            removed[i1] = 1u8;
+            let next_orig: u64 = push_origin_remap(
+                origin_remaps,
+                st.orig_count,
+                |pm|::OriginRemap {
+                    deleted_id: cur1.id,
+                    surviving_id: cur2.id,
+                    moved_vreg: cur1.op1,
+                    new_op: del_op
+                }
+            );
+            let next_mem: u64 = push_mem_remap(mem_remaps, st.mem_count, |pm|::MemRemap { deleted_id: cur1.id, target_is_read: 0u8, surviving_id: cur2.id });
+            LoopState { changed: 1u8, orig_count: next_orig, mem_count: next_mem }
+        }
+    }
+}
+
+machine pair_block_loop(
+    insts: @mutable [|pm|::InstRec],
+    i1: u64,
+    inst_count: u64,
+    caps: |pm|::PairCapabilities,
+    non_escaping_locals: @[u8],
+    vreg_kind: @[u8],
+    vreg_id: @[u32],
+    vreg_off: @[u32],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    outgoing_escape: @[u64],
+    removed: @mutable [u8],
+    origin_remaps: @mutable [|pm|::OriginRemap],
+    mem_remaps: @mutable [|pm|::MemRemap],
+    st: LoopState
+) -> LoopState
+    requires inst_count <= insts.length
+    requires inst_count <= removed.length
+    terminates?
+{
+    transition i1 >= inst_count {
+        true -> st,
+        false -> {
+            let cur1: |pm|::InstRec = insts[i1];
+            let skip1: bool = removed[i1] != 0u8 || cur1.is_protected != 0u8;
+            transition skip1 {
+                true ->
+                    pair_block_loop(
+                        insts,
+                        i1 + 1u64,
+                        inst_count,
+                        caps,
+                        non_escaping_locals,
+                        vreg_kind,
+                        vreg_id,
+                        vreg_off,
+                        global_kind,
+                        global_id,
+                        global_off,
+                        outgoing_escape,
+                        removed,
+                        origin_remaps,
+                        mem_remaps,
+                        st
+                    ),
+                false -> {
+                    let c1: |pm|::PairCandidate = |pm|::classify_candidate(cur1);
+                    let is_load: bool = |pm|::pair_kind_is_load(c1.kind);
+                    let self_clobber: bool = is_load && c1.val_or_dst == c1.base;
+                    transition c1.valid != 0u8 && |pm|::pair_kind_is_enabled(c1.kind, caps) && !self_clobber {
+                        true -> {
+                            let hit: PairSearchHit = search_pair_partner(
+                                insts,
+                                inst_count,
+                                removed,
+                                non_escaping_locals,
+                                vreg_kind,
+                                vreg_id,
+                                vreg_off,
+                                global_kind,
+                                global_id,
+                                global_off,
+                                outgoing_escape,
+                                i1,
+                                c1
+                            );
+                            let hit_i2: u64 = hit.i2;
+                            transition hit.found != 0u8 && hit_i2 < inst_count {
+                                true -> {
+                                    let next_st: LoopState = apply_pair_hit(insts, inst_count, removed, origin_remaps, mem_remaps, i1, hit_i2, c1, hit, st);
+                                    pair_block_loop(
+                                        insts,
+                                        i1 + 1u64,
+                                        inst_count,
+                                        caps,
+                                        non_escaping_locals,
+                                        vreg_kind,
+                                        vreg_id,
+                                        vreg_off,
+                                        global_kind,
+                                        global_id,
+                                        global_off,
+                                        outgoing_escape,
+                                        removed,
+                                        origin_remaps,
+                                        mem_remaps,
+                                        next_st
+                                    )
+                                },
+                                false ->
+                                    pair_block_loop(
+                                        insts,
+                                        i1 + 1u64,
+                                        inst_count,
+                                        caps,
+                                        non_escaping_locals,
+                                        vreg_kind,
+                                        vreg_id,
+                                        vreg_off,
+                                        global_kind,
+                                        global_id,
+                                        global_off,
+                                        outgoing_escape,
+                                        removed,
+                                        origin_remaps,
+                                        mem_remaps,
+                                        st
+                                    )
+                            }
+                        },
+                        false ->
+                            pair_block_loop(
+                                insts,
+                                i1 + 1u64,
+                                inst_count,
+                                caps,
+                                non_escaping_locals,
+                                vreg_kind,
+                                vreg_id,
+                                vreg_off,
+                                global_kind,
+                                global_id,
+                                global_off,
+                                outgoing_escape,
+                                removed,
+                                origin_remaps,
+                                mem_remaps,
+                                st
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine pair_block_loads_and_stores(
+    insts: @mutable [|pm|::InstRec],
+    inst_count: u64,
+    caps: |pm|::PairCapabilities,
+    non_escaping_locals: @[u8],
+    multi_def: @[u8],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    vreg_kind: @mutable [u8],
+    vreg_id: @mutable [u32],
+    vreg_off: @mutable [u32],
+    outgoing_escape: @mutable [u64],
+    removed: @mutable [u8],
+    origin_remaps: @mutable [|pm|::OriginRemap],
+    mem_remaps: @mutable [|pm|::MemRemap]
+) -> PairResult
+    requires inst_count <= insts.length
+    requires inst_count <= removed.length
+    terminates?
+{
+    let cand_count: u64 = count_pairable_loop(insts, 0u64, inst_count, caps, 0u64);
+    transition inst_count < 2u64 || cand_count < 2u64 {
+        true -> PairResult {
+                changed: 0u8,
+                new_inst_count: inst_count,
+                origin_remap_count: 0u64,
+                mem_remap_count: 0u64
+            },
+        false -> {
+            _ = build_block_disjoint_info(
+                insts,
+                inst_count,
+                non_escaping_locals,
+                multi_def,
+                global_kind,
+                global_id,
+                global_off,
+                vreg_kind,
+                vreg_id,
+                vreg_off,
+                outgoing_escape
+            );
+            _ = reset_u8_loop(removed, 0u64, inst_count);
+
+            let init_st: LoopState = LoopState { changed: 0u8, orig_count: 0u64, mem_count: 0u64 };
+            let st: LoopState = pair_block_loop(
+                insts,
+                0u64,
+                inst_count,
+                caps,
+                non_escaping_locals,
+                vreg_kind,
+                vreg_id,
+                vreg_off,
+                global_kind,
+                global_id,
+                global_off,
+                outgoing_escape,
+                removed,
+                origin_remaps,
+                mem_remaps,
+                init_st
+            );
+            let final_count: u64 = maybe_compact_block_insts(insts, removed, inst_count, st.changed);
+            PairResult {
+                changed: st.changed,
+                new_inst_count: final_count,
+                origin_remap_count: st.orig_count,
+                mem_remap_count: st.mem_count
+            }
+        }
+    }
+}
