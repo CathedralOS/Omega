@@ -1,0 +1,98 @@
+// Apply operational clauses to the requirements of the resolved base trait.
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
+
+public machine check_operational_clauses(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    refinement: |ptab|::Decl,
+    base: |ptab|::Decl
+) -> bool
+    terminates?
+{
+    clauses(src, prog, refinement.first_member, refinement.member_count, base)
+
+    machine clauses(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        slot: u64,
+        remaining: u64,
+        base: |ptab|::Decl
+    ) -> bool
+        terminates?
+    {
+        transition {
+            remaining == 0 -> true,
+            slot < |arena|::MAX_TRAIT_OPS -> {
+                let sig: u64 = prog.trait_ops[slot].sig_decl;
+                transition sig < |arena|::MAX_DECLS && sig != 0 {
+                    true -> {
+                        let clause: |ptab|::Decl = prog.decls[sig];
+                        let flags: u8 = prog.effects.decl_op_flags[sig];
+                        let star: [u8; 1] = "*";
+                        let all: bool = |icor|::span_eq_lit(src, clause.name_start, clause.name_len, @star[..]);
+                        let ok: bool = (flags & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS)) == 0 || requirements(
+                            src,
+                            prog,
+                            clause,
+                            flags,
+                            all,
+                            base.first_member,
+                            base.member_count
+                        );
+                        transition ok {
+                            true -> clauses(src, prog, slot + 1, remaining - 1, base),
+                            _ -> false
+                        }
+                    },
+                    _ -> |arena|::fail_program(prog, base.name_start)
+                }
+            },
+            _ -> |arena|::fail_program(prog, base.name_start)
+        }
+    }
+
+    machine requirements(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        clause: |ptab|::Decl,
+        flags: u8,
+        all: bool,
+        slot: u64,
+        remaining: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            remaining == 0 -> true,
+            slot < |arena|::MAX_TRAIT_OPS -> {
+                let sig: u64 = prog.trait_ops[slot].sig_decl;
+                transition sig < |arena|::MAX_DECLS && sig != 0 {
+                    true -> {
+                        let member: |ptab|::Decl = prog.decls[sig];
+                        let covered: bool = all || |icor|::spans_eq(src, clause.name_start, clause.name_len, member.name_start, member.name_len);
+                        let ceiling: u8 = prog.effects.decl_op_flags[sig];
+                        let status: |semantics|::WidenedOperationalAxis = |semantics|::widened_operational_axis(
+                            (ceiling & |arena|::EFF_SUSPENDS) != 0,
+                            (ceiling & |arena|::EFF_BLOCKS) != 0,
+                            (flags & |arena|::EFF_SUSPENDS) != 0,
+                            (flags & |arena|::EFF_BLOCKS) != 0
+                        );
+                        transition {
+                            covered && status == |semantics|::WidenedOperationalAxis::Suspends ->
+                                |arena|::fail_program_kind(prog, |ptab|::CHK_REFINEMENT_ADDS_SUSPENDS, clause.name_start),
+                            covered && status == |semantics|::WidenedOperationalAxis::Blocks ->
+                                |arena|::fail_program_kind(prog, |ptab|::CHK_REFINEMENT_ADDS_BLOCKS, clause.name_start),
+                            _ -> requirements(src, prog, clause, flags, all, slot + 1, remaining - 1)
+                        }
+                    },
+                    _ -> |arena|::fail_program(prog, clause.name_start)
+                }
+            },
+            _ -> |arena|::fail_program(prog, clause.name_start)
+        }
+    }
+}

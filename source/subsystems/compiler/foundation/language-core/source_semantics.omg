@@ -561,6 +561,26 @@ public const MODALITY_NEVER: u8 = 0u8;
 public const MODALITY_MAY: u8 = 1u8;
 public const MODALITY_MUST: u8 = 2u8;
 
+public data WidenedOperationalAxis [copy] {
+    case None;
+    case Suspends;
+    case Blocks;
+}
+
+// A transparent trait refinement may remove a possible operation from the base.
+public machine widened_operational_axis(
+    base_suspends: bool,
+    base_blocks: bool,
+    clause_suspends: bool,
+    clause_blocks: bool
+) -> WidenedOperationalAxis {
+    transition {
+        clause_suspends && !base_suspends -> WidenedOperationalAxis::Suspends,
+        clause_blocks && !base_blocks -> WidenedOperationalAxis::Blocks,
+        _ -> WidenedOperationalAxis::None
+    }
+}
+
 public machine modality_is_possible(
     m: u8
 ) -> bool

@@ -98,6 +98,8 @@ public const CHK_EFFECT_INVOKES: u8 = 45;
 public const CHK_ACK_MISSING: u8 = 46;
 public const CHK_CRASH_LINEAR_LEAK: u8 = 47;
 public const CHK_EFFECT_TRAIT_REFINE: u8 = 48;
+public const CHK_REFINEMENT_ADDS_SUSPENDS: u8 = 239;
+public const CHK_REFINEMENT_ADDS_BLOCKS: u8 = 240;
 public const CHK_DOMAIN_PREDICATE: u8 = 49;
 public const CHK_DOMAIN_CONFLICT: u8 = 50;
 public const CHK_DOMAIN_MISMATCH: u8 = 51;
@@ -1015,6 +1017,7 @@ public data TraitOp [copy] {
 }
 
 public data TraitParent [copy] {
+    is_refinement: bool;
     child_trait: u64; // Child DECL_TRAIT / DECL_BOUNDARY
     parent_trait: u64; // Parent DECL_TRAIT / DECL_BOUNDARY
     type_args_start: u64; // Raw `<...>` span (or full `Parent<...>` span before resolution)

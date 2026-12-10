@@ -325,6 +325,8 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         188 -> "retired module header is not valid; use exact file imports",
         189 -> "unsupported optimization pass requested",
         190 -> "post-optimization IR failed Pass 3 recheck",
+        239 -> "refinement clause asserts `suspends` on a base requirement which does not declare it",
+        240 -> "refinement clause asserts `blocks` on a base requirement which does not declare it",
         235 -> "termination measure not proved within its declared upper bound",
         236 -> "natural descending ranking requires an unsigned integer subject",
         237 -> "selected termination ranking view does not resolve to a measure",
