@@ -1,0 +1,181 @@
+// Whole-function exit contract requirements retained alongside encoded rows.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/src/functions/exit_requirements.rs` 1:1.
+
+use layout.omg as lay;
+
+// WholeFunctionExitContractError codes.
+public const EXIT_OK: u8 = 0u8;
+public const EXIT_ERR_ROOT_MISMATCH: u8 = 1u8;
+public const EXIT_ERR_UNSUPPORTED_TARGET_POLICY: u8 = 2u8;
+public const EXIT_ERR_MISSING_ARCHITECTURAL_VIEW: u8 = 3u8;
+public const EXIT_ERR_INVALID_CONVENTION: u8 = 4u8;
+public const EXIT_ERR_DUPLICATE_INSTRUCTION: u8 = 5u8;
+public const EXIT_ERR_MISSING_INSTRUCTION: u8 = 6u8;
+public const EXIT_ERR_FUNCTION_ROSTER_MISMATCH: u8 = 7u8;
+public const EXIT_ERR_FRAME_PRESERVATION_MISMATCH: u8 = 8u8;
+public const EXIT_ERR_BLOCK_ROSTER_MISMATCH: u8 = 9u8;
+public const EXIT_ERR_INSTRUCTION_ROSTER_MISMATCH: u8 = 10u8;
+public const EXIT_ERR_CALLEE_SAVED_WRITE: u8 = 11u8;
+public const EXIT_ERR_LINK_REGISTER_WRITE: u8 = 12u8;
+public const EXIT_ERR_NON_RETURN_STACK_EFFECT: u8 = 13u8;
+public const EXIT_ERR_NON_RETURN_MEMORY_EFFECT: u8 = 14u8;
+public const EXIT_ERR_NON_RETURN_CONTROL_EFFECT: u8 = 15u8;
+public const EXIT_ERR_RETURN_OPERAND_MISMATCH: u8 = 16u8;
+public const EXIT_ERR_RETURN_ENCODING_MISMATCH: u8 = 17u8;
+public const EXIT_ERR_RETURN_EFFECTS_MISMATCH: u8 = 18u8;
+public const EXIT_ERR_RETURN_PLACEMENT_MISMATCH: u8 = 19u8;
+public const EXIT_ERR_OFFSET_OVERFLOW: u8 = 20u8;
+public const EXIT_ERR_ARTIFACT_MISMATCH: u8 = 21u8;
+
+// SelectedFormEncodingState input tags.
+public const ROW_STATE_ENCODED: u8 = 0u8;
+public const ROW_STATE_DEFERRED_CONTROL: u8 = 1u8;
+public const ROW_STATE_INTERNAL_CALL: u8 = 2u8;
+public const ROW_STATE_FOREIGN_CALL: u8 = 3u8;
+public const ROW_STATE_IMAGE_ADDRESS: u8 = 4u8;
+
+// SelectedFormMachineDisposition input tags.
+public const ROW_DISP_RETAINED_V1: u8 = 0u8;
+public const ROW_DISP_AARCH64_ELIDED_COMPARE_ZERO_V1: u8 = 1u8;
+public const ROW_DISP_AARCH64_ELIDED_SAME_VIEW_COPY_V1: u8 = 2u8;
+public const ROW_DISP_AARCH64_FUSED_CBNZ_V1: u8 = 3u8;
+
+// ExitInstructionDisposition tags.
+public const EXIT_DISP_RETAINED: u8 = 0u8;
+public const EXIT_DISP_ELIDED: u8 = 1u8;
+public const EXIT_DISP_FUSED_BRANCH: u8 = 2u8;
+
+// ExitInstructionForm tags.
+public const EXIT_FORM_ENCODED: u8 = 0u8;
+public const EXIT_FORM_INTERNAL_CALL: u8 = 1u8;
+public const EXIT_FORM_FOREIGN_CALL: u8 = 2u8;
+public const EXIT_FORM_DEFERRED_CONTROL: u8 = 3u8;
+public const EXIT_FORM_IMAGE_ADDRESS: u8 = 4u8;
+
+public data ExitInstructionEncoding [copy] {
+    alternative_family: u16;
+    alternative_variant: u32;
+    disposition: u8;
+    form: u8;
+    has_address: bool;
+    code_start: u32;
+    code_len: u16;
+    footprint_handle: u32;
+}
+
+public data ExitSourceRequirementsView [copy] {
+    id: u32;
+    non_return_status: u8;
+    has_special: bool;
+    returned_status: u8;
+    trap_status: u8;
+    process_exit_status: u8;
+}
+
+public data ExitFunctionRequirements [copy] {
+    machine: u64;
+    blocks: |lay|::SliceRange;
+}
+
+// Mirrors `ExitInstructionEncoding::from_row`.
+public machine exit_instruction_encoding_from_row(
+    state_tag: u8,
+    disp_tag: u8,
+    alt_family: u16,
+    alt_variant: u32,
+    has_address: bool,
+    code_start: u32,
+    code_len: u16,
+    footprint_handle: u32
+) -> ExitInstructionEncoding {
+    let form: u8 = match state_tag {
+        0u8 -> EXIT_FORM_ENCODED,
+        1u8 -> EXIT_FORM_DEFERRED_CONTROL,
+        2u8 -> EXIT_FORM_INTERNAL_CALL,
+        3u8 -> EXIT_FORM_FOREIGN_CALL,
+        _ -> EXIT_FORM_IMAGE_ADDRESS
+    };
+    let disposition: u8 = match disp_tag {
+        0u8 -> EXIT_DISP_RETAINED,
+        3u8 -> EXIT_DISP_FUSED_BRANCH,
+        _ -> EXIT_DISP_ELIDED
+    };
+    ExitInstructionEncoding {
+        alternative_family: alt_family,
+        alternative_variant: alt_variant,
+        disposition: disposition,
+        form: form,
+        has_address: has_address,
+        code_start: code_start,
+        code_len: code_len,
+        footprint_handle: footprint_handle
+    }
+}
+
+// Mirrors `EncodedExitRequirements::function` with O(1) dense 1-based MachineId
+// probe before linear fallback.
+public machine exit_requirements_function(
+    functions: @[ExitFunctionRequirements],
+    machine: u64
+) -> |lay|::OptIndex
+    terminates?
+{
+    match machine > 0u64 && (machine -1u64) < functions.length {
+        true -> {
+            let idx: u64 =
+            machine -1u64;
+            match functions[idx].machine == machine {
+                true -> |lay|::OptIndex { found: true, index: idx },
+                _ -> walk(functions, machine, 0u64)
+            }
+        },
+        _ -> walk(functions, machine, 0u64)
+    }
+
+    machine walk(
+        functions: @[ExitFunctionRequirements],
+        machine: u64,
+        i: u64
+    ) -> |lay|::OptIndex
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true ->
+                match functions[i].machine == machine {
+                    true -> |lay|::OptIndex { found: true, index: i },
+                    _ -> walk(functions, machine, i + 1u64)
+                },
+            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `ExitSourceRequirements::{returned, trap, process_exit}` failing
+// closed with `NonReturnControlEffect` when `special` is absent.
+public machine exit_source_returned_status(
+    src: @ExitSourceRequirementsView
+) -> u8 {
+    match src.has_special {
+        true -> src.returned_status,
+        _ -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT
+    }
+}
+
+public machine exit_source_trap_status(
+    src: @ExitSourceRequirementsView
+) -> u8 {
+    match src.has_special {
+        true -> src.trap_status,
+        _ -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT
+    }
+}
+
+public machine exit_source_process_exit_status(
+    src: @ExitSourceRequirementsView
+) -> u8 {
+    match src.has_special {
+        true -> src.process_exit_status,
+        _ -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT
+    }
+}

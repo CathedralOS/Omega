@@ -51,6 +51,12 @@ pub struct RelocationFreeTextSectionPlacement {
 
 impl RelocationFreeTextSectionPlacement {
     pub fn function(&self, machine: MachineId) -> Option<&PlacedFunctionFragment> {
+        if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
+            && let Some(function) = self.functions.get(index)
+            && function.machine == machine
+        {
+            return Some(function);
+        }
         self.functions
             .iter()
             .find(|function| function.machine == machine)
@@ -75,6 +81,12 @@ impl PlacedFunctionFragment {
         &self,
         instruction: SelectedInstructionId,
     ) -> Option<&PlacedInstructionSpan> {
+        if self.blocks.len() == 1
+            && let Some(span) = self.blocks[0].instructions.get(instruction.0 as usize)
+            && span.instruction == instruction
+        {
+            return Some(span);
+        }
         self.instructions()
             .find(|span| span.instruction == instruction)
     }

@@ -1,0 +1,214 @@
+// Section-relative machine text placement, internal call evidence, and
+// unresolved foreign import / image-address coordinates.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/src/layout/text_section.rs` 1:1.
+
+use layout.omg as lay;
+
+public const TEXT_POLICY_DENSE_NO_PADDING_V1: u8 = 0u8;
+
+public const TEXT_REQ_PROVEN_NONE_V1: u8 = 0u8;
+public const TEXT_REQ_UNRESOLVED_FOREIGN_IMPORTS_V1: u8 = 1u8;
+public const TEXT_REQ_UNRESOLVED_OBJECT_SYMBOLS_V1: u8 = 2u8;
+
+public const INTERNAL_CALL_RESOLVED_IN_SECTION_V1: u8 = 0u8;
+
+public const FOREIGN_STATE_FIXED_ACTIVATION_V1: u8 = 0u8;
+public const FOREIGN_STATE_IMPORT_V1: u8 = 1u8;
+
+public const PLACED_CB_X86_64_REL32: u8 = 0u8;
+public const PLACED_CB_AARCH64_PAGE_ADDR: u8 = 1u8;
+
+public data PlacedInstructionSpan [copy] {
+    instruction: u32;
+    alternative_family: u16;
+    alternative_variant: u32;
+    function_offset: u64;
+    section_offset: u64;
+    byte_count: u64;
+}
+
+public data PlacedBlockSpan [copy] {
+    block: u32;
+    function_offset: u64;
+    section_offset: u64;
+    byte_count: u64;
+    instructions: |lay|::SliceRange;
+}
+
+public data PlacedFunctionFragment [copy] {
+    source_function_index: u64;
+    machine: u64;
+    section_offset: u64;
+    byte_count: u64;
+    blocks: |lay|::SliceRange;
+}
+
+public data PlacedInternalMachineCallResolution [copy] {
+    kind: u8;
+    state: u8;
+    caller: u64;
+    block: u32;
+    instruction: u32;
+    callee: u64;
+    call_function_offset: u64;
+    call_section_offset: u64;
+    call_byte_count: u64;
+    field_section_offset: u64;
+    next_instruction_section_offset: u64;
+    callee_section_offset: u64;
+    field_byte_width: u8;
+    addend: i64;
+    displacement: i32;
+}
+
+public data PlacedNormalizedForeignCallResolution [copy] {
+    kind: u8;
+    state: u8;
+    caller: u64;
+    block: u32;
+    instruction: u32;
+    boundary: u64;
+    ordinal: u32;
+    call_section_offset: u64;
+    call_byte_count: u64;
+    field_section_offset: u64;
+    field_byte_width: u8;
+    addend: i64;
+    callback_materializations: |lay|::SliceRange;
+}
+
+public data RelocationFreeTextSectionHeader [copy] {
+    target_id: u32;
+    semantic_entry: u64;
+    semantic_entry_offset: u64;
+    policy: u8;
+    section_alignment: u64;
+    byte_count: u64;
+    functions: |lay|::SliceRange;
+    relocation_requirements: u8;
+}
+
+// Mirrors `RelocationFreeTextSectionPlacement::function` with O(1) dense
+// 1-based MachineId probe before linear fallback.
+public machine text_section_function(
+    functions: @[PlacedFunctionFragment],
+    machine: u64
+) -> |lay|::OptIndex
+    terminates?
+{
+    match machine > 0u64 && (machine -1u64) < functions.length {
+        true -> {
+            let idx: u64 =
+            machine -1u64;
+            match functions[idx].machine == machine {
+                true -> |lay|::OptIndex { found: true, index: idx },
+                _ -> walk(functions, machine, 0u64)
+            }
+        },
+        _ -> walk(functions, machine, 0u64)
+    }
+
+    machine walk(
+        functions: @[PlacedFunctionFragment],
+        machine: u64,
+        i: u64
+    ) -> |lay|::OptIndex
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true ->
+                match functions[i].machine == machine {
+                    true -> |lay|::OptIndex { found: true, index: i },
+                    _ -> walk(functions, machine, i + 1u64)
+                },
+            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `PlacedFunctionFragment::instruction_span` with O(1) single-block
+// dense 0-based probe before scanning blocks in order.
+public machine placed_fragment_instruction_span(
+    fragment: @PlacedFunctionFragment,
+    blocks: @[PlacedBlockSpan],
+    spans: @[PlacedInstructionSpan],
+    instruction_id: u32
+) -> |lay|::OptIndex
+    terminates?
+{
+    let b_start: u64 = fragment.blocks.start;
+    let b_end: u64 = fragment.blocks.end;
+    match b_start <= b_end && b_end <= blocks.length {
+        false -> |lay|::OptIndex { found: false, index: 0u64 },
+        true -> {
+            let fb: @[PlacedBlockSpan] = @blocks[b_start..b_end];
+            match fb.length == 1u64 {
+                true -> {
+                    let s_start: u64 = fb[0u64].instructions.start;
+                    let s_end: u64 = fb[0u64].instructions.end;
+                    let probe: u64 = instruction_id as u64;
+                    match s_start <= s_end && s_end <= spans.length {
+                        true -> {
+                            let block_spans: @[PlacedInstructionSpan] = @spans[s_start..s_end];
+                            match probe < block_spans.length && block_spans[probe].instruction == instruction_id {
+                                true -> |lay|::OptIndex { found: true, index: s_start + probe },
+                                _ -> scan_blocks(fb, spans, instruction_id, 0u64)
+                            }
+                        },
+                        _ -> scan_blocks(fb, spans, instruction_id, 0u64)
+                    }
+                },
+                _ -> scan_blocks(fb, spans, instruction_id, 0u64)
+            }
+        }
+    }
+
+    machine scan_blocks(
+        fb: @[PlacedBlockSpan],
+        spans: @[PlacedInstructionSpan],
+        instruction_id: u32,
+        bi: u64
+    ) -> |lay|::OptIndex
+        requires bi <= fb.length
+        terminates?
+    {
+        transition bi < fb.length {
+            true -> {
+                let s_start: u64 = fb[bi].instructions.start;
+                let s_end: u64 = fb[bi].instructions.end;
+                match s_start <= s_end && s_end <= spans.length {
+                    true -> {
+                        let hit: |lay|::OptIndex = scan_spans(spans, s_start, s_end, instruction_id);
+                        match hit.found {
+                            true -> hit,
+                            _ -> scan_blocks(fb, spans, instruction_id, bi + 1u64)
+                        }
+                    },
+                    _ -> scan_blocks(fb, spans, instruction_id, bi + 1u64)
+                }
+            },
+            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+        }
+    }
+
+    machine scan_spans(
+        spans: @[PlacedInstructionSpan],
+        cur: u64,
+        end: u64,
+        instruction_id: u32
+    ) -> |lay|::OptIndex
+        requires cur <= end
+        requires end <= spans.length
+        terminates?
+    {
+        transition cur < end {
+            true ->
+                match spans[cur].instruction == instruction_id {
+                    true -> |lay|::OptIndex { found: true, index: cur },
+                    _ -> scan_spans(spans, cur + 1u64, end, instruction_id)
+                },
+            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+        }
+    }
+}

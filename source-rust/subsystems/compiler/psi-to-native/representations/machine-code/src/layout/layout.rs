@@ -205,6 +205,10 @@ impl ResolvedMachineLayout {
         }
     }
 
+    pub fn matches_roots(&self, roots: &ResolvedLayoutRoots) -> bool {
+        self.machine == roots.machine && self.pre_layout == roots.pre_layout
+    }
+
     pub fn machine(&self) -> &PostAllocationMachinePlanHandle {
         &self.machine
     }
@@ -226,6 +230,12 @@ impl ResolvedMachineLayout {
     }
 
     pub fn function(&self, machine: MachineId) -> Option<&ResolvedSelectedFunctionLayout> {
+        if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
+            && let Some(function) = self.functions.get(index)
+            && function.machine == machine
+        {
+            return Some(function);
+        }
         self.functions
             .iter()
             .find(|function| function.machine == machine)
@@ -335,7 +345,7 @@ impl OptimizedMachineLayout {
         if self.budget != facts.budget()
             || self.baseline.machine != self.program.context.plan
             || !self.baseline.pre_layout.names(&self.program.encoding)
-            || self.layout().roots() != self.baseline
+            || !self.layout().matches_roots(&self.baseline)
             || self.layout().target() != self.program.context.target
             || [self.elision, self.threading]
                 .into_iter()
@@ -349,7 +359,7 @@ impl OptimizedMachineLayout {
                 if *record.machine() != self.baseline.machine
                     || *record.pre_layout() != self.baseline.pre_layout
                     || record.target() != self.program.context.target
-                    || record.layout().roots() != self.baseline
+                    || !record.layout().matches_roots(&self.baseline)
                     || record.budget() != self.budget
                     || !record.usage().within(self.budget)
                     || (self.elision.is_none()

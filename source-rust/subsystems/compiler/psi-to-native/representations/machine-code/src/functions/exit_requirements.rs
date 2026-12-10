@@ -136,6 +136,12 @@ impl ExitInstructionEncoding {
 
 impl EncodedExitRequirements {
     pub fn function(&self, machine: MachineId) -> Option<&ExitFunctionRequirements> {
+        if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
+            && let Some(function) = self.functions.get(index)
+            && function.machine == machine
+        {
+            return Some(function);
+        }
         self.functions.iter().find(|f| f.machine == machine)
     }
 }

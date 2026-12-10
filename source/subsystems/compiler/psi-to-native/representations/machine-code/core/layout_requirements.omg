@@ -1,0 +1,137 @@
+// Control and relocation obligations of an encoded program for layout placement.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/src/layout/requirements.rs` 1:1.
+
+use layout.omg as lay;
+
+// EncodedLayoutOperation tags.
+public const OP_ORDINARY: u8 = 0u8;
+public const OP_COMPARE_I64_ZERO: u8 = 1u8;
+public const OP_COPY_I64: u8 = 2u8;
+public const OP_COND_BRANCH_NONZERO: u8 = 3u8;
+public const OP_COND_BRANCH_ZERO: u8 = 4u8;
+public const OP_BRANCH_IF_NONZERO_I64: u8 = 5u8;
+public const OP_BRANCH_IF_ZERO_I64: u8 = 6u8;
+public const OP_COND_BRANCH_U64_LT: u8 = 7u8;
+public const OP_COND_BRANCH_I64_LT: u8 = 8u8;
+public const OP_COND_BRANCH_U64_GE: u8 = 9u8;
+public const OP_COND_BRANCH_I64_GE: u8 = 10u8;
+public const OP_COND_BRANCH_U64_LE: u8 = 11u8;
+public const OP_COND_BRANCH_U64_GT: u8 = 12u8;
+public const OP_CALL: u8 = 13u8;
+public const OP_NORMALIZED_FOREIGN_CALL: u8 = 14u8;
+public const OP_IMAGE_ADDRESS: u8 = 15u8;
+
+// EncodedLayoutTerminator tags.
+public const TERM_RETURN: u8 = 0u8;
+public const TERM_STOP: u8 = 1u8;
+public const TERM_JUMP: u8 = 2u8;
+public const TERM_COND_NONZERO: u8 = 3u8;
+public const TERM_COND_ZERO: u8 = 4u8;
+public const TERM_COND_U64_LT: u8 = 5u8;
+public const TERM_COND_I64_LT: u8 = 6u8;
+public const TERM_COND_U64_GE: u8 = 7u8;
+public const TERM_COND_I64_GE: u8 = 8u8;
+public const TERM_COND_U64_LE: u8 = 9u8;
+public const TERM_COND_U64_GT: u8 = 10u8;
+
+public data EncodedLayoutRow [copy] {
+    id: u32;
+    op_kind: u8;
+    has_callee: bool;
+    callee_or_boundary: u64;
+    ordinal: u32;
+}
+
+public data EncodedLayoutSuccessor [copy] {
+    has_psi_edge: bool;
+    psi_edge: u64;
+    block: u32;
+}
+
+public data EncodedLayoutTerminator [copy] {
+    kind: u8;
+    instruction: EncodedLayoutRow;
+    first_successor: EncodedLayoutSuccessor;
+    second_successor: EncodedLayoutSuccessor;
+}
+
+public data EncodedLayoutBlock [copy] {
+    id: u32;
+    instructions: |lay|::SliceRange;
+    terminator: EncodedLayoutTerminator;
+}
+
+public data EncodedLayoutFunction [copy] {
+    machine: u64;
+    entry_block: u32;
+    blocks: |lay|::SliceRange;
+}
+
+public data EncodedAlternativeRequirement [copy] {
+    instruction: u32;
+    alternative_family: u16;
+    alternative_variant: u32;
+    min_bytes: u8;
+    max_bytes: u8;
+}
+
+public data EncodedBlockAlternatives [copy] {
+    block: u32;
+    instructions: |lay|::SliceRange;
+}
+
+public data EncodedFunctionAlternatives [copy] {
+    machine: u64;
+    blocks: |lay|::SliceRange;
+}
+
+// Mirrors `EncodedLayoutOperation::machine_callee`.
+public machine layout_row_machine_callee(
+    row: EncodedLayoutRow
+) -> |lay|::OptIndex {
+    match row.op_kind == OP_CALL && row.has_callee {
+        true -> |lay|::OptIndex { found: true, index: row.callee_or_boundary },
+        _ -> |lay|::OptIndex { found: false, index: 0u64 }
+    }
+}
+
+// Mirrors `EncodedLayoutTerminator::instruction`.
+public machine layout_terminator_instruction(
+    term: @EncodedLayoutTerminator
+) -> EncodedLayoutRow {
+    term.instruction
+}
+
+// Mirrors `EncodedLayoutFunction::block` with O(1) dense 0-based SelectedBlockId
+// probe before linear fallback.
+public machine layout_function_block(
+    blocks: @[EncodedLayoutBlock],
+    block_id: u32
+) -> |lay|::OptIndex
+    terminates?
+{
+    let probe: u64 = block_id as u64;
+    match probe < blocks.length && blocks[probe].id == block_id {
+        true -> |lay|::OptIndex { found: true, index: probe },
+        _ -> walk(blocks, block_id, 0u64)
+    }
+
+    machine walk(
+        blocks: @[EncodedLayoutBlock],
+        block_id: u32,
+        i: u64
+    ) -> |lay|::OptIndex
+        requires i <=
+        blocks.length
+        terminates?
+    {
+        transition i < blocks.length {
+            true ->
+                match blocks[i].id == block_id {
+                    true -> |lay|::OptIndex { found: true, index: i },
+                    _ -> walk(blocks, block_id, i + 1u64)
+                },
+            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
