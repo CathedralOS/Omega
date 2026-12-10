@@ -1,0 +1,360 @@
+// Machine specialization receipt table with O(S log S) sorted-run merging, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/machine_specializations.rs`.
+
+public const MS_MAX_ROWS: u64 = 64u64;
+public const MS_MAX_RUNS: u64 = 16u64;
+
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data SpecializationRow [copy] {
+    instance: SymbolKey;
+    template: SymbolKey;
+}
+
+public data MachineSpecializations {
+    row_len: u64;
+    rows: [SpecializationRow; 64];
+    by_instance: [u64; 64];
+    run_len: u64;
+    runs: [u64; 16];
+    scratch: [u64; 64];
+}
+
+public data InstanceRowMatches {
+    len: u64;
+    row_indices: [u64; 64];
+}
+
+public machine symbol_key_eq(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+public machine symbol_key_lt(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
+}
+
+public machine symbol_key_le(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    symbol_key_lt(a, b) || symbol_key_eq(a, b)
+}
+
+public machine ms_init(
+    tbl: @mutable MachineSpecializations
+) {
+    tbl.row_len = 0u64;
+    tbl.run_len = 0u64;
+}
+
+machine ms_copy_to_scratch(
+    tbl: @mutable MachineSpecializations,
+    src_start: u64,
+    k: u64,
+    len: u64
+)
+    requires k <= len && src_start <= MS_MAX_ROWS && len <= MS_MAX_ROWS && src_start + len <= MS_MAX_ROWS
+    terminates?
+{
+    transition k < len {
+        true -> {
+            tbl.scratch[k] = tbl.by_instance[src_start + k];
+            ms_copy_to_scratch(tbl, src_start, k + 1u64, len)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Merges two adjacent sorted runs `[start .. left_end]` and `scratch[0 .. right_rem]`
+// right-to-left into `by_instance[..dst]` in O(older + newer) time.
+// Ties always place the older (left) row first, preserving exact recording order.
+machine ms_merge_rtl(
+    tbl: @mutable MachineSpecializations,
+    start: u64,
+    left_end: u64,
+    right_rem: u64,
+    dst: u64
+)
+    requires start <= left_end && left_end <= MS_MAX_ROWS && right_rem <= MS_MAX_ROWS && dst <= MS_MAX_ROWS && right_rem <= dst
+    terminates?
+{
+    transition right_rem == 0u64 {
+        true -> {
+        },
+        _ -> {
+            let r_idx: u64 = right_rem - 1u64;
+            let dst_idx: u64 = dst - 1u64;
+            transition left_end <= start {
+                true -> {
+                    tbl.by_instance[dst_idx] = tbl.scratch[r_idx];
+                    ms_merge_rtl(tbl, start, left_end, r_idx, dst_idx)
+                },
+                _ -> {
+                    let l_idx: u64 = left_end - 1u64;
+                    let l_row: u64 = tbl.by_instance[l_idx];
+                    let r_row: u64 = tbl.scratch[r_idx];
+                    let take_right: bool = match l_row < MS_MAX_ROWS && r_row < MS_MAX_ROWS {
+                        true -> symbol_key_le(tbl.rows[l_row].instance, tbl.rows[r_row].instance),
+                        _ -> true
+                    };
+                    transition take_right {
+                        true -> {
+                            tbl.by_instance[dst_idx] = r_row;
+                            ms_merge_rtl(tbl, start, left_end, r_idx, dst_idx)
+                        },
+                        _ -> {
+                            transition right_rem <= dst_idx {
+                                true -> {
+                                    tbl.by_instance[dst_idx] = l_row;
+                                    ms_merge_rtl(tbl, start, l_idx, right_rem, dst_idx)
+                                },
+                                _ -> {
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ms_merge_runs(
+    tbl: @mutable MachineSpecializations,
+    start: u64,
+    mid: u64,
+    end: u64
+)
+    requires start < mid && mid < end && end <= MS_MAX_ROWS
+    terminates?
+{
+    let l_last_row: u64 = tbl.by_instance[mid - 1u64];
+    let r_first_row: u64 = tbl.by_instance[mid];
+    let already_sorted: bool = match l_last_row < MS_MAX_ROWS && r_first_row < MS_MAX_ROWS {
+        true -> symbol_key_le(tbl.rows[l_last_row].instance, tbl.rows[r_first_row].instance),
+        _ -> false
+    };
+    transition already_sorted {
+        true -> {
+        },
+        _ -> {
+            let older: u64 = mid - start;
+            let newer: u64 = end - mid;
+            transition older == 1u64 && newer == 1u64 {
+                true -> {
+                    tbl.by_instance[mid - 1u64] = r_first_row;
+                    tbl.by_instance[mid] = l_last_row;
+                },
+                _ -> {
+                    ms_copy_to_scratch(tbl, mid, 0u64, newer);
+                    ms_merge_rtl(tbl, start, mid, newer, end)
+                }
+            }
+        }
+    }
+}
+
+machine ms_collapse_runs(
+    tbl: @mutable MachineSpecializations,
+    steps_left: u64
+)
+    terminates?
+{
+    transition steps_left == 0u64 {
+        true -> {
+        },
+        _ -> {
+            let rlen: u64 = tbl.run_len;
+            transition rlen >= 2u64 && rlen <= MS_MAX_RUNS {
+                true -> {
+                    let older: u64 = tbl.runs[rlen - 2u64];
+                    let newer: u64 = tbl.runs[rlen - 1u64];
+                    let total: u64 = tbl.row_len;
+                    transition newer >= older && older >= 1u64 && newer >= 1u64 && older <= MS_MAX_ROWS && newer <= MS_MAX_ROWS && total <= MS_MAX_ROWS
+                            && older + newer <= total {
+                        true -> {
+                            let merged: u64 = older + newer;
+                            let start: u64 = total - merged;
+                            let mid: u64 = start + older;
+                            transition start < mid && mid < total {
+                                true -> {
+                                    tbl.run_len = rlen - 1u64;
+                                    tbl.runs[rlen - 2u64] = merged;
+                                    ms_merge_runs(tbl, start, mid, total);
+                                    ms_collapse_runs(tbl, steps_left - 1u64)
+                                },
+                                _ -> {
+                                }
+                            }
+                        },
+                        _ -> {
+                        }
+                    }
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+}
+
+public machine ms_push(
+    tbl: @mutable MachineSpecializations,
+    row: SpecializationRow
+) -> bool
+    terminates?
+{
+    let idx: u64 = tbl.row_len;
+    let rlen: u64 = tbl.run_len;
+    transition idx < MS_MAX_ROWS && rlen < MS_MAX_RUNS {
+        true -> {
+            tbl.rows[idx] = row;
+            tbl.by_instance[idx] = idx;
+            tbl.row_len = idx + 1u64;
+            tbl.runs[rlen] = 1u64;
+            tbl.run_len = rlen + 1u64;
+            ms_collapse_runs(tbl, MS_MAX_RUNS);
+            true
+        },
+        _ -> false
+    }
+}
+
+machine ms_lower_bound_abs(
+    tbl: @MachineSpecializations,
+    lo: u64,
+    hi: u64,
+    key: SymbolKey
+) -> u64
+    requires lo <= hi && hi <= MS_MAX_ROWS
+    ensures result <= MS_MAX_ROWS
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let row_idx: u64 = tbl.by_instance[mid];
+            let less: bool = match row_idx < MS_MAX_ROWS {
+                true -> symbol_key_lt(tbl.rows[row_idx].instance, key),
+                _ -> false
+            };
+            transition less {
+                true -> ms_lower_bound_abs(tbl, mid + 1u64, hi, key),
+                _ -> ms_lower_bound_abs(tbl, lo, mid, key)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine ms_collect_matching_abs(
+    tbl: @MachineSpecializations,
+    pos: u64,
+    end: u64,
+    key: SymbolKey,
+    out: @mutable InstanceRowMatches
+)
+    requires pos <= end && end <= MS_MAX_ROWS
+    terminates?
+{
+    transition pos < end {
+        true -> {
+            let row_idx: u64 = tbl.by_instance[pos];
+            let matches_key: bool = match row_idx < MS_MAX_ROWS {
+                true -> symbol_key_eq(tbl.rows[row_idx].instance, key),
+                _ -> false
+            };
+            transition matches_key {
+                true -> {
+                    let olen: u64 = out.len;
+                    match olen < MS_MAX_ROWS {
+                        true -> {
+                            out.row_indices[olen] = row_idx;
+                            out.len = olen + 1u64;
+                        },
+                        _ -> {
+                        }
+                    };
+                    ms_collect_matching_abs(tbl, pos + 1u64, end, key, out)
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine ms_find_across_runs(
+    tbl: @MachineSpecializations,
+    run_idx: u64,
+    run_count: u64,
+    offset: u64,
+    key: SymbolKey,
+    out: @mutable InstanceRowMatches
+)
+    requires run_idx <= run_count && run_count <= MS_MAX_RUNS && offset <= MS_MAX_ROWS
+    terminates?
+{
+    transition run_idx < run_count {
+        true -> {
+            let rlen: u64 = tbl.runs[run_idx];
+            transition rlen <= MS_MAX_ROWS && offset + rlen <= MS_MAX_ROWS {
+                true -> {
+                    let run_end: u64 = offset + rlen;
+                    let first: u64 = ms_lower_bound_abs(tbl, offset, run_end, key);
+                    match first < run_end && first < MS_MAX_ROWS {
+                        true -> {
+                            let row_idx: u64 = tbl.by_instance[first];
+                            let hit: bool = match row_idx < MS_MAX_ROWS {
+                                true -> symbol_key_eq(tbl.rows[row_idx].instance, key),
+                                _ -> false
+                            };
+                            match hit {
+                                true -> {
+                                    ms_collect_matching_abs(tbl, first, run_end, key, out);
+                                },
+                                _ -> {
+                                }
+                            };
+                        },
+                        _ -> {
+                        }
+                    };
+                    ms_find_across_runs(tbl, run_idx + 1u64, run_count, run_end, key, out)
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+// Finds every receipt row index for `instance` in recording order.
+public machine ms_find_instance_rows(
+    tbl: @MachineSpecializations,
+    instance: SymbolKey,
+    out: @mutable InstanceRowMatches
+)
+    terminates?
+{
+    out.len = 0u64;
+    let rcount: u64 = match tbl.run_len <= MS_MAX_RUNS {
+        true -> tbl.run_len,
+        _ -> MS_MAX_RUNS
+    };
+    ms_find_across_runs(tbl, 0u64, rcount, 0u64, instance, out)
+}

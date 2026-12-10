@@ -1,0 +1,226 @@
+// Unit & parity tests for `machine_specializations.omg` and `deferred_refusals.omg`.
+
+use deferred_refusals.omg as dr;
+use machine_specializations.omg as ms;
+
+public data SpecRefusalBufs {
+    specs: |ms|::MachineSpecializations;
+    matches: |ms|::InstanceRowMatches;
+    refusals: |dr|::DeferredRefusalTable;
+    out_refusal: |dr|::DeferredRefusalRow;
+}
+
+public trait SpecRefusalTests {
+    machine run(
+        bufs: @mutable SpecRefusalBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data SpecRefusalTestFn = machine(bufs: @mutable SpecRefusalBufs) crashes? Trap terminates?;
+
+public machine with_spec_refusal_bufs<const Test: SpecRefusalTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SpecRefusalBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine count_violation_kinds(
+    k: u8,
+    acc: u64
+) -> u64
+    requires k <= |dr|::REQ_KIND_COUNT && acc <= 23u64
+    terminates?
+{
+    transition k < |dr|::REQ_KIND_COUNT {
+        true -> {
+            let inc: u64 = match |dr|::deferred_request_is_violation(k) {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            transition acc < 23u64 {
+                true -> count_violation_kinds(k + 1u8, acc + inc),
+                _ -> acc
+            }
+        },
+        _ -> acc
+    }
+}
+
+public machine test_specializations_merge_and_lookup(
+    bufs: @mutable SpecRefusalBufs
+)
+    satisfies SpecRefusalTests::run
+    crashes? Trap
+    terminates?
+{
+    |ms|::ms_init(@mutable bufs.specs);
+    // Out-of-order and repeated instances across generations: [7, 3, 7, 9, 3, 1] + (7, gen=2).
+    require_true(|ms|::ms_push(
+        @mutable bufs.specs,
+        |ms|::SpecializationRow {
+            instance: |ms|::SymbolKey { arena_index: 7u32, generation: 1u32 },
+            template: |ms|::SymbolKey { arena_index: 100u32, generation: 1u32 }
+        }
+    ));
+    require_true(|ms|::ms_push(
+        @mutable bufs.specs,
+        |ms|::SpecializationRow {
+            instance: |ms|::SymbolKey { arena_index: 3u32, generation: 1u32 },
+            template: |ms|::SymbolKey { arena_index: 101u32, generation: 1u32 }
+        }
+    ));
+    require_true(|ms|::ms_push(
+        @mutable bufs.specs,
+        |ms|::SpecializationRow {
+            instance: |ms|::SymbolKey { arena_index: 7u32, generation: 1u32 },
+            template: |ms|::SymbolKey { arena_index: 102u32, generation: 1u32 }
+        }
+    ));
+    require_true(|ms|::ms_push(
+        @mutable bufs.specs,
+        |ms|::SpecializationRow {
+            instance: |ms|::SymbolKey { arena_index: 9u32, generation: 1u32 },
+            template: |ms|::SymbolKey { arena_index: 103u32, generation: 1u32 }
+        }
+    ));
+    require_true(|ms|::ms_push(
+        @mutable bufs.specs,
+        |ms|::SpecializationRow {
+            instance: |ms|::SymbolKey { arena_index: 3u32, generation: 1u32 },
+            template: |ms|::SymbolKey { arena_index: 104u32, generation: 1u32 }
+        }
+    ));
+    require_true(|ms|::ms_push(
+        @mutable bufs.specs,
+        |ms|::SpecializationRow {
+            instance: |ms|::SymbolKey { arena_index: 1u32, generation: 1u32 },
+            template: |ms|::SymbolKey { arena_index: 105u32, generation: 1u32 }
+        }
+    ));
+    require_true(|ms|::ms_push(
+        @mutable bufs.specs,
+        |ms|::SpecializationRow {
+            instance: |ms|::SymbolKey { arena_index: 7u32, generation: 2u32 },
+            template: |ms|::SymbolKey { arena_index: 200u32, generation: 1u32 }
+        }
+    ));
+    // 7 = 4 + 2 + 1 -> exactly 3 strictly decreasing runs.
+    require_true(bufs.specs.row_len == 7u64);
+    require_true(bufs.specs.run_len == 3u64);
+
+    // Instance (7, 1) returns rows [0, 2] in exact recording order (templates 100, 102).
+    |ms|::ms_find_instance_rows(@bufs.specs, |ms|::SymbolKey { arena_index: 7u32, generation: 1u32 }, @mutable bufs.matches);
+    require_true(bufs.matches.len == 2u64);
+    require_true(bufs.matches.row_indices[0u64] == 0u64);
+    require_true(bufs.matches.row_indices[1u64] == 2u64);
+
+    // Instance (3, 1) returns rows [1, 4] in exact recording order.
+    |ms|::ms_find_instance_rows(@bufs.specs, |ms|::SymbolKey { arena_index: 3u32, generation: 1u32 }, @mutable bufs.matches);
+    require_true(bufs.matches.len == 2u64);
+    require_true(bufs.matches.row_indices[0u64] == 1u64);
+    require_true(bufs.matches.row_indices[1u64] == 4u64);
+
+    // Different generation (7, 2) returns only row [6].
+    |ms|::ms_find_instance_rows(@bufs.specs, |ms|::SymbolKey { arena_index: 7u32, generation: 2u32 }, @mutable bufs.matches);
+    require_true(bufs.matches.len == 1u64);
+    require_true(bufs.matches.row_indices[0u64] == 6u64);
+
+    // Negative twin: absent instance returns 0 matches.
+    |ms|::ms_find_instance_rows(@bufs.specs, |ms|::SymbolKey { arena_index: 4u32, generation: 1u32 }, @mutable bufs.matches);
+    require_true(bufs.matches.len == 0u64);
+}
+
+public machine test_deferred_refusals_violation_priority(
+    bufs: @mutable SpecRefusalBufs
+)
+    satisfies SpecRefusalTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(count_violation_kinds(0u8, 0u64) == 7u64);
+    |dr|::dr_init(@mutable bufs.refusals);
+    let decl_a: |ms|::SymbolKey = |ms|::SymbolKey { arena_index: 2u32, generation: 1u32 };
+    let decl_b: |ms|::SymbolKey = |ms|::SymbolKey { arena_index: 5u32, generation: 1u32 };
+    let decl_missing: |ms|::SymbolKey = |ms|::SymbolKey { arena_index: 9u32, generation: 1u32 };
+
+    // Record unsupported refusal on decl_a, then duplicate with different span (first must win).
+    require_true(|dr|::dr_record(
+        @mutable bufs.refusals,
+        |dr|::DeferredRefusalRow {
+            declaration: decl_a,
+            request: |dr|::REQ_RECEIVER_CALL_SELECTION,
+            span_start: 10u64,
+            span_end: 20u64
+        }
+    ));
+    require_true(|dr|::dr_record(
+        @mutable bufs.refusals,
+        |dr|::DeferredRefusalRow {
+            declaration: decl_a,
+            request: |dr|::REQ_RECEIVER_CALL_SELECTION,
+            span_start: 99u64,
+            span_end: 120u64
+        }
+    ));
+    require_true(bufs.refusals.len == 1u64);
+    require_true(|dr|::dr_deferred_refusal(@bufs.refusals, decl_a, @mutable bufs.out_refusal));
+    require_true(bufs.out_refusal.request == |dr|::REQ_RECEIVER_CALL_SELECTION);
+    require_true(bufs.out_refusal.span_start == 10u64);
+
+    // Adding a violation on decl_a takes precedence over unsupported requests on the same declaration.
+    require_true(|dr|::dr_record(
+        @mutable bufs.refusals,
+        |dr|::DeferredRefusalRow {
+            declaration: decl_a,
+            request: |dr|::REQ_UNDECLARED_CALL_NAME,
+            span_start: 30u64,
+            span_end: 40u64
+        }
+    ));
+    require_true(|dr|::dr_record(
+        @mutable bufs.refusals,
+        |dr|::DeferredRefusalRow {
+            declaration: decl_b,
+            request: |dr|::REQ_STATIC_APPLICATION,
+            span_start: 50u64,
+            span_end: 60u64
+        }
+    ));
+    require_true(|dr|::dr_deferred_refusal(@bufs.refusals, decl_a, @mutable bufs.out_refusal));
+    require_true(bufs.out_refusal.request == |dr|::REQ_UNDECLARED_CALL_NAME);
+    require_true(bufs.out_refusal.span_start == 30u64);
+
+    // decl_b has only unsupported refusal -> returns it.
+    require_true(|dr|::dr_deferred_refusal(@bufs.refusals, decl_b, @mutable bufs.out_refusal));
+    require_true(bufs.out_refusal.request == |dr|::REQ_STATIC_APPLICATION);
+
+    // Negative twins: unknown declaration returns false; out-of-range request kind is refused.
+    require_true(!|dr|::dr_deferred_refusal(@bufs.refusals, decl_missing, @mutable bufs.out_refusal));
+    require_true(!|dr|::dr_record(
+        @mutable bufs.refusals,
+        |dr|::DeferredRefusalRow {
+            declaration: decl_b,
+            request: |dr|::REQ_KIND_COUNT,
+            span_start: 0u64,
+            span_end: 0u64
+        }
+    ));
+}

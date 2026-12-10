@@ -136,7 +136,7 @@ impl DeferredRequest {
     /// Whether the row is an error in every program of its form, so the
     /// reader that demands its declaration rejects the program rather than
     /// calling it unsupported.
-    pub fn is_violation(self) -> bool {
+    pub const fn is_violation(self) -> bool {
         matches!(
             self,
             Self::UndeclaredCallName
@@ -151,7 +151,7 @@ impl DeferredRequest {
 
     /// The construct as a refusal names it, after the word "declaration";
     /// for a violation, the rule the program breaks.
-    pub fn construct(self) -> &'static str {
+    pub const fn construct(self) -> &'static str {
         match self {
             Self::ReceiverCallSelection => {
                 "holding a call selected by its receiver's type, which no pass serves yet"
@@ -345,9 +345,12 @@ impl TypedTrees {
     /// violation when it holds one, because the program is then wrong
     /// whatever else is not served, else the first refusal recorded.
     pub fn deferred_refusal(&self, declaration: SymbolHandle) -> Option<&DeferredRefusal> {
-        self.deferred_refusals_of(declaration)
-            .find(|row| row.request.is_violation())
-            .or_else(|| self.deferred_refusals_of(declaration).next())
+        let mut rows = self.deferred_refusals_of(declaration);
+        let first = rows.next()?;
+        if first.request.is_violation() {
+            return Some(first);
+        }
+        rows.find(|row| row.request.is_violation()).or(Some(first))
     }
 
     /// Every refusal recorded on `declaration`, ordered by request.

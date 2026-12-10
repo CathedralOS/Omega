@@ -50,6 +50,56 @@ fn instance_order(instance: SymbolHandle) -> (u32, u32) {
     (instance.arena_index(), instance.generation())
 }
 
+/// Linear-time merge of two adjacent sorted runs `[..older_len]` and `[older_len..]`.
+/// Every row index in the older run is strictly smaller than every row index in the
+/// newer run, so equal instance keys keep the older row first (exact recording order).
+fn merge_sorted_runs(by_instance: &mut [usize], older_len: usize, rows: &[MachineSpecialization]) {
+    let key = |row: usize| instance_order(rows[row].instance);
+    if key(by_instance[older_len - 1]) <= key(by_instance[older_len]) {
+        return;
+    }
+    if by_instance.len() == 2 {
+        by_instance.swap(0, 1);
+        return;
+    }
+    let newer_len = by_instance.len() - older_len;
+    if newer_len <= 32 {
+        let mut stack = [0usize; 32];
+        stack[..newer_len].copy_from_slice(&by_instance[older_len..]);
+        merge_sorted_runs_rtl(by_instance, older_len, &stack[..newer_len], rows);
+    } else {
+        let right = by_instance[older_len..].to_vec();
+        merge_sorted_runs_rtl(by_instance, older_len, &right, rows);
+    }
+}
+
+fn merge_sorted_runs_rtl(
+    by_instance: &mut [usize],
+    mut left_rem: usize,
+    right: &[usize],
+    rows: &[MachineSpecialization],
+) {
+    let key = |row: usize| instance_order(rows[row].instance);
+    let mut right_rem = right.len();
+    let mut dst = by_instance.len();
+    while right_rem > 0 {
+        if left_rem == 0 {
+            by_instance[..right_rem].copy_from_slice(&right[..right_rem]);
+            break;
+        }
+        dst -= 1;
+        let left_row = by_instance[left_rem - 1];
+        let right_row = right[right_rem - 1];
+        if key(left_row) <= key(right_row) {
+            right_rem -= 1;
+            by_instance[dst] = right_row;
+        } else {
+            left_rem -= 1;
+            by_instance[dst] = left_row;
+        }
+    }
+}
+
 impl MachineSpecializations {
     pub fn from_rows(rows: Vec<MachineSpecialization>) -> Self {
         let mut table = Self {
@@ -90,7 +140,13 @@ impl MachineSpecializations {
                 let run = &self.by_instance[start..start + length];
                 start += length;
                 let first = run.partition_point(|row| order(row) < key);
-                let end = first + run[first..].partition_point(|row| order(row) == key);
+                if first == run.len() || order(&run[first]) != key {
+                    return &run[0..0];
+                }
+                if first + 1 == run.len() || order(&run[first + 1]) != key {
+                    return &run[first..first + 1];
+                }
+                let end = first + 2 + run[first + 2..].partition_point(|row| order(row) == key);
                 &run[first..end]
             })
             .map(|&row| (row, &self.rows[row]))
@@ -114,14 +170,11 @@ impl MachineSpecializations {
             }
             self.runs.pop();
             let merged = older + newer;
-            if let Some(older) = self.runs.last_mut() {
-                *older = merged;
+            if let Some(older_slot) = self.runs.last_mut() {
+                *older_slot = merged;
             }
             let start = self.by_instance.len() - merged;
-            let rows = &self.rows;
-            // Row numbers are distinct, so the full key is a total order.
-            self.by_instance[start..]
-                .sort_unstable_by_key(|&row| (instance_order(rows[row].instance), row));
+            merge_sorted_runs(&mut self.by_instance[start..], older, &self.rows);
         }
     }
 
