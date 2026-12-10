@@ -392,9 +392,11 @@ machine OmegaScalarCompiler::transitive_guard_ordered(
         let limit: i32 = first + self.state_parameter_count(state);
         transition (state >= 0) && (mid >= first) && (mid < limit) && (right >= first) && (right < limit) &&
             ((self.parser.machine_parameters[self.parameter_syntax_row(mid)].is_mutable == 0) ||
-             ((mid_off == 8) && (self.parameter_types[mid] / 100000 == 5))) &&
+             ((mid_off == 8) && (omega_slice_element(self.parameter_types[mid]) > 0) &&
+              (self.parameter_types[mid] / 100000 == 5))) &&
             ((self.parser.machine_parameters[self.parameter_syntax_row(right)].is_mutable == 0) ||
-             ((right_offset == 8) && (self.parameter_types[right] / 100000 == 5))) {
+             ((right_offset == 8) && (omega_slice_element(self.parameter_types[right]) > 0) &&
+              (self.parameter_types[right] / 100000 == 5))) {
             true -> return self.entry_order_path(state, mid, mid_off, right, right_offset, -1, next_strength)
             _ -> return 0
         }
@@ -770,7 +772,9 @@ machine OmegaScalarCompiler::guard_u64_below_max(
         }
     }
     machine upper() {
-        transition (strict == 1) && (omega_unsigned_width(self.cell_types[49152 + other]) > 0) {
+        let other_width: i32 = omega_unsigned_width(self.cell_types[49152 + other]);
+        let expr_width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+        transition (strict == 1) && (other_width > 0) && (expr_width > 0) && (other_width <= expr_width) {
             true -> return 1
             _ -> sub_upper()
         }
@@ -782,7 +786,9 @@ machine OmegaScalarCompiler::guard_u64_below_max(
         }
     }
     machine positive_subtrahend(row: OmegaBinaryExpressionSyntax) {
-        transition omega_unsigned_width(self.cell_types[49152 + row.left]) > 0 {
+        let left_width: i32 = omega_unsigned_width(self.cell_types[49152 + row.left]);
+        let expr_width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+        transition (left_width > 0) && (expr_width > 0) && (left_width <= expr_width) {
             true -> subtrahend_kind(row.right)
             _ -> offset_headroom()
         }
@@ -804,10 +810,12 @@ machine OmegaScalarCompiler::guard_u64_below_max(
         }
     }
     // A checked unsigned sum `expr + m` bounded by any unsigned value (`< other` or `<= other`)
-    // guarantees `expr + amount <= u64::MAX` whenever `m + strict >= amount`.
+    // guarantees `expr + amount <= carrier::MAX` whenever `m + strict >= amount` and `other` fits in `expr`'s width.
     machine offset_headroom() {
         let sub: i32 = self.immutable_value_source(subject);
-        transition (amount >= 1) && (omega_unsigned_width(self.cell_types[49152 + other]) > 0) &&
+        let other_width: i32 = omega_unsigned_width(self.cell_types[49152 + other]);
+        let expr_width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+        transition (amount >= 1) && (other_width > 0) && (expr_width > 0) && (other_width <= expr_width) &&
             (omega_unsigned_width(self.cell_types[49152 + sub]) > 0) {
             true -> headroom_kind(sub)
             _ -> return 0

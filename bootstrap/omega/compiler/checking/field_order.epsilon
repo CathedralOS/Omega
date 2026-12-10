@@ -79,8 +79,9 @@ machine OmegaScalarCompiler::shifted_field_order(@mutable self, source: @[u8], s
         transition index >= 0 { true -> proof(need, index) _ -> return 0 }
     }
     machine proof(need: i32, index: i32) {
-        transition self.guard_implies(OmegaGuardGoal::PlaceOrder(index, 0, -1, root, offset, field, need), guard, truth) {
-            1 -> return 1
+        transition (self.guard_implies(OmegaGuardGoal::PlaceOrder(index, 0, -1, root, offset, field, need), guard, truth) == 1) ||
+            (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::PlaceOrder(index, 0, -1, root, offset, field, need)) == 1) {
+            true -> return 1
             _ -> preserved(need, index)
         }
     }

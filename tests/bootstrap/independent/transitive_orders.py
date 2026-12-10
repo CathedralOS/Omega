@@ -45,8 +45,8 @@ requires fp<=256, needed<=32, fp>=needed terminates? {
 def immutable_record_field_call_cases():
     header = b"data Pair [copy] { head: u32; argc: u32; }\nmachine make() -> Pair { Pair { head: 1, argc: 46 } }\nmachine sub_u(a: u32, b: u32) -> u32 requires a >= b { a - b }\n"
     pos = header + b"machine main() -> u8 { let p: Pair = make(); let np: u32 = 4; let d: u32 = match p.argc >= np { true -> sub_u(p.argc, np), _ -> 0 }; match d == 42 { true -> 42, _ -> 1 } }"
-    neg_mut = header + b"machine main() -> u8 { mutable p: Pair = make(); let np: u32 = 4; let d: u32 = match p.argc >= np { true -> sub_u(p.argc, np), _ -> 0 }; match d == 42 { true -> 42, _ -> 1 } }"
-    neg_borrow = header + b"machine helper(p: @mutable Pair, np: u32) -> u32 { match p.argc >= np { true -> sub_u(p.argc, np), _ -> 0 } }\nmachine main() -> u8 { mutable p: Pair = make(); let d: u32 = helper(@mutable p, 4); match d == 42 { true -> 42, _ -> 1 } }"
+    neg_mut = header + b"machine main() -> u8 { mutable p: Pair = make(); let np: u32 = 4; let d: u32 = match p.argc >= np { true -> { p.argc = 0; sub_u(p.argc, np) }, _ -> 0 }; match d == 42 { true -> 42, _ -> 1 } }"
+    neg_borrow = header + b"machine helper(p: @mutable Pair, np: u32) -> u32 { match p.argc >= np { true -> { p.argc = 0; sub_u(p.argc, np) }, _ -> 0 } }\nmachine main() -> u8 { mutable p: Pair = make(); let d: u32 = helper(@mutable p, 4); match d == 42 { true -> 42, _ -> 1 } }"
     pos_pkt = encode([("app", 1)], [], [(0, pos)], 0, b"main", paths=["main.omg"])[0]
     neg_mut_pkt, _, _, neg_mut_rows = encode([("app", 1)], [], [(0, neg_mut)], 0, b"main", paths=["main.omg"])
     neg_bor_pkt, _, _, neg_bor_rows = encode([("app", 1)], [], [(0, neg_borrow)], 0, b"main", paths=["main.omg"])
@@ -3933,7 +3933,10 @@ machine bad(bytes: @[u8], end: u64, b1: u8) -> bool
     mutable idx: u64 = 0;
     let ok: bool = is_cont(b1);
     match ok && idx < end {
-        true -> need_lt(bytes, idx, end),
+        true -> {
+            idx = end;
+            need_lt(bytes, idx, end)
+        },
         _ -> false
     }
 }
@@ -5192,6 +5195,232 @@ machine main() -> u8 terminates? { let s: Span = Span { start: 0u64, count: 0u64
     )
 
 
+def u32_field_order_soundness_and_forward_helper_cases():
+    pos_src = rb"""
+data Span [copy] {
+    start: u32;
+    count: u32;
+}
+
+data Ws {
+    a: u64;
+    arr: [u32; 4];
+    c: u64;
+}
+
+machine scan_direct(span: Span, off: u32) -> u32
+    requires off <= span.count
+    terminates?
+{
+    transition off < span.count {
+        true -> scan_direct(span, off + 1u32),
+        _ -> off
+    }
+}
+
+machine scan_block(span: Span, off: u32) -> u32
+    requires off <= span.count
+    terminates?
+{
+    transition off < span.count {
+        true -> {
+            let _: u32 = off;
+            scan_block(span, off + 1u32)
+        },
+        _ -> off
+    }
+}
+
+machine span_rem(span: Span, off: u32) -> u32 {
+    match off <= span.count {
+        true -> {
+            let rem: u32 = span.count - off;
+            rem
+        },
+        _ -> 0u32
+    }
+}
+
+machine need_le16(x: u64) -> u64 requires x <= 16 { x }
+
+machine guarded_mut_and_fwd_helper(ws: @mutable Ws) -> u64 {
+    match ws.a < 64u64 && ws.c <= 16u64 {
+        true -> inner(ws),
+        _ -> 0u64
+    }
+
+    machine inner(ws: @mutable Ws) -> u64
+        requires ws.a < 64 && ws.c <= 16
+    {
+        write_a(ws);
+        let d: u64 = ws.c;
+        need_le16(d)
+    }
+
+    machine write_a(ws: @mutable Ws) {
+        ws.a = 10u64;
+    }
+}
+
+machine main() -> u8 terminates? {
+    let sp: Span = Span { start: 0u32, count: 5u32 };
+    let r1: u32 = scan_direct(sp, 0u32);
+    let r2: u32 = scan_block(sp, 0u32);
+    let r3: u32 = span_rem(sp, 2u32);
+    mutable ws: Ws;
+    ws.a = 1u64;
+    ws.c = 12u64;
+    let r4: u64 = guarded_mut_and_fwd_helper(@mutable ws);
+    match r1 == 5u32 && r2 == 5u32 && r3 == 3u32 && r4 == 12u64 && ws.a == 10u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    neg_off8_top_clobber = rb"""
+data Ws { a: u64; b: u64; }
+machine need_le(x: u64) -> u64 requires x <= 16 { x }
+machine clobber_b(ws: @mutable Ws) { ws.b = 99u64; }
+machine outer(ws: @mutable Ws) -> u64 requires ws.b <= 16 {
+    clobber_b(ws);
+    let d: u64 = ws.b;
+    need_le(d)
+}
+machine main() -> u8 { mutable ws: Ws; let _: u64 = match ws.b <= 16u64 { true -> outer(@mutable ws), _ -> 0u64 }; 0 }
+"""
+
+    neg_off8_direct_assign = rb"""
+data Ws { a: u64; b: u64; }
+machine need_le(x: u64) -> u64 requires x <= 16 { x }
+machine outer(ws: @mutable Ws) -> u64 requires ws.b <= 16 {
+    ws.b = 99u64;
+    let d: u64 = ws.b;
+    need_le(d)
+}
+machine main() -> u8 { mutable ws: Ws; let _: u64 = match ws.b <= 16u64 { true -> outer(@mutable ws), _ -> 0u64 }; 0 }
+"""
+
+    neg_off8_effectful_sibling = rb"""
+data Ws { a: u64; b: u64; }
+machine touch(v: u64) -> u64 { v }
+machine need_b(ws: @mutable Ws, tag: u64) -> u64 requires ws.b <= 16 { tag }
+machine bad(ws: @mutable Ws) -> u64 {
+    match ws.b <= 16u64 {
+        true -> need_b(ws, touch(1u64)),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable ws: Ws; let _: u64 = bad(@mutable ws); 0 }
+"""
+
+    neg_u32_from_u64_bound = rb"""
+machine bad(x: u32, lim: u64) -> u32 {
+    match (x as u64) < lim {
+        true -> x + 1u32,
+        _ -> x
+    }
+}
+machine main() -> u8 { let _: u32 = bad(4294967295u32, 5000000000u64); 0 }
+"""
+
+    neg_u32_field_inclusive = rb"""
+data Span [copy] { start: u32; count: u32; }
+machine scan(span: Span, off: u32) -> u32
+    requires off <= span.count
+    terminates?
+{
+    transition off <= span.count {
+        true -> scan(span, off + 1u32),
+        _ -> off
+    }
+}
+machine main() -> u8 terminates? { let s: Span = Span { start: 0u32, count: 0u32 }; let _: u32 = scan(s, 0u32); 0 }
+"""
+
+    neg_stmt_match_mut_field_sub = rb"""
+data Span [copy] { start: u32; count: u32; }
+machine clobber(s: @mutable Span) { s.count = 0u32; }
+machine bad(s: @mutable Span, off: u32) -> u32 {
+    match off <= s.count {
+        true -> {
+            clobber(s);
+            s.count - off
+        },
+        _ -> 0u32
+    }
+}
+machine main() -> u8 { mutable s: Span; s.count = 5u32; let _: u32 = bad(@mutable s, 2u32); 0 }
+"""
+
+    neg_fwd_helper_clobber = rb"""
+data Ws { a: u64; arr: [u32; 4]; c: u64; }
+machine need_le(x: u64) -> u64 requires x <= 16 { x }
+machine outer(ws: @mutable Ws) -> u64 requires ws.c <= 16 {
+    clobber_c(ws);
+    let d: u64 = ws.c;
+    need_le(d)
+    machine clobber_c(ws: @mutable Ws) { ws.c = 99u64; }
+}
+machine main() -> u8 { mutable ws: Ws; let _: u64 = match ws.c <= 16u64 { true -> outer(@mutable ws), _ -> 0u64 }; 0 }
+"""
+
+    neg_mut_match_impure_arg = rb"""
+data Ws { a: u64; b: u64; }
+machine touch(v: u64) -> u64 { v }
+machine bad(ws: @mutable Ws) -> u64 {
+    match ws.a < 64u64 {
+        true -> inner(ws, touch(1u64)),
+        _ -> 0u64
+    }
+    machine inner(ws: @mutable Ws, tag: u64) -> u64 requires ws.a < 64 { tag }
+}
+machine main() -> u8 { mutable ws: Ws; let _: u64 = bad(@mutable ws); 0 }
+"""
+
+    neg_mut_match_sibling_impure = rb"""
+data Pair [copy] { head: u32; argc: u32; }
+machine clobber(p: @mutable Pair) -> u32 { p.argc = 0u32; 1u32 }
+machine sub_u(a: u32, b: u32) -> u32 requires a >= b { a - b }
+machine add_u(a: u32, b: u32) -> u32 requires a <= 100u32 && b <= 100u32 { a + b }
+machine main() -> u8 {
+    mutable p: Pair = Pair { head: 1u32, argc: 10u32 };
+    let r: u32 = match p.argc >= 4u32 && p.argc <= 50u32 {
+        true -> add_u(clobber(@mutable p), sub_u(p.argc, 4u32)),
+        _ -> 0u32
+    };
+    match r == 0u32 { true -> 42, _ -> 1 }
+}
+"""
+
+    return (
+        [
+            ("u32-field-order-soundness-and-forward-helper",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("mutable-record-offset8-top-clobber-refused",
+             encode([("app", 0)], [], [(0, neg_off8_top_clobber)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mutable-record-offset8-direct-assign-refused",
+             encode([("app", 0)], [], [(0, neg_off8_direct_assign)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mutable-record-offset8-effectful-sibling-refused",
+             encode([("app", 0)], [], [(0, neg_off8_effectful_sibling)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("u32-successor-from-u64-bound-refused",
+             encode([("app", 0)], [], [(0, neg_u32_from_u64_bound)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("u32-field-order-inclusive-refused",
+             encode([("app", 0)], [], [(0, neg_u32_field_inclusive)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("stmt-match-mutable-record-field-sub-refused",
+             encode([("app", 0)], [], [(0, neg_stmt_match_mut_field_sub)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("forward-helper-clobbers-same-field-refused",
+             encode([("app", 0)], [], [(0, neg_fwd_helper_clobber)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("pure-arg-mut-match-call-impure-arg-refused",
+             encode([("app", 0)], [], [(0, neg_mut_match_impure_arg)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("pure-arg-mut-match-call-sibling-impure-refused",
+             encode([("app", 0)], [], [(0, neg_mut_match_sibling_impure)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -5330,4 +5559,7 @@ if __name__ == "__main__":
     cm_pos, cm_neg = clamped_match_ceiling_flipped_entry_and_subrange_order_cases()
     programs.extend(cm_pos)
     refusals.extend(cm_neg)
+    u32_pos, u32_neg = u32_field_order_soundness_and_forward_helper_cases()
+    programs.extend(u32_pos)
+    refusals.extend(u32_neg)
     run_cases(__doc__, programs, refusals)

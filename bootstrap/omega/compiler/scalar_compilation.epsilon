@@ -5311,6 +5311,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.terminal_loans.first_invocation = self.state_invocation_count;
         let item: OmegaMachineSyntax = self.parser.machine_items[index];
         self.diagnostic_offset = item.start;
+        self.pre_summarize_machine_writes(source, index);
         transition true { true -> check_states(index, item.first_state) }
     }
 
@@ -9823,8 +9824,8 @@ machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i3
     let first: i32 = self.state_first_parameter(state_index);
     let count: i32 = self.state_parameter_count(state_index);
     transition (offset == 8) && (root >= first) && (root < first + count) &&
-        (((omega_slice_element(self.parameter_types[root]) > 0) &&
-          (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
+        (omega_slice_element(self.parameter_types[root]) > 0) &&
+        ((self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) ||
          (self.parameter_types[root] / 100000 == 5)) {
         true -> return 1
         _ -> effects(first, count)
