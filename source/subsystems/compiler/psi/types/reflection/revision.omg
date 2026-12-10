@@ -1,0 +1,322 @@
+// FNV-1a v2 revision hashing for semantic schema graphs.
+// Mirrors `source-rust/subsystems/compiler/psi/types/reflection/revision.rs` 1:1.
+
+use {wire}/fnv1a.omg as f;
+use nodes.omg as n;
+
+machine hash_span_framed(
+    h: @mutable |f|::Fnv1a,
+    g: @|n|::SchemaGraph,
+    sp: |n|::TextSpan
+)
+    terminates?
+{
+    let st: u64 = sp.start as u64;
+    let ln: u64 = sp.len as u64;
+    match st <= |n|::SCHEMA_MAX_BYTES && ln <= |n|::SCHEMA_MAX_BYTES - st {
+        true -> |f|::fnv1a_bytes_framed(h, @g.bytes[st..(st + ln)]),
+        _ -> |f|::fnv1a_u64(h, 0u64)
+    }
+}
+
+machine hash_opt_text(
+    h: @mutable |f|::Fnv1a,
+    g: @|n|::SchemaGraph,
+    sp: |n|::TextSpan
+)
+    terminates?
+{
+    |f|::fnv1a_flag(h, sp.some);
+    match sp.some {
+        true -> hash_span_framed(h, g, sp),
+        _ -> {
+        }
+    }
+}
+
+machine hash_opt_u64(
+    h: @mutable |f|::Fnv1a,
+    present: bool,
+    value: u64
+)
+    terminates?
+{
+    |f|::fnv1a_flag(h, present);
+    match present {
+        true -> |f|::fnv1a_u64(h, value),
+        _ -> {
+        }
+    }
+}
+
+machine hash_handles(
+    h: @mutable |f|::Fnv1a,
+    g: @|n|::SchemaGraph,
+    r: |n|::RangeSpan
+)
+    terminates?
+{
+    let st: u64 = r.start as u64;
+    let ln: u64 = r.len as u64;
+    |f|::fnv1a_u64(h, ln);
+    match st <= |n|::SCHEMA_MAX_HANDLES && ln <= |n|::SCHEMA_MAX_HANDLES - st {
+        true -> walk(h, g, st, ln, 0u64),
+        _ -> {
+        }
+    }
+
+    machine walk(
+        h: @mutable |f|::Fnv1a,
+        g: @|n|::SchemaGraph,
+        st: u64,
+        ln: u64,
+        i: u64
+    )
+        requires i <= ln && st <= |n|::SCHEMA_MAX_HANDLES && ln <= |n|::SCHEMA_MAX_HANDLES - st
+        terminates?
+    {
+        transition i < ln {
+            true -> {
+                |f|::fnv1a_u64(h, g.handles[st + i] as u64);
+                walk(h, g, st, ln, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine hash_u64s(
+    h: @mutable |f|::Fnv1a,
+    g: @|n|::SchemaGraph,
+    r: |n|::RangeSpan
+)
+    terminates?
+{
+    let st: u64 = r.start as u64;
+    let ln: u64 = r.len as u64;
+    |f|::fnv1a_u64(h, ln);
+    match st <= |n|::SCHEMA_MAX_U64S && ln <= |n|::SCHEMA_MAX_U64S - st {
+        true -> walk(h, g, st, ln, 0u64),
+        _ -> {
+        }
+    }
+
+    machine walk(
+        h: @mutable |f|::Fnv1a,
+        g: @|n|::SchemaGraph,
+        st: u64,
+        ln: u64,
+        i: u64
+    )
+        requires i <= ln && st <= |n|::SCHEMA_MAX_U64S && ln <= |n|::SCHEMA_MAX_U64S - st
+        terminates?
+    {
+        transition i < ln {
+            true -> {
+                |f|::fnv1a_u64(h, g.u64s[st + i]);
+                walk(h, g, st, ln, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine hash_tparams(
+    h: @mutable |f|::Fnv1a,
+    g: @|n|::SchemaGraph,
+    r: |n|::RangeSpan
+)
+    terminates?
+{
+    let st: u64 = r.start as u64;
+    let ln: u64 = r.len as u64;
+    |f|::fnv1a_u64(h, ln);
+    match st <= |n|::SCHEMA_MAX_TPARAMS && ln <= |n|::SCHEMA_MAX_TPARAMS - st {
+        true -> walk(h, g, st, ln, 0u64),
+        _ -> {
+        }
+    }
+
+    machine walk(
+        h: @mutable |f|::Fnv1a,
+        g: @|n|::SchemaGraph,
+        st: u64,
+        ln: u64,
+        i: u64
+    )
+        requires i <= ln && st <= |n|::SCHEMA_MAX_TPARAMS && ln <= |n|::SCHEMA_MAX_TPARAMS - st
+        terminates?
+    {
+        transition i < ln {
+            true -> {
+                let tp: |n|::TypeParamRow = g.tparams[st + i];
+                hash_span_framed(h, g, tp.name);
+                hash_span_framed(h, g, tp.kind);
+                hash_opt_text(h, g, tp.type_identity);
+                hash_span_framed(h, g, tp.bounds);
+                walk(h, g, st, ln, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine hash_lifetimes(
+    h: @mutable |f|::Fnv1a,
+    g: @|n|::SchemaGraph,
+    r: |n|::RangeSpan
+)
+    terminates?
+{
+    let st: u64 = r.start as u64;
+    let ln: u64 = r.len as u64;
+    |f|::fnv1a_u64(h, ln);
+    match st <= |n|::SCHEMA_MAX_LIFETIMES && ln <= |n|::SCHEMA_MAX_LIFETIMES - st {
+        true -> walk(h, g, st, ln, 0u64),
+        _ -> {
+        }
+    }
+
+    machine walk(
+        h: @mutable |f|::Fnv1a,
+        g: @|n|::SchemaGraph,
+        st: u64,
+        ln: u64,
+        i: u64
+    )
+        requires i <= ln && st <= |n|::SCHEMA_MAX_LIFETIMES && ln <= |n|::SCHEMA_MAX_LIFETIMES - st
+        terminates?
+    {
+        transition i < ln {
+            true -> {
+                hash_span_framed(h, g, g.lifetimes[st + i]);
+                walk(h, g, st, ln, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine schema_graph_revision(
+    g: @|n|::SchemaGraph
+) -> u64
+    terminates?
+{
+    mutable h: |f|::Fnv1a = |f|::fnv1a_new();
+    let domain: [u8; 23] = "omega.reflect.schema.v2";
+    |f|::fnv1a_bytes(@mutable h, @domain[..]);
+    |f|::fnv1a_byte(@mutable h, g.authority_kind);
+    hash_span_framed(@mutable h, g, g.requester);
+    let nc: u64 = match g.node_count <= |n|::SCHEMA_MAX_NODES {
+        true -> g.node_count,
+        _ -> |n|::SCHEMA_MAX_NODES
+    };
+    |f|::fnv1a_u64(@mutable h, nc);
+    walk_nodes(@mutable h, g, 0u64, nc);
+    match g.source_revision.len > 0u32 {
+        true -> hash_span_framed(@mutable h, g, g.source_revision),
+        _ -> {
+        }
+    };
+    |f|::fnv1a_finish_or(h, 1u64)
+
+    machine walk_nodes(
+        h: @mutable |f|::Fnv1a,
+        g: @|n|::SchemaGraph,
+        i: u64,
+        nc: u64
+    )
+        requires i <= nc && nc <= |n|::SCHEMA_MAX_NODES
+        terminates?
+    {
+        transition i < nc {
+            true -> {
+                hash_node(h, g, g.nodes[i]);
+                walk_nodes(h, g, i + 1u64, nc)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine hash_node(
+        h: @mutable |f|::Fnv1a,
+        g: @|n|::SchemaGraph,
+        nd: |n|::SchemaNode
+    )
+        terminates?
+    {
+        match nd.kind {
+            0u8 -> |f|::fnv1a_byte(h, 0u8),
+            1u8 -> {
+                |f|::fnv1a_byte(h, 1u8);
+                hash_span_framed(h, g, nd.text_a);
+                |f|::fnv1a_flag(h, nd.identity_is_hermetic);
+                hash_span_framed(h, g, nd.text_b);
+                |f|::fnv1a_byte(h, nd.shape);
+                match nd.shape == |n|::SHAPE_PRIMITIVE {
+                    true -> hash_span_framed(h, g, nd.prim_atom_identity),
+                    _ -> {
+                    }
+                };
+                hash_span_framed(h, g, nd.text_d);
+                hash_span_framed(h, g, nd.text_e);
+                |f|::fnv1a_byte(h, 0u8); // Reserved absent property in existing schema revisions.
+                hash_tparams(h, g, nd.tparams);
+                hash_lifetimes(h, g, nd.lifetimes);
+                hash_opt_text(h, g, nd.text_f);
+                hash_handles(h, g, nd.handles_a);
+                hash_u64s(h, g, nd.u64s_a);
+                match nd.handles_b.len > 0u32 {
+                    true -> {
+                        let tag: [u8; 29] = "schema application parameters";
+                        |f|::fnv1a_string_framed(h, @tag[..]);
+                        hash_handles(h, g, nd.handles_b);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            2u8 -> {
+                |f|::fnv1a_byte(h, 2u8);
+                hash_span_framed(h, g, nd.text_a);
+                hash_span_framed(h, g, nd.text_b);
+                |f|::fnv1a_u64(h, nd.declaration_position as u64);
+                hash_opt_u64(h, nd.has_stable_number, nd.stable_number);
+                |f|::fnv1a_flag(h, nd.erased);
+                hash_span_framed(h, g, nd.text_c);
+                hash_handles(h, g, nd.handles_b);
+                |f|::fnv1a_u64(h, nd.owner_case as u64);
+            },
+            3u8 -> {
+                |f|::fnv1a_byte(h, 3u8);
+                hash_span_framed(h, g, nd.text_a);
+                hash_span_framed(h, g, nd.text_b);
+                |f|::fnv1a_u64(h, nd.declaration_position as u64);
+                hash_opt_u64(h, nd.has_stable_number, nd.stable_number);
+                hash_handles(h, g, nd.handles_a);
+                hash_u64s(h, g, nd.u64s_a);
+            },
+            4u8 -> {
+                |f|::fnv1a_byte(h, 4u8);
+                hash_span_framed(h, g, nd.text_a);
+                hash_span_framed(h, g, nd.text_c);
+                hash_span_framed(h, g, nd.text_b);
+                hash_span_framed(h, g, nd.text_f);
+            },
+            _ -> {
+                |f|::fnv1a_byte(h, 5u8);
+                hash_span_framed(h, g, nd.text_d);
+                hash_span_framed(h, g, nd.text_e);
+                |f|::fnv1a_u64(h, nd.declaration_position as u64);
+                hash_span_framed(h, g, nd.text_a);
+                hash_span_framed(h, g, nd.text_b);
+                hash_span_framed(h, g, nd.text_c);
+            }
+        }
+    }
+}

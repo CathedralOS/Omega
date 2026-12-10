@@ -1564,6 +1564,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "psi_optimization_selections",
     ),
     (
+        "source/subsystems/compiler/psi/types/reflection",
+        "psi_schema_reflection",
+    ),
+    (
         "source/subsystems/compiler/source-to-psi",
         "compiler_source_to_psi",
     ),

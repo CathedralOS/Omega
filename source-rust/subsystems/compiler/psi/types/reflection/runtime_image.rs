@@ -14,28 +14,42 @@ fn span(bytes: &mut Vec<u8>, slot: usize, value: &[u8]) {
     word(bytes, slot + 1, value.len() as u64);
 }
 
-fn numbers(values: impl IntoIterator<Item = u64>) -> Vec<u8> {
-    values.into_iter().flat_map(u64::to_le_bytes).collect()
-}
-
-fn strings(values: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<u8> {
-    let mut bytes = Vec::new();
+fn span_numbers(bytes: &mut Vec<u8>, slot: usize, values: impl ExactSizeIterator<Item = u64>) {
+    let start = bytes.len() as u64;
+    let byte_len = values.len() * 8;
+    bytes.reserve(byte_len);
     for value in values {
-        let value = value.as_ref().as_bytes();
-        bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(value);
+        bytes.extend_from_slice(&value.to_le_bytes());
     }
-    bytes
+    word(bytes, slot, start);
+    word(bytes, slot + 1, byte_len as u64);
 }
 
-fn record(node: &SchemaNode) -> Vec<u8> {
-    let mut bytes = vec![0; NODE_WORDS * 8];
+fn push_framed_str(bytes: &mut Vec<u8>, value: &str) {
+    let raw = value.as_bytes();
+    bytes.extend_from_slice(&(raw.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(raw);
+}
+
+fn span_strings<'a>(bytes: &mut Vec<u8>, slot: usize, values: impl IntoIterator<Item = &'a str>) {
+    let start = bytes.len() as u64;
+    for value in values {
+        push_framed_str(bytes, value);
+    }
+    let byte_len = (bytes.len() as u64) - start;
+    word(bytes, slot, start);
+    word(bytes, slot + 1, byte_len);
+}
+
+fn record_into(bytes: &mut Vec<u8>, node: &SchemaNode) {
+    bytes.clear();
+    bytes.resize(NODE_WORDS * 8, 0);
     match node {
         SchemaNode::Invalid => {}
         SchemaNode::Declaration(value) => {
-            word(&mut bytes, 0, 1);
+            word(bytes, 0, 1);
             word(
-                &mut bytes,
+                bytes,
                 6,
                 match value.shape {
                     SchemaShape::Empty => 0,
@@ -55,15 +69,15 @@ fn record(node: &SchemaNode) -> Vec<u8> {
                     BuiltinTypeAtom::F64 => (4, 0, false),
                     _ => unreachable!("a primitive schema has a scalar atom"),
                 };
-                word(&mut bytes, 1, kind);
-                word(&mut bytes, 2, width);
-                word(&mut bytes, 3, u64::from(signed));
+                word(bytes, 1, kind);
+                word(bytes, 2, width);
+                word(bytes, 3, u64::from(signed));
             }
-            word(&mut bytes, 7, u64::from(value.identity_is_hermetic));
-            span(&mut bytes, 8, value.owner_identity.as_bytes());
-            span(&mut bytes, 10, value.name.as_bytes());
+            word(bytes, 7, u64::from(value.identity_is_hermetic));
+            span(bytes, 8, value.owner_identity.as_bytes());
+            span(bytes, 10, value.name.as_bytes());
             span(
-                &mut bytes,
+                bytes,
                 16,
                 value
                     .application_identity
@@ -71,91 +85,82 @@ fn record(node: &SchemaNode) -> Vec<u8> {
                     .unwrap_or("")
                     .as_bytes(),
             );
-            span(&mut bytes, 18, value.supply.as_bytes());
-            span(&mut bytes, 20, value.multiplicity.as_bytes());
+            span(bytes, 18, value.supply.as_bytes());
+            span(bytes, 20, value.multiplicity.as_bytes());
             // Published schema images reserve this empty span at word 22.
-            span(&mut bytes, 22, &[]);
-            span(
-                &mut bytes,
-                24,
-                &numbers(value.members.iter().map(|h| h.index() as u64)),
-            );
-            span(
-                &mut bytes,
-                26,
-                &numbers(value.retired_identities.iter().copied()),
-            );
+            span(bytes, 22, &[]);
+            span_numbers(bytes, 24, value.members.iter().map(|h| h.index() as u64));
+            span_numbers(bytes, 26, value.retired_identities.iter().copied());
             if !value.parameter_references.is_empty() {
-                span(
-                    &mut bytes,
+                span_numbers(
+                    bytes,
                     28,
-                    &numbers(value.parameter_references.iter().map(|h| h.index() as u64)),
+                    value.parameter_references.iter().map(|h| h.index() as u64),
                 );
             }
-            let mut parameters = Vec::new();
+            let params_start = bytes.len() as u64;
             for parameter in &value.type_parameters {
-                parameters.extend(strings([
-                    parameter.name.as_str(),
-                    parameter.kind,
-                    parameter.type_identity.as_deref().unwrap_or(""),
-                    parameter.bounds.as_str(),
-                ]));
+                push_framed_str(bytes, parameter.name.as_str());
+                push_framed_str(bytes, parameter.kind);
+                push_framed_str(bytes, parameter.type_identity.as_deref().unwrap_or(""));
+                push_framed_str(bytes, parameter.bounds.as_str());
             }
-            span(&mut bytes, 30, &parameters);
-            span(&mut bytes, 32, &strings(&value.lifetime_parameters));
+            let params_len = (bytes.len() as u64) - params_start;
+            word(bytes, 30, params_start);
+            word(bytes, 31, params_len);
+            span_strings(
+                bytes,
+                32,
+                value.lifetime_parameters.iter().map(String::as_str),
+            );
         }
         SchemaNode::Field(value) => {
-            word(&mut bytes, 0, 2);
-            word(&mut bytes, 1, u64::from(value.declaration_position));
-            word(&mut bytes, 2, u64::from(value.stable_number.is_some()));
-            word(&mut bytes, 3, value.stable_number.unwrap_or(0));
-            word(&mut bytes, 4, u64::from(value.erased));
-            word(&mut bytes, 5, value.owner_case.index() as u64);
-            span(&mut bytes, 8, value.member_identity.as_bytes());
-            span(&mut bytes, 10, value.name.as_bytes());
-            span(&mut bytes, 12, value.qualified_type.as_bytes());
-            span(
-                &mut bytes,
+            word(bytes, 0, 2);
+            word(bytes, 1, u64::from(value.declaration_position));
+            word(bytes, 2, u64::from(value.stable_number.is_some()));
+            word(bytes, 3, value.stable_number.unwrap_or(0));
+            word(bytes, 4, u64::from(value.erased));
+            word(bytes, 5, value.owner_case.index() as u64);
+            span(bytes, 8, value.member_identity.as_bytes());
+            span(bytes, 10, value.name.as_bytes());
+            span(bytes, 12, value.qualified_type.as_bytes());
+            span_numbers(
+                bytes,
                 28,
-                &numbers(value.nominal_references.iter().map(|h| h.index() as u64)),
+                value.nominal_references.iter().map(|h| h.index() as u64),
             );
         }
         SchemaNode::Case(value) => {
-            word(&mut bytes, 0, 3);
-            word(&mut bytes, 1, u64::from(value.declaration_position));
-            word(&mut bytes, 2, u64::from(value.stable_number.is_some()));
-            word(&mut bytes, 3, value.stable_number.unwrap_or(0));
-            span(&mut bytes, 8, value.member_identity.as_bytes());
-            span(&mut bytes, 10, value.name.as_bytes());
-            span(
-                &mut bytes,
+            word(bytes, 0, 3);
+            word(bytes, 1, u64::from(value.declaration_position));
+            word(bytes, 2, u64::from(value.stable_number.is_some()));
+            word(bytes, 3, value.stable_number.unwrap_or(0));
+            span(bytes, 8, value.member_identity.as_bytes());
+            span(bytes, 10, value.name.as_bytes());
+            span_numbers(
+                bytes,
                 24,
-                &numbers(value.payload_fields.iter().map(|h| h.index() as u64)),
+                value.payload_fields.iter().map(|h| h.index() as u64),
             );
-            span(
-                &mut bytes,
-                26,
-                &numbers(value.retired_payload_identities.iter().copied()),
-            );
+            span_numbers(bytes, 26, value.retired_payload_identities.iter().copied());
         }
         SchemaNode::NominalReference(value) => {
-            word(&mut bytes, 0, 4);
-            span(&mut bytes, 8, value.owner_identity.as_bytes());
-            span(&mut bytes, 10, value.name.as_bytes());
-            span(&mut bytes, 14, value.owner_kind.as_bytes());
-            span(&mut bytes, 16, value.application_identity.as_bytes());
+            word(bytes, 0, 4);
+            span(bytes, 8, value.owner_identity.as_bytes());
+            span(bytes, 10, value.name.as_bytes());
+            span(bytes, 14, value.owner_kind.as_bytes());
+            span(bytes, 16, value.application_identity.as_bytes());
         }
         SchemaNode::ParameterReference(value) => {
-            word(&mut bytes, 0, 5);
-            word(&mut bytes, 1, u64::from(value.declaration_position));
-            span(&mut bytes, 8, value.parameter_identity.as_bytes());
-            span(&mut bytes, 10, value.name.as_bytes());
-            span(&mut bytes, 16, value.application_identity.as_bytes());
-            span(&mut bytes, 18, value.declaring_owner.as_bytes());
-            span(&mut bytes, 20, &value.declaring_source_revision);
+            word(bytes, 0, 5);
+            word(bytes, 1, u64::from(value.declaration_position));
+            span(bytes, 8, value.parameter_identity.as_bytes());
+            span(bytes, 10, value.name.as_bytes());
+            span(bytes, 16, value.application_identity.as_bytes());
+            span(bytes, 18, value.declaring_owner.as_bytes());
+            span(bytes, 20, &value.declaring_source_revision);
         }
     }
-    bytes
 }
 
 fn image_word(bytes: &[u8], slot: usize) -> Result<u64, String> {
@@ -197,19 +202,25 @@ fn image_numbers(bytes: &[u8], slot: usize) -> Result<Vec<u64>, String> {
     if !values.len().is_multiple_of(8) {
         return Err("schema image number sequence has a partial word".into());
     }
+    Ok(values
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|chunk| u64::from_le_bytes(*chunk))
+        .collect())
+}
+
+fn image_handles(bytes: &[u8], slot: usize) -> Result<Vec<super::SchemaNodeHandle>, String> {
+    let values = image_span(bytes, slot)?;
+    if !values.len().is_multiple_of(8) {
+        return Err("schema image number sequence has a partial word".into());
+    }
     values
         .as_chunks::<8>()
         .0
         .iter()
-        .map(|word| image_word(word, 0))
-        .collect()
-}
-
-fn image_handles(bytes: &[u8], slot: usize) -> Result<Vec<super::SchemaNodeHandle>, String> {
-    image_numbers(bytes, slot)?
-        .into_iter()
-        .map(|value| {
-            u32::try_from(value)
+        .map(|chunk| {
+            u32::try_from(u64::from_le_bytes(*chunk))
                 .map(super::SchemaNodeHandle::from_index)
                 .map_err(|_| "schema image node coordinate exceeds its representation".into())
         })
@@ -272,34 +283,34 @@ fn image_node(bytes: &[u8]) -> Result<SchemaNode, String> {
             if !image_span(bytes, 22)?.is_empty() {
                 return Err("a reflected declaration cannot have a carry policy".into());
             }
-            let parameters = image_strings(bytes, 30)?;
-            if !parameters.len().is_multiple_of(4) {
+            let raw_parameters = image_strings(bytes, 30)?;
+            if !raw_parameters.len().is_multiple_of(4) {
                 return Err("schema image lost a complete type parameter".into());
             }
-            let parameters = parameters
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|parts| {
-                    let kind = match parts[1].as_str() {
-                        "type" => "type",
-                        "const" => "const",
-                        "value" => "value",
-                        "machine" => "machine",
-                        "implementation" => "implementation",
-                        "proposition" => "proposition",
-                        _ => {
-                            return Err("schema image has an unknown parameter kind".to_owned());
-                        }
-                    };
-                    Ok(TypeParameterDescription {
-                        name: parts[0].clone(),
-                        kind,
-                        type_identity: optional(parts[2].clone()),
-                        bounds: parts[3].clone(),
-                    })
-                })
-                .collect::<Result<Vec<_>, String>>()?;
+            let mut parameters = Vec::with_capacity(raw_parameters.len() / 4);
+            let mut parts = raw_parameters.into_iter();
+            while let Some(name) = parts.next() {
+                let kind_text = parts.next().expect("chunked by 4");
+                let type_identity = parts.next().expect("chunked by 4");
+                let bounds = parts.next().expect("chunked by 4");
+                let kind = match kind_text.as_str() {
+                    "type" => "type",
+                    "const" => "const",
+                    "value" => "value",
+                    "machine" => "machine",
+                    "implementation" => "implementation",
+                    "proposition" => "proposition",
+                    _ => {
+                        return Err("schema image has an unknown parameter kind".to_owned());
+                    }
+                };
+                parameters.push(TypeParameterDescription {
+                    name,
+                    kind,
+                    type_identity: optional(type_identity),
+                    bounds,
+                });
+            }
             SchemaNode::Declaration(DeclarationDescription {
                 owner_identity: image_text(bytes, 8)?,
                 identity_is_hermetic: image_boolean(bytes, 7)?,
@@ -440,8 +451,10 @@ impl SemanticSchemaGraph {
         };
         word(&mut bytes, 4, authority);
         span(&mut bytes, 5, requester.as_bytes());
+        let mut scratch = Vec::with_capacity(NODE_WORDS * 8);
         for (index, node) in self.nodes.iter().enumerate() {
-            span(&mut bytes, HEADER_WORDS + index * 2, &record(node));
+            record_into(&mut scratch, node);
+            span(&mut bytes, HEADER_WORDS + index * 2, &scratch);
         }
         // A zero-length suffix preserves the image of older schema values.
         word(&mut bytes, 7, self.source_revision.len() as u64);
