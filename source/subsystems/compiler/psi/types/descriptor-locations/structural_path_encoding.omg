@@ -1,0 +1,122 @@
+// Shared structural path segment byte vocabulary and little-endian encoding.
+// 1:1 port of source-rust/subsystems/compiler/psi/types/structural_path_encoding.rs.
+
+public const TAG_FIELD: u8 = 1u8;
+public const TAG_FIXED_INDEX: u8 = 2u8;
+public const TAG_REFERENT: u8 = 3u8;
+public const TAG_FIXED_RANGE: u8 = 4u8;
+public const TAG_RUNTIME_INDEX: u8 = 6u8;
+public const TAG_CASE: u8 = 7u8;
+public const TAG_REPRESENTATION_VIEW: u8 = 8u8;
+public const TAG_ALL_ELEMENTS: u8 = 10u8;
+
+public data EncodableSegment [copy] {
+    tag: u8;
+    u32_payload: u32;
+    u64_a: u64;
+    u64_b: u64;
+    has_scalar: bool;
+    scalar_byte: u8;
+}
+
+public machine segment_tag_is_valid(
+    byte: u8
+) -> bool {
+    byte == TAG_FIELD || byte == TAG_FIXED_INDEX || byte == TAG_REFERENT || byte == TAG_FIXED_RANGE || byte == TAG_RUNTIME_INDEX || byte == TAG_CASE
+        || byte == TAG_REPRESENTATION_VIEW || byte == TAG_ALL_ELEMENTS
+}
+
+machine write_u32_le(
+    val: u32,
+    out: @mutable [u8],
+    pos: u64
+)
+    requires pos <= 16u64
+    requires 24u64 <= out.length
+{
+    out[pos] = (val & 255u32) as u8;
+    out[pos + 1u64] = ((val >> 8u32) & 255u32) as u8;
+    out[pos + 2u64] = ((val >> 16u32) & 255u32) as u8;
+    out[pos + 3u64] = ((val >> 24u32) & 255u32) as u8;
+}
+
+machine write_u64_le(
+    val: u64,
+    out: @mutable [u8],
+    pos: u64
+)
+    requires pos <= 16u64
+    requires 24u64 <= out.length
+{
+    out[pos] = (val & 255u64) as u8;
+    out[pos + 1u64] = ((val >> 8u64) & 255u64) as u8;
+    out[pos + 2u64] = ((val >> 16u64) & 255u64) as u8;
+    out[pos + 3u64] = ((val >> 24u64) & 255u64) as u8;
+    out[pos + 4u64] = ((val >> 32u64) & 255u64) as u8;
+    out[pos + 5u64] = ((val >> 40u64) & 255u64) as u8;
+    out[pos + 6u64] = ((val >> 48u64) & 255u64) as u8;
+    out[pos + 7u64] = ((val >> 56u64) & 255u64) as u8;
+}
+
+// Encodes one structural path segment into `out` (cap >= 24) and returns bytes written.
+public machine encode_structural_path_segment(
+    seg: EncodableSegment,
+    out: @mutable [u8]
+) -> u64
+    requires 24u64 <= out.length
+{
+    transition seg.tag == TAG_FIELD {
+        true -> {
+            out[0u64] = TAG_FIELD;
+            write_u32_le(seg.u32_payload, out, 1u64);
+            5u64
+        },
+        false -> {
+            transition seg.tag == TAG_FIXED_INDEX || seg.tag == TAG_CASE {
+                true -> {
+                    out[0u64] = seg.tag;
+                    write_u64_le(seg.u64_a, out, 1u64);
+                    9u64
+                },
+                false -> {
+                    transition seg.tag == TAG_REFERENT || seg.tag == TAG_ALL_ELEMENTS {
+                        true -> {
+                            out[0u64] = seg.tag;
+                            1u64
+                        },
+                        false -> {
+                            transition seg.tag == TAG_FIXED_RANGE || seg.tag == TAG_RUNTIME_INDEX {
+                                true -> {
+                                    out[0u64] = seg.tag;
+                                    write_u64_le(seg.u64_a, out, 1u64);
+                                    write_u64_le(seg.u64_b, out, 9u64);
+                                    17u64
+                                },
+                                false -> {
+                                    transition seg.tag == TAG_REPRESENTATION_VIEW {
+                                        true -> {
+                                            out[0u64] = TAG_REPRESENTATION_VIEW;
+                                            write_u64_le(seg.u64_a, out, 1u64);
+                                            transition seg.has_scalar {
+                                                true -> {
+                                                    out[9u64] = 1u8;
+                                                    out[10u64] = seg.scalar_byte;
+                                                    11u64
+                                                },
+                                                false -> {
+                                                    out[9u64] = 0u8;
+                                                    10u64
+                                                }
+                                            }
+                                        },
+                                        false -> 0u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

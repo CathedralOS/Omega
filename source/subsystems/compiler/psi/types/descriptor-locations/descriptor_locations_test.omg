@@ -1,0 +1,217 @@
+// Functional tests for PSI descriptor locations, path overlap, and structural path byte encoding.
+
+use descriptor_locations.omg as dl;
+use structural_path_encoding.omg as pe;
+
+public data TestBufs {
+    overlaps: [|dl|::FieldOverlapPair; 4];
+    left: [|dl|::DescriptorPathSegment; 8];
+    right: [|dl|::DescriptorPathSegment; 8];
+    bytes: [u8; 32];
+}
+
+public trait DescriptorLocationsTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: Extent disjointness, FixedRange window overlap, and runtime-indexed sibling fields.
+public machine overlap_matrix_test(
+    bufs: @mutable TestBufs
+)
+    satisfies DescriptorLocationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let ext: |dl|::DescriptorPathSegment = |dl|::seg_extent();
+    let idx0: |dl|::DescriptorPathSegment = |dl|::seg_fixed_index(0u64);
+    let rt1: |dl|::DescriptorPathSegment = |dl|::seg_runtime_index(1u64);
+    let rt2: |dl|::DescriptorPathSegment = |dl|::seg_runtime_index(2u64);
+    let f1: |dl|::DescriptorPathSegment = |dl|::seg_field(1u64);
+    let f2: |dl|::DescriptorPathSegment = |dl|::seg_field(2u64);
+
+    // Extent disjoint from FixedIndex and RuntimeIndex, overlaps itself, empty, and UnknownContents.
+    bufs.left[0u64] = ext;
+    bufs.right[0u64] = idx0;
+    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 1u64, @bufs.right[..], 1u64));
+    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.right[..], 1u64, @bufs.left[..], 1u64));
+
+    bufs.right[0u64] = rt1;
+    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 1u64, @bufs.right[..], 1u64));
+
+    bufs.right[0u64] = ext;
+    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 1u64, @bufs.right[..], 1u64));
+    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 1u64, @bufs.right[..], 0u64));
+    bufs.right[0u64] = |dl|::seg_unknown_contents();
+    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 1u64, @bufs.right[..], 1u64));
+
+    // FixedRange [1, 6) + f1 vs same range + f2 (disjoint), shifted [0, 5) + f2 (overlaps!), [6, 7) + f1 (disjoint), FixedIndex 1/5 (overlaps), 0/6 (disjoint).
+    bufs.left[0u64] = |dl|::seg_fixed_range(1u64, 6u64);
+    bufs.left[1u64] = f1;
+
+    bufs.right[0u64] = |dl|::seg_fixed_range(1u64, 6u64);
+    bufs.right[1u64] = f2;
+    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 2u64));
+
+    bufs.right[0u64] = |dl|::seg_fixed_range(0u64, 5u64);
+    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 2u64));
+
+    bufs.right[0u64] = |dl|::seg_fixed_range(6u64, 7u64);
+    bufs.right[1u64] = f1;
+    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 2u64));
+
+    bufs.right[0u64] = |dl|::seg_fixed_index(1u64);
+    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 1u64));
+    bufs.right[0u64] = |dl|::seg_fixed_index(5u64);
+    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 1u64));
+    bufs.right[0u64] = |dl|::seg_fixed_index(6u64);
+    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 1u64));
+
+    // Runtime-indexed sibling fields do not overlap.
+    bufs.left[0u64] = rt1;
+    bufs.left[1u64] = f1;
+    bufs.right[0u64] = rt2;
+    bufs.right[1u64] = f2;
+    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 2u64));
+    bufs.right[1u64] = f1;
+    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 2u64));
+    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 1u64));
+}
+
+// Test 2: Segment ordering, canonical/captured filters, containment, and location transport.
+public machine ordering_containment_transport_test(
+    bufs: @mutable TestBufs
+)
+    satisfies DescriptorLocationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let s_f1: |dl|::DescriptorPathSegment = |dl|::seg_field(1u64);
+    let s_f2: |dl|::DescriptorPathSegment = |dl|::seg_field(2u64);
+    let s_c1: |dl|::DescriptorPathSegment = |dl|::seg_case(1u64);
+    let s_i0: |dl|::DescriptorPathSegment = |dl|::seg_fixed_index(0u64);
+    let s_r01: |dl|::DescriptorPathSegment = |dl|::seg_fixed_range(0u64, 1u64);
+    let s_r02: |dl|::DescriptorPathSegment = |dl|::seg_fixed_range(0u64, 2u64);
+    let s_ext: |dl|::DescriptorPathSegment = |dl|::seg_extent();
+    let s_rv0: |dl|::DescriptorPathSegment = |dl|::seg_repr_view(1u64, false, 0u8);
+    let s_rv1: |dl|::DescriptorPathSegment = |dl|::seg_repr_view(1u64, true, 1u8);
+
+    require_true(|dl|::segment_lt(s_f1, s_f2));
+    require_true(|dl|::segment_lt(s_f2, s_c1));
+    require_true(|dl|::segment_lt(s_c1, s_i0));
+    require_true(|dl|::segment_lt(s_i0, s_r01));
+    require_true(|dl|::segment_lt(s_r01, s_r02));
+    require_true(|dl|::segment_lt(s_r02, s_ext));
+    require_true(|dl|::segment_lt(s_ext, s_rv0));
+    require_true(|dl|::segment_lt(s_rv0, s_rv1));
+
+    // Containment and transport: transport root=1 [f1, i0] from source=(root=1 [f1]) to dest=(root=2 [f2]) -> root=2 [f2, i0].
+    mutable src: |dl|::DescriptorLocation = |dl|::location_whole(1u32);
+    src.path[0u64] = s_f1;
+    src.path_len = 1u64;
+
+    mutable inner: |dl|::DescriptorLocation = src;
+    inner.path[1u64] = s_i0;
+    inner.path_len = 2u64;
+
+    mutable dst: |dl|::DescriptorLocation = |dl|::location_whole(2u32);
+    dst.path[0u64] = s_f2;
+    dst.path_len = 1u64;
+
+    require_true(|dl|::path_is_canonical(inner));
+    require_true(|dl|::location_is_captured(inner));
+    require_true(|dl|::location_contains(src, inner));
+    require_true(!|dl|::location_contains(inner, src));
+
+    let tr: |dl|::TransportResult = |dl|::location_transported(inner, src, dst);
+    require_true(tr.present && tr.location.root == 2u32 && tr.location.path_len == 2u64);
+    require_true(|dl|::segment_eq(tr.location.path[0u64], s_f2) && |dl|::segment_eq(tr.location.path[1u64], s_i0));
+
+    // Extent is neither canonical nor captured.
+    mutable ext_loc: |dl|::DescriptorLocation = |dl|::location_whole(1u32);
+    ext_loc.path[0u64] = s_ext;
+    ext_loc.path_len = 1u64;
+    require_true(!|dl|::path_is_canonical(ext_loc));
+    require_true(!|dl|::location_is_captured(ext_loc));
+    bufs.left[0u64] = s_f1;
+}
+
+// Test 3: Published segment byte tags, little-endian payloads, and retired tag rejection.
+public machine path_encoding_test(
+    bufs: @mutable TestBufs
+)
+    satisfies DescriptorLocationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Field(0x1234) -> [1, 0x34, 0x12, 0, 0]
+    let f_seg: |pe|::EncodableSegment = |pe|::EncodableSegment {
+        tag: |pe|::TAG_FIELD,
+        u32_payload: 4660u32,
+        u64_a: 0u64,
+        u64_b: 0u64,
+        has_scalar: false,
+        scalar_byte: 0u8
+    };
+    let n1: u64 = |pe|::encode_structural_path_segment(f_seg, @mutable bufs.bytes[..]);
+    require_true(n1 == 5u64 && bufs.bytes[0u64] == 1u8 && bufs.bytes[1u64] == 52u8 && bufs.bytes[2u64] == 18u8 && bufs.bytes[3u64] == 0u8 && bufs.bytes[4u64] == 0u8);
+
+    // FixedRange { start: 2, end: 7 } -> 17 bytes
+    let r_seg: |pe|::EncodableSegment = |pe|::EncodableSegment {
+        tag: |pe|::TAG_FIXED_RANGE,
+        u32_payload: 0u32,
+        u64_a: 2u64,
+        u64_b: 7u64,
+        has_scalar: false,
+        scalar_byte: 0u8
+    };
+    let n2: u64 = |pe|::encode_structural_path_segment(r_seg, @mutable bufs.bytes[..]);
+    require_true(n2 == 17u64 && bufs.bytes[0u64] == 4u8 && bufs.bytes[1u64] == 2u8 && bufs.bytes[9u64] == 7u8);
+
+    // RepresentationView { type: 7, scalar: Some(0xa5) } -> [8, 7, 0..0, 1, 0xa5]
+    let rv_seg: |pe|::EncodableSegment = |pe|::EncodableSegment {
+        tag: |pe|::TAG_REPRESENTATION_VIEW,
+        u32_payload: 0u32,
+        u64_a: 7u64,
+        u64_b: 0u64,
+        has_scalar: true,
+        scalar_byte: 165u8
+    };
+    let n3: u64 = |pe|::encode_structural_path_segment(rv_seg, @mutable bufs.bytes[..]);
+    require_true(n3 == 11u64 && bufs.bytes[0u64] == 8u8 && bufs.bytes[1u64] == 7u8 && bufs.bytes[9u64] == 1u8 && bufs.bytes[10u64] == 165u8);
+
+    // Retired & enclosing tags rejected.
+    require_true(!|pe|::segment_tag_is_valid(0u8));
+    require_true(!|pe|::segment_tag_is_valid(5u8));
+    require_true(!|pe|::segment_tag_is_valid(9u8));
+    require_true(!|pe|::segment_tag_is_valid(11u8));
+    require_true(!|pe|::segment_tag_is_valid(255u8));
+    require_true(|pe|::segment_tag_is_valid(|pe|::TAG_ALL_ELEMENTS));
+}
