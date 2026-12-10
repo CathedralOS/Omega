@@ -30,8 +30,8 @@ Gamma call depth.
 ## Syntax storage
 
 Parsing and grammar share a 114,294,752-byte syntax budget in profile 1, and
-1,073,741,824 bytes in ConstructionBytesV1 (the frozen Omega compiler's emitted
-Delta program needs 650,801,080 bytes for parsing alone).
+2,147,483,648 bytes in ConstructionBytesV1 (as the Omega compiler closure grew
+past 1 GiB of parse storage, up from the earlier 650,801,080-byte frozen snapshot).
 [Provision](storage.gamma) · [Measured program](../../../../../../tests/bootstrap/independent/epsilon/WIDE_OUTPUT.md)
 This budget charges actual syntax objects at the Gamma evaluator's 40 bytes per
 immutable pair, not a historical 32-byte typed-syntax row.
@@ -64,7 +64,7 @@ Exceeding the budget returns halt/tag 2, resource code 7, source coordinate
 space 1, the anchor coordinate above, the active profile's byte limit, and the
 exact cumulative bytes requested for the whole group. At 40 bytes per pair,
 exact equality with the limit is impossible (leaving 32 tail bytes in profile 1
-and 24 in profile 2). Requested bytes are never rounded down or replaced with
+and 8 in profile 2). Requested bytes are never rounded down or replaced with
 `limit + 1`. All counts come from accepted source sizes or fixed object shapes
 and fit Gamma's signed scalar range.
 

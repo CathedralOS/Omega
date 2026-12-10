@@ -28,7 +28,7 @@ def main():
     # Each opening delimiter requires a three-pair frame, with 40 bytes per pair.
     # At the last complete frame, the parser can still report the unclosed source
     # at EOF. The next delimiter must fail allocation before it creates a frame.
-    for profile, limit in ((1, 114_294_752), (2, 1_073_741_824)):
+    for profile, limit in ((1, 114_294_752), (2, 2_147_483_648)):
         frames = limit // 120
         check(compiler, support, profile, b'(' * frames, 1, outcome(1, 4, frames))
         check(compiler, support, profile, b'(' * (frames + 1), 2,

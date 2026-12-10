@@ -98,7 +98,7 @@ def main():
                      "ea40be3725182119158e0a8ecd72ff72dcba5aa42be2488cd6cb0503b7f55639")
     delta_compiler = (directory / "delta_compiler.gamma").read_bytes()
     require_identity("Delta compiler", delta_compiler, 152411,
-                     "cfa4f2a6f75352d819a83486169bd517ab48ecf90246c561e47a809309ccc25f")
+                     "24c1265ff2b8efd3411422dfece327c24e2e3611a6781aabb9cff231545d0ee6")
     compiler = (directory / "omega_compiler.epsilon").read_bytes()
     require_identity("D", compiler, 2397756,
                      "f1b4fcc1bca45d094934472c2c425072cfa6340b5df32384483e6ddca5ddd055")

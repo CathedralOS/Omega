@@ -5,7 +5,7 @@
 ; Large construction requests need room for the emitted compiler declarations.
 ; Admission selects the profile before any parser or grammar allocation.
 (def syntax_storage_limit () Int
-  (if (eq (compilation_profile) 2) 1073741824 114294752))
+  (if (eq (compilation_profile) 2) 2147483648 114294752))
 
 ; Used is admitted; pairs comes from a fixed shape or a source-bounded count.
 ; A complete allocation group is provisioned before any of its pairs exist.
