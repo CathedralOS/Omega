@@ -16,6 +16,7 @@ use frame_protocol.omg as fp;
 use selected_form_encoding.omg as sfe;
 use scalar_float_and_system_forms.omg as sfs;
 use byte_loops_and_ieee_float.omg as blf;
+use calls_jumps_and_memory_forms.omg as cjm;
 
 public data IsaAarch64Bufs {
     buf_a: [u8; 1088];
@@ -1117,4 +1118,72 @@ machine test_ieee_float_trunc_and_from_int(
         @mutable bufs.buf_a[..]
     );
     assert_true(fi_i64.ok && fi_i64.next_len == 8u64);
+}
+
+machine test_jumps_calls_and_memory_forms(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Unconditional jump (4B), misaligned/out-of-range refusal.
+    let j_ok: |io|::AppendBytesResult = |cjm|::encode_selected_jump_form(-256i64, @mutable bufs.buf_a[..]);
+    assert_true(j_ok.ok && j_ok.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfe|::word_b(-64i64));
+    assert_true(!|cjm|::encode_selected_jump_form(6i64, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|cjm|::encode_selected_jump_form(134217728i64, @mutable bufs.buf_a[..]).ok);
+
+    // Direct, tail, and dynamic call templates.
+    let dc: |io|::AppendBytesResult = |cjm|::encode_direct_call_template(false, @mutable bufs.buf_a[..]);
+    assert_true(dc.ok && dc.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfe|::BL_ZERO);
+    let tc: |io|::AppendBytesResult = |cjm|::encode_direct_call_template(true, @mutable bufs.buf_a[..]);
+    assert_true(tc.ok && tc.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 335544320u32);
+    let dyn: |io|::AppendBytesResult = |cjm|::encode_dynamic_call_template(4096u64, @mutable bufs.buf_a[..]);
+    assert_true(dyn.ok && dyn.next_len == 36u64 && word_at(@bufs.buf_a[0u64..36u64], 28u64) == |sfe|::BRK_0 && word_at(@bufs.buf_a[0u64..36u64], 32u64) == 3594453536u32);
+
+    // Frame forms: Load8/Store32/Store64 (direct & paged)/LoadF64/LoadQ128/FrameAddress & aliasing refusal.
+    let fl8: |io|::AppendBytesResult = |cjm|::encode_frame_memory_form(|cjm|::FRAME_LOAD8, 2u8, 0u8, 12u32, 1u16, 0u32, @mutable bufs.buf_a[..]);
+    assert_true(fl8.ok && fl8.next_len == 4u64);
+    let fs32: |io|::AppendBytesResult = |cjm|::encode_frame_memory_form(|cjm|::FRAME_STORE32, 2u8, 3u8, 16u32, 1u16, 0u32, @mutable bufs.buf_a[..]);
+    assert_true(fs32.ok && fs32.next_len == 4u64);
+    assert_true(!|cjm|::encode_frame_memory_form(|cjm|::FRAME_STORE32, 2u8, 2u8, 16u32, 1u16, 0u32, @mutable bufs.buf_a[..]).ok);
+    let fs64_d: |io|::AppendBytesResult = |cjm|::encode_frame_memory_form(|cjm|::FRAME_STORE64, 1u8, 9u8, 32760u32, 1u16, 0u32, @mutable bufs.buf_a[..]);
+    assert_true(fs64_d.ok && fs64_d.next_len == 4u64);
+    let fs64_p: |io|::AppendBytesResult = |cjm|::encode_frame_memory_form(|cjm|::FRAME_STORE64, 1u8, 9u8, 65544u32, 1u16, 0u32, @mutable bufs.buf_a[..]);
+    assert_true(fs64_p.ok && fs64_p.next_len == 8u64);
+    let fq: |io|::AppendBytesResult = |cjm|::encode_frame_memory_form(|cjm|::FRAME_LOAD_Q128, 31u8, 9u8, 32u32, 1u16, 0u32, @mutable bufs.buf_a[..]);
+    assert_true(fq.ok && fq.next_len == 4u64);
+    let fa: |io|::AppendBytesResult = |cjm|::encode_frame_memory_form(|cjm|::FRAME_ADDRESS, 4u8, 0u8, 48u32, 64u16, 16u32, @mutable bufs.buf_a[..]);
+    assert_true(fa.ok && fa.next_len == 12u64);
+
+    // Packed Q128 frame pairs (direct <=1008, large disp, aligned, load aliasing refusal).
+    let qp_d: |io|::AppendBytesResult = |cjm|::encode_packed_q128_frame_pair(true, 0u8, 1u8, 9u8, 32u32, 1u16, 0u32, @mutable bufs.buf_a[..]);
+    assert_true(qp_d.ok && qp_d.next_len == 4u64);
+    assert_true(!|cjm|::encode_packed_q128_frame_pair(true, 2u8, 2u8, 9u8, 32u32, 1u16, 0u32, @mutable bufs.buf_a[..]).ok);
+    let qp_s: |io|::AppendBytesResult = |cjm|::encode_packed_q128_frame_pair(false, 2u8, 2u8, 9u8, 1024u32, 1u16, 0u32, @mutable bufs.buf_a[..]);
+    assert_true(qp_s.ok && qp_s.next_len == 8u64);
+    let qp_a: |io|::AppendBytesResult = |cjm|::encode_packed_q128_frame_pair(false, 4u8, 5u8, 9u8, 32u32, 64u16, 32u32, @mutable bufs.buf_a[..]);
+    assert_true(qp_a.ok && qp_a.next_len == 16u64);
+
+    // Indexed loads/stores (scaled & unscaled), packed scalar 3/5/7B, pointer loads/stores, address offset.
+    let idx_l8: |io|::AppendBytesResult = |cjm|::encode_indexed_memory_form(false, 8u8, 8u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(idx_l8.ok && idx_l8.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfe|::word_rrr(4167071744u32, 2u8, 0u8, 1u8));
+    let idx_s4: |io|::AppendBytesResult = |cjm|::encode_indexed_memory_form(true, 4u8, 1u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(idx_s4.ok && idx_s4.next_len == 4u64);
+    assert_true(!|cjm|::encode_indexed_memory_form(false, 4u8, 2u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]).ok);
+
+    // LoadPacked 3B => 5 words (20B); StorePacked 5B => 1 + 5 + 4 = 10 words (40B); LoadPacked base==val rejected.
+    let pl3: |io|::AppendBytesResult = |cjm|::encode_packed_scalar_memory_form(true, 3u8, 0u8, 1u8, 2u8, 16u32, @mutable bufs.buf_a[..]);
+    assert_true(pl3.ok && pl3.next_len == 20u64);
+    let ps5: |io|::AppendBytesResult = |cjm|::encode_packed_scalar_memory_form(false, 5u8, 0u8, 1u8, 2u8, 16u32, @mutable bufs.buf_a[..]);
+    assert_true(ps5.ok && ps5.next_len == 40u64);
+    assert_true(!|cjm|::encode_packed_scalar_memory_form(true, 3u8, 1u8, 1u8, 2u8, 0u32, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|cjm|::encode_packed_scalar_memory_form(true, 7u8, 0u8, 1u8, 2u8, 4090u32, @mutable bufs.buf_a[..]).ok);
+
+    // Pointer scalar load/store & AddressOffset.
+    let pld: |io|::AppendBytesResult = |cjm|::encode_pointer_scalar_memory_form(false, 8u8, 0u8, 1u8, 24u32, @mutable bufs.buf_a[..]);
+    assert_true(pld.ok && pld.next_len == 4u64);
+    assert_true(!|cjm|::encode_pointer_scalar_memory_form(true, 8u8, 0u8, 1u8, 4u32, @mutable bufs.buf_a[..]).ok);
+    let ao: |io|::AppendBytesResult = |cjm|::encode_address_offset_form(0u8, 1u8, 4096u32, @mutable bufs.buf_a[..]);
+    assert_true(ao.ok && ao.next_len == 4u64);
 }
