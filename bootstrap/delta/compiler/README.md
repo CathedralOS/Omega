@@ -41,10 +41,10 @@ Pinned hashes checked by `tools/bootstrap/delta/compiler_env.sh` and
 | Subject | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `delta_compiler.gamma` request entry | 792 | `caaccc0f930aed311572dbcfa8ed66eae46ac279d42c85bbf6d2e249e46abcfd` |
-| `implementation/implementation.gamma.sources` manifest | 11,470 | `e2adb5613c349aea7d598b92bc38dd1ab423aa0de2828a245ade1b84c6f9841a` |
+| `implementation/implementation.gamma.sources` manifest | 11,470 | `e1c7313f763c604f37d932667b97b3cfdad50be05f6cb56e7cf1a24c76d2ce21` |
 | `support/support.gamma.sources` manifest | 651 | `257115ba5c85aad7574417a19a7ac5e439391ebedbaedc4b7a70fdc4ac94b833` |
-| `delta_compiler.composed` record | 298 | `1761d1afdf8bf6fc3fbb9009ad927c782f9cff0b202d8a175b0286320ac70eeb` |
-| Packed canonical closure | 152,411 | `cfa4f2a6f75352d819a83486169bd517ab48ecf90246c561e47a809309ccc25f` |
+| `delta_compiler.composed` record | 298 | `fa4513b755fc3a8abc3b16c2d2c494f71a79b4ba335458138f2bb9b612e74457` |
+| Packed canonical closure | 152,411 | `24c1265ff2b8efd3411422dfece327c24e2e3611a6781aabb9cff231545d0ee6` |
 | Packed support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
 
 A digest identifies the exact bytes being compiled, not compiler correctness;

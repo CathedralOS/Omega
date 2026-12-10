@@ -737,13 +737,13 @@ mod tests {
             (
                 "bootstrap/delta/compiler/implementation/implementation.gamma.sources",
                 152411,
-                "cfa4f2a6f75352d819a83486169bd517ab48ecf90246c561e47a809309ccc25f",
+                "24c1265ff2b8efd3411422dfece327c24e2e3611a6781aabb9cff231545d0ee6",
                 Some("bootstrap/delta/compiler/delta_compiler.gamma"),
             ),
             (
                 "bootstrap/delta/compiler/implementation/implementation.gamma.sources",
                 152199,
-                "b340b72c01aa9b1b5905911777eecb666107a62683d6903fb086a30b97937b01",
+                "e2275db930fc8082c79b37f70b3077cac5ae463700a095e5767f90cf4bac6621",
                 Some("tests/bootstrap/interpreted/delta/staged-compiler/development_driver.gamma"),
             ),
             (

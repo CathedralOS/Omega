@@ -346,8 +346,8 @@ function bodies start at 1, expression children and match-arm bodies add 1,
 and declarations/parameters/patterns add 0; level 1,025 returns `Incomplete`
 code 8 at that node's start after balanced parsing completes. Parsing and
 grammar also share the cumulative syntax-arena budget (code 7): 114,294,752
-bytes in profile 1 and 1,073,741,824 bytes in ConstructionBytesV1, charging 40
-bytes per Gamma pair (leaving 32 tail bytes in profile 1 and 24 in profile 2)
+bytes in profile 1 and 2,147,483,648 bytes in ConstructionBytesV1, charging 40
+bytes per Gamma pair (leaving 32 tail bytes in profile 1 and 8 in profile 2)
 before each allocation group and anchoring at the owning construct or EOF.
 
 In profile 1, every emitted receipt is at most 16,777,212 bytes (inside Gamma's

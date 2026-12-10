@@ -233,7 +233,7 @@ Resource codes and limits are fixed across producers:
 | 4 | authored function rows | 32,768 |
 | 5 | active environment rows | 65,536 |
 | 6 | coverage rows | 65,536 |
-| 7 | syntax-arena bytes | 114,294,752 (profile 1), 1,073,741,824 (profile 2) |
+| 7 | syntax-arena bytes | 114,294,752 (profile 1), 2,147,483,648 (profile 2) |
 | 8 | expression parse depth | 1,024 |
 | 9 | live local slots | 65,535 |
 | 10 | labels | 65,536 |
