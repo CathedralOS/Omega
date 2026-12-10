@@ -1,0 +1,457 @@
+// Requirement-based tests for `source/subsystems/compiler/psi/execution-inputs/entry-memory/`.
+// Mirrors Rust tests in `source-rust/subsystems/compiler/psi/execution-inputs/entry-memory/tests.rs`.
+
+use entry_memory.omg as em;
+
+public trait PsiEntryMemoryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_fingerprint(
+    buf: @mutable [u8],
+    seed: u8,
+    idx: u64
+)
+    requires idx <= 32u64, buf.length >= 32u64, seed <= 200u8
+    reaches none
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        true -> {
+            buf[idx] = seed + (idx as u8);
+            fill_fingerprint(buf, seed, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine make_test_fingerprint(
+    seed: u8
+) -> [u8; 32]
+    requires seed <= 200u8
+    reaches none
+{
+    mutable out: [u8; 32];
+    fill_fingerprint(@mutable out[..], seed, 0u64);
+    out
+}
+
+machine zero_bytes(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires idx <= buf.length
+    reaches none
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = 0u8;
+            zero_bytes(buf, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine copy_bytes(
+    src: @[u8],
+    dst: @mutable [u8],
+    dst_offset: u64,
+    count: u64,
+    idx: u64
+)
+    requires idx <= count, count <= src.length, dst_offset <= dst.length, dst.length - dst_offset >= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            dst[dst_offset + idx] = src[idx];
+            copy_bytes(src, dst, dst_offset, count, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine make_bool_field(
+    id: u64,
+    offset: u64
+) -> |em|::EntryFieldSpec
+    reaches none
+{
+    |em|::EntryFieldSpec {
+        field_id: id,
+        byte_offset: offset,
+        byte_width: 1u64,
+        kind: |em|::SCALAR_BOOLEAN,
+        bits: 1u16,
+        is_address: false,
+        has_field_qualifications: false,
+        requires_evidence: false,
+        is_erased: false,
+        carrier_matches: true,
+        has_signed_bounds: false,
+        min_signed: 0i64,
+        max_signed: 0i64,
+        has_unsigned_bounds: false,
+        min_unsigned: 0u64,
+        max_unsigned: 0u64
+    }
+}
+
+machine make_signed_i8_field(
+    id: u64,
+    offset: u64,
+    requires_evidence: bool,
+    min_val: i64,
+    max_val: i64
+) -> |em|::EntryFieldSpec
+    reaches none
+{
+    |em|::EntryFieldSpec {
+        field_id: id,
+        byte_offset: offset,
+        byte_width: 1u64,
+        kind: |em|::SCALAR_SIGNED_INT,
+        bits: 8u16,
+        is_address: false,
+        has_field_qualifications: false,
+        requires_evidence: requires_evidence,
+        is_erased: false,
+        carrier_matches: true,
+        has_signed_bounds: true,
+        min_signed: min_val,
+        max_signed: max_val,
+        has_unsigned_bounds: false,
+        min_unsigned: 0u64,
+        max_unsigned: 0u64
+    }
+}
+
+machine default_custody(
+) -> |em|::RecordCustodySpec
+    reaches none
+{
+    |em|::RecordCustodySpec {
+        no_code_affine_cleanup: true,
+        owns_linear_claim: false,
+        is_linear: false,
+        has_scalar_restriction: false
+    }
+}
+
+machine test_identity_pair()
+    satisfies PsiEntryMemoryTests::run
+    crashes? Trap
+    terminates?
+{
+    let p0: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(0u64, 0u64);
+    let p1: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(0u64, 1u64);
+    let p2: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(10u64, 2u64);
+    let ov1: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(|em|::U64_MAX, 0u64);
+    let ov2: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(|em|::U64_MAX - 1u64, 0u64);
+    let ov3: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(1u64, 9223372036854775808u64);
+
+    require_true(p0.valid && p0.pair.root_place_id == 2u64 && p0.pair.backing_place_id == 3u64 && p1.valid && p1.pair.root_place_id == 4u64 && p1.pair.backing_place_id == 5u64
+        && p2.valid && p2.pair.root_place_id == 15u64 && p2.pair.backing_place_id == 16u64 && !ov1.valid && !ov2.valid && !ov3.valid);
+}
+
+machine test_extent_and_slots()
+    satisfies PsiEntryMemoryTests::run
+    crashes? Trap
+    terminates?
+{
+    let ok_ext: |em|::ExtentAdmissionResult = |em|::admit_extent(16u64, 16u64, true, 4u64, 8u64);
+    let bad_cong: |em|::ExtentAdmissionResult = |em|::admit_extent(16u64, 16u64, false, 4u64, 8u64);
+    let zero_ext: |em|::ExtentAdmissionResult = |em|::admit_extent(0u64, 0u64, true, 1u64, 1u64);
+    let over_ext: |em|::ExtentAdmissionResult = |em|::admit_extent(65537u64, 65537u64, true, 1u64, 1u64);
+    let len_mismatch: |em|::ExtentAdmissionResult = |em|::admit_extent(16u64, 12u64, true, 4u64, 4u64);
+
+    let readonly: |em|::AccessPermissionFlags = |em|::AccessPermissionFlags {
+        read: true,
+        write: false,
+        take: false,
+        swap: false,
+        atomic_load: true,
+        atomic_other_mask: 0u16
+    };
+    let writing: |em|::AccessPermissionFlags = |em|::AccessPermissionFlags {
+        read: true,
+        write: true,
+        take: false,
+        swap: false,
+        atomic_load: false,
+        atomic_other_mask: 0u16
+    };
+    let atomic_store: |em|::AccessPermissionFlags = |em|::AccessPermissionFlags {
+        read: false,
+        write: false,
+        take: false,
+        swap: false,
+        atomic_load: true,
+        atomic_other_mask: 2u16
+    };
+
+    require_true(ok_ext.status == |em|::STATUS_OK && ok_ext.admission.byte_count == 16u64 && ok_ext.admission.alignment == 8u64 && bad_cong.status == |em|::STATUS_NONZERO_BASE_CONGRUENCE
+        && zero_ext.status == |em|::STATUS_INVALID_EXTENT && over_ext.status == |em|::STATUS_INVALID_EXTENT && len_mismatch.status == |em|::STATUS_INVALID_EXTENT
+        && !|em|::slot_is_changing(readonly) && |em|::slot_is_changing(writing) && |em|::slot_is_changing(atomic_store));
+}
+
+machine test_observation_framing()
+    satisfies PsiEntryMemoryTests::run
+    crashes? Trap
+    terminates?
+{
+    let spec0: |em|::ObservationHeaderSpec = |em|::ObservationHeaderSpec {
+        program_fingerprint: make_test_fingerprint(10u8),
+        placement_commitment: make_test_fingerprint(50u8),
+        position: 2u32,
+        runtime_position: 0u32,
+        contents_len: 3u32
+    };
+    let spec1: |em|::ObservationHeaderSpec = |em|::ObservationHeaderSpec {
+        program_fingerprint: make_test_fingerprint(10u8),
+        placement_commitment: make_test_fingerprint(90u8),
+        position: 5u32,
+        runtime_position: 1u32,
+        contents_len: 2u32
+    };
+
+    mutable hdr0: [u8; 84];
+    mutable hdr1: [u8; 84];
+    let w0: bool = |em|::write_observation_header(spec0, @mutable hdr0[..]);
+    let w1: bool = |em|::write_observation_header(spec1, @mutable hdr1[..]);
+
+    mutable stream: [u8; 173];
+    zero_bytes(@mutable stream[..], 0u64);
+    copy_bytes(@hdr0[..], @mutable stream[..], 0u64, 84u64, 0u64);
+    stream[84] = 11u8;
+    stream[85] = 22u8;
+    stream[86] = 33u8;
+    copy_bytes(@hdr1[..], @mutable stream[..], 87u64, 84u64, 0u64);
+    stream[171] = 44u8;
+    stream[172] = 55u8;
+
+    mutable specs: [|em|::ObservationHeaderSpec; 2];
+    specs[0] = spec0;
+    specs[1] = spec1;
+    mutable slices: [|em|::ObservationSlice; 2];
+
+    let ok_dec: |em|::DecodeObservationsResult = |em|::decode_private_entry_observations(@specs[..], @stream[..], @mutable slices[..]);
+
+    // Extra trailing row must be rejected.
+    mutable extra_stream: [u8; 174];
+    zero_bytes(@mutable extra_stream[..], 0u64);
+    copy_bytes(@stream[..], @mutable extra_stream[..], 0u64, 173u64, 0u64);
+    extra_stream[173] = 99u8;
+    let extra_res: |em|::DecodeObservationsResult = |em|::decode_private_entry_observations(@specs[..], @extra_stream[..], @mutable slices[..]);
+
+    // Truncated backing payload must be rejected.
+    let trunc_res: |em|::DecodeObservationsResult = |em|::decode_private_entry_observations(@specs[..], @stream[0..172], @mutable slices[..]);
+
+    // Corrupted commitment byte in second header must be rejected.
+    stream[127] = stream[127] ^ 1u8;
+    let corrupt_res: |em|::DecodeObservationsResult = |em|::decode_private_entry_observations(@specs[..], @stream[..], @mutable slices[..]);
+
+    require_true(w0 && w1 && hdr0[0] == 79u8 && hdr0[7] == 77u8 && hdr0[72] == 2u8 && hdr0[80] == 3u8 && ok_dec.status == |em|::STATUS_OK && ok_dec.count == 2u64
+        && slices[0].position == 2u32 && slices[0].contents_start == 84u64 && slices[0].contents_len == 3u64 && slices[1].position == 5u32 && slices[1].contents_start == 171u64
+        && slices[1].contents_len == 2u64 && extra_res.status == |em|::STATUS_EXTRA_OBSERVATION_ROW && trunc_res.status == |em|::STATUS_BACKING_INCOMPLETE
+        && corrupt_res.status == |em|::STATUS_HEADER_MISMATCH);
+}
+
+machine test_record_fields_and_obligations()
+    satisfies PsiEntryMemoryTests::run
+    crashes? Trap
+    terminates?
+{
+    let custody: |em|::RecordCustodySpec = default_custody();
+    mutable fields: [|em|::EntryFieldSpec; 2];
+    fields[0] = make_signed_i8_field(1u64, 0u64, true, -2i64, 9i64);
+    fields[1] = make_signed_i8_field(2u64, 1u64, true, -3i64, -3i64);
+
+    mutable empty_ids: [u64; 1];
+    empty_ids[0] = 0u64;
+    mutable changing_f1: [u64; 1];
+    changing_f1[0] = 1u64;
+
+    mutable occupied: [u64; 1];
+    occupied[0] = 0u64;
+    mutable decoded: [|em|::DecodedScalarField; 2];
+
+    mutable bytes_lo: [u8; 2];
+    bytes_lo[0] = 254u8;
+    bytes_lo[1] = 253u8;
+    let ok_lo: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @fields[..],
+        @empty_ids[0..0],
+        @empty_ids[0..0],
+        @bytes_lo[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+    let val0_ok: bool = |em|::bits_to_i64(decoded[0].lo) == -2i64;
+    let val1_ok: bool = |em|::bits_to_i64(decoded[1].lo) == -3i64;
+
+    // Out of bounds (-3 = 253 in field 0, outside [-2, 9]) rejected.
+    mutable bytes_oob: [u8; 2];
+    bytes_oob[0] = 253u8;
+    bytes_oob[1] = 253u8;
+    let oob_res: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @fields[..],
+        @empty_ids[0..0],
+        @empty_ids[0..0],
+        @bytes_oob[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+
+    // Changing field with requires_evidence must be refused.
+    mutable bytes_hi: [u8; 2];
+    bytes_hi[0] = 9u8;
+    bytes_hi[1] = 253u8;
+    let ch_res: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @fields[..],
+        @changing_f1[..],
+        @empty_ids[0..0],
+        @bytes_hi[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+
+    // Non-canonical boolean byte (2) rejected; requirement-referenced changing field rejected.
+    mutable bfields: [|em|::EntryFieldSpec; 2];
+    bfields[0] = make_bool_field(1u64, 0u64);
+    bfields[1] = make_bool_field(2u64, 1u64);
+    mutable bad_bool: [u8; 2];
+    bad_bool[0] = 2u8;
+    bad_bool[1] = 1u8;
+    let bad_bool_res: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @empty_ids[0..0],
+        @empty_ids[0..0],
+        @bad_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+
+    mutable good_bool: [u8; 2];
+    good_bool[0] = 1u8;
+    good_bool[1] = 1u8;
+    mutable req_fields: [u64; 2];
+    req_fields[0] = 1u64;
+    req_fields[1] = 2u64;
+    mutable changing_3: [u64; 1];
+    changing_3[0] = 3u64;
+
+    let ok_req: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @changing_3[..],
+        @req_fields[..],
+        @good_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+    let bad_req: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @changing_f1[..],
+        @req_fields[..],
+        @good_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+
+    require_true(ok_lo.status == |em|::STATUS_OK && ok_lo.decoded_count == 2u64 && val0_ok && val1_ok && oob_res.status == |em|::STATUS_INITIALIZER_VIOLATES_DECLARATION
+        && ch_res.status == |em|::STATUS_CHANGING_FIELD_NEEDS_PROOF && bad_bool_res.status == |em|::STATUS_NON_CANONICAL_BOOLEAN && ok_req.status == |em|::STATUS_OK
+        && bad_req.status == |em|::STATUS_CHANGING_REQUIREMENT_FIELD);
+}
+
+machine test_padding_and_overlap_across_bitset_words()
+    satisfies PsiEntryMemoryTests::run
+    crashes? Trap
+    terminates?
+{
+    let custody: |em|::RecordCustodySpec = default_custody();
+    mutable fields: [|em|::EntryFieldSpec; 2];
+    fields[0] = make_bool_field(1u64, 0u64);
+    fields[1] = make_bool_field(2u64, 65u64);
+
+    mutable empty_ids: [u64; 1];
+    empty_ids[0] = 0u64;
+
+    mutable contents: [u8; 72];
+    zero_bytes(@mutable contents[..], 0u64);
+    contents[0] = 1u8;
+    contents[65] = 1u8;
+
+    mutable occupied: [u64; 2];
+    occupied[0] = 0u64;
+    occupied[1] = 0u64;
+    mutable decoded: [|em|::DecodedScalarField; 2];
+
+    let ok_pad: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @fields[..],
+        @empty_ids[0..0],
+        @empty_ids[0..0],
+        @contents[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+    let pad_vals_ok: bool = decoded[0].bool_value && decoded[1].bool_value;
+
+    // Nonzero padding byte in second bitset word (offset 70) -> rejected.
+    contents[70] = 1u8;
+    let bad_pad: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @fields[..],
+        @empty_ids[0..0],
+        @empty_ids[0..0],
+        @contents[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+
+    // Overlapping fields at offset 0 -> rejected.
+    contents[70] = 0u8;
+    mutable overlap_fields: [|em|::EntryFieldSpec; 2];
+    overlap_fields[0] = make_bool_field(1u64, 0u64);
+    overlap_fields[1] = make_bool_field(3u64, 0u64);
+    let overlap_res: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @overlap_fields[..],
+        @empty_ids[0..0],
+        @empty_ids[0..0],
+        @contents[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+
+    require_true(|em|::bitset_word_count(72u64) == 2u64 && ok_pad.status == |em|::STATUS_OK && pad_vals_ok && bad_pad.status == |em|::STATUS_NON_ZERO_PADDING
+        && overlap_res.status == |em|::STATUS_FIELD_OVERLAP_OR_CARRIER_CHANGE);
+}

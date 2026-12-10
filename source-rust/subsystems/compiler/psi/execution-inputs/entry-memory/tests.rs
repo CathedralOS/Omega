@@ -248,3 +248,71 @@ fn an_entry_loan_preserves_every_field_its_record_requirement_reads() {
         );
     }
 }
+
+#[test]
+fn identity_pair_clamps_minimum_and_checks_overflow() {
+    let empty = TerminalModule::declarations();
+    assert_eq!(private_entry_ram_identity_pair(&empty, 0), Some((2, 3)));
+    assert_eq!(private_entry_ram_identity_pair(&empty, 1), Some((4, 5)));
+    assert_eq!(private_entry_ram_identity_pair(&empty, usize::MAX), None);
+}
+
+#[test]
+fn padding_zero_check_spans_bitset_word_boundaries() {
+    use semantic_vocabulary::{AuthoredFieldStorage, AuthoredRecordStorage};
+    let mut module = record(
+        &[
+            StructuralFieldType::Scalar(ScalarType::Boolean),
+            StructuralFieldType::Scalar(ScalarType::Boolean),
+        ],
+        vec![],
+    );
+    if let StructuralTypeShape::Record { fields, storage } =
+        &mut module.types.structural_types[0].shape
+    {
+        *storage = StructuralRecordStorage::Authored(AuthoredRecordStorage {
+            byte_size: 72,
+            byte_alignment: 8,
+        });
+        fields[0].storage = Some(AuthoredFieldStorage::Scalar {
+            byte_offset: 0,
+            stored_scalar: None,
+        });
+        fields[1].storage = Some(AuthoredFieldStorage::Scalar {
+            byte_offset: 65,
+            stored_scalar: None,
+        });
+    }
+    let closed = terminal_codec::ClosedTerminalModule::new(module).unwrap();
+    let module = closed.module();
+    let mut bytes = vec![0u8; 72];
+    bytes[0] = 1;
+    bytes[65] = 1;
+    let decoded = initialize_record(
+        module,
+        closed.closed_types(),
+        &module.types.structural_types,
+        &module.types.structural_types[0],
+        &[],
+        &bytes,
+    )
+    .unwrap();
+    assert_eq!(decoded.len(), 2);
+    assert_eq!(decoded[0].byte_offset, 0);
+    assert_eq!(decoded[1].byte_offset, 65);
+
+    // Corrupt a padding byte in the second 64-byte bitset word (offset 70).
+    bytes[70] = 0xAA;
+    assert_eq!(
+        initialize_record(
+            module,
+            closed.closed_types(),
+            &module.types.structural_types,
+            &module.types.structural_types[0],
+            &[],
+            &bytes,
+        )
+        .unwrap_err(),
+        "private entry RAM padding must be initialized to canonical zero"
+    );
+}
