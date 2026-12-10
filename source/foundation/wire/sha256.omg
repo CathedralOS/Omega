@@ -1,0 +1,476 @@
+// Streaming FIPS 180-4 SHA-256 hasher (zero heap allocations).
+// Mirrors `source-rust/foundation/wire/src/crypto/sha256.rs` 1:1.
+
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+public data Sha256 {
+    state: [u32; 8];
+    buffer: [u8; 64];
+    buffer_len: u64;
+    total_bytes: u64;
+    w: [u32; 64];
+}
+
+data State8 [copy] {
+    a: u32;
+    b: u32;
+    c: u32;
+    d: u32;
+    e: u32;
+    f: u32;
+    g: u32;
+    h: u32;
+}
+
+machine wadd32(
+    x: u32,
+    y: u32
+) -> u32 {
+    let xw: u32 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    let yw: u32 in |numeric_policy|::Wrapping = y as + |numeric_policy|::Wrapping;
+    let s: u32 in |numeric_policy|::Wrapping = xw + yw;
+    s as - |numeric_policy|::Wrapping
+}
+
+machine wadd64(
+    x: u64,
+    y: u64
+) -> u64 {
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    let yw: u64 in |numeric_policy|::Wrapping = y as + |numeric_policy|::Wrapping;
+    let s: u64 in |numeric_policy|::Wrapping = xw + yw;
+    s as - |numeric_policy|::Wrapping
+}
+
+machine wmul64(
+    x: u64,
+    y: u64
+) -> u64 {
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    let yw: u64 in |numeric_policy|::Wrapping = y as + |numeric_policy|::Wrapping;
+    let p: u64 in |numeric_policy|::Wrapping = xw * yw;
+    p as - |numeric_policy|::Wrapping
+}
+
+machine wshl32(
+    x: u32,
+    s: u8
+) -> u32
+    requires s < 32u8
+{
+    let xw: u32 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    let r: u32 in |numeric_policy|::Wrapping = xw << s;
+    r as - |numeric_policy|::Wrapping
+}
+
+machine ror32(
+    x: u32,
+    s: u8
+) -> u32
+    requires s > 0u8 && s < 32u8
+{
+    (x >> s) | wshl32(x, 32u8 - s)
+}
+
+machine be_u32(
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> u32 {
+    wshl32(b0 as u32, 24u8) | wshl32(b1 as u32, 16u8) | wshl32(b2 as u32, 8u8) | (b3 as u32)
+}
+
+machine round_k(
+    idx: u64
+) -> u32
+    requires idx < 64u64
+{
+    let k: [u32; 64] = [
+        0x428a_2f98u32,
+        0x7137_4491u32,
+        0xb5c0_fbcfu32,
+        0xe9b5_dba5u32,
+        0x3956_c25bu32,
+        0x59f1_11f1u32,
+        0x923f_82a4u32,
+        0xab1c_5ed5u32,
+        0xd807_aa98u32,
+        0x1283_5b01u32,
+        0x2431_85beu32,
+        0x550c_7dc3u32,
+        0x72be_5d74u32,
+        0x80de_b1feu32,
+        0x9bdc_06a7u32,
+        0xc19b_f174u32,
+        0xe49b_69c1u32,
+        0xefbe_4786u32,
+        0x0fc1_9dc6u32,
+        0x240c_a1ccu32,
+        0x2de9_2c6fu32,
+        0x4a74_84aau32,
+        0x5cb0_a9dcu32,
+        0x76f9_88dau32,
+        0x983e_5152u32,
+        0xa831_c66du32,
+        0xb003_27c8u32,
+        0xbf59_7fc7u32,
+        0xc6e0_0bf3u32,
+        0xd5a7_9147u32,
+        0x06ca_6351u32,
+        0x1429_2967u32,
+        0x27b7_0a85u32,
+        0x2e1b_2138u32,
+        0x4d2c_6dfcu32,
+        0x5338_0d13u32,
+        0x650a_7354u32,
+        0x766a_0abbu32,
+        0x81c2_c92eu32,
+        0x9272_2c85u32,
+        0xa2bf_e8a1u32,
+        0xa81a_664bu32,
+        0xc24b_8b70u32,
+        0xc76c_51a3u32,
+        0xd192_e819u32,
+        0xd699_0624u32,
+        0xf40e_3585u32,
+        0x106a_a070u32,
+        0x19a4_c116u32,
+        0x1e37_6c08u32,
+        0x2748_774cu32,
+        0x34b0_bcb5u32,
+        0x391c_0cb3u32,
+        0x4ed8_aa4au32,
+        0x5b9c_ca4fu32,
+        0x682e_6ff3u32,
+        0x748f_82eeu32,
+        0x78a5_636fu32,
+        0x84c8_7814u32,
+        0x8cc7_0208u32,
+        0x90be_fffau32,
+        0xa450_6cebu32,
+        0xbef9_a3f7u32,
+        0xc671_78f2u32
+    ];
+    k[idx]
+}
+
+machine compress_block_slice(
+    h: @mutable Sha256,
+    block: @[u8],
+    offset: u64
+)
+    requires offset <= block.length && block.length - offset >= 64u64
+    terminates?
+{
+    let blk: @[u8] = @block[offset..offset + 64u64];
+    load_words(h, blk, 0u64);
+    expand_words(h, 16u64);
+    let init_s: State8 = State8 {
+        a: h.state [0u64],
+        b: h.state [1u64],
+        c: h.state [2u64],
+        d: h.state [3u64],
+        e: h.state [4u64],
+        f: h.state [5u64],
+        g: h.state [6u64],
+        h: h.state [7u64]
+    };
+    let fin: State8 = run_rounds(@h.w, init_s, 0u64);
+    h.state [0u64] = wadd32(h.state [0u64], fin.a);
+    h.state [1u64] = wadd32(h.state [1u64], fin.b);
+    h.state [2u64] = wadd32(h.state [2u64], fin.c);
+    h.state [3u64] = wadd32(h.state [3u64], fin.d);
+    h.state [4u64] = wadd32(h.state [4u64], fin.e);
+    h.state [5u64] = wadd32(h.state [5u64], fin.f);
+    h.state [6u64] = wadd32(h.state [6u64], fin.g);
+    h.state [7u64] = wadd32(h.state [7u64], fin.h);
+
+    machine load_words(
+        h: @mutable Sha256,
+        blk: @[u8],
+        i: u64
+    )
+        requires blk.length == 64u64
+        requires i <= 16u64
+        terminates?
+    {
+        transition i < 16u64 {
+            true -> {
+                let p: u64 = i * 4u64;
+                h.w[i] = be_u32(blk[p], blk[p + 1u64], blk[p + 2u64], blk[p + 3u64]);
+                load_words(h, blk, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+
+    machine expand_words(
+        h: @mutable Sha256,
+        i: u64
+    )
+        requires i >= 16u64 && i <= 64u64
+        terminates?
+    {
+        transition i < 64u64 {
+            true -> {
+                let w15: u32 = h.w[i - 15u64];
+                let w2: u32 = h.w[i - 2u64];
+                let s0: u32 = ror32(w15, 7u8) ^ ror32(w15, 18u8) ^ (w15 >> 3u8);
+                let s1: u32 = ror32(w2, 17u8) ^ ror32(w2, 19u8) ^ (w2 >> 10u8);
+                h.w[i] = wadd32(wadd32(h.w[i - 16u64], s0), wadd32(h.w[i - 7u64], s1));
+                expand_words(h, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+
+    machine run_rounds(
+        w: @[u32; 64],
+        s: State8,
+        i: u64
+    ) -> State8
+        requires i <= 64u64
+        terminates?
+    {
+        transition i < 64u64 {
+            true -> {
+                let big_s1: u32 = ror32(s.e, 6u8) ^ ror32(s.e, 11u8) ^ ror32(s.e, 25u8);
+                let ch: u32 = s.g ^ (s.e & (s.f ^ s.g));
+                let t1: u32 = wadd32(wadd32(wadd32(s.h, big_s1), ch), wadd32(round_k(i), w[i]));
+                let big_s0: u32 = ror32(s.a, 2u8) ^ ror32(s.a, 13u8) ^ ror32(s.a, 22u8);
+                let maj: u32 = (s.a & (s.b | s.c)) | (s.b & s.c);
+                let t2: u32 = wadd32(big_s0, maj);
+                let next_s: State8 = State8 {
+                    a: wadd32(t1, t2),
+                    b: s.a,
+                    c: s.b,
+                    d: s.c,
+                    e: wadd32(s.d, t1),
+                    f: s.e,
+                    g: s.f,
+                    h: s.g
+                };
+                run_rounds(w, next_s, i + 1u64)
+            },
+            _ -> s
+        }
+    }
+}
+
+machine compress_buffered(
+    h: @mutable Sha256
+)
+    terminates?
+{
+    let blk: [u8; 64] = h.buffer;
+    compress_block_slice(h, @blk[..], 0u64);
+}
+
+public machine sha256_init(
+    h: @mutable Sha256
+) {
+    h.state [0u64] = 0x6a09_e667u32;
+    h.state [1u64] = 0xbb67_ae85u32;
+    h.state [2u64] = 0x3c6e_f372u32;
+    h.state [3u64] = 0xa54f_f53au32;
+    h.state [4u64] = 0x510e_527fu32;
+    h.state [5u64] = 0x9b05_688cu32;
+    h.state [6u64] = 0x1f83_d9abu32;
+    h.state [7u64] = 0x5be0_cd19u32;
+    h.buffer_len = 0u64;
+    h.total_bytes = 0u64;
+}
+
+public machine sha256_update(
+    h: @mutable Sha256,
+    data: @[u8]
+)
+    terminates?
+{
+    match data.length == 0u64 {
+        true -> {
+        },
+        _ -> {
+            h.total_bytes = wadd64(h.total_bytes, data.length);
+            let pos0: u64 = match h.buffer_len > 0u64 && h.buffer_len < 64u64 {
+                true -> fill_buffer(h, data, 0u64),
+                _ -> 0u64
+            };
+            match pos0 <= data.length {
+                true -> {
+                    let pos1: u64 = compress_chunks(h, data, pos0);
+                    match pos1 <= data.length {
+                        true -> stash_remainder(h, data, pos1),
+                        _ -> {
+                        }
+                    }
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+
+    machine fill_buffer(
+        h: @mutable Sha256,
+        data: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= data.length
+        terminates?
+    {
+        transition pos < data.length && h.buffer_len < 64u64 {
+            true -> {
+                let bi: u64 = h.buffer_len;
+                h.buffer[bi] = data [pos];
+                let next_bl: u64 = bi + 1u64;
+                match next_bl == 64u64 {
+                    true -> {
+                        compress_buffered(h);
+                        h.buffer_len = 0u64;
+                        pos + 1u64
+                    },
+                    _ -> {
+                        h.buffer_len = next_bl;
+                        fill_buffer(h, data, pos + 1u64)
+                    }
+                }
+            },
+            _ -> pos
+        }
+    }
+
+    machine compress_chunks(
+        h: @mutable Sha256,
+        data: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= data.length
+        terminates?
+    {
+        transition data.length - pos >= 64u64 {
+            true -> {
+                compress_block_slice(h, data, pos);
+                compress_chunks(h, data, pos + 64u64)
+            },
+            _ -> pos
+        }
+    }
+
+    machine stash_remainder(
+        h: @mutable Sha256,
+        data: @[u8],
+        pos: u64
+    )
+        requires pos <= data.length
+        terminates?
+    {
+        transition pos < data.length && h.buffer_len < 64u64 {
+            true -> {
+                let bi: u64 = h.buffer_len;
+                h.buffer[bi] = data [pos];
+                h.buffer_len = bi + 1u64;
+                stash_remainder(h, data, pos + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+public machine sha256_finalize(
+    h: @mutable Sha256
+) -> [u8; 32]
+    terminates?
+{
+    let bit_len: u64 = wmul64(h.total_bytes, 8u64);
+    let bl0: u64 = match h.buffer_len < 64u64 {
+        true -> h.buffer_len,
+        _ -> 0u64
+    };
+    h.buffer[bl0] = 0x80u8;
+    let bl1: u64 = bl0 + 1u64;
+    let bl2: u64 = match bl1 > 56u64 {
+        true -> {
+            zero_buf(h, bl1, 64u64);
+            compress_buffered(h);
+            0u64
+        },
+        _ -> bl1
+    };
+    zero_buf(h, bl2, 56u64);
+    h.buffer[56u64] = ((bit_len >> 56u8) & 0xFFu64) as u8;
+    h.buffer[57u64] = ((bit_len >> 48u8) & 0xFFu64) as u8;
+    h.buffer[58u64] = ((bit_len >> 40u8) & 0xFFu64) as u8;
+    h.buffer[59u64] = ((bit_len >> 32u8) & 0xFFu64) as u8;
+    h.buffer[60u64] = ((bit_len >> 24u8) & 0xFFu64) as u8;
+    h.buffer[61u64] = ((bit_len >> 16u8) & 0xFFu64) as u8;
+    h.buffer[62u64] = ((bit_len >> 8u8) & 0xFFu64) as u8;
+    h.buffer[63u64] = (bit_len & 0xFFu64) as u8;
+    compress_buffered(h);
+    h.buffer_len = 0u64;
+
+    mutable out: [u8; 32];
+    write_out(@h.state, @mutable out, 0u64);
+    out
+
+    machine zero_buf(
+        h: @mutable Sha256,
+        i: u64,
+        limit: u64
+    )
+        requires limit <= 64u64 && i <= limit
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                h.buffer[i] = 0u8;
+                zero_buf(h, i + 1u64, limit)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+
+    machine write_out(
+        st: @[u32; 8],
+        out: @mutable [u8; 32],
+        i: u64
+    )
+        requires i <= 8u64
+        terminates?
+    {
+        transition i < 8u64 {
+            true -> {
+                let word: u32 = st[i];
+                let p: u64 = i * 4u64;
+                out[p] = ((word >> 24u8) & 0xFFu32) as u8;
+                out[p + 1u64] = ((word >> 16u8) & 0xFFu32) as u8;
+                out[p + 2u64] = ((word >> 8u8) & 0xFFu32) as u8;
+                out[p + 3u64] = (word & 0xFFu32) as u8;
+                write_out(st, out, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+public machine sha256_digest(
+    h: @mutable Sha256,
+    data: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    sha256_init(h);
+    sha256_update(h, data);
+    sha256_finalize(h)
+}

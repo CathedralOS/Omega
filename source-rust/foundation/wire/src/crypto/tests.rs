@@ -68,6 +68,26 @@ fn sha256_matches_nist_fips_180_4_vectors() {
 }
 
 #[test]
+fn sha256_streaming_chunk_boundaries_match_one_shot() {
+    let input: Vec<u8> = (0..192).map(|i| (i * 37 + 11) as u8).collect();
+    for len in 0..=input.len() {
+        let slice = &input[..len];
+        let one_shot = Sha256::digest(slice);
+        for chunk_size in [1usize, 7, 13, 55, 56, 63, 64] {
+            let mut hasher = Sha256::new();
+            for chunk in slice.chunks(chunk_size) {
+                hasher.update(chunk);
+            }
+            assert_eq!(
+                hasher.finalize(),
+                one_shot,
+                "SHA-256 mismatch at len={len}, chunk={chunk_size}"
+            );
+        }
+    }
+}
+
+#[test]
 fn blake3_matches_official_test_vectors_and_streaming_splits() {
     // Official BLAKE3 test vectors (input[i] = i % 251).
     let vectors: &[(usize, &str)] = &[

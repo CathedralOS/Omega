@@ -9,6 +9,7 @@ use cursor.omg as cur;
 use fnv1a.omg as fnv;
 use digest_encoder.omg as dde;
 use sha1_checked.omg as sha1;
+use sha256.omg;
 
 public data WireTestBufs {
     buf: [u8; 640];
@@ -16,6 +17,7 @@ public data WireTestBufs {
     dde_a: |dde|::DomainDigestEncoder;
     dde_b: |dde|::DomainDigestEncoder;
     sha: |sha1|::Sha1;
+    sha256: |sha256|::Sha256;
 }
 
 public trait WireTests {
@@ -358,4 +360,47 @@ machine test_sha1_checked_fips_vectors_and_shambles_collision(
     |sha1|::sha1_update(@mutable bufs.sha, @bufs.buf[0..640]);
     let r_col: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
     require_true(r_col.has_collision);
+}
+
+machine test_sha256_fips_180_4_vectors_and_streaming(
+    bufs: @mutable WireTestBufs
+)
+    satisfies WireTests::run
+    crashes? Trap
+    terminates?
+{
+    // Empty input -> e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    let empty_buf: [u8; 1] = [0u8];
+    let d0: [u8; 32] = |sha256|::sha256_digest(@mutable bufs.sha256, @empty_buf[0u64..0u64]);
+    let h0: |dde|::HexEncodeResult = |dde|::hex_encode(@d0[..], @mutable bufs.hex_out[..]);
+    let exp0: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    require_true(h0.ok && bytes_eq(@bufs.hex_out[..], h0.out_len, @exp0[..]));
+
+    // "abc" -> ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+    let abc: [u8; 3] = "abc";
+    let d1: [u8; 32] = |sha256|::sha256_digest(@mutable bufs.sha256, @abc[..]);
+    let h1: |dde|::HexEncodeResult = |dde|::hex_encode(@d1[..], @mutable bufs.hex_out[..]);
+    let exp1: [u8; 64] = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    require_true(h1.ok && bytes_eq(@bufs.hex_out[..], h1.out_len, @exp1[..]));
+
+    // 56-byte NIST vector (exact 2-block padding boundary) -> 248d6a61...
+    let v56: [u8; 56] = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    let d2: [u8; 32] = |sha256|::sha256_digest(@mutable bufs.sha256, @v56[..]);
+    let h2: |dde|::HexEncodeResult = |dde|::hex_encode(@d2[..], @mutable bufs.hex_out[..]);
+    let exp2: [u8; 64] = "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1";
+    require_true(h2.ok && bytes_eq(@bufs.hex_out[..], h2.out_len, @exp2[..]));
+
+    // 112-byte NIST vector streamed in uneven chunks -> cf5b16a7...
+    let v112: [u8; 112] = "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+    let d3_one: [u8; 32] = |sha256|::sha256_digest(@mutable bufs.sha256, @v112[..]);
+    let h3: |dde|::HexEncodeResult = |dde|::hex_encode(@d3_one[..], @mutable bufs.hex_out[..]);
+    let exp3: [u8; 64] = "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1";
+    require_true(h3.ok && bytes_eq(@bufs.hex_out[..], h3.out_len, @exp3[..]));
+
+    |sha256|::sha256_init(@mutable bufs.sha256);
+    |sha256|::sha256_update(@mutable bufs.sha256, @v112[0u64..13u64]);
+    |sha256|::sha256_update(@mutable bufs.sha256, @v112[13u64..80u64]);
+    |sha256|::sha256_update(@mutable bufs.sha256, @v112[80u64..112u64]);
+    let d3_stream: [u8; 32] = |sha256|::sha256_finalize(@mutable bufs.sha256);
+    require_true(bytes_eq(@d3_stream[..], 32u64, @d3_one[..]));
 }

@@ -196,26 +196,33 @@ fn compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
 
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
 
-    for round_index in 0..64 {
-        let big_sigma1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let choose = g ^ (e & (f ^ g));
-        let temp1 = h
-            .wrapping_add(big_sigma1)
-            .wrapping_add(choose)
-            .wrapping_add(K[round_index])
-            .wrapping_add(message_schedule[round_index]);
-        let big_sigma0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let majority = (a & b) ^ (a & c) ^ (b & c);
-        let temp2 = big_sigma0.wrapping_add(majority);
+    macro_rules! sha256_round {
+        ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $idx:expr) => {{
+            let big_sigma1 = $e.rotate_right(6) ^ $e.rotate_right(11) ^ $e.rotate_right(25);
+            let choose = $g ^ ($e & ($f ^ $g));
+            let temp1 = $h
+                .wrapping_add(big_sigma1)
+                .wrapping_add(choose)
+                .wrapping_add(K[$idx])
+                .wrapping_add(message_schedule[$idx]);
+            let big_sigma0 = $a.rotate_right(2) ^ $a.rotate_right(13) ^ $a.rotate_right(22);
+            let majority = ($a & ($b | $c)) | ($b & $c);
+            let temp2 = big_sigma0.wrapping_add(majority);
+            $d = $d.wrapping_add(temp1);
+            $h = temp1.wrapping_add(temp2);
+        }};
+    }
 
-        h = g;
-        g = f;
-        f = e;
-        e = d.wrapping_add(temp1);
-        d = c;
-        c = b;
-        b = a;
-        a = temp1.wrapping_add(temp2);
+    for group in 0..8 {
+        let base = group * 8;
+        sha256_round!(a, b, c, d, e, f, g, h, base);
+        sha256_round!(h, a, b, c, d, e, f, g, base + 1);
+        sha256_round!(g, h, a, b, c, d, e, f, base + 2);
+        sha256_round!(f, g, h, a, b, c, d, e, base + 3);
+        sha256_round!(e, f, g, h, a, b, c, d, base + 4);
+        sha256_round!(d, e, f, g, h, a, b, c, base + 5);
+        sha256_round!(c, d, e, f, g, h, a, b, base + 6);
+        sha256_round!(b, c, d, e, f, g, h, a, base + 7);
     }
 
     state[0] = state[0].wrapping_add(a);
