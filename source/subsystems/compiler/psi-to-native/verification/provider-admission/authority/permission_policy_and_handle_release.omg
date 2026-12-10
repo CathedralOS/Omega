@@ -1,0 +1,306 @@
+// Package terminal-authority permission custody and bounded file-handle
+// release lattice/refinement mirroring `terminal_authority_permission_policy.rs`
+// and `terminal_authority_policy/file_handle_release.rs`.
+
+public const PERM_OK: u8 = 0u8;
+public const PERM_DUP_RETAINED: u8 = 1u8;
+public const PERM_ALTERED_DISP: u8 = 2u8;
+public const PERM_MISSING_ACCEPTED: u8 = 3u8;
+public const PERM_UNRETAINED_ACCEPTED: u8 = 4u8;
+public const PERM_DUP_CUSTODY: u8 = 5u8;
+
+public const HANDLE_UNACQUIRED: u8 = 0u8;
+public const HANDLE_PENDING: u8 = 1u8;
+public const HANDLE_LIVE: u8 = 2u8;
+public const HANDLE_FAILED: u8 = 3u8;
+public const HANDLE_RELEASED: u8 = 4u8;
+public const HANDLE_DONE: u8 = 5u8;
+public const HANDLE_INVALID: u8 = 6u8;
+
+public const FILE_FLAG_DELETE_ON_CLOSE: u64 = 67108864u64;
+
+public data PermissionRow [copy] {
+    schema_id: u64;
+    req_id: u64;
+    disp_mask: u32;
+}
+
+public data HandleState [copy] {
+    tag: u8;
+    alias_mask: u64;
+    not_zero: bool;
+    not_minus_one: bool;
+}
+
+machine find_permission_coord_from(
+    rows: @[PermissionRow],
+    i: u64,
+    schema_id: u64,
+    req_id: u64
+) -> u64
+    requires i <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - i
+{
+    transition i < rows.length {
+        false -> rows.length,
+        _ ->
+            match rows[i].schema_id == schema_id && rows[i].req_id == req_id {
+                true -> i,
+                _ -> find_permission_coord_from(rows, i + 1u64, schema_id, req_id)
+            }
+    }
+}
+
+machine validate_custody_loop(
+    rows: @[PermissionRow],
+    i: u64
+) -> u8
+    requires i <= rows.length
+    terminates by rows.length - i
+{
+    transition i < rows.length {
+        false -> PERM_OK,
+        _ -> {
+            let cur: PermissionRow = rows[i];
+            let dup: u64 = find_permission_coord_from(rows, i + 1u64, cur.schema_id, cur.req_id);
+            match dup < rows.length {
+                true -> PERM_DUP_CUSTODY,
+                _ -> validate_custody_loop(rows, i + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_package_permission_custody(
+    rows: @[PermissionRow]
+) -> u8 {
+    validate_custody_loop(rows, 0u64)
+}
+
+machine check_retained_rows_loop(
+    retained: @[PermissionRow],
+    accepted: @[PermissionRow],
+    i: u64
+) -> u8
+    requires i <= retained.length
+    terminates by retained.length - i
+{
+    transition i < retained.length {
+        false -> PERM_OK,
+        _ -> {
+            let cur: PermissionRow = retained[i];
+            let dup: u64 = find_permission_coord_from(retained, i + 1u64, cur.schema_id, cur.req_id);
+            match dup < retained.length {
+                true -> PERM_DUP_RETAINED,
+                _ -> {
+                    let acc_idx: u64 = find_permission_coord_from(accepted, 0u64, cur.schema_id, cur.req_id);
+                    match acc_idx < accepted.length {
+                        false -> PERM_MISSING_ACCEPTED,
+                        _ ->
+                            match accepted[acc_idx].disp_mask == cur.disp_mask {
+                                false -> PERM_ALTERED_DISP,
+                                _ -> check_retained_rows_loop(retained, accepted, i + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_accepted_retained_loop(
+    retained: @[PermissionRow],
+    accepted: @[PermissionRow],
+    i: u64
+) -> u8
+    requires i <= accepted.length
+    terminates by accepted.length - i
+{
+    transition i < accepted.length {
+        false -> PERM_OK,
+        _ -> {
+            let cur: PermissionRow = accepted[i];
+            let ret_idx: u64 = find_permission_coord_from(retained, 0u64, cur.schema_id, cur.req_id);
+            match ret_idx < retained.length {
+                false -> PERM_UNRETAINED_ACCEPTED,
+                _ -> check_accepted_retained_loop(retained, accepted, i + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_retained_package_permissions(
+    retained: @[PermissionRow],
+    accepted: @[PermissionRow]
+) -> u8 {
+    let r1: u8 = check_retained_rows_loop(retained, accepted, 0u64);
+    match r1 != PERM_OK {
+        true -> r1,
+        _ -> check_accepted_retained_loop(retained, accepted, 0u64)
+    }
+}
+
+public machine handle_unacquired(
+) -> HandleState {
+    HandleState {
+        tag: HANDLE_UNACQUIRED,
+        alias_mask: 0u64,
+        not_zero: false,
+        not_minus_one: false
+    }
+}
+
+public machine handle_pending(
+    alias_mask: u64,
+    not_zero: bool,
+    not_minus_one: bool
+) -> HandleState {
+    HandleState {
+        tag: HANDLE_PENDING,
+        alias_mask: alias_mask,
+        not_zero: not_zero,
+        not_minus_one: not_minus_one
+    }
+}
+
+public machine handle_with_tag(
+    tag: u8,
+    alias_mask: u64
+) -> HandleState {
+    HandleState {
+        tag: tag,
+        alias_mask: alias_mask,
+        not_zero: false,
+        not_minus_one: false
+    }
+}
+
+public machine handle_invalid(
+) -> HandleState {
+    HandleState {
+        tag: HANDLE_INVALID,
+        alias_mask: 0u64,
+        not_zero: false,
+        not_minus_one: false
+    }
+}
+
+machine is_terminal_settled(
+    tag: u8
+) -> bool {
+    tag == HANDLE_FAILED || tag == HANDLE_RELEASED || tag == HANDLE_DONE
+}
+
+public machine handle_state_eq(
+    a: HandleState,
+    b: HandleState
+) -> bool {
+    a.tag == b.tag && a.alias_mask == b.alias_mask && a.not_zero == b.not_zero && a.not_minus_one == b.not_minus_one
+}
+
+public machine handle_state_join(
+    a: HandleState,
+    b: HandleState
+) -> HandleState {
+    match handle_state_eq(a, b) {
+        true -> a,
+        _ ->
+            match a.tag == HANDLE_INVALID || b.tag == HANDLE_INVALID {
+                true -> handle_invalid(),
+                _ ->
+                    match a.tag == HANDLE_PENDING && b.tag == HANDLE_PENDING {
+                        true -> handle_pending(a.alias_mask & b.alias_mask, a.not_zero && b.not_zero, a.not_minus_one && b.not_minus_one),
+                        _ ->
+                            match a.tag == HANDLE_LIVE && b.tag == HANDLE_LIVE {
+                                true -> handle_with_tag(HANDLE_LIVE, a.alias_mask & b.alias_mask),
+                                _ ->
+                                    match a.tag == HANDLE_FAILED && b.tag == HANDLE_FAILED {
+                                        true -> handle_with_tag(HANDLE_FAILED, a.alias_mask | b.alias_mask),
+                                        _ ->
+                                            match a.tag == HANDLE_RELEASED && b.tag == HANDLE_RELEASED {
+                                                true -> handle_with_tag(HANDLE_RELEASED, a.alias_mask | b.alias_mask),
+                                                _ ->
+                                                    match is_terminal_settled(a.tag) && is_terminal_settled(b.tag) {
+                                                        true -> handle_with_tag(HANDLE_DONE, a.alias_mask | b.alias_mask),
+                                                        _ ->
+                                                            match a.tag == HANDLE_UNACQUIRED && b.tag == HANDLE_FAILED {
+                                                                true -> handle_with_tag(HANDLE_FAILED, b.alias_mask),
+                                                                _ ->
+                                                                    match a.tag == HANDLE_FAILED && b.tag == HANDLE_UNACQUIRED {
+                                                                        true -> handle_with_tag(HANDLE_FAILED, a.alias_mask),
+                                                                        _ ->
+                                                                            match a.tag == HANDLE_UNACQUIRED && (b.tag == HANDLE_RELEASED || b.tag == HANDLE_DONE) {
+                                                                                true -> handle_with_tag(HANDLE_DONE, b.alias_mask),
+                                                                                _ ->
+                                                                                    match (a.tag == HANDLE_RELEASED || a.tag == HANDLE_DONE) && b.tag == HANDLE_UNACQUIRED {
+                                                                                        true -> handle_with_tag(HANDLE_DONE, a.alias_mask),
+                                                                                        _ -> handle_invalid()
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine refine_windows_eq(
+    st: HandleState,
+    is_zero: bool,
+    is_minus_one: bool,
+    is_equal: bool
+) -> HandleState {
+    match st.tag != HANDLE_PENDING {
+        true -> st,
+        _ ->
+            match is_zero {
+                true ->
+                    match is_equal {
+                        true -> handle_with_tag(HANDLE_FAILED, st.alias_mask),
+                        _ ->
+                            match st.not_minus_one {
+                                true -> handle_with_tag(HANDLE_LIVE, st.alias_mask),
+                                _ -> handle_pending(st.alias_mask, true, false)
+                            }
+                    },
+                _ ->
+                    match is_minus_one {
+                        true ->
+                            match is_equal {
+                                true -> handle_with_tag(HANDLE_FAILED, st.alias_mask),
+                                _ ->
+                                    match st.not_zero {
+                                        true -> handle_with_tag(HANDLE_LIVE, st.alias_mask),
+                                        _ -> handle_pending(st.alias_mask, false, true)
+                                    }
+                            },
+                        _ -> st
+                    }
+            }
+    }
+}
+
+public machine refine_posix_lt_zero(
+    st: HandleState,
+    is_lt: bool
+) -> HandleState {
+    match st.tag != HANDLE_PENDING {
+        true -> st,
+        _ ->
+            match is_lt {
+                true -> handle_with_tag(HANDLE_FAILED, st.alias_mask),
+                _ -> handle_with_tag(HANDLE_LIVE, st.alias_mask)
+            }
+    }
+}
+
+public machine proves_delete_on_close_clear(
+    flags_clear_mask: u64
+) -> bool {
+    (flags_clear_mask & FILE_FLAG_DELETE_ON_CLOSE) == FILE_FLAG_DELETE_ON_CLOSE
+}

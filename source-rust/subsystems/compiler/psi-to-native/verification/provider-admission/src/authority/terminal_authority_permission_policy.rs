@@ -17,8 +17,6 @@ accepted rule to match one-for-one.
 resolved bindings even when no receiving policy was supplied.
 */
 
-use std::collections::BTreeSet;
-
 pub use build_providers::acceptance::ServiceTerminalAuthorityPermission as TerminalAuthorityPermissionPolicyRow;
 use build_providers::acceptance::ServiceTerminalAuthorityPermission;
 use diagnostics::Diagnostic;
@@ -167,24 +165,25 @@ pub fn validate_retained_package_terminal_authority_permissions(
     retained_identities: &terminal_psi::TerminalIdentityTable,
     accepted: &crate::TerminalAuthorityPermissionPolicy,
 ) -> Result<(), Vec<Diagnostic>> {
-    let mut seen = BTreeSet::new();
+    let mut seen: Vec<(ServiceSchemaDigest, &str)> = Vec::with_capacity(retained.len());
     let mut diagnostics = Vec::new();
     for permission in retained {
         let requirement = retained_identities
             .text(permission.requirement_identity())
-            .unwrap_or_default()
-            .to_owned();
-        let coordinate = (permission.service_schema(), requirement.clone());
-        if !seen.insert(coordinate) {
-            diagnostics.push(Diagnostic::error(format!(
-                "retained Terminal package permission custody repeats terminal-authority permission `{requirement}` for one exact service schema",
-            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
-            continue;
+            .unwrap_or_default();
+        let coordinate = (permission.service_schema(), requirement);
+        match seen.binary_search(&coordinate) {
+            Ok(_) => {
+                diagnostics.push(Diagnostic::error(format!(
+                    "retained Terminal package permission custody repeats terminal-authority permission `{requirement}` for one exact service schema",
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
+                continue;
+            }
+            Err(position) => seen.insert(position, coordinate),
         }
         match accepted.rows().iter().find(|row| {
             row.service_schema() == permission.service_schema()
-                && accepted.identities().text(row.requirement_identity())
-                    == Some(requirement.as_str())
+                && accepted.identities().text(row.requirement_identity()) == Some(requirement)
         }) {
             Some(row) if row.permitted() == permission.permitted() => {}
             Some(_) => diagnostics.push(Diagnostic::error(format!(
@@ -200,7 +199,10 @@ pub fn validate_retained_package_terminal_authority_permissions(
             .identities()
             .text(row.requirement_identity())
             .unwrap_or_default();
-        if !seen.contains(&(row.service_schema(), requirement.to_owned())) {
+        if seen
+            .binary_search(&(row.service_schema(), requirement))
+            .is_err()
+        {
             diagnostics.push(Diagnostic::error(format!(
                 "accepted package terminal-authority permission for `{requirement}` was not retained",
             )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
@@ -236,18 +238,20 @@ pub fn validate_package_terminal_authority_permission_custody<'a>(
     permissions: impl Iterator<Item = &'a ServiceTerminalAuthorityPermission>,
     identities: &terminal_psi::TerminalIdentityTable,
 ) -> Result<(), Vec<Diagnostic>> {
-    let mut seen = BTreeSet::new();
+    let mut seen: Vec<(ServiceSchemaDigest, &str)> = Vec::new();
     let mut diagnostics = Vec::new();
     for permission in permissions {
         let requirement = identities
             .text(permission.requirement_identity())
-            .unwrap_or_default()
-            .to_owned();
-        let coordinate = (permission.service_schema(), requirement.clone());
-        if !seen.insert(coordinate) {
-            diagnostics.push(Diagnostic::error(format!(
-                "package permission custody repeats terminal-authority permission `{requirement}` for one exact service schema",
-            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
+            .unwrap_or_default();
+        let coordinate = (permission.service_schema(), requirement);
+        match seen.binary_search(&coordinate) {
+            Ok(_) => {
+                diagnostics.push(Diagnostic::error(format!(
+                    "package permission custody repeats terminal-authority permission `{requirement}` for one exact service schema",
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
+            }
+            Err(position) => seen.insert(position, coordinate),
         }
     }
     if diagnostics.is_empty() {

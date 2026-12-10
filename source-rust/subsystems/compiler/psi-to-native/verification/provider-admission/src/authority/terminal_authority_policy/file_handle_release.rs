@@ -21,7 +21,7 @@ occurrence of the release boundary is independently proved to close a handle tha
    contract digest.
 */
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use calling_conventions::{
     BoundaryEntryPlan, CallSignature, CallingPolicy, terminal_layout::scalar_shape,
@@ -705,14 +705,69 @@ impl HandleState {
     }
 }
 
+fn insert_sorted_set<T: Ord>(set: &mut Vec<T>, value: T) -> bool {
+    match set.binary_search(&value) {
+        Ok(_) => false,
+        Err(pos) => {
+            set.insert(pos, value);
+            true
+        }
+    }
+}
+
+fn sorted_map_get<'a, K: Ord, V>(map: &'a [(K, V)], key: &K) -> Option<&'a V> {
+    map.binary_search_by(|(existing, _)| existing.cmp(key))
+        .ok()
+        .map(|idx| &map[idx].1)
+}
+
+fn sorted_map_set<K: Ord, V>(map: &mut Vec<(K, V)>, key: K, value: V) {
+    match map.binary_search_by(|(existing, _)| existing.cmp(&key)) {
+        Ok(idx) => map[idx].1 = value,
+        Err(pos) => map.insert(pos, (key, value)),
+    }
+}
+
+fn sorted_map_entry_vec<K: Ord, T>(map: &mut Vec<(K, Vec<T>)>, key: K) -> &mut Vec<T> {
+    let idx = match map.binary_search_by(|(existing, _)| existing.cmp(&key)) {
+        Ok(idx) => idx,
+        Err(pos) => {
+            map.insert(pos, (key, Vec::new()));
+            pos
+        }
+    };
+    &mut map[idx].1
+}
+
+fn sorted_map_remove<K: Ord, V>(map: &mut Vec<(K, V)>, key: &K) -> Option<V> {
+    map.binary_search_by(|(existing, _)| existing.cmp(key))
+        .ok()
+        .map(|idx| map.remove(idx).1)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct BlockState {
-    handles: BTreeMap<AcqSite, HandleState>,
+    handles: Vec<(AcqSite, HandleState)>,
     bits_clear: Vec<(ValueId, u64)>,
     known_bools: Vec<(ValueId, bool)>,
 }
 
 impl BlockState {
+    fn handle(&self, site: AcqSite) -> Option<&HandleState> {
+        sorted_map_get(&self.handles, &site)
+    }
+
+    fn handle_mut(&mut self, site: AcqSite) -> Option<&mut HandleState> {
+        self.handles
+            .binary_search_by_key(&site, |&(existing, _)| existing)
+            .ok()
+            .map(|idx| &mut self.handles[idx].1)
+    }
+
+    fn set_handle(&mut self, site: AcqSite, state: HandleState) {
+        sorted_map_set(&mut self.handles, site, state);
+    }
+
     fn bit_clear_mask(&self, value: ValueId) -> u64 {
         self.bits_clear
             .binary_search_by_key(&value, |&(v, _)| v)
@@ -742,33 +797,32 @@ impl BlockState {
     }
 
     fn join(&self, other: &Self) -> Self {
-        let mut handles = BTreeMap::new();
-        let mut left_iter = self.handles.iter().peekable();
-        let mut right_iter = other.handles.iter().peekable();
-        loop {
-            match (left_iter.peek().copied(), right_iter.peek().copied()) {
-                (Some((&lk, l_state)), Some((&rk, r_state))) => match lk.cmp(&rk) {
+        let mut handles = Vec::with_capacity(self.handles.len().max(other.handles.len()));
+        let (mut li, mut ri) = (0usize, 0usize);
+        while li < self.handles.len() || ri < other.handles.len() {
+            match (self.handles.get(li), other.handles.get(ri)) {
+                (Some((lk, l_state)), Some((rk, r_state))) => match lk.cmp(rk) {
                     std::cmp::Ordering::Equal => {
-                        left_iter.next();
-                        right_iter.next();
-                        handles.insert(lk, l_state.join(r_state));
+                        handles.push((*lk, l_state.join(r_state)));
+                        li += 1;
+                        ri += 1;
                     }
                     std::cmp::Ordering::Less => {
-                        left_iter.next();
-                        handles.insert(lk, l_state.join(&HandleState::Unacquired));
+                        handles.push((*lk, l_state.join(&HandleState::Unacquired)));
+                        li += 1;
                     }
                     std::cmp::Ordering::Greater => {
-                        right_iter.next();
-                        handles.insert(rk, HandleState::Unacquired.join(r_state));
+                        handles.push((*rk, HandleState::Unacquired.join(r_state)));
+                        ri += 1;
                     }
                 },
-                (Some((&lk, l_state)), None) => {
-                    left_iter.next();
-                    handles.insert(lk, l_state.join(&HandleState::Unacquired));
+                (Some((lk, l_state)), None) => {
+                    handles.push((*lk, l_state.join(&HandleState::Unacquired)));
+                    li += 1;
                 }
-                (None, Some((&rk, r_state))) => {
-                    right_iter.next();
-                    handles.insert(rk, HandleState::Unacquired.join(r_state));
+                (None, Some((rk, r_state))) => {
+                    handles.push((*rk, HandleState::Unacquired.join(r_state)));
+                    ri += 1;
                 }
                 (None, None) => break,
             }
@@ -927,7 +981,7 @@ impl<'m> MachineIndex<'m> {
         condition: ValueId,
         truth: bool,
         state: &mut BlockState,
-        acq_kinds: &BTreeMap<AcqSite, HandleKind>,
+        acq_kinds: &[(AcqSite, HandleKind)],
         depth: usize,
     ) {
         if depth > 8 {
@@ -1003,13 +1057,13 @@ impl<'m> MachineIndex<'m> {
         other: ValueId,
         is_equal: bool,
         state: &mut BlockState,
-        acq_kinds: &BTreeMap<AcqSite, HandleKind>,
+        acq_kinds: &[(AcqSite, HandleKind)],
     ) {
         let Some((ty, c)) = self.const_val(other) else {
             return;
         };
         for (site, handle_state) in &mut state.handles {
-            let Some(&kind) = acq_kinds.get(site) else {
+            let Some(&kind) = sorted_map_get(acq_kinds, site) else {
                 continue;
             };
             let HandleState::PendingCheck {
@@ -1070,12 +1124,12 @@ impl<'m> MachineIndex<'m> {
         right: ValueId,
         is_lt: bool,
         state: &mut BlockState,
-        acq_kinds: &BTreeMap<AcqSite, HandleKind>,
+        acq_kinds: &[(AcqSite, HandleKind)],
     ) {
         // Case 1: `handle < 0`
         if let Some((_, IntegerValue::Signed(0))) = self.const_val(right) {
             for (site, handle_state) in &mut state.handles {
-                let Some(&kind) = acq_kinds.get(site) else {
+                let Some(&kind) = sorted_map_get(acq_kinds, site) else {
                     continue;
                 };
                 let HandleState::PendingCheck { aliases, .. } = handle_state else {
@@ -1098,7 +1152,7 @@ impl<'m> MachineIndex<'m> {
         // Case 2: `-1 < handle` (i.e. `handle >= 0` for POSIX) or `0 < handle` (valid for POSIX & Windows)
         if let Some((_, IntegerValue::Signed(c))) = self.const_val(left) {
             for (site, handle_state) in &mut state.handles {
-                let Some(&kind) = acq_kinds.get(site) else {
+                let Some(&kind) = sorted_map_get(acq_kinds, site) else {
                     continue;
                 };
                 let HandleState::PendingCheck { aliases, .. } = handle_state else {
@@ -1133,12 +1187,12 @@ impl<'m> MachineIndex<'m> {
         right: ValueId,
         is_le: bool,
         state: &mut BlockState,
-        acq_kinds: &BTreeMap<AcqSite, HandleKind>,
+        acq_kinds: &[(AcqSite, HandleKind)],
     ) {
         // Case 1: `0 <= handle` (i.e. `handle >= 0` for POSIX)
         if let Some((_, IntegerValue::Signed(0))) = self.const_val(left) {
             for (site, handle_state) in &mut state.handles {
-                let Some(&kind) = acq_kinds.get(site) else {
+                let Some(&kind) = sorted_map_get(acq_kinds, site) else {
                     continue;
                 };
                 let HandleState::PendingCheck { aliases, .. } = handle_state else {
@@ -1161,7 +1215,7 @@ impl<'m> MachineIndex<'m> {
         // Case 2: `handle <= -1` (i.e. `handle < 0` for POSIX)
         if let Some((_, IntegerValue::Signed(-1))) = self.const_val(right) {
             for (site, handle_state) in &mut state.handles {
-                let Some(&kind) = acq_kinds.get(site) else {
+                let Some(&kind) = sorted_map_get(acq_kinds, site) else {
                     continue;
                 };
                 let HandleState::PendingCheck { aliases, .. } = handle_state else {
@@ -1343,9 +1397,9 @@ fn classify_thin_acquire_wrapper(
 fn match_thin_release_wrapper(
     machine: &TerminalMachine,
     release_boundary: BoundaryMachineId,
-    target_sites: &BTreeSet<(BlockId, OperationId)>,
+    target_sites: &[(BlockId, OperationId)],
     target_mechs: &TargetMechanisms,
-    evidence: &mut BTreeSet<ProofEvidenceRecord>,
+    evidence: &mut Vec<ProofEvidenceRecord>,
 ) -> Option<usize> {
     if machine.parameters.is_empty() || target_sites.is_empty() {
         return None;
@@ -1357,18 +1411,18 @@ fn match_thin_release_wrapper(
             operation: OperationId::new(1).expect("nonzero op id"),
         };
         let mut entry_state = BlockState::default();
-        entry_state.handles.insert(
+        entry_state.set_handle(
             synthetic_site,
             HandleState::Live {
                 aliases: ValueSet::singleton(param.id),
             },
         );
-        let acq_kinds = BTreeMap::from([(synthetic_site, HandleKind::Posix)]);
+        let acq_kinds = [(synthetic_site, HandleKind::Posix)];
         let mut entry_states: Vec<Option<BlockState>> = Vec::new();
         dense_set(&mut entry_states, machine.entry.get(), entry_state);
         let mut worklist = VecDeque::from([machine.entry]);
-        let mut verified = BTreeSet::new();
-        let mut local_evidence = BTreeSet::new();
+        let mut verified = Vec::new();
+        let mut local_evidence = Vec::new();
         let mut steps = 0;
         let max_steps = machine.blocks.len() * 16 + 64;
         let mut ok = true;
@@ -1401,13 +1455,11 @@ fn match_thin_release_wrapper(
                         break;
                     }
                     let arg = arguments[0];
-                    match state.handles.get(&synthetic_site) {
+                    match state.handle(synthetic_site) {
                         Some(HandleState::Live { aliases }) if aliases.contains(arg) => {
                             let aliases = aliases.clone();
-                            state
-                                .handles
-                                .insert(synthetic_site, HandleState::Released { aliases });
-                            verified.insert((block_id, op.id));
+                            state.set_handle(synthetic_site, HandleState::Released { aliases });
+                            insert_sorted_set(&mut verified, (block_id, op.id));
                         }
                         _ => {
                             ok = false;
@@ -1422,24 +1474,27 @@ fn match_thin_release_wrapper(
                     ..
                 } = &op.kind
                     && let Some(pres_bytes) = target_mechs.preserving(*boundary)
-                    && let Some(h) = state.handles.get(&synthetic_site)
+                    && let Some(h) = state.handle(synthetic_site)
                     && arguments.iter().any(|a| h.contains(*a))
                 {
                     if matches!(h, HandleState::Live { .. }) {
-                        local_evidence.insert(ProofEvidenceRecord {
-                            machine: machine.id,
-                            block: block_id,
-                            site: encode_site(InvocationSite::Operation(op.id)),
-                            tag: EVIDENCE_PRESERVE,
-                            mechanism_bytes: pres_bytes.to_vec(),
-                        });
+                        insert_sorted_set(
+                            &mut local_evidence,
+                            ProofEvidenceRecord {
+                                machine: machine.id,
+                                block: block_id,
+                                site: encode_site(InvocationSite::Operation(op.id)),
+                                tag: EVIDENCE_PRESERVE,
+                                mechanism_bytes: pres_bytes.to_vec(),
+                            },
+                        );
                         continue;
                     }
                     ok = false;
                     break;
                 }
                 if let OperationKind::ScalarRepresentationView { operand, .. } = op.kind {
-                    if let Some(h) = state.handles.get_mut(&synthetic_site)
+                    if let Some(h) = state.handle_mut(synthetic_site)
                         && h.contains(operand)
                     {
                         if h.is_released_or_done() {
@@ -1463,12 +1518,10 @@ fn match_thin_release_wrapper(
                     continue;
                 }
                 let uses = operation_scalar_uses(op);
-                if uses.iter().any(|u| {
-                    state
-                        .handles
-                        .get(&synthetic_site)
-                        .is_some_and(|h| h.contains(*u))
-                }) {
+                if uses
+                    .iter()
+                    .any(|u| state.handle(synthetic_site).is_some_and(|h| h.contains(*u)))
+                {
                     ok = false;
                     break;
                 }
@@ -1479,8 +1532,7 @@ fn match_thin_release_wrapper(
             match &block.terminator {
                 Terminator::Return { value, .. } => {
                     if state
-                        .handles
-                        .get(&synthetic_site)
+                        .handle(synthetic_site)
                         .is_some_and(|h| h.contains(*value) || !h.is_released_or_done())
                     {
                         ok = false;
@@ -1489,8 +1541,7 @@ fn match_thin_release_wrapper(
                 }
                 Terminator::ReturnUnit { .. } | Terminator::ReturnStructural { .. } => {
                     if state
-                        .handles
-                        .get(&synthetic_site)
+                        .handle(synthetic_site)
                         .is_some_and(|h| !h.is_released_or_done())
                     {
                         ok = false;
@@ -1502,12 +1553,10 @@ fn match_thin_release_wrapper(
                 | Terminator::EliminateEmpty { .. } => {}
                 Terminator::InvokeNoNormal { arguments, .. }
                 | Terminator::ExternalCompletion { arguments, .. } => {
-                    if arguments.iter().any(|a| {
-                        state
-                            .handles
-                            .get(&synthetic_site)
-                            .is_some_and(|h| h.contains(*a))
-                    }) {
+                    if arguments
+                        .iter()
+                        .any(|a| state.handle(synthetic_site).is_some_and(|h| h.contains(*a)))
+                    {
                         ok = false;
                         break;
                     }
@@ -1525,8 +1574,10 @@ fn match_thin_release_wrapper(
                 }
             }
         }
-        if ok && verified == *target_sites {
-            evidence.extend(local_evidence);
+        if ok && verified.as_slice() == target_sites {
+            for record in local_evidence {
+                insert_sorted_set(evidence, record);
+            }
             return Some(param_idx);
         }
     }
@@ -1536,7 +1587,7 @@ fn match_thin_release_wrapper(
 fn push_edge_state(
     machine: &TerminalMachine,
     index: &MachineIndex<'_>,
-    acq_kinds: &BTreeMap<AcqSite, HandleKind>,
+    acq_kinds: &[(AcqSite, HandleKind)],
     entry_states: &mut Vec<Option<BlockState>>,
     worklist: &mut VecDeque<BlockId>,
     target_id: BlockId,
@@ -1631,7 +1682,7 @@ fn push_edge_state(
     }
 
     for (arg, param) in args.iter().zip(&target_block.parameters) {
-        for handle_state in edge_state.handles.values_mut() {
+        for (_, handle_state) in &mut edge_state.handles {
             if handle_state.contains(*arg) {
                 match handle_state {
                     HandleState::PendingCheck { aliases, .. }
@@ -1675,7 +1726,7 @@ fn propagate_successors(
     block: &terminal_psi::Block,
     index: &MachineIndex<'_>,
     state: &BlockState,
-    acq_kinds: &BTreeMap<AcqSite, HandleKind>,
+    acq_kinds: &[(AcqSite, HandleKind)],
     entry_states: &mut Vec<Option<BlockState>>,
     worklist: &mut VecDeque<BlockId>,
 ) {
@@ -1759,17 +1810,17 @@ fn verify_machine_bounded_releases(
     module: &TerminalModule,
     machine: &TerminalMachine,
     target_call: TargetReleaseCall,
-    target_sites: &BTreeSet<(BlockId, OperationId)>,
+    target_sites: &[(BlockId, OperationId)],
     target_mechs: &TargetMechanisms,
     raw_release_bytes: &[u8],
-    evidence: &mut BTreeSet<ProofEvidenceRecord>,
+    evidence: &mut Vec<ProofEvidenceRecord>,
 ) -> bool {
     if target_sites.is_empty() {
         return true;
     }
     let index = MachineIndex::new(machine);
-    let mut acq_kinds: BTreeMap<AcqSite, HandleKind> = BTreeMap::new();
-    let mut acq_mech_bytes: BTreeMap<AcqSite, Vec<u8>> = BTreeMap::new();
+    let mut acq_kinds: Vec<(AcqSite, HandleKind)> = Vec::new();
+    let mut acq_mech_bytes: Vec<(AcqSite, Vec<u8>)> = Vec::new();
     let mut entry_states: Vec<Option<BlockState>> = Vec::new();
     dense_set(
         &mut entry_states,
@@ -1777,9 +1828,9 @@ fn verify_machine_bounded_releases(
         BlockState::default(),
     );
     let mut worklist = VecDeque::from([machine.entry]);
-    let mut verified_releases: BTreeSet<(BlockId, OperationId)> = BTreeSet::new();
-    let mut released_acqs: BTreeSet<AcqSite> = BTreeSet::new();
-    let mut preserving_records: BTreeMap<AcqSite, Vec<ProofEvidenceRecord>> = BTreeMap::new();
+    let mut verified_releases: Vec<(BlockId, OperationId)> = Vec::new();
+    let mut released_acqs: Vec<AcqSite> = Vec::new();
+    let mut preserving_records: Vec<(AcqSite, Vec<ProofEvidenceRecord>)> = Vec::new();
 
     let mut steps = 0;
     let max_steps = machine.blocks.len() * 16 + 64;
@@ -1827,27 +1878,30 @@ fn verify_machine_bounded_releases(
                     .handles
                     .iter()
                     .filter(|(_, h)| h.contains(handle_arg))
-                    .map(|(&site, h)| (site, h.clone()))
+                    .map(|&(site, ref h)| (site, h.clone()))
                     .collect();
                 let [(acq_site, HandleState::Live { aliases })] = matching.as_slice() else {
                     return false;
                 };
                 let acq_site = *acq_site;
-                state.handles.insert(
+                state.set_handle(
                     acq_site,
                     HandleState::Released {
                         aliases: aliases.clone(),
                     },
                 );
-                verified_releases.insert((block_id, op.id));
-                released_acqs.insert(acq_site);
-                evidence.insert(ProofEvidenceRecord {
-                    machine: machine.id,
-                    block: block_id,
-                    site: encode_site(InvocationSite::Operation(op.id)),
-                    tag: EVIDENCE_RELEASE,
-                    mechanism_bytes: raw_release_bytes.to_vec(),
-                });
+                insert_sorted_set(&mut verified_releases, (block_id, op.id));
+                insert_sorted_set(&mut released_acqs, acq_site);
+                insert_sorted_set(
+                    evidence,
+                    ProofEvidenceRecord {
+                        machine: machine.id,
+                        block: block_id,
+                        site: encode_site(InvocationSite::Operation(op.id)),
+                        tag: EVIDENCE_RELEASE,
+                        mechanism_bytes: raw_release_bytes.to_vec(),
+                    },
+                );
                 continue;
             }
 
@@ -1881,14 +1935,14 @@ fn verify_machine_bounded_releases(
                 };
                 // Re-acquiring on a loop back-edge while previous instance is still Live/PendingCheck fails.
                 if matches!(
-                    state.handles.get(&acq_site),
+                    state.handle(acq_site),
                     Some(HandleState::Live { .. } | HandleState::PendingCheck { .. })
                 ) {
-                    state.handles.insert(acq_site, HandleState::Invalid);
+                    state.set_handle(acq_site, HandleState::Invalid);
                 } else {
-                    acq_kinds.insert(acq_site, info.kind);
-                    acq_mech_bytes.insert(acq_site, info.mechanism_bytes);
-                    state.handles.insert(
+                    sorted_map_set(&mut acq_kinds, acq_site, info.kind);
+                    sorted_map_set(&mut acq_mech_bytes, acq_site, info.mechanism_bytes);
+                    state.set_handle(
                         acq_site,
                         HandleState::PendingCheck {
                             aliases: ValueSet::singleton(res.id),
@@ -1903,7 +1957,7 @@ fn verify_machine_bounded_releases(
             // 3. Identity-preserving bit-cast (`ScalarRepresentationView` of equal bit width).
             if let OperationKind::ScalarRepresentationView { operand, .. } = op.kind {
                 let mut touched = false;
-                for handle_state in state.handles.values_mut() {
+                for (_, handle_state) in &mut state.handles {
                     if !handle_state.contains(operand) {
                         continue;
                     }
@@ -1943,7 +1997,7 @@ fn verify_machine_bounded_releases(
                     | OperationKind::IntegerLessOrEqual { .. }
             ) {
                 let uses = operation_scalar_uses(op);
-                for handle_state in state.handles.values() {
+                for (_, handle_state) in &state.handles {
                     if handle_state.is_released_or_done()
                         && uses.iter().any(|u| handle_state.contains(*u))
                     {
@@ -1962,14 +2016,14 @@ fn verify_machine_bounded_releases(
                 && let Some(pres_bytes) = target_mechs.preserving(*boundary)
             {
                 let mut any_handle = false;
-                for (&acq_site, handle_state) in &mut state.handles {
+                for (acq_site, handle_state) in &mut state.handles {
                     if !arguments.iter().any(|a| handle_state.contains(*a)) {
                         continue;
                     }
                     any_handle = true;
                     match handle_state {
                         HandleState::Live { .. } => {
-                            preserving_records.entry(acq_site).or_default().push(
+                            sorted_map_entry_vec(&mut preserving_records, *acq_site).push(
                                 ProofEvidenceRecord {
                                     machine: machine.id,
                                     block: block_id,
@@ -1991,7 +2045,7 @@ fn verify_machine_bounded_releases(
 
             // 6. Any other operation touching a tracked handle escapes/mutates/uses it.
             let uses = operation_scalar_uses(op);
-            for handle_state in state.handles.values_mut() {
+            for (_, handle_state) in &mut state.handles {
                 if !uses.iter().any(|u| handle_state.contains(*u)) {
                     continue;
                 }
@@ -2005,7 +2059,7 @@ fn verify_machine_bounded_releases(
         // Terminator checks.
         match &block.terminator {
             Terminator::Return { value, .. } => {
-                for handle_state in state.handles.values() {
+                for (_, handle_state) in &state.handles {
                     if handle_state.contains(*value) {
                         return false;
                     }
@@ -2018,7 +2072,7 @@ fn verify_machine_bounded_releases(
                 }
             }
             Terminator::ReturnUnit { .. } | Terminator::ReturnStructural { .. } => {
-                for handle_state in state.handles.values() {
+                for (_, handle_state) in &state.handles {
                     if matches!(
                         handle_state,
                         HandleState::Live { .. } | HandleState::PendingCheck { .. }
@@ -2029,7 +2083,7 @@ fn verify_machine_bounded_releases(
             }
             Terminator::InvokeNoNormal { arguments, .. }
             | Terminator::ExternalCompletion { arguments, .. } => {
-                for handle_state in state.handles.values() {
+                for (_, handle_state) in &state.handles {
                     if arguments.iter().any(|a| handle_state.contains(*a)) {
                         return false;
                     }
@@ -2052,22 +2106,27 @@ fn verify_machine_bounded_releases(
         }
     }
 
-    if verified_releases != *target_sites {
+    if verified_releases.as_slice() != target_sites {
         return false;
     }
 
     for acq_site in released_acqs {
-        if let Some(mech_bytes) = acq_mech_bytes.get(&acq_site) {
-            evidence.insert(ProofEvidenceRecord {
-                machine: machine.id,
-                block: acq_site.block,
-                site: encode_site(InvocationSite::Operation(acq_site.operation)),
-                tag: EVIDENCE_ACQUIRE,
-                mechanism_bytes: mech_bytes.clone(),
-            });
+        if let Some(mech_bytes) = sorted_map_get(&acq_mech_bytes, &acq_site) {
+            insert_sorted_set(
+                evidence,
+                ProofEvidenceRecord {
+                    machine: machine.id,
+                    block: acq_site.block,
+                    site: encode_site(InvocationSite::Operation(acq_site.operation)),
+                    tag: EVIDENCE_ACQUIRE,
+                    mechanism_bytes: mech_bytes.clone(),
+                },
+            );
         }
-        if let Some(records) = preserving_records.remove(&acq_site) {
-            evidence.extend(records);
+        if let Some(records) = sorted_map_remove(&mut preserving_records, &acq_site) {
+            for record in records {
+                insert_sorted_set(evidence, record);
+            }
         }
     }
 
@@ -2108,7 +2167,7 @@ fn verify_wrapper_callers(
     param_idx: usize,
     target_mechs: &TargetMechanisms,
     raw_release_bytes: &[u8],
-    evidence: &mut BTreeSet<ProofEvidenceRecord>,
+    evidence: &mut Vec<ProofEvidenceRecord>,
     depth: usize,
 ) -> bool {
     if depth >= MAX_WRAPPER_DEPTH
@@ -2122,13 +2181,13 @@ fn verify_wrapper_callers(
         let Some(caller_machine) = module.machine(func.machine) else {
             return false;
         };
-        let mut call_sites = BTreeSet::new();
+        let mut call_sites = Vec::new();
         for block in &caller_machine.blocks {
             for op in &block.operations {
                 if let Some((callee, _)) = direct_call_parts(&op.kind)
                     && callee == wrapper_id
                 {
-                    call_sites.insert((block.id, op.id));
+                    insert_sorted_set(&mut call_sites, (block.id, op.id));
                 }
             }
             if let Terminator::InvokeNoNormal { callee, .. } = block.terminator
@@ -2177,12 +2236,12 @@ fn verify_release_boundary(
     }
 
     let raw_bytes = terminal_mechanism_identity_bytes(kind.raw_mechanism());
-    let mut evidence = BTreeSet::new();
+    let mut evidence = Vec::new();
     let mut found_any = false;
 
     for func in &plan.functions {
         let machine = module.machine(func.machine)?;
-        let mut machine_sites = BTreeSet::new();
+        let mut machine_sites = Vec::new();
         for block in &func.blocks {
             let mut original = machine
                 .block(&block.block)
@@ -2201,7 +2260,7 @@ fn verify_release_boundary(
                 let InvocationSite::Operation(op_id) = site else {
                     return None;
                 };
-                machine_sites.insert((block.block, op_id));
+                insert_sorted_set(&mut machine_sites, (block.block, op_id));
             }
             if original.next().is_some() {
                 return None;
@@ -2230,13 +2289,16 @@ fn verify_release_boundary(
             &mut evidence,
         )?;
         for &(block_id, op_id) in &machine_sites {
-            evidence.insert(ProofEvidenceRecord {
-                machine: machine.id,
-                block: block_id,
-                site: encode_site(InvocationSite::Operation(op_id)),
-                tag: EVIDENCE_RELEASE,
-                mechanism_bytes: raw_bytes.clone(),
-            });
+            insert_sorted_set(
+                &mut evidence,
+                ProofEvidenceRecord {
+                    machine: machine.id,
+                    block: block_id,
+                    site: encode_site(InvocationSite::Operation(op_id)),
+                    tag: EVIDENCE_RELEASE,
+                    mechanism_bytes: raw_bytes.clone(),
+                },
+            );
         }
         if !verify_wrapper_callers(
             module,
