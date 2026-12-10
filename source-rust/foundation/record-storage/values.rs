@@ -334,7 +334,7 @@ tuple!(A:0,B:1,C:2,D:3,E:4,F:5,G:6,H:7);
 impl<K: Record + Ord, V: Record> Record for BTreeMap<K, V> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.sequence(self.len())?;
-        if output.is_renumbering() {
+        if output.is_renumbering() && self.len() > 1 {
             let entries: Vec<(&K, &V)> = self.iter().collect();
             for index in canonical_order(entries.iter().map(|(key, _)| *key), output)? {
                 let (key, value) = entries[index];
@@ -366,7 +366,7 @@ impl<K: Record + Ord, V: Record> Record for BTreeMap<K, V> {
 impl<T: Record + Ord> Record for BTreeSet<T> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.sequence(self.len())?;
-        if output.is_renumbering() {
+        if output.is_renumbering() && self.len() > 1 {
             let values: Vec<&T> = self.iter().collect();
             for index in canonical_order(values.iter().copied(), output)? {
                 values[index].write(output)?;
@@ -402,7 +402,7 @@ fn canonical_order<'value, K: Record + 'value>(
     output: &RecordWriter,
 ) -> Result<Vec<usize>, RecordError> {
     let (lower, _) = keys.size_hint();
-    let mut blob = Vec::new();
+    let mut blob = Vec::with_capacity(lower.saturating_mul(8));
     let mut spans: Vec<(usize, usize)> = Vec::with_capacity(lower);
     let mut scratch = output.scratch();
     for key in keys {
@@ -413,7 +413,7 @@ fn canonical_order<'value, K: Record + 'value>(
         spans.push((start, blob.len()));
     }
     let mut order: Vec<usize> = (0..spans.len()).collect();
-    order.sort_by(|left, right| {
+    order.sort_unstable_by(|left, right| {
         let (ls, le) = spans[*left];
         let (rs, re) = spans[*right];
         blob[ls..le].cmp(&blob[rs..re])
@@ -424,6 +424,13 @@ fn canonical_order<'value, K: Record + 'value>(
 impl<K: Record + Hash + Eq, V: Record, S: BuildHasher + Default> Record for HashMap<K, V, S> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.sequence(self.len())?;
+        if self.len() <= 1 {
+            for (key, value) in self {
+                key.write(output)?;
+                value.write(output)?;
+            }
+            return Ok(());
+        }
         let entries: Vec<(&K, &V)> = self.iter().collect();
         for index in canonical_order(entries.iter().map(|(key, _)| *key), output)? {
             let (key, value) = entries[index];
@@ -449,6 +456,12 @@ impl<K: Record + Hash + Eq, V: Record, S: BuildHasher + Default> Record for Hash
 impl<T: Record + Hash + Eq, S: BuildHasher + Default> Record for HashSet<T, S> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.sequence(self.len())?;
+        if self.len() <= 1 {
+            for value in self {
+                value.write(output)?;
+            }
+            return Ok(());
+        }
         let values: Vec<&T> = self.iter().collect();
         for index in canonical_order(values.iter().copied(), output)? {
             values[index].write(output)?;
