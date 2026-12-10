@@ -1,0 +1,179 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/structural/leaf_copy.rs.
+// Leaf-copy multiplicity/carrier eligibility, range-scoped sorted referent
+// prefix validation, and mutually exclusive carrier dispatch.
+
+public const MAX_REFERENTS: u64 = 8u64;
+
+public const MULT_UNRESTRICTED: u64 = 0u64;
+public const MULT_AFFINE: u64 = 1u64;
+public const MULT_LINEAR: u64 = 2u64;
+
+public const CARRIER_OTHER: u64 = 0u64;
+public const CARRIER_REFERENCE: u64 = 1u64;
+public const CARRIER_BYTE_SEQUENCE: u64 = 2u64;
+public const CARRIER_ELEMENT_VIEW: u64 = 3u64;
+
+public const COPY_OK: u64 = 0u64;
+public const COPY_AFFINE_CASE_FORBIDDEN: u64 = 1u64;
+public const COPY_MALFORMED: u64 = 2u64;
+public const COPY_REFERENT_NOT_SHARED: u64 = 3u64;
+public const COPY_DELEGATE_BYTE_RECORD: u64 = 4u64;
+
+// Sorted referent entry keyed by (opaque_identity, path_prefix_depth, path_tag).
+public data ReferentRow [copy] {
+    opaque_identity: u64;
+    root_segment: u64;
+    has_root_segment: bool;
+    is_shared_borrow: bool;
+}
+
+public data ReferentTable [copy] {
+    rows: [ReferentRow; 8];
+    len: u64;
+}
+
+public data LeafCopyCheckResult [copy] {
+    status: u64;
+    rows_scanned: u64;
+}
+
+public machine validate_leaf_copy_header(
+    is_case_copy: bool,
+    multiplicity: u64,
+    shared_descriptor: bool,
+    has_establishments_or_claims: bool,
+    dest_occupied_or_discarded: bool
+) -> u64 {
+    transition (is_case_copy && multiplicity != MULT_UNRESTRICTED && !shared_descriptor) {
+        true -> COPY_AFFINE_CASE_FORBIDDEN,
+        false -> {
+            let mult_ok: bool = multiplicity == MULT_UNRESTRICTED || (multiplicity == MULT_AFFINE && shared_descriptor);
+            transition (!mult_ok || has_establishments_or_claims || dest_occupied_or_discarded) {
+                true -> COPY_MALFORMED,
+                false -> COPY_OK
+            }
+        }
+    }
+}
+
+public machine classify_leaf_copy_carrier(
+    types_match: bool,
+    is_opened_package_field: bool,
+    is_quotient_adaptation: bool,
+    shared_descriptor_matches: bool,
+    carrier_kind: u64
+) -> u64 {
+    transition (!types_match && !is_opened_package_field && !is_quotient_adaptation && !shared_descriptor_matches) {
+        true -> COPY_DELEGATE_BYTE_RECORD,
+        false -> carrier_kind
+    }
+}
+
+machine lower_bound_identity(
+    rows: [ReferentRow; 8],
+    lo: u64,
+    hi: u64,
+    identity: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= MAX_REFERENTS
+    terminates by fuel
+{
+    transition (lo >= hi || fuel == 0u64) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition (rows[mid].opaque_identity < identity) {
+                true -> lower_bound_identity(rows, mid + 1u64, hi, identity, fuel - 1u64),
+                false -> lower_bound_identity(rows, lo, mid, identity, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= a
+    ensures result <= b
+{
+    transition (a < b) {
+        true -> a,
+        false -> b
+    }
+}
+
+// Range-scoped scan over sorted `ReferentTable` starting at `lower_bound(identity)`:
+// verifies that every referent under `(identity, prefix)` is a `SharedBorrow`,
+// breaking immediately as soon as `opaque_identity` advances past `identity`.
+public machine verify_copied_referents_shared(
+    table: ReferentTable,
+    identity: u64,
+    filter_by_segment: bool,
+    root_segment: u64,
+    require_exact_referent: bool
+) -> LeafCopyCheckResult {
+    let clamped: u64 = min_u64(table.len, MAX_REFERENTS);
+    let raw_start: u64 = lower_bound_identity(table.rows, 0u64, clamped, identity, MAX_REFERENTS);
+    let start: u64 = min_u64(raw_start, MAX_REFERENTS);
+    scan_referents_loop(table.rows, start, clamped, identity, filter_by_segment, root_segment, require_exact_referent, false, 0u64)
+}
+
+machine scan_referents_loop(
+    rows: [ReferentRow; 8],
+    pos: u64,
+    len: u64,
+    identity: u64,
+    filter_by_segment: bool,
+    root_segment: u64,
+    require_exact_referent: bool,
+    found_match: bool,
+    scanned: u64
+) -> LeafCopyCheckResult
+    requires pos <= MAX_REFERENTS
+    requires len <= MAX_REFERENTS
+    requires scanned <= MAX_REFERENTS
+    terminates by MAX_REFERENTS - pos
+{
+    transition (pos >= len || pos >= MAX_REFERENTS) {
+        true -> {
+            transition (require_exact_referent && !found_match) {
+                true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: scanned },
+                false -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: scanned }
+            }
+        },
+        false -> {
+            let row: ReferentRow = rows[pos];
+            let next_scanned: u64 = min_u64(scanned + 1u64, MAX_REFERENTS);
+            transition (row.opaque_identity != identity) {
+                true -> {
+                    transition (require_exact_referent && !found_match) {
+                        true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: next_scanned },
+                        false -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: next_scanned }
+                    }
+                },
+                false -> {
+                    let path_matches: bool = !filter_by_segment || (row.has_root_segment && row.root_segment == root_segment);
+                    transition (path_matches && !row.is_shared_borrow) {
+                        true -> LeafCopyCheckResult { status: COPY_REFERENT_NOT_SHARED, rows_scanned: next_scanned },
+                        false ->
+                            scan_referents_loop(
+                                rows,
+                                pos + 1u64,
+                                len,
+                                identity,
+                                filter_by_segment,
+                                root_segment,
+                                require_exact_referent,
+                                found_match || path_matches,
+                                next_scanned
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
