@@ -139,9 +139,9 @@ impl SelectedFormEncodedRowStore {
         Self::default()
     }
 
-    pub fn with_row_capacity(_row_count: usize) -> Self {
+    pub fn with_row_capacity(row_count: usize) -> Self {
         Self {
-            bytes: Vec::new(),
+            bytes: Vec::with_capacity(row_count.saturating_mul(4)),
             footprints: SharedFootprints::default(),
         }
     }
@@ -317,10 +317,36 @@ pub struct ResolvedPhysicalAddress {
     pub frame_alignment_bytes: u16,
 }
 
+#[derive(Clone)]
+enum FootprintBucket {
+    Single(usize),
+    Many(Vec<usize>),
+}
+
+impl FootprintBucket {
+    #[inline]
+    fn find(&self, mut pred: impl FnMut(usize) -> bool) -> Option<usize> {
+        match self {
+            Self::Single(idx) => pred(*idx).then_some(*idx),
+            Self::Many(indices) => indices.iter().copied().find(|&idx| pred(idx)),
+        }
+    }
+
+    fn push(&mut self, index: usize) {
+        match self {
+            Self::Single(first) => {
+                let first = *first;
+                *self = Self::Many(vec![first, index]);
+            }
+            Self::Many(indices) => indices.push(index),
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct SharedFootprints {
     rows: Vec<Arc<SelectedFormDecodedFootprint>>,
-    interned: HashMap<[u8; 32], Vec<usize>>,
+    interned: HashMap<[u8; 32], FootprintBucket>,
 }
 
 impl SharedFootprints {
@@ -335,16 +361,21 @@ impl SharedFootprints {
 
     pub(super) fn intern_shared(&mut self, footprint: Arc<SelectedFormDecodedFootprint>) -> usize {
         let digest = footprint_bucket::footprint_bucket(&footprint);
-        let bucket = self.interned.entry(digest).or_default();
-        if let Some(&existing) = bucket
-            .iter()
-            .find(|&&idx| self.rows[idx].as_ref() == footprint.as_ref())
-        {
-            return existing;
+        if let Some(bucket) = self.interned.get_mut(&digest) {
+            if let Some(existing) = bucket.find(|idx| {
+                Arc::ptr_eq(&self.rows[idx], &footprint)
+                    || self.rows[idx].as_ref() == footprint.as_ref()
+            }) {
+                return existing;
+            }
+            let index = self.rows.len();
+            self.rows.push(footprint);
+            bucket.push(index);
+            return index;
         }
         let index = self.rows.len();
         self.rows.push(footprint);
-        bucket.push(index);
+        self.interned.insert(digest, FootprintBucket::Single(index));
         index
     }
 
@@ -353,16 +384,18 @@ impl SharedFootprints {
         footprint: SelectedFormDecodedFootprint,
         digest: [u8; 32],
     ) -> usize {
-        let bucket = self.interned.entry(digest).or_default();
-        if let Some(&existing) = bucket
-            .iter()
-            .find(|&&idx| self.rows[idx].as_ref() == &footprint)
-        {
-            return existing;
+        if let Some(bucket) = self.interned.get_mut(&digest) {
+            if let Some(existing) = bucket.find(|idx| self.rows[idx].as_ref() == &footprint) {
+                return existing;
+            }
+            let index = self.rows.len();
+            self.rows.push(Arc::new(footprint));
+            bucket.push(index);
+            return index;
         }
         let index = self.rows.len();
         self.rows.push(Arc::new(footprint));
-        bucket.push(index);
+        self.interned.insert(digest, FootprintBucket::Single(index));
         index
     }
 
@@ -385,7 +418,12 @@ impl SharedFootprints {
 
 impl PartialEq for SharedFootprints {
     fn eq(&self, other: &Self) -> bool {
-        self.rows == other.rows
+        self.rows.len() == other.rows.len()
+            && self
+                .rows
+                .iter()
+                .zip(&other.rows)
+                .all(|(left, right)| Arc::ptr_eq(left, right) || left == right)
     }
 }
 

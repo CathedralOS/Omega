@@ -1,0 +1,485 @@
+// Branch displacement field geometry, reachability, patching, and target readback.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/src/encoding/branch_encoding.rs` 1:1.
+
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+
+public const FIELD_RELATIVE8: u8 = 0u8;
+public const FIELD_RELATIVE32: u8 = 1u8;
+public const FIELD_AARCH64_CONDITIONAL19: u8 = 2u8;
+public const FIELD_AARCH64_BRANCH26: u8 = 3u8;
+
+public const PATCH_OK: u8 = 0u8;
+public const PATCH_ERR_DISPLACEMENT_OVERFLOW: u8 = 1u8;
+public const PATCH_ERR_MISALIGNED_TARGET: u8 = 2u8;
+public const PATCH_ERR_FIELD_OUTSIDE_ENCODING: u8 = 3u8;
+public const PATCH_ERR_NONZERO_TEMPLATE_FIELD: u8 = 4u8;
+
+public data FieldGeometry [copy] {
+    width: u64;
+    shift: u64;
+    bits: u64;
+    scale: i64;
+    min_val: i64;
+    max_val: i64;
+    mask: u64;
+}
+
+public data FieldValueResult [copy] {
+    status: u8;
+    value: i64;
+}
+
+public data ReachResult [copy] {
+    status: u8;
+    reaches: bool;
+}
+
+public data ReadTargetResult [copy] {
+    ok: bool;
+    target: u64;
+}
+
+public machine field_geometry(
+    field: u8
+) -> FieldGeometry {
+    transition (field == FIELD_RELATIVE8) {
+        true -> FieldGeometry {
+                width: 1u64,
+                shift: 0u64,
+                bits: 8u64,
+                scale: 1i64,
+                min_val: -128i64,
+                max_val: 127i64,
+                mask: 255u64
+            },
+        false -> {
+            transition (field == FIELD_RELATIVE32) {
+                true ->
+                    FieldGeometry {
+                        width: 4u64,
+                        shift: 0u64,
+                        bits: 32u64,
+                        scale: 1i64,
+                        min_val: -2147483648i64,
+                        max_val: 2147483647i64,
+                        mask: 4294967295u64
+                    },
+                false -> {
+                    transition (field == FIELD_AARCH64_CONDITIONAL19) {
+                        true -> FieldGeometry {
+                                width: 4u64,
+                                shift: 5u64,
+                                bits: 19u64,
+                                scale: 4i64,
+                                min_val: -262144i64,
+                                max_val: 262143i64,
+                                mask: 16777184u64
+                            },
+                        false ->
+                            FieldGeometry {
+                                width: 4u64,
+                                shift: 0u64,
+                                bits: 26u64,
+                                scale: 4i64,
+                                min_val: -33554432i64,
+                                max_val: 33554431i64,
+                                mask: 67108863u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_field_value(
+    field: u8,
+    reference_offset: u32,
+    displacement: i64
+) -> FieldValueResult {
+    let ref_i64: i64 = reference_offset as i64;
+    transition (displacement < -4294967296i64 || displacement > 8589934592i64) {
+        true -> FieldValueResult { status: PATCH_ERR_DISPLACEMENT_OVERFLOW, value: 0i64 },
+        false -> {
+            let delta: i64 = displacement - ref_i64;
+            let geom: FieldGeometry = field_geometry(field);
+            transition (geom.scale == 4i64) {
+                true -> {
+                    let rem: i64 = delta % 4i64;
+                    transition (rem != 0i64) {
+                        true -> FieldValueResult { status: PATCH_ERR_MISALIGNED_TARGET, value: 0i64 },
+                        false -> {
+                            let val: i64 = delta / 4i64;
+                            transition (val < geom.min_val || val > geom.max_val) {
+                                true -> FieldValueResult { status: PATCH_ERR_DISPLACEMENT_OVERFLOW, value: 0i64 },
+                                false -> FieldValueResult { status: PATCH_OK, value: val }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (delta < geom.min_val || delta > geom.max_val) {
+                        true -> FieldValueResult { status: PATCH_ERR_DISPLACEMENT_OVERFLOW, value: 0i64 },
+                        false -> FieldValueResult { status: PATCH_OK, value: delta }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine branch_reaches(
+    field: u8,
+    reference_offset: u32,
+    displacement: i64
+) -> ReachResult {
+    let fv: FieldValueResult = compute_field_value(field, reference_offset, displacement);
+    transition (fv.status == PATCH_OK) {
+        true -> ReachResult { status: PATCH_OK, reaches: true },
+        false -> {
+            transition (fv.status == PATCH_ERR_DISPLACEMENT_OVERFLOW) {
+                true -> ReachResult { status: PATCH_OK, reaches: false },
+                false -> ReachResult { status: fv.status, reaches: false }
+            }
+        }
+    }
+}
+
+machine read_le_u64_width(
+    buf: @[u8],
+    start: u64,
+    width: u64
+) -> u64 {
+    transition (width == 1u64 && start < buf.length) {
+        true -> {
+            buf[start] as u64
+        },
+        false -> {
+            transition (width == 4u64 && buf.length >= 4u64 && start <= buf.length - 4u64) {
+                true -> {
+                    let b0: u64 = buf[start] as u64;
+                    let b1: u64 = (buf[start + 1u64] as u64) << 8u64;
+                    let b2: u64 = (buf[start + 2u64] as u64) << 16u64;
+                    let b3: u64 = (buf[start + 3u64] as u64) << 24u64;
+                    b0 | b1 | b2 | b3
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine write_le_u64_width(
+    buf: @mutable [u8],
+    start: u64,
+    width: u64,
+    val: u64
+) {
+    transition (width == 1u64 && start < buf.length) {
+        true -> {
+            buf[start] = (val & 255u64) as u8;
+        },
+        false -> {
+            transition (width == 4u64 && buf.length >= 4u64 && start <= buf.length - 4u64) {
+                true -> {
+                    buf[start] = (val & 255u64) as u8;
+                    buf[start + 1u64] = ((val >> 8u64) & 255u64) as u8;
+                    buf[start + 2u64] = ((val >> 16u64) & 255u64) as u8;
+                    buf[start + 3u64] = ((val >> 24u64) & 255u64) as u8;
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine copy_bytes_loop(
+    src: @[u8],
+    len: u64,
+    idx: u64,
+    dst: @mutable [u8]
+)
+    terminates?
+{
+    transition (idx >= len || idx >= src.length || idx >= dst.length) {
+        true -> {
+        },
+        false -> {
+            dst[idx] = src[idx];
+            copy_bytes_loop(src, len, idx + 1u64, dst)
+        }
+    }
+}
+
+machine signed_to_low_bits(
+    val: i64,
+    bits: u64
+) -> u64 {
+    transition (val >= 0i64) {
+        true -> {
+            val as u64
+        },
+        false -> {
+            transition (val < -4294967296i64) {
+                true -> 0u64,
+                false -> {
+                    let abs_val: u64 = (0i64 - val) as u64;
+                    transition (bits == 8u64) {
+                        true -> {
+                            256u64 - (abs_val & 255u64)
+                        },
+                        false -> {
+                            transition (bits == 19u64) {
+                                true -> {
+                                    524288u64 - (abs_val & 524287u64)
+                                },
+                                false -> {
+                                    transition (bits == 26u64) {
+                                        true -> {
+                                            67108864u64 - (abs_val & 67108863u64)
+                                        },
+                                        false -> {
+                                            4294967296u64 - (abs_val & 4294967295u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_field_bits(
+    raw: u64,
+    shift: u64
+) -> u64 {
+    transition (shift == 5u64) {
+        true -> {
+            (raw & 524287u64) << 5u64
+        },
+        false -> raw
+    }
+}
+
+public machine patch_branch_bytes(
+    template: @[u8],
+    tpl_len: u64,
+    field: u8,
+    field_offset: u32,
+    reference_offset: u32,
+    displacement: i64,
+    out_bytes: @mutable [u8]
+) -> u8
+    terminates?
+{
+    let geom: FieldGeometry = field_geometry(field);
+    let fv: FieldValueResult = compute_field_value(field, reference_offset, displacement);
+    transition (fv.status != PATCH_OK) {
+        true -> fv.status,
+        false -> {
+            let start: u64 = field_offset as u64;
+            transition (tpl_len > template.length || tpl_len > out_bytes.length || start > tpl_len || geom.width > tpl_len - start) {
+                true -> PATCH_ERR_FIELD_OUTSIDE_ENCODING,
+                false -> {
+                    let encoded: u64 = read_le_u64_width(template, start, geom.width);
+                    transition ((encoded & geom.mask) != 0u64) {
+                        true -> PATCH_ERR_NONZERO_TEMPLATE_FIELD,
+                        false -> {
+                            copy_bytes_loop(template, tpl_len, 0u64, out_bytes);
+                            let raw_bits: u64 = signed_to_low_bits(fv.value, geom.bits);
+                            let patched: u64 = encoded | (shift_field_bits(raw_bits, geom.shift) & geom.mask);
+                            write_le_u64_width(out_bytes, start, geom.width, patched);
+                            PATCH_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bytes_equal_range(
+    a: @[u8],
+    b: @[u8],
+    lo: u64,
+    hi: u64
+) -> bool
+    terminates?
+{
+    transition (lo >= hi) {
+        true -> true,
+        false -> {
+            transition (lo >= a.length || lo >= b.length || a[lo] != b[lo]) {
+                true -> false,
+                false -> bytes_equal_range(a, b, lo + 1u64, hi)
+            }
+        }
+    }
+}
+
+machine sign_extend_bits(
+    raw: u64,
+    bits: u64
+) -> i64 {
+    transition (bits == 8u64) {
+        true -> {
+            let v: u64 = raw & 255u64;
+            transition (v >= 128u64) {
+                true -> {
+                    (v as i64) - 256i64
+                },
+                false -> {
+                    v as i64
+                }
+            }
+        },
+        false -> {
+            transition (bits == 19u64) {
+                true -> {
+                    let v: u64 = raw & 524287u64;
+                    transition (v >= 262144u64) {
+                        true -> {
+                            (v as i64) - 524288i64
+                        },
+                        false -> {
+                            v as i64
+                        }
+                    }
+                },
+                false -> {
+                    transition (bits == 26u64) {
+                        true -> {
+                            let v: u64 = raw & 67108863u64;
+                            transition (v >= 33554432u64) {
+                                true -> {
+                                    (v as i64) - 67108864i64
+                                },
+                                false -> {
+                                    v as i64
+                                }
+                            }
+                        },
+                        false -> {
+                            let v: u64 = raw & 4294967295u64;
+                            transition (v >= 2147483648u64) {
+                                true -> {
+                                    (v as i64) - 4294967296i64
+                                },
+                                false -> {
+                                    v as i64
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_add_signed_u64(
+    base: u64,
+    delta: i64
+) -> ReadTargetResult {
+    transition (delta >= 0i64) {
+        true -> {
+            let d: u64 = delta as u64;
+            transition (d > 18446744073709551615u64 - base) {
+                true -> ReadTargetResult { ok: false, target: 0u64 },
+                false -> ReadTargetResult { ok: true, target: base + d }
+            }
+        },
+        false -> {
+            transition (delta < -4611686018427387904i64) {
+                true -> ReadTargetResult { ok: false, target: 0u64 },
+                false -> {
+                    let mag: u64 = (0i64 - delta) as u64;
+                    transition (mag > base) {
+                        true -> ReadTargetResult { ok: false, target: 0u64 },
+                        false -> ReadTargetResult { ok: true, target: base - mag }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read_branch_target(
+    template: @[u8],
+    bytes: @[u8],
+    len: u64,
+    field: u8,
+    field_offset: u32,
+    reference_offset: u32,
+    instruction_offset: u64,
+    arch: u8
+) -> ReadTargetResult
+    terminates?
+{
+    let geom: FieldGeometry = field_geometry(field);
+    let w: u64 = geom.width;
+    let start: u64 = field_offset as u64;
+    let valid_arch: bool = (arch == ARCH_X86_64 && (field == FIELD_RELATIVE8 || field == FIELD_RELATIVE32)) || (arch == ARCH_AARCH64 && (field == FIELD_AARCH64_CONDITIONAL19
+        || field == FIELD_AARCH64_BRANCH26));
+    transition (!valid_arch || w > 4u64 || len > template.length || len > bytes.length || w > len || start > len - w) {
+        true -> ReadTargetResult { ok: false, target: 0u64 },
+        false -> {
+            let end: u64 = start + w;
+            transition (!bytes_equal_range(template, bytes, 0u64, start) || !bytes_equal_range(template, bytes, end, len)) {
+                true -> ReadTargetResult { ok: false, target: 0u64 },
+                false -> {
+                    let tpl_word: u64 = read_le_u64_width(template, start, geom.width);
+                    let act_word: u64 = read_le_u64_width(bytes, start, geom.width);
+                    let inv_mask: u64 = 18446744073709551615u64 ^ geom.mask;
+                    transition ((act_word & inv_mask) != tpl_word) {
+                        true -> ReadTargetResult { ok: false, target: 0u64 },
+                        false -> {
+                            let shifted: u64 = transition_unshift(act_word & geom.mask, geom.shift);
+                            let signed_imm: i64 = sign_extend_bits(shifted, geom.bits);
+                            let disp: i64 = scale_displacement(signed_imm, geom.scale);
+                            let ref_u64: u64 = reference_offset as u64;
+                            transition (ref_u64 > 18446744073709551615u64 - instruction_offset) {
+                                true -> ReadTargetResult { ok: false, target: 0u64 },
+                                false -> checked_add_signed_u64(instruction_offset + ref_u64, disp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine transition_unshift(
+    masked: u64,
+    shift: u64
+) -> u64 {
+    transition (shift == 5u64) {
+        true -> {
+            masked >> 5u64
+        },
+        false -> masked
+    }
+}
+
+machine scale_displacement(
+    imm: i64,
+    scale: i64
+) -> i64 {
+    transition (scale == 4i64) {
+        true -> {
+            transition (imm < -1000000000i64 || imm > 1000000000i64) {
+                true -> 0i64,
+                false -> {
+                    imm * 4i64
+                }
+            }
+        },
+        false -> imm
+    }
+}

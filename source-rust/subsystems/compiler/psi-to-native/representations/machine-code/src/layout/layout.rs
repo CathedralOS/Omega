@@ -418,7 +418,12 @@ impl<Publication> BoundEncodingRequirements<Publication> {
             &program.context,
             Arc::clone(&program.frame),
         )?;
-        if self.subject != encoded {
+        if self.subject.contracts != encoded.contracts
+            || self.subject.target != encoded.target
+            || self.subject.physical != encoded.physical
+            || (!Arc::ptr_eq(&self.subject.frame, &encoded.frame)
+                && self.subject.frame != encoded.frame)
+        {
             return Err("bound body contracts differ from the encoded program or its frame");
         }
         if self.retain_original != original.is_some() {
@@ -463,7 +468,9 @@ impl<Contracts> EncodedBodyContracts<Contracts> {
         self,
         program: &ResolvedMachineProgram,
     ) -> Option<FramePlacementContracts<Contracts>> {
-        (self.frame == program.frame && self.context == program.context).then_some(self.placement)
+        ((Arc::ptr_eq(&self.frame, &program.frame) || self.frame == program.frame)
+            && (Arc::ptr_eq(&self.context, &program.context) || self.context == program.context))
+            .then_some(self.placement)
     }
 }
 

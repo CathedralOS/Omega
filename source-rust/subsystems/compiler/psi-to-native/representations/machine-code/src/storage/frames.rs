@@ -115,9 +115,9 @@ pub struct LocalStorageFrameSlot {
 }
 
 impl LocalStorageFrameSlot {
-    pub fn reserved_size_bytes(&self, abi_alignment_bytes: u16) -> u64 {
-        u64::from(self.size_bytes)
-            + u64::from(self.alignment_bytes.saturating_sub(abi_alignment_bytes))
+    #[inline]
+    pub const fn reserved_size_bytes(&self, abi_alignment_bytes: u16) -> u64 {
+        (self.size_bytes as u64) + (self.alignment_bytes.saturating_sub(abi_alignment_bytes) as u64)
     }
 }
 
