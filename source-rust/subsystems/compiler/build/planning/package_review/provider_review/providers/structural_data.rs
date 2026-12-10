@@ -7,7 +7,6 @@ use source_compiler::representations::source_state::data::DataDefinition;
 use source_compiler::representations::source_state::types::{
     DomainConstraintSubject, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
 };
-use std::collections::BTreeSet;
 use terminal_psi::{
     BoundaryStructuralResultDeclaration, StructuralMultiplicity, StructuralPathQualification,
     StructuralPathSegment, StructuralTypeShape,
@@ -185,14 +184,15 @@ fn expand_declared_domains(
     source: &source_compiler::representations::source_state::TypedTrees,
     roots: impl IntoIterator<Item = (symbols::SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
     private_owner: Option<PackageKeyIdentity>,
-    declared: &mut BTreeSet<(u32, u32, u32)>,
+    declared: &mut Vec<(u32, u32, u32)>,
 ) -> bool {
     let mut pending: Vec<_> = roots.into_iter().collect();
-    let mut visited = BTreeSet::new();
+    let mut visited: Vec<(u32, u32, u32)> = Vec::new();
     while let Some((symbol, identity)) = pending.pop() {
         let coordinate = (symbol.arena_index(), symbol.generation(), identity.0);
-        if !visited.insert(coordinate) {
-            continue;
+        match visited.binary_search(&coordinate) {
+            Ok(_) => continue,
+            Err(slot) => visited.insert(slot, coordinate),
         }
         let Some(definition) = source.domain_definition(symbol) else {
             return false;
@@ -221,13 +221,15 @@ fn expand_declared_domains(
         let Some(member) = source.domain_definition_for_instance(symbol, identity) else {
             return false;
         };
-        declared.insert(coordinate);
+        declared.push(coordinate);
         pending.extend(
             source_compiler::representations::source_state::domain::inherited_domain_applications(
                 source, member,
             ),
         );
     }
+    declared.sort_unstable();
+    declared.dedup();
     true
 }
 
@@ -277,12 +279,12 @@ pub(super) fn result_domains_retained(
         }
         current = *base_type;
     }
-    let mut declared = BTreeSet::new();
+    let mut declared = Vec::new();
     if !expand_declared_domains(source, roots, private_owner, &mut declared) {
         return false;
     }
     let origins = &accepted.closure().elaboration().domain_sources;
-    let mut published = BTreeSet::new();
+    let mut published = Vec::with_capacity(result.qualifications.len());
     for &id in &result.qualifications {
         let Some(origin) = accepted
             .module()
@@ -291,9 +293,11 @@ pub(super) fn result_domains_retained(
         else {
             return false;
         };
-        if !published.insert(origin.application.coordinates()) {
-            return false;
-        }
+        published.push(origin.application.coordinates());
+    }
+    published.sort_unstable();
+    if published.windows(2).any(|pair| pair[0] == pair[1]) {
+        return false;
     }
     declared == published
 }
@@ -378,7 +382,7 @@ pub(super) fn field_domains_retained(
         }
     }
     let origins = &accepted.closure().elaboration().domain_sources;
-    let mut pending = BTreeSet::new();
+    let mut pending = Vec::with_capacity(published.len());
     for row in published {
         let Some(origin) = accepted
             .module()
@@ -387,14 +391,20 @@ pub(super) fn field_domains_retained(
         else {
             return false;
         };
-        if !pending.insert((row.path.clone(), origin.application.coordinates())) {
-            return false;
-        }
+        pending.push((row.path.clone(), origin.application.coordinates()));
     }
+    pending.sort();
+    if pending.windows(2).any(|pair| pair[0] == pair[1]) {
+        return false;
+    }
+    let remaining = pending.len();
+    let consumed = vec![false; remaining];
     let mut fields = FieldDomains {
         accepted,
         private_owner,
         pending,
+        consumed,
+        remaining,
         path,
         active: IdSet::new(),
         empty: IdSet::new(),
@@ -408,19 +418,37 @@ pub(super) fn field_domains_retained(
     } else {
         fields.check_record(root)
     };
-    checked.is_some() && fields.pending.is_empty()
+    checked.is_some() && fields.remaining == 0
 }
 
 struct FieldDomains<'a> {
     accepted: &'a AcceptedTerminalSource,
     private_owner: Option<PackageKeyIdentity>,
-    pending: BTreeSet<(Vec<StructuralPathSegment>, (u32, u32, u32))>,
+    pending: Vec<(Vec<StructuralPathSegment>, (u32, u32, u32))>,
+    consumed: Vec<bool>,
+    remaining: usize,
     path: Vec<StructuralPathSegment>,
     active: IdSet<StructuralTypeId>,
     empty: IdSet<StructuralTypeId>,
 }
 
 impl FieldDomains<'_> {
+    fn consume_pending(&mut self, coordinate: (u32, u32, u32)) -> Option<()> {
+        let index = self
+            .pending
+            .binary_search_by(|(p, c)| {
+                p.as_slice()
+                    .cmp(self.path.as_slice())
+                    .then_with(|| c.cmp(&coordinate))
+            })
+            .ok()?;
+        if self.consumed[index] {
+            return None;
+        }
+        self.consumed[index] = true;
+        self.remaining -= 1;
+        Some(())
+    }
     fn check_record(&mut self, record: StructuralTypeId) -> Option<()> {
         if self.empty.contains(record) {
             return Some(());
@@ -563,7 +591,7 @@ impl FieldDomains<'_> {
             // Scalar predicates are accounted for with the primitive storage.
             return Some(());
         }
-        let mut expanded = BTreeSet::new();
+        let mut expanded = Vec::new();
         if !expand_declared_domains(
             source,
             memberships
@@ -575,9 +603,7 @@ impl FieldDomains<'_> {
             return None;
         }
         for coordinate in expanded {
-            self.pending
-                .remove(&(self.path.clone(), coordinate))
-                .then_some(())?;
+            self.consume_pending(coordinate)?;
         }
         if matches!(shape, StructuralTypeShape::PrimitiveScalar(_)) {
             return Some(());
@@ -641,7 +667,7 @@ impl FieldDomains<'_> {
                 _ => break,
             }
         }
-        let mut expanded = BTreeSet::new();
+        let mut expanded = Vec::new();
         if !expand_declared_domains(
             source,
             memberships
@@ -653,9 +679,7 @@ impl FieldDomains<'_> {
             return None;
         }
         for coordinate in expanded {
-            self.pending
-                .remove(&(self.path.clone(), coordinate))
-                .then_some(())?;
+            self.consume_pending(coordinate)?;
         }
         Some(())
     }

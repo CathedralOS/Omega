@@ -183,17 +183,19 @@ impl PolicySource<'_> {
             source, receiver,
         )
         .map_err(|diagnostic| vec![diagnostic])?;
-        let mut signatures = std::collections::HashMap::new();
+        let mut signatures = Vec::new();
         for declaring in &declaring_scopes {
             for signature in source.trait_machine_signatures(declaring.declaration) {
-                if signatures
-                    .insert(signature.symbol, (declaring, signature))
-                    .is_some()
-                {
-                    return Err(unavailable("the unique declared provider requirement"));
+                let key = symbol_key(signature.symbol);
+                match signatures.binary_search_by_key(&key, |&(k, _, _, _)| k) {
+                    Ok(_) => {
+                        return Err(unavailable("the unique declared provider requirement"));
+                    }
+                    Err(slot) => signatures.insert(slot, (key, declaring, signature, true)),
                 }
             }
         }
+        let mut remaining_signatures = signatures.len();
         if receiver_identity
             .application
             .as_ref()
@@ -294,21 +296,23 @@ impl PolicySource<'_> {
                     if !canonical.contains("$T") {
                         return Err(unavailable("one selected row for the exact service method"));
                     }
-                    let omitted_symbol = signatures
+                    let omitted_idx = signatures
                         .iter()
-                        .find_map(|(&symbol, (declaring, signature))| {
+                        .position(|&(_, declaring, signature, active)| {
+                            if !active {
+                                return false;
+                            }
                             let owner = declaring.declaration;
-                            (source.trait_requirement_callable_identity_text(owner, signature)
+                            source.trait_requirement_callable_identity_text(owner, signature)
                                 == canonical
                                 && source.trait_declaration_path(owner) == method.requirement_owner
                                 && source.symbols.symbol_package_identity(owner.symbol)
-                                    == method.requirement_owner_package_identity)
-                                .then_some(symbol)
+                                    == method.requirement_owner_package_identity
                         })
                         .ok_or_else(|| unavailable("a single declared service requirement"))?;
-                    let (_, signature) = signatures
-                        .remove(&omitted_symbol)
-                        .ok_or_else(|| unavailable("a single declared service requirement"))?;
+                    signatures[omitted_idx].3 = false;
+                    remaining_signatures -= 1;
+                    let signature = signatures[omitted_idx].2;
                     let has_required_instance = module
                         .interfaces
                         .provider_instance_requirements
@@ -351,10 +355,12 @@ impl PolicySource<'_> {
                     .ok_or_else(|| unavailable("the accepted requirement's source declaration"))?;
                 let application = source.closed_requirement_application(*original);
                 let template = application.map_or(*original, |closed| closed.template);
-                let (declaring, signature) = signatures
-                    .get(&template)
-                    .copied()
+                let sig_idx = signatures
+                    .binary_search_by_key(&symbol_key(template), |&(k, _, _, _)| k)
+                    .ok()
+                    .filter(|&slot| signatures[slot].3)
                     .ok_or_else(|| unavailable("a single declared service requirement"))?;
+                let (declaring, signature) = (signatures[sig_idx].1, signatures[sig_idx].2);
                 if retired.is_some_and(|known| known != template) {
                     return Err(unavailable("a single declared service requirement"));
                 }
@@ -449,11 +455,17 @@ impl PolicySource<'_> {
                     "one complete checked installation for the selected provider",
                 ));
             };
-            signatures.remove(&template);
+            if let Ok(sig_idx) =
+                signatures.binary_search_by_key(&symbol_key(template), |&(k, _, _, _)| k)
+                && signatures[sig_idx].3
+            {
+                signatures[sig_idx].3 = false;
+                remaining_signatures -= 1;
+            }
             projected_methods.push(projected);
             rows.push(row);
         }
-        if !signatures.is_empty() || projected_methods.len() != provider_rows.len() {
+        if remaining_signatures != 0 || projected_methods.len() != provider_rows.len() {
             return Err(unavailable("one selected row for the exact service method"));
         }
         Ok(PreparedProvider {

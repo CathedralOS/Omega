@@ -46,12 +46,11 @@ impl ReviewedProviders {
         traits: &[PackagePolicyTraitShape],
         unsafe_services: &[ServiceId],
     ) -> Result<(), Vec<Diagnostic>> {
-        use std::collections::{BTreeMap, BTreeSet};
         let signatures = traits
             .iter()
             .chain(&self.public_traits)
             .flat_map(|declaration| &declaration.requirements);
-        let mut referenced: BTreeSet<_> = callables
+        let mut referenced: Vec<_> = callables
             .iter()
             .chain(&self.callables)
             .filter(|callable| callable.role != PackagePolicyCallableRole::Build)
@@ -66,13 +65,18 @@ impl ReviewedProviders {
                     .filter_map(PackageReviewSynchronousInvocation::service),
             );
         }
-        let mut applications = BTreeMap::new();
+        referenced.sort_unstable();
+        referenced.dedup();
+        let mut applications: Vec<(
+            &review_evidence::record::PackageReviewServiceIdentity,
+            Option<ServiceId>,
+        )> = Vec::new();
         for ReviewedService { id, identity, .. } in declarations.services {
-            if referenced.contains(identity) {
-                applications
-                    .entry(identity)
-                    .and_modify(|id| *id = None)
-                    .or_insert(Some(*id));
+            if referenced.binary_search(&identity).is_ok() {
+                match applications.binary_search_by(|entry| entry.0.cmp(identity)) {
+                    Ok(slot) => applications[slot].1 = None,
+                    Err(slot) => applications.insert(slot, (identity, Some(*id))),
+                }
             }
         }
         let module = declarations.accepted.module();
@@ -88,12 +92,14 @@ impl ReviewedProviders {
                     .any(|contract| contract.schema_application == service.identity)
             })
             .map(|service| service.id);
-        let cited: BTreeSet<_> = applications
-            .into_values()
-            .flatten()
+        let mut cited: Vec<ServiceId> = applications
+            .into_iter()
+            .filter_map(|(_, id)| id)
             .chain(unsafe_services.iter().copied())
             .chain(entry_contract_services)
             .collect();
+        cited.sort_unstable();
+        cited.dedup();
         for ReviewedService {
             id: service,
             owner,
@@ -107,7 +113,7 @@ impl ReviewedProviders {
                     .is_ok();
             if self.services.binary_search(service).is_err()
                 && !declared_slot
-                && !cited.contains(service)
+                && cited.binary_search(service).is_err()
             {
                 return Err(unavailable(format!(
                     "the checked service inventory for {}",

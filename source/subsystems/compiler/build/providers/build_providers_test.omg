@@ -9,6 +9,7 @@ use evaluated_bindings.omg as eb;
 use plans.omg as pl;
 use service_schemas.omg as ss;
 use selections.omg as sel;
+use review_index.omg as ri;
 
 const DECL_CONSOLE: [u8; 7] = "Console";
 const DECL_FS: [u8; 10] = "Filesystem";
@@ -665,4 +666,79 @@ public machine test_provider_plan_digests_report_fingerprint_and_selection_order
     |pl|::encode_provider_binding_full(@mutable bufs.enc, @imp_b);
     let db: [u8; 32] = |dde|::dde_finish(@bufs.enc);
     require_true(!|acc|::digest32_eq(@da[..], @db[..]));
+}
+
+public machine test_provider_review_indexed_lookups(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    // Touch bufs to keep test fixture signature uniform.
+    bufs.plan_a.row_count = 0u64;
+
+    // 1. Omitted generic method admission mirrors `preparation.rs`.
+    require_true(|ri|::may_omit_unreached_generic_method(true, true, false, false));
+    require_true(!|ri|::may_omit_unreached_generic_method(false, true, false, false));
+    require_true(!|ri|::may_omit_unreached_generic_method(true, false, false, false));
+    require_true(!|ri|::may_omit_unreached_generic_method(true, true, true, false));
+    require_true(!|ri|::may_omit_unreached_generic_method(true, true, false, true));
+
+    // 2. Sorted PendingFieldDomain binary search and single-use consumption.
+    let pending: [|ri|::PendingFieldDomain; 3] = [
+        |ri|::PendingFieldDomain {
+            path_tag: 10u64,
+            coordinate: |ri|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 2u32 }
+        },
+        |ri|::PendingFieldDomain {
+            path_tag: 10u64,
+            coordinate: |ri|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 5u32 }
+        },
+        |ri|::PendingFieldDomain {
+            path_tag: 20u64,
+            coordinate: |ri|::DomainCoordinate { arena_index: 3u32, generation: 1u32, semantic_id: 1u32 }
+        }
+    ];
+    mutable consumed: [bool; 3] = [false, false, false];
+    let target_mid: |ri|::PendingFieldDomain = pending[1u64];
+    let target_miss: |ri|::PendingFieldDomain = |ri|::PendingFieldDomain {
+        path_tag: 15u64,
+        coordinate: |ri|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 2u32 }
+    };
+    // First consumption succeeds; second consumption of the same entry is refused; missing entry is refused.
+    require_true(|ri|::consume_pending_field_domain(@pending[..], @mutable consumed[..], target_mid));
+    require_true(consumed[1u64] && !consumed[0u64] && !consumed[2u64]);
+    require_true(!|ri|::consume_pending_field_domain(@pending[..], @mutable consumed[..], target_mid));
+    require_true(!|ri|::consume_pending_field_domain(@pending[..], @mutable consumed[..], target_miss));
+    require_true(|ri|::consume_pending_field_domain(@pending[..], @mutable consumed[..], pending[0u64]));
+    require_true(|ri|::consume_pending_field_domain(@pending[..], @mutable consumed[..], pending[2u64]));
+    require_true(consumed[0u64] && consumed[1u64] && consumed[2u64]);
+
+    // 3. Sorted callback binder lookup mirrors `calling.rs`.
+    let binders: [|ri|::CallbackBinderEntry; 3] = [
+        |ri|::CallbackBinderEntry { binder_id: 7u32, binder_index: 2u32 },
+        |ri|::CallbackBinderEntry { binder_id: 14u32, binder_index: 0u32 },
+        |ri|::CallbackBinderEntry { binder_id: 21u32, binder_index: 1u32 }
+    ];
+    let b_hit: |ri|::OptU32 = |ri|::lookup_callback_binder(@binders[..], 14u32);
+    require_true(b_hit.found && b_hit.value == 0u32);
+    let b_miss: |ri|::OptU32 = |ri|::lookup_callback_binder(@binders[..], 15u32);
+    require_true(!b_miss.found);
+
+    // 4. Unique service application lookup collapses ambiguous duplicates (mirrors `providers.rs`).
+    let apps: [|ri|::ServiceApplicationEntry; 4] = [
+        |ri|::ServiceApplicationEntry { identity_tag: 100u64, service_id: 1u32 },
+        |ri|::ServiceApplicationEntry { identity_tag: 200u64, service_id: 2u32 },
+        |ri|::ServiceApplicationEntry { identity_tag: 200u64, service_id: 3u32 },
+        |ri|::ServiceApplicationEntry { identity_tag: 300u64, service_id: 4u32 }
+    ];
+    let s_unique: |ri|::OptU32 = |ri|::lookup_unique_service_application(@apps[..], 100u64);
+    require_true(s_unique.found && s_unique.value == 1u32);
+    let s_ambig: |ri|::OptU32 = |ri|::lookup_unique_service_application(@apps[..], 200u64);
+    require_true(!s_ambig.found);
+    let s_last: |ri|::OptU32 = |ri|::lookup_unique_service_application(@apps[..], 300u64);
+    require_true(s_last.found && s_last.value == 4u32);
+    let s_none: |ri|::OptU32 = |ri|::lookup_unique_service_application(@apps[..], 250u64);
+    require_true(!s_none.found);
 }
