@@ -109,7 +109,7 @@ fn contains_any_inductive(arena: &TermArena, root: TermHandle, base: u32, num_mu
 
 fn unwind_app(arena: &TermArena, mut term: TermHandle) -> (TermHandle, Vec<TermHandle>) {
     let mut args = Vec::new();
-    while let Term::Apply { function, argument } = arena.get(term) {
+    while let Term::Apply { function, argument } = *arena.node(term) {
         args.push(argument);
         term = function;
     }
@@ -136,12 +136,13 @@ fn check_inductive_head(
     let Term::Constant {
         declaration,
         levels,
-    } = arena.get(head)
+    } = arena.node(head)
     else {
         return Err(wrong_head_error);
     };
+    let declaration = *declaration;
     let end = base.saturating_add(num_mutual);
-    if declaration < base || declaration >= end || !levels_match_identity(&levels, level_arity) {
+    if declaration < base || declaration >= end || !levels_match_identity(levels, level_arity) {
         return Err(wrong_head_error);
     }
     let matched_m = (declaration - base) as usize;
@@ -157,7 +158,7 @@ fn check_inductive_head(
     for (p, &arg) in args[..num_params].iter().enumerate() {
         let expected_var = (depth_after_params + (num_params - 1 - p)) as u32;
         let arg_whnf = weak_head_normalize(arena, signature, arg, budget)?;
-        if arena.get(arg_whnf) != Term::Variable(expected_var) {
+        if !matches!(arena.node(arg_whnf), Term::Variable(v) if *v == expected_var) {
             return Err(CoreError::InductiveParameterMismatch);
         }
     }
@@ -227,8 +228,10 @@ pub(crate) fn check_inductive_block(
             let mut current = inductive_decl.ty;
             loop {
                 let head = weak_head_normalize(arena, ctx.signature(), current, budget)?;
-                match arena.get(head) {
+                match arena.node(head) {
                     Term::Pi { domain, codomain } => {
+                        let domain = *domain;
+                        let codomain = *codomain;
                         binders.push(domain);
                         ctx = ctx.extend(domain);
                         current = codomain;
@@ -237,6 +240,7 @@ pub(crate) fn check_inductive_block(
                         if binders.len() < np {
                             return Err(CoreError::InductiveParameterMismatch);
                         }
+                        let level = level.clone();
                         let index_types = binders.split_off(np);
                         return Ok((binders, index_types, level));
                     }
@@ -328,7 +332,7 @@ pub(crate) fn check_inductive_block(
             let mut current = ctor_decl.ty;
             for &expected_param in &param_types {
                 let head = weak_head_normalize(arena, ctx.signature(), current, budget)?;
-                let Term::Pi { domain, codomain } = arena.get(head) else {
+                let Term::Pi { domain, codomain } = *arena.node(head) else {
                     return Err(CoreError::InductiveParameterMismatch);
                 };
                 let param_sort = infer_sort(arena, &ctx, expected_param, budget)?;
@@ -354,7 +358,7 @@ pub(crate) fn check_inductive_block(
             let mut recursive_fields = Vec::new();
             loop {
                 let head = weak_head_normalize(arena, ctx.signature(), current, budget)?;
-                let Term::Pi { domain, codomain } = arena.get(head) else {
+                let Term::Pi { domain, codomain } = *arena.node(head) else {
                     let (_, output_indices) = check_inductive_head(
                         arena,
                         ctx.signature(),
@@ -379,7 +383,7 @@ pub(crate) fn check_inductive_block(
 
                 // Universe predicativity check: field sort level must be <= level(I_{target_m}).
                 let field_sort = infer_sort(arena, &ctx, domain, budget)?;
-                if !level_leq(&field_sort.level(), target_level) {
+                if !level_leq(field_sort.level_ref(), target_level) {
                     return Err(CoreError::InductiveUniverseViolation);
                 }
 
@@ -395,7 +399,7 @@ pub(crate) fn check_inductive_block(
                         if let Term::Pi {
                             domain: arg_dom,
                             codomain: arg_cod,
-                        } = arena.get(fh)
+                        } = *arena.node(fh)
                         {
                             if contains_any_inductive(arena, arg_dom, base, num_mutual) {
                                 return Err(CoreError::NonStrictlyPositiveOccurrence);
@@ -751,15 +755,33 @@ pub(crate) fn match_constructor(
     recursor: &RecursorInfo,
     major_whnf: TermHandle,
 ) -> Option<(usize, Vec<TermHandle>)> {
-    let (head, args) = unwind_app(arena, major_whnf);
-    let Term::Constant { declaration, .. } = arena.get(head) else {
+    let mut head = major_whnf;
+    let mut arg_count = 0usize;
+    while let Term::Apply { function, .. } = *arena.node(head) {
+        arg_count += 1;
+        head = function;
+    }
+    let Term::Constant { declaration, .. } = *arena.node(head) else {
         return None;
     };
     let cinfo = signature.get_constructor(declaration)?;
-    if cinfo.inductive != recursor.inductive || args.len() != cinfo.num_params + cinfo.num_fields {
+    if cinfo.inductive != recursor.inductive || arg_count != cinfo.num_params + cinfo.num_fields {
         return None;
     }
-    Some((cinfo.constructor_index, args[cinfo.num_params..].to_vec()))
+    if cinfo.num_fields == 0 {
+        return Some((cinfo.constructor_index, Vec::new()));
+    }
+    let mut fields = Vec::with_capacity(cinfo.num_fields);
+    let mut cur = major_whnf;
+    for _ in 0..cinfo.num_fields {
+        let Term::Apply { function, argument } = *arena.node(cur) else {
+            unreachable!("verified application spine length");
+        };
+        fields.push(argument);
+        cur = function;
+    }
+    fields.reverse();
+    Some((cinfo.constructor_index, fields))
 }
 
 fn instantiate_under(
@@ -784,7 +806,7 @@ fn instantiate_under(
     }
     let mut result = instantiate(arena, wrapped, arguments);
     for _ in 0..depth {
-        let Term::Lambda { body, .. } = arena.get(result) else {
+        let Term::Lambda { body, .. } = *arena.node(result) else {
             unreachable!("instantiate preserves outer lambda binders");
         };
         result = body;
@@ -822,9 +844,25 @@ pub(crate) fn reduce_recursor(
         });
     }
 
-    let mut target_prefixes: Vec<Option<TermHandle>> = vec![None; nm];
+    if rule.recursive_fields.is_empty() {
+        return Ok(result);
+    }
+
+    const INLINE_MUTUAL: usize = 4;
+    let mut inline_prefixes = [None; INLINE_MUTUAL];
+    let mut spilled_prefixes = if nm > INLINE_MUTUAL {
+        vec![None; nm]
+    } else {
+        Vec::new()
+    };
+    let target_prefixes: &mut [Option<TermHandle>] = if nm <= INLINE_MUTUAL {
+        &mut inline_prefixes[..nm]
+    } else {
+        &mut spilled_prefixes
+    };
     target_prefixes[(recursor.inductive - recursor.block_base) as usize] = rec_prefix;
 
+    let mut subst_args: Vec<TermHandle> = Vec::new();
     for rec_field in &rule.recursive_fields {
         let j = rec_field.field_index;
         let r = rec_field.arg_binders.len();
@@ -849,11 +887,19 @@ pub(crate) fn reduce_recursor(
             }
         };
 
-        let mut subst_args = Vec::with_capacity(np + j);
-        subst_args.extend_from_slice(params);
-        subst_args.extend_from_slice(&ctor_fields[..j]);
+        let needs_subst = !rec_field.index_args.is_empty() || !rec_field.arg_binders.is_empty();
+        if needs_subst {
+            subst_args.clear();
+            subst_args.reserve(np + j);
+            subst_args.extend_from_slice(params);
+            subst_args.extend_from_slice(&ctor_fields[..j]);
+        }
 
-        let mut ih = shift(arena, base_prefix, 0, r as u32);
+        let mut ih = if r == 0 {
+            base_prefix
+        } else {
+            shift(arena, base_prefix, 0, r as u32)
+        };
         for &idx_template in &rec_field.index_args {
             let leveled =
                 instantiate_levels(arena, idx_template, inductive_levels).map_err(|index| {
@@ -868,7 +914,11 @@ pub(crate) fn reduce_recursor(
                 argument: inst_idx,
             });
         }
-        let mut child = shift(arena, field_val, 0, r as u32);
+        let mut child = if r == 0 {
+            field_val
+        } else {
+            shift(arena, field_val, 0, r as u32)
+        };
         for m in 0..r {
             let x_var = arena.insert(Term::Variable((r - 1 - m) as u32));
             child = arena.insert(Term::Apply {
@@ -949,7 +999,7 @@ pub fn declare_mutual_inductive_family(
     for (m, &ind_ty) in inductive_tys.iter().enumerate() {
         let mut binders = Vec::new();
         let mut cur = ind_ty;
-        while let Term::Pi { domain, codomain } = arena.get(cur) {
+        while let Term::Pi { domain, codomain } = *arena.node(cur) {
             binders.push(domain);
             cur = codomain;
         }
@@ -966,13 +1016,13 @@ pub fn declare_mutual_inductive_family(
     for &(target_inductive, ctor_ty) in constructors {
         let mut cur = ctor_ty;
         for _ in 0..split {
-            if let Term::Pi { codomain, .. } = arena.get(cur) {
+            if let Term::Pi { codomain, .. } = *arena.node(cur) {
                 cur = codomain;
             }
         }
         let mut field_types = Vec::new();
         let mut recursive_fields = Vec::new();
-        while let Term::Pi { domain, codomain } = arena.get(cur) {
+        while let Term::Pi { domain, codomain } = *arena.node(cur) {
             let field_index = field_types.len();
             if contains_any_inductive(arena, domain, base, nm as u32) {
                 let mut arg_binders = Vec::new();
@@ -980,13 +1030,13 @@ pub fn declare_mutual_inductive_family(
                 while let Term::Pi {
                     domain: ad,
                     codomain: ac,
-                } = arena.get(fcur)
+                } = *arena.node(fcur)
                 {
                     arg_binders.push(ad);
                     fcur = ac;
                 }
                 let (head, args) = unwind_app(arena, fcur);
-                let rec_m = match arena.get(head) {
+                let rec_m = match *arena.node(head) {
                     Term::Constant { declaration, .. }
                         if declaration >= base && declaration < base + nm as u32 =>
                     {

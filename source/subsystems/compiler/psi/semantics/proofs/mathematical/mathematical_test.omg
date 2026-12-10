@@ -1,5 +1,6 @@
 use levels.omg as lv;
 use terms_and_whnf.omg as tw;
+use inductive.omg as ind;
 
 public trait PsiMathematicalKernelTests {
     machine run()
@@ -451,4 +452,324 @@ public machine test_assumption_closure_and_binding_position()
     let bp3: |tw|::BindingPositionResult = |tw|::context_binding_position(4u64, 3u32);
     require_true(bp3.found && bp3.position == 0u64 && bp3.distance == 4u32);
     require_true(!|tw|::context_binding_position(4u64, 4u32).found);
+}
+
+public machine test_inductive_head_match_and_iota_reduction()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable arena: [|tw|::TermNode; 64];
+    zero_terms(@mutable arena[..], 0u64);
+    mutable len: u32 = 0u32;
+
+    // Inductive block at base=10: I_0 = List (decl 10), C_0 = nil (decl 11), C_1 = cons (decl 12), rec (decl 13).
+    let list_ty: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 10u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = list_ty.next_len;
+    let nil_c: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 11u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = nil_c.next_len;
+    let cons_c: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 12u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = cons_c.next_len;
+    let two: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = two.next_len;
+    let z: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ZERO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = z.next_len;
+    let o: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ONE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = o.next_len;
+    let v2: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
+            payload: 2u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = v2.next_len;
+
+    // Inductive head: List v2 (1 param at depth_after=2, 0 indices) -> valid!
+    let list_v2: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: list_ty.handle,
+            c1: v2.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = list_v2.next_len;
+    let idx_counts_0: [u32; 1] = [0u32];
+    mutable out_idx: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let ok_head: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape(
+        @arena[..],
+        len,
+        list_v2.handle,
+        10u32,
+        1u32,
+        true,
+        0u32,
+        @idx_counts_0[..],
+        1u32,
+        2u32,
+        @mutable out_idx[..]
+    );
+    require_true(ok_head.status == |ind|::IND_OK && ok_head.mutual_index == 0u32 && ok_head.index_count == 0u64);
+
+    // Non-strictly-positive index (List v2 (List v2)) is refused when index_counts = [1].
+    let bad_indexed: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: list_v2.handle,
+            c1: list_v2.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = bad_indexed.next_len;
+    let idx_counts_1: [u32; 1] = [1u32];
+    let bad_head: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape(
+        @arena[..],
+        len,
+        bad_indexed.handle,
+        10u32,
+        1u32,
+        true,
+        0u32,
+        @idx_counts_1[..],
+        1u32,
+        2u32,
+        @mutable out_idx[..]
+    );
+    require_true(bad_head.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
+
+    // Head-first constructor matching: `cons Two TwoZero (nil Two)` -> ctor 1 with fields `[TwoZero, nil Two]`.
+    let nil_two: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: nil_c.handle,
+            c1: two.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = nil_two.next_len;
+    let cons_1: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: cons_c.handle,
+            c1: two.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = cons_1.next_len;
+    let cons_2: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: cons_1.handle,
+            c1: z.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = cons_2.next_len;
+    let cons_3: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: cons_2.handle,
+            c1: nil_two.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = cons_3.next_len;
+
+    let ctors: [|ind|::ConstructorInfo; 2] = [
+        |ind|::ConstructorInfo {
+            decl_id: 11u32,
+            inductive: 10u32,
+            constructor_index: 0u32,
+            num_params: 1u32,
+            num_fields: 0u32
+        },
+        |ind|::ConstructorInfo {
+            decl_id: 12u32,
+            inductive: 10u32,
+            constructor_index: 1u32,
+            num_params: 1u32,
+            num_fields: 2u32
+        }
+    ];
+    let rec_info: |ind|::RecursorInfo = |ind|::RecursorInfo {
+        inductive: 10u32,
+        block_base: 10u32,
+        num_mutual: 1u32,
+        inductive_level_arity: 0u32,
+        num_params: 1u32,
+        num_indices: 0u32,
+        num_minors: 2u32
+    };
+    require_true(|ind|::recursor_total_args(rec_info) == 5u64);
+
+    mutable fields: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let m_nil: |ind|::MatchCtorResult = |ind|::match_constructor(@arena[..], len, @ctors[..], rec_info, nil_two.handle, @mutable fields[..]);
+    require_true(m_nil.matched && m_nil.constructor_index == 0u32 && m_nil.field_count == 0u64);
+
+    let m_cons: |ind|::MatchCtorResult = |ind|::match_constructor(@arena[..], len, @ctors[..], rec_info, cons_3.handle, @mutable fields[..]);
+    require_true(m_cons.matched && m_cons.constructor_index == 1u32 && m_cons.field_count == 2u64);
+    require_true(fields[0] == z.handle && fields[1] == nil_two.handle);
+
+    // Neutral term does not match any constructor.
+    require_true(!|ind|::match_constructor(@arena[..], len, @ctors[..], rec_info, v2.handle, @mutable fields[..]).matched);
+
+    // 1-step iota reduction on `cons`: `minor_cons z (nil Two) (rec_prefix (nil Two))`.
+    let minor_nil: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 20u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = minor_nil.next_len;
+    let minor_cons: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 21u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = minor_cons.next_len;
+    let rec_prefix: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 22u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = rec_prefix.next_len;
+
+    let minors: [u32; 2] = [minor_nil.handle, minor_cons.handle];
+    let rec_fields_cons: [u32; 1] = [1u32];
+    let red: |tw|::TermOpResult = |ind|::reduce_recursor_first_order(
+        @mutable arena[..],
+        len,
+        @minors[..],
+        rec_prefix.handle,
+        1u32,
+        @fields[0u64..2u64],
+        @rec_fields_cons[..]
+    );
+    require_true(red.status == |tw|::KERNEL_OK);
+    len = red.next_len;
+
+    mutable red_args: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let unw_red: |ind|::UnwindResult = |ind|::unwind_app(@arena[..], len, red.handle, @mutable red_args[..]);
+    require_true(unw_red.ok && unw_red.head == minor_cons.handle && unw_red.arg_count == 3u64);
+    require_true(red_args[0] == z.handle && red_args[1] == nil_two.handle);
+    // 3rd argument is `rec_prefix (nil Two)`.
+    let ih_h: u64 = red_args[2] as u64;
+    require_true(ih_h < 64u64 && arena[ih_h].tag == |tw|::TERM_APPLY && arena[ih_h].c0 == rec_prefix.handle && arena[ih_h].c1 == nil_two.handle);
+    require_true(o.handle != z.handle);
 }
