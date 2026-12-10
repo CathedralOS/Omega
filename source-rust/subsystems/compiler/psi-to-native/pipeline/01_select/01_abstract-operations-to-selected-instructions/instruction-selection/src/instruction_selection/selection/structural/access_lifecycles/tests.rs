@@ -94,6 +94,7 @@ pub(crate) fn with_builder(
         conversion_alias_plan: Default::default(),
         available_addresses: Default::default(),
         branch_compare_inverted: false,
+        static_branch_result: None,
     };
     let row = LegalizedScalarInstruction {
         operation: OperationId::new(71).unwrap(),

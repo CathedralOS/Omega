@@ -103,6 +103,61 @@ impl ValueRange {
         Some((64 - max_u64.leading_zeros()) as u8)
     }
 
+    /// Returns the singleton interval `[v, v]` for a constant representable in `i128`.
+    pub const fn from_constant(value: IntegerValue) -> Option<Self> {
+        match value {
+            IntegerValue::Signed(v) => Some(Self { min: v, max: v }),
+            IntegerValue::Unsigned(v) if v <= i128::MAX as u128 => {
+                let v = v as i128;
+                Some(Self { min: v, max: v })
+            }
+            IntegerValue::Unsigned(_) => None,
+        }
+    }
+
+    /// True when every value in the proved interval is non-negative (`min >= 0`).
+    pub const fn is_non_negative(self) -> bool {
+        self.min >= 0
+    }
+
+    /// Statically decides `self == other` when the two intervals are either
+    /// identical singletons (`Some(true)`) or disjoint (`Some(false)`).
+    pub const fn compare_equal(self, other: Self) -> Option<bool> {
+        if self.min == self.max && other.min == other.max && self.min == other.min {
+            Some(true)
+        } else if self.max < other.min || other.max < self.min {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Statically decides `self < other` when every element of `self` is strictly
+    /// less than every element of `other` (`Some(true)`), or every element of `self`
+    /// is at least every element of `other` (`Some(false)`).
+    pub const fn compare_less_than(self, other: Self) -> Option<bool> {
+        if self.max < other.min {
+            Some(true)
+        } else if self.min >= other.max {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Statically decides `self <= other` when every element of `self` is at most
+    /// every element of `other` (`Some(true)`), or every element of `self` is strictly
+    /// greater than every element of `other` (`Some(false)`).
+    pub const fn compare_less_or_equal(self, other: Self) -> Option<bool> {
+        if self.max <= other.min {
+            Some(true)
+        } else if self.min > other.max {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
     /// Minimum two's-complement signed bit width `sb` in `1..=64` such that every
     /// `v` in `[min, max]` fits in `i{sb}`. Returns `None` if outside `i64`.
     pub const fn signed_bit_width(self) -> Option<u8> {
@@ -601,5 +656,30 @@ mod tests {
         ]);
         apply_proposition(&prop, &mut bounds);
         assert_eq!(bounds[0].1, None);
+    }
+
+    #[test]
+    fn value_range_comparison_and_non_negative_helpers() {
+        let zero = ValueRange::from_constant(IntegerValue::Signed(0)).unwrap();
+        let byte = ValueRange::new(0, 255).unwrap();
+        let signed = ValueRange::new(-10, 255).unwrap();
+        let high = ValueRange::new(256, 512).unwrap();
+
+        assert!(byte.is_non_negative());
+        assert!(zero.is_non_negative());
+        assert!(!signed.is_non_negative());
+
+        assert_eq!(byte.compare_less_than(zero), Some(false));
+        assert_eq!(zero.compare_less_or_equal(byte), Some(true));
+        assert_eq!(signed.compare_less_than(zero), None);
+        assert_eq!(zero.compare_less_or_equal(signed), None);
+
+        let c255 = ValueRange::from_constant(IntegerValue::Signed(255)).unwrap();
+        assert_eq!(c255.compare_less_than(byte), Some(false));
+        assert_eq!(byte.compare_less_or_equal(c255), Some(true));
+        assert_eq!(byte.compare_less_than(high), Some(true));
+        assert_eq!(byte.compare_equal(high), Some(false));
+        assert_eq!(zero.compare_equal(zero), Some(true));
+        assert_eq!(byte.compare_equal(c255), None);
     }
 }

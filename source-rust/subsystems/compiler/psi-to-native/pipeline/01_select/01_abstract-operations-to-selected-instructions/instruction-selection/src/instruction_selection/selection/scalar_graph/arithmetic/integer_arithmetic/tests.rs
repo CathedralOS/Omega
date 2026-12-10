@@ -1255,3 +1255,382 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
     );
     assert!(!analyzed.is_folded_constant(OperationId::new(15).unwrap()));
 }
+
+#[test]
+fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
+    use legalized_operations::LegalizedExactIntegerOperator;
+    use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
+    use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
+
+    let i64_type =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap());
+    let i32_type =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 32).unwrap());
+    let bool_type = ClosedScalarType::Boolean;
+
+    let v_nonneg = ValueId::new(1).unwrap();
+    let v_signed = ValueId::new(2).unwrap();
+    let v_nonneg32 = ValueId::new(3).unwrap();
+    let v_clamped = ValueId::new(4).unwrap();
+    let v_high = ValueId::new(5).unwrap();
+
+    let v_c8_a = ValueId::new(10).unwrap();
+    let v_sdiv_pos = ValueId::new(11).unwrap();
+    let v_c8_b = ValueId::new(12).unwrap();
+    let v_sdiv_neg = ValueId::new(13).unwrap();
+    let v_c8_c = ValueId::new(14).unwrap();
+    let v_srem_pos = ValueId::new(15).unwrap();
+    let v_c8_d = ValueId::new(16).unwrap();
+    let v_srem_neg = ValueId::new(17).unwrap();
+    let v_c4_a = ValueId::new(18).unwrap();
+    let v_wdiv32_pos = ValueId::new(19).unwrap();
+    let v_c4_b = ValueId::new(20).unwrap();
+    let v_wrem32_pos = ValueId::new(21).unwrap();
+
+    let v_c0_a = ValueId::new(22).unwrap();
+    let v_cmp_lt0_pos = ValueId::new(23).unwrap();
+    let v_c255_a = ValueId::new(24).unwrap();
+    let v_cmp_gt255_pos = ValueId::new(25).unwrap();
+    let v_c0_b = ValueId::new(26).unwrap();
+    let v_cmp_ge0_pos = ValueId::new(27).unwrap();
+    let v_c0_c = ValueId::new(28).unwrap();
+    let v_cmp_lt0_neg = ValueId::new(29).unwrap();
+    let v_c100 = ValueId::new(30).unwrap();
+    let v_cmp_mid_neg = ValueId::new(31).unwrap();
+    let v_cmp_ranged_pos = ValueId::new(32).unwrap();
+
+    let ob = ObligationId::new(1).unwrap();
+    let fact = optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(
+        b"proved-value-ranges-test-fact",
+    );
+
+    let instructions = vec![
+        // 0..=1: sdiv_nonneg = v_nonneg / 8
+        inst(
+            10,
+            Some(def(10, i64_type)),
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(8)),
+        ),
+        inst(
+            11,
+            Some(def(11, i64_type)),
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Divide,
+                left: v_nonneg,
+                right: v_c8_a,
+                obligation: ob,
+                accepted_fact: fact,
+            },
+        ),
+        // 2..=3: sdiv_signed = v_signed / 8 (negative twin)
+        inst(
+            12,
+            Some(def(12, i64_type)),
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(8)),
+        ),
+        inst(
+            13,
+            Some(def(13, i64_type)),
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Divide,
+                left: v_signed,
+                right: v_c8_b,
+                obligation: ob,
+                accepted_fact: fact,
+            },
+        ),
+        // 4..=5: srem_nonneg = v_nonneg % 8
+        inst(
+            14,
+            Some(def(14, i64_type)),
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(8)),
+        ),
+        inst(
+            15,
+            Some(def(15, i64_type)),
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Remainder,
+                left: v_nonneg,
+                right: v_c8_c,
+                obligation: ob,
+                accepted_fact: fact,
+            },
+        ),
+        // 6..=7: srem_signed = v_signed % 8 (negative twin)
+        inst(
+            16,
+            Some(def(16, i64_type)),
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(8)),
+        ),
+        inst(
+            17,
+            Some(def(17, i64_type)),
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Remainder,
+                left: v_signed,
+                right: v_c8_d,
+                obligation: ob,
+                accepted_fact: fact,
+            },
+        ),
+        // 8..=9: wrapping i32 divide by 4 on nonneg i32
+        inst(
+            18,
+            Some(def(18, i32_type)),
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(4)),
+        ),
+        inst(
+            19,
+            Some(def(19, i32_type)),
+            LegalizedScalarInstructionKind::WrappingDivide {
+                left: v_nonneg32,
+                right: v_c4_a,
+                obligation: ob,
+                accepted_fact: fact,
+            },
+        ),
+        // 10..=11: wrapping i32 remainder by 4 on nonneg i32
+        inst(
+            20,
+            Some(def(20, i32_type)),
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(4)),
+        ),
+        inst(
+            21,
+            Some(def(21, i32_type)),
+            LegalizedScalarInstructionKind::WrappingRemainder {
+                left: v_nonneg32,
+                right: v_c4_b,
+                obligation: ob,
+                accepted_fact: fact,
+            },
+        ),
+        // 12..=13: v_clamped < 0 (always false)
+        inst(
+            22,
+            Some(def(22, i64_type)),
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(0)),
+        ),
+        inst(
+            23,
+            Some(def(23, bool_type)),
+            LegalizedScalarInstructionKind::Compare {
+                predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                operand_type: i64_type,
+                right_operand_type: i64_type,
+                left: v_clamped,
+                right: v_c0_a,
+            },
+        ),
+        // 14..=15: 255 < v_clamped (always false)
+        inst(
+            24,
+            Some(def(24, i64_type)),
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(255)),
+        ),
+        inst(
+            25,
+            Some(def(25, bool_type)),
+            LegalizedScalarInstructionKind::Compare {
+                predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                operand_type: i64_type,
+                right_operand_type: i64_type,
+                left: v_c255_a,
+                right: v_clamped,
+            },
+        ),
+        // 16..=17: 0 <= v_clamped (always true)
+        inst(
+            26,
+            Some(def(26, i64_type)),
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(0)),
+        ),
+        inst(
+            27,
+            Some(def(27, bool_type)),
+            LegalizedScalarInstructionKind::Compare {
+                predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                operand_type: i64_type,
+                right_operand_type: i64_type,
+                left: v_c0_b,
+                right: v_clamped,
+            },
+        ),
+        // 18..=19: v_signed < 0 (undecided negative twin)
+        inst(
+            28,
+            Some(def(28, i64_type)),
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(0)),
+        ),
+        inst(
+            29,
+            Some(def(29, bool_type)),
+            LegalizedScalarInstructionKind::Compare {
+                predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                operand_type: i64_type,
+                right_operand_type: i64_type,
+                left: v_signed,
+                right: v_c0_c,
+            },
+        ),
+        // 20..=21: v_clamped < 100 (undecided interior constant)
+        inst(
+            30,
+            Some(def(30, i64_type)),
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(100)),
+        ),
+        inst(
+            31,
+            Some(def(31, bool_type)),
+            LegalizedScalarInstructionKind::Compare {
+                predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                operand_type: i64_type,
+                right_operand_type: i64_type,
+                left: v_clamped,
+                right: v_c100,
+            },
+        ),
+        // 22: v_clamped < v_high (ranged vs ranged, always true)
+        inst(
+            32,
+            Some(def(32, bool_type)),
+            LegalizedScalarInstructionKind::Compare {
+                predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                operand_type: i64_type,
+                right_operand_type: i64_type,
+                left: v_clamped,
+                right: v_high,
+            },
+        ),
+    ];
+
+    let func = function_with_instructions(instructions, v_sdiv_pos);
+    let required = crate::instruction_selection::selection::value_transport::required_values(
+        &func,
+        &[
+            v_sdiv_pos,
+            v_sdiv_neg,
+            v_srem_pos,
+            v_srem_neg,
+            v_wdiv32_pos,
+            v_wrem32_pos,
+            v_cmp_lt0_pos,
+            v_cmp_gt255_pos,
+            v_cmp_ge0_pos,
+            v_cmp_lt0_neg,
+            v_cmp_mid_neg,
+            v_cmp_ranged_pos,
+        ],
+    );
+    let ranges = MachineValueRanges {
+        parameters: vec![
+            (v_nonneg, ValueRange::new(0, i64::MAX as i128).unwrap()),
+            (
+                v_signed,
+                ValueRange::new(i64::MIN as i128, i64::MAX as i128).unwrap(),
+            ),
+            (v_nonneg32, ValueRange::new(0, i32::MAX as i128).unwrap()),
+            (v_clamped, ValueRange::new(0, 255).unwrap()),
+            (v_high, ValueRange::new(300, 400).unwrap()),
+        ],
+        return_range: None,
+    };
+
+    for arch in [target::Architecture::Aarch64, target::Architecture::X86_64] {
+        let caps = ImmediateCapabilities {
+            architecture: arch,
+            add_i64_immediate: true,
+            subtract_i64_immediate: true,
+            compare_i64_immediate: true,
+        };
+        let analyzed = ImmediateConstants::analyze_with_aliases(
+            &func,
+            caps,
+            &[usize::MAX],
+            &[v_nonneg, v_signed, v_nonneg32, v_clamped, v_high],
+            &required,
+            None,
+            None,
+            &[],
+            Some(&ranges),
+        );
+
+        let sdiv_pos = analyzed
+            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[1])
+            .unwrap();
+        assert_eq!((sdiv_pos.other, sdiv_pos.shift, sdiv_pos.is_divide), (v_nonneg, 3, true));
+        assert!(sdiv_pos.folded_constant.is_some());
+        assert!(analyzed.is_folded_constant(OperationId::new(10).unwrap()));
+
+        assert!(
+            analyzed
+                .power_of_two_multiply_or_divide(&func.blocks[0].instructions[3])
+                .is_none()
+        );
+        assert!(!analyzed.is_folded_constant(OperationId::new(12).unwrap()));
+
+        let srem_pos = analyzed
+            .power_of_two_remainder(&func.blocks[0].instructions[5])
+            .unwrap();
+        assert_eq!((srem_pos.dividend, srem_pos.shift), (v_nonneg, 3));
+        assert!(srem_pos.folded_constant.is_some());
+        assert!(analyzed.is_folded_constant(OperationId::new(14).unwrap()));
+
+        assert!(
+            analyzed
+                .power_of_two_remainder(&func.blocks[0].instructions[7])
+                .is_none()
+        );
+        assert!(!analyzed.is_folded_constant(OperationId::new(16).unwrap()));
+
+        let wdiv32 = analyzed
+            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[9])
+            .unwrap();
+        assert_eq!((wdiv32.other, wdiv32.shift, wdiv32.is_divide), (v_nonneg32, 2, true));
+        assert!(wdiv32.folded_constant.is_some());
+
+        let wrem32 = analyzed
+            .power_of_two_remainder(&func.blocks[0].instructions[11])
+            .unwrap();
+        assert_eq!((wrem32.dividend, wrem32.shift), (v_nonneg32, 2));
+        assert!(wrem32.folded_constant.is_some());
+
+        let lt0 = analyzed
+            .static_compare(&func.blocks[0].instructions[13])
+            .unwrap();
+        assert!(!lt0.result);
+        assert!(lt0.folded_constant.is_some());
+        assert!(analyzed.is_folded_constant(OperationId::new(22).unwrap()));
+
+        let gt255 = analyzed
+            .static_compare(&func.blocks[0].instructions[15])
+            .unwrap();
+        assert!(!gt255.result);
+        assert!(gt255.folded_constant.is_some());
+        assert!(analyzed.is_folded_constant(OperationId::new(24).unwrap()));
+
+        let ge0 = analyzed
+            .static_compare(&func.blocks[0].instructions[17])
+            .unwrap();
+        assert!(ge0.result);
+        assert!(ge0.folded_constant.is_some());
+        assert!(analyzed.is_folded_constant(OperationId::new(26).unwrap()));
+
+        assert!(
+            analyzed
+                .static_compare(&func.blocks[0].instructions[19])
+                .is_none()
+        );
+        assert!(
+            analyzed
+                .static_compare(&func.blocks[0].instructions[21])
+                .is_none()
+        );
+
+        let ranged = analyzed
+            .static_compare(&func.blocks[0].instructions[22])
+            .unwrap();
+        assert!(ranged.result);
+        assert!(ranged.folded_constant.is_none());
+    }
+}

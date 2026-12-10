@@ -531,6 +531,14 @@ pub(crate) fn build(
                     ..
                 } = row.kind
             {
+                if let Some((decided, compare_provenance)) = builder.static_branch_result.take() {
+                    let taken = decided ^ inverted;
+                    let chosen = if taken { when_true } else { when_false };
+                    let successor = successor_with_known_condition(source, selected_positions, builder, chosen, Some((*condition, taken)))?;
+                    let provenance = super::super::boolean_value::merge_static_branch_provenance(compare_provenance, &not_rows, *condition);
+                    let instruction = terminal(builder, SelectedInstructionKind::Jump, keys.jump, &[], provenance)?;
+                    return Ok(SelectedTerminator::Jump { instruction, successor });
+                }
                 inverted ^= std::mem::take(&mut builder.branch_compare_inverted);
                 let branch_predicate = match predicate {
                     Comparison::Equal => BranchPredicate::Equal,
@@ -545,6 +553,7 @@ pub(crate) fn build(
                 )
             {
                 builder.branch_compare_inverted = false;
+                builder.static_branch_result = None;
                 let u64_type = semantic_vocabulary::ClosedScalarType::Integer(
                     semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
                         .map_err(|_| invalid())?,
@@ -610,6 +619,7 @@ pub(crate) fn build(
                 }
             } else {
                 builder.branch_compare_inverted = false;
+                builder.static_branch_result = None;
                 let (_, input, _, scalar_type) = builder.resolve(base).ok_or_else(invalid)?;
                 if scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
                     return Err(invalid());

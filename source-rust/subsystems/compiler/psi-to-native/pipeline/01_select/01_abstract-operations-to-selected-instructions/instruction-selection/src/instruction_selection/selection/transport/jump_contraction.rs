@@ -93,6 +93,103 @@ impl CopySpec {
     }
 }
 
+/// Removes blocks unreachable from `function.entry_block` (for example dead
+/// arms after folding a statically-decided branch comparison to `Jump`),
+/// dropping their calls, memory accesses, boundary settlements, and block
+/// parameter virtual registers before compacting and renumbering.
+fn prune_unreachable_blocks(function: &mut SelectedFunction) -> bool {
+    if function.blocks.len() <= 1 {
+        return false;
+    }
+    let max_block_id = function
+        .blocks
+        .iter()
+        .map(|block| block.id.0 as usize)
+        .max()
+        .unwrap_or(0);
+    let mut id_to_pos = vec![usize::MAX; max_block_id + 1];
+    for (pos, block) in function.blocks.iter().enumerate() {
+        id_to_pos[block.id.0 as usize] = pos;
+    }
+    let Some(&entry_pos) = id_to_pos.get(function.entry_block.0 as usize) else {
+        return false;
+    };
+    if entry_pos == usize::MAX {
+        return false;
+    }
+    let mut reachable = vec![false; function.blocks.len()];
+    let mut worklist = Vec::with_capacity(function.blocks.len());
+    reachable[entry_pos] = true;
+    worklist.push(entry_pos);
+    let mut reachable_count = 1usize;
+    while let Some(pos) = worklist.pop() {
+        for succ in terminator_successors(&function.blocks[pos].terminator) {
+            let dst = id_to_pos
+                .get(succ.block.0 as usize)
+                .copied()
+                .unwrap_or(usize::MAX);
+            if dst != usize::MAX && !reachable[dst] {
+                reachable[dst] = true;
+                reachable_count += 1;
+                worklist.push(dst);
+            }
+        }
+    }
+    if reachable_count == function.blocks.len() {
+        return false;
+    }
+    let mut live_blocks = vec![false; max_block_id + 1];
+    let max_inst_id = function
+        .instructions_and_terminators()
+        .map(|inst| inst.id.0 as usize)
+        .max()
+        .unwrap_or(0);
+    let mut live_insts = vec![false; max_inst_id + 1];
+    let mut removed = vec![false; function.blocks.len()];
+    for (pos, block) in function.blocks.iter().enumerate() {
+        if reachable[pos] {
+            live_blocks[block.id.0 as usize] = true;
+            for inst in selected_instructions::compaction::block_instructions(block) {
+                live_insts[inst.id.0 as usize] = true;
+            }
+        } else {
+            removed[pos] = true;
+        }
+    }
+    remove_blocks(&mut function.blocks, &removed);
+    function
+        .calls
+        .retain(|call| live_insts.get(call.instruction.0 as usize).copied().unwrap_or(false));
+    function.normalized_foreign_calls.retain(|call| {
+        live_insts
+            .get(call.instruction.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    });
+    function.memory_accesses.retain(|access| {
+        live_insts
+            .get(access.instruction.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    });
+    function.boundary_settlements.retain(|settlement| {
+        live_blocks
+            .get(settlement.block.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    });
+    function.virtual_registers.retain(|reg| match reg.origin {
+        VirtualRegisterOrigin::BlockParameter { block, .. } => live_blocks
+            .get(block.0 as usize)
+            .copied()
+            .unwrap_or(false),
+        _ => true,
+    });
+    selected_instructions::compaction::prune_dead_metadata(function);
+    selected_instructions::compaction::renumber_function(function);
+    true
+}
+
 pub(crate) fn contract(
     function: &mut SelectedFunction,
     constraints: &SelectedSelectionConstraints,
@@ -101,6 +198,7 @@ pub(crate) fn contract(
     if function.blocks.is_empty() {
         return Ok(());
     }
+    prune_unreachable_blocks(function);
     let copy_spec = CopySpec::from_constraints(constraints, catalog)?;
     let mut any_changed = false;
     let mut any_pruned_vregs = false;
