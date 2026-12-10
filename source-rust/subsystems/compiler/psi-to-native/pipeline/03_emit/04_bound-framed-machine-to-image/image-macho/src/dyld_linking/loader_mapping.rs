@@ -36,6 +36,9 @@ fn end(start: u64, count: u64) -> Result<u64, Diagnostic> {
 }
 
 fn aligned(value: u64, alignment: u64) -> Result<u64, Diagnostic> {
+    if alignment == 0 {
+        return Err(invalid());
+    }
     Ok(end(value, alignment - 1)? & !(alignment - 1))
 }
 

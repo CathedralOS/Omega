@@ -102,8 +102,13 @@ fn build_macho_symtab(
     image: &FinalImage,
     layout: &image::FinalImageLayout,
 ) -> (Vec<u8>, Vec<u8>, usize) {
-    let mut nlists = Vec::new();
-    let mut strtab = vec![0u8]; // Mach-O string table begins with NUL at offset 0.
+    let symbol_count = image.symbol_table.symbols.len();
+    if symbol_count == 0 {
+        return (Vec::new(), Vec::new(), 0);
+    }
+    let mut nlists = Vec::with_capacity(symbol_count * 16);
+    let mut strtab = Vec::with_capacity(symbol_count * 16 + 1);
+    strtab.push(0u8); // Mach-O string table begins with NUL at offset 0.
     let mut nsyms = 0usize;
     let has_data = !image.memory.data.is_empty();
     let bss_sect: u8 = if has_data { 3 } else { 2 };
@@ -134,9 +139,8 @@ fn build_macho_symtab(
     if nsyms == 0 {
         return (Vec::new(), Vec::new(), 0);
     }
-    while !strtab.len().is_multiple_of(8) {
-        strtab.push(0);
-    }
+    let aligned_strtab = file_layout::layout::align_to(strtab.len(), 8);
+    strtab.resize(aligned_strtab, 0);
     (nlists, strtab, nsyms)
 }
 
@@ -234,15 +238,16 @@ fn emit_macho_container_contents(
     let executable_regions = place_executable_regions(&image, layout)?;
     let data_regions = place_data_regions(&image, layout)?;
 
-    let mut header = Vec::with_capacity(plan.text_offset);
+    let file_size = plan.code_signature_offset + plan.code_signature_size;
+    let mut bytes = Vec::with_capacity(file_size);
     if identity.is_some() {
-        write_macho_dylib_header(&mut header, plan.command_count, plan.sizeofcmds, isa);
+        write_macho_dylib_header(&mut bytes, plan.command_count, plan.sizeofcmds, isa);
     } else {
-        write_macho_executable_header(&mut header, plan.command_count, plan.sizeofcmds, isa);
-        write_macho_pagezero_segment(&mut header);
+        write_macho_executable_header(&mut bytes, plan.command_count, plan.sizeofcmds, isa);
+        write_macho_pagezero_segment(&mut bytes);
     }
     write_macho_executable_text_segment(
-        &mut header,
+        &mut bytes,
         plan.text_offset,
         image.memory.text.len(),
         plan.text_file_size,
@@ -250,7 +255,7 @@ fn emit_macho_container_contents(
     );
     if plan.has_data_segment {
         write_macho_executable_data_segment(
-            &mut header,
+            &mut bytes,
             plan.data_offset,
             image.memory.data.len(),
             plan.bss_address,
@@ -260,22 +265,22 @@ fn emit_macho_container_contents(
         );
     }
     if identity.is_none() {
-        write_macho_load_dylinker_command(&mut header);
+        write_macho_load_dylinker_command(&mut bytes);
     }
-    write_macho_uuid_command(&mut header);
-    write_macho_executable_build_version_command(&mut header);
+    write_macho_uuid_command(&mut bytes);
+    write_macho_executable_build_version_command(&mut bytes);
     if let Some(entry_offset) = entry_offset {
-        write_macho_main_command(&mut header, entry_offset);
+        write_macho_main_command(&mut bytes, entry_offset);
     }
     if let Some(identity) = identity {
-        write_macho_id_dylib_command(&mut header, identity);
+        write_macho_id_dylib_command(&mut bytes, identity);
     }
     for dylib in &dylibs {
-        write_macho_load_dylib_command(&mut header, dylib);
+        write_macho_load_dylib_command(&mut bytes, dylib);
     }
     if plan.has_dyld_info {
         write_macho_dyld_info_command(
-            &mut header,
+            &mut bytes,
             plan.rebase_offset,
             rebase_info.bytes.len(),
             plan.bind_offset,
@@ -283,39 +288,32 @@ fn emit_macho_container_contents(
         );
     }
     if identity.is_some() {
-        write_macho_exports_trie_command(&mut header, plan.export_offset, export_bytes.len());
+        write_macho_exports_trie_command(&mut bytes, plan.export_offset, export_bytes.len());
     }
     write_macho_linkedit_segment(
-        &mut header,
+        &mut bytes,
         plan.linkedit_vmaddr,
         plan.linkedit_offset,
         plan.linkedit_filesize,
         plan.linkedit_vmsize,
     );
     write_macho_symtab_command(
-        &mut header,
+        &mut bytes,
         plan.symtab_offset,
         nsyms,
         plan.strtab_offset,
         strtab_bytes.len(),
     );
-    write_macho_dysymtab_command(&mut header, nsyms);
+    write_macho_dysymtab_command(&mut bytes, nsyms);
     write_macho_code_signature_command(
-        &mut header,
+        &mut bytes,
         plan.code_signature_offset,
         plan.code_signature_size,
     );
-    header.resize(plan.text_offset, 0);
     let text = plan.text_offset..plan.text_offset + image.memory.text.len();
     let data = plan.data_offset..plan.data_offset + image.memory.data.len();
-    let mut bytes = std::mem::take(&mut image.memory.text);
-    if cfg!(test) {
-        // Preserve independent relocated bytes for the loader replay below.
-        image.memory.text.clone_from(&bytes);
-    }
-    let file_size = plan.code_signature_offset + plan.code_signature_size;
-    bytes.reserve_exact(file_size - bytes.len());
-    bytes.splice(..0, header);
+    bytes.resize(plan.text_offset, 0);
+    bytes.extend_from_slice(&image.memory.text);
     if plan.has_data_segment {
         bytes.resize(plan.data_offset, 0);
         bytes.extend(&image.memory.data);
