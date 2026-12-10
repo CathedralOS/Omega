@@ -27,15 +27,15 @@ impl StatementMismatch {
     }
 }
 
+const EXCERPT_LIMIT: usize = 192;
+
 // Stop formatting as soon as the excerpt fills. A saved premise can contain
 // thousands of nested terms, including when the verifier is reporting an error.
-#[derive(Default)]
 struct Excerpt(String);
 
 impl Write for Excerpt {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        const LIMIT: usize = 192;
-        let remaining = LIMIT - self.0.len();
+        let remaining = EXCERPT_LIMIT - self.0.len();
         if s.len() <= remaining {
             self.0.push_str(s);
             return Ok(());
@@ -47,7 +47,8 @@ impl Write for Excerpt {
 
 impl Excerpt {
     fn render(write: impl FnOnce(&mut Self) -> fmt::Result) -> String {
-        let mut out = Self::default();
+        // Reserve room for up to EXCERPT_LIMIT bytes plus the 3-byte UTF-8 ellipsis.
+        let mut out = Self(String::with_capacity(EXCERPT_LIMIT + 3));
         if write(&mut out).is_err() {
             out.0.push('\u{2026}');
         }

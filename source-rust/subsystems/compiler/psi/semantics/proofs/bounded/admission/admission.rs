@@ -7,10 +7,7 @@ use semantic_vocabulary::{
     AdmissionSiteId, EvidenceIdentity, ObligationId, Proposition, PropositionContext,
 };
 
-use crate::{
-    CertificateAcceptance, PrimitiveJudgment, accept_certificate_with_machine_parameters,
-    decide_primitive,
-};
+use crate::{CertificateAcceptance, PrimitiveJudgment, accept_certificate_with_machine_parameters};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthorizedAdmission {
@@ -80,7 +77,7 @@ pub fn verify_obligation_with_machine_parameters(
         .map_err(EvidenceError::MalformedProposition)?;
     let route = match route {
         EvidenceRoute::KernelDerived(judgment) => {
-            decide_primitive(context, &obligation.proposition, judgment)
+            crate::kernel::decide_validated_primitive(&obligation.proposition, judgment)
                 .map_err(EvidenceError::Kernel)?;
             AcceptedFactRoute::KernelDerived(judgment)
         }
@@ -101,7 +98,7 @@ pub fn verify_obligation_with_machine_parameters(
             }
         }
         EvidenceRoute::Admitted(evidence) => {
-            if primitive_derivation(context, &obligation.proposition).is_some() {
+            if primitive_derivation(&obligation.proposition).is_some() {
                 return Err(EvidenceError::AdmissionCannotReplaceDerivation);
             }
             let ObligationClass::AdmissionAuthorized(authorized) = obligation.class else {
@@ -126,10 +123,8 @@ pub fn verify_obligation_with_machine_parameters(
     })
 }
 
-fn primitive_derivation(
-    context: &PropositionContext,
-    proposition: &Proposition,
-) -> Option<PrimitiveJudgment> {
+fn primitive_derivation(proposition: &Proposition) -> Option<PrimitiveJudgment> {
+    crate::kernel::check_proposition_integer_math_size(proposition).ok()?;
     [
         PrimitiveJudgment::Truth,
         PrimitiveJudgment::ReflexiveEquality,
@@ -138,7 +133,9 @@ fn primitive_derivation(
         PrimitiveJudgment::IntegerCarrierBound,
     ]
     .into_iter()
-    .find(|judgment| decide_primitive(context, proposition, *judgment).is_ok())
+    .find(|judgment| {
+        crate::kernel::decide_validated_primitive_after_size_check(proposition, *judgment).is_ok()
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
