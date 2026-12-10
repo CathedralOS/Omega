@@ -27,7 +27,35 @@ impl StageMeta {
     }
 
     pub fn label(self) -> String {
-        format!("{}: {} -> {}", self.name, self.input, self.output)
+        let mut out =
+            String::with_capacity(self.name.len() + self.input.len() + self.output.len() + 6);
+        out.push_str(self.name);
+        out.push_str(": ");
+        out.push_str(self.input);
+        out.push_str(" -> ");
+        out.push_str(self.output);
+        out
+    }
+
+    #[inline]
+    fn matches_label(self, label: &str) -> bool {
+        let expected_len = self.name.len() + self.input.len() + self.output.len() + 6;
+        if label.len() != expected_len {
+            return false;
+        }
+        let Some(rest) = label.strip_prefix(self.name) else {
+            return false;
+        };
+        let Some(rest) = rest.strip_prefix(": ") else {
+            return false;
+        };
+        let Some(rest) = rest.strip_prefix(self.input) else {
+            return false;
+        };
+        let Some(rest) = rest.strip_prefix(" -> ") else {
+            return false;
+        };
+        rest == self.output
     }
 }
 
@@ -205,14 +233,30 @@ impl CompileTimings {
         if !self.enabled || measurements == 0 {
             return;
         }
-        self.add_phase(stage.label(), microseconds, measurements, counts);
+        if let Some(existing) = self
+            .phases
+            .iter_mut()
+            .find(|timing| stage.matches_label(&timing.phase))
+        {
+            update_phase(existing, microseconds, measurements, counts);
+        } else {
+            self.phases.push(PhaseTiming {
+                phase: stage.label(),
+                microseconds,
+                measurements,
+                input_units: counts.input_units,
+                input_kind: counts.input_kind,
+                output_units: counts.output_units,
+                output_kind: counts.output_kind,
+            });
+        }
     }
 
     pub fn extend(&mut self, shared: &Self) {
         if self.enabled {
             for timing in &shared.phases {
-                self.add_phase(
-                    timing.phase.clone(),
+                self.add_phase_str(
+                    &timing.phase,
                     timing.microseconds,
                     timing.measurements,
                     BoundaryCounts {
@@ -226,31 +270,18 @@ impl CompileTimings {
         }
     }
 
-    fn add_phase(
+    fn add_phase_str(
         &mut self,
-        phase: String,
+        phase: &str,
         microseconds: u128,
         measurements: u64,
         counts: BoundaryCounts,
     ) {
         if let Some(existing) = self.phases.iter_mut().find(|timing| timing.phase == phase) {
-            existing.microseconds = existing.microseconds.saturating_add(microseconds);
-            existing.measurements = existing.measurements.saturating_add(measurements);
-            merge_unit(
-                &mut existing.input_units,
-                &mut existing.input_kind,
-                counts.input_units,
-                counts.input_kind,
-            );
-            merge_unit(
-                &mut existing.output_units,
-                &mut existing.output_kind,
-                counts.output_units,
-                counts.output_kind,
-            );
+            update_phase(existing, microseconds, measurements, counts);
         } else {
             self.phases.push(PhaseTiming {
-                phase,
+                phase: phase.to_owned(),
                 microseconds,
                 measurements,
                 input_units: counts.input_units,
@@ -260,6 +291,28 @@ impl CompileTimings {
             });
         }
     }
+}
+
+fn update_phase(
+    existing: &mut PhaseTiming,
+    microseconds: u128,
+    measurements: u64,
+    counts: BoundaryCounts,
+) {
+    existing.microseconds = existing.microseconds.saturating_add(microseconds);
+    existing.measurements = existing.measurements.saturating_add(measurements);
+    merge_unit(
+        &mut existing.input_units,
+        &mut existing.input_kind,
+        counts.input_units,
+        counts.input_kind,
+    );
+    merge_unit(
+        &mut existing.output_units,
+        &mut existing.output_kind,
+        counts.output_units,
+        counts.output_kind,
+    );
 }
 
 fn merge_unit(
