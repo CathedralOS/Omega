@@ -1,0 +1,8 @@
+use representation_views_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_representation_views" };
+    _ = builder.tests.group::<|test|::RepresentationViewsTests::run, |test|::with_bufs>();
+}

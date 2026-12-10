@@ -1,0 +1,219 @@
+// Functional tests for PSI representation views (scalar view pairs, compatibility, and declaration resolution).
+
+use scalars.omg as sc;
+use representation_views.omg as rv;
+
+public data TestBufs {
+    decls: [|rv|::ViewTypeDecl; 4];
+}
+
+public trait RepresentationViewsTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_bool(
+) -> |sc|::ScalarTypeDesc {
+    |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_BOOLEAN,
+        is_address: false,
+        is_signed: false,
+        bits: 1u16,
+        callable_id: 0u32
+    }
+}
+
+machine mk_int(
+    is_signed: bool,
+    bits: u16
+) -> |sc|::ScalarTypeDesc {
+    |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_INTEGER,
+        is_address: false,
+        is_signed: is_signed,
+        bits: bits,
+        callable_id: 0u32
+    }
+}
+
+machine mk_f32(
+) -> |sc|::ScalarTypeDesc {
+    |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_FLOAT32,
+        is_address: false,
+        is_signed: false,
+        bits: 32u16,
+        callable_id: 0u32
+    }
+}
+
+machine mk_f64(
+) -> |sc|::ScalarTypeDesc {
+    |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_FLOAT64,
+        is_address: false,
+        is_signed: false,
+        bits: 64u16,
+        callable_id: 0u32
+    }
+}
+
+// Test 1: Byte widths, pair classification, landing requirements, totality, and widening compatibility.
+public machine scalar_view_classify_and_width_test(
+    bufs: @mutable TestBufs
+)
+    satisfies RepresentationViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let t_bool: |sc|::ScalarTypeDesc = mk_bool();
+    let t_u8: |sc|::ScalarTypeDesc = mk_int(false, 8u16);
+    let t_i8: |sc|::ScalarTypeDesc = mk_int(true, 8u16);
+    let t_i16: |sc|::ScalarTypeDesc = mk_int(true, 16u16);
+    let t_u16: |sc|::ScalarTypeDesc = mk_int(false, 16u16);
+    let t_u32: |sc|::ScalarTypeDesc = mk_int(false, 32u16);
+    let t_f32: |sc|::ScalarTypeDesc = mk_f32();
+    let t_f64: |sc|::ScalarTypeDesc = mk_f64();
+
+    let w_b: |sc|::ByteWidthResult = |sc|::reference_storage_byte_width(t_bool);
+    require_true(w_b.present && w_b.bytes == 1u8);
+    let w_f32: |sc|::ByteWidthResult = |sc|::reference_storage_byte_width(t_f32);
+    require_true(w_f32.present && w_f32.bytes == 4u8);
+    let w_f64: |sc|::ByteWidthResult = |sc|::reference_storage_byte_width(t_f64);
+    require_true(w_f64.present && w_f64.bytes == 8u8);
+
+    // FloatBits / BitsFloat total; BooleanByte total; ByteBoolean requires landing (compatible but NOT total).
+    let p_fb: |sc|::ViewPairResult = |sc|::view_pair_classify(t_f32, t_u32);
+    require_true(p_fb.kind == |sc|::PAIR_FLOAT_BITS && !|sc|::view_pair_requires_landing(p_fb));
+    require_true(|sc|::scalar_reference_view_is_total(t_f32, t_u32));
+    require_true(|sc|::scalar_reference_view_is_total(t_bool, t_u8));
+
+    let p_bb: |sc|::ViewPairResult = |sc|::view_pair_classify(t_u8, t_bool);
+    require_true(p_bb.kind == |sc|::PAIR_BYTE_BOOLEAN && |sc|::view_pair_requires_landing(p_bb));
+    require_true(!|sc|::scalar_reference_view_is_total(t_u8, t_bool));
+    require_true(|sc|::reference_storage_view_is_compatible(t_u8, t_bool));
+
+    // Integer compatibility: same-width total (u8 <-> i8), widening u8 -> i16 ok, i8 -> u16 rejected, u16 -> u8 narrowing rejected.
+    require_true(|sc|::scalar_reference_view_is_total(t_u8, t_i8));
+    require_true(|sc|::reference_storage_view_is_compatible(t_u8, t_i16));
+    require_true(!|sc|::reference_storage_view_is_compatible(t_i8, t_u16));
+    require_true(!|sc|::reference_storage_view_is_compatible(t_u16, t_u8));
+    bufs.decls[0u64].id = 1u32;
+}
+
+// Test 2: Bit-level conversion for FloatBits, BitsFloat, BooleanByte, ByteBoolean, and same-width integer reinterpretation.
+public machine scalar_view_value_test(
+    bufs: @mutable TestBufs
+)
+    satisfies RepresentationViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let t_bool: |sc|::ScalarTypeDesc = mk_bool();
+    let t_u8: |sc|::ScalarTypeDesc = mk_int(false, 8u16);
+    let t_i8: |sc|::ScalarTypeDesc = mk_int(true, 8u16);
+    let t_u32: |sc|::ScalarTypeDesc = mk_int(false, 32u16);
+    let t_f32: |sc|::ScalarTypeDesc = mk_f32();
+
+    // f32 1.0 (0x3f800000 = 1065353216) -> u32 -> f32 roundtrip.
+    let v_f32: |sc|::ScalarViewValue = |sc|::ScalarViewValue {
+        present: true,
+        kind: |sc|::SCALAR_FLOAT32,
+        bool_val: false,
+        u_bits: 1065353216u64,
+        i_val: 0i64
+    };
+    let v_u32: |sc|::ScalarViewValue = |sc|::scalar_reference_view_value(t_f32, t_u32, v_f32);
+    require_true(v_u32.present && v_u32.kind == |sc|::SCALAR_INTEGER && v_u32.u_bits == 1065353216u64);
+    let v_rt: |sc|::ScalarViewValue = |sc|::scalar_reference_view_value(t_u32, t_f32, v_u32);
+    require_true(v_rt.present && v_rt.kind == |sc|::SCALAR_FLOAT32 && v_rt.u_bits == 1065353216u64);
+
+    // Same-width u8(255) -> i8(-1).
+    let v_255: |sc|::ScalarViewValue = |sc|::ScalarViewValue {
+        present: true,
+        kind: |sc|::SCALAR_INTEGER,
+        bool_val: false,
+        u_bits: 255u64,
+        i_val: 0i64
+    };
+    let v_neg1: |sc|::ScalarViewValue = |sc|::scalar_reference_view_value(t_u8, t_i8, v_255);
+    require_true(v_neg1.present && v_neg1.i_val == -1i64);
+
+    // ByteBoolean landing: 0 -> false, 1 -> true, 2 -> none; scalar_reference_view_value refuses non-total u8 -> bool.
+    let p_bb: |sc|::ViewPairResult = |sc|::view_pair_classify(t_u8, t_bool);
+    let v_1: |sc|::ScalarViewValue = |sc|::ScalarViewValue {
+        present: true,
+        kind: |sc|::SCALAR_INTEGER,
+        bool_val: false,
+        u_bits: 1u64,
+        i_val: 0i64
+    };
+    let v_2: |sc|::ScalarViewValue = |sc|::ScalarViewValue {
+        present: true,
+        kind: |sc|::SCALAR_INTEGER,
+        bool_val: false,
+        u_bits: 2u64,
+        i_val: 0i64
+    };
+    let r_true: |sc|::ScalarViewValue = |sc|::view_pair_apply(p_bb, v_1);
+    require_true(r_true.present && r_true.bool_val);
+    require_true(!|sc|::view_pair_apply(p_bb, v_2).present);
+    require_true(!|sc|::scalar_reference_view_value(t_u8, t_bool, v_1).present);
+    bufs.decls[0u64].id = 2u32;
+}
+
+// Test 3: Mirrors representation_views.rs unit test: unique compatible declaration, rejects mismatch & duplicates.
+public machine declaration_resolution_test(
+    bufs: @mutable TestBufs
+)
+    satisfies RepresentationViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let t_bool: |sc|::ScalarTypeDesc = mk_bool();
+    let t_f32: |sc|::ScalarTypeDesc = mk_f32();
+
+    bufs.decls[0u64] = |rv|::ViewTypeDecl {
+        id: 1u32,
+        shape_kind: |rv|::SHAPE_PRIMITIVE_SCALAR,
+        scalar: t_bool
+    };
+    require_true(|rv|::resolve_view_declaration(@bufs.decls[..], 1u64, 1u32, true, t_bool) == 0u64);
+    require_true(|rv|::resolve_view_declaration(@bufs.decls[..], 1u64, 1u32, false, t_bool) == |rv|::VIEW_NOT_FOUND);
+    require_true(|rv|::resolve_view_declaration(@bufs.decls[..], 1u64, 1u32, true, t_f32) == |rv|::VIEW_NOT_FOUND);
+
+    // Duplicate declaration rejected.
+    bufs.decls[1u64] = bufs.decls[0u64];
+    require_true(|rv|::resolve_view_declaration(@bufs.decls[..], 2u64, 1u32, true, t_bool) == |rv|::VIEW_NOT_FOUND);
+
+    // Aggregate record view with stored = None accepted.
+    bufs.decls[2u64] = |rv|::ViewTypeDecl { id: 2u32, shape_kind: |rv|::SHAPE_RECORD, scalar: t_bool };
+    require_true(|rv|::resolve_view_declaration(@bufs.decls[..], 3u64, 2u32, false, t_bool) == 2u64);
+}
