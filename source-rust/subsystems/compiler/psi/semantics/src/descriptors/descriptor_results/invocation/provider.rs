@@ -1,17 +1,19 @@
 use super::*;
-use crate::descriptors::descriptor_lifetimes::descriptor_location;
+use crate::descriptors::descriptor_lifetimes::{StructuralTypeIndex, descriptor_location};
 use terminal_psi::BoundaryReferenceDestination;
 
 pub(crate) fn provider_outputs_cover_writable_slots_indexed(
-    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    types: &StructuralTypeIndex<'_>,
     declaration: &terminal_psi::BoundaryMachineDeclaration,
 ) -> bool {
+    let mut slots = Vec::new();
+    let mut output_locations = Vec::new();
     declaration
         .structural_parameters
         .iter()
         .enumerate()
         .all(|(position, parameter)| {
-            let mut slots = Vec::new();
+            slots.clear();
             for kind in [DescriptorSlotKind::References, DescriptorSlotKind::Views] {
                 let Some(writable) = kind.writable_slots_indexed(
                     types,
@@ -23,31 +25,40 @@ pub(crate) fn provider_outputs_cover_writable_slots_indexed(
                 };
                 slots.extend(writable);
             }
-            let outputs = declaration
+            let target = BoundaryReferenceDestination::Parameter(position as u32);
+            let output_count = declaration
                 .reference_outputs
                 .iter()
-                .filter(|output| {
-                    output.destination == BoundaryReferenceDestination::Parameter(position as u32)
-                })
-                .collect::<Vec<_>>();
-            slots.len() == outputs.len()
-                && slots.iter().all(|slot| {
-                    outputs
-                        .iter()
-                        .filter(|output| {
-                            types
-                                .descriptor_location(
-                                    parameter.place,
-                                    parameter.structural_type,
-                                    &output.path,
-                                    None,
-                                )
-                                .as_ref()
-                                == Some(slot)
-                        })
-                        .count()
-                        == 1
-                })
+                .filter(|output| output.destination == target)
+                .count();
+            if slots.len() != output_count {
+                return false;
+            }
+            if slots.is_empty() {
+                return true;
+            }
+            output_locations.clear();
+            for output in declaration
+                .reference_outputs
+                .iter()
+                .filter(|output| output.destination == target)
+            {
+                let Some(location) = types.descriptor_location(
+                    parameter.place,
+                    parameter.structural_type,
+                    &output.path,
+                    None,
+                ) else {
+                    return false;
+                };
+                output_locations.push(location);
+            }
+            output_locations.sort_unstable();
+            slots.iter().all(|slot| {
+                let lo = output_locations.partition_point(|loc| loc < slot);
+                let hi = output_locations.partition_point(|loc| loc <= slot);
+                hi - lo == 1
+            })
         })
 }
 
@@ -55,49 +66,11 @@ pub(crate) fn provider_outputs_cover_writable_slots(
     types: &[StructuralTypeDeclaration],
     declaration: &terminal_psi::BoundaryMachineDeclaration,
 ) -> bool {
-    declaration
-        .structural_parameters
-        .iter()
-        .enumerate()
-        .all(|(position, parameter)| {
-            let mut slots = Vec::new();
-            for kind in [DescriptorSlotKind::References, DescriptorSlotKind::Views] {
-                let Some(writable) = kind.writable_slots(
-                    types,
-                    parameter.place,
-                    parameter.structural_type,
-                    parameter.access,
-                ) else {
-                    return false;
-                };
-                slots.extend(writable);
-            }
-            let outputs = declaration
-                .reference_outputs
-                .iter()
-                .filter(|output| {
-                    output.destination == BoundaryReferenceDestination::Parameter(position as u32)
-                })
-                .collect::<Vec<_>>();
-            slots.len() == outputs.len()
-                && slots.iter().all(|slot| {
-                    outputs
-                        .iter()
-                        .filter(|output| {
-                            descriptor_location(
-                                types,
-                                parameter.place,
-                                parameter.structural_type,
-                                &output.path,
-                                None,
-                            )
-                            .as_ref()
-                                == Some(slot)
-                        })
-                        .count()
-                        == 1
-                })
-        })
+    if declaration.structural_parameters.is_empty() {
+        return true;
+    }
+    let type_index = StructuralTypeIndex::new(types);
+    provider_outputs_cover_writable_slots_indexed(&type_index, declaration)
 }
 
 pub fn provider_invocation(
@@ -388,7 +361,8 @@ pub fn owned_activation_prepare_invocation(
     if structural_positions.clone().count() != declaration.structural_parameters.len() {
         return None;
     }
-    let result_decl = types.iter().find(|row| row.id == out.structural_type)?;
+    let type_index = StructuralTypeIndex::new(types);
+    let result_decl = type_index.find(out.structural_type)?;
     let terminal_psi::StructuralTypeShape::Sum { cases } = &result_decl.shape else {
         return None;
     };
@@ -402,16 +376,15 @@ pub fn owned_activation_prepare_invocation(
             return true;
         }
         field.field_type.as_structural().is_some_and(|ty| {
-            types.iter().any(|row| {
-                row.id == ty
-                    && matches!(
-                        row.shape,
-                        terminal_psi::StructuralTypeShape::ByteSequence(
-                            terminal_psi::ByteSequenceCarrier::BorrowedView {
-                                access: Some(terminal_psi::StructuralAccess::MutableBorrow)
-                            }
-                        )
+            type_index.find(ty).is_some_and(|row| {
+                matches!(
+                    row.shape,
+                    terminal_psi::StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView {
+                            access: Some(terminal_psi::StructuralAccess::MutableBorrow)
+                        }
                     )
+                )
             })
         })
     };
@@ -427,14 +400,13 @@ pub fn owned_activation_prepare_invocation(
             [owner]
                 if ready_case.is_none()
                     && owner.field_type.as_structural().is_some_and(|ty| {
-                        types.iter().any(|row| {
-                            row.id == ty
-                                && matches!(
-                                    row.shape,
-                                    terminal_psi::StructuralTypeShape::BorrowingOpaque {
-                                        lifetime_count
-                                    } if lifetime_count.get() == 1
-                                )
+                        type_index.find(ty).is_some_and(|row| {
+                            matches!(
+                                row.shape,
+                                terminal_psi::StructuralTypeShape::BorrowingOpaque {
+                                    lifetime_count
+                                } if lifetime_count.get() == 1
+                            )
                         })
                     }) =>
             {
@@ -463,37 +435,37 @@ pub fn owned_activation_prepare_invocation(
         .enumerate()
     {
         let root = place_type(actual.place)?;
-        let tip = crate::runtime_structural_path_tip(types.iter(), root, &actual.path)?;
+        let tip = crate::runtime_structural_path_tip(&type_index, root, &actual.path)?;
         if formal.structural_type != tip.id || actual.access != formal.access {
             return None;
         }
-        arguments.push(Some(descriptor_location(
-            types,
+        arguments.push(Some(type_index.descriptor_location(
             actual.place,
             root,
             &actual.path,
             None,
         )?));
-        argument_contents.push(Some(descriptor_contents_query(
-            types,
+        argument_contents.push(Some(super::contents::descriptor_contents_query_indexed(
+            &type_index,
             actual.place,
             root,
             &actual.path,
             None,
         )?));
         let base = match source_position {
-            0 => vec![
+            0 => [
                 DescriptorPathSegment::Case(rejected_id),
                 DescriptorPathSegment::Field(args_field),
             ],
-            1 => vec![
+            1 => [
                 DescriptorPathSegment::Case(rejected_id),
                 DescriptorPathSegment::Field(retained_field),
             ],
             _ => return None,
         };
         let forward = |tail: Vec<DescriptorPathSegment>| {
-            let mut destination = base.clone();
+            let mut destination = Vec::with_capacity(base.len() + tail.len());
+            destination.extend_from_slice(&base);
             destination.extend_from_slice(&tail);
             DescriptorResultSlot {
                 path: destination,
@@ -503,7 +475,8 @@ pub fn owned_activation_prepare_invocation(
                 }],
             }
         };
-        let inputs = slot_kind.owned_inventory(types, formal.place, formal.structural_type)?;
+        let inputs =
+            slot_kind.owned_inventory_indexed(&type_index, formal.place, formal.structural_type)?;
         results.extend(inputs.slots.into_iter().map(|slot| forward(slot.path)));
         contents.extend(
             inputs

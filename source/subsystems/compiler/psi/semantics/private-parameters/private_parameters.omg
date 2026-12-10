@@ -1,0 +1,379 @@
+// 1:1 Omega port of `descriptors/descriptor_results/invocation/{private_parameters.rs, provider.rs}`:
+// - `BoundaryCallPrivacy`: read-only boundary call and closed-observation classification
+// - `expose_private_candidates`: early-exit candidate exposure tracking over storage uses
+// - `PrivateLocations`: tag-privacy observation with `path_overwrites_tag` and root partitioning
+// - `provider_outputs_cover_slots`: exact 1:1 coverage check via sorted slot/output matching
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_REFERENT: u8 = 3u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+public const ACCESS_WRITE_ONLY: u8 = 3u8;
+
+public data BoundaryHeaderFlags [copy] {
+    empty_service_ceiling: bool;
+    empty_fixed_reach: bool;
+    empty_sync_entries: bool;
+    no_attachment: bool;
+    empty_ref_outputs: bool;
+    has_decl: bool;
+    may_suspend: bool;
+    may_block: bool;
+    empty_args: bool;
+    empty_struct_args: bool;
+    empty_receipts: bool;
+    empty_param_order: bool;
+    empty_content_guarantees: bool;
+    empty_local_root_intros: bool;
+    empty_result_ref_regions: bool;
+    unit_or_scalar_result: bool;
+    has_mut_or_wo_arg: bool;
+    has_mut_or_wo_param: bool;
+}
+
+public data CandidateSlot [copy] {
+    place: u64;
+    is_private: bool;
+}
+
+public data PathSegment [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data TagEntry [copy] {
+    root: u64;
+    path_start: u64;
+    path_len: u64;
+    is_private: bool;
+}
+
+public machine is_non_escaping_header(
+    f: BoundaryHeaderFlags
+) -> bool {
+    f.empty_service_ceiling && f.empty_fixed_reach && f.empty_sync_entries && f.no_attachment && f.empty_ref_outputs && f.has_decl && !f.may_suspend
+        && !f.may_block
+}
+
+public machine is_read_only_boundary_call(
+    f: BoundaryHeaderFlags
+) -> bool {
+    is_non_escaping_header(f) && !f.has_mut_or_wo_arg && !f.has_mut_or_wo_param
+}
+
+public machine is_closed_observation_call(
+    f: BoundaryHeaderFlags
+) -> bool {
+    is_non_escaping_header(f) && f.empty_args && f.empty_struct_args && f.empty_receipts && f.empty_param_order && f.empty_content_guarantees
+        && f.empty_local_root_intros && f.empty_result_ref_regions && f.unit_or_scalar_result
+}
+
+// Binary search sorted candidates by place; flips private -> false and decrements remaining.
+machine find_candidate(
+    candidates: @[CandidateSlot],
+    place: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi && hi <= candidates.length
+    terminates by fuel
+{
+    match lo == hi || fuel == 0u64 {
+        true -> candidates.length,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: u64 = candidates[mid].place;
+            match cur == place {
+                true -> mid,
+                false ->
+                    match cur < place {
+                        true -> find_candidate(candidates, place, mid + 1u64, hi, fuel - 1u64),
+                        false -> find_candidate(candidates, place, lo, mid, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine expose_uses_loop(
+    candidates: @mutable [CandidateSlot],
+    cand_count: u64,
+    uses: @[u64],
+    idx: u64,
+    remaining_private: u64
+) -> u64
+    requires cand_count <= candidates.length && idx <= uses.length
+    terminates by uses.length - idx
+{
+    match idx == uses.length || remaining_private == 0u64 {
+        true -> remaining_private,
+        false -> {
+            let pos: u64 = find_candidate(@candidates[..], uses[idx], 0u64, cand_count, 64u64);
+            match pos < cand_count && pos < candidates.length && candidates[pos].is_private {
+                true -> {
+                    let old: CandidateSlot = candidates[pos];
+                    candidates[pos] = CandidateSlot { place: old.place, is_private: false };
+                    expose_uses_loop(candidates, cand_count, uses, idx + 1u64, remaining_private - 1u64)
+                },
+                false -> expose_uses_loop(candidates, cand_count, uses, idx + 1u64, remaining_private)
+            }
+        }
+    }
+}
+
+public machine expose_private_candidates(
+    candidates: @mutable [CandidateSlot],
+    cand_count: u64,
+    uses: @[u64]
+) -> u64 {
+    match cand_count <= candidates.length {
+        false -> 0u64,
+        true -> expose_uses_loop(candidates, cand_count, uses, 0u64, cand_count)
+    }
+}
+
+// Mirrors path_overwrites_tag in descriptors/replay/case_flow/values.rs
+machine segment_eq(
+    a: PathSegment,
+    b: PathSegment
+) -> bool {
+    a.kind == b.kind && a.id == b.id
+}
+
+machine common_prefix_matches(
+    pool: @[PathSegment],
+    a_start: u64,
+    b_start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> true,
+        false ->
+            match a_start <= pool.length && offset < pool.length - a_start && b_start <= pool.length && offset < pool.length - b_start {
+                false -> false,
+                true ->
+                    match segment_eq(pool[a_start + offset], pool[b_start + offset]) {
+                        false -> false,
+                        true -> common_prefix_matches(pool, a_start, b_start, len, offset + 1u64)
+                    }
+            }
+    }
+}
+
+public machine path_overwrites_tag(
+    pool: @[PathSegment],
+    write_start: u64,
+    write_len: u64,
+    subj_start: u64,
+    subj_len: u64
+) -> bool {
+    let min_len: u64 = match write_len <= subj_len {
+        true -> write_len,
+        false -> subj_len
+    };
+    match !common_prefix_matches(pool, write_start, subj_start, min_len, 0u64) {
+        true -> false,
+        false ->
+            match write_len > subj_len {
+                false -> true,
+                true ->
+                    match write_start <= pool.length && subj_len < pool.length - write_start {
+                        false -> true,
+                        true -> {
+                            let first_idx: u64 = write_start + subj_len;
+                            let first: PathSegment = pool[first_idx];
+                            match first.kind == SEG_FIELD {
+                                true -> false,
+                                false ->
+                                    match first.kind == SEG_CASE && write_len > subj_len + 1u64 {
+                                        false -> true,
+                                        true -> {
+                                            let second_idx: u64 = first_idx + 1u64;
+                                            match second_idx < pool.length {
+                                                false -> true,
+                                                true -> pool[second_idx].kind != SEG_FIELD
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors PrivateLocations::observe in private_parameters.rs
+machine partition_root(
+    tags: @[TagEntry],
+    tag_count: u64,
+    root: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi && hi <= tag_count && tag_count <= tags.length
+    terminates by fuel
+{
+    match lo == hi || fuel == 0u64 {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match tags[mid].root < root {
+                true -> partition_root(tags, tag_count, root, mid + 1u64, hi, fuel - 1u64),
+                false -> partition_root(tags, tag_count, root, lo, mid, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine observe_tags_loop(
+    tags: @mutable [TagEntry],
+    tag_count: u64,
+    pool: @[PathSegment],
+    root: u64,
+    has_selected: bool,
+    sel_start: u64,
+    sel_len: u64,
+    idx: u64
+) -> u64
+    requires tag_count <= tags.length && idx <= tag_count
+    terminates by tag_count - idx
+{
+    match idx == tag_count {
+        true -> 0u64,
+        false -> {
+            let entry: TagEntry = tags[idx];
+            match entry.root != root {
+                true -> 0u64,
+                false -> {
+                    let should_expose: bool = entry.is_private && (!has_selected || path_overwrites_tag(
+                        pool,
+                        sel_start,
+                        sel_len,
+                        entry.path_start,
+                        entry.path_len
+                    ));
+                    match should_expose {
+                        true -> {
+                            tags[idx] = TagEntry {
+                                root: entry.root,
+                                path_start: entry.path_start,
+                                path_len: entry.path_len,
+                                is_private: false
+                            };
+                            observe_tags_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, idx + 1u64)
+                        },
+                        false -> observe_tags_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine observe_private_locations(
+    tags: @mutable [TagEntry],
+    tag_count: u64,
+    pool: @[PathSegment],
+    root: u64,
+    has_selected: bool,
+    sel_start: u64,
+    sel_len: u64
+) -> u64 {
+    match tag_count <= tags.length {
+        false -> 0u64,
+        true -> {
+            let start: u64 = partition_root(@tags[..], tag_count, root, 0u64, tag_count, 64u64);
+            match start <= tag_count {
+                true -> observe_tags_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, start),
+                false -> 0u64
+            }
+        }
+    }
+}
+
+// Mirrors provider_outputs_cover_writable_slots exact 1:1 multiplicity check in provider.rs
+machine lower_bound_u64(
+    items: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi && hi <= items.length
+    terminates by fuel
+{
+    match lo == hi || fuel == 0u64 {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match items[mid] < target {
+                true -> lower_bound_u64(items, target, mid + 1u64, hi, fuel - 1u64),
+                false -> lower_bound_u64(items, target, lo, mid, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine upper_bound_u64(
+    items: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi && hi <= items.length
+    terminates by fuel
+{
+    match lo == hi || fuel == 0u64 {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match items[mid] <= target {
+                true -> upper_bound_u64(items, target, mid + 1u64, hi, fuel - 1u64),
+                false -> upper_bound_u64(items, target, lo, mid, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine check_slots_covered_loop(
+    slots: @[u64],
+    sorted_outputs: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    match idx == slots.length {
+        true -> true,
+        false -> {
+            let slot: u64 = slots[idx];
+            let lo: u64 = lower_bound_u64(sorted_outputs, slot, 0u64, sorted_outputs.length, 64u64);
+            let hi: u64 = upper_bound_u64(sorted_outputs, slot, 0u64, sorted_outputs.length, 64u64);
+            match hi >= lo && hi - lo == 1u64 {
+                false -> false,
+                true -> check_slots_covered_loop(slots, sorted_outputs, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine provider_outputs_cover_slots(
+    slots: @[u64],
+    sorted_outputs: @[u64]
+) -> bool {
+    match slots.length != sorted_outputs.length {
+        true -> false,
+        false -> check_slots_covered_loop(slots, sorted_outputs, 0u64)
+    }
+}
