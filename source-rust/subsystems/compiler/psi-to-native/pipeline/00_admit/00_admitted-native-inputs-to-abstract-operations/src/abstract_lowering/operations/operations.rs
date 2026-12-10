@@ -107,6 +107,7 @@ fn structural_result(
 
 mod assembly_adjacency;
 mod loop_fusion;
+mod loop_lengths;
 mod scalars;
 mod storage;
 
@@ -209,6 +210,9 @@ pub(crate) fn lower_selected_module(
             .collect::<Result<Vec<_>, _>>()?
     };
     loop_fusion::fuse_tail_chained_loop_machines(&mut functions, entry);
+    for function in &mut functions {
+        loop_lengths::hoist(function);
+    }
     Ok(AbstractOperationPlan {
         psi: closed.identity(),
         entry,
