@@ -1,0 +1,390 @@
+// Callable reach possibilities and reachable callable invocation lookups.
+// 1:1 port of source-rust/subsystems/compiler/psi/execution/callable_reach.rs.
+
+public const MAX_POSSIBILITY_ITEMS: u64 = 16u64;
+
+public const TARGET_DECLARATION: u8 = 0u8;
+public const TARGET_CALLABLE: u8 = 1u8;
+public const TARGET_OPAQUE: u8 = 2u8;
+
+public const LOOKUP_NOT_FOUND: u8 = 0u8;
+public const LOOKUP_FOUND: u8 = 1u8;
+public const LOOKUP_AMBIGUOUS: u8 = 2u8;
+
+public data CallableValuePossibilities [copy] {
+    descriptors: [u32; 16];
+    descriptors_len: u64;
+    inputs: [u64; 16];
+    inputs_len: u64;
+    unresolved_ceilings: [u32; 16];
+    unresolved_ceilings_len: u64;
+}
+
+public data ReachableCallableInvocation [copy] {
+    caller: u32;
+    site: u64;
+    has_operation: bool;
+    operation: u32;
+    target_kind: u8;
+    possibilities: CallableValuePossibilities;
+    selected_count: u64;
+}
+
+public data LookupResult [copy] {
+    status: u8;
+    index: u64;
+}
+
+public machine possibilities_empty(
+) -> CallableValuePossibilities {
+    mutable out: CallableValuePossibilities;
+    out
+}
+
+public machine possibilities_ceiling(
+    contract: u32
+) -> CallableValuePossibilities {
+    mutable out: CallableValuePossibilities = possibilities_empty();
+    out.unresolved_ceilings[0u64] = contract;
+    out.unresolved_ceilings_len = 1u64;
+    out
+}
+
+public machine possibilities_is_resolved(
+    p: CallableValuePossibilities
+) -> bool {
+    p.descriptors_len > 0u64 && p.inputs_len == 0u64 && p.unresolved_ceilings_len == 0u64
+}
+
+public machine possibilities_is_bottom(
+    p: CallableValuePossibilities
+) -> bool {
+    p.descriptors_len == 0u64 && p.inputs_len == 0u64 && p.unresolved_ceilings_len == 0u64
+}
+
+// Merge two strictly increasing u32 slices (cap 16) into a strictly increasing output.
+machine merge_u32_step(
+    a: [u32; 16],
+    a_len: u64,
+    b: [u32; 16],
+    b_len: u64,
+    ia: u64,
+    ib: u64,
+    out: @mutable [u32; 16],
+    out_len: u64
+) -> u64
+    requires a_len <= 16u64
+    requires b_len <= 16u64
+    requires ia <= a_len
+    requires ib <= b_len
+    requires out_len <= 16u64
+    ensures result <= 16u64
+    terminates?
+{
+    transition out_len == 16u64 {
+        true -> out_len,
+        false -> {
+            transition ia < a_len && ib < b_len {
+                true -> {
+                    let va: u32 = a[ia];
+                    let vb: u32 = b[ib];
+                    transition va < vb {
+                        true -> {
+                            out[out_len] = va;
+                            merge_u32_step(a, a_len, b, b_len, ia + 1u64, ib, out, out_len + 1u64)
+                        },
+                        false -> {
+                            transition vb < va {
+                                true -> {
+                                    out[out_len] = vb;
+                                    merge_u32_step(a, a_len, b, b_len, ia, ib + 1u64, out, out_len + 1u64)
+                                },
+                                false -> {
+                                    out[out_len] = va;
+                                    merge_u32_step(a, a_len, b, b_len, ia + 1u64, ib + 1u64, out, out_len + 1u64)
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition ia < a_len {
+                        true -> {
+                            out[out_len] = a[ia];
+                            merge_u32_step(a, a_len, b, b_len, ia + 1u64, ib, out, out_len + 1u64)
+                        },
+                        false -> {
+                            transition ib < b_len {
+                                true -> {
+                                    out[out_len] = b[ib];
+                                    merge_u32_step(a, a_len, b, b_len, ia, ib + 1u64, out, out_len + 1u64)
+                                },
+                                false -> out_len
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Merge two strictly increasing u64 slices (cap 16) into a strictly increasing output.
+machine merge_u64_step(
+    a: [u64; 16],
+    a_len: u64,
+    b: [u64; 16],
+    b_len: u64,
+    ia: u64,
+    ib: u64,
+    out: @mutable [u64; 16],
+    out_len: u64
+) -> u64
+    requires a_len <= 16u64
+    requires b_len <= 16u64
+    requires ia <= a_len
+    requires ib <= b_len
+    requires out_len <= 16u64
+    ensures result <= 16u64
+    terminates?
+{
+    transition out_len == 16u64 {
+        true -> out_len,
+        false -> {
+            transition ia < a_len && ib < b_len {
+                true -> {
+                    let va: u64 = a[ia];
+                    let vb: u64 = b[ib];
+                    transition va < vb {
+                        true -> {
+                            out[out_len] = va;
+                            merge_u64_step(a, a_len, b, b_len, ia + 1u64, ib, out, out_len + 1u64)
+                        },
+                        false -> {
+                            transition vb < va {
+                                true -> {
+                                    out[out_len] = vb;
+                                    merge_u64_step(a, a_len, b, b_len, ia, ib + 1u64, out, out_len + 1u64)
+                                },
+                                false -> {
+                                    out[out_len] = va;
+                                    merge_u64_step(a, a_len, b, b_len, ia + 1u64, ib + 1u64, out, out_len + 1u64)
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition ia < a_len {
+                        true -> {
+                            out[out_len] = a[ia];
+                            merge_u64_step(a, a_len, b, b_len, ia + 1u64, ib, out, out_len + 1u64)
+                        },
+                        false -> {
+                            transition ib < b_len {
+                                true -> {
+                                    out[out_len] = b[ib];
+                                    merge_u64_step(a, a_len, b, b_len, ia, ib + 1u64, out, out_len + 1u64)
+                                },
+                                false -> out_len
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clamp16(
+    n: u64
+) -> u64
+    ensures result <= 16u64
+{
+    transition n <= 16u64 {
+        true -> n,
+        false -> 16u64
+    }
+}
+
+public machine possibilities_join(
+    dst: @mutable CallableValuePossibilities,
+    other: CallableValuePossibilities
+) -> bool
+    terminates?
+{
+    transition possibilities_is_bottom(other) {
+        true -> false,
+        false -> {
+            let before_d: u64 = clamp16(dst.descriptors_len);
+            let before_i: u64 = clamp16(dst.inputs_len);
+            let before_c: u64 = clamp16(dst.unresolved_ceilings_len);
+            let other_d: u64 = clamp16(other.descriptors_len);
+            let other_i: u64 = clamp16(other.inputs_len);
+            let other_c: u64 = clamp16(other.unresolved_ceilings_len);
+
+            mutable merged_d: [u32; 16];
+            let new_d: u64 = merge_u32_step(dst.descriptors, before_d, other.descriptors, other_d, 0u64, 0u64, @mutable merged_d, 0u64);
+            dst.descriptors = merged_d;
+            dst.descriptors_len = new_d;
+
+            mutable merged_i: [u64; 16];
+            let new_i: u64 = merge_u64_step(dst.inputs, before_i, other.inputs, other_i, 0u64, 0u64, @mutable merged_i, 0u64);
+            dst.inputs = merged_i;
+            dst.inputs_len = new_i;
+
+            mutable merged_c: [u32; 16];
+            let new_c: u64 = merge_u32_step(dst.unresolved_ceilings, before_c, other.unresolved_ceilings, other_c, 0u64, 0u64, @mutable merged_c, 0u64);
+            dst.unresolved_ceilings = merged_c;
+            dst.unresolved_ceilings_len = new_c;
+
+            before_d != new_d || before_i != new_i || before_c != new_c
+        }
+    }
+}
+
+public machine invocation_targets_are_resolved(
+    inv: ReachableCallableInvocation
+) -> bool {
+    transition inv.selected_count == 0u64 {
+        true -> false,
+        false -> {
+            transition inv.target_kind == TARGET_DECLARATION {
+                true -> true,
+                false -> {
+                    transition inv.target_kind == TARGET_CALLABLE {
+                        true -> possibilities_is_resolved(inv.possibilities),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Binary search for (caller, site) in invocations sorted by (caller, site).
+machine site_bsearch_step(
+    invocations: @[ReachableCallableInvocation],
+    lo: u64,
+    hi: u64,
+    caller: u32,
+    site: u64
+) -> LookupResult
+    requires lo <= hi
+    requires hi <= invocations.length
+    terminates?
+{
+    transition lo == hi {
+        true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let row_caller: u32 = invocations[mid].caller;
+            let row_site: u64 = invocations[mid].site;
+            transition row_caller < caller || (row_caller == caller && row_site < site) {
+                true -> site_bsearch_step(invocations, mid + 1u64, hi, caller, site),
+                false -> {
+                    transition row_caller == caller && row_site == site {
+                        true -> LookupResult { status: LOOKUP_FOUND, index: mid },
+                        false -> site_bsearch_step(invocations, lo, mid, caller, site)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reachable_site_lookup(
+    invocations: @[ReachableCallableInvocation],
+    len: u64,
+    caller: u32,
+    site: u64
+) -> LookupResult
+    requires len <= invocations.length
+    terminates?
+{
+    site_bsearch_step(invocations, 0u64, len, caller, site)
+}
+
+// Partition point: first index in [lo, hi) with caller >= target_caller.
+machine caller_partition_point(
+    invocations: @[ReachableCallableInvocation],
+    lo: u64,
+    hi: u64,
+    caller: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= invocations.length
+    terminates?
+{
+    transition lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition invocations[mid].caller < caller {
+                true -> caller_partition_point(invocations, mid + 1u64, hi, caller),
+                false -> caller_partition_point(invocations, lo, mid, caller)
+            }
+        }
+    }
+}
+
+machine scan_caller_operation(
+    invocations: @[ReachableCallableInvocation],
+    idx: u64,
+    len: u64,
+    caller: u32,
+    operation: u32,
+    found: bool,
+    found_idx: u64
+) -> LookupResult
+    requires idx <= len
+    requires len <= invocations.length
+    terminates?
+{
+    transition idx == len {
+        true -> {
+            transition found {
+                true -> LookupResult { status: LOOKUP_FOUND, index: found_idx },
+                false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
+            }
+        },
+        false -> {
+            let row: ReachableCallableInvocation = invocations[idx];
+            transition row.caller != caller {
+                true -> {
+                    transition found {
+                        true -> LookupResult { status: LOOKUP_FOUND, index: found_idx },
+                        false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
+                    }
+                },
+                false -> {
+                    transition row.has_operation && row.operation == operation {
+                        true -> {
+                            transition found {
+                                true -> LookupResult { status: LOOKUP_AMBIGUOUS, index: 0u64 },
+                                false -> scan_caller_operation(invocations, idx + 1u64, len, caller, operation, true, idx)
+                            }
+                        },
+                        false -> scan_caller_operation(invocations, idx + 1u64, len, caller, operation, found, found_idx)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reachable_operation_lookup(
+    invocations: @[ReachableCallableInvocation],
+    len: u64,
+    caller: u32,
+    operation: u32
+) -> LookupResult
+    requires len <= invocations.length
+    terminates?
+{
+    let start: u64 = caller_partition_point(invocations, 0u64, len, caller);
+    transition start <= len {
+        true -> scan_caller_operation(invocations, start, len, caller, operation, false, 0u64),
+        false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
+    }
+}

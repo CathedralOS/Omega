@@ -1,0 +1,215 @@
+// Nominal and checked terminal execution root preparation and resolution.
+// 1:1 port of source-rust/subsystems/compiler/psi/execution/roots.rs.
+
+public const NOMINAL_OK: u8 = 0u8;
+public const NOMINAL_MISSING_DECL: u8 = 1u8;
+public const NOMINAL_MULTIPLICITY: u8 = 2u8;
+
+public const ROOT_DECL_MISSING: u8 = 0u8;
+public const ROOT_DECL_AVAILABLE: u8 = 1u8;
+public const ROOT_DECL_UNAVAILABLE: u8 = 2u8;
+
+public const RETAINED_OK: u8 = 0u8;
+public const RETAINED_UNAVAILABLE: u8 = 1u8;
+public const RETAINED_MISSING_DECL: u8 = 2u8;
+public const RETAINED_NO_MATCH: u8 = 3u8;
+public const RETAINED_AMBIGUOUS: u8 = 4u8;
+
+public data CheckedMachineDeclaration [copy] {
+    machine_id_hash: u64;
+    machine_local: bool;
+    state_local: bool;
+    semantic_decl_local: bool;
+    has_specialization: bool;
+    template_local: bool;
+    template_entry_local: bool;
+    template_semantic_decl_local: bool;
+    full_identity_hash: u64;
+}
+
+public data ModuleMachineEntry [copy] {
+    machine_id: u32;
+    has_declaration: bool;
+    declaration: CheckedMachineDeclaration;
+}
+
+public data NominalResolveResult [copy] {
+    status: u8;
+    machine_id: u32;
+    multiplicity: u64;
+}
+
+public data TerminalRootRequest [copy] {
+    decl_kind: u8;
+    declaration: CheckedMachineDeclaration;
+}
+
+public data RetainedRootResult [copy] {
+    status: u8;
+    machine_id: u32;
+}
+
+machine nominal_resolve_step(
+    machines: @[ModuleMachineEntry],
+    idx: u64,
+    len: u64,
+    target_hash: u64,
+    match_count: u64,
+    first_machine: u32
+) -> NominalResolveResult
+    requires idx <= len
+    requires len <= machines.length
+    requires match_count <= idx
+    terminates?
+{
+    transition idx == len {
+        true -> {
+            transition match_count == 1u64 {
+                true -> NominalResolveResult {
+                        status: NOMINAL_OK,
+                        machine_id: first_machine,
+                        multiplicity: 1u64
+                    },
+                false -> NominalResolveResult {
+                        status: NOMINAL_MULTIPLICITY,
+                        machine_id: 0u32,
+                        multiplicity: match_count
+                    }
+            }
+        },
+        false -> {
+            let entry: ModuleMachineEntry = machines[idx];
+            transition entry.has_declaration && entry.declaration.machine_id_hash == target_hash {
+                true -> {
+                    let chosen: u32 = match_count_choose(match_count, first_machine, entry.machine_id);
+                    transition match_count < len {
+                        true -> nominal_resolve_step(machines, idx + 1u64, len, target_hash, match_count + 1u64, chosen),
+                        false -> NominalResolveResult {
+                                status: NOMINAL_MULTIPLICITY,
+                                machine_id: 0u32,
+                                multiplicity: match_count
+                            }
+                    }
+                },
+                false -> nominal_resolve_step(machines, idx + 1u64, len, target_hash, match_count, first_machine)
+            }
+        }
+    }
+}
+
+machine match_count_choose(
+    match_count: u64,
+    existing: u32,
+    candidate: u32
+) -> u32 {
+    transition match_count == 0u64 {
+        true -> candidate,
+        false -> existing
+    }
+}
+
+public machine nominal_root_resolve(
+    machines: @[ModuleMachineEntry],
+    len: u64,
+    target_hash: u64
+) -> NominalResolveResult
+    requires len <= machines.length
+    terminates?
+{
+    transition target_hash == 0u64 {
+        true -> NominalResolveResult {
+                status: NOMINAL_MISSING_DECL,
+                machine_id: 0u32,
+                multiplicity: 0u64
+            },
+        false -> nominal_resolve_step(machines, 0u64, len, target_hash, 0u64, 0u32)
+    }
+}
+
+// Mirrors PreparedTerminalRoots::new portable-owner check over all 6 coordinates.
+public machine declaration_has_portable_owner(
+    decl: CheckedMachineDeclaration
+) -> bool {
+    let base_ok: bool = !decl.machine_local && !decl.state_local && !decl.semantic_decl_local;
+    transition base_ok {
+        false -> false,
+        true -> {
+            transition decl.has_specialization {
+                false -> true,
+                true -> {
+                    !decl.template_local && !decl.template_entry_local && !decl.template_semantic_decl_local
+                }
+            }
+        }
+    }
+}
+
+public machine prepare_terminal_root_request(
+    req: TerminalRootRequest
+) -> TerminalRootRequest {
+    transition req.decl_kind == ROOT_DECL_AVAILABLE {
+        false -> req,
+        true -> {
+            transition declaration_has_portable_owner(req.declaration) {
+                true -> req,
+                false -> TerminalRootRequest {
+                        decl_kind: ROOT_DECL_UNAVAILABLE,
+                        declaration: req.declaration
+                    }
+            }
+        }
+    }
+}
+
+machine retained_resolve_step(
+    machines: @[ModuleMachineEntry],
+    idx: u64,
+    len: u64,
+    identity_hash: u64,
+    found: bool,
+    found_machine: u32
+) -> RetainedRootResult
+    requires idx <= len
+    requires len <= machines.length
+    terminates?
+{
+    transition idx == len {
+        true -> {
+            transition found {
+                true -> RetainedRootResult { status: RETAINED_OK, machine_id: found_machine },
+                false -> RetainedRootResult { status: RETAINED_NO_MATCH, machine_id: 0u32 }
+            }
+        },
+        false -> {
+            let entry: ModuleMachineEntry = machines[idx];
+            transition entry.has_declaration && entry.declaration.full_identity_hash == identity_hash {
+                true -> {
+                    transition found {
+                        true -> RetainedRootResult { status: RETAINED_AMBIGUOUS, machine_id: 0u32 },
+                        false -> retained_resolve_step(machines, idx + 1u64, len, identity_hash, true, entry.machine_id)
+                    }
+                },
+                false -> retained_resolve_step(machines, idx + 1u64, len, identity_hash, found, found_machine)
+            }
+        }
+    }
+}
+
+public machine retained_root_resolve(
+    req: TerminalRootRequest,
+    machines: @[ModuleMachineEntry],
+    len: u64
+) -> RetainedRootResult
+    requires len <= machines.length
+    terminates?
+{
+    transition req.decl_kind == ROOT_DECL_UNAVAILABLE {
+        true -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 },
+        false -> {
+            transition req.decl_kind == ROOT_DECL_MISSING {
+                true -> RetainedRootResult { status: RETAINED_MISSING_DECL, machine_id: 0u32 },
+                false -> retained_resolve_step(machines, 0u64, len, req.declaration.full_identity_hash, false, 0u32)
+            }
+        }
+    }
+}
