@@ -94,19 +94,27 @@ fn axis_term(
     }
 }
 
-fn substitute_forwarded(
+fn join_substituted_forwarded(
+    target: &mut ContractDependency<bool, Vec<u32>>,
     callee_app: &ClosedReachApplication,
     bindings: &[(u32, u32)],
     axis: usize,
     binder_bounds: &impl Fn(u32) -> Option<[bool; 5]>,
-) -> Result<ContractDependency<bool, Vec<u32>>, &'static str> {
+) -> Result<(), &'static str> {
     let callee_term = axis_term(callee_app, axis);
-    callee_term.substitute(|callee_binder| {
+    if callee_term.concrete {
+        target.concrete = true;
+        target.parameters.clear();
+        return Ok(());
+    }
+    for &callee_binder in &callee_term.parameters {
         if let Ok(position) = bindings.binary_search_by_key(&callee_binder, |(c, _)| *c) {
             let caller_binder = bindings[position].1;
             let bound = binder_bounds(caller_binder)
                 .ok_or("forwarded callback lost its caller machine binder")?;
-            Ok(ContractDependency::parameter(caller_binder, bound[axis]))
+            if bound[axis] && !target.concrete {
+                target.parameters.push(caller_binder);
+            }
         } else {
             let Some(ClosedReachParameter::Machine(binding)) = callee_app.parameter(callee_binder)
             else {
@@ -119,9 +127,14 @@ fn substitute_forwarded(
                 3 => binding.selected_crashes[1],
                 _ => !binding.selected_terminates,
             };
-            Ok(selected.into())
+            if selected {
+                target.concrete = true;
+                target.parameters.clear();
+                return Ok(());
+            }
         }
-    })
+    }
+    Ok(())
 }
 
 fn invocation_may_diverge(
@@ -169,8 +182,8 @@ pub fn direct_with_forwarded(
             let bound =
                 binder_bounds(binder).ok_or("worker call lost its declared callable binder")?;
             for (term, may) in terms.iter_mut().zip(bound) {
-                if may {
-                    term.insert_parameter(binder);
+                if may && !term.concrete {
+                    term.parameters.push(binder);
                 }
             }
         } else if call.inputs.required_contract.is_none()
@@ -185,9 +198,13 @@ pub fn direct_with_forwarded(
                 .as_ref()
                 .ok_or("forwarded call target has no closed callback application")?;
             for (axis, term) in terms.iter_mut().enumerate() {
-                let substituted =
-                    substitute_forwarded(callee_app, &forwarded.bindings, axis, &binder_bounds)?;
-                term.join(&substituted);
+                join_substituted_forwarded(
+                    term,
+                    callee_app,
+                    &forwarded.bindings,
+                    axis,
+                    &binder_bounds,
+                )?;
             }
         } else {
             let header = module
@@ -222,9 +239,13 @@ pub fn direct_with_forwarded(
                 .as_ref()
                 .ok_or("forwarded tail call target has no closed callback application")?;
             for (axis, term) in terms.iter_mut().enumerate() {
-                let substituted =
-                    substitute_forwarded(callee_app, &forwarded.bindings, axis, &binder_bounds)?;
-                term.join(&substituted);
+                join_substituted_forwarded(
+                    term,
+                    callee_app,
+                    &forwarded.bindings,
+                    axis,
+                    &binder_bounds,
+                )?;
             }
         } else {
             let header = module
@@ -350,14 +371,27 @@ pub(super) fn validate_body(
     .zip(required)
     {
         if !published.concrete
-            && (required.concrete
-                || required
-                    .parameters
-                    .iter()
-                    .any(|parameter| published.parameters.binary_search(parameter).is_err()))
+            && (required.concrete || !is_sorted_subset(&required.parameters, &published.parameters))
         {
             return Err("closed callback dependency omits an operational effect of its body");
         }
     }
     Ok(())
+}
+
+fn is_sorted_subset(required: &[u32], published: &[u32]) -> bool {
+    if required.len() > published.len() {
+        return false;
+    }
+    let mut pub_index = 0;
+    for &parameter in required {
+        while pub_index < published.len() && published[pub_index] < parameter {
+            pub_index += 1;
+        }
+        if pub_index == published.len() || published[pub_index] != parameter {
+            return false;
+        }
+        pub_index += 1;
+    }
+    true
 }

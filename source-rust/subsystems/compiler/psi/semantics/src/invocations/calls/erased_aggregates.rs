@@ -23,12 +23,17 @@ pub fn aggregate_proof_matches(
     if declared.next().is_some() {
         return false;
     }
+    let mut caller_formals: Option<Option<&[ErasedProofFormal]>> = None;
     let mut pending = vec![(root, actual)];
     while let Some((ty, term)) = pending.pop() {
         if let ProofTerm::InvocationFormal { position } = term {
-            if !module
-                .machine(caller)
-                .and_then(|owner| owner.contract.erased_proof_formals.get(*position as usize))
+            let formals = *caller_formals.get_or_insert_with(|| {
+                module
+                    .machine(caller)
+                    .map(|owner| owner.contract.erased_proof_formals.as_slice())
+            });
+            if !formals
+                .and_then(|list| list.get(*position as usize))
                 .is_some_and(|source| {
                     matches!(source.source, ProofFormalSource::ValueParameter(_))
                         && source.type_identity == ty.identity
@@ -48,7 +53,6 @@ pub fn aggregate_proof_matches(
         {
             return false;
         }
-        let identity = module.identities.text(ty.identity);
         match (&ty.shape, term) {
             (
                 StructuralTypeShape::FixedArray {
@@ -59,10 +63,13 @@ pub fn aggregate_proof_matches(
                     type_identity,
                     elements,
                 },
-            ) if Some(type_identity.as_str()) == identity && *length as usize == elements.len() => {
+            ) if *length as usize == elements.len()
+                && module.identities.text(ty.identity) == Some(type_identity.as_str()) =>
+            {
                 let Some(child) = module.structural_type(*element) else {
                     return false;
                 };
+                pending.reserve(elements.len());
                 pending.extend(elements.iter().map(|term| (child, term)));
             }
             (
@@ -72,7 +79,9 @@ pub fn aggregate_proof_matches(
                     case_identity: None,
                     fields: supplied,
                 },
-            ) if Some(type_identity.as_str()) == identity && fields.len() == supplied.len() => {
+            ) if fields.len() == supplied.len()
+                && module.identities.text(ty.identity) == Some(type_identity.as_str()) =>
+            {
                 for (field, value) in fields.iter().zip(supplied) {
                     if crate::scalar_qualifications::field_qualifications(module, field.id)
                         != semantic_vocabulary::ScalarQualificationSetId::ZERO
