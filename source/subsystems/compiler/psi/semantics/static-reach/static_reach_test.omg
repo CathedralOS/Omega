@@ -1,0 +1,372 @@
+use static_reach.omg as sr;
+
+public trait StaticReachTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_substitute_reach_and_operational()
+    satisfies StaticReachTests::run
+    crashes? Trap
+{
+    // Machine 0: concrete service bit 0, param 1
+    // Machine 1: concrete service bit 1, param 2
+    // Machine 2: concrete service bit 2, no params
+    let pub_reach: [|sr|::ReachTerm; 3] = [
+        |sr|::ReachTerm { concrete: |sr|::bit_u64(0u64), params: |sr|::bit_u64(1u64) },
+        |sr|::ReachTerm { concrete: |sr|::bit_u64(1u64), params: |sr|::bit_u64(2u64) },
+        |sr|::ReachTerm { concrete: |sr|::bit_u64(2u64), params: 0u64 }
+    ];
+    // Binding req 1 -> selected 1 (nested: req 2 -> selected 2)
+    let args: [|sr|::ReachArg; 2] = [
+        |sr|::ReachArg {
+            requirement: 1u64,
+            selected: 1u64,
+            nested_start: 1u64,
+            nested_len: 1u64
+        },
+        |sr|::ReachArg {
+            requirement: 2u64,
+            selected: 2u64,
+            nested_start: 0u64,
+            nested_len: 0u64
+        }
+    ];
+
+    let full: |sr|::ReachTerm = |sr|::substitute_reach(@pub_reach[..], pub_reach[0], @args[..], 0u64, 1u64);
+    require_true(full.concrete == (|sr|::bit_u64(0u64) | |sr|::bit_u64(1u64) | |sr|::bit_u64(2u64)));
+    require_true(full.params == 0u64);
+
+    // Without nested arg, requirement 2 remains as an open projection.
+    let partial_args: [|sr|::ReachArg; 1] = [|sr|::ReachArg { requirement: 1u64, selected: 1u64, nested_start: 0u64, nested_len: 0u64 }];
+    let partial: |sr|::ReachTerm = |sr|::substitute_reach(@pub_reach[..], pub_reach[0], @partial_args[..], 0u64, 1u64);
+    require_true(partial.concrete == (|sr|::bit_u64(0u64) | |sr|::bit_u64(1u64)));
+    require_true(partial.params == |sr|::bit_u64(2u64));
+
+    // Operational substitution short-circuits on concrete == true.
+    let pub_ops: [|sr|::OpTerm; 3] = [
+        |sr|::OpTerm { concrete: false, params: |sr|::bit_u64(1u64) },
+        |sr|::OpTerm { concrete: true, params: 0u64 },
+        |sr|::OpTerm { concrete: false, params: 0u64 }
+    ];
+    let op_res: |sr|::OpTerm = |sr|::substitute_operational(@pub_ops[..], pub_ops[0], @partial_args[..], 0u64, 1u64);
+    require_true(op_res.concrete);
+    require_true(op_res.params == 0u64);
+}
+
+public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
+    satisfies StaticReachTests::run
+    crashes? Trap
+{
+    let zero_r: |sr|::ReachTerm = |sr|::ReachTerm { concrete: 0u64, params: 0u64 };
+    let zero_op: |sr|::OpTerm = |sr|::OpTerm { concrete: false, params: 0u64 };
+
+    // Machines:
+    //   0: projection P (fixed: reach={params: bit 0}, suspend={params: bit 0})
+    //   1: concrete callback C1 (fixed: reach=S1 (bit 1), suspend=true)
+    //   2: pure callback C2 (fixed: reach=0, suspend=false)
+    //   3: generic wrapper W -> calls P (contrib 0), authored decl_suspend=TRUE (must keep param 0, NOT become concrete!)
+    //   4: caller A -> calls W with P=C1 (contrib 1), authored decl_trap=FALSE (clears direct trap!)
+    //   5: caller B -> calls W with P=C2 (contrib 2)
+    //   6: conservative blocker -> no body effects, authored decl_block=TRUE (phase 2 promotes to concrete true!)
+    //   7: caller of blocker -> calls 6 (phase 2 propagates block=true to caller 7!)
+    let machines: [|sr|::MachineStaticDesc; 8] = [
+        |sr|::MachineStaticDesc {
+            reach_fixed: true,
+            op_fixed: true,
+            init_reach: |sr|::ReachTerm { concrete: 0u64, params: |sr|::bit_u64(0u64) },
+            init_suspend: |sr|::OpTerm { concrete: false, params: |sr|::bit_u64(0u64) },
+            init_block: zero_op,
+            init_trap: zero_op,
+            init_abort: zero_op,
+            init_diverge: zero_op,
+            decl_suspend: |sr|::DECL_NONE,
+            decl_block: |sr|::DECL_NONE,
+            decl_trap: |sr|::DECL_NONE,
+            decl_abort: |sr|::DECL_NONE,
+            decl_diverge: |sr|::DECL_NONE,
+            contrib_start: 0u64,
+            contrib_len: 0u64
+        },
+        |sr|::MachineStaticDesc {
+            reach_fixed: true,
+            op_fixed: true,
+            init_reach: |sr|::ReachTerm { concrete: |sr|::bit_u64(1u64), params: 0u64 },
+            init_suspend: |sr|::OpTerm { concrete: true, params: 0u64 },
+            init_block: zero_op,
+            init_trap: zero_op,
+            init_abort: zero_op,
+            init_diverge: zero_op,
+            decl_suspend: |sr|::DECL_NONE,
+            decl_block: |sr|::DECL_NONE,
+            decl_trap: |sr|::DECL_NONE,
+            decl_abort: |sr|::DECL_NONE,
+            decl_diverge: |sr|::DECL_NONE,
+            contrib_start: 0u64,
+            contrib_len: 0u64
+        },
+        |sr|::MachineStaticDesc {
+            reach_fixed: true,
+            op_fixed: true,
+            init_reach: zero_r,
+            init_suspend: zero_op,
+            init_block: zero_op,
+            init_trap: zero_op,
+            init_abort: zero_op,
+            init_diverge: zero_op,
+            decl_suspend: |sr|::DECL_NONE,
+            decl_block: |sr|::DECL_NONE,
+            decl_trap: |sr|::DECL_NONE,
+            decl_abort: |sr|::DECL_NONE,
+            decl_diverge: |sr|::DECL_NONE,
+            contrib_start: 0u64,
+            contrib_len: 0u64
+        },
+        |sr|::MachineStaticDesc {
+            reach_fixed: false,
+            op_fixed: false,
+            init_reach: zero_r,
+            init_suspend: zero_op,
+            init_block: zero_op,
+            init_trap: zero_op,
+            init_abort: zero_op,
+            init_diverge: zero_op,
+            decl_suspend: |sr|::DECL_TRUE,
+            decl_block: |sr|::DECL_NONE,
+            decl_trap: |sr|::DECL_NONE,
+            decl_abort: |sr|::DECL_NONE,
+            decl_diverge: |sr|::DECL_NONE,
+            contrib_start: 0u64,
+            contrib_len: 1u64
+        },
+        |sr|::MachineStaticDesc {
+            reach_fixed: false,
+            op_fixed: false,
+            init_reach: zero_r,
+            init_suspend: zero_op,
+            init_block: zero_op,
+            init_trap: zero_op,
+            init_abort: zero_op,
+            init_diverge: zero_op,
+            decl_suspend: |sr|::DECL_NONE,
+            decl_block: |sr|::DECL_NONE,
+            decl_trap: |sr|::DECL_FALSE,
+            decl_abort: |sr|::DECL_NONE,
+            decl_diverge: |sr|::DECL_NONE,
+            contrib_start: 1u64,
+            contrib_len: 2u64
+        },
+        |sr|::MachineStaticDesc {
+            reach_fixed: false,
+            op_fixed: false,
+            init_reach: zero_r,
+            init_suspend: zero_op,
+            init_block: zero_op,
+            init_trap: zero_op,
+            init_abort: zero_op,
+            init_diverge: zero_op,
+            decl_suspend: |sr|::DECL_NONE,
+            decl_block: |sr|::DECL_NONE,
+            decl_trap: |sr|::DECL_NONE,
+            decl_abort: |sr|::DECL_NONE,
+            decl_diverge: |sr|::DECL_NONE,
+            contrib_start: 3u64,
+            contrib_len: 1u64
+        },
+        |sr|::MachineStaticDesc {
+            reach_fixed: false,
+            op_fixed: false,
+            init_reach: zero_r,
+            init_suspend: zero_op,
+            init_block: zero_op,
+            init_trap: zero_op,
+            init_abort: zero_op,
+            init_diverge: zero_op,
+            decl_suspend: |sr|::DECL_NONE,
+            decl_block: |sr|::DECL_TRUE,
+            decl_trap: |sr|::DECL_NONE,
+            decl_abort: |sr|::DECL_NONE,
+            decl_diverge: |sr|::DECL_NONE,
+            contrib_start: 0u64,
+            contrib_len: 0u64
+        },
+        |sr|::MachineStaticDesc {
+            reach_fixed: false,
+            op_fixed: false,
+            init_reach: zero_r,
+            init_suspend: zero_op,
+            init_block: zero_op,
+            init_trap: zero_op,
+            init_abort: zero_op,
+            init_diverge: zero_op,
+            decl_suspend: |sr|::DECL_NONE,
+            decl_block: |sr|::DECL_NONE,
+            decl_trap: |sr|::DECL_NONE,
+            decl_abort: |sr|::DECL_NONE,
+            decl_diverge: |sr|::DECL_NONE,
+            contrib_start: 4u64,
+            contrib_len: 1u64
+        }
+    ];
+    let contribs: [|sr|::ContribDesc; 5] = [
+        // 0: W calls P
+        |sr|::ContribDesc {
+            kind: |sr|::CONTRIB_CALL,
+            callee: 0u64,
+            fixed_reach: 0u64,
+            fixed_op_mask: 0u32,
+            args_start: 0u64,
+            args_len: 0u64
+        },
+        // 1: A calls W with P=C1
+        |sr|::ContribDesc {
+            kind: |sr|::CONTRIB_CALL,
+            callee: 3u64,
+            fixed_reach: 0u64,
+            fixed_op_mask: 0u32,
+            args_start: 0u64,
+            args_len: 1u64
+        },
+        // 2: A has direct trap (bit 4) cleared by decl_trap=FALSE
+        |sr|::ContribDesc {
+            kind: |sr|::CONTRIB_FIXED,
+            callee: 0u64,
+            fixed_reach: 0u64,
+            fixed_op_mask: 4u32,
+            args_start: 0u64,
+            args_len: 0u64
+        },
+        // 3: B calls W with P=C2
+        |sr|::ContribDesc {
+            kind: |sr|::CONTRIB_CALL,
+            callee: 3u64,
+            fixed_reach: 0u64,
+            fixed_op_mask: 0u32,
+            args_start: 1u64,
+            args_len: 1u64
+        },
+        // 4: machine 7 calls blocker 6
+        |sr|::ContribDesc {
+            kind: |sr|::CONTRIB_OP_CALL,
+            callee: 6u64,
+            fixed_reach: 0u64,
+            fixed_op_mask: 0u32,
+            args_start: 0u64,
+            args_len: 0u64
+        }
+    ];
+    let args: [|sr|::ReachArg; 2] = [
+        |sr|::ReachArg {
+            requirement: 0u64,
+            selected: 1u64,
+            nested_start: 0u64,
+            nested_len: 0u64
+        },
+        |sr|::ReachArg {
+            requirement: 0u64,
+            selected: 2u64,
+            nested_start: 0u64,
+            nested_len: 0u64
+        }
+    ];
+
+    mutable out_reach: [|sr|::ReachTerm; 8] = [zero_r, zero_r, zero_r, zero_r, zero_r, zero_r, zero_r, zero_r];
+    mutable out_suspend: [|sr|::OpTerm; 8] = [
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op
+    ];
+    mutable out_block: [|sr|::OpTerm; 8] = [
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op
+    ];
+    mutable out_trap: [|sr|::OpTerm; 8] = [
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op
+    ];
+    mutable out_abort: [|sr|::OpTerm; 8] = [
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op
+    ];
+    mutable out_diverge: [|sr|::OpTerm; 8] = [
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op,
+        zero_op
+    ];
+
+    |sr|::derive_static_reach(
+        @machines[..],
+        @contribs[..],
+        @args[..],
+        @mutable out_reach[..],
+        @mutable out_suspend[..],
+        @mutable out_block[..],
+        @mutable out_trap[..],
+        @mutable out_abort[..],
+        @mutable out_diverge[..]
+    );
+
+    // Wrapper W keeps param 0 (NOT promoted to concrete true despite decl_suspend=TRUE!).
+    require_true(!out_suspend[3].concrete);
+    require_true(out_suspend[3].params == |sr|::bit_u64(0u64));
+    // Caller A inherits S1 + suspend=true, while decl_trap=FALSE clears trap!
+    require_true(out_reach[4].concrete == |sr|::bit_u64(1u64));
+    require_true(out_suspend[4].concrete);
+    require_true(!out_trap[4].concrete);
+    // Caller B gets pure C2: no service reach, no suspend!
+    require_true(out_reach[5].concrete == 0u64);
+    require_true(!out_suspend[5].concrete);
+    require_true(out_suspend[5].params == 0u64);
+    // Phase-2 conservative ceiling promotes blocker 6 and propagates to caller 7!
+    require_true(out_block[6].concrete);
+    require_true(out_block[7].concrete);
+}

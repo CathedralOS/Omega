@@ -1,0 +1,8 @@
+use static_reach_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "static_reach" };
+    _ = builder.tests.group::<|test|::StaticReachTests::run>();
+}
