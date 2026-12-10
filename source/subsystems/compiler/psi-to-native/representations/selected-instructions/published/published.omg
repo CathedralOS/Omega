@@ -1,0 +1,51 @@
+// The completed selected-program handoff to register allocation.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published/src/lib.rs` 1:1.
+
+public data SelectedBodyIssuer [copy] {
+    token: u32;
+}
+
+public const SELECTED_OPTIMIZATION_ISSUER: SelectedBodyIssuer = SelectedBodyIssuer { token: 1u32 };
+
+public data SelectedFactsSummary [copy] {
+    selected_plan_digest: u64;
+    instruction_count: u64;
+    custody_digest: u64;
+    environment_digest: u64;
+    selections_mask: u64;
+    work_budget: u64;
+    is_rewritten: bool;
+    has_legality: bool;
+}
+
+/// Only selected optimization may issue the completed input to allocation.
+public data SelectedBody [copy] {
+    body_facts_digest: u64;
+    facts: SelectedFactsSummary;
+}
+
+public data SelectedBodyParts [copy] {
+    body_facts_digest: u64;
+    facts: SelectedFactsSummary;
+}
+
+public machine selected_body_new(
+    issuer: SelectedBodyIssuer,
+    body_facts_digest: u64,
+    facts: SelectedFactsSummary
+) -> SelectedBody {
+    let _t: u32 = issuer.token;
+    SelectedBody { body_facts_digest: body_facts_digest, facts: facts }
+}
+
+public machine selected_body_instruction_count(
+    body: SelectedBody
+) -> u64 {
+    body.facts.instruction_count
+}
+
+public machine selected_body_into_parts(
+    body: SelectedBody
+) -> SelectedBodyParts {
+    SelectedBodyParts { body_facts_digest: body.body_facts_digest, facts: body.facts }
+}

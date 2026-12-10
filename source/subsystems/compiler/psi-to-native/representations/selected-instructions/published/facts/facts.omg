@@ -1,0 +1,66 @@
+// Issued selected-program facts, independent of body publication metadata.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published/facts/src/lib.rs` 1:1.
+
+use analysis_records.omg as ar;
+use history.omg as hi;
+
+public data SelectedBodyIssuer [copy] {
+    token: u32;
+}
+
+public const SELECTED_OPTIMIZATION_ISSUER: SelectedBodyIssuer = SelectedBodyIssuer { token: 1u32 };
+
+public data LivenessFacts [copy] {
+    plan_digest: u64;
+    receipt: |ar|::LivenessValidationReceipt;
+}
+
+public data LiveRangeFacts [copy] {
+    plan_digest: u64;
+    receipt: |ar|::LiveRangeValidationReceipt;
+    function_counts_start: u64;
+    function_counts_len: u64;
+}
+
+public data AllocationLegalityFacts [copy] {
+    plan_digest: u64;
+    receipt: |ar|::AllocationLegalityValidationReceipt;
+    function_counts_start: u64;
+    function_counts_len: u64;
+    availability_digest: u64;
+    availability_receipt: |ar|::AllocatorAvailabilityValidationReceipt;
+}
+
+/// Unissued records assembled by the producer after its analyses complete.
+public data SelectedFactsParts [copy] {
+    selected_plan_digest: u64;
+    instruction_count: u64;
+    custody_digest: u64;
+    environment_digest: u64;
+    selections_mask: u64;
+    work_budget: u64;
+    history: |hi|::SelectedOptimizationRecord;
+    liveness: LivenessFacts;
+    ranges: LiveRangeFacts;
+    has_legality: bool;
+    legality: AllocationLegalityFacts;
+}
+
+/// Completed facts issued by selected optimization.
+public data SelectedFacts [copy] {
+    parts: SelectedFactsParts;
+}
+
+public machine selected_facts_new(
+    issuer: SelectedBodyIssuer,
+    parts: SelectedFactsParts
+) -> SelectedFacts {
+    let _t: u32 = issuer.token;
+    SelectedFacts { parts: parts }
+}
+
+public machine selected_facts_parts(
+    facts: SelectedFacts
+) -> SelectedFactsParts {
+    facts.parts
+}

@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use body_plan_test.omg as bpt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_native_body_plan" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = builder.tests.group::<|bpt|::NativeBodyPlanTests::run, |bpt|::with_native_body_plan_bufs>();
+}

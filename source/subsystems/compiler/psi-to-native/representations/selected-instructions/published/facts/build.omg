@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use facts_test.omg as ft;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_selected_analysis_facts" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    _ = builder.tests.group::<|ft|::SelectedAnalysisFactsTests::run, |ft|::with_selected_analysis_facts_bufs>();
+}

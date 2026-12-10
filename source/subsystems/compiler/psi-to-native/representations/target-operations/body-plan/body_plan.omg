@@ -1,0 +1,86 @@
+// Stage 04 publishes the prepared instructions, their emission facts and the
+// private functions they reference together for instruction selection.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-operations/body-plan/src/lib.rs` 1:1.
+
+public data LoweringIssuer [copy] {
+    token: u32;
+}
+
+public const TARGET_LOWERING_ISSUER: LoweringIssuer = LoweringIssuer { token: 1u32 };
+
+public data PreparedInstructionSelection [copy] {
+    execution_plan_digest: u64;
+    selections_mask: u64;
+}
+
+public data SemanticEmissionFacts [copy] {
+    program_psi: u64;
+    program_entry: u32;
+    retains_target_audit: bool;
+}
+
+/// Only target lowering issues the instructions and obligations for a body together.
+public data NativeBodyPlan [copy] {
+    selection: PreparedInstructionSelection;
+    facts: SemanticEmissionFacts;
+    private_references_start: u64;
+    private_references_len: u64;
+}
+
+public data NativeBodyPlanParts [copy] {
+    selection: PreparedInstructionSelection;
+    facts: SemanticEmissionFacts;
+    private_references_start: u64;
+    private_references_len: u64;
+}
+
+public machine native_body_plan_from_lowering(
+    issuer: LoweringIssuer,
+    selection: PreparedInstructionSelection,
+    facts: SemanticEmissionFacts,
+    private_references_start: u64,
+    private_references_len: u64
+) -> NativeBodyPlan {
+    let _t: u32 = issuer.token;
+    NativeBodyPlan {
+        selection: selection,
+        facts: facts,
+        private_references_start: private_references_start,
+        private_references_len: private_references_len
+    }
+}
+
+public machine native_body_plan_semantic_facts(
+    plan: NativeBodyPlan
+) -> SemanticEmissionFacts {
+    plan.facts
+}
+
+public machine native_body_plan_release_audit_token(
+    plan: @mutable NativeBodyPlan
+) {
+    plan.facts.retains_target_audit = false;
+}
+
+public machine native_body_plan_selections(
+    plan: NativeBodyPlan
+) -> u64 {
+    plan.selection.selections_mask
+}
+
+public machine native_body_plan_execution_plan(
+    plan: NativeBodyPlan
+) -> u64 {
+    plan.selection.execution_plan_digest
+}
+
+public machine native_body_plan_into_selection(
+    plan: NativeBodyPlan
+) -> NativeBodyPlanParts {
+    NativeBodyPlanParts {
+        selection: plan.selection,
+        facts: plan.facts,
+        private_references_start: plan.private_references_start,
+        private_references_len: plan.private_references_len
+    }
+}

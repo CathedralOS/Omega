@@ -1,0 +1,132 @@
+// Validation receipts and per-function counts for selected-instruction analyses.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published/facts/src/analysis_records.rs` 1:1.
+
+public data LivenessValidationReceipt [copy] {
+    optimization_unit: u64;
+    work_schedule: u64;
+}
+
+public machine liveness_receipt_optimization_unit(
+    receipt: LivenessValidationReceipt
+) -> u64 {
+    receipt.optimization_unit
+}
+
+public machine liveness_receipt_work_schedule(
+    receipt: LivenessValidationReceipt
+) -> u64 {
+    receipt.work_schedule
+}
+
+public data LiveRangeValidationReceipt [copy] {
+    optimization_unit: u64;
+    work_schedule: u64;
+    virtual_register_count: u64;
+    virtual_fragment_count: u64;
+}
+
+public machine live_range_receipt_optimization_unit(
+    receipt: LiveRangeValidationReceipt
+) -> u64 {
+    receipt.optimization_unit
+}
+
+public machine live_range_receipt_work_schedule(
+    receipt: LiveRangeValidationReceipt
+) -> u64 {
+    receipt.work_schedule
+}
+
+public machine live_range_receipt_virtual_register_count(
+    receipt: LiveRangeValidationReceipt
+) -> u64 {
+    receipt.virtual_register_count
+}
+
+public machine live_range_receipt_virtual_fragment_count(
+    receipt: LiveRangeValidationReceipt
+) -> u64 {
+    receipt.virtual_fragment_count
+}
+
+public data AllocationLegalityValidationReceipt [copy] {
+    register_environment: u64;
+    allocator_availability: u64;
+    virtual_register_count: u64;
+    point_count: u64;
+    candidate_count: u64;
+    entry_transition_count: u64;
+}
+
+public machine legality_receipt_register_environment(
+    receipt: AllocationLegalityValidationReceipt
+) -> u64 {
+    receipt.register_environment
+}
+
+public machine legality_receipt_allocator_availability(
+    receipt: AllocationLegalityValidationReceipt
+) -> u64 {
+    receipt.allocator_availability
+}
+
+public machine legality_receipt_virtual_register_count(
+    receipt: AllocationLegalityValidationReceipt
+) -> u64 {
+    receipt.virtual_register_count
+}
+
+public machine legality_receipt_point_count(
+    receipt: AllocationLegalityValidationReceipt
+) -> u64 {
+    receipt.point_count
+}
+
+public machine legality_receipt_candidate_count(
+    receipt: AllocationLegalityValidationReceipt
+) -> u64 {
+    receipt.candidate_count
+}
+
+public machine legality_receipt_entry_transition_count(
+    receipt: AllocationLegalityValidationReceipt
+) -> u64 {
+    receipt.entry_transition_count
+}
+
+public data AllocatorAvailabilityValidationReceipt [copy] {
+    identity: u64;
+    register_environment: u64;
+    physical: u64;
+    reservations: u64;
+}
+
+public machine availability_receipt_identity(
+    receipt: AllocatorAvailabilityValidationReceipt
+) -> u64 {
+    receipt.identity
+}
+
+public machine availability_receipt_register_environment(
+    receipt: AllocatorAvailabilityValidationReceipt
+) -> u64 {
+    receipt.register_environment
+}
+
+public machine availability_receipt_physical(
+    receipt: AllocatorAvailabilityValidationReceipt
+) -> u64 {
+    receipt.physical
+}
+
+public data LiveRangeFunctionCounts [copy] {
+    virtual_register_count: u64;
+    virtual_fragment_count: u64;
+}
+
+public data LegalityFunctionCounts [copy] {
+    virtual_register_count: u64;
+    point_count: u64;
+    candidate_count: u64;
+    entry_transition_count: u64;
+}

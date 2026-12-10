@@ -40,14 +40,11 @@ pub struct SelectedInstructionBody {
 }
 
 impl SelectedInstructionBody {
-    pub fn new(
-        _issuer: crate::issuer::SelectionIssuer,
-        parts: SelectedInstructionParts,
-    ) -> Self {
+    pub fn new(_issuer: crate::issuer::SelectionIssuer, parts: SelectedInstructionParts) -> Self {
         Self { parts }
     }
 
-    pub fn body_facts(&self) -> &Arc<physical_program::NativeBodyFacts> {
+    pub const fn body_facts(&self) -> &Arc<physical_program::NativeBodyFacts> {
         &self.parts.body
     }
 

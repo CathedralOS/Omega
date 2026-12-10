@@ -26,6 +26,12 @@ impl SelectedOptimizationRecord {
         &self,
         later: &[PostAllocationSelectedTransformation],
     ) -> Vec<PostAllocationSelectedTransformation> {
+        if later.is_empty() {
+            return self.transformations.clone();
+        }
+        if self.transformations.is_empty() {
+            return later.to_vec();
+        }
         let mut transformations = Vec::with_capacity(self.transformations.len() + later.len());
         transformations.extend_from_slice(&self.transformations);
         transformations.extend_from_slice(later);
