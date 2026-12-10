@@ -1,0 +1,1624 @@
+// 1:1 Omega port of `invocations/callable_envelopes.rs`:
+// - `types_are_dense` & `lookup_structural_type` (dense O(1) fast path + unique-scan fallback)
+// - `projected_callable` (exported named invocation path -> contract + descriptor path)
+// - `named_invocation_path` (descriptor path -> exported named invocation path)
+// - `qualification_path_carrier` (referent / fixed-index carrier walk)
+// - `validate_envelope` (formal namespace, authority order, services, scalar/projected callables, premises)
+// - `callable_envelope_refines` (service reach, invocations, suspends, blocks, termination + premises)
+
+public const MAX_PATH: u64 = 16u64;
+
+public const SHAPE_RECORD: u32 = 0u32;
+public const SHAPE_SUM: u32 = 1u32;
+public const SHAPE_FIXED_ARRAY: u32 = 2u32;
+public const SHAPE_REFERENCE: u32 = 3u32;
+public const SHAPE_ELEMENT_VIEW: u32 = 4u32;
+public const SHAPE_PRIMITIVE_SCALAR: u32 = 5u32;
+public const SHAPE_OTHER: u32 = 6u32;
+
+public const FIELD_STRUCTURAL: u32 = 0u32;
+public const FIELD_SCALAR: u32 = 1u32;
+public const FIELD_OTHER: u32 = 2u32;
+
+public const SCALAR_PLAIN: u32 = 0u32;
+public const SCALAR_CALLABLE: u32 = 1u32;
+
+public const STEP_FIELD: u32 = 0u32;
+public const STEP_CASE: u32 = 1u32;
+public const STEP_FIXED_INDEX: u32 = 2u32;
+public const STEP_REFERENT: u32 = 3u32;
+public const STEP_ELEMENT: u32 = 4u32;
+
+public const PARAM_SCALAR: u32 = 0u32;
+public const PARAM_STRUCTURAL: u32 = 1u32;
+
+public const INV_SERVICE: u32 = 0u32;
+public const INV_PARAMETER: u32 = 1u32;
+public const INV_PROJECTED: u32 = 2u32;
+
+public const ENV_OK: u32 = 0u32;
+public const ENV_ERR_FORMAL_NAMESPACE: u32 = 1u32;
+public const ENV_ERR_AUTHORITY_ORDER: u32 = 2u32;
+public const ENV_ERR_UNKNOWN_SERVICE: u32 = 3u32;
+public const ENV_ERR_NON_CALLABLE_SCALAR: u32 = 4u32;
+public const ENV_ERR_FORMAL_ESCAPE: u32 = 5u32;
+public const ENV_ERR_PROJECTED_NOT_STRUCTURAL: u32 = 6u32;
+public const ENV_ERR_PROJECTED_NOT_CALLABLE: u32 = 7u32;
+public const ENV_ERR_DUPLICATE_PREMISE: u32 = 8u32;
+public const ENV_ERR_PREMISE_NOT_STRUCTURAL: u32 = 9u32;
+public const ENV_ERR_UNKNOWN_DOMAIN: u32 = 10u32;
+public const ENV_ERR_PREMISE_CARRIER: u32 = 11u32;
+public const REFINE_ERR_SERVICE_CEILING: u32 = 12u32;
+public const REFINE_ERR_INVOCATION_CEILING: u32 = 13u32;
+public const REFINE_ERR_SUSPENDS: u32 = 14u32;
+public const REFINE_ERR_BLOCKS: u32 = 15u32;
+public const REFINE_ERR_TERMINATION: u32 = 16u32;
+public const REFINE_ERR_PREMISE: u32 = 17u32;
+
+public data StructuralFieldDecl [copy] {
+    id: u32;
+    identity: u32;
+    erased: bool;
+    field_kind: u32;
+    structural_target: u32;
+    scalar_kind: u32;
+    callable_contract: u32;
+}
+
+public data StructuralCaseDecl [copy] {
+    id: u32;
+    identity: u32;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data StructuralTypeDecl [copy] {
+    id: u32;
+    shape: u32;
+    fields_start: u64;
+    fields_len: u64;
+    cases_start: u64;
+    cases_len: u64;
+    child_type: u32;
+    array_length: u64;
+    scalar_kind: u32;
+    callable_contract: u32;
+}
+
+public data PathStep [copy] {
+    kind: u32;
+    id_or_name: u32;
+    index: u64;
+}
+
+public data ProjectedCallableHeader [copy] {
+    found: bool;
+    contract: u32;
+    len: u64;
+}
+
+public data NamedPathHeader [copy] {
+    found: bool;
+    len: u64;
+}
+
+public data EnvelopeInvocation [copy] {
+    kind: u32;
+    target: u32;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data TerminationPremise [copy] {
+    parameter: u32;
+    domain: u32;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data StructuralDomainDecl [copy] {
+    id: u32;
+    carrier: u32;
+}
+
+public data EnvelopeFlags [copy] {
+    suspends: bool;
+    blocks: bool;
+    terminates: bool;
+}
+
+public machine types_are_dense(
+    types: @[StructuralTypeDecl]
+) -> bool {
+    check_loop(types, 0u64)
+
+    machine check_loop(
+        types: @[StructuralTypeDecl],
+        idx: u64
+    ) -> bool
+        requires idx <= types.length
+        terminates by types.length - idx
+    {
+        transition idx < types.length {
+            true ->
+                match (types[idx].id as u64) == idx + 1u64 {
+                    true -> check_loop(types, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+/// Returns index in `0..types.length` iff exactly one declaration has `id == target`,
+/// otherwise returns `types.length`.
+public machine lookup_structural_type(
+    types: @[StructuralTypeDecl],
+    dense: bool,
+    target: u32
+) -> u64
+    ensures result <= types.length
+{
+    match target == 0u32 {
+        true -> types.length,
+        _ ->
+            match dense {
+                true -> {
+                    let idx: u64 = (target as u64) - 1u64;
+                    match idx < types.length {
+                        true -> idx,
+                        _ -> types.length
+                    }
+                },
+                _ -> scan_unique(types, target, 0u64, types.length)
+            }
+    }
+
+    machine scan_unique(
+        types: @[StructuralTypeDecl],
+        target: u32,
+        idx: u64,
+        found: u64
+    ) -> u64
+        requires idx <= types.length && found <= types.length
+        ensures result <= types.length
+        terminates by types.length - idx
+    {
+        transition idx < types.length {
+            true ->
+                match types[idx].id == target {
+                    false -> scan_unique(types, target, idx + 1u64, found),
+                    _ ->
+                        match found == types.length {
+                            true -> scan_unique(types, target, idx + 1u64, idx),
+                            _ -> types.length
+                        }
+                },
+            _ -> found
+        }
+    }
+}
+
+machine find_unique_field_by_identity(
+    fields: @[StructuralFieldDecl],
+    start: u64,
+    len: u64,
+    identity: u32
+) -> u64
+    ensures result <= fields.length
+{
+    match start <= fields.length && len <= fields.length - start {
+        false -> fields.length,
+        _ -> scan(fields, start, len, identity, 0u64, fields.length)
+    }
+
+    machine scan(
+        fields: @[StructuralFieldDecl],
+        start: u64,
+        len: u64,
+        identity: u32,
+        offset: u64,
+        found: u64
+    ) -> u64
+        requires start <= fields.length && len <= fields.length - start && offset <= len && found <= fields.length
+        ensures result <= fields.length
+        terminates by len - offset
+    {
+        transition offset < len {
+            true -> {
+                let idx: u64 = start + offset;
+                let f: StructuralFieldDecl = fields[idx];
+                match !f.erased && f.identity == identity {
+                    false -> scan(fields, start, len, identity, offset + 1u64, found),
+                    _ ->
+                        match found == fields.length {
+                            true -> scan(fields, start, len, identity, offset + 1u64, idx),
+                            _ -> fields.length
+                        }
+                }
+            },
+            _ -> found
+        }
+    }
+}
+
+machine find_unique_field_by_id(
+    fields: @[StructuralFieldDecl],
+    start: u64,
+    len: u64,
+    field_id: u32
+) -> u64
+    ensures result <= fields.length
+{
+    match start <= fields.length && len <= fields.length - start {
+        false -> fields.length,
+        _ -> scan(fields, start, len, field_id, 0u64, fields.length)
+    }
+
+    machine scan(
+        fields: @[StructuralFieldDecl],
+        start: u64,
+        len: u64,
+        field_id: u32,
+        offset: u64,
+        found: u64
+    ) -> u64
+        requires start <= fields.length && len <= fields.length - start && offset <= len && found <= fields.length
+        ensures result <= fields.length
+        terminates by len - offset
+    {
+        transition offset < len {
+            true -> {
+                let idx: u64 = start + offset;
+                let f: StructuralFieldDecl = fields[idx];
+                match !f.erased && f.id == field_id {
+                    false -> scan(fields, start, len, field_id, offset + 1u64, found),
+                    _ ->
+                        match found == fields.length {
+                            true -> scan(fields, start, len, field_id, offset + 1u64, idx),
+                            _ -> fields.length
+                        }
+                }
+            },
+            _ -> found
+        }
+    }
+}
+
+machine find_unique_case_by_identity(
+    cases: @[StructuralCaseDecl],
+    start: u64,
+    len: u64,
+    identity: u32
+) -> u64
+    ensures result <= cases.length
+{
+    match start <= cases.length && len <= cases.length - start {
+        false -> cases.length,
+        _ -> scan(cases, start, len, identity, 0u64, cases.length)
+    }
+
+    machine scan(
+        cases: @[StructuralCaseDecl],
+        start: u64,
+        len: u64,
+        identity: u32,
+        offset: u64,
+        found: u64
+    ) -> u64
+        requires start <= cases.length && len <= cases.length - start && offset <= len && found <= cases.length
+        ensures result <= cases.length
+        terminates by len - offset
+    {
+        transition offset < len {
+            true -> {
+                let idx: u64 = start + offset;
+                match cases[idx].identity == identity {
+                    false -> scan(cases, start, len, identity, offset + 1u64, found),
+                    _ ->
+                        match found == cases.length {
+                            true -> scan(cases, start, len, identity, offset + 1u64, idx),
+                            _ -> cases.length
+                        }
+                }
+            },
+            _ -> found
+        }
+    }
+}
+
+machine find_unique_case_by_id(
+    cases: @[StructuralCaseDecl],
+    start: u64,
+    len: u64,
+    case_id: u32
+) -> u64
+    ensures result <= cases.length
+{
+    match start <= cases.length && len <= cases.length - start {
+        false -> cases.length,
+        _ -> scan(cases, start, len, case_id, 0u64, cases.length)
+    }
+
+    machine scan(
+        cases: @[StructuralCaseDecl],
+        start: u64,
+        len: u64,
+        case_id: u32,
+        offset: u64,
+        found: u64
+    ) -> u64
+        requires start <= cases.length && len <= cases.length - start && offset <= len && found <= cases.length
+        ensures result <= cases.length
+        terminates by len - offset
+    {
+        transition offset < len {
+            true -> {
+                let idx: u64 = start + offset;
+                match cases[idx].id == case_id {
+                    false -> scan(cases, start, len, case_id, offset + 1u64, found),
+                    _ ->
+                        match found == cases.length {
+                            true -> scan(cases, start, len, case_id, offset + 1u64, idx),
+                            _ -> cases.length
+                        }
+                }
+            },
+            _ -> found
+        }
+    }
+}
+
+/// 1:1 port of `callable_envelopes::projected_callable`.
+public machine projected_callable(
+    types: @[StructuralTypeDecl],
+    dense: bool,
+    fields: @[StructuralFieldDecl],
+    cases: @[StructuralCaseDecl],
+    root: u32,
+    path: @[PathStep],
+    path_start: u64,
+    path_len: u64,
+    out_steps: @mutable [PathStep]
+) -> ProjectedCallableHeader {
+    match path_len == 0u64 || path_start > path.length || path_len > path.length - path_start || path_len > out_steps.length {
+        true -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+        _ -> step_loop(types, dense, fields, cases, path, path_start, path_len, out_steps, 0u64, root, false, 0u64, 0u64, false, SCALAR_PLAIN, 0u32)
+    }
+
+    machine step_loop(
+        types: @[StructuralTypeDecl],
+        dense: bool,
+        fields: @[StructuralFieldDecl],
+        cases: @[StructuralCaseDecl],
+        path: @[PathStep],
+        path_start: u64,
+        path_len: u64,
+        out_steps: @mutable [PathStep],
+        step_idx: u64,
+        current: u32,
+        in_case: bool,
+        case_fstart: u64,
+        case_flen: u64,
+        has_leaf: bool,
+        leaf_kind: u32,
+        leaf_contract: u32
+    ) -> ProjectedCallableHeader
+        requires path_start <= path.length && path_len <= path.length - path_start && path_len <= out_steps.length && step_idx <= path_len
+        terminates by path_len - step_idx
+    {
+        transition step_idx < path_len {
+            false ->
+                match in_case {
+                    true -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                    _ ->
+                        match has_leaf {
+                            true ->
+                                match leaf_kind == SCALAR_CALLABLE {
+                                    true -> ProjectedCallableHeader { found: true, contract: leaf_contract, len: path_len },
+                                    _ -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 }
+                                },
+                            _ -> {
+                                let tidx: u64 = lookup_structural_type(types, dense, current);
+                                match tidx < types.length {
+                                    false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                                    _ -> {
+                                        let owner: StructuralTypeDecl = types[tidx];
+                                        match owner.shape == SHAPE_PRIMITIVE_SCALAR && owner.scalar_kind == SCALAR_CALLABLE {
+                                            true -> ProjectedCallableHeader {
+                                                    found: true,
+                                                    contract: owner.callable_contract,
+                                                    len: path_len
+                                                },
+                                            _ -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                },
+            true ->
+                match has_leaf {
+                    true -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                    _ -> {
+                        let part: PathStep = path[path_start + step_idx];
+                        let tidx: u64 = lookup_structural_type(types, dense, current);
+                        match tidx < types.length {
+                            false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                            _ -> {
+                                let owner: StructuralTypeDecl = types[tidx];
+                                match part.kind == STEP_FIELD {
+                                    true -> {
+                                        let fstart: u64 = match in_case {
+                                            true -> case_fstart,
+                                            _ -> owner.fields_start
+                                        };
+                                        let flen: u64 = match in_case {
+                                            true -> case_flen,
+                                            _ -> owner.fields_len
+                                        };
+                                        let has_fields: bool = match in_case {
+                                            true -> true,
+                                            _ -> owner.shape == SHAPE_RECORD
+                                        };
+                                        match has_fields {
+                                            false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                                            _ -> {
+                                                let fidx: u64 = find_unique_field_by_identity(fields, fstart, flen, part.id_or_name);
+                                                match fidx < fields.length {
+                                                    false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                                                    _ -> {
+                                                        let f: StructuralFieldDecl = fields[fidx];
+                                                        out_steps[step_idx] = PathStep { kind: STEP_FIELD, id_or_name: f.id, index: 0u64 };
+                                                        match f.field_kind == FIELD_STRUCTURAL {
+                                                            true ->
+                                                                step_loop(
+                                                                    types,
+                                                                    dense,
+                                                                    fields,
+                                                                    cases,
+                                                                    path,
+                                                                    path_start,
+                                                                    path_len,
+                                                                    out_steps,
+                                                                    step_idx + 1u64,
+                                                                    f.structural_target,
+                                                                    false,
+                                                                    0u64,
+                                                                    0u64,
+                                                                    false,
+                                                                    SCALAR_PLAIN,
+                                                                    0u32
+                                                                ),
+                                                            _ ->
+                                                                match f.field_kind == FIELD_SCALAR {
+                                                                    true ->
+                                                                        step_loop(
+                                                                            types,
+                                                                            dense,
+                                                                            fields,
+                                                                            cases,
+                                                                            path,
+                                                                            path_start,
+                                                                            path_len,
+                                                                            out_steps,
+                                                                            step_idx + 1u64,
+                                                                            0u32,
+                                                                            false,
+                                                                            0u64,
+                                                                            0u64,
+                                                                            true,
+                                                                            f.scalar_kind,
+                                                                            f.callable_contract
+                                                                        ),
+                                                                    _ -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ ->
+                                        match in_case {
+                                            true -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                                            _ ->
+                                                match part.kind == STEP_CASE {
+                                                    true ->
+                                                        match owner.shape == SHAPE_SUM {
+                                                            false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                                                            _ -> {
+                                                                let cidx: u64 = find_unique_case_by_identity(
+                                                                    cases,
+                                                                    owner.cases_start,
+                                                                    owner.cases_len,
+                                                                    part.id_or_name
+                                                                );
+                                                                match cidx < cases.length {
+                                                                    false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                                                                    _ -> {
+                                                                        let c: StructuralCaseDecl = cases[cidx];
+                                                                        out_steps[step_idx] = PathStep { kind: STEP_CASE, id_or_name: c.id, index: 0u64 };
+                                                                        step_loop(
+                                                                            types,
+                                                                            dense,
+                                                                            fields,
+                                                                            cases,
+                                                                            path,
+                                                                            path_start,
+                                                                            path_len,
+                                                                            out_steps,
+                                                                            step_idx + 1u64,
+                                                                            current,
+                                                                            true,
+                                                                            c.fields_start,
+                                                                            c.fields_len,
+                                                                            false,
+                                                                            SCALAR_PLAIN,
+                                                                            0u32
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                    _ ->
+                                                        match part.kind == STEP_FIXED_INDEX {
+                                                            true ->
+                                                                match owner.shape == SHAPE_FIXED_ARRAY && part.index < owner.array_length {
+                                                                    false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                                                                    _ -> {
+                                                                        out_steps[step_idx] = PathStep {
+                                                                            kind: STEP_FIXED_INDEX,
+                                                                            id_or_name: 0u32,
+                                                                            index: part.index
+                                                                        };
+                                                                        step_loop(
+                                                                            types,
+                                                                            dense,
+                                                                            fields,
+                                                                            cases,
+                                                                            path,
+                                                                            path_start,
+                                                                            path_len,
+                                                                            out_steps,
+                                                                            step_idx + 1u64,
+                                                                            owner.child_type,
+                                                                            false,
+                                                                            0u64,
+                                                                            0u64,
+                                                                            false,
+                                                                            SCALAR_PLAIN,
+                                                                            0u32
+                                                                        )
+                                                                    }
+                                                                },
+                                                            _ ->
+                                                                match part.kind == STEP_REFERENT {
+                                                                    true ->
+                                                                        match owner.shape == SHAPE_REFERENCE {
+                                                                            false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                                                                            _ -> {
+                                                                                out_steps[step_idx] = PathStep {
+                                                                                    kind: STEP_REFERENT,
+                                                                                    id_or_name: 0u32,
+                                                                                    index: 0u64
+                                                                                };
+                                                                                step_loop(
+                                                                                    types,
+                                                                                    dense,
+                                                                                    fields,
+                                                                                    cases,
+                                                                                    path,
+                                                                                    path_start,
+                                                                                    path_len,
+                                                                                    out_steps,
+                                                                                    step_idx + 1u64,
+                                                                                    owner.child_type,
+                                                                                    false,
+                                                                                    0u64,
+                                                                                    0u64,
+                                                                                    false,
+                                                                                    SCALAR_PLAIN,
+                                                                                    0u32
+                                                                                )
+                                                                            }
+                                                                        },
+                                                                    _ ->
+                                                                        match part.kind == STEP_ELEMENT {
+                                                                            true ->
+                                                                                match owner.shape == SHAPE_FIXED_ARRAY || owner.shape == SHAPE_ELEMENT_VIEW {
+                                                                                    false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                                                                                    _ -> {
+                                                                                        out_steps[step_idx] = PathStep {
+                                                                                            kind: STEP_ELEMENT,
+                                                                                            id_or_name: 0u32,
+                                                                                            index: 0u64
+                                                                                        };
+                                                                                        step_loop(
+                                                                                            types,
+                                                                                            dense,
+                                                                                            fields,
+                                                                                            cases,
+                                                                                            path,
+                                                                                            path_start,
+                                                                                            path_len,
+                                                                                            out_steps,
+                                                                                            step_idx + 1u64,
+                                                                                            owner.child_type,
+                                                                                            false,
+                                                                                            0u64,
+                                                                                            0u64,
+                                                                                            false,
+                                                                                            SCALAR_PLAIN,
+                                                                                            0u32
+                                                                                        )
+                                                                                    }
+                                                                                },
+                                                                            _ -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+/// 1:1 port of `callable_envelopes::named_invocation_path`.
+public machine named_invocation_path(
+    types: @[StructuralTypeDecl],
+    dense: bool,
+    fields: @[StructuralFieldDecl],
+    cases: @[StructuralCaseDecl],
+    root: u32,
+    path: @[PathStep],
+    path_len: u64,
+    out_steps: @mutable [PathStep]
+) -> NamedPathHeader {
+    match path_len > path.length || path_len > out_steps.length {
+        true -> NamedPathHeader { found: false, len: 0u64 },
+        _ -> step_loop(types, dense, fields, cases, path, path_len, out_steps, 0u64, root, false, 0u64, 0u64)
+    }
+
+    machine step_loop(
+        types: @[StructuralTypeDecl],
+        dense: bool,
+        fields: @[StructuralFieldDecl],
+        cases: @[StructuralCaseDecl],
+        path: @[PathStep],
+        path_len: u64,
+        out_steps: @mutable [PathStep],
+        step_idx: u64,
+        current: u32,
+        in_case: bool,
+        case_fstart: u64,
+        case_flen: u64
+    ) -> NamedPathHeader
+        requires path_len <= path.length && path_len <= out_steps.length && step_idx <= path_len
+        terminates by path_len - step_idx
+    {
+        transition step_idx < path_len {
+            false ->
+                match in_case {
+                    true -> NamedPathHeader { found: false, len: 0u64 },
+                    _ -> NamedPathHeader { found: true, len: path_len }
+                },
+            true -> {
+                let part: PathStep = path[step_idx];
+                let tidx: u64 = lookup_structural_type(types, dense, current);
+                match tidx < types.length {
+                    false -> NamedPathHeader { found: false, len: 0u64 },
+                    _ -> {
+                        let owner: StructuralTypeDecl = types[tidx];
+                        match part.kind == STEP_FIELD {
+                            true -> {
+                                let fstart: u64 = match in_case {
+                                    true -> case_fstart,
+                                    _ -> owner.fields_start
+                                };
+                                let flen: u64 = match in_case {
+                                    true -> case_flen,
+                                    _ -> owner.fields_len
+                                };
+                                let has_fields: bool = match in_case {
+                                    true -> true,
+                                    _ -> owner.shape == SHAPE_RECORD
+                                };
+                                match has_fields {
+                                    false -> NamedPathHeader { found: false, len: 0u64 },
+                                    _ -> {
+                                        let fidx: u64 = find_unique_field_by_id(fields, fstart, flen, part.id_or_name);
+                                        match fidx < fields.length {
+                                            false -> NamedPathHeader { found: false, len: 0u64 },
+                                            _ -> {
+                                                let f: StructuralFieldDecl = fields[fidx];
+                                                out_steps[step_idx] = PathStep { kind: STEP_FIELD, id_or_name: f.identity, index: 0u64 };
+                                                let next_ty: u32 = match f.field_kind == FIELD_STRUCTURAL {
+                                                    true -> f.structural_target,
+                                                    _ -> 0u32
+                                                };
+                                                step_loop(types, dense, fields, cases, path, path_len, out_steps, step_idx + 1u64, next_ty, false, 0u64, 0u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ ->
+                                match in_case {
+                                    true -> NamedPathHeader { found: false, len: 0u64 },
+                                    _ ->
+                                        match part.kind == STEP_CASE {
+                                            true ->
+                                                match owner.shape == SHAPE_SUM {
+                                                    false -> NamedPathHeader { found: false, len: 0u64 },
+                                                    _ -> {
+                                                        let cidx: u64 = find_unique_case_by_id(cases, owner.cases_start, owner.cases_len, part.id_or_name);
+                                                        match cidx < cases.length {
+                                                            false -> NamedPathHeader { found: false, len: 0u64 },
+                                                            _ -> {
+                                                                let c: StructuralCaseDecl = cases[cidx];
+                                                                out_steps[step_idx] = PathStep { kind: STEP_CASE, id_or_name: c.identity, index: 0u64 };
+                                                                step_loop(
+                                                                    types,
+                                                                    dense,
+                                                                    fields,
+                                                                    cases,
+                                                                    path,
+                                                                    path_len,
+                                                                    out_steps,
+                                                                    step_idx + 1u64,
+                                                                    current,
+                                                                    true,
+                                                                    c.fields_start,
+                                                                    c.fields_len
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                            _ ->
+                                                match part.kind == STEP_FIXED_INDEX {
+                                                    true ->
+                                                        match owner.shape == SHAPE_FIXED_ARRAY && part.index < owner.array_length {
+                                                            false -> NamedPathHeader { found: false, len: 0u64 },
+                                                            _ -> {
+                                                                out_steps[step_idx] = PathStep { kind: STEP_FIXED_INDEX, id_or_name: 0u32, index: part.index };
+                                                                step_loop(
+                                                                    types,
+                                                                    dense,
+                                                                    fields,
+                                                                    cases,
+                                                                    path,
+                                                                    path_len,
+                                                                    out_steps,
+                                                                    step_idx + 1u64,
+                                                                    owner.child_type,
+                                                                    false,
+                                                                    0u64,
+                                                                    0u64
+                                                                )
+                                                            }
+                                                        },
+                                                    _ ->
+                                                        match part.kind == STEP_REFERENT {
+                                                            true ->
+                                                                match owner.shape == SHAPE_REFERENCE {
+                                                                    false -> NamedPathHeader { found: false, len: 0u64 },
+                                                                    _ -> {
+                                                                        out_steps[step_idx] = PathStep { kind: STEP_REFERENT, id_or_name: 0u32, index: 0u64 };
+                                                                        step_loop(
+                                                                            types,
+                                                                            dense,
+                                                                            fields,
+                                                                            cases,
+                                                                            path,
+                                                                            path_len,
+                                                                            out_steps,
+                                                                            step_idx + 1u64,
+                                                                            owner.child_type,
+                                                                            false,
+                                                                            0u64,
+                                                                            0u64
+                                                                        )
+                                                                    }
+                                                                },
+                                                            _ ->
+                                                                match part.kind == STEP_ELEMENT {
+                                                                    true ->
+                                                                        match owner.shape == SHAPE_FIXED_ARRAY || owner.shape == SHAPE_ELEMENT_VIEW {
+                                                                            false -> NamedPathHeader { found: false, len: 0u64 },
+                                                                            _ -> {
+                                                                                out_steps[step_idx] = PathStep {
+                                                                                    kind: STEP_ELEMENT,
+                                                                                    id_or_name: 0u32,
+                                                                                    index: 0u64
+                                                                                };
+                                                                                step_loop(
+                                                                                    types,
+                                                                                    dense,
+                                                                                    fields,
+                                                                                    cases,
+                                                                                    path,
+                                                                                    path_len,
+                                                                                    out_steps,
+                                                                                    step_idx + 1u64,
+                                                                                    owner.child_type,
+                                                                                    false,
+                                                                                    0u64,
+                                                                                    0u64
+                                                                                )
+                                                                            }
+                                                                        },
+                                                                    _ -> NamedPathHeader { found: false, len: 0u64 }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine qualification_path_carrier(
+    types: @[StructuralTypeDecl],
+    dense: bool,
+    root: u32,
+    path: @[PathStep],
+    path_start: u64,
+    path_len: u64
+) -> u32 {
+    match path_start > path.length || path_len > path.length - path_start {
+        true -> 0u32,
+        _ -> walk(types, dense, path, path_start, path_len, 0u64, root)
+    }
+
+    machine walk(
+        types: @[StructuralTypeDecl],
+        dense: bool,
+        path: @[PathStep],
+        path_start: u64,
+        path_len: u64,
+        step_idx: u64,
+        current: u32
+    ) -> u32
+        requires path_start <= path.length && path_len <= path.length - path_start && step_idx <= path_len
+        terminates by path_len - step_idx
+    {
+        transition step_idx < path_len {
+            false -> {
+                let tidx: u64 = lookup_structural_type(types, dense, current);
+                match tidx < types.length {
+                    true -> current,
+                    _ -> 0u32
+                }
+            },
+            true -> {
+                let part: PathStep = path[path_start + step_idx];
+                let tidx: u64 = lookup_structural_type(types, dense, current);
+                match tidx < types.length {
+                    false -> 0u32,
+                    _ -> {
+                        let owner: StructuralTypeDecl = types[tidx];
+                        match part.kind == STEP_REFERENT && owner.shape == SHAPE_REFERENCE {
+                            true -> walk(types, dense, path, path_start, path_len, step_idx + 1u64, owner.child_type),
+                            _ ->
+                                match part.kind == STEP_FIXED_INDEX && owner.shape == SHAPE_FIXED_ARRAY && part.index < owner.array_length {
+                                    true -> walk(types, dense, path, path_start, path_len, step_idx + 1u64, owner.child_type),
+                                    _ -> 0u32
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine services_contains(
+    services: @[u32],
+    target: u32
+) -> bool {
+    scan(services, target, 0u64)
+
+    machine scan(
+        services: @[u32],
+        target: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= services.length
+        terminates by services.length - idx
+    {
+        transition idx < services.length {
+            true ->
+                match services[idx] == target {
+                    true -> true,
+                    _ -> scan(services, target, idx + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine service_reach_valid(
+    reach: @[u32],
+    services: @[u32]
+) -> bool {
+    scan(reach, services, 0u64)
+
+    machine scan(
+        reach: @[u32],
+        services: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx <= reach.length
+        terminates by reach.length - idx
+    {
+        transition idx < reach.length {
+            true ->
+                match services_contains(services, reach[idx]) {
+                    false -> false,
+                    _ ->
+                        match idx > 0u64 {
+                            true ->
+                                match reach[idx - 1u64] >= reach[idx] {
+                                    true -> false,
+                                    _ -> scan(reach, services, idx + 1u64)
+                                },
+                            _ -> scan(reach, services, idx + 1u64)
+                        }
+                },
+            _ -> true
+        }
+    }
+}
+
+machine step_cmp(
+    a: PathStep,
+    b: PathStep
+) -> i32 {
+    match a.kind < b.kind {
+        true -> -1i32,
+        _ ->
+            match a.kind > b.kind {
+                true -> 1i32,
+                _ ->
+                    match a.id_or_name < b.id_or_name {
+                        true -> -1i32,
+                        _ ->
+                            match a.id_or_name > b.id_or_name {
+                                true -> 1i32,
+                                _ ->
+                                    match a.index < b.index {
+                                        true -> -1i32,
+                                        _ ->
+                                            match a.index > b.index {
+                                                true -> 1i32,
+                                                _ -> 0i32
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine path_slice_cmp(
+    pool_a: @[PathStep],
+    start_a: u64,
+    len_a: u64,
+    pool_b: @[PathStep],
+    start_b: u64,
+    len_b: u64
+) -> i32 {
+    match start_a > pool_a.length || len_a > pool_a.length - start_a || start_b > pool_b.length || len_b > pool_b.length - start_b {
+        true -> 0i32,
+        _ -> cmp_loop(pool_a, start_a, len_a, pool_b, start_b, len_b, 0u64)
+    }
+
+    machine cmp_loop(
+        pool_a: @[PathStep],
+        start_a: u64,
+        len_a: u64,
+        pool_b: @[PathStep],
+        start_b: u64,
+        len_b: u64,
+        idx: u64
+    ) -> i32
+        requires start_a <= pool_a.length
+            && len_a <= pool_a.length - start_a
+            && start_b <= pool_b.length
+            && len_b <= pool_b.length - start_b
+            && idx <= len_a
+            && idx <= len_b
+        terminates by len_a - idx
+    {
+        transition idx < len_a && idx < len_b {
+            true -> {
+                let c: i32 = step_cmp(pool_a[start_a + idx], pool_b[start_b + idx]);
+                match c == 0i32 {
+                    true -> cmp_loop(pool_a, start_a, len_a, pool_b, start_b, len_b, idx + 1u64),
+                    _ -> c
+                }
+            },
+            _ ->
+                match len_a < len_b {
+                    true -> -1i32,
+                    _ ->
+                        match len_a > len_b {
+                            true -> 1i32,
+                            _ -> 0i32
+                        }
+                }
+        }
+    }
+}
+
+machine invocation_cmp(
+    a: EnvelopeInvocation,
+    b: EnvelopeInvocation,
+    pool_a: @[PathStep],
+    pool_b: @[PathStep]
+) -> i32 {
+    match a.kind < b.kind {
+        true -> -1i32,
+        _ ->
+            match a.kind > b.kind {
+                true -> 1i32,
+                _ ->
+                    match a.target < b.target {
+                        true -> -1i32,
+                        _ ->
+                            match a.target > b.target {
+                                true -> 1i32,
+                                _ ->
+                                    match a.kind == INV_PROJECTED {
+                                        true -> path_slice_cmp(pool_a, a.path_start, a.path_len, pool_b, b.path_start, b.path_len),
+                                        _ -> 0i32
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine invocations_strictly_sorted(
+    invocations: @[EnvelopeInvocation],
+    pool: @[PathStep]
+) -> bool {
+    match invocations.length <= 1u64 {
+        true -> true,
+        _ -> scan(invocations, pool, 0u64)
+    }
+
+    machine scan(
+        invocations: @[EnvelopeInvocation],
+        pool: @[PathStep],
+        idx: u64
+    ) -> bool
+        requires invocations.length >= 1u64 && idx <= invocations.length - 1u64
+        terminates by invocations.length - idx
+    {
+        transition idx + 1u64 < invocations.length {
+            true ->
+                match invocation_cmp(invocations[idx], invocations[idx + 1u64], pool, pool) < 0i32 {
+                    true -> scan(invocations, pool, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine count_kind_before(
+    order: @[u32],
+    limit: u64,
+    kind: u32
+) -> u64
+    requires limit <= order.length
+    ensures result <= limit
+{
+    scan(order, limit, kind, 0u64, 0u64)
+
+    machine scan(
+        order: @[u32],
+        limit: u64,
+        kind: u32,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires limit <= order.length && idx <= limit && acc <= idx
+        ensures result <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            true -> {
+                let inc: u64 = match order[idx] == kind {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                scan(order, limit, kind, idx + 1u64, acc + inc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+machine find_domain_carrier(
+    domains: @[StructuralDomainDecl],
+    domain_id: u32
+) -> u32 {
+    scan(domains, domain_id, 0u64)
+
+    machine scan(
+        domains: @[StructuralDomainDecl],
+        domain_id: u32,
+        idx: u64
+    ) -> u32
+        requires idx <= domains.length
+        terminates by domains.length - idx
+    {
+        transition idx < domains.length {
+            true ->
+                match domains[idx].id == domain_id {
+                    true -> domains[idx].carrier,
+                    _ -> scan(domains, domain_id, idx + 1u64)
+                },
+            _ -> 0u32
+        }
+    }
+}
+
+machine premise_eq(
+    a: TerminationPremise,
+    b: TerminationPremise,
+    pool_a: @[PathStep],
+    pool_b: @[PathStep]
+) -> bool {
+    a.parameter == b.parameter && a.domain == b.domain && path_slice_cmp(pool_a, a.path_start, a.path_len, pool_b, b.path_start, b.path_len) == 0i32
+}
+
+machine premise_seen_before(
+    premises: @[TerminationPremise],
+    ordinal: u64,
+    target: TerminationPremise,
+    pool: @[PathStep]
+) -> bool
+    requires ordinal <= premises.length
+{
+    scan(premises, ordinal, target, pool, 0u64)
+
+    machine scan(
+        premises: @[TerminationPremise],
+        ordinal: u64,
+        target: TerminationPremise,
+        pool: @[PathStep],
+        idx: u64
+    ) -> bool
+        requires ordinal <= premises.length && idx <= ordinal
+        terminates by ordinal - idx
+    {
+        transition idx < ordinal {
+            true ->
+                match premise_eq(premises[idx], target, pool, pool) {
+                    true -> true,
+                    _ -> scan(premises, ordinal, target, pool, idx + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+/// 1:1 port of `callable_envelopes::validate_bounds` / `validate_envelope`.
+public machine validate_envelope(
+    types: @[StructuralTypeDecl],
+    fields: @[StructuralFieldDecl],
+    cases: @[StructuralCaseDecl],
+    domains: @[StructuralDomainDecl],
+    services: @[u32],
+    order: @[u32],
+    scalar_kinds: @[u32],
+    struct_types: @[u32],
+    service_reach: @[u32],
+    invocations: @[EnvelopeInvocation],
+    flags: EnvelopeFlags,
+    premises: @[TerminationPremise],
+    inv_pool: @[PathStep],
+    prem_pool: @[PathStep],
+    scratch_steps: @mutable [PathStep]
+) -> u32 {
+    let scalar_count: u64 = count_kind_before(order, order.length, PARAM_SCALAR);
+    let struct_count: u64 = count_kind_before(order, order.length, PARAM_STRUCTURAL);
+    match scalar_count != scalar_kinds.length || struct_count != struct_types.length {
+        true -> ENV_ERR_FORMAL_NAMESPACE,
+        _ ->
+            match !service_reach_valid(service_reach, services) || !invocations_strictly_sorted(invocations, inv_pool) {
+                true -> ENV_ERR_AUTHORITY_ORDER,
+                _ -> {
+                    let dense: bool = types_are_dense(types);
+                    let inv_rc: u32 = check_invocations(
+                        types,
+                        dense,
+                        fields,
+                        cases,
+                        services,
+                        order,
+                        scalar_kinds,
+                        struct_types,
+                        invocations,
+                        inv_pool,
+                        scratch_steps,
+                        0u64
+                    );
+                    match inv_rc != ENV_OK {
+                        true -> inv_rc,
+                        _ ->
+                            match flags.terminates {
+                                false -> ENV_OK,
+                                _ -> check_premises(types, dense, domains, order, struct_types, premises, prem_pool, 0u64)
+                            }
+                    }
+                }
+            }
+    }
+
+    machine check_invocations(
+        types: @[StructuralTypeDecl],
+        dense: bool,
+        fields: @[StructuralFieldDecl],
+        cases: @[StructuralCaseDecl],
+        services: @[u32],
+        order: @[u32],
+        scalar_kinds: @[u32],
+        struct_types: @[u32],
+        invocations: @[EnvelopeInvocation],
+        inv_pool: @[PathStep],
+        scratch_steps: @mutable [PathStep],
+        idx: u64
+    ) -> u32
+        requires idx <= invocations.length
+        terminates by invocations.length - idx
+    {
+        transition idx < invocations.length {
+            false -> ENV_OK,
+            true -> {
+                let inv: EnvelopeInvocation = invocations[idx];
+                match inv.kind == INV_SERVICE {
+                    true ->
+                        match services_contains(services, inv.target) {
+                            false -> ENV_ERR_UNKNOWN_SERVICE,
+                            _ ->
+                                check_invocations(
+                                    types,
+                                    dense,
+                                    fields,
+                                    cases,
+                                    services,
+                                    order,
+                                    scalar_kinds,
+                                    struct_types,
+                                    invocations,
+                                    inv_pool,
+                                    scratch_steps,
+                                    idx + 1u64
+                                )
+                        },
+                    _ ->
+                        match inv.kind == INV_PARAMETER {
+                            true -> {
+                                let pos: u64 = inv.target as u64;
+                                match pos < order.length {
+                                    false -> ENV_ERR_FORMAL_ESCAPE,
+                                    _ ->
+                                        match order[pos] == PARAM_SCALAR {
+                                            true -> {
+                                                let lane: u64 = count_kind_before(order, pos, PARAM_SCALAR);
+                                                match lane < scalar_kinds.length {
+                                                    false -> ENV_ERR_FORMAL_ESCAPE,
+                                                    _ ->
+                                                        match scalar_kinds[lane] == SCALAR_CALLABLE {
+                                                            false -> ENV_ERR_NON_CALLABLE_SCALAR,
+                                                            _ ->
+                                                                check_invocations(
+                                                                    types,
+                                                                    dense,
+                                                                    fields,
+                                                                    cases,
+                                                                    services,
+                                                                    order,
+                                                                    scalar_kinds,
+                                                                    struct_types,
+                                                                    invocations,
+                                                                    inv_pool,
+                                                                    scratch_steps,
+                                                                    idx + 1u64
+                                                                )
+                                                        }
+                                                }
+                                            },
+                                            _ ->
+                                                check_invocations(
+                                                    types,
+                                                    dense,
+                                                    fields,
+                                                    cases,
+                                                    services,
+                                                    order,
+                                                    scalar_kinds,
+                                                    struct_types,
+                                                    invocations,
+                                                    inv_pool,
+                                                    scratch_steps,
+                                                    idx + 1u64
+                                                )
+                                        }
+                                }
+                            },
+                            _ ->
+                                match inv.kind == INV_PROJECTED {
+                                    true -> {
+                                        let pos: u64 = inv.target as u64;
+                                        match pos < order.length {
+                                            false -> ENV_ERR_PROJECTED_NOT_STRUCTURAL,
+                                            _ ->
+                                                match order[pos] == PARAM_STRUCTURAL {
+                                                    false -> ENV_ERR_PROJECTED_NOT_STRUCTURAL,
+                                                    _ -> {
+                                                        let lane: u64 = count_kind_before(order, pos, PARAM_STRUCTURAL);
+                                                        match lane < struct_types.length {
+                                                            false -> ENV_ERR_PROJECTED_NOT_STRUCTURAL,
+                                                            _ -> {
+                                                                let proj: ProjectedCallableHeader = projected_callable(
+                                                                    types,
+                                                                    dense,
+                                                                    fields,
+                                                                    cases,
+                                                                    struct_types[lane],
+                                                                    inv_pool,
+                                                                    inv.path_start,
+                                                                    inv.path_len,
+                                                                    scratch_steps
+                                                                );
+                                                                match proj.found {
+                                                                    false -> ENV_ERR_PROJECTED_NOT_CALLABLE,
+                                                                    _ ->
+                                                                        check_invocations(
+                                                                            types,
+                                                                            dense,
+                                                                            fields,
+                                                                            cases,
+                                                                            services,
+                                                                            order,
+                                                                            scalar_kinds,
+                                                                            struct_types,
+                                                                            invocations,
+                                                                            inv_pool,
+                                                                            scratch_steps,
+                                                                            idx + 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    },
+                                    _ -> ENV_ERR_AUTHORITY_ORDER
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_premises(
+        types: @[StructuralTypeDecl],
+        dense: bool,
+        domains: @[StructuralDomainDecl],
+        order: @[u32],
+        struct_types: @[u32],
+        premises: @[TerminationPremise],
+        prem_pool: @[PathStep],
+        idx: u64
+    ) -> u32
+        requires idx <= premises.length
+        terminates by premises.length - idx
+    {
+        transition idx < premises.length {
+            false -> ENV_OK,
+            true -> {
+                let prem: TerminationPremise = premises[idx];
+                match premise_seen_before(premises, idx, prem, prem_pool) {
+                    true -> ENV_ERR_DUPLICATE_PREMISE,
+                    _ -> {
+                        let pos: u64 = prem.parameter as u64;
+                        match pos < order.length {
+                            false -> ENV_ERR_PREMISE_NOT_STRUCTURAL,
+                            _ ->
+                                match order[pos] == PARAM_STRUCTURAL {
+                                    false -> ENV_ERR_PREMISE_NOT_STRUCTURAL,
+                                    _ -> {
+                                        let lane: u64 = count_kind_before(order, pos, PARAM_STRUCTURAL);
+                                        match lane < struct_types.length {
+                                            false -> ENV_ERR_PREMISE_NOT_STRUCTURAL,
+                                            _ -> {
+                                                let dom_carrier: u32 = find_domain_carrier(domains, prem.domain);
+                                                match dom_carrier == 0u32 {
+                                                    true -> ENV_ERR_UNKNOWN_DOMAIN,
+                                                    _ -> {
+                                                        let actual: u32 = qualification_path_carrier(
+                                                            types,
+                                                            dense,
+                                                            struct_types[lane],
+                                                            prem_pool,
+                                                            prem.path_start,
+                                                            prem.path_len
+                                                        );
+                                                        match actual == dom_carrier {
+                                                            false -> ENV_ERR_PREMISE_CARRIER,
+                                                            _ -> check_premises(types, dense, domains, order, struct_types, premises, prem_pool, idx + 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `callable_envelopes::callable_envelope_refines`.
+public machine callable_envelope_refines(
+    req_services: @[u32],
+    sel_services: @[u32],
+    req_invocations: @[EnvelopeInvocation],
+    req_inv_pool: @[PathStep],
+    sel_invocations: @[EnvelopeInvocation],
+    sel_inv_pool: @[PathStep],
+    req_flags: EnvelopeFlags,
+    sel_flags: EnvelopeFlags,
+    req_premises: @[TerminationPremise],
+    req_prem_pool: @[PathStep],
+    sel_premises: @[TerminationPremise],
+    sel_prem_pool: @[PathStep]
+) -> u32 {
+    match services_subset(req_services, sel_services, 0u64) {
+        false -> REFINE_ERR_SERVICE_CEILING,
+        _ ->
+            match invocations_subset(req_invocations, req_inv_pool, sel_invocations, sel_inv_pool, 0u64) {
+                false -> REFINE_ERR_INVOCATION_CEILING,
+                _ ->
+                    match sel_flags.suspends && !req_flags.suspends {
+                        true -> REFINE_ERR_SUSPENDS,
+                        _ ->
+                            match sel_flags.blocks && !req_flags.blocks {
+                                true -> REFINE_ERR_BLOCKS,
+                                _ ->
+                                    match req_flags.terminates {
+                                        false -> ENV_OK,
+                                        _ ->
+                                            match sel_flags.terminates {
+                                                false -> REFINE_ERR_TERMINATION,
+                                                _ ->
+                                                    match premises_subset(req_premises, req_prem_pool, sel_premises, sel_prem_pool, 0u64) {
+                                                        false -> REFINE_ERR_PREMISE,
+                                                        _ -> ENV_OK
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine services_subset(
+        req: @[u32],
+        sel: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx <= sel.length
+        terminates by sel.length - idx
+    {
+        transition idx < sel.length {
+            true ->
+                match services_contains(req, sel[idx]) {
+                    true -> services_subset(req, sel, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine invocations_contains(
+        req: @[EnvelopeInvocation],
+        req_pool: @[PathStep],
+        target: EnvelopeInvocation,
+        sel_pool: @[PathStep],
+        idx: u64
+    ) -> bool
+        requires idx <= req.length
+        terminates by req.length - idx
+    {
+        transition idx < req.length {
+            true ->
+                match invocation_cmp(req[idx], target, req_pool, sel_pool) == 0i32 {
+                    true -> true,
+                    _ -> invocations_contains(req, req_pool, target, sel_pool, idx + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine invocations_subset(
+        req: @[EnvelopeInvocation],
+        req_pool: @[PathStep],
+        sel: @[EnvelopeInvocation],
+        sel_pool: @[PathStep],
+        idx: u64
+    ) -> bool
+        requires idx <= sel.length
+        terminates by sel.length - idx
+    {
+        transition idx < sel.length {
+            true ->
+                match invocations_contains(req, req_pool, sel[idx], sel_pool, 0u64) {
+                    true -> invocations_subset(req, req_pool, sel, sel_pool, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine premises_contains(
+        req: @[TerminationPremise],
+        req_pool: @[PathStep],
+        target: TerminationPremise,
+        sel_pool: @[PathStep],
+        idx: u64
+    ) -> bool
+        requires idx <= req.length
+        terminates by req.length - idx
+    {
+        transition idx < req.length {
+            true ->
+                match premise_eq(req[idx], target, req_pool, sel_pool) {
+                    true -> true,
+                    _ -> premises_contains(req, req_pool, target, sel_pool, idx + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine premises_subset(
+        req: @[TerminationPremise],
+        req_pool: @[PathStep],
+        sel: @[TerminationPremise],
+        sel_pool: @[PathStep],
+        idx: u64
+    ) -> bool
+        requires idx <= sel.length
+        terminates by sel.length - idx
+    {
+        transition idx < sel.length {
+            true ->
+                match premises_contains(req, req_pool, sel[idx], sel_pool, 0u64) {
+                    true -> premises_subset(req, req_pool, sel, sel_pool, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}

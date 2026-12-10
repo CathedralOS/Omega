@@ -12,6 +12,40 @@ use terminal_psi::{
 
 use crate::descriptor_lifetimes::DescriptorPathSegment;
 
+fn structural_types_are_dense(types: &[terminal_psi::StructuralTypeDeclaration]) -> bool {
+    types
+        .iter()
+        .enumerate()
+        .all(|(index, decl)| decl.id.get() == (index as u64) + 1)
+}
+
+fn lookup_structural_type(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    dense: bool,
+    id: Option<semantic_vocabulary::StructuralTypeId>,
+) -> Option<&terminal_psi::StructuralTypeDeclaration> {
+    let id = id?;
+    if dense {
+        let index = usize::try_from(id.get().checked_sub(1)?).ok()?;
+        return types.get(index);
+    }
+    crate::exactly_one::exactly_one(types.iter(), |decl| decl.id == id)
+}
+
+fn collect_sorted_services(module: &TerminalModule) -> Vec<ServiceId> {
+    let mut services = module
+        .interfaces
+        .services
+        .iter()
+        .map(|service| service.id)
+        .collect::<Vec<_>>();
+    if services.windows(2).any(|pair| pair[0] >= pair[1]) {
+        services.sort_unstable();
+        services.dedup();
+    }
+    services
+}
+
 /// Resolve an exported invocation path in the receiving signature. Numeric
 /// field and case IDs are local to a program and cannot identify a supplier's
 /// callback once the description has crossed a package boundary.
@@ -19,6 +53,19 @@ pub fn projected_callable(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
     path: &[NamedStep],
+) -> Option<(
+    semantic_vocabulary::CallableContractId,
+    Vec<DescriptorPathSegment>,
+)> {
+    let dense = path.len() >= 2 && structural_types_are_dense(&module.types.structural_types);
+    projected_callable_with_dense(module, root, path, dense)
+}
+
+fn projected_callable_with_dense(
+    module: &TerminalModule,
+    root: semantic_vocabulary::StructuralTypeId,
+    path: &[NamedStep],
+    dense_types: bool,
 ) -> Option<(
     semantic_vocabulary::CallableContractId,
     Vec<DescriptorPathSegment>,
@@ -35,7 +82,7 @@ pub fn projected_callable(
         if leaf_scalar.is_some() {
             return None;
         }
-        let owner = crate::exactly_one::exactly_one(types.iter(), |decl| Some(decl.id) == current)?;
+        let owner = lookup_structural_type(types, dense_types, current)?;
         match part {
             NamedStep::Field(name) => {
                 let identity = module.identities.index_of(name)?;
@@ -96,7 +143,7 @@ pub fn projected_callable(
         return None;
     }
     let scalar = leaf_scalar.or_else(|| {
-        let owner = crate::exactly_one::exactly_one(types.iter(), |decl| Some(decl.id) == current)?;
+        let owner = lookup_structural_type(types, dense_types, current)?;
         match owner.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
             _ => None,
@@ -114,11 +161,12 @@ pub fn named_invocation_path(
     path: &[DescriptorPathSegment],
 ) -> Option<Vec<NamedStep>> {
     let types = &module.types.structural_types;
+    let dense_types = path.len() >= 2 && structural_types_are_dense(types);
     let mut current = Some(root);
     let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
     let mut named = Vec::with_capacity(path.len());
     for part in path {
-        let owner = crate::exactly_one::exactly_one(types.iter(), |decl| Some(decl.id) == current)?;
+        let owner = lookup_structural_type(types, dense_types, current)?;
         match part {
             DescriptorPathSegment::Field(id) => {
                 let fields = match case_fields.take() {
@@ -183,6 +231,7 @@ pub fn named_invocation_path(
 fn validate_envelope(
     module: &TerminalModule,
     services: &[ServiceId],
+    dense_types: bool,
     envelope: &TerminalCallableEnvelope,
     order: &[BoundaryParameterKind],
     scalar_types: impl ExactSizeIterator<Item = ScalarType>,
@@ -191,6 +240,7 @@ fn validate_envelope(
     validate_bounds(
         module,
         services,
+        dense_types,
         (
             Some(&envelope.service_reach),
             CallableOperationalView::from(envelope),
@@ -204,22 +254,21 @@ fn validate_envelope(
 fn validate_bounds(
     module: &TerminalModule,
     services: &[ServiceId],
+    dense_types: bool,
     (service_reach, envelope): (Option<&[ServiceId]>, CallableOperationalView<'_>),
     order: &[BoundaryParameterKind],
     mut scalar_types: impl ExactSizeIterator<Item = ScalarType>,
     structures: &[StructuralParameterDeclaration],
 ) -> Result<(), &'static str> {
-    if order
-        .iter()
-        .filter(|kind| **kind == BoundaryParameterKind::Scalar)
-        .count()
-        != scalar_types.len()
-        || order
-            .iter()
-            .filter(|kind| **kind == BoundaryParameterKind::Structural)
-            .count()
-            != structures.len()
-    {
+    let mut scalar_count = 0usize;
+    let mut structural_count = 0usize;
+    for kind in order {
+        match kind {
+            BoundaryParameterKind::Scalar => scalar_count += 1,
+            BoundaryParameterKind::Structural => structural_count += 1,
+        }
+    }
+    if scalar_count != scalar_types.len() || structural_count != structures.len() {
         return Err("callable envelope has no complete ordered formal namespace");
     }
     if service_reach.is_some_and(|row| {
@@ -278,7 +327,7 @@ fn validate_bounds(
                     .filter(|kind| **kind == BoundaryParameterKind::Structural)
                     .count();
                 let root = structures[lane].structural_type;
-                if projected_callable(module, root, path).is_none() {
+                if projected_callable_with_dense(module, root, path, dense_types).is_none() {
                     return Err("projected invocation does not name a callable field");
                 }
             }
@@ -329,18 +378,13 @@ pub fn validate_callable_operational_refinements(
 /// descriptor link in `module`, without judging whether each selected machine
 /// fits its destination contract's operational ceilings.
 pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(), &'static str> {
-    let mut services = module
-        .interfaces
-        .services
-        .iter()
-        .map(|service| service.id)
-        .collect::<Vec<_>>();
-    services.sort_unstable();
-    services.dedup();
+    let services = collect_sorted_services(module);
+    let dense_types = structural_types_are_dense(&module.types.structural_types);
     for contract in &module.execution.callables.contracts {
         validate_envelope(
             module,
             &services,
+            dense_types,
             &contract.envelope,
             &contract.parameter_order,
             contract
@@ -380,12 +424,13 @@ pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(),
         validate_envelope(
             module,
             &services,
+            dense_types,
             &row.envelope,
             &contract.parameter_order,
             contract.parameters.iter().map(|formal| formal.scalar_type),
             &contract.structural_parameters,
         )?;
-        let entries: Vec<_> = row
+        let entries = row
             .envelope
             .invocations
             .iter()
@@ -393,9 +438,8 @@ pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(),
                 TerminalCallableInvocation::Service(service) => Some(*service),
                 TerminalCallableInvocation::Parameter(_)
                 | TerminalCallableInvocation::ProjectedParameter { .. } => None,
-            })
-            .collect();
-        if entries != contract.published_synchronous_entries
+            });
+        if !entries.eq(contract.published_synchronous_entries.iter().copied())
             || row.envelope.service_reach != contract.published_service_ceiling
             || row.envelope.suspends != contract.published_may_suspend
             || row.envelope.blocks != contract.published_may_block
@@ -419,6 +463,7 @@ pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(),
         validate_envelope(
             module,
             &services,
+            dense_types,
             &row.envelope,
             &machine.parameter_order,
             machine.parameters.iter().map(|formal| formal.scalar_type),
@@ -428,7 +473,7 @@ pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(),
             .declaration
             .as_ref()
             .ok_or("named callable envelope lost its checked declaration")?;
-        let entries: Vec<_> = row
+        let entries = row
             .envelope
             .invocations
             .iter()
@@ -436,9 +481,8 @@ pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(),
                 TerminalCallableInvocation::Service(service) => Some(*service),
                 TerminalCallableInvocation::Parameter(_)
                 | TerminalCallableInvocation::ProjectedParameter { .. } => None,
-            })
-            .collect();
-        if entries != machine.published_synchronous_entries {
+            });
+        if !entries.eq(machine.published_synchronous_entries.iter().copied()) {
             return Err("named callable invocation envelope differs from its checked publication");
         }
         if row.envelope.service_reach != machine.published_service_ceiling
@@ -462,6 +506,7 @@ pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(),
         validate_envelope(
             module,
             &services,
+            dense_types,
             &row.envelope,
             &boundary.parameter_order,
             boundary.scalar_parameters.iter().copied(),
@@ -555,17 +600,25 @@ pub fn validate_callable_bounds(
     scalars: &[ValueDeclaration],
     structures: &[StructuralParameterDeclaration],
 ) -> Result<(), &'static str> {
-    let mut services = module
-        .interfaces
-        .services
+    let needs_services = service_reach.is_some_and(|row| !row.is_empty())
+        || envelope
+            .invocations
+            .iter()
+            .any(|entry| matches!(entry, TerminalCallableInvocation::Service(_)));
+    let services = if needs_services {
+        collect_sorted_services(module)
+    } else {
+        Vec::new()
+    };
+    let dense_types = envelope
+        .invocations
         .iter()
-        .map(|service| service.id)
-        .collect::<Vec<_>>();
-    services.sort_unstable();
-    services.dedup();
+        .any(|entry| matches!(entry, TerminalCallableInvocation::ProjectedParameter { .. }))
+        && structural_types_are_dense(&module.types.structural_types);
     validate_bounds(
         module,
         &services,
+        dense_types,
         (service_reach, envelope),
         order,
         scalars.iter().map(|formal| formal.scalar_type),
@@ -599,7 +652,7 @@ pub fn contract_progress_premises(
     structural_parameters: &[StructuralParameterDeclaration],
     termination_premises: &[terminal_psi::RuntimeDomainMembership],
 ) -> Result<Vec<terminal_psi::TerminalCallableTerminationPremise>, &'static str> {
-    let mut premises = Vec::new();
+    let mut premises = Vec::with_capacity(termination_premises.len());
     for row in termination_premises {
         let terminal_psi::RuntimeDomainMembership::Structural {
             root, path, domain, ..
@@ -719,7 +772,15 @@ mod tests {
             termination: TerminalCallableTermination::NotGuaranteed,
         };
         let check = |envelope: &TerminalCallableEnvelope| {
-            validate_envelope(&module, &[], envelope, &order, types.iter().copied(), &[])
+            validate_envelope(
+                &module,
+                &[],
+                false,
+                envelope,
+                &order,
+                types.iter().copied(),
+                &[],
+            )
         };
         check(&envelope).expect("the second actual formal is callable");
         envelope.invocations[0] = TerminalCallableInvocation::Parameter(0);
