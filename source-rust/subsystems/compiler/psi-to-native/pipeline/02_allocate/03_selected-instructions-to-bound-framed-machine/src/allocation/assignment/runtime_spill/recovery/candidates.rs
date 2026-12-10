@@ -928,6 +928,10 @@ impl BatchFunctionIndex {
     }
 
     #[inline]
+    pub(super) fn loop_depths(&self) -> &[u32] {
+        &self.loop_use_index.depths
+    }
+
     pub(super) fn loop_uses_of(
         &self,
         ranges: &FunctionLiveRanges,

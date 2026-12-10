@@ -1006,6 +1006,7 @@ impl FunctionRoster {
 struct SpillCandidateRank {
     indirect: bool,
     zero_relief: bool,
+    next_use: Option<(u32, u64)>,
     loop_uses: u64,
     live_points: u64,
     not_member: bool,
@@ -1035,6 +1036,7 @@ impl Ord for SpillCandidateRank {
         self.indirect
             .cmp(&other.indirect)
             .then_with(|| self.zero_relief.cmp(&other.zero_relief))
+            .then_with(|| other.next_use.cmp(&self.next_use))
             .then_with(|| {
                 let lhs = u128::from(self.loop_uses) * u128::from(other_span);
                 let rhs = u128::from(other.loop_uses) * u128::from(self_span);
@@ -1078,6 +1080,26 @@ pub(super) fn select_roster_candidate(
     if domain.function() != roster.function {
         return None;
     }
+    let fallback;
+    let depths = if let Some(index) = domain.index {
+        index.loop_depths()
+    } else {
+        fallback = super::candidates::compute_loop_block_depths(domain.ranges, None);
+        &fallback
+    };
+    let site = match failure {
+        crate::allocation::RegisterHomeError::NoCompatibleHome { register, .. }
+            if !depths.is_empty() =>
+        {
+            super::next_use::range_for(domain.ranges, VirtualRegisterId(*register)).and_then(
+                |failed| {
+                    super::next_use::PressureSite::at_definition(domain.ranges, depths, failed)
+                },
+            )
+        }
+        _ => None,
+    };
+    let mut ordinary = None;
     let mut best: Option<(SpillCandidateRank, VirtualRegisterId)> = None;
     domain.visit_overlapping_registers_with_direct_relief(|reg, direct_relief| {
         if roster.active_position(reg).is_some() {
@@ -1085,17 +1107,32 @@ pub(super) fn select_roster_candidate(
             let key = SpillCandidateRank {
                 indirect: direct_relief == 0,
                 zero_relief: domain.is_zero_relief(reg),
+                next_use: site
+                    .as_ref()
+                    .and_then(|s| s.distance(super::next_use::range_for(domain.ranges, reg)?)),
                 loop_uses: domain.loop_uses_of(reg),
                 live_points: domain.live_points_of(reg),
                 not_member: !is_member,
                 direct_relief,
                 register: reg,
             };
+            let neutral = SpillCandidateRank {
+                next_use: None,
+                ..key
+            };
+            if ordinary.is_none_or(|(previous, _)| neutral < previous) {
+                ordinary = Some((neutral, key.next_use));
+            }
             if best.is_none_or(|(best_key, _)| key < best_key) {
                 best = Some((key, reg));
             }
         }
     });
+    // A nonresident victim relieves a different portion of the failed range.
+    // Only compare distances when the ordinary victim competes at this site.
+    if let Some((rank, None)) = ordinary {
+        return Some((roster.function, rank.register));
+    }
     best.map(|(_, reg)| (roster.function, reg))
 }
 
