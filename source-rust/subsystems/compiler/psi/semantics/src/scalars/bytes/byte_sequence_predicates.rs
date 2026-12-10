@@ -19,6 +19,9 @@ pub fn byte_predicate_requirement(
     path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
 ) -> semantic_vocabulary::Proposition {
     use semantic_vocabulary::{Proposition, ScalarTerm};
+    if established.implies(required) {
+        return Proposition::Truth;
+    }
     let mut clauses = Vec::new();
     for predicate in required.predicates() {
         let mut singleton = ByteSequencePredicateSet::EMPTY;
@@ -34,7 +37,9 @@ pub fn byte_predicate_requirement(
             ));
         }
     }
-    clauses.sort();
+    if clauses.len() > 1 {
+        clauses.sort();
+    }
     match clauses.len() {
         0 => Proposition::Truth,
         1 => clauses.pop().expect("one predicate clause"),
@@ -146,15 +151,17 @@ pub(crate) fn primitive_byte_domain_theory_matches(
     if theory.proposition == semantic_vocabulary::Proposition::Truth {
         return true;
     }
-    let mut required = ByteSequencePredicateSet::EMPTY;
-    required.insert(primitive);
-    theory.proposition
-        == byte_predicate_requirement(
-            required,
-            ByteSequencePredicateSet::EMPTY,
-            theory.subject,
-            &[],
-        )
+    matches!(
+        &theory.proposition,
+        semantic_vocabulary::Proposition::Equal(
+            semantic_vocabulary::ScalarTerm::ByteSequencePredicate {
+                predicate,
+                root,
+                path,
+            },
+            semantic_vocabulary::ScalarTerm::Boolean(true),
+        ) if *predicate == primitive && *root == theory.subject && path.is_empty()
+    )
 }
 
 pub fn byte_qualification_predicates_in<'domain>(
@@ -162,7 +169,10 @@ pub fn byte_qualification_predicates_in<'domain>(
     carrier: StructuralTypeId,
     qualifications: &[semantic_vocabulary::StructuralDomainId],
 ) -> Option<ByteSequencePredicateSet> {
-    if qualifications.windows(2).any(|pair| pair[0] >= pair[1]) {
+    if qualifications.is_empty() {
+        return Some(ByteSequencePredicateSet::EMPTY);
+    }
+    if qualifications.len() > 1 && qualifications.windows(2).any(|pair| pair[0] >= pair[1]) {
         return None;
     }
     let mut predicates = ByteSequencePredicateSet::EMPTY;

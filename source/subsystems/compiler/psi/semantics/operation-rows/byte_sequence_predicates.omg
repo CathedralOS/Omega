@@ -1,0 +1,237 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/byte_sequence_predicates.rs`.
+
+public const THEORY_NONE: u8 = 0u8;
+public const THEORY_TRUTH: u8 = 1u8;
+public const THEORY_DIRECT_BYTE_PRED: u8 = 2u8;
+public const THEORY_OTHER: u8 = 3u8;
+
+public const CARRIER_SHAPE_BYTE_SEQ: u8 = 0u8;
+public const CARRIER_SHAPE_FIXED_ARRAY: u8 = 1u8;
+public const CARRIER_SHAPE_U8_SCALAR: u8 = 2u8;
+public const CARRIER_SHAPE_OTHER: u8 = 3u8;
+
+public data ByteDomainRow [copy] {
+    domain_id: u32;
+    carrier_type_id: u32;
+    complete_predicate_theory: bool;
+    has_byte_predicate: bool;
+    byte_predicate_bit: u64;
+    has_content_projection: bool;
+    has_establishment_routes: bool;
+    has_no_required_memberships: bool;
+    theory_kind: u8;
+    theory_subject: u32;
+    theory_pred_bit: u64;
+    theory_root: u32;
+    theory_path_empty: bool;
+}
+
+public data ByteCarrierTypeRow [copy] {
+    type_id: u32;
+    shape: u8;
+    elem_type_id: u32;
+}
+
+public data ByteQualPredicatesResult [copy] {
+    ok: bool;
+    predicates_mask: u64;
+}
+
+// Mirrors `established.implies(required)` and missing predicate mask in `byte_predicate_requirement`.
+public machine byte_predicate_missing_mask(
+    required_mask: u64,
+    established_mask: u64
+) -> u64
+    terminates?
+{
+    required_mask & (~established_mask)
+}
+
+public machine byte_predicates_implied(
+    required_mask: u64,
+    established_mask: u64
+) -> bool
+    terminates?
+{
+    (established_mask & required_mask) == required_mask
+}
+
+// Mirrors zero-allocation `primitive_byte_domain_theory_matches(domain)`.
+public machine primitive_byte_domain_theory_matches(
+    domain: ByteDomainRow
+) -> bool
+    terminates?
+{
+    transition !domain.complete_predicate_theory || !domain.has_byte_predicate {
+        true -> false,
+        false -> {
+            transition domain.theory_kind == THEORY_NONE || domain.theory_kind == THEORY_TRUTH {
+                true -> true,
+                false -> {
+                    domain.theory_kind == THEORY_DIRECT_BYTE_PRED && domain.theory_pred_bit == domain.byte_predicate_bit && domain.theory_root == domain.theory_subject
+                        && domain.theory_path_empty
+                }
+            }
+        }
+    }
+}
+
+machine find_byte_domain_step(
+    domains: @[ByteDomainRow],
+    idx: u64,
+    len: u64,
+    domain_id: u32
+) -> u64
+    requires idx <= len
+    requires len <= domains.length
+    terminates?
+{
+    transition idx == len {
+        true -> domains.length,
+        false -> {
+            transition domains[idx].domain_id == domain_id {
+                true -> idx,
+                false -> find_byte_domain_step(domains, idx + 1u64, len, domain_id)
+            }
+        }
+    }
+}
+
+machine collect_qual_preds_step(
+    domains: @[ByteDomainRow],
+    domains_len: u64,
+    carrier_id: u32,
+    quals: @[u32],
+    idx: u64,
+    quals_len: u64,
+    has_prev: bool,
+    prev_id: u32,
+    acc_mask: u64
+) -> ByteQualPredicatesResult
+    requires domains_len <= domains.length
+    requires idx <= quals_len
+    requires quals_len <= quals.length
+    terminates?
+{
+    transition idx == quals_len {
+        true -> ByteQualPredicatesResult { ok: true, predicates_mask: acc_mask },
+        false -> {
+            let qid: u32 = quals[idx];
+            transition has_prev && prev_id >= qid {
+                true -> ByteQualPredicatesResult { ok: false, predicates_mask: 0u64 },
+                false -> {
+                    let pos: u64 = find_byte_domain_step(domains, 0u64, domains_len, qid);
+                    transition pos < domains.length {
+                        false -> ByteQualPredicatesResult { ok: false, predicates_mask: 0u64 },
+                        true -> {
+                            let d: ByteDomainRow = domains[pos];
+                            let valid: bool = d.carrier_type_id == carrier_id && !d.has_content_projection && !d.has_establishment_routes && d.has_no_required_memberships
+                                && primitive_byte_domain_theory_matches(d);
+                            transition !valid {
+                                true -> ByteQualPredicatesResult { ok: false, predicates_mask: 0u64 },
+                                false ->
+                                    collect_qual_preds_step(
+                                        domains,
+                                        domains_len,
+                                        carrier_id,
+                                        quals,
+                                        idx + 1u64,
+                                        quals_len,
+                                        true,
+                                        qid,
+                                        acc_mask | d.byte_predicate_bit
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `byte_qualification_predicates_in(domains, carrier, qualifications)`.
+public machine byte_qualification_predicates_in(
+    domains: @[ByteDomainRow],
+    domains_len: u64,
+    carrier_id: u32,
+    quals: @[u32],
+    quals_len: u64
+) -> ByteQualPredicatesResult
+    requires domains_len <= domains.length
+    requires quals_len <= quals.length
+    terminates?
+{
+    transition quals_len == 0u64 {
+        true -> ByteQualPredicatesResult { ok: true, predicates_mask: 0u64 },
+        false -> collect_qual_preds_step(domains, domains_len, carrier_id, quals, 0u64, quals_len, false, 0u32, 0u64)
+    }
+}
+
+data UniqueByteType [copy] {
+    unique: bool;
+    index: u64;
+}
+
+machine find_unique_byte_type_step(
+    types: @[ByteCarrierTypeRow],
+    idx: u64,
+    len: u64,
+    target_id: u32,
+    count: u64,
+    first_idx: u64
+) -> UniqueByteType
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len {
+        true -> UniqueByteType { unique: count == 1u64, index: first_idx },
+        false -> {
+            transition types[idx].type_id != target_id {
+                true -> find_unique_byte_type_step(types, idx + 1u64, len, target_id, count, first_idx),
+                false -> {
+                    transition count == 0u64 {
+                        true -> find_unique_byte_type_step(types, idx + 1u64, len, target_id, 1u64, idx),
+                        false -> UniqueByteType { unique: false, index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `byte_predicate_carrier(types, carrier)`.
+public machine byte_predicate_carrier(
+    types: @[ByteCarrierTypeRow],
+    types_len: u64,
+    carrier_id: u32
+) -> bool
+    requires types_len <= types.length
+    terminates?
+{
+    let u: UniqueByteType = find_unique_byte_type_step(types, 0u64, types_len, carrier_id, 0u64, 0u64);
+    transition u.unique && u.index < types_len {
+        false -> false,
+        true -> {
+            let row: ByteCarrierTypeRow = types[u.index];
+            transition row.shape == CARRIER_SHAPE_BYTE_SEQ {
+                true -> true,
+                false -> {
+                    transition row.shape != CARRIER_SHAPE_FIXED_ARRAY {
+                        true -> false,
+                        false -> {
+                            let eu: UniqueByteType = find_unique_byte_type_step(types, 0u64, types_len, row.elem_type_id, 0u64, 0u64);
+                            transition eu.unique && eu.index < types_len {
+                                true -> {
+                                    types[eu.index].shape == CARRIER_SHAPE_U8_SCALAR
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
