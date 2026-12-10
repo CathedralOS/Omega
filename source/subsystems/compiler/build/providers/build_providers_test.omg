@@ -6,6 +6,7 @@
 use {wire}/digest_encoder.omg as dde;
 use acceptance.omg as acc;
 use evaluated_bindings.omg as eb;
+use plans.omg as pl;
 use service_schemas.omg as ss;
 use selections.omg as sel;
 
@@ -24,6 +25,8 @@ public data BuildProvidersTestBufs {
     enc: |dde|::DomainDigestEncoder;
     schema_a: |ss|::ServiceSchemaCallingTable;
     schema_b: |ss|::ServiceSchemaCallingTable;
+    plan_a: |pl|::ProviderPlanRecord;
+    plan_b: |pl|::ProviderPlanRecord;
 }
 
 public trait BuildProvidersTests {
@@ -546,4 +549,120 @@ public machine test_installation_reach_and_requirement_resolution(
     // Unknown req 777 is unresolved.
     let r777: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reaches [..], @specs[..], @exts[..], 777u64, 11u64);
     require_true(r777.status == |sel|::REACH_ERR_UNRESOLVED);
+}
+
+public machine test_provider_plan_digests_report_fingerprint_and_selection_order(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let name_posix: [u8; 8] = "posix.fs";
+    let name_beta: [u8; 4] = "beta";
+    let ptype: [u8; 7] = "PosixFs";
+    let papp: [u8; 11] = "PosixFs::fs";
+    let target_arm: [u8; 11] = "macos_arm64";
+    let trait_fs: [u8; 2] = "Fs";
+    let m_open: [u8; 4] = "open";
+    let m_close: [u8; 5] = "close";
+    let req_open: [u8; 10] = "Fs::open()";
+    let req_close: [u8; 11] = "Fs::close()";
+    let adapter_name: [u8; 22] = "PosixFs::close_adapter";
+    let pkg_d: [u8; 32] = fill32(26u8);
+    let schema_d: [u8; 32] = fill32(42u8);
+
+    mutable row_open: |pl|::ProviderPlanRowRecord;
+    row_open.method = |pl|::make_short_text(@m_open[..]);
+    row_open.requirement_identity = |pl|::make_short_text(@req_open[..]);
+    row_open.declared_requirement_identity = |pl|::make_short_text(@req_open[..]);
+    row_open.has_calling_signature = false;
+    row_open.calling_signature = 0u64;
+    row_open.lifetime_partition[0u64] = 0u32;
+    row_open.lifetime_partition[1u64] = 1u32;
+    row_open.lifetime_partition_len = 2u64;
+    row_open.admitted_same_stack_bytes = 4096u64;
+    row_open.binding.kind = |ss|::BIND_SYSCALL;
+    row_open.binding.number_or_slot = 5i64;
+
+    mutable row_close: |pl|::ProviderPlanRowRecord;
+    row_close.method = |pl|::make_short_text(@m_close[..]);
+    row_close.requirement_identity = |pl|::make_short_text(@req_close[..]);
+    row_close.declared_requirement_identity = |pl|::make_short_text(@req_close[..]);
+    row_close.has_calling_signature = false;
+    row_close.calling_signature = 0u64;
+    row_close.lifetime_partition_len = 0u64;
+    row_close.admitted_same_stack_bytes = 0u64;
+    row_close.binding.kind = |ss|::BIND_CHECKED_ADAPTER;
+    row_close.binding.text_a = |pl|::make_short_text(@adapter_name[..]);
+    row_close.binding.package_identity = |pl|::some_digest32(pkg_d);
+
+    // Populate plan_a (forward rows: open, close) and plan_b (reversed rows: close, open).
+    bufs.plan_a.name = |pl|::make_short_text(@name_posix[..]);
+    bufs.plan_a.provider_type = |pl|::make_short_text(@ptype[..]);
+    bufs.plan_a.provider_application = |pl|::make_short_text(@papp[..]);
+    bufs.plan_a.provider_type_package_identity = |pl|::some_digest32(pkg_d);
+    bufs.plan_a.has_provider_declaration = false;
+    bufs.plan_a.target = |pl|::make_short_text(@target_arm[..]);
+    bufs.plan_a.trait_name = |pl|::make_short_text(@trait_fs[..]);
+    bufs.plan_a.trait_package_identity = |pl|::none_digest32();
+    bufs.plan_a.schema_digest = schema_d;
+    bufs.plan_a.origin_package_identity = |pl|::some_digest32(pkg_d);
+    bufs.plan_a.rows[0u64] = row_open;
+    bufs.plan_a.rows[1u64] = row_close;
+    bufs.plan_a.row_count = 2u64;
+
+    bufs.plan_b.name = bufs.plan_a.name;
+    bufs.plan_b.provider_type = bufs.plan_a.provider_type;
+    bufs.plan_b.provider_application = bufs.plan_a.provider_application;
+    bufs.plan_b.provider_type_package_identity = bufs.plan_a.provider_type_package_identity;
+    bufs.plan_b.has_provider_declaration = false;
+    bufs.plan_b.target = bufs.plan_a.target;
+    bufs.plan_b.trait_name = bufs.plan_a.trait_name;
+    bufs.plan_b.trait_package_identity = bufs.plan_a.trait_package_identity;
+    bufs.plan_b.schema_digest = schema_d;
+    bufs.plan_b.origin_package_identity = bufs.plan_a.origin_package_identity;
+    bufs.plan_b.rows[0u64] = row_close;
+    bufs.plan_b.rows[1u64] = row_open;
+    bufs.plan_b.row_count = 2u64;
+
+    // 1. Order-independent identity digest & streaming FNV-1a report fingerprint match across reversed rows.
+    let d_fwd: [u8; 32] = |pl|::provider_plan_identity_digest(@bufs.plan_a, @mutable bufs.enc);
+    let d_rev: [u8; 32] = |pl|::provider_plan_identity_digest(@bufs.plan_b, @mutable bufs.enc);
+    require_true(|acc|::digest32_eq(@d_fwd[..], @d_rev[..]) && !|acc|::digest32_is_zero(@d_fwd[..]));
+
+    let fp_fwd: u64 = |pl|::provider_plan_report_fingerprint(@bufs.plan_a);
+    let fp_rev: u64 = |pl|::provider_plan_report_fingerprint(@bufs.plan_b);
+    require_true(fp_fwd == fp_rev && fp_fwd != 0u64);
+    require_true(|pl|::same_selected_provider(@bufs.plan_a, @bufs.plan_b));
+
+    // 2. Field mutation immediately changes both identity digest and report fingerprint, and orders deterministically.
+    bufs.plan_b.name = |pl|::make_short_text(@name_beta[..]);
+    let d_mut: [u8; 32] = |pl|::provider_plan_identity_digest(@bufs.plan_b, @mutable bufs.enc);
+    let fp_mut: u64 = |pl|::provider_plan_report_fingerprint(@bufs.plan_b);
+    require_true(!|acc|::digest32_eq(@d_fwd[..], @d_mut[..]) && fp_fwd != fp_mut);
+    // "beta" < "posix.fs"
+    require_true(|pl|::selection_order_with_fingerprints(@bufs.plan_b, fp_mut, @bufs.plan_a, fp_fwd) == |pl|::CMP_LESS);
+    require_true(|pl|::selection_order_with_fingerprints(@bufs.plan_a, fp_fwd, @bufs.plan_b, fp_mut) == |pl|::CMP_GREATER);
+
+    // 3. Full Import locator variant distinction (PE by name vs ELF versioned).
+    mutable imp_a: |pl|::ProviderBindingRecord;
+    imp_a.kind = |ss|::BIND_IMPORT;
+    imp_a.locator_kind = |pl|::LOCATOR_PE_BY_NAME;
+    imp_a.text_a = |pl|::make_short_text(@TARGET_X64_NAME[..]);
+    imp_a.text_b = |pl|::make_short_text(@m_open[..]);
+    imp_a.text_c = |pl|::make_short_text(@m_close[..]);
+    imp_a.receipt_digest = fill32(7u8);
+
+    mutable imp_b: |pl|::ProviderBindingRecord = imp_a;
+    imp_b.locator_kind = |pl|::LOCATOR_ELF_VERSIONED;
+
+    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
+    |pl|::encode_provider_binding_full(@mutable bufs.enc, @imp_a);
+    let da: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+
+    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
+    |pl|::encode_provider_binding_full(@mutable bufs.enc, @imp_b);
+    let db: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+    require_true(!|acc|::digest32_eq(@da[..], @db[..]));
 }
