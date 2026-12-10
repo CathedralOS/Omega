@@ -1,0 +1,8 @@
+use literals_test.omg as ltest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "source_lexer_literals" };
+    _ = builder.tests.group::<|ltest|::LiteralsTests::run, |ltest|::with_literals_bufs>();
+}

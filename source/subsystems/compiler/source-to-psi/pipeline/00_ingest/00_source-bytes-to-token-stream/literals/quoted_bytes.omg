@@ -1,0 +1,303 @@
+// Quoted-byte literal validator and single-pass decoder ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/literals/quoted_bytes.rs`.
+
+public const QUOTED_MAX_DECODED_BYTES: u64 = 128u64;
+
+public const QUOTED_OK: u8 = 0u8;
+public const QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE: u8 = 1u8;
+public const QUOTED_ERR_UNTERMINATED_STRING: u8 = 2u8;
+public const QUOTED_ERR_UNTERMINATED_ESCAPE: u8 = 3u8;
+public const QUOTED_ERR_UNTERMINATED_HEX_ESCAPE: u8 = 4u8;
+public const QUOTED_ERR_INVALID_HEX_DIGIT: u8 = 5u8;
+public const QUOTED_ERR_UNSUPPORTED_ESCAPE: u8 = 6u8;
+
+public data DecodedQuotedBytes {
+    len: u64;
+    bytes: [u8; 128];
+}
+
+public data ScannedQuotedLiteral [copy] {
+    status: u8;
+    span_start: u64;
+    span_end: u64;
+}
+
+machine push_decoded(
+    out: @mutable DecodedQuotedBytes,
+    b: u8
+) {
+    let n: u64 = out.len;
+    match n < QUOTED_MAX_DECODED_BYTES {
+        true -> {
+            out.bytes[n] = b;
+            out.len = n + 1u64;
+        },
+        _ -> {
+        }
+    }
+}
+
+// Decodes a single ASCII hex digit into 0..15, or returns 255 on invalid byte.
+machine hex_nibble(
+    b: u8
+) -> u8 {
+    match b >= 48u8 && b <= 57u8 {
+        true -> b - 48u8,
+        _ ->
+            match b >= 97u8 && b <= 102u8 {
+                true -> (b - 97u8) + 10u8,
+                _ ->
+                    match b >= 65u8 && b <= 70u8 {
+                        true -> (b - 65u8) + 10u8,
+                        _ -> 255u8
+                    }
+            }
+    }
+}
+
+// UTF-8 leading-byte width (1..4).
+machine utf8_char_width(
+    b: u8
+) -> u64 {
+    match (b & 128u8) == 0u8 {
+        true -> 1u64,
+        _ ->
+            match (b & 224u8) == 192u8 {
+                true -> 2u64,
+                _ ->
+                    match (b & 240u8) == 224u8 {
+                        true -> 3u64,
+                        _ -> 4u64
+                    }
+            }
+    }
+}
+
+// Advances `pos` by `steps`, clamped at `limit` without u64 overflow.
+machine advance_clamped(
+    pos: u64,
+    steps: u64,
+    limit: u64
+) -> u64
+    requires pos <= limit
+    ensures result <= limit
+    terminates?
+{
+    transition steps > 0u64 && pos < limit {
+        true -> advance_clamped(pos + 1u64, steps - 1u64, limit),
+        _ -> pos
+    }
+}
+
+machine scan_quoted_loop(
+    src: @[u8],
+    string_start: u64,
+    offset: u64,
+    out: @mutable DecodedQuotedBytes
+) -> ScannedQuotedLiteral
+    requires string_start < src.length
+    requires offset <= src.length
+    terminates?
+{
+    transition offset < src.length {
+        true -> {
+            let b: u8 = src[offset];
+            transition b == 34u8 {
+                // Closing `"`
+                true -> ScannedQuotedLiteral {
+                        status: QUOTED_OK,
+                        span_start: string_start,
+                        span_end: offset + 1u64
+                    },
+                _ -> {
+                    transition b == 10u8 || b == 13u8 {
+                        // Raw LF or CR inside quoted string
+                        true -> ScannedQuotedLiteral {
+                                status: QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE,
+                                span_start: offset,
+                                span_end: offset + 1u64
+                            },
+                        _ -> {
+                            transition b == 92u8 {
+                                // Escape sequence starting at `offset`
+                                true -> handle_escape(src, string_start, offset, out),
+                                _ -> {
+                                    push_decoded(out, b);
+                                    scan_quoted_loop(src, string_start, offset + 1u64, out)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ScannedQuotedLiteral {
+                status: QUOTED_ERR_UNTERMINATED_STRING,
+                span_start: string_start,
+                span_end: offset
+            }
+    }
+
+    machine handle_escape(
+        src: @[u8],
+        string_start: u64,
+        slash: u64,
+        out: @mutable DecodedQuotedBytes
+    ) -> ScannedQuotedLiteral
+        requires string_start < src.length
+        requires slash < src.length
+        terminates?
+    {
+        let next_pos: u64 = slash + 1u64;
+        transition next_pos >= src.length {
+            true -> ScannedQuotedLiteral {
+                    status: QUOTED_ERR_UNTERMINATED_ESCAPE,
+                    span_start: string_start,
+                    span_end: src.length
+                },
+            _ -> {
+                let esc: u8 = src[next_pos];
+                let after_simple: u64 = next_pos + 1u64;
+                transition esc == 34u8 || esc == 92u8 {
+                    true -> {
+                        push_decoded(out, esc);
+                        scan_quoted_loop(src, string_start, after_simple, out)
+                    },
+                    _ -> {
+                        transition esc == 110u8 {
+                            true -> {
+                                push_decoded(out, 10u8);
+                                scan_quoted_loop(src, string_start, after_simple, out)
+                            },
+                            _ -> {
+                                transition esc == 114u8 {
+                                    true -> {
+                                        push_decoded(out, 13u8);
+                                        scan_quoted_loop(src, string_start, after_simple, out)
+                                    },
+                                    _ -> {
+                                        transition esc == 116u8 {
+                                            true -> {
+                                                push_decoded(out, 9u8);
+                                                scan_quoted_loop(src, string_start, after_simple, out)
+                                            },
+                                            _ -> {
+                                                transition esc == 48u8 {
+                                                    true -> {
+                                                        push_decoded(out, 0u8);
+                                                        scan_quoted_loop(src, string_start, after_simple, out)
+                                                    },
+                                                    _ -> {
+                                                        transition esc == 120u8 {
+                                                            true -> handle_hex_escape(src, string_start, after_simple, out),
+                                                            _ -> {
+                                                                transition esc == 117u8 {
+                                                                    true ->
+                                                                        ScannedQuotedLiteral {
+                                                                            status: QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE,
+                                                                            span_start: slash,
+                                                                            span_end: after_simple
+                                                                        },
+                                                                    _ -> {
+                                                                        let w: u64 = utf8_char_width(esc);
+                                                                        let end_pos: u64 = advance_clamped(next_pos, w, src.length);
+                                                                        ScannedQuotedLiteral {
+                                                                            status: QUOTED_ERR_UNSUPPORTED_ESCAPE,
+                                                                            span_start: slash,
+                                                                            span_end: end_pos
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_hex_escape(
+        src: @[u8],
+        string_start: u64,
+        p0: u64,
+        out: @mutable DecodedQuotedBytes
+    ) -> ScannedQuotedLiteral
+        requires string_start < src.length
+        requires p0 <= src.length
+        terminates?
+    {
+        transition p0 >= src.length {
+            true -> ScannedQuotedLiteral {
+                    status: QUOTED_ERR_UNTERMINATED_HEX_ESCAPE,
+                    span_start: string_start,
+                    span_end: src.length
+                },
+            _ -> {
+                let d0: u8 = src[p0];
+                let hi: u8 = hex_nibble(d0);
+                transition hi > 15u8 {
+                    true -> {
+                        let w0: u64 = utf8_char_width(d0);
+                        let e0: u64 = advance_clamped(p0, w0, src.length);
+                        ScannedQuotedLiteral {
+                            status: QUOTED_ERR_INVALID_HEX_DIGIT,
+                            span_start: p0,
+                            span_end: e0
+                        }
+                    },
+                    _ -> {
+                        let p1: u64 = p0 + 1u64;
+                        transition p1 >= src.length {
+                            true -> ScannedQuotedLiteral {
+                                    status: QUOTED_ERR_UNTERMINATED_HEX_ESCAPE,
+                                    span_start: string_start,
+                                    span_end: src.length
+                                },
+                            _ -> {
+                                let d1: u8 = src[p1];
+                                let lo: u8 = hex_nibble(d1);
+                                transition lo > 15u8 {
+                                    true -> {
+                                        let w1: u64 = utf8_char_width(d1);
+                                        let e1: u64 = advance_clamped(p1, w1, src.length);
+                                        ScannedQuotedLiteral {
+                                            status: QUOTED_ERR_INVALID_HEX_DIGIT,
+                                            span_start: p1,
+                                            span_end: e1
+                                        }
+                                    },
+                                    _ -> {
+                                        let value: u8 = (hi <<% 4u8) | lo;
+                                        push_decoded(out, value);
+                                        scan_quoted_loop(src, string_start, p1 + 1u64, out)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Scans and decodes a quoted-byte literal whose opening `"` is at `start`.
+public machine scan_quoted_bytes(
+    src: @[u8],
+    start: u64,
+    out: @mutable DecodedQuotedBytes
+) -> ScannedQuotedLiteral
+    requires start < src.length
+    terminates?
+{
+    out.len = 0u64;
+    scan_quoted_loop(src, start, start + 1u64, out)
+}
