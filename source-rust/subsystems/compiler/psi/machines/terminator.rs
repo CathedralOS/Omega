@@ -368,7 +368,11 @@ impl Terminator {
     }
 
     pub fn edges(&self) -> impl Iterator<Item = EdgeId> + '_ {
-        let edges = match self {
+        let (first, second, cases): (
+            Option<EdgeId>,
+            Option<EdgeId>,
+            &[StructuralCaseSuccessorEdge],
+        ) = match self {
             Self::InvokeNoNormal { edge, .. }
             | Self::EliminateEmpty { edge, .. }
             | Self::Jump { edge, .. }
@@ -377,15 +381,18 @@ impl Terminator {
             | Self::ReturnStructural { edge, .. }
             | Self::Crash { edge, .. }
             | Self::PrivilegeExit { edge, .. }
-            | Self::ExternalCompletion { edge, .. } => vec![*edge],
+            | Self::ExternalCompletion { edge, .. } => (Some(*edge), None, &[]),
             Self::Conditional {
                 when_true,
                 when_false,
                 ..
-            } => vec![when_true.edge, when_false.edge],
-            Self::StructuralCase { cases, .. } => cases.iter().map(|case| case.edge).collect(),
+            } => (Some(when_true.edge), Some(when_false.edge), &[]),
+            Self::StructuralCase { cases, .. } => (None, None, cases.as_slice()),
         };
-        edges.into_iter()
+        first
+            .into_iter()
+            .chain(second)
+            .chain(cases.iter().map(|case| case.edge))
     }
 
     pub fn map_scalar_uses(&mut self, map: &mut impl FnMut(ValueId) -> ValueId) {
@@ -530,9 +537,8 @@ impl Terminator {
     }
 
     pub fn successor_targets(&self) -> Vec<BlockId> {
-        self.successor_edges()
-            .into_iter()
-            .map(|(_, target)| target)
+        self.successors()
+            .map(|successor| successor.target)
             .collect()
     }
 }

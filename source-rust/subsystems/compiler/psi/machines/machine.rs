@@ -66,19 +66,15 @@ impl TerminalMachine {
         self.structural_parameter(place)
             .map(|parameter| parameter.structural_type)
             .or_else(|| {
-                self.structural_places.iter().find_map(|row| {
-                    if row.id != place {
-                        return None;
-                    }
-                    match row.kind {
-                        semantic_vocabulary::StructuralPlaceKind::Result => self
-                            .result
-                            .structural()
-                            .filter(|result| result.place == place)
-                            .map(|result| result.structural_type),
-                        _ => row.kind.produced_structural_type(),
-                    }
-                })
+                let row = self.structural_place(place)?;
+                match row.kind {
+                    semantic_vocabulary::StructuralPlaceKind::Result => self
+                        .result
+                        .structural()
+                        .filter(|result| result.place == place)
+                        .map(|result| result.structural_type),
+                    _ => row.kind.produced_structural_type(),
+                }
             })
     }
 
@@ -123,9 +119,7 @@ impl TerminalMachine {
     }
 
     pub fn structural_place(&self, place: PlaceId) -> Option<&StructuralPlaceDeclaration> {
-        self.structural_places
-            .iter()
-            .find(|entry| entry.id == place)
+        crate::find_by_identity(&self.structural_places, place, |entry| entry.id)
     }
 
     /// Only a store receiving the immediately preceding, incomplete constructor

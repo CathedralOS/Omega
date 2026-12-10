@@ -1,0 +1,312 @@
+// TerminalMachine block/place lookups, partial initializers, and hardware entry detection.
+// 1:1 port of source-rust/subsystems/compiler/psi/machines/{block,machine}.rs.
+
+public const NOT_FOUND: u64 = 18446744073709551615u64;
+
+public const EXIT_NONE: u8 = 0u8;
+public const EXIT_ADJACENT: u8 = 1u8;
+public const EXIT_SCALAR_RETURN: u8 = 2u8;
+public const EXIT_HARDWARE_ENTRY: u8 = 3u8;
+
+public const PLACE_KIND_PARAMETER: u8 = 0u8;
+public const PLACE_KIND_RESULT: u8 = 1u8;
+public const PLACE_KIND_PRODUCED: u8 = 2u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_BORROWED: u8 = 1u8;
+
+public data BlockSummary [copy] {
+    id: u32;
+    ops_start: u64;
+    ops_len: u64;
+    exit_kind: u8;
+    hardware_entry_kind: u8;
+}
+
+public data MachineOpSummary [copy] {
+    op_id: u32;
+    has_structural_result: bool;
+    result_place: u32;
+    is_constructor: bool;
+    has_uninitialized_field: bool;
+}
+
+public data StructuralPlaceDecl [copy] {
+    id: u32;
+    kind: u8;
+    produced_type: u32;
+}
+
+public data StructuralParamDecl [copy] {
+    place: u32;
+    structural_type: u32;
+}
+
+public data OptionalType [copy] {
+    present: bool;
+    structural_type: u32;
+}
+
+public data OptionalHwEntry [copy] {
+    present: bool;
+    entry_kind: u8;
+}
+
+machine scan_block_step(
+    blocks: @[BlockSummary],
+    idx: u64,
+    len: u64,
+    id: u32
+) -> u64
+    requires idx <= len
+    requires len <=
+    blocks.length
+    terminates?
+{
+    transition idx == len {
+        true -> NOT_FOUND,
+        false -> {
+            transition blocks[idx].id == id {
+                true -> idx,
+                false -> scan_block_step(blocks, idx + 1u64, len, id)
+            }
+        }
+    }
+}
+
+// Fast O(1) direct 1-based slot check with exact linear-scan fallback.
+public machine machine_block_index(
+    blocks: @[BlockSummary],
+    len: u64,
+    id: u32
+) -> u64
+    requires len <=
+    blocks.length
+    terminates?
+{
+    transition id > 0u32 {
+        true -> {
+            let pos: u64 = (id - 1u32) as u64;
+            transition pos < len {
+                true -> {
+                    transition blocks[pos].id == id {
+                        true -> pos,
+                        false -> scan_block_step(blocks, 0u64, len, id)
+                    }
+                },
+                false -> scan_block_step(blocks, 0u64, len, id)
+            }
+        },
+        false -> scan_block_step(blocks, 0u64, len, id)
+    }
+}
+
+machine place_partition_point(
+    places: @[StructuralPlaceDecl],
+    lo: u64,
+    hi: u64,
+    place_id: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= places.length
+    terminates?
+{
+    transition lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition places[mid].id < place_id {
+                true -> place_partition_point(places, mid + 1u64, hi, place_id),
+                false -> place_partition_point(places, lo, mid, place_id)
+            }
+        }
+    }
+}
+
+machine scan_place_step(
+    places: @[StructuralPlaceDecl],
+    idx: u64,
+    len: u64,
+    place_id: u32
+) -> u64
+    requires idx <= len
+    requires len <= places.length
+    terminates?
+{
+    transition idx == len {
+        true -> NOT_FOUND,
+        false -> {
+            transition places[idx].id == place_id {
+                true -> idx,
+                false -> scan_place_step(places, idx + 1u64, len, place_id)
+            }
+        }
+    }
+}
+
+// Mirrors crate::find_by_identity: O(log N) partition_point with linear fallback.
+public machine machine_structural_place_index(
+    places: @[StructuralPlaceDecl],
+    len: u64,
+    place_id: u32
+) -> u64
+    requires len <= places.length
+    terminates?
+{
+    let pos: u64 = place_partition_point(places, 0u64, len, place_id);
+    transition pos < len {
+        true -> {
+            transition places[pos].id == place_id {
+                true -> pos,
+                false -> scan_place_step(places, 0u64, len, place_id)
+            }
+        },
+        false -> scan_place_step(places, 0u64, len, place_id)
+    }
+}
+
+machine find_param_type_step(
+    params: @[StructuralParamDecl],
+    idx: u64,
+    len: u64,
+    place_id: u32
+) -> OptionalType
+    requires idx <= len
+    requires len <= params.length
+    terminates?
+{
+    transition idx == len {
+        true -> OptionalType { present: false, structural_type: 0u32 },
+        false -> {
+            let p: StructuralParamDecl = params[idx];
+            transition p.place == place_id {
+                true -> OptionalType { present: true, structural_type: p.structural_type },
+                false -> find_param_type_step(params, idx + 1u64, len, place_id)
+            }
+        }
+    }
+}
+
+public machine machine_structural_place_type(
+    params: @[StructuralParamDecl],
+    params_len: u64,
+    places: @[StructuralPlaceDecl],
+    places_len: u64,
+    has_result_structural: bool,
+    result_place: u32,
+    result_type: u32,
+    place_id: u32
+) -> OptionalType
+    requires params_len <= params.length
+    requires places_len <= places.length
+    terminates?
+{
+    let from_param: OptionalType = find_param_type_step(params, 0u64, params_len, place_id);
+    transition from_param.present {
+        true -> from_param,
+        false -> {
+            let idx: u64 = machine_structural_place_index(places, places_len, place_id);
+            transition idx < places_len {
+                false -> OptionalType { present: false, structural_type: 0u32 },
+                true -> {
+                    let row: StructuralPlaceDecl = places[idx];
+                    transition row.kind == PLACE_KIND_RESULT {
+                        true -> {
+                            transition has_result_structural && result_place == place_id {
+                                true -> OptionalType { present: true, structural_type: result_type },
+                                false -> OptionalType { present: false, structural_type: 0u32 }
+                            }
+                        },
+                        false -> {
+                            transition row.kind == PLACE_KIND_PRODUCED {
+                                true -> OptionalType { present: true, structural_type: row.produced_type },
+                                false -> OptionalType { present: false, structural_type: 0u32 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine machine_direct_partial_initializer(
+    blocks: @[BlockSummary],
+    blocks_len: u64,
+    ops: @[MachineOpSummary],
+    block_id: u32,
+    store_position: u64,
+    source_place: u32,
+    source_access: u8,
+    source_path_len: u64
+) -> bool
+    requires blocks_len <=
+    blocks.length
+    terminates?
+{
+    transition source_access != ACCESS_OWNED || source_path_len != 0u64 || store_position == 0u64 {
+        true -> false,
+        false -> {
+            let bidx: u64 = machine_block_index(blocks, blocks_len, block_id);
+            transition bidx < blocks_len {
+                false -> false,
+                true -> {
+                    let blk: BlockSummary = blocks[bidx];
+                    let prev_local: u64 = store_position - 1u64;
+                    let ops_start: u64 = blk.ops_start;
+                    transition prev_local < blk.ops_len && ops_start <= ops.length {
+                        false -> false,
+                        true -> {
+                            transition prev_local <= ops.length - ops_start {
+                                false -> false,
+                                true -> {
+                                    let prod_idx: u64 = ops_start + prev_local;
+                                    transition prod_idx < ops.length {
+                                        false -> false,
+                                        true -> {
+                                            let prod: MachineOpSummary = ops[prod_idx];
+                                            prod.has_structural_result && prod.result_place == source_place && prod.is_constructor && prod.has_uninitialized_field
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hw_entry_step(
+    blocks: @[BlockSummary],
+    idx: u64,
+    len: u64
+) -> OptionalHwEntry
+    requires idx <= len
+    requires len <=
+    blocks.length
+    terminates?
+{
+    transition idx == len {
+        true -> OptionalHwEntry { present: false, entry_kind: 0u8 },
+        false -> {
+            let b: BlockSummary = blocks[idx];
+            transition b.exit_kind == EXIT_HARDWARE_ENTRY {
+                true -> OptionalHwEntry { present: true, entry_kind: b.hardware_entry_kind },
+                false -> hw_entry_step(blocks, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine machine_hardware_entry(
+    blocks: @[BlockSummary],
+    len: u64
+) -> OptionalHwEntry
+    requires len <=
+    blocks.length
+    terminates?
+{
+    hw_entry_step(blocks, 0u64, len)
+}
