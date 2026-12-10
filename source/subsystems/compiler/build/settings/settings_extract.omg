@@ -1,0 +1,213 @@
+// Plain BuildPlan settings field recognition, field-resolution validation,
+// structural readback admission, and leaf integer range checking.
+// Mirrors `source-rust/subsystems/compiler/build/settings/settings.rs` 1:1.
+// Recognized plain BuildPlan setting field tags (0 = ignored / separate admission).
+public const SETTING_FIELD_IGNORED: u8 = 0u8;
+public const SETTING_FIELD_SUBSYSTEM: u8 = 1u8;
+public const SETTING_FIELD_IDENTIFIER: u8 = 2u8;
+public const SETTING_FIELD_OPTIMIZATIONS: u8 = 3u8;
+public const SETTING_FIELD_X86_DEPLOYMENT_FEATURES: u8 = 4u8;
+public const SETTING_FIELD_ELF_INTERPRETER: u8 = 5u8;
+public const SETTING_FIELD_TESTS: u8 = 6u8;
+public const SETTING_FIELD_PROOF: u8 = 7u8;
+
+// Settings extraction validation errors (`settings.rs`).
+public const SETTINGS_OK: u8 = 0u8;
+public const SETTINGS_ERR_INPUT_NOT_RECORD: u8 = 1u8;
+public const SETTINGS_ERR_LOST_DECLARATION: u8 = 2u8;
+public const SETTINGS_ERR_BACKING_NOT_RECORD: u8 = 3u8;
+public const SETTINGS_ERR_AMBIGUOUS_FIELD: u8 = 4u8;
+public const SETTINGS_ERR_MISSING_FIELD: u8 = 5u8;
+public const SETTINGS_ERR_ERASED_FIELD: u8 = 6u8;
+public const SETTINGS_ERR_SUM_NO_CASE: u8 = 7u8;
+public const SETTINGS_ERR_UNKNOWN_VARIANT: u8 = 8u8;
+public const SETTINGS_ERR_ARRAY_NO_EXTENT: u8 = 9u8;
+public const SETTINGS_ERR_UNSUPPORTED_SHAPE: u8 = 10u8;
+public const SETTINGS_ERR_INT_OVERFLOW: u8 = 11u8;
+public const SETTINGS_ERR_UNSUPPORTED_LEAF: u8 = 12u8;
+
+// Structural type shape tags for plain settings readback (`read_structural`).
+public const SHAPE_RECORD: u8 = 1u8;
+public const SHAPE_SUM: u8 = 2u8;
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 3u8;
+public const SHAPE_BYTE_SEQUENCE: u8 = 4u8;
+public const SHAPE_FIXED_ARRAY: u8 = 5u8;
+public const SHAPE_REFERENCE_OR_FACET: u8 = 6u8;
+
+public data FieldResolveResult [copy] {
+    status: u8;
+    field_index: u64;
+}
+
+public data LeafIntResult [copy] {
+    status: u8;
+    value: i64;
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> walk(a, b, 0u64)
+    }
+
+    machine walk(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true -> {
+                transition a[i] != b[i] {
+                    true -> false,
+                    _ -> walk(a, b, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Classifies a top-level `BuildPlan` field name into one of the seven plain settings
+// (`settings.rs:40-51`). Product selection and host facets return `SETTING_FIELD_IGNORED`.
+public machine classify_plain_setting_field(
+    name: @[u8]
+) -> u8
+    terminates?
+{
+    transition bytes_eq(name, "subsystem") {
+        true -> SETTING_FIELD_SUBSYSTEM,
+        _ -> {
+            transition bytes_eq(name, "identifier") {
+                true -> SETTING_FIELD_IDENTIFIER,
+                _ -> {
+                    transition bytes_eq(name, "optimizations") {
+                        true -> SETTING_FIELD_OPTIMIZATIONS,
+                        _ -> {
+                            transition bytes_eq(name, "x86_deployment_features") {
+                                true -> SETTING_FIELD_X86_DEPLOYMENT_FEATURES,
+                                _ -> {
+                                    transition bytes_eq(name, "elf_interpreter") {
+                                        true -> SETTING_FIELD_ELF_INTERPRETER,
+                                        _ -> {
+                                            transition bytes_eq(name, "tests") {
+                                                true -> SETTING_FIELD_TESTS,
+                                                _ -> {
+                                                    match bytes_eq(name, "proof") {
+                                                        true -> SETTING_FIELD_PROOF,
+                                                        _ -> SETTING_FIELD_IGNORED
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolves a named field across the receiver backing record's declared field labels,
+// rejecting missing or duplicate field declarations (`settings.rs:52-61`).
+public machine resolve_backing_field(
+    label_pool: @[u8],
+    starts: @[u64],
+    ends: @[u64],
+    target_name: @[u8]
+) -> FieldResolveResult
+    terminates?
+{
+    transition starts.length != ends.length {
+        true -> FieldResolveResult { status: SETTINGS_ERR_LOST_DECLARATION, field_index: 0u64 },
+        _ -> walk(label_pool, starts, ends, target_name, 0u64, false, 0u64)
+    }
+
+    machine walk(
+        label_pool: @[u8],
+        starts: @[u64],
+        ends: @[u64],
+        target_name: @[u8],
+        i: u64,
+        found: bool,
+        found_idx: u64
+    ) -> FieldResolveResult
+        requires i <= starts.length && starts.length == ends.length
+        terminates?
+    {
+        transition i < starts.length {
+            true -> {
+                let s: u64 = starts[i];
+                let e: u64 = ends[i];
+                transition s <= e && e <= label_pool.length {
+                    true -> {
+                        transition bytes_eq(label_pool[s..e], target_name) {
+                            true -> {
+                                transition found {
+                                    true -> FieldResolveResult { status: SETTINGS_ERR_AMBIGUOUS_FIELD, field_index: i },
+                                    _ -> walk(label_pool, starts, ends, target_name, i + 1u64, true, i)
+                                }
+                            },
+                            _ -> walk(label_pool, starts, ends, target_name, i + 1u64, found, found_idx)
+                        }
+                    },
+                    _ -> FieldResolveResult { status: SETTINGS_ERR_LOST_DECLARATION, field_index: i }
+                }
+            },
+            _ -> {
+                match found {
+                    true -> FieldResolveResult { status: SETTINGS_OK, field_index: found_idx },
+                    _ -> FieldResolveResult { status: SETTINGS_ERR_MISSING_FIELD, field_index: 0u64 }
+                }
+            }
+        }
+    }
+}
+
+// Validates whether a structural field can be copied as a plain Build setting
+// (`settings.rs:read_field` & `read_structural`).
+public machine validate_setting_field_shape(
+    is_erased: bool,
+    shape_kind: u8,
+    array_has_literal_extent: bool
+) -> u8 {
+    transition is_erased {
+        true -> SETTINGS_ERR_ERASED_FIELD,
+        _ -> {
+            match shape_kind {
+                1u8 -> SETTINGS_OK,
+                2u8 -> SETTINGS_OK,
+                3u8 -> SETTINGS_OK,
+                4u8 -> SETTINGS_OK,
+                5u8 -> {
+                    match array_has_literal_extent {
+                        true -> SETTINGS_OK,
+                        _ -> SETTINGS_ERR_ARRAY_NO_EXTENT
+                    }
+                },
+                _ -> SETTINGS_ERR_UNSUPPORTED_SHAPE
+            }
+        }
+    }
+}
+
+// Converts an unsigned scalar leaf into the signed i64 `BuildTimeValue::Int` carrier,
+// rejecting values above `i64::MAX` (`settings.rs:read_leaf`).
+public machine admit_unsigned_leaf_integer(
+    value: u64
+) -> LeafIntResult {
+    transition value > 9223372036854775807u64 {
+        true -> LeafIntResult { status: SETTINGS_ERR_INT_OVERFLOW, value: 0i64 },
+        _ -> LeafIntResult { status: SETTINGS_OK, value: value as i64 }
+    }
+}

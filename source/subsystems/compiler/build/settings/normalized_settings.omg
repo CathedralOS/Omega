@@ -1,176 +1,216 @@
-// Port of `source-rust/subsystems/compiler/build/settings/normalized/settings.rs`.
+// Normalized target and runtime choices produced by a returned Build value.
+// Mirrors `source-rust/subsystems/compiler/build/settings/normalized/settings.rs` 1:1.
 
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/optimization-selections/selections.omg as osel;
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/elf_loader.omg as el;
+use {backend_target}/x86_features.omg as xf;
+
+// Default summand limit for automatic compatibility-proof product expansion.
 public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = 64u64;
 
-public const HOSTED_INTENT_NONE: u8 = 0u8;
-public const HOSTED_INTENT_CONSOLE: u8 = 1u8;
-public const HOSTED_INTENT_GUI: u8 = 2u8;
+// Default PE optional-header Subsystem word (Windows console = 3).
+public const DEFAULT_PE_SUBSYSTEM: u16 = 3u16;
 
+// X86DeploymentClaim tags.
 public const X86_CLAIM_BASELINE: u8 = 0u8;
 public const X86_CLAIM_AVX_FMA3: u8 = 1u8;
 
-public const TARGET_NONE: u8 = 0u8;
-public const TARGET_LINUX_X64: u8 = 1u8;
-public const TARGET_LINUX_ARM64: u8 = 2u8;
-public const TARGET_MACOS_ARM64: u8 = 3u8;
-public const TARGET_MACOS_X64: u8 = 4u8;
-public const TARGET_WINDOWS_X64: u8 = 5u8;
-public const TARGET_WINDOWS_ARM64: u8 = 6u8;
+// X86DeploymentClaim admission status.
+public const X86_CLAIM_ADMIT_NONE: u8 = 0u8;
+public const X86_CLAIM_ADMIT_PROVIDER: u8 = 1u8;
+public const X86_CLAIM_ADMIT_ERR: u8 = 2u8;
 
-public const DEFAULT_ELF_INTERP_LINUX_X64: u64 = 1001u64;
-public const DEFAULT_ELF_INTERP_LINUX_ARM64: u64 = 1002u64;
-
-public const ADMIT_NONE: u8 = 0u8;
-public const ADMIT_X86_SCALAR_FMA: u8 = 1u8;
-public const ADMIT_ERROR: u8 = 2u8;
-
-public data ElfInterpreterPlan [copy] {
-    target: u8;
-    path_digest: u64;
+// Per-target explicit ELF interpreter overrides (at most one per ELF target profile: LinuxArm64 / LinuxX64).
+public data ElfInterpreterSelections [copy] {
+    has_linux_arm64: bool;
+    linux_arm64: |el|::NormalizedElfInterpreterPlan;
+    has_linux_x64: bool;
+    linux_x64: |el|::NormalizedElfInterpreterPlan;
 }
 
-public data ElfInterpreterLookup [copy] {
-    found: bool;
-    path_digest: u64;
+public data OptElfInterpreterPlan [copy] {
+    some: bool;
+    plan: |el|::NormalizedElfInterpreterPlan;
+}
+
+public data X86DeploymentAdmitResult [copy] {
+    status: u8;
+    error_code: u8;
+    provider: |xf|::AdmittedX86ScalarFmaProvider;
 }
 
 public data EvaluatedBuildSettings [copy] {
     application_intent: u8;
     has_application_identifier: bool;
-    application_identifier_digest: u64;
+    application_identifier_len: u64;
     subsystem: u16;
-    optimizations_mask: u64;
+    optimizations: |osel|::OptimizationSelections;
     x86_deployment_claim: u8;
+    elf_interpreters: ElfInterpreterSelections;
     tests_disabled: bool;
     proof_index_expansion_terms: u64;
 }
 
-public machine default_evaluated_build_settings(
+machine empty_elf_plan(
+) -> |el|::NormalizedElfInterpreterPlan {
+    |el|::NormalizedElfInterpreterPlan {
+        error: |el|::ELF_LOADER_ERR_UNSUPPORTED_TARGET,
+        nul_offset: 0u64,
+        target: 0u8,
+        path_len: 0u64,
+        non_authoritative_compatibility_fingerprint: 0u64
+    }
+}
+
+public machine elf_selections_empty(
+) -> ElfInterpreterSelections {
+    let e: |el|::NormalizedElfInterpreterPlan = empty_elf_plan();
+    ElfInterpreterSelections {
+        has_linux_arm64: false,
+        linux_arm64: e,
+        has_linux_x64: false,
+        linux_x64: e
+    }
+}
+
+public machine elf_selections_count(
+    sel: ElfInterpreterSelections
+) -> u64
+    ensures result <= 2u64
+{
+    let a: u64 = match sel.has_linux_arm64 {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let b: u64 = match sel.has_linux_x64 {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    a + b
+}
+
+public machine elf_selections_explicit(
+    sel: ElfInterpreterSelections,
+    target: u8
+) -> OptElfInterpreterPlan {
+    match target {
+        1u8 -> {
+            match sel.has_linux_arm64 {
+                true -> OptElfInterpreterPlan { some: true, plan: sel.linux_arm64 },
+                _ -> OptElfInterpreterPlan { some: false, plan: empty_elf_plan() }
+            }
+        },
+        2u8 -> {
+            match sel.has_linux_x64 {
+                true -> OptElfInterpreterPlan { some: true, plan: sel.linux_x64 },
+                _ -> OptElfInterpreterPlan { some: false, plan: empty_elf_plan() }
+            }
+        },
+        _ -> OptElfInterpreterPlan { some: false, plan: empty_elf_plan() }
+    }
+}
+
+public machine elf_selections_effective(
+    sel: ElfInterpreterSelections,
+    target: u8
+) -> OptElfInterpreterPlan
+    terminates?
+{
+    let exp: OptElfInterpreterPlan = elf_selections_explicit(sel, target);
+    transition exp.some {
+        true -> exp,
+        _ -> {
+            let def: |el|::NormalizedElfInterpreterPlan = |el|::declared_elf_interpreter_default(target);
+            match def.error == |el|::ELF_LOADER_OK {
+                true -> OptElfInterpreterPlan { some: true, plan: def },
+                _ -> OptElfInterpreterPlan { some: false, plan: def }
+            }
+        }
+    }
+}
+
+public machine elf_selections_set_explicit(
+    sel: ElfInterpreterSelections,
+    plan: |el|::NormalizedElfInterpreterPlan
+) -> ElfInterpreterSelections {
+    transition plan.error != |el|::ELF_LOADER_OK {
+        true -> sel,
+        _ -> {
+            match plan.target {
+                1u8 -> ElfInterpreterSelections {
+                        has_linux_arm64: true,
+                        linux_arm64: plan,
+                        has_linux_x64: sel.has_linux_x64,
+                        linux_x64: sel.linux_x64
+                    },
+                2u8 -> ElfInterpreterSelections {
+                        has_linux_arm64: sel.has_linux_arm64,
+                        linux_arm64: sel.linux_arm64,
+                        has_linux_x64: true,
+                        linux_x64: plan
+                    },
+                _ -> sel
+            }
+        }
+    }
+}
+
+public machine evaluated_build_settings_default(
 ) -> EvaluatedBuildSettings {
     EvaluatedBuildSettings {
-        application_intent: HOSTED_INTENT_CONSOLE,
+        application_intent: |tp|::INTENT_CONSOLE,
         has_application_identifier: false,
-        application_identifier_digest: 0u64,
-        subsystem: 3u16,
-        optimizations_mask: 0u64,
+        application_identifier_len: 0u64,
+        subsystem: DEFAULT_PE_SUBSYSTEM,
+        optimizations: |osel|::opt_selections_empty(),
         x86_deployment_claim: X86_CLAIM_BASELINE,
+        elf_interpreters: elf_selections_empty(),
         tests_disabled: false,
         proof_index_expansion_terms: DEFAULT_PROOF_INDEX_EXPANSION_TERMS
     }
 }
 
-public machine declared_elf_interpreter_default(
-    target: u8
-) -> ElfInterpreterLookup {
-    transition target == TARGET_LINUX_X64 {
-        true -> ElfInterpreterLookup { found: true, path_digest: DEFAULT_ELF_INTERP_LINUX_X64 },
-        false -> {
-            transition target == TARGET_LINUX_ARM64 {
-                true -> ElfInterpreterLookup { found: true, path_digest: DEFAULT_ELF_INTERP_LINUX_ARM64 },
-                false -> ElfInterpreterLookup { found: false, path_digest: 0u64 }
-            }
-        }
-    }
-}
-
-machine find_explicit_plan_step(
-    plans: @[ElfInterpreterPlan],
-    idx: u64,
-    len: u64,
-    target: u8
-) -> u64
-    requires idx <= len
-    requires len <= plans.length
-    terminates?
-{
-    transition idx == len {
-        true -> len,
-        false -> {
-            transition plans[idx].target == target {
-                true -> idx,
-                false -> find_explicit_plan_step(plans, idx + 1u64, len, target)
-            }
-        }
-    }
-}
-
-// Mirrors `ElfInterpreterSelections::explicit`.
-public machine elf_interpreter_explicit(
-    plans: @[ElfInterpreterPlan],
-    len: u64,
-    target: u8
-) -> ElfInterpreterLookup
-    requires len <= plans.length
-    terminates?
-{
-    let pos: u64 = find_explicit_plan_step(plans, 0u64, len, target);
-    transition pos < len {
-        true -> ElfInterpreterLookup { found: true, path_digest: plans[pos].path_digest },
-        false -> ElfInterpreterLookup { found: false, path_digest: 0u64 }
-    }
-}
-
-// Mirrors `ElfInterpreterSelections::effective`.
-public machine elf_interpreter_effective(
-    plans: @[ElfInterpreterPlan],
-    len: u64,
-    target: u8
-) -> ElfInterpreterLookup
-    requires len <= plans.length
-    terminates?
-{
-    let exp: ElfInterpreterLookup = elf_interpreter_explicit(plans, len, target);
-    transition exp.found {
-        true -> exp,
-        false -> declared_elf_interpreter_default(target)
-    }
-}
-
-// Mirrors `ElfInterpreterSelections::set_explicit` (updates existing target or appends).
-public machine elf_interpreter_set_explicit(
-    plans: @mutable [ElfInterpreterPlan],
-    len: u64,
-    plan: ElfInterpreterPlan
-) -> u64
-    requires len <= plans.length
-    terminates?
-{
-    let pos: u64 = find_explicit_plan_step(plans, 0u64, len, plan.target);
-    transition pos < len {
-        true -> {
-            plans[pos] = plan;
-            len
-        },
-        false -> {
-            transition len < plans.length {
-                false -> len,
-                true -> {
-                    plans[len] = plan;
-                    len + 1u64
-                }
-            }
-        }
-    }
-}
-
-public machine target_is_x86_64(
-    target: u8
-) -> bool {
-    target == TARGET_LINUX_X64 || target == TARGET_MACOS_X64 || target == TARGET_WINDOWS_X64
-}
-
-// Mirrors `X86DeploymentClaim::admit_for`.
 public machine x86_deployment_claim_admit_for(
+    enc: @mutable |dde|::DomainDigestEncoder,
     claim: u8,
-    target: u8,
-    profile_supports_fma: bool
-) -> u8 {
-    transition claim == X86_CLAIM_BASELINE || target == TARGET_NONE || !target_is_x86_64(target) {
-        true -> ADMIT_NONE,
-        false -> {
-            transition profile_supports_fma {
-                true -> ADMIT_X86_SCALAR_FMA,
-                false -> ADMIT_ERROR
+    has_profile: bool,
+    profile: u8
+) -> X86DeploymentAdmitResult
+    terminates?
+{
+    mutable zero_prov: |xf|::AdmittedX86ScalarFmaProvider;
+    transition claim != X86_CLAIM_AVX_FMA3 || !has_profile {
+        true -> X86DeploymentAdmitResult {
+                status: X86_CLAIM_ADMIT_NONE,
+                error_code: |xf|::X86_FMA_OK,
+                provider: zero_prov
+            },
+        _ -> {
+            let nt: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_arm64());
+            transition nt.architecture != |tp|::ARCH_X86_64 {
+                true -> X86DeploymentAdmitResult {
+                        status: X86_CLAIM_ADMIT_NONE,
+                        error_code: |xf|::X86_FMA_OK,
+                        provider: zero_prov
+                    },
+                _ -> {
+                    let req_feats: [u8; 2] = [|xf|::X86_FEAT_AVX, |xf|::X86_FEAT_FMA3];
+                    let prov: |xf|::AdmittedX86ScalarFmaProvider = |xf|::x86_fma_provider_from_deployment_claim(enc, profile, @req_feats[..]);
+                    match prov.error == |xf|::X86_FMA_OK {
+                        true -> X86DeploymentAdmitResult {
+                                status: X86_CLAIM_ADMIT_PROVIDER,
+                                error_code: |xf|::X86_FMA_OK,
+                                provider: prov
+                            },
+                        _ -> X86DeploymentAdmitResult {
+                                status: X86_CLAIM_ADMIT_ERR,
+                                error_code: prov.error,
+                                provider: prov
+                            }
+                    }
+                }
             }
         }
     }

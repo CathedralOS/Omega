@@ -1,0 +1,399 @@
+// Product optimization requests, human report mode, and subtractive release rollback overlays.
+// Mirrors `source-rust/subsystems/compiler/build/settings/optimizations/{report_request,requests,rollback/{rollback,request,receipt}}.rs` 1:1.
+
+use {compiler_foundation}/optimization-selections/catalog.omg as cat;
+use {compiler_foundation}/optimization-selections/selections.omg as osel;
+
+// OptimizationReportRequest tags (`report_request.rs`).
+public const OPT_REPORT_SUPPRESSED: u8 = 0u8;
+public const OPT_REPORT_EMIT_HUMAN_TEXT: u8 = 1u8;
+
+// OptimizationRollbackInputError tags (`rollback/request.rs`).
+public const ROLLBACK_OK: u8 = 0u8;
+public const ROLLBACK_ERR_UNKNOWN_NAME: u8 = 1u8;
+public const ROLLBACK_ERR_DUPLICATE_RULE: u8 = 2u8;
+
+// Complete 60-rule catalog bitmask (`(1 << 60) - 1` shifted by tag 1..=60 -> bits 1..=60).
+// Note: `catalog::opt_bit(tag)` sets `1u64 << (tag as u64)`, so tags 1..=60 occupy bits 1..=60.
+public const OPT_ALL_MASK: u64 = 2305843009213693950u64;
+
+public data OptimizationRollback [copy] {
+    requested_disabled: |osel|::OptimizationSelections;
+}
+
+public data OptimizationRollbackBuildResult [copy] {
+    status: u8;
+    bad_index: u64;
+    duplicate_tag: u8;
+    rollback: OptimizationRollback;
+}
+
+public data OptimizationRollbackReceipt [copy] {
+    build_selected: |osel|::OptimizationSelections;
+    requested_disabled: |osel|::OptimizationSelections;
+    actually_disabled: |osel|::OptimizationSelections;
+    effective: |osel|::OptimizationSelections;
+}
+
+public data OptimizationRollbackSettlement [copy] {
+    effective: |osel|::OptimizationSelections;
+    has_receipt: bool;
+    receipt: OptimizationRollbackReceipt;
+}
+
+public data DisplayFormatResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+public machine rollback_empty(
+) -> OptimizationRollback {
+    OptimizationRollback { requested_disabled: |osel|::opt_selections_empty() }
+}
+
+public machine rollback_disable_all(
+) -> OptimizationRollback {
+    OptimizationRollback {
+        requested_disabled: |osel|::OptimizationSelections { mask: OPT_ALL_MASK }
+    }
+}
+
+public machine rollback_is_empty(
+    rb: OptimizationRollback
+) -> bool {
+    |osel|::opt_selections_is_empty(rb.requested_disabled)
+}
+
+public machine rollback_from_tags(
+    tags: @[u8]
+) -> OptimizationRollbackBuildResult
+    terminates?
+{
+    let res: |osel|::OptimizationSelectionsBuildResult = |osel|::opt_selections_from_tags(tags);
+    match res.status {
+        0u8 ->
+            OptimizationRollbackBuildResult {
+                status: ROLLBACK_OK,
+                bad_index: 0u64,
+                duplicate_tag: 0u8,
+                rollback: OptimizationRollback { requested_disabled: res.selections }
+            },
+        2u8 -> OptimizationRollbackBuildResult {
+                status: ROLLBACK_ERR_DUPLICATE_RULE,
+                bad_index: 0u64,
+                duplicate_tag: res.bad_tag,
+                rollback: rollback_empty()
+            },
+        _ -> OptimizationRollbackBuildResult {
+                status: ROLLBACK_ERR_UNKNOWN_NAME,
+                bad_index: 0u64,
+                duplicate_tag: res.bad_tag,
+                rollback: rollback_empty()
+            }
+    }
+}
+
+// Parses exact build-case names from a flat byte pool + start/end slice ranges,
+// failing closed on unknown aliases or duplicate rule names (`rollback/request.rs:from_exact_names`).
+public machine rollback_from_exact_names(
+    name_pool: @[u8],
+    starts: @[u64],
+    ends: @[u64]
+) -> OptimizationRollbackBuildResult
+    terminates?
+{
+    transition starts.length != ends.length {
+        true -> OptimizationRollbackBuildResult {
+                status: ROLLBACK_ERR_UNKNOWN_NAME,
+                bad_index: 0u64,
+                duplicate_tag: 0u8,
+                rollback: rollback_empty()
+            },
+        _ -> walk(name_pool, starts, ends, 0u64, 0u64, 0u64)
+    }
+
+    machine walk(
+        name_pool: @[u8],
+        starts: @[u64],
+        ends: @[u64],
+        i: u64,
+        mask: u64,
+        dup_mask: u64
+    ) -> OptimizationRollbackBuildResult
+        requires i <= starts.length && starts.length == ends.length
+        terminates?
+    {
+        transition i < starts.length {
+            true -> {
+                let s: u64 = starts[i];
+                let e: u64 = ends[i];
+                transition s <= e && e <= name_pool.length {
+                    true -> {
+                        let tag: u8 = |cat|::opt_from_build_case_name(name_pool[s..e]);
+                        transition tag >= 1u8 && tag <= 60u8 {
+                            true -> {
+                                let bit: u64 = |cat|::opt_bit(tag);
+                                let next_dup: u64 = match (mask & bit) != 0u64 {
+                                    true -> dup_mask | bit,
+                                    _ -> dup_mask
+                                };
+                                walk(name_pool, starts, ends, i + 1u64, mask | bit, next_dup)
+                            },
+                            _ ->
+                                OptimizationRollbackBuildResult {
+                                    status: ROLLBACK_ERR_UNKNOWN_NAME,
+                                    bad_index: i,
+                                    duplicate_tag: 0u8,
+                                    rollback: rollback_empty()
+                                }
+                        }
+                    },
+                    _ -> OptimizationRollbackBuildResult {
+                            status: ROLLBACK_ERR_UNKNOWN_NAME,
+                            bad_index: i,
+                            duplicate_tag: 0u8,
+                            rollback: rollback_empty()
+                        }
+                }
+            },
+            _ -> {
+                transition dup_mask != 0u64 {
+                    true ->
+                        OptimizationRollbackBuildResult {
+                            status: ROLLBACK_ERR_DUPLICATE_RULE,
+                            bad_index: 0u64,
+                            duplicate_tag: first_set_tag(dup_mask, 1u8),
+                            rollback: rollback_empty()
+                        },
+                    _ ->
+                        OptimizationRollbackBuildResult {
+                            status: ROLLBACK_OK,
+                            bad_index: 0u64,
+                            duplicate_tag: 0u8,
+                            rollback: OptimizationRollback {
+                                requested_disabled: |osel|::OptimizationSelections { mask: mask }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine first_set_tag(
+        mask: u64,
+        tag: u8
+    ) -> u8
+        requires tag >= 1u8 && tag <= 61u8
+        terminates?
+    {
+        transition tag <= 60u8 {
+            true -> {
+                transition (mask & |cat|::opt_bit(tag)) != 0u64 {
+                    true -> tag,
+                    _ -> first_set_tag(mask, tag + 1u8)
+                }
+            },
+            _ -> 0u8
+        }
+    }
+}
+
+public machine rollback_receipt_new(
+    build_selected: |osel|::OptimizationSelections,
+    requested_disabled: |osel|::OptimizationSelections
+) -> OptimizationRollbackReceipt {
+    let removed: u64 = build_selected.mask & requested_disabled.mask;
+    let actually_disabled: |osel|::OptimizationSelections = |osel|::OptimizationSelections { mask: removed };
+    let effective: |osel|::OptimizationSelections = |osel|::OptimizationSelections { mask: build_selected.mask ^ removed };
+    OptimizationRollbackReceipt {
+        build_selected: build_selected,
+        requested_disabled: requested_disabled,
+        actually_disabled: actually_disabled,
+        effective: effective
+    }
+}
+
+public machine rollback_receipt_is_consistent(
+    r: OptimizationRollbackReceipt
+) -> bool {
+    let removed: u64 = r.build_selected.mask & r.requested_disabled.mask;
+    r.actually_disabled.mask == removed && r.effective.mask == (r.build_selected.mask ^ removed)
+}
+
+public machine rollback_settle(
+    rb: OptimizationRollback,
+    build_selected: |osel|::OptimizationSelections
+) -> OptimizationRollbackSettlement {
+    transition rollback_is_empty(rb) {
+        true ->
+            OptimizationRollbackSettlement {
+                effective: build_selected,
+                has_receipt: false,
+                receipt: rollback_receipt_new(build_selected, rb.requested_disabled)
+            },
+        _ -> {
+            let receipt: OptimizationRollbackReceipt = rollback_receipt_new(build_selected, rb.requested_disabled);
+            OptimizationRollbackSettlement {
+                effective: receipt.effective,
+                has_receipt: true,
+                receipt: receipt
+            }
+        }
+    }
+}
+
+// Formats `"requested=[...]; applied=[...]; effective=[...]"` into `out` (`rollback/receipt.rs:Display`).
+public machine rollback_receipt_format_display(
+    receipt: OptimizationRollbackReceipt,
+    out: @mutable [u8]
+) -> DisplayFormatResult
+    terminates?
+{
+    let r0: DisplayFormatResult = append_bytes(out, 0u64, "requested=[");
+    let r1: DisplayFormatResult = append_sel(out, r0, receipt.requested_disabled);
+    let r2: DisplayFormatResult = append_lit(out, r1, "]; applied=[");
+    let r3: DisplayFormatResult = append_sel(out, r2, receipt.actually_disabled);
+    let r4: DisplayFormatResult = append_lit(out, r3, "]; effective=[");
+    let r5: DisplayFormatResult = append_sel(out, r4, receipt.effective);
+    append_lit(out, r5, "]")
+
+    machine append_lit(
+        out: @mutable [u8],
+        cur: DisplayFormatResult,
+        lit: @[u8]
+    ) -> DisplayFormatResult
+        terminates?
+    {
+        transition !cur.ok {
+            true -> cur,
+            _ -> append_bytes(out, cur.len, lit)
+        }
+    }
+
+    machine append_bytes(
+        out: @mutable [u8],
+        pos: u64,
+        src: @[u8]
+    ) -> DisplayFormatResult
+        terminates?
+    {
+        transition pos <= 1000000000u64 && src.length <= 1000000u64 {
+            true -> copy_lit(out, pos, src),
+            _ -> DisplayFormatResult { ok: false, len: pos }
+        }
+    }
+
+    machine copy_lit(
+        out: @mutable [u8],
+        pos: u64,
+        src: @[u8]
+    ) -> DisplayFormatResult
+        requires pos <= 1000000000u64 && src.length <= 1000000u64
+        terminates?
+    {
+        transition pos + src.length <= out.length {
+            true -> {
+                copy_loop(out, pos, src, 0u64);
+                DisplayFormatResult { ok: true, len: pos + src.length }
+            },
+            _ -> DisplayFormatResult { ok: false, len: pos }
+        }
+    }
+
+    machine copy_loop(
+        out: @mutable [u8],
+        pos: u64,
+        src: @[u8],
+        i: u64
+    )
+        requires i <= src.length && pos <= 1000000000u64 && src.length <= 1000000u64 && pos + src.length <= out.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                out[pos + i] = src[i];
+                copy_loop(out, pos, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine append_sel(
+        out: @mutable [u8],
+        cur: DisplayFormatResult,
+        sel: |osel|::OptimizationSelections
+    ) -> DisplayFormatResult
+        terminates?
+    {
+        transition !cur.ok {
+            true -> cur,
+            _ -> walk_tags(out, cur, sel.mask, 1u8, false)
+        }
+    }
+
+    machine walk_tags(
+        out: @mutable [u8],
+        cur: DisplayFormatResult,
+        mask: u64,
+        tag: u8,
+        emitted: bool
+    ) -> DisplayFormatResult
+        requires tag >= 1u8 && tag <= 61u8
+        terminates?
+    {
+        transition tag <= 60u8 && cur.ok {
+            true -> {
+                transition (mask & |cat|::opt_bit(tag)) != 0u64 {
+                    true -> {
+                        let after_sep: DisplayFormatResult = match emitted {
+                            true -> append_lit(out, cur, ", "),
+                            _ -> cur
+                        };
+                        let after_name: DisplayFormatResult = append_opt_name(out, after_sep, tag);
+                        walk_tags(out, after_name, mask, tag + 1u8, true)
+                    },
+                    _ -> walk_tags(out, cur, mask, tag + 1u8, emitted)
+                }
+            },
+            _ -> cur
+        }
+    }
+
+    machine append_opt_name(
+        out: @mutable [u8],
+        cur: DisplayFormatResult,
+        tag: u8
+    ) -> DisplayFormatResult
+        requires tag >= 1u8 && tag <= 60u8
+        terminates?
+    {
+        let pos: u64 = cur.len;
+        let nlen: u64 = |cat|::opt_name_len(tag);
+        transition cur.ok && pos <= 1000000000u64 && nlen <= 1024u64 {
+            true -> write_name(out, pos, nlen, tag),
+            _ -> DisplayFormatResult { ok: false, len: pos }
+        }
+    }
+
+    machine write_name(
+        out: @mutable [u8],
+        pos: u64,
+        nlen: u64,
+        tag: u8
+    ) -> DisplayFormatResult
+        requires tag >= 1u8 && tag <= 60u8 && pos <= 1000000000u64 && nlen <= 1024u64
+        terminates?
+    {
+        transition pos + nlen <= out.length {
+            true -> {
+                let wrote: u64 = |cat|::opt_name_copy(tag, @mutable out[pos..pos + nlen]);
+                match wrote == nlen {
+                    true -> DisplayFormatResult { ok: true, len: pos + nlen },
+                    _ -> DisplayFormatResult { ok: false, len: pos }
+                }
+            },
+            _ -> DisplayFormatResult { ok: false, len: pos }
+        }
+    }
+}

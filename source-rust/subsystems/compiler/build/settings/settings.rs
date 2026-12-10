@@ -7,9 +7,9 @@
 //! Product selection and host facets have separate admission rules.
 
 use build_model::values::BuildTimeValue;
+use package_compilation::build_execution::SelectedBuildMachine;
 use package_compilation::normalized_build_settings::EvaluatedBuildSettings;
 use package_compilation::optimization_requests::OptimizationReportRequest;
-use package_compilation::build_execution::SelectedBuildMachine;
 use semantic_vocabulary::{CanonicalStructuralPathSegment as Path, IntegerValue, StructuralTypeId};
 use terminal_interpreter::{
     TerminalInstance, TerminalScalarValue, TerminalStorageContents, TerminalStorageObservationValue,
@@ -35,7 +35,8 @@ pub fn extract(
     let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return Err("Build entry backing is not a record".to_owned());
     };
-    let mut values = Vec::new();
+    let mut values = Vec::with_capacity(7);
+    let mut path = Vec::with_capacity(4);
     for (name, template) in initial_fields {
         if !matches!(
             name.as_str(),
@@ -59,7 +60,8 @@ pub fn extract(
             }
         }
         let field = selected.ok_or_else(|| format!("Build record has no `{name}` field"))?;
-        let mut path = vec![Path::Field(field.id)];
+        path.clear();
+        path.push(Path::Field(field.id));
         let value = read_field(instance, &mut path, field, Some(template))?;
         values.push((name.clone(), value));
     }
@@ -121,7 +123,10 @@ fn read_structural(
         }
         StructuralTypeShape::Sum { cases } => {
             let observed = instance
-                .observe_storage(terminal_interpreter::TerminalObservationRoot::ReturnedArgument(0), path)
+                .observe_storage(
+                    terminal_interpreter::TerminalObservationRoot::ReturnedArgument(0),
+                    path,
+                )
                 .map_err(|error| format!("Build case readback: {error:?}"))?;
             let TerminalStorageObservationValue::Storage(TerminalStorageContents::Case(selected)) =
                 observed
@@ -151,7 +156,7 @@ fn read_structural(
                 Some(BuildTimeValue::Array(elements)) => elements.as_slice(),
                 _ => &[][..],
             };
-            let mut elements = Vec::new();
+            let mut elements = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
             for index in 0..length {
                 let template = usize::try_from(index)
                     .ok()

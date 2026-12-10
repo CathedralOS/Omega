@@ -1,0 +1,267 @@
+// Tests for `compiler_build_settings` mirroring `normalized/settings.rs`,
+// `optimizations/rollback/tests.rs`, and `settings.rs`.
+
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/optimization-selections/catalog.omg as cat;
+use {compiler_foundation}/optimization-selections/selections.omg as osel;
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/elf_loader.omg as el;
+use {backend_target}/x86_features.omg as xf;
+use normalized_settings.omg as ns;
+use optimization_requests.omg as req;
+use settings_extract.omg as se;
+
+public data BuildSettingsBufs {
+    enc: |dde|::DomainDigestEncoder;
+    text_out: [u8; 512];
+}
+
+public trait BuildSettingsTests {
+    machine run(
+        bufs: @mutable BuildSettingsBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data BuildSettingsTestFn = machine(bufs: @mutable BuildSettingsBufs) crashes? Trap terminates?;
+
+public machine with_build_settings_bufs<const Test: BuildSettingsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: BuildSettingsBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine slice_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> walk(a, b, 0u64)
+    }
+
+    machine walk(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true -> {
+                transition a[i] != b[i] {
+                    true -> false,
+                    _ -> walk(a, b, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine test_normalized_settings_and_x86_claim(
+    bufs: @mutable BuildSettingsBufs
+)
+    satisfies BuildSettingsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Default EvaluatedBuildSettings contract.
+    let def: |ns|::EvaluatedBuildSettings = |ns|::evaluated_build_settings_default();
+    assert_true(def.application_intent == |tp|::INTENT_CONSOLE);
+    assert_true(!def.has_application_identifier);
+    assert_true(def.subsystem == 3u16);
+    assert_true(|osel|::opt_selections_is_empty(def.optimizations));
+    assert_true(def.x86_deployment_claim == |ns|::X86_CLAIM_BASELINE);
+    assert_true(|ns|::elf_selections_count(def.elf_interpreters) == 0u64);
+    assert_true(!def.tests_disabled);
+    assert_true(def.proof_index_expansion_terms == 64u64);
+
+    // Mirrors `normalized/settings.rs::loader_selection_only_overrides_its_named_target`.
+    let arm_default: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_effective(def.elf_interpreters, |tp|::PROFILE_LINUX_ARM64);
+    assert_true(arm_default.some && arm_default.plan.error == |el|::ELF_LOADER_OK);
+    let custom_plan: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/runtime/ld-omega.so", |tp|::PROFILE_LINUX_X64);
+    assert_true(custom_plan.error == |el|::ELF_LOADER_OK && custom_plan.path_len == 20u64);
+    let choices: |ns|::ElfInterpreterSelections = |ns|::elf_selections_set_explicit(def.elf_interpreters, custom_plan);
+    assert_true(|ns|::elf_selections_count(choices) == 1u64);
+    let x64_exp: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_explicit(choices, |tp|::PROFILE_LINUX_X64);
+    let arm_exp: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_explicit(choices, |tp|::PROFILE_LINUX_ARM64);
+    let arm_eff: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_effective(choices, |tp|::PROFILE_LINUX_ARM64);
+    assert_true(x64_exp.some && x64_exp.plan.path_len == 20u64 && x64_exp.plan.non_authoritative_compatibility_fingerprint == custom_plan.non_authoritative_compatibility_fingerprint);
+    assert_true(!arm_exp.some);
+    assert_true(arm_eff.some && arm_eff.plan.non_authoritative_compatibility_fingerprint == arm_default.plan.non_authoritative_compatibility_fingerprint);
+
+    // Non-ELF target has no effective ELF interpreter.
+    let mac_eff: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_effective(choices, |tp|::PROFILE_MACOS_ARM64);
+    assert_true(!mac_eff.some);
+
+    // X86DeploymentClaim::admit_for across baseline, non-x86, and x86-64 profiles.
+    let base_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(
+        @mutable bufs.enc,
+        |ns|::X86_CLAIM_BASELINE,
+        true,
+        |tp|::PROFILE_LINUX_X64
+    );
+    assert_true(base_admit.status == |ns|::X86_CLAIM_ADMIT_NONE);
+    let arm_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(
+        @mutable bufs.enc,
+        |ns|::X86_CLAIM_AVX_FMA3,
+        true,
+        |tp|::PROFILE_LINUX_ARM64
+    );
+    assert_true(arm_admit.status == |ns|::X86_CLAIM_ADMIT_NONE);
+    let x64_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(
+        @mutable bufs.enc,
+        |ns|::X86_CLAIM_AVX_FMA3,
+        true,
+        |tp|::PROFILE_LINUX_X64
+    );
+    assert_true(x64_admit.status == |ns|::X86_CLAIM_ADMIT_PROVIDER && x64_admit.error_code == |xf|::X86_FMA_OK);
+}
+
+machine test_optimization_rollback_and_display(
+    bufs: @mutable BuildSettingsBufs
+)
+    satisfies BuildSettingsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors `exact_names_reject_aliases_and_duplicates`.
+    let alias_pool: @[u8] = "control_flow_cleanup";
+    let alias_s: [u64; 1] = [0u64];
+    let alias_e: [u64; 1] = [20u64];
+    let r_alias: |req|::OptimizationRollbackBuildResult = |req|::rollback_from_exact_names(alias_pool, @alias_s[..], @alias_e[..]);
+    assert_true(r_alias.status == |req|::ROLLBACK_ERR_UNKNOWN_NAME && r_alias.bad_index == 0u64);
+
+    let dup_pool: @[u8] = "ControlFlowCleanupControlFlowCleanup";
+    let dup_s: [u64; 2] = [0u64, 18u64];
+    let dup_e: [u64; 2] = [18u64, 36u64];
+    let r_dup: |req|::OptimizationRollbackBuildResult = |req|::rollback_from_exact_names(dup_pool, @dup_s[..], @dup_e[..]);
+    assert_true(r_dup.status == |req|::ROLLBACK_ERR_DUPLICATE_RULE && r_dup.duplicate_tag == |cat|::OPT_CONTROL_FLOW_CLEANUP);
+
+    // Mirrors `settlement_preserves_authored_selection_and_records_only_subtraction`.
+    let authored_tags: [u8; 2] = [
+        |cat|::OPT_CONTROL_FLOW_CLEANUP,
+        |cat|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION
+    ];
+    let authored_res: |osel|::OptimizationSelectionsBuildResult = |osel|::opt_selections_from_tags(@authored_tags[..]);
+    assert_true(authored_res.status == |osel|::OPT_SEL_OK);
+    let build_selected: |osel|::OptimizationSelections = authored_res.selections;
+
+    let rb_tags: [u8; 1] = [|cat|::OPT_CONTROL_FLOW_CLEANUP];
+    let rb_res: |req|::OptimizationRollbackBuildResult = |req|::rollback_from_tags(@rb_tags[..]);
+    assert_true(rb_res.status == |req|::ROLLBACK_OK);
+    let rb: |req|::OptimizationRollback = rb_res.rollback;
+
+    let settled: |req|::OptimizationRollbackSettlement = |req|::rollback_settle(rb, build_selected);
+    assert_true(settled.has_receipt);
+    assert_true(|osel|::opt_selections_eq(settled.receipt.build_selected, build_selected));
+    assert_true(|osel|::opt_selections_eq(settled.receipt.requested_disabled, rb.requested_disabled));
+    assert_true(|osel|::opt_selections_eq(settled.receipt.actually_disabled, rb.requested_disabled));
+    assert_true(|osel|::opt_selections_eq(settled.receipt.effective, settled.effective));
+    assert_true(|osel|::opt_selections_count(settled.effective) == 1u64);
+    assert_true(|osel|::opt_selections_contains(settled.effective, |cat|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION));
+    assert_true(|req|::rollback_receipt_is_consistent(settled.receipt));
+
+    // Exact canonical Display format match.
+    let fmt: |req|::DisplayFormatResult = |req|::rollback_receipt_format_display(settled.receipt, @mutable bufs.text_out[..]);
+    let expected: @[u8] = "requested=[ControlFlowCleanup]; applied=[ControlFlowCleanup]; effective=[SparseConditionalConstantPropagation]";
+    assert_true(fmt.ok && fmt.len == expected.length);
+    assert_true(fmt.len <= bufs.text_out.length && slice_eq(@bufs.text_out[0u64..fmt.len], expected));
+
+    // Empty rollback is identity with no receipt.
+    let id_settle: |req|::OptimizationRollbackSettlement = |req|::rollback_settle(|req|::rollback_empty(), build_selected);
+    assert_true(!id_settle.has_receipt && |osel|::opt_selections_eq(id_settle.effective, build_selected));
+
+    // Nonempty rollback on empty build produces visible no-op receipt.
+    let empty_build: |osel|::OptimizationSelections = |osel|::opt_selections_empty();
+    let noop_settle: |req|::OptimizationRollbackSettlement = |req|::rollback_settle(rb, empty_build);
+    assert_true(noop_settle.has_receipt && |osel|::opt_selections_is_empty(noop_settle.effective));
+    assert_true(|osel|::opt_selections_is_empty(noop_settle.receipt.actually_disabled));
+    assert_true(|req|::rollback_receipt_is_consistent(noop_settle.receipt));
+
+    // Mirrors `disable_all_subtracts_every_catalog_optimization`.
+    let all_rb: |req|::OptimizationRollback = |req|::rollback_disable_all();
+    assert_true(|osel|::opt_selections_count(all_rb.requested_disabled) == |cat|::OPT_COUNT);
+    let three_tags: [u8; 3] = [
+        |cat|::OPT_CONTROL_FLOW_CLEANUP,
+        |cat|::OPT_COPY_PROPAGATION,
+        |cat|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8
+    ];
+    let three_sel: |osel|::OptimizationSelections = |osel|::opt_selections_from_tags(@three_tags[..]).selections;
+    let all_settled: |req|::OptimizationRollbackSettlement = |req|::rollback_settle(all_rb, three_sel);
+    assert_true(all_settled.has_receipt && |osel|::opt_selections_is_empty(all_settled.effective));
+    assert_true(|osel|::opt_selections_eq(all_settled.receipt.actually_disabled, three_sel));
+    assert_true(|req|::rollback_receipt_is_consistent(all_settled.receipt));
+}
+
+machine test_settings_extract_rules(
+    bufs: @mutable BuildSettingsBufs
+)
+    satisfies BuildSettingsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|se|::classify_plain_setting_field("subsystem") == |se|::SETTING_FIELD_SUBSYSTEM);
+    assert_true(|se|::classify_plain_setting_field("identifier") == |se|::SETTING_FIELD_IDENTIFIER);
+    assert_true(|se|::classify_plain_setting_field("optimizations") == |se|::SETTING_FIELD_OPTIMIZATIONS);
+    assert_true(|se|::classify_plain_setting_field("x86_deployment_features") == |se|::SETTING_FIELD_X86_DEPLOYMENT_FEATURES);
+    assert_true(|se|::classify_plain_setting_field("elf_interpreter") == |se|::SETTING_FIELD_ELF_INTERPRETER);
+    assert_true(|se|::classify_plain_setting_field("tests") == |se|::SETTING_FIELD_TESTS);
+    assert_true(|se|::classify_plain_setting_field("proof") == |se|::SETTING_FIELD_PROOF);
+    assert_true(|se|::classify_plain_setting_field("product") == |se|::SETTING_FIELD_IGNORED);
+
+    // Backing field resolution: unique, missing, and ambiguous.
+    let pool: @[u8] = "subsystemtestsproof";
+    let s3: [u64; 3] = [0u64, 9u64, 14u64];
+    let e3: [u64; 3] = [9u64, 14u64, 19u64];
+    let f_ok: |se|::FieldResolveResult = |se|::resolve_backing_field(pool, @s3[..], @e3[..], "tests");
+    let f_miss: |se|::FieldResolveResult = |se|::resolve_backing_field(pool, @s3[..], @e3[..], "identifier");
+    assert_true(f_ok.status == |se|::SETTINGS_OK && f_ok.field_index == 1u64);
+    assert_true(f_miss.status == |se|::SETTINGS_ERR_MISSING_FIELD);
+
+    let amb_pool: @[u8] = "proofproof";
+    let s2: [u64; 2] = [0u64, 5u64];
+    let e2: [u64; 2] = [5u64, 10u64];
+    let f_amb: |se|::FieldResolveResult = |se|::resolve_backing_field(amb_pool, @s2[..], @e2[..], "proof");
+    assert_true(f_amb.status == |se|::SETTINGS_ERR_AMBIGUOUS_FIELD);
+
+    // Field shape & leaf integer validation.
+    assert_true(|se|::validate_setting_field_shape(true, |se|::SHAPE_RECORD, false) == |se|::SETTINGS_ERR_ERASED_FIELD);
+    assert_true(|se|::validate_setting_field_shape(false, |se|::SHAPE_RECORD, false) == |se|::SETTINGS_OK);
+    assert_true(|se|::validate_setting_field_shape(false, |se|::SHAPE_FIXED_ARRAY, true) == |se|::SETTINGS_OK);
+    assert_true(|se|::validate_setting_field_shape(false, |se|::SHAPE_FIXED_ARRAY, false) == |se|::SETTINGS_ERR_ARRAY_NO_EXTENT);
+    assert_true(|se|::validate_setting_field_shape(false, |se|::SHAPE_REFERENCE_OR_FACET, false) == |se|::SETTINGS_ERR_UNSUPPORTED_SHAPE);
+
+    let i_ok: |se|::LeafIntResult = |se|::admit_unsigned_leaf_integer(9223372036854775807u64);
+    let i_ovf: |se|::LeafIntResult = |se|::admit_unsigned_leaf_integer(9223372036854775808u64);
+    assert_true(i_ok.status == |se|::SETTINGS_OK && i_ok.value == 9223372036854775807i64);
+    assert_true(i_ovf.status == |se|::SETTINGS_ERR_INT_OVERFLOW);
+    assert_true(bufs.text_out.length == 512u64);
+}

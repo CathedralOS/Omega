@@ -20,19 +20,22 @@ impl OptimizationRollbackReceipt {
         build_selected: OptimizationSelections,
         requested_disabled: OptimizationSelections,
     ) -> Self {
-        let mut disabled = Vec::new();
-        let mut remaining = Vec::new();
-        for &optimization in build_selected.as_slice() {
-            if requested_disabled.contains(optimization) {
-                disabled.push(optimization);
-            } else {
-                remaining.push(optimization);
-            }
-        }
-        let actually_disabled = OptimizationSelections::new(disabled)
-            .expect("a subset of a canonical optimization selection remains duplicate-free");
-        let effective = OptimizationSelections::new(remaining)
-            .expect("a subset of a canonical optimization selection remains duplicate-free");
+        let actually_disabled = OptimizationSelections::new(
+            build_selected
+                .as_slice()
+                .iter()
+                .copied()
+                .filter(|&optimization| requested_disabled.contains(optimization)),
+        )
+        .expect("a subset of a canonical optimization selection remains duplicate-free");
+        let effective = OptimizationSelections::new(
+            build_selected
+                .as_slice()
+                .iter()
+                .copied()
+                .filter(|&optimization| !requested_disabled.contains(optimization)),
+        )
+        .expect("a subset of a canonical optimization selection remains duplicate-free");
         Self {
             build_selected,
             requested_disabled,
