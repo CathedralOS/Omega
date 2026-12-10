@@ -117,10 +117,120 @@ pub struct MathematicalJudgmentReceipt {
     pub arena_slots: u32,
 }
 
+/// Inline 64-bit bitset over `AcceptedProofRule` variants, matching
+/// `BTreeSet<AcceptedProofRule>` iteration order with zero heap allocation.
+#[derive(Default)]
+struct AcceptedRuleSet(u64);
+
+impl AcceptedRuleSet {
+    const ALL: [AcceptedProofRule; 39] = [
+        AcceptedProofRule::Primitive,
+        AcceptedProofRule::SemanticAxiom,
+        AcceptedProofRule::Assumption,
+        AcceptedProofRule::ConjunctionIntroduction,
+        AcceptedProofRule::ConjunctionElimination,
+        AcceptedProofRule::DisjunctionIntroduction,
+        AcceptedProofRule::DisjunctionElimination,
+        AcceptedProofRule::ImplicationIntroduction,
+        AcceptedProofRule::ImplicationElimination,
+        AcceptedProofRule::EqualityTransitivity,
+        AcceptedProofRule::EqualitySymmetry,
+        AcceptedProofRule::PredicateDenotation,
+        AcceptedProofRule::ValueEqualityTransport,
+        AcceptedProofRule::IntegerOrderWeakening,
+        AcceptedProofRule::IntegerOrderDiscreteness,
+        AcceptedProofRule::IntegerSubtractOrder,
+        AcceptedProofRule::IntegerAddOrder,
+        AcceptedProofRule::IntegerSubtractAntitone,
+        AcceptedProofRule::IntegerLessOrEqualTransitivity,
+        AcceptedProofRule::IntegerStrictOrderTransitivity,
+        AcceptedProofRule::IntegerOrderSubstitution,
+        AcceptedProofRule::IntegerMathOrderTranslation,
+        AcceptedProofRule::IntegerMultiplyOrder,
+        AcceptedProofRule::IntegerOrderAntisymmetry,
+        AcceptedProofRule::IntegerAffineBound,
+        AcceptedProofRule::IntegerRemainderWithinDividend,
+        AcceptedProofRule::IntegerQuotientAtMostDividend,
+        AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix,
+        AcceptedProofRule::IntegerMultipleRemainder,
+        AcceptedProofRule::IntegerExactAddDefinitionBound,
+        AcceptedProofRule::IntegerExactSubtractDefinitionBound,
+        AcceptedProofRule::IntegerCastBound,
+        AcceptedProofRule::IntegerCorrelatedForbiddenRoots,
+        AcceptedProofRule::IntegerPowerOfTwoOrder,
+        AcceptedProofRule::IeeeFloatOrderChain,
+        AcceptedProofRule::FloatMeaningNormalization,
+        AcceptedProofRule::FloatIntegerConversion,
+        AcceptedProofRule::IntegerFloatExact,
+        AcceptedProofRule::StructuralCaseExhaustion,
+    ];
+
+    #[inline]
+    const fn bit_index(rule: AcceptedProofRule) -> u32 {
+        match rule {
+            AcceptedProofRule::Primitive => 0,
+            AcceptedProofRule::SemanticAxiom => 1,
+            AcceptedProofRule::Assumption => 2,
+            AcceptedProofRule::ConjunctionIntroduction => 3,
+            AcceptedProofRule::ConjunctionElimination => 4,
+            AcceptedProofRule::DisjunctionIntroduction => 5,
+            AcceptedProofRule::DisjunctionElimination => 6,
+            AcceptedProofRule::ImplicationIntroduction => 7,
+            AcceptedProofRule::ImplicationElimination => 8,
+            AcceptedProofRule::EqualityTransitivity => 9,
+            AcceptedProofRule::EqualitySymmetry => 10,
+            AcceptedProofRule::PredicateDenotation => 11,
+            AcceptedProofRule::ValueEqualityTransport => 12,
+            AcceptedProofRule::IntegerOrderWeakening => 13,
+            AcceptedProofRule::IntegerOrderDiscreteness => 14,
+            AcceptedProofRule::IntegerSubtractOrder => 15,
+            AcceptedProofRule::IntegerAddOrder => 16,
+            AcceptedProofRule::IntegerSubtractAntitone => 17,
+            AcceptedProofRule::IntegerLessOrEqualTransitivity => 18,
+            AcceptedProofRule::IntegerStrictOrderTransitivity => 19,
+            AcceptedProofRule::IntegerOrderSubstitution => 20,
+            AcceptedProofRule::IntegerMathOrderTranslation => 21,
+            AcceptedProofRule::IntegerMultiplyOrder => 22,
+            AcceptedProofRule::IntegerOrderAntisymmetry => 23,
+            AcceptedProofRule::IntegerAffineBound => 24,
+            AcceptedProofRule::IntegerRemainderWithinDividend => 25,
+            AcceptedProofRule::IntegerQuotientAtMostDividend => 26,
+            AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix => 27,
+            AcceptedProofRule::IntegerMultipleRemainder => 28,
+            AcceptedProofRule::IntegerExactAddDefinitionBound => 29,
+            AcceptedProofRule::IntegerExactSubtractDefinitionBound => 30,
+            AcceptedProofRule::IntegerCastBound => 31,
+            AcceptedProofRule::IntegerCorrelatedForbiddenRoots => 32,
+            AcceptedProofRule::IntegerPowerOfTwoOrder => 33,
+            AcceptedProofRule::IeeeFloatOrderChain => 34,
+            AcceptedProofRule::FloatMeaningNormalization => 35,
+            AcceptedProofRule::FloatIntegerConversion => 36,
+            AcceptedProofRule::IntegerFloatExact => 37,
+            AcceptedProofRule::StructuralCaseExhaustion => 38,
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, rule: AcceptedProofRule) {
+        self.0 |= 1u64 << Self::bit_index(rule);
+    }
+
+    fn into_vec(self) -> Vec<AcceptedProofRule> {
+        let mut out = Vec::with_capacity(self.0.count_ones() as usize);
+        let mut bits = self.0;
+        while bits != 0 {
+            let bit = bits.trailing_zeros() as usize;
+            out.push(Self::ALL[bit]);
+            bits &= bits - 1;
+        }
+        out
+    }
+}
+
 #[derive(Default)]
 struct AcceptanceBuilder {
     ambient_assumption_count: usize,
-    rules: std::collections::BTreeSet<AcceptedProofRule>,
+    rules: AcceptedRuleSet,
     assumptions: PremiseRoster,
     semantic_axioms: PremiseRoster,
 }
@@ -138,7 +248,7 @@ impl AcceptanceBuilder {
 
     fn finish(self, mathematical_core: MathematicalCoreDecision) -> CertificateAcceptance {
         CertificateAcceptance {
-            rules: self.rules.into_iter().collect(),
+            rules: self.rules.into_vec(),
             assumptions: self.assumptions.premises,
             semantic_axioms: self.semantic_axioms.premises,
             mathematical_core,
@@ -146,27 +256,59 @@ impl AcceptanceBuilder {
     }
 }
 
+const PREMISE_ROSTER_INLINE_THRESHOLD: usize = 16;
+
 #[derive(Debug, Default)]
 pub(crate) struct PremiseRoster {
     pub(crate) premises: Vec<AcceptedPremise>,
-    positions: std::collections::BTreeMap<usize, Vec<usize>>,
+    next_same_index: Vec<usize>,
+    head_by_index: std::collections::HashMap<usize, usize, arena::BuildIndexHasher>,
 }
 
 impl PremiseRoster {
     pub(crate) fn record(&mut self, index: usize, proposition: &Proposition) {
-        if let Some(recorded) = self.positions.get(&index)
-            && recorded
+        if self.head_by_index.is_empty() {
+            if self
+                .premises
                 .iter()
-                .any(|position| self.premises[*position].proposition == *proposition)
-        {
+                .any(|entry| entry.index == index && entry.proposition == *proposition)
+            {
+                return;
+            }
+            self.premises.push(AcceptedPremise {
+                index,
+                proposition: proposition.clone(),
+            });
+            if self.premises.len() > PREMISE_ROSTER_INLINE_THRESHOLD {
+                self.next_same_index.resize(self.premises.len(), usize::MAX);
+                self.head_by_index.reserve(self.premises.len());
+                for (pos, entry) in self.premises.iter().enumerate() {
+                    if let Some(prev) = self.head_by_index.insert(entry.index, pos) {
+                        self.next_same_index[pos] = prev;
+                    }
+                }
+            }
             return;
+        }
+        if let Some(&head) = self.head_by_index.get(&index) {
+            let mut pos = head;
+            while pos != usize::MAX {
+                if self.premises[pos].proposition == *proposition {
+                    return;
+                }
+                pos = self.next_same_index[pos];
+            }
         }
         let position = self.premises.len();
         self.premises.push(AcceptedPremise {
             index,
             proposition: proposition.clone(),
         });
-        self.positions.entry(index).or_default().push(position);
+        let prev = self
+            .head_by_index
+            .insert(index, position)
+            .unwrap_or(usize::MAX);
+        self.next_same_index.push(prev);
     }
 }
 

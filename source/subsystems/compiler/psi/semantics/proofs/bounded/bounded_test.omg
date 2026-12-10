@@ -1,6 +1,7 @@
 use admission_and_classicality.omg as bd;
 use open_terms_and_order.omg as ot;
 use equality_and_order_rules.omg as eo;
+use propositional_and_traversal.omg as pt;
 
 public trait PsiProofAdmissionTests {
     machine run()
@@ -407,4 +408,251 @@ public machine test_equality_and_order_proof_rules()
     require_true(|eo|::check_exact_add_order(true, 1u32, 20u32, 10u32, 5u32, true, 1u32, 5u32, lt_10_20) == |eo|::RULE_CHECK_OK);
     require_true(|eo|::check_exact_subtract_order(true, 1u32, 20u32, 10u32, 5u32, true, 1u32, 5u32, lt_20_10) == |eo|::RULE_CHECK_OK);
     require_true(|eo|::check_exact_subtract_order(true, 1u32, 20u32, 10u32, 5u32, true, 1u32, 5u32, lt_10_20) == |eo|::RULE_ERR_CONCLUSION_MISMATCH);
+}
+
+public machine test_propositional_and_scoped_traversal()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Props:
+    //   0: Atom(1) [left]
+    //   1: Atom(2) [right]
+    //   2: Atom(3) [goal]
+    //   3: Disjunction(prop_children[0..2] = [0, 1])
+    //   4: Implication(left -> goal)
+    //   5: Implication(right -> goal)
+    //   6: Conjunction(prop_children[2..4] = [3, 3])
+    //   7: Implication(left -> left)
+    let props: [|pt|::PropRecord; 8] = [
+        |pt|::PropRecord {
+            kind: |pt|::PROP_KIND_ATOM,
+            atom_id: 1u32,
+            left_or_start: 0u32,
+            right_or_len: 0u32
+        },
+        |pt|::PropRecord {
+            kind: |pt|::PROP_KIND_ATOM,
+            atom_id: 2u32,
+            left_or_start: 0u32,
+            right_or_len: 0u32
+        },
+        |pt|::PropRecord {
+            kind: |pt|::PROP_KIND_ATOM,
+            atom_id: 3u32,
+            left_or_start: 0u32,
+            right_or_len: 0u32
+        },
+        |pt|::PropRecord {
+            kind: |pt|::PROP_KIND_DISJUNCTION,
+            atom_id: 0u32,
+            left_or_start: 0u32,
+            right_or_len: 2u32
+        },
+        |pt|::PropRecord {
+            kind: |pt|::PROP_KIND_IMPLICATION,
+            atom_id: 0u32,
+            left_or_start: 0u32,
+            right_or_len: 2u32
+        },
+        |pt|::PropRecord {
+            kind: |pt|::PROP_KIND_IMPLICATION,
+            atom_id: 0u32,
+            left_or_start: 1u32,
+            right_or_len: 2u32
+        },
+        |pt|::PropRecord {
+            kind: |pt|::PROP_KIND_CONJUNCTION,
+            atom_id: 0u32,
+            left_or_start: 2u32,
+            right_or_len: 2u32
+        },
+        |pt|::PropRecord {
+            kind: |pt|::PROP_KIND_IMPLICATION,
+            atom_id: 0u32,
+            left_or_start: 0u32,
+            right_or_len: 0u32
+        }
+    ];
+    let prop_children: [u32; 4] = [0u32, 1u32, 3u32, 3u32];
+    let ambient: [u32; 3] = [3u32, 4u32, 5u32];
+    let no_axioms: [u32; 0] = [];
+
+    // Proof steps:
+    //   0: Assumption(0) -> disj
+    //   1: Assumption(1) -> left -> goal
+    //   2: Assumption(2) -> right -> goal
+    //   3: Assumption(3) -> left (local)
+    //   4: Assumption(3) -> right (local)
+    //   5: ImpElim(1, 3) -> goal (left branch)
+    //   6: ImpElim(2, 4) -> goal (right branch)
+    //   7: DisjElim(0, proof_children[0..2] = [5, 6]) -> goal (valid)
+    //   8: DisjElim(0, proof_children[2..4] = [6, 5]) -> goal (swapped branches -> mismatch)
+    //   9: DisjElim(0, proof_children[0..1] = [5]) -> goal (wrong arity)
+    //  10: ConjIntro(proof_children[4..6] = [0, 0]) -> disj /\ disj (global memo hit)
+    //  11: ImpIntro(3) -> left -> left (local hypothesis discharged)
+    let steps: [|pt|::ProofStep; 12] = [
+        |pt|::ProofStep {
+            conclusion: 3u32,
+            rule_kind: |pt|::PROOF_RULE_ASSUMPTION,
+            primary: 0u32,
+            secondary: 0u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |pt|::ProofStep {
+            conclusion: 4u32,
+            rule_kind: |pt|::PROOF_RULE_ASSUMPTION,
+            primary: 1u32,
+            secondary: 0u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |pt|::ProofStep {
+            conclusion: 5u32,
+            rule_kind: |pt|::PROOF_RULE_ASSUMPTION,
+            primary: 2u32,
+            secondary: 0u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |pt|::ProofStep {
+            conclusion: 0u32,
+            rule_kind: |pt|::PROOF_RULE_ASSUMPTION,
+            primary: 3u32,
+            secondary: 0u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |pt|::ProofStep {
+            conclusion: 1u32,
+            rule_kind: |pt|::PROOF_RULE_ASSUMPTION,
+            primary: 3u32,
+            secondary: 0u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |pt|::ProofStep {
+            conclusion: 2u32,
+            rule_kind: |pt|::PROOF_RULE_IMPLICATION_ELIM,
+            primary: 1u32,
+            secondary: 3u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |pt|::ProofStep {
+            conclusion: 2u32,
+            rule_kind: |pt|::PROOF_RULE_IMPLICATION_ELIM,
+            primary: 2u32,
+            secondary: 4u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |pt|::ProofStep {
+            conclusion: 2u32,
+            rule_kind: |pt|::PROOF_RULE_DISJUNCTION_ELIM,
+            primary: 0u32,
+            secondary: 0u32,
+            children_start: 0u32,
+            children_len: 2u32
+        },
+        |pt|::ProofStep {
+            conclusion: 2u32,
+            rule_kind: |pt|::PROOF_RULE_DISJUNCTION_ELIM,
+            primary: 0u32,
+            secondary: 0u32,
+            children_start: 2u32,
+            children_len: 2u32
+        },
+        |pt|::ProofStep {
+            conclusion: 2u32,
+            rule_kind: |pt|::PROOF_RULE_DISJUNCTION_ELIM,
+            primary: 0u32,
+            secondary: 0u32,
+            children_start: 0u32,
+            children_len: 1u32
+        },
+        |pt|::ProofStep {
+            conclusion: 6u32,
+            rule_kind: |pt|::PROOF_RULE_CONJUNCTION_INTRO,
+            primary: 0u32,
+            secondary: 0u32,
+            children_start: 4u32,
+            children_len: 2u32
+        },
+        |pt|::ProofStep {
+            conclusion: 7u32,
+            rule_kind: |pt|::PROOF_RULE_IMPLICATION_INTRO,
+            primary: 3u32,
+            secondary: 0u32,
+            children_start: 0u32,
+            children_len: 0u32
+        }
+    ];
+    let proof_children: [u32; 6] = [5u32, 6u32, 6u32, 5u32, 0u32, 0u32];
+
+    let ok: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
+        @props[..],
+        @prop_children[..],
+        @steps[..],
+        @proof_children[..],
+        2u32,
+        @ambient[..],
+        @no_axioms[..],
+        7u32
+    );
+    require_true(ok.status == |pt|::TRAV_OK);
+    require_true(ok.rules_mask == (|pt|::RULE_BIT_ASSUMPTION | |pt|::RULE_BIT_IMPLICATION_ELIM | |pt|::RULE_BIT_DISJUNCTION_ELIM));
+    require_true(ok.ambient_count == 3u64);
+
+    let swapped: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
+        @props[..],
+        @prop_children[..],
+        @steps[..],
+        @proof_children[..],
+        2u32,
+        @ambient[..],
+        @no_axioms[..],
+        8u32
+    );
+    require_true(swapped.status == |pt|::TRAV_ERR_ASSUMPTION_MISMATCH);
+
+    let short: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
+        @props[..],
+        @prop_children[..],
+        @steps[..],
+        @proof_children[..],
+        2u32,
+        @ambient[..],
+        @no_axioms[..],
+        9u32
+    );
+    require_true(short.status == |pt|::TRAV_ERR_DISJUNCTION_ARITY);
+
+    let conj: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
+        @props[..],
+        @prop_children[..],
+        @steps[..],
+        @proof_children[..],
+        6u32,
+        @ambient[..],
+        @no_axioms[..],
+        10u32
+    );
+    require_true(conj.status == |pt|::TRAV_OK);
+    require_true(conj.memo_hits == 1u64);
+    require_true(conj.ambient_count == 1u64);
+
+    let imp: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
+        @props[..],
+        @prop_children[..],
+        @steps[..],
+        @proof_children[..],
+        7u32,
+        @ambient[..],
+        @no_axioms[..],
+        11u32
+    );
+    require_true(imp.status == |pt|::TRAV_OK);
+    require_true(imp.ambient_count == 0u64);
 }
