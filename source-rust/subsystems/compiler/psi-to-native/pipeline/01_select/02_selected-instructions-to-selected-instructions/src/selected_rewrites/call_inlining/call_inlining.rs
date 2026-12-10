@@ -32,8 +32,134 @@ use selected_instructions::{
     terminator_successors, terminator_successors_mut,
 };
 use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId, OperationId, ScalarType};
-use std::collections::{BTreeSet, HashMap};
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
+
+/// Compact flat sorted map for function-local IDs (O(1) amortized append when
+/// keys arrive in ascending order, O(log N) binary search, zero hash buckets).
+struct SortedMap<K, V> {
+    entries: Vec<(K, V)>,
+}
+
+impl<K: Ord, V> SortedMap<K, V> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn get(&self, key: &K) -> Option<&V> {
+        self.entries
+            .binary_search_by(|(k, _)| k.cmp(key))
+            .ok()
+            .map(|idx| &self.entries[idx].1)
+    }
+
+    fn contains_key(&self, key: &K) -> bool {
+        self.entries.binary_search_by(|(k, _)| k.cmp(key)).is_ok()
+    }
+
+    fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.entries.last().is_none_or(|(last, _)| *last < key) {
+            self.entries.push((key, value));
+            return None;
+        }
+        match self.entries.binary_search_by(|(k, _)| k.cmp(&key)) {
+            Ok(idx) => Some(std::mem::replace(&mut self.entries[idx].1, value)),
+            Err(idx) => {
+                self.entries.insert(idx, (key, value));
+                None
+            }
+        }
+    }
+}
+
+impl<K: Ord, V> FromIterator<(K, V)> for SortedMap<K, V> {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
+        let mut entries: Vec<(K, V)> = iter.into_iter().collect();
+        if !entries.is_sorted_by(|(a, _), (b, _)| a <= b) {
+            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+        }
+        // Keep last value for any duplicate key, matching HashMap::from_iter.
+        if entries.windows(2).any(|w| w[0].0 == w[1].0) {
+            let mut deduped: Vec<(K, V)> = Vec::with_capacity(entries.len());
+            for (k, v) in entries {
+                if let Some(last) = deduped.last_mut()
+                    && last.0 == k
+                {
+                    last.1 = v;
+                } else {
+                    deduped.push((k, v));
+                }
+            }
+            entries = deduped;
+        }
+        Self { entries }
+    }
+}
+
+impl<K: Ord, V> std::ops::Index<&K> for SortedMap<K, V> {
+    type Output = V;
+
+    fn index(&self, key: &K) -> &V {
+        self.get(key).expect("key missing from SortedMap")
+    }
+}
+
+/// Compact flat sorted set for function-local IDs.
+struct SortedSet<K> {
+    entries: Vec<K>,
+}
+
+impl<K: Ord> SortedSet<K> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn contains(&self, key: &K) -> bool {
+        self.entries.binary_search(key).is_ok()
+    }
+
+    fn insert(&mut self, key: K) -> bool {
+        if self.entries.last().is_none_or(|last| *last < key) {
+            self.entries.push(key);
+            return true;
+        }
+        match self.entries.binary_search(&key) {
+            Ok(_) => false,
+            Err(idx) => {
+                self.entries.insert(idx, key);
+                true
+            }
+        }
+    }
+}
+
+impl<K: Ord> FromIterator<K> for SortedSet<K> {
+    fn from_iter<I: IntoIterator<Item = K>>(iter: I) -> Self {
+        let mut entries: Vec<K> = iter.into_iter().collect();
+        if !entries.is_sorted() {
+            entries.sort_unstable();
+        }
+        entries.dedup();
+        Self { entries }
+    }
+}
 
 const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 1536;
 const MAX_INLINED_CALLEE_BLOCKS: usize = 96;
@@ -356,16 +482,16 @@ struct InlinedPlan {
     /// `Return` and `TailCall` terminators stay as exits carrying this return edge
     /// rather than branching to a continuation block.
     tail_return_edge: Option<semantic_vocabulary::EdgeId>,
-    slot_map: HashMap<LocalStorageSlotId, LocalStorageSlotId>,
+    slot_map: SortedMap<LocalStorageSlotId, LocalStorageSlotId>,
     outgoing_slots: Vec<SelectedOutgoingArgumentSlot>,
-    outgoing_map: HashMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
-    callee_outgoing_map: HashMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
-    reg_map: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    outgoing_map: SortedMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
+    callee_outgoing_map: SortedMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
+    reg_map: SortedMap<VirtualRegisterId, VirtualRegisterId>,
     arg_copies: Vec<ParamCopySpec>,
     /// Copies from each callee return block's return registers into the call's result registers.
-    ret_copies: HashMap<usize, Vec<(VirtualRegisterId, VirtualRegisterId)>>,
+    ret_copies: Vec<Option<Vec<(VirtualRegisterId, VirtualRegisterId)>>>,
     multi_pred_joins: Vec<MultiPredJoinSpec>,
-    multi_pred_param_slots: HashMap<VirtualRegisterId, LocalStorageSlotId>,
+    multi_pred_param_slots: SortedMap<VirtualRegisterId, LocalStorageSlotId>,
     edge_transfers: Vec<EdgeTransferSpec>,
     extra_inlined_slots: Vec<(LocalStorageSlotId, SelectedLocalStorageSlot)>,
     call_work_provenance: Option<SelectedInstructionProvenance>,
@@ -393,7 +519,7 @@ pub(super) fn try_inline_call_site(
 
 fn compute_callee_cycles(
     callee: &SelectedFunction,
-    index_by_id: &HashMap<SelectedBlockId, usize>,
+    index_by_id: &SortedMap<SelectedBlockId, usize>,
 ) -> Option<(Vec<usize>, Vec<bool>)> {
     let n = callee.blocks.len();
     let mut pred_counts = vec![0usize; n];
@@ -615,8 +741,8 @@ fn check_inline_eligibility(
     // Map callee's own outgoing argument slots (from at most one remaining internal call) onto
     // `call_site`, which is freed when `caller`'s outgoing slots for `call_site` are converted to
     // local inlined slots.
-    let mut callee_outgoing_map: HashMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId> =
-        HashMap::with_capacity(callee.outgoing_arguments.len());
+    let mut callee_outgoing_map: SortedMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId> =
+        SortedMap::with_capacity(callee.outgoing_arguments.len());
     if !callee.outgoing_arguments.is_empty() {
         let first_site = callee.outgoing_arguments[0].id.invocation_site;
         for slot in &callee.outgoing_arguments {
@@ -640,8 +766,8 @@ fn check_inline_eligibility(
         .cloned()
         .collect();
     let mut next_slot_index: u32 = callee.local_storage_slots.len() as u32;
-    let mut outgoing_map: HashMap<OutgoingArgumentSlotId, LocalStorageSlotId> =
-        HashMap::with_capacity(outgoing_slots.len());
+    let mut outgoing_map: SortedMap<OutgoingArgumentSlotId, LocalStorageSlotId> =
+        SortedMap::with_capacity(outgoing_slots.len());
     let mut extra_inlined_slots: Vec<(LocalStorageSlotId, SelectedLocalStorageSlot)> = Vec::new();
     for slot in &outgoing_slots {
         let mapped = LocalStorageSlotId::Inlined {
@@ -728,9 +854,9 @@ fn check_inline_eligibility(
     let tail_exit_work = split_prov.tail_exit_work;
 
     // Index call operands by `fixed_view`.
-    let mut call_use_by_view: HashMap<RegisterViewId, &SelectedOperand> = HashMap::new();
+    let mut call_use_by_view: SortedMap<RegisterViewId, &SelectedOperand> = SortedMap::new();
     let mut call_defs: Vec<&SelectedOperand> = Vec::new();
-    let mut seen_def_views = BTreeSet::new();
+    let mut seen_def_views = SortedSet::new();
     for operand in &call_inst.operands {
         let view = operand.fixed_view?;
         match operand.access {
@@ -757,7 +883,7 @@ fn check_inline_eligibility(
 
     // Check that all callee blocks, instructions, terminators, and edges can be inlined.
     let mut return_block_indices = Vec::new();
-    let slot_map: HashMap<LocalStorageSlotId, LocalStorageSlotId> = callee
+    let slot_map: SortedMap<LocalStorageSlotId, LocalStorageSlotId> = callee
         .local_storage_slots
         .iter()
         .enumerate()
@@ -772,7 +898,7 @@ fn check_inline_eligibility(
         })
         .collect();
 
-    let callee_block_index: HashMap<SelectedBlockId, usize> = callee
+    let callee_block_index: SortedMap<SelectedBlockId, usize> = callee
         .blocks
         .iter()
         .enumerate()
@@ -780,8 +906,8 @@ fn check_inline_eligibility(
         .collect();
     let (pred_counts, block_in_cycle) = compute_callee_cycles(callee, &callee_block_index)?;
 
-    let mut callee_inst_ids = BTreeSet::new();
-    let mut callee_body_inst_ids = BTreeSet::new();
+    let mut callee_inst_ids = SortedSet::new();
+    let mut callee_body_inst_ids = SortedSet::new();
     let mut callee_tail_call_count = 0usize;
     for (b_idx, block) in callee.blocks.iter().enumerate() {
         for inst in &block.instructions {
@@ -821,7 +947,7 @@ fn check_inline_eligibility(
             | SelectedTerminator::TailCall { .. } => return None,
         }
     }
-    let mut seen_callee_call_insts = BTreeSet::new();
+    let mut seen_callee_call_insts = SortedSet::new();
     for callee_call in &callee.calls {
         let allowed_inst = if tail_return_edge.is_some() {
             callee_inst_ids.contains(&callee_call.instruction)
@@ -905,7 +1031,7 @@ fn check_inline_eligibility(
         }
     }
     let mut multi_pred_joins = Vec::new();
-    let mut multi_pred_param_slots = HashMap::new();
+    let mut multi_pred_param_slots = SortedMap::new();
     let mut multi_pred_candidates = Vec::new();
     for (b_idx, param_indices) in block_params.iter().enumerate() {
         if param_indices.is_empty() {
@@ -931,12 +1057,12 @@ fn check_inline_eligibility(
     }
 
     let mut edge_transfers = Vec::new();
-    let mut case_payload_targets: BTreeSet<usize> = BTreeSet::new();
+    let mut case_payload_targets: SortedSet<usize> = SortedSet::new();
     for (src_b_idx, block) in callee.blocks.iter().enumerate() {
         for (succ_idx, succ) in terminator_successors(&block.terminator).iter().enumerate() {
             let &target_idx = callee_block_index.get(&succ.block)?;
             let mut transfers: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
-            let mut seen_params: BTreeSet<VirtualRegisterId> = BTreeSet::new();
+            let mut seen_params: SortedSet<VirtualRegisterId> = SortedSet::new();
             for binding in &succ.bindings {
                 if let SelectedValueTransport::Registers {
                     argument,
@@ -972,7 +1098,7 @@ fn check_inline_eligibility(
                     }
                 }
             }
-            let target_param_set: BTreeSet<VirtualRegisterId> = block_params[target_idx]
+            let target_param_set: SortedSet<VirtualRegisterId> = block_params[target_idx]
                 .iter()
                 .map(|&r_idx| callee.virtual_registers[r_idx].id)
                 .collect();
@@ -1071,11 +1197,11 @@ fn check_inline_eligibility(
         return None;
     }
     // Match return registers by `fixed_view`; each return block copies into the call results.
-    let mut ret_copies = HashMap::with_capacity(return_block_indices.len());
+    let mut ret_copies = vec![None; callee.blocks.len()];
     if tail_return_edge.is_none() && !call_defs.is_empty() {
         for &return_block in &return_block_indices {
             let ret_inst = terminator_instruction(&callee.blocks[return_block].terminator);
-            let mut ret_uses: HashMap<RegisterViewId, &SelectedOperand> = HashMap::new();
+            let mut ret_uses: SortedMap<RegisterViewId, &SelectedOperand> = SortedMap::new();
             for op in &ret_inst.operands {
                 if op.access == RegisterOperandAccess::Use {
                     let view = op.fixed_view?;
@@ -1099,13 +1225,13 @@ fn check_inline_eligibility(
                 }
                 copies.push((ret_op.virtual_register, call_def.virtual_register));
             }
-            ret_copies.insert(return_block, copies);
+            ret_copies[return_block] = Some(copies);
         }
     }
 
     // Match entry parameter registers and verify all entry-fixed registers are accounted for.
     let mut arg_copies = Vec::new();
-    let mut used_param_views = BTreeSet::new();
+    let mut used_param_views = SortedSet::new();
     for reg in &callee.virtual_registers {
         if matches!(reg.origin, VirtualRegisterOrigin::ActivationOwner) {
             return None;
@@ -1175,7 +1301,7 @@ fn check_inline_eligibility(
         outgoing_slots,
         outgoing_map,
         callee_outgoing_map,
-        reg_map: HashMap::with_capacity(callee.virtual_registers.len()),
+        reg_map: SortedMap::with_capacity(callee.virtual_registers.len()),
         arg_copies,
         ret_copies,
         multi_pred_joins,
@@ -1189,9 +1315,9 @@ fn check_inline_eligibility(
 
 fn instruction_is_inline_safe(
     inst: &SelectedInstruction,
-    slot_map: &HashMap<LocalStorageSlotId, LocalStorageSlotId>,
+    slot_map: &SortedMap<LocalStorageSlotId, LocalStorageSlotId>,
     outgoing_slots: &[SelectedOutgoingArgumentSlot],
-    callee_outgoing_map: &HashMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
+    callee_outgoing_map: &SortedMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
 ) -> bool {
     if let Some((slot, byte_offset, allows_incoming)) = frame_slot_and_offset(&inst.kind) {
         return match slot {
@@ -1321,8 +1447,8 @@ fn apply_inline(
 
     // 2. Allocate fresh virtual registers for all callee registers in caller.
     let reg_base = caller.virtual_registers.len() as u32;
-    let mut param_source_values: HashMap<VirtualRegisterId, semantic_vocabulary::ValueId> =
-        HashMap::new();
+    let mut param_source_values: SortedMap<VirtualRegisterId, semantic_vocabulary::ValueId> =
+        SortedMap::new();
     for (idx, reg) in callee.virtual_registers.iter().enumerate() {
         let new_id = VirtualRegisterId(reg_base + idx as u32);
         plan.reg_map.insert(reg.id, new_id);
@@ -1337,8 +1463,8 @@ fn apply_inline(
 
     // Allocate fresh block IDs for cloned callee blocks + continuation block.
     let block_base = caller.blocks.len() as u32;
-    let mut block_map: HashMap<SelectedBlockId, SelectedBlockId> =
-        HashMap::with_capacity(callee.blocks.len());
+    let mut block_map: SortedMap<SelectedBlockId, SelectedBlockId> =
+        SortedMap::with_capacity(callee.blocks.len());
     for (idx, block) in callee.blocks.iter().enumerate() {
         block_map.insert(block.id, SelectedBlockId(block_base + idx as u32));
     }
@@ -1489,7 +1615,7 @@ fn apply_inline(
     };
 
     // 4. Clone and remap callee blocks + instructions + memory accesses.
-    let mut inst_map: HashMap<SelectedInstructionId, SelectedInstructionId> = HashMap::new();
+    let mut inst_map: SortedMap<SelectedInstructionId, SelectedInstructionId> = SortedMap::new();
     let mut cloned_blocks = Vec::with_capacity(callee.blocks.len() + 1);
     let mut ret_copies = plan.ret_copies;
     let mut result_defined = false;
@@ -1552,7 +1678,7 @@ fn apply_inline(
                 }
             }
             SelectedTerminator::Return { .. } => {
-                if let Some(copies) = ret_copies.remove(&callee_block_idx) {
+                if let Some(copies) = ret_copies[callee_block_idx].take() {
                     for (callee_ret_src, caller_def_dst) in copies {
                         let mapped_src = plan.reg_map[&callee_ret_src];
                         let scalar_type =
@@ -1837,7 +1963,7 @@ fn apply_inline(
             }
         } else {
             // Single-predecessor BlockParameter: resolve any parallel-copy hazards, then copy.
-            let dst_set: BTreeSet<VirtualRegisterId> = edge
+            let dst_set: SortedSet<VirtualRegisterId> = edge
                 .transfers
                 .iter()
                 .map(|&(_, param)| plan.reg_map[&param])
@@ -2033,11 +2159,11 @@ fn remap_callee_instruction(
     inst: &SelectedInstruction,
     new_id: SelectedInstructionId,
     provenance: SelectedInstructionProvenance,
-    reg_map: &HashMap<VirtualRegisterId, VirtualRegisterId>,
-    slot_map: &HashMap<LocalStorageSlotId, LocalStorageSlotId>,
+    reg_map: &SortedMap<VirtualRegisterId, VirtualRegisterId>,
+    slot_map: &SortedMap<LocalStorageSlotId, LocalStorageSlotId>,
     outgoing_slots: &[SelectedOutgoingArgumentSlot],
-    outgoing_map: &HashMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
-    callee_outgoing_map: &HashMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
+    outgoing_map: &SortedMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
+    callee_outgoing_map: &SortedMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
 ) -> SelectedInstruction {
     let mut cloned = inst.clone();
     cloned.id = new_id;
