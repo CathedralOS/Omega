@@ -2844,47 +2844,49 @@ fn compute_matching_generic_bracket_indexes(
     tokens: &[CodeToken<'_>],
     matching_delimiter_indexes: &[u32],
 ) -> Vec<u32> {
-    let mut matching_indexes = vec![0u32; tokens.len()];
-    for opening_index in 0..tokens.len() {
-        if tokens[opening_index].kind != TokenKind::Punctuation(PunctuationKind::Less) {
+    let mut generic_bracket_partner_indexes = vec![0u32; tokens.len()];
+    for opening_angle_index in 0..tokens.len() {
+        if tokens[opening_angle_index].kind != TokenKind::Punctuation(PunctuationKind::Less) {
             continue;
         }
-        if !can_open_generics(tokens, opening_index) {
+        if !can_start_generic_list(tokens, opening_angle_index) {
             continue;
         }
-        if let Some(closing_index) =
-            match_generic_close(tokens, matching_delimiter_indexes, opening_index)
-        {
-            matching_indexes[opening_index] = (closing_index + 1) as u32;
-            matching_indexes[closing_index] = (opening_index + 1) as u32;
+        if let Some(closing_angle_index) = find_generic_closing_angle_bracket(
+            tokens,
+            matching_delimiter_indexes,
+            opening_angle_index,
+        ) {
+            generic_bracket_partner_indexes[opening_angle_index] = (closing_angle_index + 1) as u32;
+            generic_bracket_partner_indexes[closing_angle_index] = (opening_angle_index + 1) as u32;
         }
     }
-    matching_indexes
+    generic_bracket_partner_indexes
 }
 
-fn can_open_generics(tokens: &[CodeToken<'_>], opening_index: usize) -> bool {
-    if opening_index == 0 {
+fn can_start_generic_list(tokens: &[CodeToken<'_>], opening_angle_index: usize) -> bool {
+    if opening_angle_index == 0 {
         return false;
     }
-    let previous_token = &tokens[opening_index - 1];
+    let previous_token = &tokens[opening_angle_index - 1];
     // Turbofish `::<T>`.
     if previous_token.kind == TokenKind::Punctuation(PunctuationKind::ColonColon) {
         return true;
     }
     // Generic declaration or capitalized type name (`Foo<T>`, `machine bar<T>`, `data Baz<T>`).
     if previous_token.kind == TokenKind::Identifier {
-        let starts_with_uppercase = previous_token
+        let identifier_starts_with_uppercase = previous_token
             .text
             .as_bytes()
             .first()
             .is_some_and(u8::is_ascii_uppercase);
-        if starts_with_uppercase {
+        if identifier_starts_with_uppercase {
             return true;
         }
         // Lowercase generic machine/function name in declaration: `machine foo<T>(...)`.
-        if opening_index >= 2
+        if opening_angle_index >= 2
             && matches!(
-                tokens[opening_index - 2].kind,
+                tokens[opening_angle_index - 2].kind,
                 TokenKind::Keyword(KeywordKind::Machine | KeywordKind::Data)
             )
         {
@@ -2898,15 +2900,15 @@ fn can_open_generics(tokens: &[CodeToken<'_>], opening_index: usize) -> bool {
     ) || (previous_token.kind == TokenKind::Identifier && previous_token.text == "domain")
 }
 
-fn match_generic_close(
+fn find_generic_closing_angle_bracket(
     tokens: &[CodeToken<'_>],
     matching_delimiter_indexes: &[u32],
-    opening_index: usize,
+    opening_angle_index: usize,
 ) -> Option<usize> {
-    let mut generic_depth = 0usize;
+    let mut angle_bracket_depth = 0usize;
     let mut parenthesis_depth = 0usize;
     let mut bracket_depth = 0usize;
-    let mut token_index = opening_index;
+    let mut token_index = opening_angle_index;
     while token_index < tokens.len() {
         let token_kind = tokens[token_index].kind;
         if parenthesis_depth == 0
@@ -2955,15 +2957,15 @@ fn match_generic_close(
             TokenKind::Punctuation(PunctuationKind::Less)
                 if parenthesis_depth == 0 && bracket_depth == 0 =>
             {
-                generic_depth += 1;
+                angle_bracket_depth += 1;
             }
             TokenKind::Punctuation(PunctuationKind::Greater)
                 if parenthesis_depth == 0 && bracket_depth == 0 =>
             {
-                generic_depth -= 1;
-                if generic_depth == 0 {
+                angle_bracket_depth -= 1;
+                if angle_bracket_depth == 0 {
                     // Confirm a plausible token follows the closing `>`.
-                    return if valid_after_generic_close(tokens, token_index) {
+                    return if has_valid_token_after_generic_close(tokens, token_index) {
                         Some(token_index)
                     } else {
                         None
@@ -2977,8 +2979,11 @@ fn match_generic_close(
     None
 }
 
-fn valid_after_generic_close(tokens: &[CodeToken<'_>], closing_index: usize) -> bool {
-    let Some(following_token) = tokens.get(closing_index + 1) else {
+fn has_valid_token_after_generic_close(
+    tokens: &[CodeToken<'_>],
+    closing_angle_index: usize,
+) -> bool {
+    let Some(following_token) = tokens.get(closing_angle_index + 1) else {
         return true;
     };
     match following_token.kind {
