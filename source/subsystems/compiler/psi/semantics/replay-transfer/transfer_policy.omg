@@ -1,0 +1,149 @@
+// 1:1 Omega port of transfer policies from `descriptors/replay/engine/transfer.rs`:
+// exact-storage projection preservation, initialized-parameter classification,
+// `SubstitutionKey` cacheability, unknown-contents invalidation matching,
+// and cleanup invocation sequence validation.
+
+public data ProjectionFlags [copy] {
+    exact: bool;
+    upgraded_mutability: bool;
+    is_native_enclosing_storage: bool;
+    is_resident_extent_view: bool;
+    indirect: bool;
+    has_window: bool;
+    has_captured_at: bool;
+}
+
+public machine can_keep_exact_storage(
+    flags: ProjectionFlags
+) -> bool {
+    flags.exact && (!flags.upgraded_mutability) && (!flags.is_native_enclosing_storage) && (!flags.is_resident_extent_view) && (!flags.indirect)
+        && (!flags.has_window) && (!flags.has_captured_at)
+}
+
+public machine is_initialized_parameter(
+    is_parameter: bool,
+    is_write_only_borrow: bool,
+    is_descriptor: bool
+) -> bool {
+    transition (is_parameter) {
+        false -> false,
+        true -> {
+            !(is_write_only_borrow && is_descriptor)
+        }
+    }
+}
+
+// Origin kinds: 0=Empty, 1=Parameter, 2=IncomingSlot, 3=IncomingContents,
+// 4=Literal, 5=Invocation, 6=Carried, 7=NativeAddress.
+// SubstitutionKey kinds: 0=None, 1=Empty, 2=Parameter, 3=IncomingSlot,
+// 4=IncomingContents, 5=Literal, 6=Invocation.
+public machine substitution_key_kind(
+    origin_kind: u64
+) -> u64 {
+    transition (origin_kind == 0u64) {
+        true -> 1u64,
+        false -> {
+            transition (origin_kind == 1u64) {
+                true -> 2u64,
+                false -> {
+                    transition (origin_kind == 2u64) {
+                        true -> 3u64,
+                        false -> {
+                            transition (origin_kind == 3u64) {
+                                true -> 4u64,
+                                false -> {
+                                    transition (origin_kind == 4u64) {
+                                        true -> 5u64,
+                                        false -> {
+                                            transition (origin_kind == 5u64) {
+                                                true -> 6u64,
+                                                false -> 0u64
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine should_invalidate_unknown_contents(
+    value_is_known: bool,
+    ends_with_unknown_contents: bool,
+    actual_contains_location: bool
+) -> bool {
+    value_is_known && ends_with_unknown_contents && actual_contains_location
+}
+
+public data CleanupCallMeta [copy] {
+    is_cleanup_owner: bool;
+    edge_id: u64;
+    action_ordinal: u64;
+    has_missing_arg_contents: bool;
+}
+
+public machine empty_cleanup_meta(
+) -> CleanupCallMeta {
+    CleanupCallMeta {
+        is_cleanup_owner: false,
+        edge_id: 0u64,
+        action_ordinal: 0u64,
+        has_missing_arg_contents: false
+    }
+}
+
+public data CleanupValidationResult [copy] {
+    valid: bool;
+    applied_count: u64;
+}
+
+machine validate_cleanup_scan(
+    calls: [CleanupCallMeta; 8],
+    len: u64,
+    target_edge: u64,
+    idx: u64,
+    has_prev: bool,
+    prev_ordinal: u64,
+    applied: u64
+) -> CleanupValidationResult
+    requires len <= 8u64
+    requires idx <= len
+    requires applied <= idx
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> CleanupValidationResult { valid: true, applied_count: applied },
+        true -> {
+            let call: CleanupCallMeta = calls[idx];
+            transition (call.is_cleanup_owner) {
+                false -> CleanupValidationResult { valid: false, applied_count: applied },
+                true -> {
+                    transition (call.edge_id != target_edge) {
+                        true -> CleanupValidationResult { valid: true, applied_count: applied },
+                        false -> {
+                            let non_monotonic: bool = has_prev && (prev_ordinal >= call.action_ordinal);
+                            transition (non_monotonic || call.has_missing_arg_contents) {
+                                true -> CleanupValidationResult { valid: false, applied_count: applied },
+                                false -> validate_cleanup_scan(calls, len, target_edge, idx + 1u64, true, call.action_ordinal, applied + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_cleanup_sequence(
+    calls: [CleanupCallMeta; 8],
+    len: u64,
+    target_edge: u64
+) -> CleanupValidationResult
+    requires len <= 8u64
+{
+    validate_cleanup_scan(calls, len, target_edge, 0u64, false, 0u64, 0u64)
+}

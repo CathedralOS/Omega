@@ -1,0 +1,182 @@
+use overlap_tracker.omg as ot;
+use transfer_policy.omg as tp;
+
+public trait PsiSemanticsReplayTransferTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_overlap_tracker_conflicts_and_alternatives()
+    satisfies PsiSemanticsReplayTransferTests::run
+    crashes? Trap
+    terminates?
+{
+    let wp0: |ot|::WeakParams = |ot|::weak_params_none();
+    assert_true(!|ot|::weak_params_has_other_than(wp0, 1u64));
+    let wp1: |ot|::WeakParams = |ot|::weak_params_insert(wp0, 1u64);
+    assert_true(!|ot|::weak_params_has_other_than(wp1, 1u64));
+    assert_true(|ot|::weak_params_has_other_than(wp1, 2u64));
+    let wp2: |ot|::WeakParams = |ot|::weak_params_insert(wp1, 2u64);
+    assert_true(|ot|::weak_params_has_other_than(wp2, 1u64));
+    assert_true(|ot|::weak_params_has_other_than(wp2, 2u64));
+
+    let tr0: |ot|::OverlapTracker = |ot|::overlap_tracker_empty();
+    let target: |ot|::Location4 = |ot|::loc_2(1u64, 3u64, 1u64);
+    let r1: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(tr0, target, true, 0u64);
+    assert_true(r1.accepted && r1.tracker.len == 1u64);
+
+    // Weak alternative on exact same slot and same parameter is allowed
+    let r2: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r1.tracker, target, false, 0u64);
+    assert_true(r2.accepted);
+
+    // Weak write on exact same slot from a different parameter conflicts
+    let r_diff_param: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r2.tracker, target, false, 1u64);
+    assert_true(!r_diff_param.accepted);
+
+    // Duplicate strong write on exact same slot conflicts
+    let r_dup_strong: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r2.tracker, target, true, 0u64);
+    assert_true(!r_dup_strong.accepted);
+
+    // Ancestor, whole-root, and descendant writes conflict with existing strong write
+    let r_anc: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r2.tracker, |ot|::loc_1(1u64, 3u64), false, 0u64);
+    assert_true(!r_anc.accepted);
+    let r_whole: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r2.tracker, |ot|::loc_whole(1u64), true, 0u64);
+    assert_true(!r_whole.accepted);
+    let r_desc: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r2.tracker, |ot|::loc_3(1u64, 3u64, 1u64, 2u64), false, 0u64);
+    assert_true(!r_desc.accepted);
+
+    // Disjoint sibling on same root is allowed
+    let r3: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r2.tracker, |ot|::loc_2(1u64, 3u64, 2u64), true, 0u64);
+    assert_true(r3.accepted);
+
+    // Two weak writes from different params on a fresh slot are allowed,
+    // and then a strong write on that slot conflicts
+    let slot2: |ot|::Location4 = |ot|::loc_2(2u64, 1u64, 1u64);
+    let r4: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r3.tracker, slot2, false, 1u64);
+    assert_true(r4.accepted);
+    let r5: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r4.tracker, slot2, false, 2u64);
+    assert_true(r5.accepted);
+    let r_conflict_multi_weak: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r5.tracker, slot2, true, 1u64);
+    assert_true(!r_conflict_multi_weak.accepted);
+}
+
+public machine test_exact_storage_and_parameter_init_policy()
+    satisfies PsiSemanticsReplayTransferTests::run
+    crashes? Trap
+    terminates?
+{
+    let exact_clean: |tp|::ProjectionFlags = |tp|::ProjectionFlags {
+        exact: true,
+        upgraded_mutability: false,
+        is_native_enclosing_storage: false,
+        is_resident_extent_view: false,
+        indirect: false,
+        has_window: false,
+        has_captured_at: false
+    };
+    assert_true(|tp|::can_keep_exact_storage(exact_clean));
+
+    let with_window: |tp|::ProjectionFlags = |tp|::ProjectionFlags {
+        exact: true,
+        upgraded_mutability: false,
+        is_native_enclosing_storage: false,
+        is_resident_extent_view: false,
+        indirect: false,
+        has_window: true,
+        has_captured_at: false
+    };
+    assert_true(!|tp|::can_keep_exact_storage(with_window));
+
+    let upgraded: |tp|::ProjectionFlags = |tp|::ProjectionFlags {
+        exact: true,
+        upgraded_mutability: true,
+        is_native_enclosing_storage: false,
+        is_resident_extent_view: false,
+        indirect: false,
+        has_window: false,
+        has_captured_at: false
+    };
+    assert_true(!|tp|::can_keep_exact_storage(upgraded));
+
+    assert_true(!|tp|::is_initialized_parameter(false, false, false));
+    assert_true(|tp|::is_initialized_parameter(true, false, true));
+    assert_true(!|tp|::is_initialized_parameter(true, true, true));
+    assert_true(|tp|::is_initialized_parameter(true, true, false));
+
+    assert_true(|tp|::substitution_key_kind(0u64) == 1u64);
+    assert_true(|tp|::substitution_key_kind(1u64) == 2u64);
+    assert_true(|tp|::substitution_key_kind(5u64) == 6u64);
+    assert_true(|tp|::substitution_key_kind(6u64) == 0u64);
+
+    assert_true(|tp|::should_invalidate_unknown_contents(true, true, true));
+    assert_true(!|tp|::should_invalidate_unknown_contents(false, true, true));
+    assert_true(!|tp|::should_invalidate_unknown_contents(true, false, true));
+    assert_true(!|tp|::should_invalidate_unknown_contents(true, true, false));
+}
+
+public machine test_cleanup_sequence_validation()
+    satisfies PsiSemanticsReplayTransferTests::run
+    crashes? Trap
+    terminates?
+{
+    let c0: |tp|::CleanupCallMeta = |tp|::CleanupCallMeta {
+        is_cleanup_owner: true,
+        edge_id: 7u64,
+        action_ordinal: 1u64,
+        has_missing_arg_contents: false
+    };
+    let c1: |tp|::CleanupCallMeta = |tp|::CleanupCallMeta {
+        is_cleanup_owner: true,
+        edge_id: 7u64,
+        action_ordinal: 3u64,
+        has_missing_arg_contents: false
+    };
+    let other_edge: |tp|::CleanupCallMeta = |tp|::CleanupCallMeta {
+        is_cleanup_owner: true,
+        edge_id: 9u64,
+        action_ordinal: 0u64,
+        has_missing_arg_contents: false
+    };
+    let pad: |tp|::CleanupCallMeta = |tp|::empty_cleanup_meta();
+
+    let good: [|tp|::CleanupCallMeta; 8] = [c0, c1, other_edge, pad, pad, pad, pad, pad];
+    let res_good: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(good, 3u64, 7u64);
+    assert_true(res_good.valid && res_good.applied_count == 2u64);
+
+    // Non-monotonic ordinal is rejected
+    let dup_ord: |tp|::CleanupCallMeta = |tp|::CleanupCallMeta {
+        is_cleanup_owner: true,
+        edge_id: 7u64,
+        action_ordinal: 1u64,
+        has_missing_arg_contents: false
+    };
+    let bad_ord: [|tp|::CleanupCallMeta; 8] = [c0, dup_ord, pad, pad, pad, pad, pad, pad];
+    let res_bad_ord: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(bad_ord, 2u64, 7u64);
+    assert_true(!res_bad_ord.valid);
+
+    // Missing argument contents is rejected
+    let missing_args: |tp|::CleanupCallMeta = |tp|::CleanupCallMeta {
+        is_cleanup_owner: true,
+        edge_id: 7u64,
+        action_ordinal: 2u64,
+        has_missing_arg_contents: true
+    };
+    let bad_args: [|tp|::CleanupCallMeta; 8] = [c0, missing_args, pad, pad, pad, pad, pad, pad];
+    let res_bad_args: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(bad_args, 2u64, 7u64);
+    assert_true(!res_bad_args.valid);
+}

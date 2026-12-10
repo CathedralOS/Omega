@@ -1,0 +1,8 @@
+use replay_transfer_test.omg as rttest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_replay_transfer" };
+    _ = builder.tests.group::<|rttest|::PsiSemanticsReplayTransferTests::run>();
+}
