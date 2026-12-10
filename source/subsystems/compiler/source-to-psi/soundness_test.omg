@@ -5,7 +5,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
-use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use driver/driver.omg as drv;
 
@@ -15,35 +15,74 @@ machine bind_checked_prov(
     prov: @mutable |ptab|::ProviderTable,
     bnd_name: @[u8],
     sat_name: @[u8]
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let b_id: u64 = find_decl_lit(src, prog, |arena|::DECL_BOUNDARY, bnd_name);
     let s_id: u64 = find_decl_lit(src, prog, |arena|::DECL_SATISFIES, sat_name);
     b_id > 0 && s_id > 0 && |arena|::bind_provider(prov, b_id, 0, 1, |arena|::PROV_CHECKED, s_id)
 }
 
-machine find_decl_lit(src: @[u8], prog: @|pops|::ProgramArena, want_kind: u8, lit: @[u8]) -> u64 terminates? {
+machine find_decl_lit(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    want_kind: u8,
+    lit: @[u8]
+) -> u64
+    terminates?
+{
     walk(src, prog, want_kind, lit, 1)
-    machine walk(src: @[u8], prog: @|pops|::ProgramArena, want_kind: u8, lit: @[u8], i: u64) -> u64 terminates? {
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        want_kind: u8,
+        lit: @[u8],
+        i: u64
+    ) -> u64
+        terminates?
+    {
         transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
             true -> step(src, prog, want_kind, lit, i),
             _ -> 0
         }
     }
-    machine step(src: @[u8], prog: @|pops|::ProgramArena, want_kind: u8, lit: @[u8], i: u64) -> u64
-    requires i < |arena|::MAX_DECLS terminates? {
+    machine step(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        want_kind: u8,
+        lit: @[u8],
+        i: u64
+    ) -> u64
+        requires i < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[i];
         transition d.kind == want_kind && lit_eq(src, d.name_start, d.name_len, lit) {
             true -> i,
             _ -> walk(src, prog, want_kind, lit, i + 1)
         }
     }
-    machine lit_eq(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
+    machine lit_eq(
+        src: @[u8],
+        s: u64,
+        l: u64,
+        lit: @[u8]
+    ) -> bool
+        terminates?
+    {
         transition l == lit.length && s <= src.length && l <= src.length - s {
             true -> cmp(src, s, lit, 0),
             _ -> false
         }
-        machine cmp(src: @[u8], s: u64, lit: @[u8], k: u64) -> bool
-        requires s <= src.length, lit.length <= src.length - s terminates? {
+        machine cmp(
+            src: @[u8],
+            s: u64,
+            lit: @[u8],
+            k: u64
+        ) -> bool
+            requires s <= src.length, lit.length <= src.length - s
+            terminates?
+        {
             transition {
                 k >= lit.length -> true,
                 src[s + k] == lit[k] -> cmp(src, s, lit, k + 1),
@@ -61,12 +100,19 @@ machine check_with_prov(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable prov: |ptab|::ProviderTable;
     |arena|::reset_providers(@mutable prov, 1);
-    |index|::scan_file(src, ts, prog)
-        && bind_checked_prov(src, prog, @mutable prov, bnd_name, sat_name)
-        && |drv|::check_loaded_program_prov(src, ts, prog, @prov, ir, cs)
+    |index|::scan_file(src, ts, prog) && bind_checked_prov(src, prog, @mutable prov, bnd_name, sat_name) && |drv|::check_loaded_program_prov(
+        src,
+        ts,
+        prog,
+        @prov,
+        ir,
+        cs
+    )
 }
 
 machine check_asm_back_jump(
@@ -74,11 +120,16 @@ machine check_asm_back_jump(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     |arena|::reset_program(prog);
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_UNIT;
-    ir.has_m18_ops = match in_asm { true -> 1, _ -> 0 };
+    ir.has_m18_ops = match in_asm {
+        true -> 1,
+        _ -> 0
+    };
     match in_asm {
         true -> {
             _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 2, src_tok: 0 }, 0);
@@ -103,13 +154,63 @@ machine check_transported_borrow_nll(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     |arena|::reset_program(prog);
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 1, field_count: 1 }, 0);
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_BORROW, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 2, field_count: 1 }, 0);
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_DATA_BASE + 1, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 3, field_count: 1 }, 0);
+    _ = |fir|::push_place(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_PARAM,
+            mutable_flag: 1,
+            copy_kind: |arena|::COPY_COPY,
+            lifetime_origin: 0,
+            type_id: |fir|::TY_U8,
+            elem_type: 0,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
+    _ = |fir|::push_place(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_LOCAL,
+            mutable_flag: 0,
+            copy_kind: |arena|::COPY_COPY,
+            lifetime_origin: 0,
+            type_id: |fir|::TY_BORROW,
+            elem_type: |fir|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 2,
+            field_count: 1
+        },
+        0
+    );
+    _ = |fir|::push_place(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_LOCAL,
+            mutable_flag: 0,
+            copy_kind: |arena|::COPY_COPY,
+            lifetime_origin: 0,
+            type_id: |fir|::TY_DATA_BASE + 1,
+            elem_type: 0,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 3,
+            field_count: 1
+        },
+        0
+    );
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_BORROW, def_inst: 1, src_tok: 1 }, 1);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BORROW, type_id: |fir|::TY_BORROW, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 1 }, 1);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_BORROW, dst: 2, arg0: 1, arg1: 0, imm: 0, src_tok: 2 }, 2);
@@ -136,7 +237,12 @@ machine check_transported_borrow_nll(
     |chk|::check_machine(prog, ir, cs) && cs.ok
 }
 
-machine pair_status(pos_ok: bool, neg_ok: bool) -> u8 terminates? {
+machine pair_status(
+    pos_ok: bool,
+    neg_ok: bool
+) -> u8
+    terminates?
+{
     transition {
         !pos_ok -> 1u8,
         neg_ok -> 2u8,
@@ -150,140 +256,542 @@ public machine check_soundness_case(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) -> u8 terminates? {
+) -> u8
+    terminates?
+{
     transition idx {
-        1u64 -> pair_status(
-            check_with_prov("boundary trait Required { machine get() -> i32 reaches none ensures result >= 0 && result <= 2; } Actual satisfies Required { machine get() -> i32 ensures result >= 0 && result <= 2 { 1 } } machine check_bound() -> i32 ensures result <= 2 { Required::get() }", "Required", "Actual", ts, prog, ir, cs),
-            check_with_prov("boundary trait Required { machine get() -> i32 reaches none ensures result >= 0 && result <= 2; } Actual satisfies Required { machine get() -> i32 ensures result >= 0 && result <= 2 { 1 } } machine check_bound() -> i32 ensures result == 1 { Required::get() }", "Required", "Actual", ts, prog, ir, cs)
-        ),
-        2u64 -> pair_status(
-            |drv|::check_source("data Value<T> [copy] requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) { case Integer(value: i32); case Boolean(value: bool); } machine extract<T>(v: Value<T>) -> T { match v { Value::Integer { value } -> value, Value::Boolean { value } -> value } } machine main() -> i32 { let n: Value<i32> = Value::Integer { value: 7 }; extract(n) }", ts, prog, ir, cs),
-            |drv|::check_source("data Value<T> [copy] requires ((self in Value::Integer) && T == i32) || (self in Value::Boolean) { case Integer(value: i32); case Boolean(value: bool); } machine extract<T>(v: Value<T>) -> T { match v { Value::Integer { value } -> value, Value::Boolean { value } -> value } } machine main() -> i32 { let n: Value<i32> = Value::Integer { value: 7 }; extract(n) }", ts, prog, ir, cs)
-        ),
-        3u64 -> pair_status(
-            |drv|::check_source("machine take_i32(x: @i32) -> i32 { $x } machine main() -> i32 { let a: i32 = 5; take_i32(@a) }", ts, prog, ir, cs),
-            |drv|::check_source("machine take_i32(x: @i32) -> i32 { $x } machine main() -> i32 { let a: u64 = 5; take_i32(@a) }", ts, prog, ir, cs)
-        ),
-        4u64 -> pair_status(
-            check_with_prov("boundary trait Source { machine source() -> u64 reaches none; } Good satisfies Source { machine source() -> u64 { 7u64 } } machine forwarded() -> u64 { Source::source() }", "Source", "Good", ts, prog, ir, cs),
-            check_with_prov("boundary trait Source { machine source() -> u64 reaches none; } Bad satisfies Source { machine source() -> u64 { forwarded() } } machine forwarded() -> u64 { Source::source() }", "Source", "Bad", ts, prog, ir, cs)
-        ),
-        5u64 -> pair_status(
-            |drv|::check_source("trait Bounded { machine value<const Units: u64>(input: u64) -> u64 reaches none requires input <= Units ensures result <= Units; } Selected satisfies Bounded { machine value<const Units: u64>(input: u64) -> u64 requires input <= Units ensures result <= Units { input } } machine selected<const Implementation: Bounded>() -> u64 ensures result <= 7 { Implementation::value::<7>(7) } machine main() -> u64 { selected::<Selected>() }", ts, prog, ir, cs),
-            |drv|::check_source("trait Bounded { machine value<const Units: u64>(input: u64) -> u64 reaches none requires true ensures result <= Units; } Selected satisfies Bounded { machine value<const Units: u64>(input: u64) -> u64 requires input <= Units ensures result <= Units { input } } machine selected<const Implementation: Bounded>() -> u64 ensures result <= 7 { Implementation::value::<7>(7) } machine main() -> u64 { selected::<Selected>() }", ts, prog, ir, cs)
-        ),
-        6u64 -> pair_status(
-            |drv|::check_source("machine f() -> u64 { 7u64 }", ts, prog, ir, cs),
-            |drv|::check_source("machine f() -> u64 { true }", ts, prog, ir, cs)
-        ),
-        7u64 -> pair_status(
-            |drv|::check_source("domain<T, const I: u64> T::Indexed<I>; trait IndexSemiring { machine + add(a: u64, b: u64) -> u64 reaches none; machine * multiply(a: u64, b: u64) -> u64 reaches none; machine distribute(a: u64, b: u64, c: u64) reaches none ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c)); } Canonical satisfies IndexSemiring { machine add(a: u64, b: u64) -> u64 ensures result == 3 { 3 } machine multiply(a: u64, b: u64) -> u64 ensures result == 3 { 3 } machine distribute(a: u64, b: u64, c: u64) ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c)) { let s: u64 = add(b, c); let l: u64 = multiply(a, s); let ab: u64 = multiply(a, b); let ac: u64 = multiply(a, c); let r: u64 = add(ab, ac); } } machine rearrange<const A: u64, const B: u64, const C: u64, const Algebra: IndexSemiring>(raw: i64) -> i64 { let source: i64 in Indexed<A * (B + C)> = raw as +Indexed<A * (B + C)>; let moved: i64 in Indexed<A * B + A * C> = source; moved as -Indexed<A * B + A * C> } machine main() -> i64 { rearrange::<2, 3, 4, Canonical>(41) }", ts, prog, ir, cs),
-            |drv|::check_source("domain<T, const I: u64> T::Indexed<I>; trait IndexSemiring { machine + add(a: u64, b: u64) -> u64 reaches none; machine * multiply(a: u64, b: u64) -> u64 reaches none; } Canonical satisfies IndexSemiring { machine add(a: u64, b: u64) -> u64 ensures result == 3 { 3 } machine multiply(a: u64, b: u64) -> u64 ensures result == 3 { 3 } } machine rearrange<const A: u64, const B: u64, const C: u64, const Algebra: IndexSemiring>(raw: i64) -> i64 { let source: i64 in Indexed<A * (B + C)> = raw as +Indexed<A * (B + C)>; let moved: i64 in Indexed<A * B + A * C> = source; moved as -Indexed<A * B + A * C> } machine main() -> i64 { rearrange::<2, 3, 4, Canonical>(41) }", ts, prog, ir, cs)
-        ),
-        9u64 -> pair_status(
-            |drv|::check_source("data Opt [copy] { case None; case Some(value: u64); } machine f() -> Opt { Opt::Some { value: 7u64 } }", ts, prog, ir, cs),
-            |drv|::check_source("data Opt [copy] { case None; case Some(value: u64); } machine f() -> Opt { Opt::Some { value: true } }", ts, prog, ir, cs)
-        ),
-        10u64 -> pair_status(
-            |drv|::check_source("const Bias: u64 = 1u64; data Padded<const Count: u64> = [u8; Count + Bias]; trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } } Selected<const Count: u64> satisfies Forward<Padded<Count>> {} machine carry(value: Padded<3u64>) -> [u8; 4] { Selected::<3u64>::forward::<17u64>(value) }", ts, prog, ir, cs),
-            |drv|::check_source("const Bias: u64 = 1u64; data Padded<const Count: u64> = [u8; Count + Bias]; trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } } Selected<const Count: u64> satisfies Forward<Padded<Count>> {} machine carry(value: Padded<3u64>) -> [u8; 4] { Selected::<4u64>::forward::<17u64>(value) }", ts, prog, ir, cs)
-        ),
-        11u64 -> pair_status(
-            |drv|::check_source("data Pair [copy] requires self.start >= 0 && self.start <= self.end { start: i32; end: i32; } machine restore(slot: @mutable u32, replacement: u32) ensures $slot == replacement { $slot = replacement; } machine inspect(pair: @mutable Pair) -> i32 { let formed: @mutable u32 = @mutable pair.start as @mutable u32; restore(formed, 5u32); pair.end = 10; pair.start }", ts, prog, ir, cs),
-            |drv|::check_source("data Pair [copy] requires self.start >= 0 && self.start <= self.end { start: i32; end: i32; } machine restore(slot: @mutable u32, replacement: u32) ensures $slot == replacement { $slot = replacement; } machine inspect(pair: @mutable Pair) -> i32 { let formed: @mutable u32 = @mutable pair.start as @mutable u32; restore(formed, 4294967295u32); pair.end = 10; pair.start }", ts, prog, ir, cs)
-        ),
-        12u64 -> pair_status(
-            |drv|::check_source("data Pair [copy] { a: u64; b: u64; } machine f(v: Pair) -> address { address_of(@v) }", ts, prog, ir, cs),
-            |drv|::check_source("data Pair [copy] { a: u64; b: u64; } machine f(v: Pair) -> address { address_of(v) }", ts, prog, ir, cs)
-        ),
-        13u64 -> pair_status(
-            |drv|::check_source("machine f() -> u8 { let a: [u8; 2] = [1, 2]; let b: [u8; 2] = [3, 4]; mutable cursor: @[u8] = @a[..]; cursor = @b[..]; cursor[0] }", ts, prog, ir, cs),
-            |drv|::check_source("machine f() -> u8 { let a: [u8; 2] = [1, 2]; mutable cursor: @[u8] = @a[..]; cursor[0] = 99; cursor[0] }", ts, prog, ir, cs)
-        ),
-        14u64 -> pair_status(
-            |drv|::check_source("data Value<T> [copy] requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) { case Integer(value: i32); case Boolean(value: bool); } machine extract_int<T>(v: Value<T>) -> T requires T == i32 { match v { Value::Integer { value } -> value } } machine main() -> i32 { let n: Value<i32> = Value::Integer { value: 7 }; extract_int(n) }", ts, prog, ir, cs),
-            |drv|::check_source("data Value<T> [copy] requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) { case Integer(value: i32); case Boolean(value: bool); } machine extract_int<T>(v: Value<T>) -> T { match v { Value::Integer { value } -> value } } machine main() -> i32 { let n: Value<i32> = Value::Integer { value: 7 }; extract_int(n) }", ts, prog, ir, cs)
-        ),
-        15u64 -> pair_status(
-            |drv|::check_source("data DoubleNonneg = machine(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0; machine lem(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0 {} machine run<L: DoubleNonneg>(v: i32) -> i32 requires v >= 0 && v <= 100 { L(v); v + v } machine main() -> i32 { run::<lem>(21) }", ts, prog, ir, cs),
-            |drv|::check_source("data DoubleNonneg = machine(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0; machine lem(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0 {} machine run<L: DoubleNonneg>(v: i32) -> i32 requires v >= 0 && v <= 100 { L(-1); v + v } machine main() -> i32 { run::<lem>(21) }", ts, prog, ir, cs)
-        ),
-        16u64 -> pair_status(
-            |drv|::check_source("machine admit_lt(v: f64) -> f64 requires v < 10.0 { v } machine main() -> f64 { admit_lt(5.0) }", ts, prog, ir, cs),
-            |drv|::check_source("machine admit_lt(v: f64) -> f64 requires v < 10.0 { v } machine main() -> f64 { admit_lt(15.0) }", ts, prog, ir, cs)
-        ),
-        17u64 -> pair_status(
-            |drv|::check_source("machine copy_arr(src: @[u8; 4], dst: @mutable [u8; 4]) { $dst = $src; } machine main() -> u8 { let a: [u8; 4] = [1, 2, 3, 4]; mutable b: [u8; 4] = [0, 0, 0, 0]; copy_arr(@a, @mutable b); b[0] }", ts, prog, ir, cs),
-            |drv|::check_source("machine copy_arr(src: @[u8; 4], dst: @[u8; 4]) { $dst = $src; } machine main() -> u8 { let a: [u8; 4] = [1, 2, 3, 4]; let b: [u8; 4] = [0, 0, 0, 0]; copy_arr(@a, @b); b[0] }", ts, prog, ir, cs)
-        ),
-        18u64 -> pair_status(
-            |drv|::check_source("data P [copy] requires ((self in P::A) && (self.v >= 40 && self.v <= 80)) || ((self in P::B) && (self.v >= 40 && self.v <= 80)) || ((self in P::C) && (self.v >= 40 && self.v <= 80)) || ((self in P::D) && (self.v >= 40 && self.v <= 80)) { case A(v: u64); case B(v: u64); case C(v: u64); case D(v: u64); } machine extract(p: P) -> u64 ensures result >= 40 && result <= 80 { transition p { P::A { v } -> v, P::B { v } -> v, P::C { v } -> v, P::D { v } -> v } }", ts, prog, ir, cs),
-            |drv|::check_source("data P [copy] requires ((self in P::A) && (self.v >= 40 && self.v <= 80)) || ((self in P::B) && (self.v >= 40 && self.v <= 80)) || ((self in P::C) && (self.v >= 40 && self.v <= 80)) || ((self in P::D) && (self.v >= 40 && self.v <= 90)) { case A(v: u64); case B(v: u64); case C(v: u64); case D(v: u64); } machine extract(p: P) -> u64 ensures result >= 40 && result <= 80 { transition p { P::A { v } -> v, P::B { v } -> v, P::C { v } -> v, P::D { v } -> v } }", ts, prog, ir, cs)
-        ),
-        19u64 -> pair_status(
-            |drv|::check_source("machine rt(bits: u32) -> u32 requires bits >= 5u32 ensures result == bits && result >= 5u32 { let view: @f32 = @bits as @f32; let value: f32 = $view; let back: @u32 = @value as @u32; $back }", ts, prog, ir, cs),
-            |drv|::check_source("machine rt(bits: u32) -> u32 requires bits >= 5u32 ensures result == 0u32 { let view: @f32 = @bits as @f32; let value: f32 = $view; let back: @u32 = @value as @u32; $back }", ts, prog, ir, cs)
-        ),
-        20u64 -> pair_status(
-            |drv|::check_source("machine is_nan(value: f32) -> bool ensures (result && value != value) || (!result && value == value) { value != value }", ts, prog, ir, cs),
-            |drv|::check_source("machine is_nan(value: f32) -> bool ensures (result && value != value) || (!result && value == value) { value == value }", ts, prog, ir, cs)
-        ),
-        21u64 -> pair_status(
-            |drv|::check_source("data Interval [copy] requires (self in Interval::Empty) || ((self in Interval::Point) && (self.lo == self.hi)) { case Empty; case Point(lo: u64, hi: u64); } machine width(iv: Interval) -> u64 { transition iv { Interval::Point { lo, hi } -> (hi - lo), Interval::Empty -> 0 } }", ts, prog, ir, cs),
-            |drv|::check_source("data Interval [copy] requires (self in Interval::Empty) || (self in Interval::Point) { case Empty; case Point(lo: u64, hi: u64); } machine width(iv: Interval) -> u64 { transition iv { Interval::Point { lo, hi } -> (hi - lo), Interval::Empty -> 0 } }", ts, prog, ir, cs)
-        ),
-        22u64 -> pair_status(
-            |drv|::check_source("data ByteParcel [copy] requires (self in ByteParcel::Empty) || ((self in ByteParcel::Byte) && self.value >= 0 && self.value <= 255) { case Empty; case Byte(value: i32); } machine consume(p: ByteParcel) -> i32 { transition p { ByteParcel::Byte { value } -> (255 - value), ByteParcel::Empty -> (-1) } }", ts, prog, ir, cs),
-            |drv|::check_source("data ByteParcel [copy] requires (self in ByteParcel::Empty) || ((self in ByteParcel::Byte) && self.value >= 0) { case Empty; case Byte(value: i32); } machine consume(p: ByteParcel) -> i32 ensures result >= 0 { transition p { ByteParcel::Byte { value } -> (255 - value), ByteParcel::Empty -> 0 } }", ts, prog, ir, cs)
-        ),
-        23u64 -> pair_status(
-            check_with_prov("data Handler = machine(x: u32) -> u32 requires x < 100 reaches none; boundary trait Runner { machine run(f: Handler, x: u32) -> u32 requires x < 100 reaches none invokes f; } CallingRunner satisfies Runner { machine run(f: Handler, x: u32) -> u32 requires x < 100 invokes f { f(x) } } machine bump(x: u32) -> u32 requires x < 100 { x + 1 } machine main() -> u32 reaches Runner invokes Runner { Runner::run(bump, 41) }", "Runner", "CallingRunner", ts, prog, ir, cs),
-            check_with_prov("data Handler = machine(x: u32) -> u32 requires x < 100 reaches none; boundary trait Runner { machine run(f: Handler, x: u32) -> u32 requires x < 100 reaches none; } CallingRunner satisfies Runner { machine run(f: Handler, x: u32) -> u32 requires x < 100 { f(x) } } machine bump(x: u32) -> u32 requires x < 100 { x + 1 } machine main() -> u32 reaches Runner invokes Runner { Runner::run(bump, 41) }", "Runner", "CallingRunner", ts, prog, ir, cs)
-        ),
-        24u64 -> pair_status(
-            check_asm_back_jump(true, prog, ir, cs),
-            check_asm_back_jump(false, prog, ir, cs)
-        ),
-        25u64 -> pair_status(
-            |drv|::check_source("machine mk(x: i32) -> f64 { x as f64 } machine ok(a: i32) -> bool ensures result { let x: f64 = mk(a); x == x || x != x }", ts, prog, ir, cs),
-            |drv|::check_source("machine mk(x: i32) -> f64 { x as f64 } machine bad(a: i32, b: i32) -> bool ensures result { mk(a) == mk(b) }", ts, prog, ir, cs)
-        ),
-        26u64 -> pair_status(
-            |drv|::check_source("data Counter [copy] requires self.value <= 60 { value: i32; } machine produce(r: i32) -> Counter requires r <= 60 { mutable c: Counter = Counter { value: 0 }; c.value = 61; c.value = r; c }", ts, prog, ir, cs),
-            |drv|::check_source("data Counter [copy] requires self.value <= 60 { value: i32; } machine produce() -> Counter { mutable c: Counter = Counter { value: 0 }; c.value = 61; c }", ts, prog, ir, cs)
-        ),
-        27u64 -> pair_status(
-            |drv|::check_source("data Cell [copy] { value: i32; } data Counter [copy] requires self.cell.value <= 60 { cell: Cell; } machine produce(r: i32) -> Counter requires r <= 60 { mutable c: Counter = Counter { cell: Cell { value: 0 } }; c.cell.value = 61; c.cell.value = r; c }", ts, prog, ir, cs),
-            |drv|::check_source("data Cell [copy] { value: i32; } data Counter [copy] requires self.cell.value <= 60 { cell: Cell; } machine produce() -> Counter { mutable c: Counter = Counter { cell: Cell { value: 0 } }; c.cell.value = 61; c }", ts, prog, ir, cs)
-        ),
-        28u64 -> pair_status(
-            |drv|::check_source("data Row [copy] { cells: [u64; 4]; } machine run(r: Row) -> u64 requires r.cells[2] <= 80 { 80u64 - r.cells[2] } machine caller(row: Row) -> u64 { transition row.cells[2] <= 80 { true -> run(row), _ -> 0u64 } }", ts, prog, ir, cs),
-            |drv|::check_source("data Row [copy] { cells: [u64; 4]; } machine run(r: Row) -> u64 requires r.cells[2] <= 80 { 80u64 - r.cells[2] } machine caller(row: Row) -> u64 { transition row.cells[2] <= 90 { true -> run(row), _ -> 0u64 } }", ts, prog, ir, cs)
-        ),
-        29u64 -> pair_status(
-            |drv|::check_source("machine accept_pair(left: i64, right: i64) requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right) {} machine forward_pair(left: i64, right: i64) requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right) { accept_pair(left, right); }", ts, prog, ir, cs),
-            |drv|::check_source("machine accept_pair(left: i64, right: i64) requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right) + 1 {} machine forward_pair(left: i64, right: i64) requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right) { accept_pair(left, right); }", ts, prog, ir, cs)
-        ),
-        30u64 -> pair_status(
-            check_transported_borrow_nll(false, prog, ir, cs),
-            check_transported_borrow_nll(true, prog, ir, cs)
-        ),
-        31u64 -> pair_status(
-            |drv|::check_source("machine run(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mutable output: u32 = 99; asm clobbers rax, rflags { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz loop; transition -> done; } asm machine done requires eax == 0 ensures output == 0 { mov output, eax } } output }", ts, prog, ir, cs),
-            |drv|::check_source("machine run(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mutable output: u32 = 99; asm clobbers rax, rflags { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz loop; transition -> done; } asm machine done requires eax == 1 ensures output == 0 { mov output, eax } } output }", ts, prog, ir, cs)
-        ),
-        32u64 -> pair_status(
-            |drv|::check_source("data Req<'b> { out: @'b mutable [u8]; } machine emit<'b>(r: Req<'b>) requires r.out.length >= 3u64 { r.out[0u64] = 1u8; } machine run<'b>(r: Req<'b>) { transition r.out.length >= 3u64 { true -> emit(r), _ -> {} } }", ts, prog, ir, cs),
-            |drv|::check_source("data Req<'b> { out: @'b mutable [u8]; } machine emit<'b>(r: Req<'b>) requires r.out.length >= 3u64 { r.out[0u64] = 1u8; } machine run<'b>(r: Req<'b>) { transition r.out.length >= 2u64 { true -> emit(r), _ -> {} } }", ts, prog, ir, cs)
-        ),
-        33u64 -> pair_status(
-            |drv|::check_source("machine mk<'a>(arr: @'a mutable [u64; 3]) -> @'a mutable [u64] ensures result.length == 3 { @mutable arr[..] } machine use_sl(v: @mutable [u64]) -> u64 requires v.length >= 2 { v[1] = 45u64; v.length - 2u64 } machine main() -> u64 { mutable a: [u64; 3] = [1, 2, 3]; use_sl(mk(@mutable a)) }", ts, prog, ir, cs),
-            |drv|::check_source("machine mk<'a>(arr: @'a mutable [u64; 1]) -> @'a mutable [u64] ensures result.length == 1 { @mutable arr[..] } machine use_sl(v: @mutable [u64]) -> u64 requires v.length >= 2 { v[1] = 45u64; v.length - 2u64 } machine main() -> u64 { mutable a: [u64; 1] = [1]; use_sl(mk(@mutable a)) }", ts, prog, ir, cs)
-        ),
-        34u64 -> pair_status(
-            |drv|::check_source("machine main() -> u8 { mutable backing: [u8; 1] = [19]; let windows: [@mutable [u8]; 1] = [@mutable backing[..]]; windows[0][0] }", ts, prog, ir, cs),
-            |drv|::check_source("machine main() -> u8 { mutable backing: [u8; 1] = [19]; let windows: [@mutable [u8]; 1] = [@mutable backing[..]]; windows[0][1] }", ts, prog, ir, cs)
-        ),
+        1u64 ->
+            pair_status(
+                check_with_prov(
+                    "boundary trait Required { machine get() -> i32 reaches none ensures result >= 0 && result <= 2; } Actual satisfies Required { machine get() -> i32 ensures result >= 0 && result <= 2 { 1 } } machine check_bound() -> i32 ensures result <= 2 { Required::get() }",
+                    "Required",
+                    "Actual",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                check_with_prov(
+                    "boundary trait Required { machine get() -> i32 reaches none ensures result >= 0 && result <= 2; } Actual satisfies Required { machine get() -> i32 ensures result >= 0 && result <= 2 { 1 } } machine check_bound() -> i32 ensures result == 1 { Required::get() }",
+                    "Required",
+                    "Actual",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        2u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data Value<T> [copy] requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) { case Integer(value: i32); case Boolean(value: bool); } machine extract<T>(v: Value<T>) -> T { match v { Value::Integer { value } -> value, Value::Boolean { value } -> value } } machine main() -> i32 { let n: Value<i32> = Value::Integer { value: 7 }; extract(n) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data Value<T> [copy] requires ((self in Value::Integer) && T == i32) || (self in Value::Boolean) { case Integer(value: i32); case Boolean(value: bool); } machine extract<T>(v: Value<T>) -> T { match v { Value::Integer { value } -> value, Value::Boolean { value } -> value } } machine main() -> i32 { let n: Value<i32> = Value::Integer { value: 7 }; extract(n) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        3u64 ->
+            pair_status(
+                |drv|::check_source("machine take_i32(x: @i32) -> i32 { $x } machine main() -> i32 { let a: i32 = 5; take_i32(@a) }", ts, prog, ir, cs),
+                |drv|::check_source("machine take_i32(x: @i32) -> i32 { $x } machine main() -> i32 { let a: u64 = 5; take_i32(@a) }", ts, prog, ir, cs)
+            ),
+        4u64 ->
+            pair_status(
+                check_with_prov(
+                    "boundary trait Source { machine source() -> u64 reaches none; } Good satisfies Source { machine source() -> u64 { 7u64 } } machine forwarded() -> u64 { Source::source() }",
+                    "Source",
+                    "Good",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                check_with_prov(
+                    "boundary trait Source { machine source() -> u64 reaches none; } Bad satisfies Source { machine source() -> u64 { forwarded() } } machine forwarded() -> u64 { Source::source() }",
+                    "Source",
+                    "Bad",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        5u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "trait Bounded { machine value<const Units: u64>(input: u64) -> u64 reaches none requires input <= Units ensures result <= Units; } Selected satisfies Bounded { machine value<const Units: u64>(input: u64) -> u64 requires input <= Units ensures result <= Units { input } } machine selected<const Implementation: Bounded>() -> u64 ensures result <= 7 { Implementation::value::<7>(7) } machine main() -> u64 { selected::<Selected>() }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "trait Bounded { machine value<const Units: u64>(input: u64) -> u64 reaches none requires true ensures result <= Units; } Selected satisfies Bounded { machine value<const Units: u64>(input: u64) -> u64 requires input <= Units ensures result <= Units { input } } machine selected<const Implementation: Bounded>() -> u64 ensures result <= 7 { Implementation::value::<7>(7) } machine main() -> u64 { selected::<Selected>() }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        6u64 ->
+            pair_status(
+                |drv|::check_source("machine f() -> u64 { 7u64 }", ts, prog, ir, cs),
+                |drv|::check_source("machine f() -> u64 { true }", ts, prog, ir, cs)
+            ),
+        7u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "domain<T, const I: u64> T::Indexed<I>; trait IndexSemiring { machine + add(a: u64, b: u64) -> u64 reaches none; machine * multiply(a: u64, b: u64) -> u64 reaches none; machine distribute(a: u64, b: u64, c: u64) reaches none ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c)); } Canonical satisfies IndexSemiring { machine add(a: u64, b: u64) -> u64 ensures result == 3 { 3 } machine multiply(a: u64, b: u64) -> u64 ensures result == 3 { 3 } machine distribute(a: u64, b: u64, c: u64) ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c)) { let s: u64 = add(b, c); let l: u64 = multiply(a, s); let ab: u64 = multiply(a, b); let ac: u64 = multiply(a, c); let r: u64 = add(ab, ac); } } machine rearrange<const A: u64, const B: u64, const C: u64, const Algebra: IndexSemiring>(raw: i64) -> i64 { let source: i64 in Indexed<A * (B + C)> = raw as +Indexed<A * (B + C)>; let moved: i64 in Indexed<A * B + A * C> = source; moved as -Indexed<A * B + A * C> } machine main() -> i64 { rearrange::<2, 3, 4, Canonical>(41) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "domain<T, const I: u64> T::Indexed<I>; trait IndexSemiring { machine + add(a: u64, b: u64) -> u64 reaches none; machine * multiply(a: u64, b: u64) -> u64 reaches none; } Canonical satisfies IndexSemiring { machine add(a: u64, b: u64) -> u64 ensures result == 3 { 3 } machine multiply(a: u64, b: u64) -> u64 ensures result == 3 { 3 } } machine rearrange<const A: u64, const B: u64, const C: u64, const Algebra: IndexSemiring>(raw: i64) -> i64 { let source: i64 in Indexed<A * (B + C)> = raw as +Indexed<A * (B + C)>; let moved: i64 in Indexed<A * B + A * C> = source; moved as -Indexed<A * B + A * C> } machine main() -> i64 { rearrange::<2, 3, 4, Canonical>(41) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        9u64 ->
+            pair_status(
+                |drv|::check_source("data Opt [copy] { case None; case Some(value: u64); } machine f() -> Opt { Opt::Some { value: 7u64 } }", ts, prog, ir, cs),
+                |drv|::check_source("data Opt [copy] { case None; case Some(value: u64); } machine f() -> Opt { Opt::Some { value: true } }", ts, prog, ir, cs)
+            ),
+        10u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "const Bias: u64 = 1u64; data Padded<const Count: u64> = [u8; Count + Bias]; trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } } Selected<const Count: u64> satisfies Forward<Padded<Count>> {} machine carry(value: Padded<3u64>) -> [u8; 4] { Selected::<3u64>::forward::<17u64>(value) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "const Bias: u64 = 1u64; data Padded<const Count: u64> = [u8; Count + Bias]; trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } } Selected<const Count: u64> satisfies Forward<Padded<Count>> {} machine carry(value: Padded<3u64>) -> [u8; 4] { Selected::<4u64>::forward::<17u64>(value) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        11u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data Pair [copy] requires self.start >= 0 && self.start <= self.end { start: i32; end: i32; } machine restore(slot: @mutable u32, replacement: u32) ensures $slot == replacement { $slot = replacement; } machine inspect(pair: @mutable Pair) -> i32 { let formed: @mutable u32 = @mutable pair.start as @mutable u32; restore(formed, 5u32); pair.end = 10; pair.start }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data Pair [copy] requires self.start >= 0 && self.start <= self.end { start: i32; end: i32; } machine restore(slot: @mutable u32, replacement: u32) ensures $slot == replacement { $slot = replacement; } machine inspect(pair: @mutable Pair) -> i32 { let formed: @mutable u32 = @mutable pair.start as @mutable u32; restore(formed, 4294967295u32); pair.end = 10; pair.start }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        12u64 ->
+            pair_status(
+                |drv|::check_source("data Pair [copy] { a: u64; b: u64; } machine f(v: Pair) -> address { address_of(@v) }", ts, prog, ir, cs),
+                |drv|::check_source("data Pair [copy] { a: u64; b: u64; } machine f(v: Pair) -> address { address_of(v) }", ts, prog, ir, cs)
+            ),
+        13u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "machine f() -> u8 { let a: [u8; 2] = [1, 2]; let b: [u8; 2] = [3, 4]; mutable cursor: @[u8] = @a[..]; cursor = @b[..]; cursor[0] }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "machine f() -> u8 { let a: [u8; 2] = [1, 2]; mutable cursor: @[u8] = @a[..]; cursor[0] = 99; cursor[0] }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        14u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data Value<T> [copy] requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) { case Integer(value: i32); case Boolean(value: bool); } machine extract_int<T>(v: Value<T>) -> T requires T == i32 { match v { Value::Integer { value } -> value } } machine main() -> i32 { let n: Value<i32> = Value::Integer { value: 7 }; extract_int(n) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data Value<T> [copy] requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) { case Integer(value: i32); case Boolean(value: bool); } machine extract_int<T>(v: Value<T>) -> T { match v { Value::Integer { value } -> value } } machine main() -> i32 { let n: Value<i32> = Value::Integer { value: 7 }; extract_int(n) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        15u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data DoubleNonneg = machine(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0; machine lem(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0 {} machine run<L: DoubleNonneg>(v: i32) -> i32 requires v >= 0 && v <= 100 { L(v); v + v } machine main() -> i32 { run::<lem>(21) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data DoubleNonneg = machine(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0; machine lem(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0 {} machine run<L: DoubleNonneg>(v: i32) -> i32 requires v >= 0 && v <= 100 { L(-1); v + v } machine main() -> i32 { run::<lem>(21) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        16u64 ->
+            pair_status(
+                |drv|::check_source("machine admit_lt(v: f64) -> f64 requires v < 10.0 { v } machine main() -> f64 { admit_lt(5.0) }", ts, prog, ir, cs),
+                |drv|::check_source("machine admit_lt(v: f64) -> f64 requires v < 10.0 { v } machine main() -> f64 { admit_lt(15.0) }", ts, prog, ir, cs)
+            ),
+        17u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "machine copy_arr(src: @[u8; 4], dst: @mutable [u8; 4]) { $dst = $src; } machine main() -> u8 { let a: [u8; 4] = [1, 2, 3, 4]; mutable b: [u8; 4] = [0, 0, 0, 0]; copy_arr(@a, @mutable b); b[0] }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "machine copy_arr(src: @[u8; 4], dst: @[u8; 4]) { $dst = $src; } machine main() -> u8 { let a: [u8; 4] = [1, 2, 3, 4]; let b: [u8; 4] = [0, 0, 0, 0]; copy_arr(@a, @b); b[0] }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        18u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data P [copy] requires ((self in P::A) && (self.v >= 40 && self.v <= 80)) || ((self in P::B) && (self.v >= 40 && self.v <= 80)) || ((self in P::C) && (self.v >= 40 && self.v <= 80)) || ((self in P::D) && (self.v >= 40 && self.v <= 80)) { case A(v: u64); case B(v: u64); case C(v: u64); case D(v: u64); } machine extract(p: P) -> u64 ensures result >= 40 && result <= 80 { transition p { P::A { v } -> v, P::B { v } -> v, P::C { v } -> v, P::D { v } -> v } }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data P [copy] requires ((self in P::A) && (self.v >= 40 && self.v <= 80)) || ((self in P::B) && (self.v >= 40 && self.v <= 80)) || ((self in P::C) && (self.v >= 40 && self.v <= 80)) || ((self in P::D) && (self.v >= 40 && self.v <= 90)) { case A(v: u64); case B(v: u64); case C(v: u64); case D(v: u64); } machine extract(p: P) -> u64 ensures result >= 40 && result <= 80 { transition p { P::A { v } -> v, P::B { v } -> v, P::C { v } -> v, P::D { v } -> v } }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        19u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "machine rt(bits: u32) -> u32 requires bits >= 5u32 ensures result == bits && result >= 5u32 { let view: @f32 = @bits as @f32; let value: f32 = $view; let back: @u32 = @value as @u32; $back }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "machine rt(bits: u32) -> u32 requires bits >= 5u32 ensures result == 0u32 { let view: @f32 = @bits as @f32; let value: f32 = $view; let back: @u32 = @value as @u32; $back }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        20u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "machine is_nan(value: f32) -> bool ensures (result && value != value) || (!result && value == value) { value != value }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "machine is_nan(value: f32) -> bool ensures (result && value != value) || (!result && value == value) { value == value }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        21u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data Interval [copy] requires (self in Interval::Empty) || ((self in Interval::Point) && (self.lo == self.hi)) { case Empty; case Point(lo: u64, hi: u64); } machine width(iv: Interval) -> u64 { transition iv { Interval::Point { lo, hi } -> (hi - lo), Interval::Empty -> 0 } }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data Interval [copy] requires (self in Interval::Empty) || (self in Interval::Point) { case Empty; case Point(lo: u64, hi: u64); } machine width(iv: Interval) -> u64 { transition iv { Interval::Point { lo, hi } -> (hi - lo), Interval::Empty -> 0 } }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        22u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data ByteParcel [copy] requires (self in ByteParcel::Empty) || ((self in ByteParcel::Byte) && self.value >= 0 && self.value <= 255) { case Empty; case Byte(value: i32); } machine consume(p: ByteParcel) -> i32 { transition p { ByteParcel::Byte { value } -> (255 - value), ByteParcel::Empty -> (-1) } }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data ByteParcel [copy] requires (self in ByteParcel::Empty) || ((self in ByteParcel::Byte) && self.value >= 0) { case Empty; case Byte(value: i32); } machine consume(p: ByteParcel) -> i32 ensures result >= 0 { transition p { ByteParcel::Byte { value } -> (255 - value), ByteParcel::Empty -> 0 } }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        23u64 ->
+            pair_status(
+                check_with_prov(
+                    "data Handler = machine(x: u32) -> u32 requires x < 100 reaches none; boundary trait Runner { machine run(f: Handler, x: u32) -> u32 requires x < 100 reaches none invokes f; } CallingRunner satisfies Runner { machine run(f: Handler, x: u32) -> u32 requires x < 100 invokes f { f(x) } } machine bump(x: u32) -> u32 requires x < 100 { x + 1 } machine main() -> u32 reaches Runner invokes Runner { Runner::run(bump, 41) }",
+                    "Runner",
+                    "CallingRunner",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                check_with_prov(
+                    "data Handler = machine(x: u32) -> u32 requires x < 100 reaches none; boundary trait Runner { machine run(f: Handler, x: u32) -> u32 requires x < 100 reaches none; } CallingRunner satisfies Runner { machine run(f: Handler, x: u32) -> u32 requires x < 100 { f(x) } } machine bump(x: u32) -> u32 requires x < 100 { x + 1 } machine main() -> u32 reaches Runner invokes Runner { Runner::run(bump, 41) }",
+                    "Runner",
+                    "CallingRunner",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        24u64 -> pair_status(check_asm_back_jump(true, prog, ir, cs), check_asm_back_jump(false, prog, ir, cs)),
+        25u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "machine mk(x: i32) -> f64 { x as f64 } machine ok(a: i32) -> bool ensures result { let x: f64 = mk(a); x == x || x != x }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "machine mk(x: i32) -> f64 { x as f64 } machine bad(a: i32, b: i32) -> bool ensures result { mk(a) == mk(b) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        26u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data Counter [copy] requires self.value <= 60 { value: i32; } machine produce(r: i32) -> Counter requires r <= 60 { mutable c: Counter = Counter { value: 0 }; c.value = 61; c.value = r; c }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data Counter [copy] requires self.value <= 60 { value: i32; } machine produce() -> Counter { mutable c: Counter = Counter { value: 0 }; c.value = 61; c }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        27u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data Cell [copy] { value: i32; } data Counter [copy] requires self.cell.value <= 60 { cell: Cell; } machine produce(r: i32) -> Counter requires r <= 60 { mutable c: Counter = Counter { cell: Cell { value: 0 } }; c.cell.value = 61; c.cell.value = r; c }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data Cell [copy] { value: i32; } data Counter [copy] requires self.cell.value <= 60 { cell: Cell; } machine produce() -> Counter { mutable c: Counter = Counter { cell: Cell { value: 0 } }; c.cell.value = 61; c }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        28u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data Row [copy] { cells: [u64; 4]; } machine run(r: Row) -> u64 requires r.cells[2] <= 80 { 80u64 - r.cells[2] } machine caller(row: Row) -> u64 { transition row.cells[2] <= 80 { true -> run(row), _ -> 0u64 } }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data Row [copy] { cells: [u64; 4]; } machine run(r: Row) -> u64 requires r.cells[2] <= 80 { 80u64 - r.cells[2] } machine caller(row: Row) -> u64 { transition row.cells[2] <= 90 { true -> run(row), _ -> 0u64 } }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        29u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "machine accept_pair(left: i64, right: i64) requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right) {} machine forward_pair(left: i64, right: i64) requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right) { accept_pair(left, right); }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "machine accept_pair(left: i64, right: i64) requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right) + 1 {} machine forward_pair(left: i64, right: i64) requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right) { accept_pair(left, right); }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        30u64 -> pair_status(check_transported_borrow_nll(false, prog, ir, cs), check_transported_borrow_nll(true, prog, ir, cs)),
+        31u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "machine run(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mutable output: u32 = 99; asm clobbers rax, rflags { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz loop; transition -> done; } asm machine done requires eax == 0 ensures output == 0 { mov output, eax } } output }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "machine run(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mutable output: u32 = 99; asm clobbers rax, rflags { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz loop; transition -> done; } asm machine done requires eax == 1 ensures output == 0 { mov output, eax } } output }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        32u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data Req<'b> { out: @'b mutable [u8]; } machine emit<'b>(r: Req<'b>) requires r.out.length >= 3u64 { r.out[0u64] = 1u8; } machine run<'b>(r: Req<'b>) { transition r.out.length >= 3u64 { true -> emit(r), _ -> {} } }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data Req<'b> { out: @'b mutable [u8]; } machine emit<'b>(r: Req<'b>) requires r.out.length >= 3u64 { r.out[0u64] = 1u8; } machine run<'b>(r: Req<'b>) { transition r.out.length >= 2u64 { true -> emit(r), _ -> {} } }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        33u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "machine mk<'a>(arr: @'a mutable [u64; 3]) -> @'a mutable [u64] ensures result.length == 3 { @mutable arr[..] } machine use_sl(v: @mutable [u64]) -> u64 requires v.length >= 2 { v[1] = 45u64; v.length - 2u64 } machine main() -> u64 { mutable a: [u64; 3] = [1, 2, 3]; use_sl(mk(@mutable a)) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "machine mk<'a>(arr: @'a mutable [u64; 1]) -> @'a mutable [u64] ensures result.length == 1 { @mutable arr[..] } machine use_sl(v: @mutable [u64]) -> u64 requires v.length >= 2 { v[1] = 45u64; v.length - 2u64 } machine main() -> u64 { mutable a: [u64; 1] = [1]; use_sl(mk(@mutable a)) }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        34u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "machine main() -> u8 { mutable backing: [u8; 1] = [19]; let windows: [@mutable [u8]; 1] = [@mutable backing[..]]; windows[0][0] }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "machine main() -> u8 { mutable backing: [u8; 1] = [19]; let windows: [@mutable [u8]; 1] = [@mutable backing[..]]; windows[0][1] }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        35u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data Frame<'b> { out: @'b mutable [u8]; } data Res<'b> { case Ok(value: Frame<'b>); case Err(out: @'b mutable [u8]); } machine try_enc<'b>(out: @'b mutable [u8]) -> Res<'b> ensures out.length < 3u64 || ((result in Res::Ok) && result.value.out.length >= 3u64 && result.value.out[0u64] == 165u8 && result.value.out[2u64] == 42u8) { transition out.length >= 3u64 { true -> emit(out), false -> Res::Err { out: out } } machine emit(out: @'b mutable [u8]) -> Res<'b> requires out.length >= 3u64 ensures (result in Res::Ok) && result.value.out.length >= 3u64 && result.value.out[0u64] == 165u8 && result.value.out[2u64] == 42u8 { out[0u64] = 165u8; out[2u64] = 42u8; Res::Ok { value: Frame { out: out } } } }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data Frame<'b> { out: @'b mutable [u8]; } data Res<'b> { case Ok(value: Frame<'b>); case Err(out: @'b mutable [u8]); } machine try_enc<'b>(out: @'b mutable [u8]) -> Res<'b> ensures out.length < 3u64 || ((result in Res::Ok) && result.value.out.length >= 2u64 && result.value.out[2u64] == 42u8) { transition out.length >= 3u64 { true -> emit(out), false -> Res::Err { out: out } } machine emit(out: @'b mutable [u8]) -> Res<'b> requires out.length >= 3u64 ensures (result in Res::Ok) && result.value.out.length >= 3u64 && result.value.out[2u64] == 42u8 { out[2u64] = 42u8; Res::Ok { value: Frame { out: out } } } }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        36u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "data Tallies [copy] requires self.values[0] >= 0 && self.values[0] <= 16, self.values[1] >= 0 && self.values[1] <= 16, self.values[2] >= 0 && self.values[2] <= 16, self.values[3] >= 0 && self.values[3] <= 16 { values: [i32; 4]; } machine observe(t: @Tallies, i: u64) -> i32 requires i < 4 ensures result >= 0 && result <= 16 { t.values[i] }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "data Tallies [copy] requires self.values[0] >= 0 && self.values[0] <= 16, self.values[1] >= 0 && self.values[1] <= 16, self.values[2] >= 0 && self.values[2] <= 16 { values: [i32; 4]; } machine observe(t: @Tallies, i: u64) -> i32 requires i < 4 ensures result >= 0 && result <= 16 { t.values[i] }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
+        37u64 ->
+            pair_status(
+                |drv|::check_source(
+                    "domain [u16; 4]::ZeroTail requires self[3] == 0; machine consume(v: [u16; 4] in ZeroTail) -> u16 { 65535u16 + (v as -ZeroTail)[3] }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                ),
+                |drv|::check_source(
+                    "domain [u16; 4]::ZeroTail requires self[3] == 0; machine consume(v: [u16; 4] in ZeroTail) -> u16 { 65535u16 + (v as -ZeroTail)[2] }",
+                    ts,
+                    prog,
+                    ir,
+                    cs
+                )
+            ),
         _ -> 0u8
     }
 }
@@ -293,7 +801,9 @@ public machine run_all_soundness_diag(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) -> u64 terminates? {
+) -> u64
+    terminates?
+{
     transition {
         check_soundness_case(1u64, ts, prog, ir, cs) != 0u8 -> 901u64,
         check_soundness_case(2u64, ts, prog, ir, cs) != 0u8 -> 902u64,
@@ -328,6 +838,9 @@ public machine run_all_soundness_diag(
         check_soundness_case(32u64, ts, prog, ir, cs) != 0u8 -> 932u64,
         check_soundness_case(33u64, ts, prog, ir, cs) != 0u8 -> 933u64,
         check_soundness_case(34u64, ts, prog, ir, cs) != 0u8 -> 934u64,
+        check_soundness_case(35u64, ts, prog, ir, cs) != 0u8 -> 935u64,
+        check_soundness_case(36u64, ts, prog, ir, cs) != 0u8 -> 936u64,
+        check_soundness_case(37u64, ts, prog, ir, cs) != 0u8 -> 937u64,
         _ -> 0u64
     }
 }
@@ -338,7 +851,9 @@ public trait SoundnessTests {
         prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data SoundnessTestFn = machine(
@@ -349,8 +864,8 @@ public data SoundnessTestFn = machine(
 ) crashes? Trap terminates?;
 
 public machine with_soundness_arenas<const Test: SoundnessTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
@@ -359,13 +874,20 @@ terminates?
     Test(@mutable ts, @mutable prog, @mutable ir, @mutable cs);
 }
 
-machine require_zero(status: u64) crashes? Trap {
+machine require_zero(
+    status: u64
+)
+    crashes? Trap
+{
     transition status == 0u64 {
         true -> pass(),
         _ -> fail()
     }
-    machine pass() {}
-    machine fail() crashes Trap {
+    machine pass() {
+    }
+    machine fail()
+        crashes Trap
+    {
         crash Trap;
     }
 }
