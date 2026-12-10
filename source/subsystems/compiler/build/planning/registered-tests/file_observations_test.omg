@@ -1,0 +1,161 @@
+use file_observations.omg as fo;
+
+public trait FileObservationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_sorted_file_observations_and_comparison()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pool: "a.txt"(0..5) + "disk.img"(5..13) + "z.bin"(13..18) + "hello"(18..23) + "hellX"(23..28)
+    let pool: [u8; 28] = "a.txtdisk.imgz.binhellohellX";
+    let path_a: |fo|::ByteSpan = |fo|::ByteSpan { start: 0u64, len: 5u64 };
+    let path_disk: |fo|::ByteSpan = |fo|::ByteSpan { start: 5u64, len: 8u64 };
+    let path_z: |fo|::ByteSpan = |fo|::ByteSpan { start: 13u64, len: 5u64 };
+    let content_ok: |fo|::ByteSpan = |fo|::ByteSpan { start: 18u64, len: 5u64 };
+    let content_diff: |fo|::ByteSpan = |fo|::ByteSpan { start: 23u64, len: 5u64 };
+    let empty_span: |fo|::ByteSpan = |fo|::ByteSpan { start: 0u64, len: 0u64 };
+
+    let psi_files: [|fo|::ObservedFileEntry; 3] = [
+        |fo|::ObservedFileEntry {
+            path: path_a,
+            kind: |fo|::FILE_OBS_PRESENT,
+            content: content_ok
+        },
+        |fo|::ObservedFileEntry {
+            path: path_disk,
+            kind: |fo|::FILE_OBS_ABSENT,
+            content: empty_span
+        },
+        |fo|::ObservedFileEntry {
+            path: path_z,
+            kind: |fo|::FILE_OBS_PRESENT,
+            content: empty_span
+        }
+    ];
+
+    // Binary-search lookup hits exact sorted slots.
+    let l_a: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], path_a);
+    let l_disk: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], path_disk);
+    let l_z: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], path_z);
+    let l_miss: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], content_ok);
+    require_true(l_a.found && l_a.index == 0u64);
+    require_true(l_disk.found && l_disk.index == 1u64);
+    require_true(l_z.found && l_z.index == 2u64);
+    require_true(!l_miss.found);
+
+    // Expectations check passes when matching Bytes / Missing / Observe.
+    let exp_ok: [|fo|::FileExpectationEntry; 3] = [
+        |fo|::FileExpectationEntry {
+            path: path_a,
+            kind: |fo|::FILE_EXP_BYTES,
+            expected: content_ok
+        },
+        |fo|::FileExpectationEntry {
+            path: path_disk,
+            kind: |fo|::FILE_EXP_MISSING,
+            expected: empty_span
+        },
+        |fo|::FileExpectationEntry {
+            path: path_z,
+            kind: |fo|::FILE_EXP_OBSERVE,
+            expected: empty_span
+        }
+    ];
+    let c_ok: |fo|::ExpectCheckResult = |fo|::check_file_expectations(@pool[..], @exp_ok[..], @pool[..], @psi_files[..]);
+    require_true(c_ok.verdict == |fo|::CHECK_OK);
+
+    // Absent vs empty file is strictly distinct in expectations (z.bin is empty present, not missing).
+    let exp_z_missing: [|fo|::FileExpectationEntry; 1] = [|fo|::FileExpectationEntry { path: path_z, kind: |fo|::FILE_EXP_MISSING, expected: empty_span }];
+    let c_missing_fail: |fo|::ExpectCheckResult = |fo|::check_file_expectations(@pool[..], @exp_z_missing[..], @pool[..], @psi_files[..]);
+    require_true(c_missing_fail.verdict == |fo|::CHECK_EXPECTED_MISSING_GOT_PRESENT);
+
+    // Byte difference reports exact offset 4 ("hello" vs "hellX").
+    let exp_diff: [|fo|::FileExpectationEntry; 1] = [|fo|::FileExpectationEntry { path: path_a, kind: |fo|::FILE_EXP_BYTES, expected: content_diff }];
+    let c_diff: |fo|::ExpectCheckResult = |fo|::check_file_expectations(@pool[..], @exp_diff[..], @pool[..], @psi_files[..]);
+    require_true(c_diff.verdict == |fo|::CHECK_BYTE_DIFF && c_diff.diff_offset == 4u64);
+
+    // Psi vs native comparison agrees on identical sorted tables.
+    let cmp_ok: |fo|::CompareFilesResult = |fo|::compare_observed_files(@pool[..], @psi_files[..], @pool[..], @psi_files[..]);
+    require_true(cmp_ok.verdict == |fo|::CMP_AGREES);
+
+    // Psi absent vs native empty present reports presence difference at index 1.
+    let native_empty_disk: [|fo|::ObservedFileEntry; 3] = [
+        |fo|::ObservedFileEntry {
+            path: path_a,
+            kind: |fo|::FILE_OBS_PRESENT,
+            content: content_ok
+        },
+        |fo|::ObservedFileEntry {
+            path: path_disk,
+            kind: |fo|::FILE_OBS_PRESENT,
+            content: empty_span
+        },
+        |fo|::ObservedFileEntry {
+            path: path_z,
+            kind: |fo|::FILE_OBS_PRESENT,
+            content: empty_span
+        }
+    ];
+    let cmp_pres: |fo|::CompareFilesResult = |fo|::compare_observed_files(@pool[..], @psi_files[..], @pool[..], @native_empty_disk[..]);
+    require_true(cmp_pres.verdict == |fo|::CMP_PRESENCE_DIFF && cmp_pres.entry_index == 1u64);
+
+    // Byte diff at index 0, offset 4.
+    let native_byte_diff: [|fo|::ObservedFileEntry; 3] = [
+        |fo|::ObservedFileEntry {
+            path: path_a,
+            kind: |fo|::FILE_OBS_PRESENT,
+            content: content_diff
+        },
+        |fo|::ObservedFileEntry {
+            path: path_disk,
+            kind: |fo|::FILE_OBS_ABSENT,
+            content: empty_span
+        },
+        |fo|::ObservedFileEntry {
+            path: path_z,
+            kind: |fo|::FILE_OBS_PRESENT,
+            content: empty_span
+        }
+    ];
+    let cmp_byte: |fo|::CompareFilesResult = |fo|::compare_observed_files(@pool[..], @psi_files[..], @pool[..], @native_byte_diff[..]);
+    require_true(cmp_byte.verdict == |fo|::CMP_BYTE_DIFF && cmp_byte.entry_index == 0u64 && cmp_byte.diff_offset == 4u64);
+
+    // Differing file name lists rejected.
+    let short_native: [|fo|::ObservedFileEntry; 2] = [
+        |fo|::ObservedFileEntry {
+            path: path_a,
+            kind: |fo|::FILE_OBS_PRESENT,
+            content: content_ok
+        },
+        |fo|::ObservedFileEntry {
+            path: path_disk,
+            kind: |fo|::FILE_OBS_ABSENT,
+            content: empty_span
+        }
+    ];
+    let cmp_len: |fo|::CompareFilesResult = |fo|::compare_observed_files(@pool[..], @psi_files[..], @pool[..], @short_native[..]);
+    require_true(cmp_len.verdict == |fo|::CMP_NAMES_DIFFER);
+}

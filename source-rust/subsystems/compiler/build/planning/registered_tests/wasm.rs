@@ -8,7 +8,6 @@ use crate::NativeEntryLimits;
 use crate::observations::ProcessExitObservation;
 use product_publication::CompletedProduct;
 use source_compiler::registered_tests::{TestExpectations, TestInvocationInputs};
-use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -201,9 +200,9 @@ fn validate_private_relative_path(raw_bytes: &[u8]) -> Result<(&str, PathBuf), E
     Ok((raw, clean))
 }
 
-fn seed_wasi_private_filesystem(
+fn seed_wasi_private_filesystem<'a>(
     working: &Path,
-    files: &BTreeMap<Vec<u8>, std::sync::Arc<[u8]>>,
+    files: impl IntoIterator<Item = (&'a Vec<u8>, &'a std::sync::Arc<[u8]>)>,
 ) -> Result<(), EngineError> {
     for (relative_bytes, contents) in files {
         let (relative, clean) = validate_private_relative_path(relative_bytes)?;
