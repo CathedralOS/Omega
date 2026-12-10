@@ -2,7 +2,6 @@
 //! and specialization rows. Retained candidates must reproduce
 //! these identities when they re-enter Build or native admission.
 use crate::plans::{ProviderBinding, ProviderPlan, ProviderPlanDigest, ServiceSchemaDigest};
-use std::collections::BTreeSet;
 use terminal_psi::{TerminalIdentityIndex, TerminalIdentityTable};
 use wire::digest_encoder::DomainDigestEncoder;
 
@@ -30,7 +29,7 @@ pub struct SelectedProviderPlanCandidate {
     pub installation_reach_resolutions: Vec<InstallationReachResolution>,
     pub specialized_requirement_rows: Vec<SelectedRequirementSpecialization>,
     pub external_requirement_applications: Vec<SelectedExternalRequirementApplication>,
-    pub toolchain_settled_identities: BTreeSet<u64>,
+    pub toolchain_settled_identities: Vec<u64>,
     pub identities: terminal_psi::TerminalIdentityTable,
 }
 
@@ -45,7 +44,7 @@ pub struct SelectedProviderPlanFacts {
     installation_reach_resolutions: Vec<InstallationReachResolution>,
     specialized_requirement_rows: Vec<SelectedRequirementSpecialization>,
     external_requirement_applications: Vec<SelectedExternalRequirementApplication>,
-    toolchain_settled_identities: BTreeSet<u64>,
+    toolchain_settled_identities: Vec<u64>,
     identities: terminal_psi::TerminalIdentityTable,
 }
 
@@ -70,7 +69,7 @@ impl Default for SelectedProviderPlanFacts {
             installation_reach_resolutions: Vec::new(),
             specialized_requirement_rows: Vec::new(),
             external_requirement_applications: Vec::new(),
-            toolchain_settled_identities: BTreeSet::new(),
+            toolchain_settled_identities: Vec::new(),
             identities,
         }
     }
@@ -129,8 +128,8 @@ impl SelectedProviderPlanFacts {
             plan_schema_digests.push(schema_digest);
         }
 
-        let mut identities = BTreeSet::new();
-        let mut boundary_slots = BTreeSet::new();
+        let mut identities = Vec::with_capacity(plans.len());
+        let mut boundary_slots = Vec::with_capacity(plans.len());
         let mut previous: Option<&ProviderPlan> = None;
         for (plan, &identity) in plans.iter().zip(&plan_report_fingerprints) {
             if previous.is_some_and(|previous| previous == plan) {
@@ -154,19 +153,25 @@ impl SelectedProviderPlanFacts {
                     plan.name
                 ));
             }
-            if !identities.insert(identity) {
-                return Err(format!(
-                    "selected provider plan `{}` collides with another selected plan at identity {identity:#018x}",
-                    plan.name
-                ));
+            match identities.binary_search(&identity) {
+                Ok(_) => {
+                    return Err(format!(
+                        "selected provider plan `{}` collides with another selected plan at identity {identity:#018x}",
+                        plan.name
+                    ));
+                }
+                Err(insert_at) => identities.insert(insert_at, identity),
             }
             let slot = plan.schema.selection_slot_identity();
-            if !boundary_slots.insert(slot) {
-                return Err(format!(
-                    "boundary slot `{}` has more than one selected provider plan",
-                    plan.schema
-                        .identity_text(plan.schema.declaration.trait_name)
-                ));
+            match boundary_slots.binary_search(&slot) {
+                Ok(_) => {
+                    return Err(format!(
+                        "boundary slot `{}` has more than one selected provider plan",
+                        plan.schema
+                            .identity_text(plan.schema.declaration.trait_name)
+                    ));
+                }
+                Err(insert_at) => boundary_slots.insert(insert_at, slot),
             }
         }
         for (index, left) in plans.iter().enumerate() {
@@ -204,7 +209,7 @@ impl SelectedProviderPlanFacts {
             installation_reach_resolutions: Vec::new(),
             specialized_requirement_rows: Vec::new(),
             external_requirement_applications: Vec::new(),
-            toolchain_settled_identities: BTreeSet::new(),
+            toolchain_settled_identities: Vec::new(),
             identities,
         })
     }
@@ -269,7 +274,10 @@ impl SelectedProviderPlanFacts {
         self.plan_report_fingerprints.insert(position, identity);
         self.plan_digests.insert(position, plan_digest);
         self.plan_schema_digests.insert(position, schema_digest);
-        self.toolchain_settled_identities.insert(identity);
+        if let Err(insert_at) = self.toolchain_settled_identities.binary_search(&identity) {
+            self.toolchain_settled_identities
+                .insert(insert_at, identity);
+        }
         self.refresh_report_fingerprint();
         Ok(self)
     }
@@ -279,7 +287,10 @@ impl SelectedProviderPlanFacts {
             .iter()
             .zip(&self.plan_report_fingerprints)
             .any(|(member, &fingerprint)| {
-                self.toolchain_settled_identities.contains(&fingerprint) && member == plan
+                self.toolchain_settled_identities
+                    .binary_search(&fingerprint)
+                    .is_ok()
+                    && member == plan
             })
     }
 
@@ -1058,7 +1069,8 @@ impl SelectedProviderPlanCandidate {
             for plan in &self.plans {
                 if self
                     .toolchain_settled_identities
-                    .contains(&plan.report_fingerprint())
+                    .binary_search(&plan.report_fingerprint())
+                    .is_ok()
                 {
                     toolchain.push(plan.clone());
                 } else {

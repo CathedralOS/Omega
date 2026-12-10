@@ -1,0 +1,216 @@
+// Sorted flat-table provider plan selection roster and toolchain-settled
+// identity membership & recovery checks.
+// Mirrors `source-rust/subsystems/compiler/build/providers/selections.rs`.
+
+public const ROSTER_OK: u8 = 0u8;
+public const ROSTER_ERR_ZERO_IDENTITY: u8 = 1u8;
+public const ROSTER_ERR_IDENTITY_COLLISION: u8 = 2u8;
+public const ROSTER_ERR_DUPLICATE_BOUNDARY_SLOT: u8 = 3u8;
+public const ROSTER_ERR_CAPACITY: u8 = 4u8;
+
+public data PlanDescriptor [copy] {
+    identity: u64;
+    boundary_slot: u64;
+    toolchain_settled: bool;
+}
+
+public data InsertRosterResult [copy] {
+    status: u8;
+    new_plans: u64;
+    new_settled: u64;
+}
+
+data SearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine search_u64(
+    table: @[u64],
+    target: u64,
+    lo: u64,
+    len: u64
+) -> SearchResult
+    requires lo <= table.length
+    requires len <= table.length - lo
+    terminates by len
+{
+    match len == 0u64 {
+        true -> SearchResult { found: false, index: lo },
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= table.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let val: u64 = table[mid];
+                    match val == target {
+                        true -> SearchResult { found: true, index: mid },
+                        false ->
+                            match val < target {
+                                true -> {
+                                    let rem: u64 = len - half;
+                                    match rem >= 1u64 {
+                                        true -> search_u64(table, target, mid + 1u64, rem - 1u64),
+                                        false -> SearchResult { found: false, index: mid + 1u64 }
+                                    }
+                                },
+                                false -> search_u64(table, target, lo, half)
+                            }
+                    }
+                },
+                false -> SearchResult { found: false, index: lo }
+            }
+        }
+    }
+}
+
+machine shift_u64_right(
+    table: @mutable [u64],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < table.length
+    terminates by cursor - insert_at
+{
+    match cursor > insert_at {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            table[cursor] = table[prev];
+            shift_u64_right(table, insert_at, prev)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine contains_u64(
+    table: @[u64],
+    len: u64,
+    target: u64
+) -> bool
+    requires len <= table.length
+{
+    search_u64(@table[0u64..len], target, 0u64, len).found
+}
+
+public machine admit_selected_plan(
+    identities: @mutable [u64],
+    boundary_slots: @mutable [u64],
+    plan_count: u64,
+    settled_identities: @mutable [u64],
+    settled_count: u64,
+    plan: PlanDescriptor
+) -> InsertRosterResult
+    requires plan_count <= identities.length
+    requires plan_count <= boundary_slots.length
+    requires settled_count <= settled_identities.length
+{
+    match plan.identity == 0u64 {
+        true -> InsertRosterResult {
+                status: ROSTER_ERR_ZERO_IDENTITY,
+                new_plans: plan_count,
+                new_settled: settled_count
+            },
+        false -> {
+            let id_search: SearchResult = search_u64(@identities[0u64..plan_count], plan.identity, 0u64, plan_count);
+            match id_search.found {
+                true -> InsertRosterResult {
+                        status: ROSTER_ERR_IDENTITY_COLLISION,
+                        new_plans: plan_count,
+                        new_settled: settled_count
+                    },
+                false -> {
+                    let slot_search: SearchResult = search_u64(@boundary_slots[0u64..plan_count], plan.boundary_slot, 0u64, plan_count);
+                    match slot_search.found {
+                        true -> InsertRosterResult {
+                                status: ROSTER_ERR_DUPLICATE_BOUNDARY_SLOT,
+                                new_plans: plan_count,
+                                new_settled: settled_count
+                            },
+                        false ->
+                            match plan_count < identities.length && plan_count < boundary_slots.length && id_search.index <= plan_count && slot_search.index <= plan_count {
+                                true -> {
+                                    shift_u64_right(identities, id_search.index, plan_count);
+                                    identities[id_search.index] = plan.identity;
+                                    shift_u64_right(boundary_slots, slot_search.index, plan_count);
+                                    boundary_slots[slot_search.index] = plan.boundary_slot;
+                                    match plan.toolchain_settled {
+                                        true -> {
+                                            let set_search: SearchResult = search_u64(
+                                                @settled_identities[0u64..settled_count],
+                                                plan.identity,
+                                                0u64,
+                                                settled_count
+                                            );
+                                            match !set_search.found && settled_count < settled_identities.length && set_search.index <= settled_count {
+                                                true -> {
+                                                    shift_u64_right(settled_identities, set_search.index, settled_count);
+                                                    settled_identities[set_search.index] = plan.identity;
+                                                    InsertRosterResult {
+                                                        status: ROSTER_OK,
+                                                        new_plans: plan_count + 1u64,
+                                                        new_settled: settled_count + 1u64
+                                                    }
+                                                },
+                                                false ->
+                                                    InsertRosterResult {
+                                                        status: ROSTER_ERR_CAPACITY,
+                                                        new_plans: plan_count + 1u64,
+                                                        new_settled: settled_count
+                                                    }
+                                            }
+                                        },
+                                        false -> InsertRosterResult {
+                                                status: ROSTER_OK,
+                                                new_plans: plan_count + 1u64,
+                                                new_settled: settled_count
+                                            }
+                                    }
+                                },
+                                false -> InsertRosterResult {
+                                        status: ROSTER_ERR_CAPACITY,
+                                        new_plans: plan_count,
+                                        new_settled: settled_count
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slices_equal_from(
+    a: @[u64],
+    b: @[u64],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    requires idx <= a.length
+    terminates by a.length - idx
+{
+    match idx < a.length {
+        true ->
+            match a[idx] == b[idx] {
+                true -> slices_equal_from(a, b, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+public machine settled_rosters_agree(
+    recovered: @[u64],
+    recovered_len: u64,
+    candidate: @[u64],
+    candidate_len: u64
+) -> bool
+    requires recovered_len <= recovered.length
+    requires candidate_len <= candidate.length
+{
+    match recovered_len != candidate_len {
+        true -> false,
+        false -> slices_equal_from(@recovered[0u64..recovered_len], @candidate[0u64..candidate_len], 0u64)
+    }
+}
