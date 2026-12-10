@@ -1,0 +1,8 @@
+use zeroed_structural_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "zeroed_structural" };
+    _ = builder.tests.group::<|test|::ZeroedStructuralTests::run>();
+}

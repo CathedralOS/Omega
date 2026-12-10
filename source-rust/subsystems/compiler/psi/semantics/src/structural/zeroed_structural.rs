@@ -117,7 +117,7 @@ pub(crate) fn zeroed_structural_types_and_fields_satisfy<'types>(
 ) -> bool {
     let declarations: Vec<_> = types.collect();
     zeroed_declaration_graph(
-        declarations.as_slice(),
+        CollectedDeclarations::new(declarations.as_slice()),
         root,
         false,
         false,
@@ -141,17 +141,39 @@ trait ZeroedDeclarations<'types>: Copy {
     fn scalar_array_leaf_shape(self, root: StructuralTypeId) -> Option<(ScalarType, u64)>;
 }
 
-impl<'types> ZeroedDeclarations<'types> for &[&'types StructuralTypeDeclaration] {
+#[derive(Clone, Copy)]
+struct CollectedDeclarations<'a, 'types> {
+    rows: &'a [&'types StructuralTypeDeclaration],
+    dense: bool,
+}
+
+impl<'a, 'types> CollectedDeclarations<'a, 'types> {
+    fn new(rows: &'a [&'types StructuralTypeDeclaration]) -> Self {
+        let dense = rows
+            .iter()
+            .enumerate()
+            .all(|(index, declaration)| declaration.id.get() == (index as u64) + 1);
+        Self { rows, dense }
+    }
+}
+
+impl<'types> ZeroedDeclarations<'types> for CollectedDeclarations<'_, 'types> {
     fn len(self) -> usize {
-        <[_]>::len(self)
+        self.rows.len()
     }
 
     fn position(self, id: StructuralTypeId) -> Option<usize> {
-        self.iter().position(|declaration| declaration.id == id)
+        if self.dense {
+            let index = usize::try_from(id.get().checked_sub(1)?).ok()?;
+            return (index < self.rows.len()).then_some(index);
+        }
+        self.rows
+            .iter()
+            .position(|declaration| declaration.id == id)
     }
 
     fn get(self, position: usize) -> &'types StructuralTypeDeclaration {
-        self[position]
+        self.rows[position]
     }
 
     fn any_with_id(
@@ -159,12 +181,21 @@ impl<'types> ZeroedDeclarations<'types> for &[&'types StructuralTypeDeclaration]
         id: StructuralTypeId,
         predicate: impl Fn(&StructuralTypeDeclaration) -> bool,
     ) -> bool {
-        self.iter()
+        if self.dense {
+            return id
+                .get()
+                .checked_sub(1)
+                .and_then(|raw| usize::try_from(raw).ok())
+                .and_then(|index| self.rows.get(index))
+                .is_some_and(|declaration| predicate(declaration));
+        }
+        self.rows
+            .iter()
             .any(|declaration| declaration.id == id && predicate(declaration))
     }
 
     fn scalar_array_leaf_shape(self, root: StructuralTypeId) -> Option<(ScalarType, u64)> {
-        crate::scalar_array_leaf_shape(self.iter().copied(), root)
+        crate::scalar_array_leaf_shape(self.rows.iter().copied(), root)
     }
 }
 
@@ -211,23 +242,32 @@ fn zeroed_declaration_graph<'types>(
     accepts_type: &impl Fn(&StructuralTypeDeclaration) -> bool,
     accepts_field: &impl Fn(&StructuralFieldDeclaration) -> bool,
 ) -> bool {
-    let mut active = vec![false; declarations.len()];
-    let mut complete = vec![false; declarations.len()];
-    let mut pending = vec![(root, false)];
-    while let Some((current, exiting)) = pending.pop() {
+    enum PendingNode {
+        Enter(StructuralTypeId),
+        Finish(usize),
+    }
+
+    const UNVISITED: u8 = 0;
+    const ACTIVE: u8 = 1;
+    const COMPLETE: u8 = 2;
+
+    let mut state = vec![UNVISITED; declarations.len()];
+    let mut pending = vec![PendingNode::Enter(root)];
+    while let Some(node) = pending.pop() {
+        let current = match node {
+            PendingNode::Finish(position) => {
+                state[position] = COMPLETE;
+                continue;
+            }
+            PendingNode::Enter(current) => current,
+        };
         let Some(position) = declarations.position(current) else {
             return false;
         };
-        if exiting {
-            active[position] = false;
-            complete[position] = true;
-            continue;
-        }
-        if complete[position] {
-            continue;
-        }
-        if active[position] {
-            return false;
+        match state[position] {
+            COMPLETE => continue,
+            ACTIVE => return false,
+            _ => {}
         }
         let declaration = declarations.get(position);
         if !accepts_type(declaration) {
@@ -260,10 +300,10 @@ fn zeroed_declaration_graph<'types>(
                 (&[][..], None)
             }
             StructuralTypeShape::FixedArray { element, length } => {
-                active[position] = true;
-                pending.push((current, true));
+                state[position] = ACTIVE;
+                pending.push(PendingNode::Finish(position));
                 if length.literal() != Some(0) {
-                    pending.push((*element, false));
+                    pending.push(PendingNode::Enter(*element));
                 } else if declarations.position(*element).is_none() {
                     return false;
                 }
@@ -283,8 +323,8 @@ fn zeroed_declaration_graph<'types>(
             }
             _ => return false,
         };
-        active[position] = true;
-        pending.push((current, true));
+        state[position] = ACTIVE;
+        pending.push(PendingNode::Finish(position));
         let case_fields = match cases {
             Some(_) => {
                 let Some((selected, _)) = declaration.shape.zero_case() else {
@@ -305,7 +345,7 @@ fn zeroed_declaration_graph<'types>(
                 if modulo_references && is_reference(declarations, member) {
                     continue;
                 }
-                pending.push((member, false));
+                pending.push(PendingNode::Enter(member));
             } else if zeroed_field_scalar(field).is_none() && !zeroed_byte_field(field) {
                 return false;
             }
@@ -516,7 +556,7 @@ fn zeroed_structural_leaves_impl<'types>(
     let declarations: Vec<&StructuralTypeDeclaration> = types.collect();
     let mut leaves = Vec::new();
     walk_zeroed_leaves(
-        declarations.as_slice(),
+        CollectedDeclarations::new(declarations.as_slice()),
         root,
         established_fields,
         modulo_references,
