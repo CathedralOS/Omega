@@ -1,0 +1,8 @@
+use payload_premises_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "payload_premises" };
+    _ = builder.tests.group::<|test|::PayloadPremisesTests::run>();
+}

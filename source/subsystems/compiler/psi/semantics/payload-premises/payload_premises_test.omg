@@ -1,0 +1,146 @@
+use payload_premises.omg as pp;
+
+public trait PayloadPremisesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine verify_ranks_monotonic(
+    rows: @[|pp|::PremiseRow],
+    count: u64,
+    idx: u64,
+    has_prev: bool,
+    prev_key: u64,
+    prev_rank: u64
+) -> bool
+    requires idx <= count
+    terminates by count - idx
+{
+    match count <= rows.length {
+        false -> false,
+        true ->
+            match idx == count {
+                true -> true,
+                false -> {
+                    let row: |pp|::PremiseRow = rows[idx];
+                    match has_prev && (prev_key >= row.key || prev_rank >= row.rank) {
+                        true -> false,
+                        false -> verify_ranks_monotonic(rows, count, idx + 1u64, true, row.key, row.rank)
+                    }
+                }
+            }
+    }
+}
+
+public machine test_premise_table_ranks_and_renumbering()
+    satisfies PayloadPremisesTests::run
+    crashes? Trap
+{
+    // Use small spacing=4 so bisecting insertions force renumbering deterministically!
+    let empty_row: |pp|::PremiseRow = |pp|::PremiseRow { key: 0u64, rank: 0u64, closed: true };
+    mutable rows: [|pp|::PremiseRow; 8] = [
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    let r1: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], 0u64, 100u64, true, 4u64);
+    require_true(r1.ok && r1.new_count == 1u64 && r1.rank == 4u64 && !r1.renumbered);
+
+    // Re-interning existing key returns same rank without changing count.
+    let r1_dup: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], r1.new_count, 100u64, true, 4u64);
+    require_true(r1_dup.ok && r1_dup.new_count == 1u64 && r1_dup.rank == 4u64 && !r1_dup.renumbered);
+
+    // Insert 200 -> rank 8.
+    let r2: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], r1.new_count, 200u64, true, 4u64);
+    require_true(r2.ok && r2.new_count == 2u64 && r2.rank == 8u64 && !r2.renumbered);
+
+    // Bisect between 100 (rank 4) and 200 (rank 8): 150 -> rank 6.
+    let r3: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], r2.new_count, 150u64, true, 4u64);
+    require_true(r3.ok && r3.new_count == 3u64 && r3.rank == 6u64 && !r3.renumbered);
+
+    // Bisect between 100 (rank 4) and 150 (rank 6): 125 -> rank 5.
+    let r4: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], r3.new_count, 125u64, true, 4u64);
+    require_true(r4.ok && r4.new_count == 4u64 && r4.rank == 5u64 && !r4.renumbered);
+
+    // Bisect between 100 (rank 4) and 125 (rank 5): gap is 1 (< 2) -> MUST trigger renumbering!
+    let r5: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], r4.new_count, 110u64, true, 4u64);
+    require_true(r5.ok && r5.new_count == 5u64 && r5.renumbered);
+    require_true(verify_ranks_monotonic(@rows[..], r5.new_count, 0u64, false, 0u64, 0u64));
+
+    // Insert before minimum (50 < 100) and verify strict rank ordering holds.
+    let r6: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], r5.new_count, 50u64, false, 4u64);
+    require_true(r6.ok && r6.new_count == 6u64);
+    require_true(verify_ranks_monotonic(@rows[..], r6.new_count, 0u64, false, 0u64, 0u64));
+}
+
+public machine test_canonical_premise_lattice_and_retirement()
+    satisfies PayloadPremisesTests::run
+    crashes? Trap
+{
+    let retained: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let rebound_sorted_ok: [u64; 2] = [10u64, 30u64];
+    let rebound_unsorted_ok: [u64; 2] = [40u64, 20u64];
+    let rebound_missing: [u64; 2] = [20u64, 25u64];
+    require_true(|pp|::contains_rebound_premises(@retained[..], @rebound_sorted_ok[..]));
+    require_true(|pp|::contains_rebound_premises(@retained[..], @rebound_unsorted_ok[..]));
+    require_true(!|pp|::contains_rebound_premises(@retained[..], @rebound_missing[..]));
+
+    // extend_canonical_premises: subset is no-op; new elements merge canonically.
+    mutable merged: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let noop: |pp|::MergeResult = |pp|::extend_canonical_premises(@retained[..], @rebound_sorted_ok[..], @mutable merged[..]);
+    require_true(!noop.changed && noop.new_len == 4u64);
+
+    let add_new: [u64; 3] = [5u64, 20u64, 50u64];
+    let grew: |pp|::MergeResult = |pp|::extend_canonical_premises(@retained[..], @add_new[..], @mutable merged[..]);
+    require_true(grew.changed && grew.new_len == 6u64);
+    require_true(merged[0u64] == 5u64 && merged[1u64] == 10u64 && merged[2u64] == 20u64 && merged[3u64] == 30u64 && merged[4u64] == 40u64 && merged[5u64] == 50u64);
+
+    // retain_common_premises: intersection keeps [10, 30] and reports changed=true; second call unchanged.
+    mutable buf: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let incoming: [u64; 3] = [10u64, 25u64, 30u64];
+    let cut1: |pp|::RetainResult = |pp|::retain_common_premises(@mutable buf[..], 4u64, @incoming[..]);
+    require_true(cut1.changed && cut1.new_len == 2u64 && buf[0u64] == 10u64 && buf[1u64] == 30u64);
+    let cut2: |pp|::RetainResult = |pp|::retain_common_premises(@mutable buf[..], cut1.new_len, @incoming[..]);
+    require_true(!cut2.changed && cut2.new_len == 2u64);
+
+    // retain_captured_premises: keeps elements in local U common.
+    mutable cap_in: [u64; 5] = [1u64, 2u64, 3u64, 4u64, 5u64];
+    let local: [u64; 2] = [2u64, 5u64];
+    let common: [u64; 2] = [1u64, 4u64];
+    let cap_len: u64 = |pp|::retain_captured_premises(@mutable cap_in[..], 5u64, @local[..], @common[..]);
+    require_true(cap_len == 4u64 && cap_in[0u64] == 1u64 && cap_in[1u64] == 2u64 && cap_in[2u64] == 4u64 && cap_in[3u64] == 5u64);
+
+    // survives_payload_retirement: open fails; closed mentioning retired def fails; closed disjoint survives.
+    let vals: [u64; 3] = [3u64, 7u64, 11u64];
+    let defs_hit: [u64; 2] = [5u64, 7u64];
+    let defs_miss: [u64; 2] = [4u64, 8u64];
+    require_true(!|pp|::survives_payload_retirement(false, @vals[..], @defs_miss[..]));
+    require_true(!|pp|::survives_payload_retirement(true, @vals[..], @defs_hit[..]));
+    require_true(|pp|::survives_payload_retirement(true, @vals[..], @defs_miss[..]));
+}

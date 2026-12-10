@@ -1,0 +1,530 @@
+// 1:1 Omega port of `descriptors/descriptor_results/payload/history/{premise_table.rs, retirement.rs}`:
+// - `PremiseTable` order-maintenance rank allocation (`free_rank`, midpoint insertion, `renumber`)
+// - `contains_rebound_premises`, `extend_canonical_premises`, `retain_common_premises`,
+//   `retain_captured_premises`, and `survives_payload_retirement`
+
+public const ALL_ONES: u64 = 18446744073709551615u64;
+
+public data PremiseRow [copy] {
+    key: u64;
+    rank: u64;
+    closed: bool;
+}
+
+public data InternResult [copy] {
+    ok: bool;
+    idx: u64;
+    new_count: u64;
+    rank: u64;
+    renumbered: bool;
+}
+
+public data RankOpt [copy] {
+    some: bool;
+    rank: u64;
+}
+
+public data RetainResult [copy] {
+    changed: bool;
+    new_len: u64;
+}
+
+public data MergeResult [copy] {
+    changed: bool;
+    new_len: u64;
+}
+
+// Lower-bound binary search for `target` in sorted `rows[0..len]`.
+machine lower_bound_rows(
+    rows: @[PremiseRow],
+    target_key: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi && hi <= rows.length
+    terminates by fuel
+{
+    match lo == hi || fuel == 0u64 {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match rows[mid].key < target_key {
+                true -> lower_bound_rows(rows, target_key, mid + 1u64, hi, fuel - 1u64),
+                false -> lower_bound_rows(rows, target_key, lo, mid, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine bsearch_u64(
+    items: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> bool
+    requires lo <= hi && hi <= items.length
+    terminates by fuel
+{
+    match lo == hi || fuel == 0u64 {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let v: u64 = items[mid];
+            match v == target {
+                true -> true,
+                false ->
+                    match v < target {
+                        true -> bsearch_u64(items, target, mid + 1u64, hi, fuel - 1u64),
+                        false -> bsearch_u64(items, target, lo, mid, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors PremiseTable::free_rank in premise_table.rs
+machine compute_free_rank(
+    rows: @[PremiseRow],
+    count: u64,
+    insert_pos: u64,
+    spacing: u64
+) -> RankOpt
+    requires count <= rows.length && insert_pos <= count
+{
+    let has_below: bool = insert_pos > 0u64;
+    let has_above: bool = insert_pos < count;
+    match !has_below && !has_above {
+        true -> RankOpt { some: true, rank: spacing },
+        false ->
+            match has_below && !has_above {
+                true -> {
+                    let below: u64 = rows[insert_pos - 1u64].rank;
+                    match spacing <= ALL_ONES - below {
+                        true -> RankOpt { some: true, rank: below +% spacing },
+                        false -> RankOpt { some: false, rank: 0u64 }
+                    }
+                },
+                false -> {
+                    let below: u64 = match has_below {
+                        true -> rows[insert_pos - 1u64].rank,
+                        false -> 0u64
+                    };
+                    let above: u64 = rows[insert_pos].rank;
+                    match above >= below && above - below >= 2u64 {
+                        true -> {
+                            let half: u64 = (above - below) / 2u64;
+                            match half <= ALL_ONES - below {
+                                true -> RankOpt { some: true, rank: below +% half },
+                                false -> RankOpt { some: false, rank: 0u64 }
+                            }
+                        },
+                        false -> RankOpt { some: false, rank: 0u64 }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors PremiseTable::renumber in premise_table.rs
+machine renumber_loop(
+    rows: @mutable [PremiseRow],
+    count: u64,
+    idx: u64,
+    spacing: u64,
+    cur_rank: u64
+) -> u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> 0u64,
+        false ->
+            match idx < rows.length && spacing <= ALL_ONES - cur_rank {
+                true -> {
+                    let next_rank: u64 = cur_rank + spacing;
+                    let old: PremiseRow = rows[idx];
+                    rows[idx] = PremiseRow { key: old.key, rank: next_rank, closed: old.closed };
+                    renumber_loop(rows, count, idx + 1u64, spacing, next_rank)
+                },
+                false -> 0u64
+            }
+    }
+}
+
+machine shift_rows_right(
+    rows: @mutable [PremiseRow],
+    insert_pos: u64,
+    cur: u64
+) -> u64
+    requires insert_pos <= cur && cur < rows.length
+    terminates by cur - insert_pos
+{
+    match cur == insert_pos {
+        true -> 0u64,
+        false -> {
+            rows[cur] = rows[cur - 1u64];
+            shift_rows_right(rows, insert_pos, cur - 1u64)
+        }
+    }
+}
+
+// Mirrors PremiseTable::intern in premise_table.rs
+public machine intern_premise(
+    rows: @mutable [PremiseRow],
+    count: u64,
+    key: u64,
+    closed: bool,
+    spacing: u64
+) -> InternResult {
+    match count <= rows.length {
+        false -> InternResult {
+                ok: false,
+                idx: 0u64,
+                new_count: count,
+                rank: 0u64,
+                renumbered: false
+            },
+        true -> {
+            let pos: u64 = lower_bound_rows(@rows[..], key, 0u64, count, 64u64);
+            match pos < count && pos < rows.length && rows[pos].key == key {
+                true -> InternResult {
+                        ok: true,
+                        idx: pos,
+                        new_count: count,
+                        rank: rows[pos].rank,
+                        renumbered: false
+                    },
+                false ->
+                    match count < rows.length && pos <= count {
+                        false -> InternResult {
+                                ok: false,
+                                idx: pos,
+                                new_count: count,
+                                rank: 0u64,
+                                renumbered: false
+                            },
+                        true -> {
+                            let first_try: RankOpt = compute_free_rank(@rows[..], count, pos, spacing);
+                            let renumbered: bool = !first_try.some;
+                            let rank_opt: RankOpt = match first_try.some {
+                                true -> first_try,
+                                false -> {
+                                    _ = renumber_loop(rows, count, 0u64, spacing, 0u64);
+                                    compute_free_rank(@rows[..], count, pos, spacing)
+                                }
+                            };
+                            match !rank_opt.some {
+                                true -> InternResult {
+                                        ok: false,
+                                        idx: pos,
+                                        new_count: count,
+                                        rank: 0u64,
+                                        renumbered: renumbered
+                                    },
+                                false -> {
+                                    _ = shift_rows_right(rows, pos, count);
+                                    rows[pos] = PremiseRow { key: key, rank: rank_opt.rank, closed: closed };
+                                    InternResult {
+                                        ok: true,
+                                        idx: pos,
+                                        new_count: count + 1u64,
+                                        rank: rank_opt.rank,
+                                        renumbered: renumbered
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors SharedPremise::mentions_any & survives_payload_retirement in premise_table.rs
+machine mentions_any_loop(
+    sorted_values: @[u64],
+    definitions: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= definitions.length
+    terminates by definitions.length - idx
+{
+    match idx == definitions.length {
+        true -> false,
+        false ->
+            match bsearch_u64(sorted_values, definitions[idx], 0u64, sorted_values.length, 64u64) {
+                true -> true,
+                false -> mentions_any_loop(sorted_values, definitions, idx + 1u64)
+            }
+    }
+}
+
+public machine survives_payload_retirement(
+    closed: bool,
+    sorted_values: @[u64],
+    definitions: @[u64]
+) -> bool {
+    match !closed {
+        true -> false,
+        false -> !mentions_any_loop(sorted_values, definitions, 0u64)
+    }
+}
+
+// Mirrors contains_rebound_premises in retirement.rs
+machine is_non_decreasing(
+    items: @[u64],
+    idx: u64,
+    has_prev: bool,
+    prev: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx == items.length {
+        true -> true,
+        false -> {
+            let cur: u64 = items[idx];
+            match has_prev && prev > cur {
+                true -> false,
+                false -> is_non_decreasing(items, idx + 1u64, true, cur)
+            }
+        }
+    }
+}
+
+machine advance_to_at_least(
+    items: @[u64],
+    idx: u64,
+    target: u64
+) -> u64
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx == items.length {
+        true -> idx,
+        false ->
+            match items[idx] < target {
+                true -> advance_to_at_least(items, idx + 1u64, target),
+                false -> idx
+            }
+    }
+}
+
+machine contains_sorted_loop(
+    retained: @[u64],
+    r_idx: u64,
+    rebound: @[u64],
+    b_idx: u64
+) -> bool
+    requires r_idx <= retained.length && b_idx <= rebound.length
+    terminates by rebound.length - b_idx
+{
+    match b_idx == rebound.length {
+        true -> true,
+        false -> {
+            let target: u64 = rebound[b_idx];
+            let next_r: u64 = advance_to_at_least(retained, r_idx, target);
+            match next_r < retained.length && retained[next_r] == target {
+                false -> false,
+                true -> contains_sorted_loop(retained, next_r, rebound, b_idx + 1u64)
+            }
+        }
+    }
+}
+
+machine contains_unsorted_loop(
+    retained: @[u64],
+    rebound: @[u64],
+    b_idx: u64
+) -> bool
+    requires b_idx <= rebound.length
+    terminates by rebound.length - b_idx
+{
+    match b_idx == rebound.length {
+        true -> true,
+        false ->
+            match bsearch_u64(retained, rebound[b_idx], 0u64, retained.length, 64u64) {
+                false -> false,
+                true -> contains_unsorted_loop(retained, rebound, b_idx + 1u64)
+            }
+    }
+}
+
+public machine contains_rebound_premises(
+    retained: @[u64],
+    rebound: @[u64]
+) -> bool {
+    match is_non_decreasing(rebound, 0u64, false, 0u64) {
+        true -> contains_sorted_loop(retained, 0u64, rebound, 0u64),
+        false -> contains_unsorted_loop(retained, rebound, 0u64)
+    }
+}
+
+// Mirrors extend_canonical_premises in retirement.rs
+machine merge_sorted_loop(
+    left: @[u64],
+    l_idx: u64,
+    right: @[u64],
+    r_idx: u64,
+    out: @mutable [u64],
+    out_len: u64,
+    fuel: u64
+) -> u64
+    requires l_idx <= left.length && r_idx <= right.length
+    terminates by fuel
+{
+    match fuel == 0u64 || (l_idx == left.length && r_idx == right.length) {
+        true -> out_len,
+        false ->
+            match out_len < out.length {
+                false -> out_len,
+                true ->
+                    match l_idx == left.length {
+                        true -> {
+                            out[out_len] = right[r_idx];
+                            merge_sorted_loop(left, l_idx, right, r_idx + 1u64, out, out_len + 1u64, fuel - 1u64)
+                        },
+                        false ->
+                            match r_idx == right.length {
+                                true -> {
+                                    out[out_len] = left[l_idx];
+                                    merge_sorted_loop(left, l_idx + 1u64, right, r_idx, out, out_len + 1u64, fuel - 1u64)
+                                },
+                                false -> {
+                                    let lv: u64 = left[l_idx];
+                                    let rv: u64 = right[r_idx];
+                                    match lv < rv {
+                                        true -> {
+                                            out[out_len] = lv;
+                                            merge_sorted_loop(left, l_idx + 1u64, right, r_idx, out, out_len + 1u64, fuel - 1u64)
+                                        },
+                                        false ->
+                                            match lv > rv {
+                                                true -> {
+                                                    out[out_len] = rv;
+                                                    merge_sorted_loop(left, l_idx, right, r_idx + 1u64, out, out_len + 1u64, fuel - 1u64)
+                                                },
+                                                false -> {
+                                                    out[out_len] = lv;
+                                                    merge_sorted_loop(left, l_idx + 1u64, right, r_idx + 1u64, out, out_len + 1u64, fuel - 1u64)
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine extend_canonical_premises(
+    retained: @[u64],
+    additional: @[u64],
+    out: @mutable [u64]
+) -> MergeResult {
+    match contains_sorted_loop(retained, 0u64, additional, 0u64) {
+        true -> MergeResult { changed: false, new_len: retained.length },
+        false -> {
+            let new_len: u64 = merge_sorted_loop(retained, 0u64, additional, 0u64, out, 0u64, 128u64);
+            MergeResult { changed: true, new_len: new_len }
+        }
+    }
+}
+
+// Mirrors retain_common_premises in retirement.rs
+machine retain_common_loop(
+    retained: @mutable [u64],
+    ret_len: u64,
+    r_idx: u64,
+    w_idx: u64,
+    incoming: @[u64],
+    i_idx: u64
+) -> u64
+    requires ret_len <= retained.length && r_idx <= ret_len && w_idx <= ret_len
+    terminates by ret_len - r_idx
+{
+    match r_idx == ret_len {
+        true -> w_idx,
+        false -> {
+            let v: u64 = retained[r_idx];
+            let next_i: u64 = match i_idx <= incoming.length {
+                true -> advance_to_at_least(incoming, i_idx, v),
+                false -> incoming.length
+            };
+            match next_i < incoming.length && incoming[next_i] == v && w_idx < ret_len {
+                true -> {
+                    retained[w_idx] = v;
+                    retain_common_loop(retained, ret_len, r_idx + 1u64, w_idx + 1u64, incoming, next_i)
+                },
+                false -> retain_common_loop(retained, ret_len, r_idx + 1u64, w_idx, incoming, next_i)
+            }
+        }
+    }
+}
+
+public machine retain_common_premises(
+    retained: @mutable [u64],
+    ret_len: u64,
+    incoming: @[u64]
+) -> RetainResult {
+    match ret_len <= retained.length {
+        false -> RetainResult { changed: false, new_len: ret_len },
+        true -> {
+            let new_len: u64 = retain_common_loop(retained, ret_len, 0u64, 0u64, incoming, 0u64);
+            RetainResult { changed: new_len != ret_len, new_len: new_len }
+        }
+    }
+}
+
+// Mirrors retain_captured_premises in retirement.rs
+machine retain_captured_loop(
+    incoming: @mutable [u64],
+    inc_len: u64,
+    r_idx: u64,
+    w_idx: u64,
+    local: @[u64],
+    l_idx: u64,
+    common: @[u64],
+    c_idx: u64
+) -> u64
+    requires inc_len <= incoming.length && r_idx <= inc_len && w_idx <= inc_len
+    terminates by inc_len - r_idx
+{
+    match r_idx == inc_len {
+        true -> w_idx,
+        false -> {
+            let v: u64 = incoming[r_idx];
+            let next_l: u64 = match l_idx <= local.length {
+                true -> advance_to_at_least(local, l_idx, v),
+                false -> local.length
+            };
+            let next_c: u64 = match c_idx <= common.length {
+                true -> advance_to_at_least(common, c_idx, v),
+                false -> common.length
+            };
+            let in_local: bool = next_l < local.length && local[next_l] == v;
+            let in_common: bool = next_c < common.length && common[next_c] == v;
+            match (in_local || in_common) && w_idx < inc_len {
+                true -> {
+                    incoming[w_idx] = v;
+                    retain_captured_loop(incoming, inc_len, r_idx + 1u64, w_idx + 1u64, local, next_l, common, next_c)
+                },
+                false -> retain_captured_loop(incoming, inc_len, r_idx + 1u64, w_idx, local, next_l, common, next_c)
+            }
+        }
+    }
+}
+
+public machine retain_captured_premises(
+    incoming: @mutable [u64],
+    inc_len: u64,
+    local: @[u64],
+    common: @[u64]
+) -> u64 {
+    match inc_len <= incoming.length {
+        false -> inc_len,
+        true -> retain_captured_loop(incoming, inc_len, 0u64, 0u64, local, 0u64, common, 0u64)
+    }
+}
