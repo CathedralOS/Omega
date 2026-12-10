@@ -29,7 +29,7 @@ pub fn format_text(source: &str) -> Result<String, String> {
 }
 
 pub(crate) fn format_text_with_rules(source: &str, rules: &FormatRules) -> Result<String, String> {
-    let parsed = source_syntax::parse_text(source).map_err(|error| {
+    let parsed_source = source_syntax::parse_text(source).map_err(|error| {
         let (message, span) = match error {
             SourceParseError::Lex { message, span } | SourceParseError::Parse { message, span } => {
                 (message, span)
@@ -37,12 +37,12 @@ pub(crate) fn format_text_with_rules(source: &str, rules: &FormatRules) -> Resul
         };
         format_diagnostic(None, source.as_bytes(), span.start, span.end, &message)
     })?;
-    let model = stream::TokenModel::from_stream(source, &parsed.tokens);
-    let formatted = printer::print(&model, rules);
-    if formatted != source {
-        verify::verify_preserved(source, &parsed.tokens, &formatted)?;
+    let token_model = stream::TokenModel::from_stream(source, &parsed_source.tokens);
+    let formatted_source = printer::print(&token_model, rules);
+    if formatted_source != source {
+        verify::verify_preserved(source, &parsed_source.tokens, &formatted_source)?;
     }
-    Ok(formatted)
+    Ok(formatted_source)
 }
 
 /// Format one file or recursively format all `.omg` files under each directory
@@ -88,7 +88,7 @@ pub fn format_file(path: &Path, check: bool) -> Result<FormatOutcome, String> {
         )
     })?;
 
-    let parsed = source_syntax::parse_text(source_text).map_err(|error| {
+    let parsed_source = source_syntax::parse_text(source_text).map_err(|error| {
         let (message, span) = match error {
             SourceParseError::Lex { message, span } | SourceParseError::Parse { message, span } => {
                 (message, span)
@@ -97,16 +97,16 @@ pub fn format_file(path: &Path, check: bool) -> Result<FormatOutcome, String> {
         format_diagnostic(Some(path), &source_bytes, span.start, span.end, &message)
     })?;
 
-    let model = stream::TokenModel::from_stream(source_text, &parsed.tokens);
-    let formatted = printer::print(&model, &FormatRules::default());
-    if formatted == source_text {
+    let token_model = stream::TokenModel::from_stream(source_text, &parsed_source.tokens);
+    let formatted_source = printer::print(&token_model, &FormatRules::default());
+    if formatted_source == source_text {
         return Ok(FormatOutcome::Unchanged);
     }
-    verify::verify_preserved(source_text, &parsed.tokens, &formatted)
+    verify::verify_preserved(source_text, &parsed_source.tokens, &formatted_source)
         .map_err(|error| format!("{}: {error}", path.display()))?;
 
     if !check {
-        std::fs::write(path, formatted.as_bytes())
+        std::fs::write(path, formatted_source.as_bytes())
             .map_err(|error| format!("{}: {error}", path.display()))?;
     }
     Ok(FormatOutcome::Changed)
