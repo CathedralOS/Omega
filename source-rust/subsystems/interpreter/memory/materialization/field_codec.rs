@@ -1,6 +1,6 @@
-use super::{MaterializationDiagnostic, decode_scalar_layout, fixed_layout_byte_len};
+use super::{MaterializationDiagnostic, decode_single_scalar_entries, fixed_layout_byte_len};
 use layout_plans::field_identities::materialization_field_key;
-use layout_plans::field_values::{AggregateFieldSchema, AggregateFieldShape, ScalarFieldSchema};
+use layout_plans::field_values::{AggregateFieldSchema, AggregateFieldShape};
 use layout_plans::{ByteOrder, LayoutPlacementReport, LayoutPlanReport};
 
 pub fn stage_scalar_field(
@@ -46,6 +46,7 @@ enum DecodedAggregateField<'source> {
         byte_order: ByteOrder,
         width: usize,
     },
+    Slice(&'source [u8]),
     Chunks {
         width: usize,
         parts: Vec<&'source [u8]>,
@@ -56,6 +57,7 @@ impl DecodedAggregateField<'_> {
     fn width(&self) -> usize {
         match self {
             Self::Scalar { width, .. } | Self::Chunks { width, .. } => *width,
+            Self::Slice(bytes) => bytes.len(),
         }
     }
 
@@ -78,6 +80,7 @@ impl DecodedAggregateField<'_> {
                     destination.copy_from_slice(&value.to_be_bytes()[8 - width..])
                 }
             },
+            Self::Slice(bytes) => destination.copy_from_slice(bytes),
             Self::Chunks { parts, .. } => {
                 let mut remaining = destination;
                 for part in parts {
@@ -112,77 +115,94 @@ fn prepare_aggregate_field<'source>(
         .get(..extent)
         .ok_or_else(|| failure("source is shorter than the layout"))?;
     let key = materialization_field_key(&field.field, field.member_identity);
-    let entries = layout
-        .entries
-        .iter()
-        .filter(|entry| materialization_field_key(&entry.field, entry.member_identity) == key)
-        .collect::<Vec<_>>();
-    if entries.is_empty() {
-        return Err(failure("field is absent from the retained plan"));
+    let mut first = None;
+    let mut extra = Vec::new();
+    for entry in &layout.entries {
+        if materialization_field_key(&entry.field, entry.member_identity) == key {
+            if first.is_none() {
+                first = Some(entry);
+            } else {
+                extra.push(entry);
+            }
+        }
     }
+    let Some(first) = first else {
+        return Err(failure("field is absent from the retained plan"));
+    };
     let width = usize::try_from(field.byte_size)
         .map_err(|_| failure("field extent exceeds host coordinates"))?;
-    if entries
-        .iter()
-        .any(|entry| !matches!(entry.placement, LayoutPlacementReport::At { .. }))
+    if extra.is_empty()
+        && let LayoutPlacementReport::At { offset } = first.placement
     {
+        let start =
+            usize::try_from(offset).map_err(|_| failure("offset exceeds host coordinates"))?;
+        let end = start
+            .checked_add(width)
+            .ok_or_else(|| failure("field byte range overflows"))?;
+        let bytes = source
+            .get(start..end)
+            .ok_or_else(|| failure("field exceeds the retained layout extent"))?;
+        return Ok(DecodedAggregateField::Slice(bytes));
+    }
+    let has_non_at = !matches!(first.placement, LayoutPlacementReport::At { .. })
+        || extra
+            .iter()
+            .any(|entry| !matches!(entry.placement, LayoutPlacementReport::At { .. }));
+    if has_non_at {
         if !matches!(field.shape, AggregateFieldShape::Whole) || width == 0 || width > 8 {
             return Err(failure(
                 "scalar placements require one field of at most eight bytes",
             ));
         }
-        if entries
-            .iter()
-            .any(|entry| matches!(entry.placement, LayoutPlacementReport::At { .. }))
-        {
+        let has_at = matches!(first.placement, LayoutPlacementReport::At { .. })
+            || extra
+                .iter()
+                .any(|entry| matches!(entry.placement, LayoutPlacementReport::At { .. }));
+        if has_at {
             return Err(failure("whole-field and scalar placements cannot mix"));
         }
-        let representation_bits = entries.iter().try_fold(0_u64, |maximum, entry| {
-            let LayoutPlacementReport::Bits {
-                source_lsb, width, ..
-            } = entry.placement
-            else {
-                return Err(failure("unsupported scalar placement"));
-            };
-            source_lsb
-                .checked_add(width)
-                .map(|end| maximum.max(end))
-                .ok_or_else(|| failure("fragment source width overflows"))
-        })?;
+        let representation_bits = std::iter::once(first)
+            .chain(extra.iter().copied())
+            .try_fold(0_u64, |maximum, entry| {
+                let LayoutPlacementReport::Bits {
+                    source_lsb, width, ..
+                } = entry.placement
+                else {
+                    return Err(failure("unsupported scalar placement"));
+                };
+                source_lsb
+                    .checked_add(width)
+                    .map(|end| maximum.max(end))
+                    .ok_or_else(|| failure("fragment source width overflows"))
+            })?;
         if representation_bits > field.byte_size * 8 {
             return Err(failure("fragment exceeds its semantic carrier"));
         }
         let representation_bits = u16::try_from(representation_bits)
             .map_err(|_| failure("scalar width exceeds the decoder carrier"))?;
-        let schema = match field.member_identity {
-            Some(identity) => {
-                ScalarFieldSchema::new_numbered(&field.field, identity, representation_bits)
-            }
-            None => ScalarFieldSchema::new(&field.field, representation_bits),
-        }?;
-        let selected = LayoutPlanReport {
-            entries: entries.into_iter().cloned().collect(),
-            offsets: None,
-            ..layout.clone()
-        };
-        let decoded = decode_scalar_layout(&selected, &[schema], byte_order, source)?;
-        let [value] = decoded.as_slice() else {
-            return Err(failure("scalar decoder lost its field"));
-        };
+        let value = decode_single_scalar_entries(
+            std::iter::once(first).chain(extra.iter().copied()),
+            &field.field,
+            representation_bits,
+            byte_order,
+            source,
+        )?;
         return Ok(DecodedAggregateField::Scalar {
-            value: value.value,
+            value,
             byte_order,
             width,
         });
     }
-    let mut offsets = entries
-        .iter()
-        .map(|entry| match entry.placement {
-            LayoutPlacementReport::At { offset } => Ok(offset),
-            _ => Err(failure("non-byte placement reached aggregate gathering")),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    offsets.sort_unstable();
+    let mut offsets = Vec::with_capacity(1 + extra.len());
+    for entry in std::iter::once(first).chain(extra.iter().copied()) {
+        match entry.placement {
+            LayoutPlacementReport::At { offset } => offsets.push(offset),
+            _ => return Err(failure("non-byte placement reached aggregate gathering")),
+        }
+    }
+    if offsets.len() > 1 {
+        offsets.sort_unstable();
+    }
     let chunk_size = if offsets.len() == 1 {
         width
     } else {

@@ -20,13 +20,16 @@ use layout_plans::MaterializationDiagnostic;
 use fragment_writes::{
     apply_fragment, container_range, low_mask, read_container, scalar_fragment, validate_fragment,
 };
+#[cfg(test)]
+use layout_plans::field_identities::materialization_field_key;
 use layout_plans::field_identities::{
-    index_supplied_fields, materialization_field_key, planned_entries_by_key,
-    validate_materialization_field_identities, validate_supplied_field_coverage,
+    index_supplied_fields, planned_entries_by_key, validate_materialization_field_identities,
+    validate_supplied_field_coverage,
 };
+#[cfg(test)]
+use layout_plans::field_values::ScalarFieldSchema;
 use layout_plans::field_values::{
-    AggregateFieldSchema, AggregateFieldShape, AggregateFieldValue, ScalarFieldSchema,
-    ScalarFieldValue,
+    AggregateFieldSchema, AggregateFieldShape, AggregateFieldValue, ScalarFieldValue,
 };
 use layout_plans::{ByteOrder, LayoutFieldEntryReport};
 use layout_plans::{LayoutPlacementReport, LayoutPlanReport};
@@ -140,6 +143,7 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
     let staged = &mut destination[..byte_len];
     staged.fill(0);
     let mut occupied = vec![false; byte_len];
+    let mut deferred_scalars = Vec::new();
     let mut deferred_fragments = Vec::new();
     for (field_key, schema) in schemas.fields_by_key() {
         let field_name = schema.field.as_str();
@@ -174,22 +178,25 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
                 )));
             }
             let (bytes, expected_size) = checked_aggregate_bytes(field_name, schema, value)?;
-            let scalar = ScalarFieldValue {
+            let scalar_index = deferred_scalars.len();
+            deferred_scalars.push(ScalarFieldValue {
                 field: value.field.clone(),
                 member_identity: schema.member_identity,
                 width_bits: u16::try_from(expected_size * 8)
                     .expect("the eight-byte carrier bound keeps the extent inside u16"),
                 value: read_container(bytes, byte_order),
-            };
-            deferred_fragments.extend(entries.iter().map(|entry| (*entry, scalar.clone())));
+            });
+            deferred_fragments.extend(entries.iter().map(|entry| (*entry, scalar_index)));
             continue;
         }
         let (bytes, expected_size) = checked_aggregate_bytes(field_name, schema, value)?;
 
-        entries.sort_unstable_by_key(|entry| match entry.placement {
-            LayoutPlacementReport::At { offset } => offset,
-            _ => unreachable!("non-At aggregate entries rejected above"),
-        });
+        if entries.len() > 1 {
+            entries.sort_unstable_by_key(|entry| match entry.placement {
+                LayoutPlacementReport::At { offset } => offset,
+                _ => unreachable!("non-At aggregate entries rejected above"),
+            });
+        }
         let (source_chunk_size, required_align) = if entries.len() == 1 {
             (expected_size, None)
         } else {
@@ -218,20 +225,21 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
                     "aggregate field `{field_name}` element extent cannot be represented on this compiler host"
                 ))
             })?;
-            let offsets = entries
-                .iter()
-                .map(|entry| match entry.placement {
-                    LayoutPlacementReport::At { offset } => offset,
-                    _ => unreachable!("non-At aggregate entries rejected above"),
-                })
-                .collect::<Vec<_>>();
-            let stride = offsets[1].checked_sub(offsets[0]).ok_or_else(|| {
-                MaterializationDiagnostic(format!(
-                    "repeated aggregate field `{field_name}` element offsets are not ordered"
-                ))
-            })?;
+            let at_offset = |entry: &&LayoutFieldEntryReport| match entry.placement {
+                LayoutPlacementReport::At { offset } => offset,
+                _ => unreachable!("non-At aggregate entries rejected above"),
+            };
+            let stride = at_offset(&entries[1])
+                .checked_sub(at_offset(&entries[0]))
+                .ok_or_else(|| {
+                    MaterializationDiagnostic(format!(
+                        "repeated aggregate field `{field_name}` element offsets are not ordered"
+                    ))
+                })?;
             if stride < element_byte_size as u64
-                || offsets.windows(2).any(|pair| pair[1] - pair[0] != stride)
+                || entries
+                    .windows(2)
+                    .any(|pair| at_offset(&pair[1]) - at_offset(&pair[0]) != stride)
             {
                 return Err(MaterializationDiagnostic(format!(
                     "repeated aggregate field `{field_name}` element placements do not have one nonoverlapping constant stride"
@@ -280,57 +288,60 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
             occupied[start..end].fill(true);
         }
     }
-    let mut fragment_destinations = std::collections::BTreeMap::<usize, u8>::new();
-    for (entry, scalar) in deferred_fragments {
-        let fragment = scalar_fragment(entry, scalar.width_bits)?;
-        for bit in fragment.destination_lsb..fragment.destination_lsb + fragment.width {
-            let relative_byte = match byte_order {
-                ByteOrder::LittleEndian => bit / 8,
-                ByteOrder::BigEndian => fragment.container_width_bits / 8 - 1 - bit / 8,
-            };
-            let physical_byte = fragment
-                .container_byte_offset
-                .checked_add(u64::from(relative_byte))
-                .ok_or_else(|| {
-                    MaterializationDiagnostic(format!(
-                        "aggregate field `{}` fragment destination range overflows",
-                        entry.field
-                    ))
-                })?;
-            let byte = usize::try_from(physical_byte)
-                .map_err(|_| {
+    if !deferred_fragments.is_empty() {
+        let mut fragment_bits = vec![0_u8; byte_len];
+        for (entry, scalar_index) in deferred_fragments {
+            let scalar = &deferred_scalars[scalar_index];
+            let fragment = scalar_fragment(entry, scalar.width_bits)?;
+            for bit in fragment.destination_lsb..fragment.destination_lsb + fragment.width {
+                let relative_byte = match byte_order {
+                    ByteOrder::LittleEndian => bit / 8,
+                    ByteOrder::BigEndian => fragment.container_width_bits / 8 - 1 - bit / 8,
+                };
+                let physical_byte = fragment
+                    .container_byte_offset
+                    .checked_add(u64::from(relative_byte))
+                    .ok_or_else(|| {
+                        MaterializationDiagnostic(format!(
+                            "aggregate field `{}` fragment destination range overflows",
+                            entry.field
+                        ))
+                    })?;
+                let byte = usize::try_from(physical_byte).map_err(|_| {
                     MaterializationDiagnostic(format!(
                         "aggregate field `{}` fragment destination cannot be represented on this compiler host",
                         entry.field
                     ))
                 })?;
-            let Some(whole_byte_claimed) = occupied.get(byte) else {
-                return Err(MaterializationDiagnostic(format!(
-                    "aggregate field `{}` fragment writes byte {byte}, past the {byte_len}-byte layout",
-                    entry.field
-                )));
-            };
-            if *whole_byte_claimed {
-                return Err(MaterializationDiagnostic(format!(
-                    "aggregate field `{}` fragment destination overlaps a whole-extent placement",
-                    entry.field
-                )));
+                let Some(whole_byte_claimed) = occupied.get(byte) else {
+                    return Err(MaterializationDiagnostic(format!(
+                        "aggregate field `{}` fragment writes byte {byte}, past the {byte_len}-byte layout",
+                        entry.field
+                    )));
+                };
+                if *whole_byte_claimed {
+                    return Err(MaterializationDiagnostic(format!(
+                        "aggregate field `{}` fragment destination overlaps a whole-extent placement",
+                        entry.field
+                    )));
+                }
+                let mask = 1_u8 << (bit % 8);
+                let applied = &mut fragment_bits[byte];
+                if *applied & mask != 0 {
+                    return Err(MaterializationDiagnostic(format!(
+                        "aggregate field `{}` fragment destination overlaps an earlier fragment",
+                        entry.field
+                    )));
+                }
+                *applied |= mask;
             }
-            let mask = 1_u8 << (bit % 8);
-            let applied = fragment_destinations.entry(byte).or_default();
-            if *applied & mask != 0 {
-                return Err(MaterializationDiagnostic(format!(
-                    "aggregate field `{}` fragment destination overlaps an earlier fragment",
-                    entry.field
-                )));
-            }
-            *applied |= mask;
+            apply_scalar_entry(staged, byte_order, entry, scalar)?;
         }
-        apply_scalar_entry(staged, byte_order, entry, &scalar)?;
     }
     Ok(())
 }
 
+#[cfg(test)]
 pub fn decode_scalar_layout(
     layout: &LayoutPlanReport,
     fields: &[ScalarFieldSchema],
@@ -406,6 +417,64 @@ pub fn decode_scalar_layout(
             })
         })
         .collect()
+}
+
+pub(crate) fn decode_single_scalar_entries<'a>(
+    entries: impl Iterator<Item = &'a LayoutFieldEntryReport>,
+    field_name: &str,
+    width_bits: u16,
+    byte_order: ByteOrder,
+    source: &[u8],
+) -> Result<u64, MaterializationDiagnostic> {
+    layout_plans::field_values::validate_authored_width("scalar", width_bits)?;
+    let byte_len = source.len();
+    let mut prior_name: Option<&str> = None;
+    let mut value = 0_u64;
+    let mut covered = 0_u64;
+    for entry in entries {
+        if let Some(prior) = prior_name {
+            if prior != entry.field.as_str() {
+                return Err(MaterializationDiagnostic(format!(
+                    "layout field identity names both `{prior}` and `{}`",
+                    entry.field
+                )));
+            }
+        } else {
+            prior_name = Some(entry.field.as_str());
+        }
+        let fragment = scalar_fragment(entry, width_bits)?;
+        validate_fragment(
+            byte_len,
+            &entry.field,
+            fragment.container_byte_offset,
+            fragment.container_width_bits,
+            fragment.destination_lsb,
+            fragment.source_lsb,
+            fragment.width,
+        )?;
+        let source_mask = low_mask(fragment.width) << fragment.source_lsb;
+        if covered & source_mask != 0 {
+            return Err(MaterializationDiagnostic(format!(
+                "scalar field `{}` decode fragments overlap in the logical source",
+                entry.field
+            )));
+        }
+        let range = container_range(
+            fragment.container_byte_offset,
+            fragment.container_width_bits,
+            "container",
+        )?;
+        let container = read_container(&source[range], byte_order);
+        let value_fragment = (container >> fragment.destination_lsb) & low_mask(fragment.width);
+        value |= value_fragment << fragment.source_lsb;
+        covered |= source_mask;
+    }
+    if covered != low_mask(width_bits) {
+        return Err(MaterializationDiagnostic(format!(
+            "scalar field `{field_name}` decode fragments do not tile its complete {width_bits}-bit source"
+        )));
+    }
+    Ok(value)
 }
 
 pub(crate) fn apply_scalar_entry(
