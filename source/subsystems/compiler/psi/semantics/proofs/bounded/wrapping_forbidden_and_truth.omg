@@ -1,0 +1,742 @@
+// Bounded proof wrapping ring equality projection, correlated division
+// forbidden-root analysis, and affine total-image truth bounds.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
+// integer_rules/{wrapping_equality/wrapping_equality.rs,
+// integer_forbidden_root/integer_forbidden_root.rs,
+// affine/truth_bounds.rs}` 1:1 with zero heap allocation.
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+// Wrapping ring term AST tags (for modular polynomial evaluation mod 2^bits).
+public const WRAP_VAR: u8 = 0u8;
+public const WRAP_LIT: u8 = 1u8;
+public const WRAP_NOT: u8 = 2u8;
+public const WRAP_ADD: u8 = 3u8;
+public const WRAP_SUB: u8 = 4u8;
+public const WRAP_MUL: u8 = 5u8;
+
+public data WrapRingNode [copy] {
+    kind: u8;
+    left: u16;
+    right: u16;
+    val: i64;
+}
+
+// Affine branch step tags (`ExactIntegerAdd`, `ExactIntegerSubtract`, `ExactIntegerMultiply`).
+public const BRANCH_ADD: u8 = 0u8;
+public const BRANCH_SUB: u8 = 1u8;
+public const BRANCH_MUL: u8 = 2u8;
+
+public data AffineBranchStep [copy] {
+    op: u8;
+    literal: i64;
+}
+
+public data AffineForm [copy] {
+    ok: bool;
+    coeff: i64;
+    offset: i64;
+}
+
+public const FORBIDDEN_SAFE: u8 = 0u8;
+public const FORBIDDEN_EMPTY_FALSEHOOD: u8 = 1u8;
+public const FORBIDDEN_PARTIALLY_UNSAFE: u8 = 2u8;
+public const FORBIDDEN_ERR_CONSTANT_BRANCH: u8 = 3u8;
+public const FORBIDDEN_ERR_OVERFLOW: u8 = 4u8;
+
+public data ForbiddenRootVerdict [copy] {
+    status: u8;
+    forbidden_count: u8;
+    root_zero_hit: bool;
+    root_zero: i64;
+    root_min_hit: bool;
+    root_min: i64;
+}
+
+// Affine truth-image endpoint step tags mirroring `CheckedIntegerEndpointStep`.
+public const TRUTH_ADD: u8 = 0u8;
+public const TRUTH_SAT_ADD: u8 = 1u8;
+public const TRUTH_SUB: u8 = 2u8;
+public const TRUTH_MUL: u8 = 3u8;
+public const TRUTH_DIV: u8 = 4u8;
+public const TRUTH_REM: u8 = 5u8;
+public const TRUTH_SHL: u8 = 6u8;
+public const TRUTH_SHR: u8 = 7u8;
+public const TRUTH_AND_MASK: u8 = 8u8;
+public const TRUTH_MULT_REM_ZERO: u8 = 9u8;
+
+public data TruthImageStep [copy] {
+    kind: u8;
+    value: i64;
+}
+
+public const TRUTH_OK: u8 = 0u8;
+public const TRUTH_ERR_NO_TOTAL_IMAGE: u8 = 1u8;
+public const TRUTH_ERR_NON_TOTAL_DIV: u8 = 2u8;
+public const TRUTH_ERR_OUTSIDE_CARRIER: u8 = 3u8;
+public const TRUTH_ERR_OVERFLOW: u8 = 4u8;
+
+public data TruthBoundsResult [copy] {
+    status: u8;
+    min_val: i64;
+    max_val: i64;
+}
+
+// Modular linear polynomial over 4 variables: `c0 + v0*x0 + v1*x1 + v2*x2 + v3*x3 (mod 2^bits)`.
+// Used for zero-alloc wrapping ring equality & implication checks (`~x = -1 - x`).
+public data ModPoly4 [copy] {
+    ok: bool;
+    c: u64;
+    k0: u64;
+    k1: u64;
+    k2: u64;
+    k3: u64;
+}
+
+machine wrap_mask(
+    bits: u16
+) -> u64
+    requires bits >= 1u16 && bits <= 64u16
+{
+    match bits == 64u16 {
+        true -> 18446744073709551615u64,
+        _ -> (1u64 << (bits as u32)) - 1u64
+    }
+}
+
+machine u64_add_mod(
+    a: u64,
+    b: u64,
+    mask: u64
+) -> u64 {
+    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    ((aw + bw) as - |numeric_policy|::Wrapping) & mask
+}
+
+machine u64_sub_mod(
+    a: u64,
+    b: u64,
+    mask: u64
+) -> u64 {
+    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    ((aw - bw) as - |numeric_policy|::Wrapping) & mask
+}
+
+machine u64_mul_mod(
+    a: u64,
+    b: u64,
+    mask: u64
+) -> u64 {
+    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    ((aw * bw) as - |numeric_policy|::Wrapping) & mask
+}
+
+machine i64_to_u64_mod(
+    v: i64,
+    mask: u64
+) -> u64 {
+    match v >= 0i64 {
+        true -> (v as u64) & mask,
+        _ ->
+            match v <= -9223372036854775807i64 {
+                true -> 9223372036854775808u64 & mask,
+                _ -> {
+                    let pos: u64 = (0i64 - v) as u64;
+                    u64_sub_mod(0u64, pos, mask)
+                }
+            }
+    }
+}
+
+machine poly_add(
+    a: ModPoly4,
+    b: ModPoly4,
+    mask: u64
+) -> ModPoly4 {
+    ModPoly4 {
+        ok: a.ok && b.ok,
+        c: u64_add_mod(a.c, b.c, mask),
+        k0: u64_add_mod(a.k0, b.k0, mask),
+        k1: u64_add_mod(a.k1, b.k1, mask),
+        k2: u64_add_mod(a.k2, b.k2, mask),
+        k3: u64_add_mod(a.k3, b.k3, mask)
+    }
+}
+
+machine poly_sub(
+    a: ModPoly4,
+    b: ModPoly4,
+    mask: u64
+) -> ModPoly4 {
+    ModPoly4 {
+        ok: a.ok && b.ok,
+        c: u64_sub_mod(a.c, b.c, mask),
+        k0: u64_sub_mod(a.k0, b.k0, mask),
+        k1: u64_sub_mod(a.k1, b.k1, mask),
+        k2: u64_sub_mod(a.k2, b.k2, mask),
+        k3: u64_sub_mod(a.k3, b.k3, mask)
+    }
+}
+
+machine poly_neg(
+    a: ModPoly4,
+    mask: u64
+) -> ModPoly4 {
+    ModPoly4 {
+        ok: a.ok,
+        c: u64_sub_mod(0u64, a.c, mask),
+        k0: u64_sub_mod(0u64, a.k0, mask),
+        k1: u64_sub_mod(0u64, a.k1, mask),
+        k2: u64_sub_mod(0u64, a.k2, mask),
+        k3: u64_sub_mod(0u64, a.k3, mask)
+    }
+}
+
+machine poly_scale(
+    a: ModPoly4,
+    s: u64,
+    mask: u64
+) -> ModPoly4 {
+    ModPoly4 {
+        ok: a.ok,
+        c: u64_mul_mod(a.c, s, mask),
+        k0: u64_mul_mod(a.k0, s, mask),
+        k1: u64_mul_mod(a.k1, s, mask),
+        k2: u64_mul_mod(a.k2, s, mask),
+        k3: u64_mul_mod(a.k3, s, mask)
+    }
+}
+
+machine poly_is_const(
+    a: ModPoly4
+) -> bool {
+    a.k0 == 0u64 && a.k1 == 0u64 && a.k2 == 0u64 && a.k3 == 0u64
+}
+
+machine poly_eq(
+    a: ModPoly4,
+    b: ModPoly4
+) -> bool {
+    a.ok && b.ok && a.c == b.c && a.k0 == b.k0 && a.k1 == b.k1 && a.k2 == b.k2 && a.k3 == b.k3
+}
+
+// Project a wrapping ring DAG (ordered bottom-up in `nodes`) into its modular
+// normal form mod `2^bits`, including bitwise complement `~x == -1 - x`.
+// Mirrors `wrapping_equality.rs::project`.
+public machine project_wrap_ring_poly(
+    nodes: @[WrapRingNode],
+    root: u16,
+    bits: u16
+) -> ModPoly4
+    terminates?
+{
+    match bits < 1u16 || bits > 64u16 || nodes.length == 0u64 || nodes.length > 64u64 || (root as u64) >= nodes.length {
+        true -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 },
+        _ -> {
+            let mask: u64 = wrap_mask(bits);
+            mutable table: [ModPoly4; 64];
+            init_table(@mutable table[..], 0u64);
+            eval_dag(nodes, mask, @mutable table[..], 0u64);
+            table[root as u64]
+        }
+    }
+
+    machine init_table(
+        table: @mutable [ModPoly4],
+        i: u64
+    )
+        requires i <= table.length
+        terminates?
+    {
+        transition i < table.length {
+            true -> {
+                table[i] = ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 };
+                init_table(table, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine eval_dag(
+        nodes: @[WrapRingNode],
+        mask: u64,
+        table: @mutable [ModPoly4],
+        i: u64
+    )
+        requires nodes.length <= 64u64 && table.length == 64u64 && i <= nodes.length
+        terminates?
+    {
+        transition i < nodes.length {
+            true -> {
+                let n: WrapRingNode = nodes[i];
+                let res: ModPoly4 = match n.kind {
+                    0u8 ->
+                        match n.val {
+                            0i64 -> ModPoly4 {
+                                    ok: true,
+                                    c: 0u64,
+                                    k0: 1u64 & mask,
+                                    k1: 0u64,
+                                    k2: 0u64,
+                                    k3: 0u64
+                                },
+                            1i64 -> ModPoly4 {
+                                    ok: true,
+                                    c: 0u64,
+                                    k0: 0u64,
+                                    k1: 1u64 & mask,
+                                    k2: 0u64,
+                                    k3: 0u64
+                                },
+                            2i64 -> ModPoly4 {
+                                    ok: true,
+                                    c: 0u64,
+                                    k0: 0u64,
+                                    k1: 0u64,
+                                    k2: 1u64 & mask,
+                                    k3: 0u64
+                                },
+                            3i64 -> ModPoly4 {
+                                    ok: true,
+                                    c: 0u64,
+                                    k0: 0u64,
+                                    k1: 0u64,
+                                    k2: 0u64,
+                                    k3: 1u64 & mask
+                                },
+                            _ -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 }
+                        },
+                    1u8 -> ModPoly4 {
+                            ok: true,
+                            c: i64_to_u64_mod(n.val, mask),
+                            k0: 0u64,
+                            k1: 0u64,
+                            k2: 0u64,
+                            k3: 0u64
+                        },
+                    2u8 ->
+                        match (n.left as u64) < i {
+                            true -> {
+                                let op: ModPoly4 = table[n.left as u64];
+                                let neg_one: ModPoly4 = ModPoly4 { ok: true, c: mask, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 };
+                                poly_sub(neg_one, op, mask)
+                            },
+                            _ -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 }
+                        },
+                    3u8 ->
+                        match (n.left as u64) < i && (n.right as u64) < i {
+                            true -> poly_add(table[n.left as u64], table[n.right as u64], mask),
+                            _ -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 }
+                        },
+                    4u8 ->
+                        match (n.left as u64) < i && (n.right as u64) < i {
+                            true -> poly_sub(table[n.left as u64], table[n.right as u64], mask),
+                            _ -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 }
+                        },
+                    _ ->
+                        match (n.left as u64) < i && (n.right as u64) < i {
+                            true -> {
+                                let lp: ModPoly4 = table[n.left as u64];
+                                let rp: ModPoly4 = table[n.right as u64];
+                                match lp.ok && rp.ok {
+                                    true ->
+                                        match poly_is_const(lp) {
+                                            true -> poly_scale(rp, lp.c, mask),
+                                            _ ->
+                                                match poly_is_const(rp) {
+                                                    true -> poly_scale(lp, rp.c, mask),
+                                                    _ -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 }
+                                                }
+                                        },
+                                    _ -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 }
+                                }
+                            },
+                            _ -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 }
+                        }
+                };
+                table[i] = res;
+                eval_dag(nodes, mask, table, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Wrapping equality & implication mod `2^bits`, mirroring `wrapping_equality.rs::{equal, implies}`.
+public machine decide_wrapping_equality(
+    nodes: @[WrapRingNode],
+    left: u16,
+    right: u16,
+    bits: u16
+) -> bool
+    terminates?
+{
+    let lp: ModPoly4 = project_wrap_ring_poly(nodes, left, bits);
+    let rp: ModPoly4 = project_wrap_ring_poly(nodes, right, bits);
+    poly_eq(lp, rp)
+}
+
+public machine decide_wrapping_implication(
+    nodes: @[WrapRingNode],
+    prem_l: u16,
+    prem_r: u16,
+    conc_l: u16,
+    conc_r: u16,
+    bits: u16
+) -> bool
+    terminates?
+{
+    match bits < 1u16 || bits > 64u16 {
+        true -> false,
+        _ -> {
+            let mask: u64 = wrap_mask(bits);
+            let a: ModPoly4 = project_wrap_ring_poly(nodes, prem_l, bits);
+            let b: ModPoly4 = project_wrap_ring_poly(nodes, prem_r, bits);
+            let c: ModPoly4 = project_wrap_ring_poly(nodes, conc_l, bits);
+            let d: ModPoly4 = project_wrap_ring_poly(nodes, conc_r, bits);
+            let diff: ModPoly4 = poly_sub(a, b, mask);
+            let goal: ModPoly4 = poly_sub(c, d, mask);
+            poly_eq(diff, goal) || poly_eq(diff, poly_neg(goal, mask))
+        }
+    }
+}
+
+// Compose reverse-ordered exact affine steps (`target = coeff * root + offset`),
+// mirroring `integer_forbidden_root.rs::check_branch` 1:1.
+public machine compose_affine_branch(
+    steps: @[AffineBranchStep]
+) -> AffineForm
+    terminates?
+{
+    match steps.length == 0u64 {
+        true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
+        _ -> walk(steps, steps.length, 1i64, 0i64)
+    }
+
+    machine walk(
+        steps: @[AffineBranchStep],
+        rem: u64,
+        coeff: i64,
+        offset: i64
+    ) -> AffineForm
+        requires rem <= steps.length
+        terminates?
+    {
+        transition rem > 0u64 {
+            true -> {
+                let idx: u64 = rem - 1u64;
+                let st: AffineBranchStep = steps[idx];
+                match coeff < -2147483647i64 || coeff > 2147483647i64 || offset < -2147483647i64 || offset > 2147483647i64 || st.literal < -2147483647i64
+                        || st.literal > 2147483647i64 {
+                    true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
+                    _ -> {
+                        let sc: i64 = match st.op == BRANCH_MUL {
+                            true -> st.literal,
+                            _ -> 1i64
+                        };
+                        let so: i64 = match st.op == BRANCH_MUL {
+                            true -> 0i64,
+                            _ ->
+                                match st.op == BRANCH_SUB {
+                                    true -> 0i64 - st.literal,
+                                    _ -> st.literal
+                                }
+                        };
+                        let prod_o: i64 = so * coeff;
+                        let prod_c: i64 = coeff * sc;
+                        match prod_o < -2147483647i64 || prod_o > 2147483647i64 || prod_c < -2147483647i64 || prod_c > 2147483647i64 {
+                            true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
+                            _ -> walk(steps, idx, prod_c, prod_o + offset)
+                        }
+                    }
+                }
+            },
+            _ -> AffineForm { ok: true, coeff: coeff, offset: offset }
+        }
+    }
+}
+
+data AffineRootHit [copy] {
+    hit: bool;
+    root: i64;
+}
+
+machine solve_affine_root(
+    coeff: i64,
+    offset: i64,
+    target: i64
+) -> AffineRootHit
+    requires coeff != 0i64 && coeff >= -2147483647i64 && coeff <= 2147483647i64
+    requires offset >= -2147483647i64 && offset <= 2147483647i64
+    requires target >= -2147483647i64 && target <= 2147483647i64
+{
+    let num: i64 = target -offset;
+    match (num % coeff) != 0i64 {
+        true -> AffineRootHit { hit: false, root: 0i64 },
+        _ -> AffineRootHit { hit: true, root: num / coeff }
+    }
+}
+
+// Correlated signed division forbidden-root analysis over bounded interval
+// `[iv_min, iv_max]`: checks divisor == 0 AND (divisor == -1 && dividend == carrier_min).
+// Mirrors `integer_forbidden_root.rs::check_integer_correlated_forbidden_root_witness` 1:1.
+public machine analyze_correlated_forbidden_roots(
+    div_coeff: i64,
+    div_offset: i64,
+    dvs_coeff: i64,
+    dvs_offset: i64,
+    iv_min: i64,
+    iv_max: i64,
+    carrier_min: i64
+) -> ForbiddenRootVerdict {
+    match div_coeff == 0i64 || dvs_coeff == 0i64 {
+        true ->
+            ForbiddenRootVerdict {
+                status: FORBIDDEN_ERR_CONSTANT_BRANCH,
+                forbidden_count: 0u8,
+                root_zero_hit: false,
+                root_zero: 0i64,
+                root_min_hit: false,
+                root_min: 0i64
+            },
+        _ ->
+            match iv_min > iv_max || div_coeff < -2147483647i64 || div_coeff > 2147483647i64 || div_offset < -2147483647i64 || div_offset > 2147483647i64
+                    || dvs_coeff < -2147483647i64 || dvs_coeff > 2147483647i64 || dvs_offset < -2147483647i64 || dvs_offset > 2147483647i64 || iv_min < -2147483647i64
+                    || iv_max > 2147483647i64 {
+                true ->
+                    ForbiddenRootVerdict {
+                        status: FORBIDDEN_ERR_OVERFLOW,
+                        forbidden_count: 0u8,
+                        root_zero_hit: false,
+                        root_zero: 0i64,
+                        root_min_hit: false,
+                        root_min: 0i64
+                    },
+                _ -> {
+                    let r0: AffineRootHit = solve_affine_root(dvs_coeff, dvs_offset, 0i64);
+                    let z_in: bool = r0.hit && r0.root >= iv_min && r0.root <= iv_max;
+                    let rm: AffineRootHit = solve_affine_root(dvs_coeff, dvs_offset, -1i64);
+                    let m_in: bool = rm.hit && rm.root >= iv_min && rm.root <= iv_max && rm.root >= -2147483647i64 && rm.root <= 2147483647i64
+                        && (div_coeff * rm.root + div_offset) == carrier_min;
+                    let count: u8 = match z_in && m_in {
+                        true ->
+                            match r0.root == rm.root {
+                                true -> 1u8,
+                                _ -> 2u8
+                            },
+                        _ ->
+                            match z_in || m_in {
+                                true -> 1u8,
+                                _ -> 0u8
+                            }
+                    };
+                    let iv_size: i64 = (iv_max - iv_min) + 1i64;
+                    let status: u8 = match count == 0u8 {
+                        true -> FORBIDDEN_SAFE,
+                        _ ->
+                            match iv_size == (count as i64) {
+                                true -> FORBIDDEN_EMPTY_FALSEHOOD,
+                                _ -> FORBIDDEN_PARTIALLY_UNSAFE
+                            }
+                    };
+                    ForbiddenRootVerdict {
+                        status: status,
+                        forbidden_count: count,
+                        root_zero_hit: z_in,
+                        root_zero: r0.root,
+                        root_min_hit: m_in,
+                        root_min: rm.root
+                    }
+                }
+            }
+    }
+}
+
+machine clamp_i64(
+    v: i64,
+    lo: i64,
+    hi: i64
+) -> i64 {
+    match v < lo {
+        true -> lo,
+        _ ->
+            match v > hi {
+                true -> hi,
+                _ -> v
+            }
+    }
+}
+
+// Compute total-image truth bounds across endpoint steps for a fixed carrier
+// `[carrier_min, carrier_max]`, mirroring `affine/truth_bounds.rs::integer_affine_truth_bounds` 1:1.
+public machine compute_affine_truth_bounds(
+    signed: bool,
+    carrier_min: i64,
+    carrier_max: i64,
+    steps: @[TruthImageStep]
+) -> TruthBoundsResult
+    terminates?
+{
+    match carrier_min > carrier_max || carrier_min < -2147483648i64 || carrier_max > 4294967295i64 {
+        true -> TruthBoundsResult {
+                status: TRUTH_ERR_OUTSIDE_CARRIER,
+                min_val: 0i64,
+                max_val: 0i64
+            },
+        _ -> walk(signed, carrier_min, carrier_max, steps, 0u64, carrier_min, carrier_max, false)
+    }
+
+    machine walk(
+        signed: bool,
+        cmin: i64,
+        cmax: i64,
+        steps: @[TruthImageStep],
+        i: u64,
+        min_v: i64,
+        max_v: i64,
+        saw_total: bool
+    ) -> TruthBoundsResult
+        requires i <= steps.length && cmin >= -2147483648i64 && cmin <= 4294967295i64 && cmax >= -2147483648i64 && cmax <= 4294967295i64
+        terminates?
+    {
+        transition i < steps.length {
+            true -> {
+                let st: TruthImageStep = steps[i];
+                match min_v < -1000000000000i64 || min_v > 1000000000000i64 || max_v < -1000000000000i64 || max_v > 1000000000000i64 || st.value < -2147483647i64
+                        || st.value > 2147483647i64 {
+                    true -> TruthBoundsResult { status: TRUTH_ERR_OVERFLOW, min_val: 0i64, max_val: 0i64 },
+                    _ ->
+                        match st.kind {
+                            0u8 -> walk(signed, cmin, cmax, steps, i + 1u64, min_v + st.value, max_v + st.value, saw_total),
+                            1u8 ->
+                                walk(
+                                    signed,
+                                    cmin,
+                                    cmax,
+                                    steps,
+                                    i + 1u64,
+                                    clamp_i64(min_v + st.value, cmin, cmax),
+                                    clamp_i64(max_v + st.value, cmin, cmax),
+                                    true
+                                ),
+                            2u8 -> walk(signed, cmin, cmax, steps, i + 1u64, min_v - st.value, max_v - st.value, saw_total),
+                            3u8 ->
+                                match min_v < -2147483648i64 || min_v > 4294967295i64 || max_v < -2147483648i64 || max_v > 4294967295i64 {
+                                    true -> TruthBoundsResult { status: TRUTH_ERR_OVERFLOW, min_val: 0i64, max_val: 0i64 },
+                                    _ -> {
+                                        let a: i64 = min_v * st.value;
+                                        let b: i64 = max_v * st.value;
+                                        let lo: i64 = match a <= b {
+                                            true -> a,
+                                            _ -> b
+                                        };
+                                        let hi: i64 = match a <= b {
+                                            true -> b,
+                                            _ -> a
+                                        };
+                                        walk(signed, cmin, cmax, steps, i + 1u64, lo, hi, saw_total || st.value == 0i64)
+                                    }
+                                },
+                            4u8 ->
+                                match st.value == 0i64 || (signed && st.value == -1i64) {
+                                    true -> TruthBoundsResult {
+                                            status: TRUTH_ERR_NON_TOTAL_DIV,
+                                            min_val: 0i64,
+                                            max_val: 0i64
+                                        },
+                                    _ -> {
+                                        let a: i64 = cmin / st.value;
+                                        let b: i64 = cmax / st.value;
+                                        let lo: i64 = match a <= b {
+                                            true -> a,
+                                            _ -> b
+                                        };
+                                        let hi: i64 = match a <= b {
+                                            true -> b,
+                                            _ -> a
+                                        };
+                                        walk(signed, cmin, cmax, steps, i + 1u64, lo, hi, true)
+                                    }
+                                },
+                            5u8 ->
+                                match st.value == 0i64 {
+                                    true -> TruthBoundsResult {
+                                            status: TRUTH_ERR_NON_TOTAL_DIV,
+                                            min_val: 0i64,
+                                            max_val: 0i64
+                                        },
+                                    _ -> {
+                                        let mag: i64 = match st.value < 0i64 {
+                                            true -> (0i64 - st.value) - 1i64,
+                                            _ -> st.value - 1i64
+                                        };
+                                        let lo: i64 = match signed {
+                                            true -> 0i64 - mag,
+                                            _ -> 0i64
+                                        };
+                                        walk(signed, cmin, cmax, steps, i + 1u64, lo, mag, true)
+                                    }
+                                },
+                            6u8 ->
+                                match st.value == 0i64 {
+                                    true -> walk(signed, cmin, cmax, steps, i + 1u64, cmin, cmax, true),
+                                    _ ->
+                                        match st.value < 0i64 || st.value > 16i64 || min_v < -2147483648i64 || min_v > 4294967295i64 || max_v < -2147483648i64
+                                                || max_v > 4294967295i64 {
+                                            true -> TruthBoundsResult { status: TRUTH_ERR_OVERFLOW, min_val: 0i64, max_val: 0i64 },
+                                            _ -> {
+                                                let scale: i64 = (1u64 << (st.value as u32)) as i64;
+                                                walk(signed, cmin, cmax, steps, i + 1u64, min_v * scale, max_v * scale, saw_total)
+                                            }
+                                        }
+                                },
+                            7u8 ->
+                                match st.value < 0i64 || st.value >= 32i64 {
+                                    true -> TruthBoundsResult { status: TRUTH_ERR_OVERFLOW, min_val: 0i64, max_val: 0i64 },
+                                    _ -> {
+                                        let div: i64 = (1u64 << (st.value as u32)) as i64;
+                                        let lo: i64 = match cmin < 0i64 && (cmin % div) != 0i64 {
+                                            true -> (cmin / div) - 1i64,
+                                            _ -> cmin / div
+                                        };
+                                        let hi: i64 = cmax / div;
+                                        walk(signed, cmin, cmax, steps, i + 1u64, lo, hi, true)
+                                    }
+                                },
+                            8u8 ->
+                                match st.value < 0i64 {
+                                    true -> TruthBoundsResult {
+                                            status: TRUTH_ERR_OUTSIDE_CARRIER,
+                                            min_val: 0i64,
+                                            max_val: 0i64
+                                        },
+                                    _ -> walk(signed, cmin, cmax, steps, i + 1u64, 0i64, st.value, true)
+                                },
+                            _ -> walk(signed, cmin, cmax, steps, i + 1u64, 0i64, 0i64, true)
+                        }
+                }
+            },
+            _ ->
+                match !saw_total {
+                    true -> TruthBoundsResult {
+                            status: TRUTH_ERR_NO_TOTAL_IMAGE,
+                            min_val: 0i64,
+                            max_val: 0i64
+                        },
+                    _ ->
+                        match min_v < cmin || max_v > cmax {
+                            true -> TruthBoundsResult {
+                                    status: TRUTH_ERR_OUTSIDE_CARRIER,
+                                    min_val: 0i64,
+                                    max_val: 0i64
+                                },
+                            _ -> TruthBoundsResult { status: TRUTH_OK, min_val: min_v, max_val: max_v }
+                        }
+                }
+        }
+    }
+}

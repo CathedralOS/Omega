@@ -24,12 +24,23 @@ pub fn integer_affine_truth_bounds(
                 maximum = maximum.add(&BigInt::from_i128(*value));
             }
             CheckedIntegerEndpointStep::SaturatingAdd(value) => {
-                minimum = minimum
-                    .add(&BigInt::from_i128(*value))
-                    .clamp(carrier_minimum.clone(), carrier_maximum.clone());
-                maximum = maximum
-                    .add(&BigInt::from_i128(*value))
-                    .clamp(carrier_minimum.clone(), carrier_maximum.clone());
+                let delta = BigInt::from_i128(*value);
+                let lo = minimum.add(&delta);
+                minimum = if lo < carrier_minimum {
+                    carrier_minimum.clone()
+                } else if lo > carrier_maximum {
+                    carrier_maximum.clone()
+                } else {
+                    lo
+                };
+                let hi = maximum.add(&delta);
+                maximum = if hi < carrier_minimum {
+                    carrier_minimum.clone()
+                } else if hi > carrier_maximum {
+                    carrier_maximum.clone()
+                } else {
+                    hi
+                };
                 saw_total_image = true;
             }
             CheckedIntegerEndpointStep::Subtract(value) => {

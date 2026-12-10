@@ -49,7 +49,7 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
 
     let limbs = usize::from(bits).div_ceil(64);
     let mut atoms = Vec::new();
-    let mut constants = Vec::new();
+    let mut constants: Vec<u64> = Vec::new();
     let mut tape = Vec::new();
     let left = compile(left, carrier, limbs, &mut atoms, &mut constants, &mut tape)?;
     let right = compile(right, carrier, limbs, &mut atoms, &mut constants, &mut tape)?;
@@ -60,7 +60,7 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
         return Err(ResourceLimitExceeded);
     }
     let equality = matches!(goal, Proposition::Equal(..));
-    let mut values: Vec<u64> = Vec::with_capacity(tape.len());
+    let mut values: Vec<u64> = vec![0u64; tape.len()];
     // Evaluate from the most significant 64-bit limb down so ordered
     // comparisons settle at the highest differing bit across arbitrary widths.
     let mut ordered_outcome = std::cmp::Ordering::Equal;
@@ -85,9 +85,8 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
         let mut may_be_greater = 0u64;
         let mut must_be_less = mask;
         for row in 0..rows {
-            values.clear();
-            for &op in &tape {
-                let value = match op {
+            for (slot, &op) in tape.iter().enumerate() {
+                values[slot] = match op {
                     Word::Atom(bit) => {
                         if row & (1 << bit) == 0 {
                             0
@@ -95,13 +94,12 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
                             mask
                         }
                     }
-                    Word::Constant(slot) => constants[slot][limb] & mask,
+                    Word::Constant(base) => constants[base + limb] & mask,
                     Word::Not(x) => !values[x] & mask,
                     Word::And(x, y) => values[x] & values[y],
                     Word::Or(x, y) => values[x] | values[y],
                     Word::Xor(x, y) => values[x] ^ values[y],
                 };
-                values.push(value);
             }
             let (lhs, rhs) = (values[left] ^ bias, values[right] ^ bias);
             if equality {
@@ -163,7 +161,7 @@ fn compile<'a>(
     carrier: IntegerType,
     limbs: usize,
     atoms: &mut Vec<&'a ScalarTerm>,
-    constants: &mut Vec<Vec<u64>>,
+    constants: &mut Vec<u64>,
     tape: &mut Vec<Word>,
 ) -> Result<usize, ClosedIntegerEvaluationError> {
     let word = match term {
@@ -187,15 +185,14 @@ fn compile<'a>(
                 let bytes = carrier
                     .to_twos_complement_le_bytes(&big)
                     .ok_or(ResourceLimitExceeded)?;
-                let mut words = vec![0u64; limbs];
+                let base = constants.len();
+                constants.resize(base + limbs, 0);
                 for (index, chunk) in bytes.chunks(8).enumerate() {
                     let mut buf = [0u8; 8];
                     buf[..chunk.len()].copy_from_slice(chunk);
-                    words[index] = u64::from_le_bytes(buf);
+                    constants[base + index] = u64::from_le_bytes(buf);
                 }
-                let slot = constants.len();
-                constants.push(words);
-                Word::Constant(slot)
+                Word::Constant(base)
             }
             None => {
                 let index = match atoms.iter().position(|&prior| prior == other) {

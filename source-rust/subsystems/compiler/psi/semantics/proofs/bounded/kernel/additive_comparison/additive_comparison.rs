@@ -123,36 +123,37 @@ impl Decision {
 
     fn step(
         &self,
-        pos: u16,
+        byte_index: usize,
+        bit_offset: u8,
         sign_bit: bool,
         row: usize,
-        before: usize,
-        values: &mut Vec<bool>,
-    ) -> usize {
-        values.clear();
-        let mut after = 0;
-        for &(op, carry) in &self.terms {
+        before: u16,
+        values: &mut [bool; MAX_TERMS],
+    ) -> u16 {
+        let mut after = 0u16;
+        for (index, &(op, carry)) in self.terms.iter().enumerate() {
             let value = match op {
                 Word::Literal(slot) => {
                     let bytes = &self.literals[slot];
-                    let byte = bytes.get(usize::from(pos / 8)).copied().unwrap_or(0);
-                    (byte >> (pos % 8)) & 1 != 0
+                    let byte = bytes.get(byte_index).copied().unwrap_or(0);
+                    (byte >> bit_offset) & 1 != 0
                 }
                 Word::Atom(bit) => row & bit != 0,
                 Word::Add(left, right) | Word::Subtract(left, right) => {
-                    let (a, b, c) = (values[left], values[right], before & carry != 0);
+                    let (a, b, c) = (values[left], values[right], before & (carry as u16) != 0);
                     let carry_input = if matches!(op, Word::Add(..)) { a } else { !a };
                     if (carry_input && b) || ((carry_input ^ b) && c) {
-                        after |= carry;
+                        after |= carry as u16;
                     }
                     a ^ b ^ c
                 }
             };
-            values.push(value);
+            values[index] = value;
         }
         for cmp in &self.comparisons {
             let (a, b) = (values[cmp.left] ^ sign_bit, values[cmp.right] ^ sign_bit);
-            let previous = before & cmp.bit != 0;
+            let cmp_bit = cmp.bit as u16;
+            let previous = before & cmp_bit != 0;
             let yes = match cmp.test {
                 OrderingTest::Equal => previous && a == b,
                 OrderingTest::Strict | OrderingTest::NonStrict => {
@@ -164,7 +165,7 @@ impl Decision {
                 }
             };
             if yes {
-                after |= cmp.bit;
+                after |= cmp_bit;
             }
         }
         after
@@ -200,7 +201,7 @@ pub(super) fn establishes(proposition: &Proposition) -> Option<bool> {
         state_bits: 0,
         comparisons: vec![],
     };
-    let goal = decision.compare(conclusion)?;
+    let goal = decision.compare(conclusion)? as u16;
     if !decision
         .terms
         .iter()
@@ -208,46 +209,50 @@ pub(super) fn establishes(proposition: &Proposition) -> Option<bool> {
     {
         return None;
     }
-    let mut required = 0;
+    let mut required = 0u16;
     match premise.as_ref() {
         Proposition::Conjunction(ps) => {
             if ps.is_empty() || ps.len() > MAX_GUARDED_WORD_GUARDS {
                 return None;
             }
             for p in ps {
-                required |= decision.compare(p)?;
+                required |= decision.compare(p)? as u16;
             }
         }
-        p => required = decision.compare(p)?,
+        p => required = decision.compare(p)? as u16,
     }
     let initial = decision
         .comparisons
         .iter()
         .filter(|c| !matches!(c.test, OrderingTest::Strict))
-        .fold(0, |state, c| state | c.bit);
-    let states = 1usize << decision.state_bits;
+        .fold(0u16, |state, c| state | (c.bit as u16));
     let rows = 1usize << decision.atoms.len();
     let step_cost = rows * (decision.terms.len() + decision.comparisons.len());
     let mut budget = MAX_WORK;
-    let mut current = vec![initial];
-    let mut next = Vec::new();
-    let mut seen = vec![false; states];
-    let mut values = Vec::with_capacity(decision.terms.len());
+    let mut current: Vec<u16> = vec![initial];
+    let mut next: Vec<u16> = Vec::new();
+    let mut seen = [0u64; (1usize << MAX_STATE_BITS) / 64];
+    let mut values = [false; MAX_TERMS];
     for pos in 0..width {
         let sign_bit = pos + 1 == width && carrier.sign() == IntegerSign::Signed;
+        let byte_index = usize::from(pos / 8);
+        let bit_offset = (pos % 8) as u8;
         next.clear();
         for &before in &current {
             budget = budget.checked_sub(step_cost)?;
             for row in 0..rows {
-                let after = decision.step(pos, sign_bit, row, before, &mut values);
-                if !seen[after] {
-                    seen[after] = true;
+                let after =
+                    decision.step(byte_index, bit_offset, sign_bit, row, before, &mut values);
+                let word = usize::from(after) >> 6;
+                let mask = 1u64 << (after & 63);
+                if seen[word] & mask == 0 {
+                    seen[word] |= mask;
                     next.push(after);
                 }
             }
         }
         for &state in &next {
-            seen[state] = false;
+            seen[usize::from(state) >> 6] = 0;
         }
         std::mem::swap(&mut current, &mut next);
     }

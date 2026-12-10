@@ -3,6 +3,8 @@ use open_terms_and_order.omg as ot;
 use equality_and_order_rules.omg as eo;
 use propositional_and_traversal.omg as pt;
 use ieee_and_shift_cast_chains.omg as isc;
+use kernel_decision_rules.omg as kdr;
+use wrapping_forbidden_and_truth.omg as wft;
 
 public trait PsiProofAdmissionTests {
     machine run()
@@ -838,4 +840,231 @@ public machine test_ieee_order_shift_and_cast_chains()
         }
     ];
     require_true(|isc|::check_cast_chain_steps(1u32, 1u32, c_i32, @cast_cycle[..]).status == |isc|::CHAIN_ERR_CYCLIC_VALUE);
+}
+
+public machine test_kernel_bitwise_additive_and_quotient_rules()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Pointwise bitwise relation decider:
+    // (x & 0x0f) <= 15 and < 16 on u8, not < 15.
+    let mask_tape: [|kdr|::BitwiseOp; 5] = [
+        |kdr|::BitwiseOp { kind: |kdr|::BW_ATOM, a: 0u8, b: 0u8, const_val: 0u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_CONST, a: 0u8, b: 0u8, const_val: 15u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_AND, a: 0u8, b: 1u8, const_val: 0u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_CONST, a: 0u8, b: 0u8, const_val: 16u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_CONST, a: 0u8, b: 0u8, const_val: 0u64 }
+    ];
+    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_LE, 8u16, false, 1u8, @mask_tape[..], 2u8, 1u8) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_LT, 8u16, false, 1u8, @mask_tape[..], 2u8, 3u8) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_LT, 8u16, false, 1u8, @mask_tape[..], 2u8, 1u8) == |kdr|::KERNEL_DECIDE_FALSE);
+
+    // De Morgan's law ~(x & y) == (~x | ~y) on u16.
+    let demorgan: [|kdr|::BitwiseOp; 7] = [
+        |kdr|::BitwiseOp { kind: |kdr|::BW_ATOM, a: 0u8, b: 0u8, const_val: 0u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_ATOM, a: 1u8, b: 0u8, const_val: 0u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_AND, a: 0u8, b: 1u8, const_val: 0u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_NOT, a: 2u8, b: 0u8, const_val: 0u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_NOT, a: 0u8, b: 0u8, const_val: 0u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_NOT, a: 1u8, b: 0u8, const_val: 0u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_OR, a: 4u8, b: 5u8, const_val: 0u64 }
+    ];
+    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_EQ, 16u16, false, 2u8, @demorgan[..], 3u8, 6u8) == |kdr|::KERNEL_DECIDE_TRUE);
+
+    // Signed i8: 0 <= (x & 0x7f) and (x | 0x80) < 0.
+    let signed_tape: [|kdr|::BitwiseOp; 6] = [
+        |kdr|::BitwiseOp { kind: |kdr|::BW_ATOM, a: 0u8, b: 0u8, const_val: 0u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_CONST, a: 0u8, b: 0u8, const_val: 127u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_AND, a: 0u8, b: 1u8, const_val: 0u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_CONST, a: 0u8, b: 0u8, const_val: 128u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_OR, a: 0u8, b: 3u8, const_val: 0u64 },
+        |kdr|::BitwiseOp { kind: |kdr|::BW_CONST, a: 0u8, b: 0u8, const_val: 0u64 }
+    ];
+    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_LE, 8u16, true, 1u8, @signed_tape[..], 5u8, 2u8) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_LT, 8u16, true, 1u8, @signed_tape[..], 4u8, 5u8) == |kdr|::KERNEL_DECIDE_TRUE);
+
+    // 2. Carry/borrow additive DFA on u8:
+    // a < 100 && b < 100 => wrapping_add(a, b) < 200 (true), < 198 (false).
+    let add_terms: [|kdr|::AdditiveOp; 6] = [
+        |kdr|::AdditiveOp {
+            kind: |kdr|::ADD_ATOM,
+            a: 0u8,
+            b: 0u8,
+            carry_bit: 0u16,
+            literal_val: 0u64
+        },
+        |kdr|::AdditiveOp {
+            kind: |kdr|::ADD_ATOM,
+            a: 1u8,
+            b: 0u8,
+            carry_bit: 0u16,
+            literal_val: 0u64
+        },
+        |kdr|::AdditiveOp {
+            kind: |kdr|::ADD_LITERAL,
+            a: 0u8,
+            b: 0u8,
+            carry_bit: 0u16,
+            literal_val: 100u64
+        },
+        |kdr|::AdditiveOp {
+            kind: |kdr|::ADD_LITERAL,
+            a: 0u8,
+            b: 0u8,
+            carry_bit: 0u16,
+            literal_val: 200u64
+        },
+        |kdr|::AdditiveOp {
+            kind: |kdr|::ADD_LITERAL,
+            a: 0u8,
+            b: 0u8,
+            carry_bit: 0u16,
+            literal_val: 198u64
+        },
+        |kdr|::AdditiveOp {
+            kind: |kdr|::ADD_WRAP_ADD,
+            a: 0u8,
+            b: 1u8,
+            carry_bit: 1u16,
+            literal_val: 0u64
+        }
+    ];
+    let add_cmps_ok: [|kdr|::AdditiveCmp; 3] = [
+        |kdr|::AdditiveCmp { rel: |kdr|::REL_LT, left: 0u8, right: 2u8, state_bit: 2u16 },
+        |kdr|::AdditiveCmp { rel: |kdr|::REL_LT, left: 1u8, right: 2u8, state_bit: 4u16 },
+        |kdr|::AdditiveCmp { rel: |kdr|::REL_LT, left: 5u8, right: 3u8, state_bit: 8u16 }
+    ];
+    require_true(|kdr|::decide_additive_dfa(8u16, false, 2u8, 4u8, @add_terms[..], @add_cmps_ok[..], 6u16, 8u16) == |kdr|::KERNEL_DECIDE_TRUE);
+
+    let add_cmps_bad: [|kdr|::AdditiveCmp; 3] = [
+        |kdr|::AdditiveCmp { rel: |kdr|::REL_LT, left: 0u8, right: 2u8, state_bit: 2u16 },
+        |kdr|::AdditiveCmp { rel: |kdr|::REL_LT, left: 1u8, right: 2u8, state_bit: 4u16 },
+        |kdr|::AdditiveCmp { rel: |kdr|::REL_LT, left: 5u8, right: 4u8, state_bit: 8u16 }
+    ];
+    require_true(|kdr|::decide_additive_dfa(8u16, false, 2u8, 4u8, @add_terms[..], @add_cmps_bad[..], 6u16, 8u16) == |kdr|::KERNEL_DECIDE_FALSE);
+
+    // Unsigned u8 subtraction: a <= b => wrapping_sub(b, a) <= b (true); unguarded (false).
+    let sub_terms: [|kdr|::AdditiveOp; 3] = [
+        |kdr|::AdditiveOp {
+            kind: |kdr|::ADD_ATOM,
+            a: 0u8,
+            b: 0u8,
+            carry_bit: 0u16,
+            literal_val: 0u64
+        },
+        |kdr|::AdditiveOp {
+            kind: |kdr|::ADD_ATOM,
+            a: 1u8,
+            b: 0u8,
+            carry_bit: 0u16,
+            literal_val: 0u64
+        },
+        |kdr|::AdditiveOp {
+            kind: |kdr|::ADD_WRAP_SUB,
+            a: 1u8,
+            b: 0u8,
+            carry_bit: 1u16,
+            literal_val: 0u64
+        }
+    ];
+    let sub_cmps: [|kdr|::AdditiveCmp; 2] = [
+        |kdr|::AdditiveCmp { rel: |kdr|::REL_LE, left: 0u8, right: 1u8, state_bit: 2u16 },
+        |kdr|::AdditiveCmp { rel: |kdr|::REL_LE, left: 2u8, right: 1u8, state_bit: 4u16 }
+    ];
+    require_true(|kdr|::decide_additive_dfa(8u16, false, 2u8, 3u8, @sub_terms[..], @sub_cmps[..], 2u16, 4u16) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|kdr|::decide_additive_dfa(8u16, false, 2u8, 3u8, @sub_terms[..], @sub_cmps[..], 0u16, 4u16) == |kdr|::KERNEL_DECIDE_FALSE);
+
+    // 3. Quotient & remainder bound rules:
+    require_true(|kdr|::decide_unconditional_remainder_bound(7i64, 6i64, true, false));
+    require_true(!|kdr|::decide_unconditional_remainder_bound(7i64, 6i64, true, true));
+    require_true(|kdr|::decide_unconditional_remainder_bound(7i64, -6i64, false, false));
+    require_true(!|kdr|::decide_unconditional_remainder_bound(7i64, -5i64, false, false));
+
+    let none_ep: |kdr|::BoundEndpoint = |kdr|::BoundEndpoint { present: false, value: 0i64 };
+    let hi25: |kdr|::BoundEndpoint = |kdr|::BoundEndpoint { present: true, value: 25i64 };
+    require_true(|kdr|::decide_quotient_or_remainder_implication(true, 4i64, none_ep, hi25, 6i64, true, false));
+    require_true(!|kdr|::decide_quotient_or_remainder_implication(true, 4i64, none_ep, hi25, 5i64, true, false));
+
+    // Antitonicity for negative divisor: 10 <= x => x / -4 <= -2.
+    let lo10: |kdr|::BoundEndpoint = |kdr|::BoundEndpoint { present: true, value: 10i64 };
+    require_true(|kdr|::decide_quotient_or_remainder_implication(true, -4i64, lo10, none_ep, -2i64, true, false));
+
+    // Same-quotient-bucket remainder window: 12 <= x <= 14, d = 5 => 2 <= x % 5 <= 4.
+    let lo12: |kdr|::BoundEndpoint = |kdr|::BoundEndpoint { present: true, value: 12i64 };
+    let hi14: |kdr|::BoundEndpoint = |kdr|::BoundEndpoint { present: true, value: 14i64 };
+    let hi16: |kdr|::BoundEndpoint = |kdr|::BoundEndpoint { present: true, value: 16i64 };
+    require_true(|kdr|::decide_quotient_or_remainder_implication(false, 5i64, lo12, hi14, 2i64, false, false));
+    require_true(|kdr|::decide_quotient_or_remainder_implication(false, 5i64, lo12, hi14, 4i64, true, false));
+    require_true(!|kdr|::decide_quotient_or_remainder_implication(false, 5i64, lo12, hi14, 3i64, true, false));
+    // Bucket crossing [12, 16] falls back to [0, 4].
+    require_true(!|kdr|::decide_quotient_or_remainder_implication(false, 5i64, lo12, hi16, 2i64, false, false));
+    require_true(|kdr|::decide_quotient_or_remainder_implication(false, 5i64, lo12, hi16, 0i64, false, false));
+}
+
+public machine test_wrapping_forbidden_root_and_truth_bounds()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Wrapping ring equality & implication mod 2^8:
+    // ~x + 1 == 0 - x (two's complement negation identity), and (x + 1 == y) => (y - x == 1).
+    let nodes: [|wft|::WrapRingNode; 9] = [
+        |wft|::WrapRingNode { kind: |wft|::WRAP_VAR, left: 0u16, right: 0u16, val: 0i64 }, // 0: x
+        |wft|::WrapRingNode { kind: |wft|::WRAP_VAR, left: 0u16, right: 0u16, val: 1i64 }, // 1: y
+        |wft|::WrapRingNode { kind: |wft|::WRAP_LIT, left: 0u16, right: 0u16, val: 0i64 }, // 2: 0
+        |wft|::WrapRingNode { kind: |wft|::WRAP_LIT, left: 0u16, right: 0u16, val: 1i64 }, // 3: 1
+        |wft|::WrapRingNode { kind: |wft|::WRAP_NOT, left: 0u16, right: 0u16, val: 0i64 }, // 4: ~x
+        |wft|::WrapRingNode { kind: |wft|::WRAP_ADD, left: 4u16, right: 3u16, val: 0i64 }, // 5: ~x + 1
+        |wft|::WrapRingNode { kind: |wft|::WRAP_SUB, left: 2u16, right: 0u16, val: 0i64 }, // 6: 0 - x
+        |wft|::WrapRingNode { kind: |wft|::WRAP_ADD, left: 0u16, right: 3u16, val: 0i64 }, // 7: x + 1
+        |wft|::WrapRingNode { kind: |wft|::WRAP_SUB, left: 1u16, right: 0u16, val: 0i64 } // 8: y - x
+    ];
+    require_true(|wft|::decide_wrapping_equality(@nodes[..], 5u16, 6u16, 8u16));
+    require_true(!|wft|::decide_wrapping_equality(@nodes[..], 4u16, 6u16, 8u16));
+    require_true(|wft|::decide_wrapping_implication(@nodes[..], 7u16, 1u16, 8u16, 3u16, 8u16));
+    require_true(!|wft|::decide_wrapping_implication(@nodes[..], 7u16, 1u16, 8u16, 2u16, 8u16));
+
+    // 2. Correlated division forbidden-root analysis:
+    // Compose dividend = (x * 2) - 4 -> 2*x - 4, divisor = x + 3 -> 1*x + 3.
+    let div_steps: [|wft|::AffineBranchStep; 2] = [
+        |wft|::AffineBranchStep { op: |wft|::BRANCH_MUL, literal: 2i64 },
+        |wft|::AffineBranchStep { op: |wft|::BRANCH_SUB, literal: 4i64 }
+    ];
+    let div_form: |wft|::AffineForm = |wft|::compose_affine_branch(@div_steps[..]);
+    require_true(div_form.ok && div_form.coeff == 2i64 && div_form.offset == -4i64);
+
+    // Safe interval [0, 10] for divisor x + 3 (never 0 or -1 on [0, 10]).
+    let safe_v: |wft|::ForbiddenRootVerdict = |wft|::analyze_correlated_forbidden_roots(2i64, -4i64, 1i64, 3i64, 0i64, 10i64, -128i64);
+    require_true(safe_v.status == |wft|::FORBIDDEN_SAFE && safe_v.forbidden_count == 0u8);
+
+    // Singleton forbidden interval [-3, -3] where divisor x + 3 == 0 -> Falsehood.
+    let false_v: |wft|::ForbiddenRootVerdict = |wft|::analyze_correlated_forbidden_roots(2i64, -4i64, 1i64, 3i64, -3i64, -3i64, -128i64);
+    require_true(false_v.status == |wft|::FORBIDDEN_EMPTY_FALSEHOOD && false_v.root_zero_hit && false_v.root_zero == -3i64);
+
+    // Partially unsafe interval [-5, 5] hits divisor == 0 at x = -3.
+    let part_v: |wft|::ForbiddenRootVerdict = |wft|::analyze_correlated_forbidden_roots(2i64, -4i64, 1i64, 3i64, -5i64, 5i64, -128i64);
+    require_true(part_v.status == |wft|::FORBIDDEN_PARTIALLY_UNSAFE && part_v.forbidden_count == 1u8);
+
+    // Signed MIN / -1 root: dividend = x - 127, divisor = x on [-1, -1] for i8 (-128):
+    // at x = -1, divisor == -1 and dividend == -128 == carrier_min -> forbidden!
+    let min_v: |wft|::ForbiddenRootVerdict = |wft|::analyze_correlated_forbidden_roots(1i64, -127i64, 1i64, 0i64, -1i64, -1i64, -128i64);
+    require_true(min_v.status == |wft|::FORBIDDEN_EMPTY_FALSEHOOD && min_v.root_min_hit && min_v.root_min == -1i64);
+
+    // 3. Affine truth-image bounds on i8 [-128, 127] and u8 [0, 255]:
+    // (x & 0x0f) + 10 on u8 -> [10, 25].
+    let tb_steps: [|wft|::TruthImageStep; 2] = [
+        |wft|::TruthImageStep { kind: |wft|::TRUTH_AND_MASK, value: 15i64 },
+        |wft|::TruthImageStep { kind: |wft|::TRUTH_ADD, value: 10i64 }
+    ];
+    let tb_ok: |wft|::TruthBoundsResult = |wft|::compute_affine_truth_bounds(false, 0i64, 255i64, @tb_steps[..]);
+    require_true(tb_ok.status == |wft|::TRUTH_OK && tb_ok.min_val == 10i64 && tb_ok.max_val == 25i64);
+
+    // Signed i8 divide by -1 is non-total (rejected).
+    let tb_div: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_DIV, value: -1i64 }];
+    require_true(|wft|::compute_affine_truth_bounds(true, -128i64, 127i64, @tb_div[..]).status == |wft|::TRUTH_ERR_NON_TOTAL_DIV);
+
+    // Plain Add without any total-image step is rejected (no total image).
+    let tb_add: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_ADD, value: 1i64 }];
+    require_true(|wft|::compute_affine_truth_bounds(false, 0i64, 255i64, @tb_add[..]).status == |wft|::TRUTH_ERR_NO_TOTAL_IMAGE);
 }
