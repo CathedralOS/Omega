@@ -1,0 +1,132 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/byte_carriers.rs`
+// and `source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/operation_bounds.rs`.
+
+public const LEAF_BOOL: u8 = 0u8;
+public const LEAF_INT: u8 = 1u8;
+public const LEAF_BOUNDED_INT: u8 = 2u8;
+public const LEAF_OTHER: u8 = 3u8;
+
+public const OP_BYTE_RW: u8 = 0u8;
+public const OP_ELEM_READ: u8 = 1u8;
+public const OP_SUBSLICE: u8 = 2u8;
+public const OP_FIXED_ARRAY: u8 = 3u8;
+
+const MAX_U64: u64 = 18446744073709551615u64;
+
+// Mirrors `ByteCarrierLayout::fits_at`.
+public machine byte_carrier_fits_at(
+    layout_size: u64,
+    offset: u64,
+    byte_extent: u64
+) -> bool
+    terminates?
+{
+    transition offset <= byte_extent {
+        false -> false,
+        true -> {
+            layout_size <= byte_extent - offset
+        }
+    }
+}
+
+// Mirrors `leaf_scalar_carriers`: returns byte width (0 if unsupported).
+public machine leaf_scalar_byte_width(
+    kind: u8,
+    bit_width: u64
+) -> u64
+    terminates?
+{
+    transition kind == LEAF_BOOL {
+        true -> 1u64,
+        false -> {
+            transition (kind == LEAF_INT || kind == LEAF_BOUNDED_INT) && bit_width > 0u64 && bit_width % 8u64 == 0u64 {
+                true -> {
+                    bit_width / 8u64
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+// Mirrors `byte_sequence_access_width`: returns 1, 4, or 8 (0 if rejected).
+public machine byte_sequence_access_width(
+    is_unsigned_int: bool,
+    is_address: bool,
+    has_qualifications: bool,
+    bit_width: u64
+) -> u64
+    terminates?
+{
+    transition !is_unsigned_int || is_address || has_qualifications {
+        true -> 0u64,
+        false -> {
+            transition bit_width == 8u64 {
+                true -> 1u64,
+                false -> {
+                    transition bit_width == 32u64 {
+                        true -> 4u64,
+                        false -> {
+                            transition bit_width == 64u64 {
+                                true -> 8u64,
+                                false -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the bounds safety goals in `operation_safety_goal`.
+public machine byte_operation_bounds_hold(
+    op_kind: u8,
+    access_width: u64,
+    index_or_start: u64,
+    end: u64,
+    length: u64,
+    fixed_extent: u64
+) -> bool
+    terminates?
+{
+    transition op_kind == OP_BYTE_RW {
+        true -> {
+            transition access_width == 1u64 {
+                true -> {
+                    index_or_start < length
+                },
+                false -> {
+                    transition access_width == 4u64 || access_width == 8u64 {
+                        false -> false,
+                        true -> {
+                            transition index_or_start <= MAX_U64 - access_width {
+                                false -> false,
+                                true -> {
+                                    index_or_start + access_width <= length
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition op_kind == OP_ELEM_READ {
+                true -> {
+                    index_or_start < length
+                },
+                false -> {
+                    transition op_kind == OP_SUBSLICE {
+                        true -> {
+                            index_or_start <= end && end <= length
+                        },
+                        false -> {
+                            op_kind == OP_FIXED_ARRAY && length == fixed_extent
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

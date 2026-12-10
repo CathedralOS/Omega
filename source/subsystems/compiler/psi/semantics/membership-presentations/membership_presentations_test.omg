@@ -1,0 +1,167 @@
+use membership_presentations.omg as mp;
+use byte_carriers.omg as bc;
+
+public trait PsiSemanticsMembershipPresentationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine membership_presentation_leaf_and_parent_chain_test()
+    satisfies PsiSemanticsMembershipPresentationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Carrier 1 (source): D1 (sem=100, leaf), D2 (sem=200, requires [100])
+    // Carrier 2 (dest):   D3 (sem=100, leaf), D4 (sem=200, requires [100])
+    mutable reqs: [u32; 2];
+    reqs[0u64] = 100u32;
+    reqs[1u64] = 100u32;
+
+    mutable domains: [|mp|::DomainDeclRow; 4];
+    domains[0u64] = |mp|::DomainDeclRow {
+        domain_id: 1u32,
+        semantic_domain_id: 100u32,
+        carrier_type_id: 1u32,
+        theory_digest: 55u64,
+        has_required_memberships: true,
+        req_start: 0u64,
+        req_len: 0u64
+    };
+    domains[1u64] = |mp|::DomainDeclRow {
+        domain_id: 2u32,
+        semantic_domain_id: 200u32,
+        carrier_type_id: 1u32,
+        theory_digest: 77u64,
+        has_required_memberships: true,
+        req_start: 0u64,
+        req_len: 1u64
+    };
+    domains[2u64] = |mp|::DomainDeclRow {
+        domain_id: 3u32,
+        semantic_domain_id: 100u32,
+        carrier_type_id: 2u32,
+        theory_digest: 55u64,
+        has_required_memberships: true,
+        req_start: 0u64,
+        req_len: 0u64
+    };
+    domains[3u64] = |mp|::DomainDeclRow {
+        domain_id: 4u32,
+        semantic_domain_id: 200u32,
+        carrier_type_id: 2u32,
+        theory_digest: 77u64,
+        has_required_memberships: true,
+        req_start: 1u64,
+        req_len: 1u64
+    };
+
+    // Leaf fast-path: D1 -> D3.
+    let r_leaf: |mp|::PresentDomainResult = |mp|::present_domain_for_carrier(@domains[..], 4u64, @reqs[..], 1u32, 2u32, true);
+    expect(r_leaf.status == |mp|::MP_OK && r_leaf.domain_id == 3u32);
+
+    // Parent-chain DFS: D2 -> D4.
+    let r_chain: |mp|::PresentDomainResult = |mp|::present_domain_for_carrier(@domains[..], 4u64, @reqs[..], 2u32, 2u32, true);
+    expect(r_chain.status == |mp|::MP_OK && r_chain.domain_id == 4u32);
+
+    // Same carrier identity fast-path.
+    let r_same: |mp|::PresentDomainResult = |mp|::present_domain_for_carrier(@domains[..], 4u64, @reqs[..], 2u32, 1u32, false);
+    expect(r_same.status == |mp|::MP_OK && r_same.domain_id == 2u32);
+
+    // Changed carrier presentation rejected.
+    let r_chg: |mp|::PresentDomainResult = |mp|::present_domain_for_carrier(@domains[..], 4u64, @reqs[..], 2u32, 2u32, false);
+    expect(r_chg.status == |mp|::MP_ERR_CARRIER_CHANGED);
+}
+
+machine membership_presentation_cycle_and_ambiguity_rejection_test()
+    satisfies PsiSemanticsMembershipPresentationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Cyclic required memberships: sem 100 requires [100] -> must fail same_presented_theory!
+    mutable reqs: [u32; 2];
+    reqs[0u64] = 100u32;
+    reqs[1u64] = 100u32;
+    mutable cyc: [|mp|::DomainDeclRow; 2];
+    cyc[0u64] = |mp|::DomainDeclRow {
+        domain_id: 1u32,
+        semantic_domain_id: 100u32,
+        carrier_type_id: 1u32,
+        theory_digest: 55u64,
+        has_required_memberships: true,
+        req_start: 0u64,
+        req_len: 1u64
+    };
+    cyc[1u64] = |mp|::DomainDeclRow {
+        domain_id: 2u32,
+        semantic_domain_id: 100u32,
+        carrier_type_id: 2u32,
+        theory_digest: 55u64,
+        has_required_memberships: true,
+        req_start: 1u64,
+        req_len: 1u64
+    };
+    expect(!|mp|::same_presented_theory(@cyc[..], 2u64, @reqs[..], 0u64, 1u64));
+
+    // Theory digest mismatch rejected.
+    cyc[0u64] = |mp|::DomainDeclRow {
+        domain_id: 1u32,
+        semantic_domain_id: 100u32,
+        carrier_type_id: 1u32,
+        theory_digest: 55u64,
+        has_required_memberships: true,
+        req_start: 0u64,
+        req_len: 0u64
+    };
+    cyc[1u64] = |mp|::DomainDeclRow {
+        domain_id: 2u32,
+        semantic_domain_id: 100u32,
+        carrier_type_id: 2u32,
+        theory_digest: 99u64,
+        has_required_memberships: true,
+        req_start: 0u64,
+        req_len: 0u64
+    };
+    expect(|mp|::present_domain_for_carrier(@cyc[..], 2u64, @reqs[..], 1u32, 2u32, true).status == |mp|::MP_ERR_NO_DEST_THEORY);
+}
+
+machine byte_carriers_layout_width_and_bounds_test()
+    satisfies PsiSemanticsMembershipPresentationsTests::run
+    crashes? Trap
+    terminates?
+{
+    expect(|bc|::byte_carrier_fits_at(8u64, 8u64, 16u64));
+    expect(!|bc|::byte_carrier_fits_at(9u64, 8u64, 16u64));
+    expect(!|bc|::byte_carrier_fits_at(1u64, 18446744073709551615u64, 18446744073709551615u64));
+
+    expect(|bc|::leaf_scalar_byte_width(|bc|::LEAF_BOOL, 1u64) == 1u64);
+    expect(|bc|::leaf_scalar_byte_width(|bc|::LEAF_INT, 32u64) == 4u64);
+    expect(|bc|::leaf_scalar_byte_width(|bc|::LEAF_INT, 12u64) == 0u64);
+
+    expect(|bc|::byte_sequence_access_width(true, false, false, 8u64) == 1u64);
+    expect(|bc|::byte_sequence_access_width(true, false, false, 32u64) == 4u64);
+    expect(|bc|::byte_sequence_access_width(true, false, false, 64u64) == 8u64);
+    expect(|bc|::byte_sequence_access_width(true, false, false, 16u64) == 0u64);
+    expect(|bc|::byte_sequence_access_width(true, true, false, 64u64) == 0u64);
+    expect(|bc|::byte_sequence_access_width(true, false, true, 32u64) == 0u64);
+
+    expect(|bc|::byte_operation_bounds_hold(|bc|::OP_BYTE_RW, 4u64, 12u64, 0u64, 16u64, 0u64));
+    expect(!|bc|::byte_operation_bounds_hold(|bc|::OP_BYTE_RW, 4u64, 13u64, 0u64, 16u64, 0u64));
+    expect(|bc|::byte_operation_bounds_hold(|bc|::OP_SUBSLICE, 0u64, 4u64, 10u64, 16u64, 0u64));
+    expect(!|bc|::byte_operation_bounds_hold(|bc|::OP_SUBSLICE, 0u64, 11u64, 10u64, 16u64, 0u64));
+    expect(|bc|::byte_operation_bounds_hold(|bc|::OP_FIXED_ARRAY, 0u64, 0u64, 0u64, 32u64, 32u64));
+}

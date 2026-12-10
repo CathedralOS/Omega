@@ -42,8 +42,8 @@ pub fn byte_carrier_scalar_layout<'types>(
     root: StructuralTypeId,
 ) -> Option<ByteCarrierLayout> {
     let declaration = types.clone().find(|item| item.id == root)?;
-    let size = crate::reference_storage_size(types.clone(), root)?;
     let fields = declaration.shape.record_fields()?;
+    let size = crate::reference_storage_size(types.clone(), root)?;
     let mut leaves = Vec::with_capacity(fields.len());
     for field in fields {
         if field.relevance.is_erased() {
