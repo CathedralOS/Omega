@@ -11,8 +11,7 @@ pub fn callable_display_path(identity: &str) -> Cow<'_, str> {
     let authored = parse_call(&path)
         .filter(|(tag, _)| *tag == "nominal")
         .and_then(|(_, body)| {
-            split_top_level(body)
-                .into_iter()
+            top_level_parts(body)
                 .find_map(|part| parse_call(part).filter(|(tag, _)| *tag == "path"))
                 .map(|(_, authored)| unwrap_nested_machine(&unescape_atom(authored)))
         });
@@ -49,8 +48,7 @@ pub fn display_type(identity: &str) -> String {
             unescape_atom(body).into_owned()
         }
         "nominal" => {
-            let args = split_top_level(body);
-            for arg in args {
+            for arg in top_level_parts(body) {
                 if let Some(("path", authored)) = parse_call(arg) {
                     return unwrap_nested_machine(&unescape_atom(authored));
                 }
@@ -58,21 +56,27 @@ pub fn display_type(identity: &str) -> String {
             text.to_owned()
         }
         "ref" => {
-            let args = split_top_level(body);
-            match args.as_slice() {
-                [referent] => format!("@{}", display_type(referent)),
-                [first, second] if parse_call(first) == Some(("mutable", "yes")) => {
+            let mut parts = top_level_parts(body);
+            match (parts.next(), parts.next(), parts.next()) {
+                (Some(referent), None, None) => format!("@{}", display_type(referent)),
+                (Some(first), Some(second), None)
+                    if parse_call(first) == Some(("mutable", "yes")) =>
+                {
                     format!("@mutable {}", display_type(second))
                 }
-                [_, referent] => format!("@{}", display_type(referent)),
+                (Some(_), Some(referent), None) => format!("@{}", display_type(referent)),
                 _ => text.to_owned(),
             }
         }
         "ref-mut" | "mut-ref" | "ref-write" => {
-            let args = split_top_level(body);
-            let ([referent] | [referent, _]) = args.as_slice() else {
+            let mut parts = top_level_parts(body);
+            let Some(referent) = parts.next() else {
                 return text.to_owned();
             };
+            let _ = parts.next();
+            if parts.next().is_some() {
+                return text.to_owned();
+            }
             let access = if tag == "ref-write" {
                 "write"
             } else {
@@ -81,8 +85,9 @@ pub fn display_type(identity: &str) -> String {
             format!("@{access} {}", display_type(referent))
         }
         "array" => {
-            let args = split_top_level(body);
-            if let [element, length] = args.as_slice() {
+            let mut parts = top_level_parts(body);
+            if let (Some(element), Some(length), None) = (parts.next(), parts.next(), parts.next())
+            {
                 format!("[{}; {}]", display_type(element), display_type(length))
             } else {
                 text.to_owned()
@@ -90,10 +95,9 @@ pub fn display_type(identity: &str) -> String {
         }
         "slice" => format!("[{}]", display_type(body)),
         "parameter" => {
-            let args = split_top_level(body);
             let mut is_const = false;
             let mut ty = None;
-            for arg in args {
+            for arg in top_level_parts(body) {
                 match parse_call(arg) {
                     Some(("mutable", "yes" | "no")) => {}
                     Some(("const", "yes")) => is_const = true,
@@ -119,7 +123,7 @@ pub fn callable_display_signature(identity: &str) -> String {
         return path.into_owned();
     };
     let mut params_body = None;
-    for part in split_top_level(body) {
+    for part in top_level_parts(body) {
         if let Some(("parameters", inner)) = parse_call(part) {
             params_body = Some(inner);
             break;
@@ -132,15 +136,15 @@ pub fn callable_display_signature(identity: &str) -> String {
     if let Some(("closed-requirement", closed_body)) = parse_call(&params_unescaped) {
         let mut local_args = Vec::new();
         let mut applied_params = Vec::new();
-        for part in split_top_level(closed_body) {
+        for part in top_level_parts(closed_body) {
             match parse_call(part) {
                 Some(("local-arguments", inner)) if !inner.is_empty() => {
-                    for arg in split_top_level(inner) {
+                    for arg in top_level_parts(inner) {
                         local_args.push(display_type(arg));
                     }
                 }
                 Some(("parameters", inner)) if !inner.is_empty() => {
-                    for param in split_top_level(inner) {
+                    for param in top_level_parts(inner) {
                         applied_params.push(display_type(param));
                     }
                 }
@@ -157,8 +161,7 @@ pub fn callable_display_signature(identity: &str) -> String {
     let formatted_params = if params_body.is_empty() {
         Vec::new()
     } else {
-        split_top_level(params_body)
-            .into_iter()
+        top_level_parts(params_body)
             .map(display_type)
             .collect::<Vec<_>>()
     };
@@ -176,7 +179,7 @@ fn unwrap_nested_machine(path: &str) -> String {
     };
     let mut owner = None;
     let mut leaf = None;
-    for part in split_top_level(body) {
+    for part in top_level_parts(body) {
         match parse_call(part) {
             Some(("owner", inner)) => owner = Some(display_type(inner)),
             Some(("name", inner)) => leaf = Some(unescape_atom(inner).into_owned()),
@@ -193,10 +196,11 @@ fn unwrap_nested_machine(path: &str) -> String {
 }
 
 fn parse_call(text: &str) -> Option<(&str, &str)> {
-    let open = text.find('(')?;
-    if !text.ends_with(')') {
+    let bytes = text.as_bytes();
+    if bytes.last() != Some(&b')') {
         return None;
     }
+    let open = bytes.iter().position(|&b| b == b'(')?;
     let tag = &text[..open];
     if tag.is_empty()
         || !tag
@@ -207,80 +211,175 @@ fn parse_call(text: &str) -> Option<(&str, &str)> {
     }
     // Confirm the opening `(` matches the final `)` at depth 0.
     let inner = &text[open + 1..text.len() - 1];
+    let inner_bytes = inner.as_bytes();
     let mut depth = 0usize;
-    let mut chars = inner.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' => {
-                chars.next()?;
+    let mut index = 0usize;
+    while index < inner_bytes.len() {
+        match inner_bytes[index] {
+            b'\\' => {
+                if index + 1 >= inner_bytes.len() {
+                    return None;
+                }
+                let next_byte = inner_bytes[index + 1];
+                if next_byte < 0x80 {
+                    index += 2;
+                } else {
+                    let ch_len = inner[index + 1..].chars().next()?.len_utf8();
+                    index += 1 + ch_len;
+                }
             }
-            '(' => depth += 1,
-            ')' => {
+            b'(' => {
+                depth += 1;
+                index += 1;
+            }
+            b')' => {
                 if depth == 0 {
                     return None;
                 }
                 depth -= 1;
+                index += 1;
             }
-            _ => {}
+            _ => {
+                index += 1;
+            }
         }
     }
     (depth == 0).then_some((tag, inner))
 }
 
-fn split_top_level(text: &str) -> Vec<&str> {
-    if text.is_empty() {
-        return Vec::new();
+struct TopLevelParts<'a> {
+    text: &'a str,
+    offset: usize,
+    done: bool,
+}
+
+fn top_level_parts(text: &str) -> TopLevelParts<'_> {
+    TopLevelParts {
+        text,
+        offset: 0,
+        done: text.is_empty(),
     }
-    let mut parts = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    let mut chars = text.char_indices();
-    while let Some((index, ch)) = chars.next() {
-        match ch {
-            '\\' => {
-                let _ = chars.next();
-            }
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                parts.push(&text[start..index]);
-                start = index + 1;
-            }
-            _ => {}
+}
+
+impl<'a> Iterator for TopLevelParts<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
         }
+        let bytes = self.text.as_bytes();
+        let start = self.offset;
+        let mut index = start;
+        let mut depth = 0usize;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'\\' => {
+                    if index + 1 >= bytes.len() {
+                        index += 1;
+                    } else if bytes[index + 1] < 0x80 {
+                        index += 2;
+                    } else {
+                        let ch_len = self.text[index + 1..]
+                            .chars()
+                            .next()
+                            .map_or(0, char::len_utf8);
+                        index += 1 + ch_len;
+                    }
+                }
+                b'(' => {
+                    depth += 1;
+                    index += 1;
+                }
+                b')' => {
+                    depth = depth.saturating_sub(1);
+                    index += 1;
+                }
+                b',' if depth == 0 => {
+                    self.offset = index + 1;
+                    return Some(&self.text[start..index]);
+                }
+                _ => {
+                    index += 1;
+                }
+            }
+        }
+        self.done = true;
+        self.offset = bytes.len();
+        Some(&self.text[start..])
     }
-    parts.push(&text[start..]);
-    parts
 }
 
 fn unescape_atom(raw: &str) -> Cow<'_, str> {
-    if !raw.contains('\\') {
+    let Some(first_backslash) = raw.as_bytes().iter().position(|&b| b == b'\\') else {
         return Cow::Borrowed(raw);
-    }
+    };
+    let bytes = raw.as_bytes();
     let mut unescaped = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(character) = chars.next() {
-        unescaped.push(if character == '\\' {
-            chars.next().unwrap_or(character)
+    let mut index = first_backslash;
+    let mut chunk_start = 0usize;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' {
+            if chunk_start < index {
+                unescaped.push_str(&raw[chunk_start..index]);
+            }
+            if index + 1 >= bytes.len() {
+                unescaped.push('\\');
+                index += 1;
+                chunk_start = index;
+            } else if bytes[index + 1] < 0x80 {
+                unescaped.push(bytes[index + 1] as char);
+                index += 2;
+                chunk_start = index;
+            } else if let Some(ch) = raw[index + 1..].chars().next() {
+                unescaped.push(ch);
+                index += 1 + ch.len_utf8();
+                chunk_start = index;
+            } else {
+                index += 1;
+                chunk_start = index;
+            }
         } else {
-            character
-        });
+            index += 1;
+        }
+    }
+    if chunk_start < bytes.len() {
+        unescaped.push_str(&raw[chunk_start..]);
     }
     Cow::Owned(unescaped)
 }
 
 fn atom_payload(text: &str) -> Option<(Cow<'_, str>, usize)> {
-    let mut characters = text.char_indices();
-    while let Some((offset, character)) = characters.next() {
-        match character {
-            '\\' => {
-                characters.next()?;
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    let mut saw_escape = false;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => {
+                if index + 1 >= bytes.len() {
+                    return None;
+                }
+                saw_escape = true;
+                let next_byte = bytes[index + 1];
+                if next_byte < 0x80 {
+                    index += 2;
+                } else {
+                    let ch_len = text[index + 1..].chars().next()?.len_utf8();
+                    index += 1 + ch_len;
+                }
             }
-            ')' => {
-                let raw = &text[..offset];
-                return Some((unescape_atom(raw), offset + 1));
+            b')' => {
+                let raw = &text[..index];
+                let payload = if saw_escape {
+                    unescape_atom(raw)
+                } else {
+                    Cow::Borrowed(raw)
+                };
+                return Some((payload, index + 1));
             }
-            _ => {}
+            _ => {
+                index += 1;
+            }
         }
     }
     None
