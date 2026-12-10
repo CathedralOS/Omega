@@ -7,14 +7,16 @@ use symbols::SymbolHandle;
 pub fn standard_calling_vocabularies(
     program: &TypedTrees,
 ) -> Vec<(&TraitDefinition, &TraitDefinition)> {
-    let mut per_file: std::collections::BTreeMap<
-        usize,
-        (Option<&TraitDefinition>, Option<&TraitDefinition>),
-    > = std::collections::BTreeMap::new();
+    let mut per_file: Vec<(usize, Option<&TraitDefinition>, Option<&TraitDefinition>)> = Vec::new();
     for definition in program.traits().iter() {
         if definition.is_boundary || definition.refines.is_some() {
             continue;
         }
+        let is_calling = match definition.name.as_str() {
+            "Calling" => true,
+            "CallingPolicy" => false,
+            _ => continue,
+        };
         let Some(file) = program
             .symbols
             .symbol_source_span(definition.symbol)
@@ -22,16 +24,22 @@ pub fn standard_calling_vocabularies(
         else {
             continue;
         };
-        let entry = per_file.entry(file.source_id.0).or_default();
-        match definition.name.as_str() {
-            "Calling" => entry.0 = Some(definition),
-            "CallingPolicy" => entry.1 = Some(definition),
-            _ => {}
+        let entry = match per_file.binary_search_by_key(&file.source_id.0, |&(id, _, _)| id) {
+            Ok(index) => &mut per_file[index],
+            Err(index) => {
+                per_file.insert(index, (file.source_id.0, None, None));
+                &mut per_file[index]
+            }
+        };
+        if is_calling {
+            entry.1 = Some(definition);
+        } else {
+            entry.2 = Some(definition);
         }
     }
     per_file
-        .into_values()
-        .filter_map(|vocabulary| match vocabulary {
+        .into_iter()
+        .filter_map(|(_, calling, policy)| match (calling, policy) {
             (Some(calling), Some(policy)) => {
                 has_calling_interface(program, calling, policy).then_some((calling, policy))
             }

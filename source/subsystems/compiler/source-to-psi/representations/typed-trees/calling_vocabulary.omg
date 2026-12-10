@@ -1,0 +1,282 @@
+/*
+Representations/typed-trees/calling_vocabulary.omg:
+1:1 Omega port of `standard_calling_vocabularies` and `has_calling_interface` from
+`source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations/calling_vocabulary.rs`.
+Filters trait names before source-file lookup and pairs `Calling`/`CallingPolicy`
+per file in sorted `source_id` order using a flat sorted table (zero BTreeMap).
+*/
+
+public const CV_NAME_OTHER: u8 = 0u8;
+public const CV_NAME_CALLING: u8 = 1u8;
+public const CV_NAME_CALLING_POLICY: u8 = 2u8;
+
+public const CV_BINDER_OTHER: u8 = 0u8;
+public const CV_BINDER_IMPL: u8 = 1u8;
+public const CV_BINDER_CONST: u8 = 2u8;
+
+public const CV_INVALID_SLOT: u32 = 4294967295u32;
+public const CV_MAX_FILES: u64 = 64u64;
+
+public data CallingTraitRow [copy] {
+    symbol: u32;
+    source_id: u64;
+    name_kind: u8;
+    is_boundary: bool;
+    has_refines: bool;
+    type_param_count: u32;
+    binder_kind: u8;
+    // For Implementation binder: bound matches policy.symbol with empty args/lifetimes.
+    // For Const binder: empty conformance bounds and unconstrained type_ref names policy.symbol.
+    policy_target_symbol: u32;
+    conformance_bounds_valid: bool;
+    machine_sig_count: u32;
+    // For CallingPolicy: unique `plan(BoundarySignature) -> BoundaryPlanResult` check.
+    plan_sig_count: u32;
+    plan_valid_signature: bool;
+}
+
+public data CallingFilePair [copy] {
+    source_id: u64;
+    calling_slot: u32;
+    policy_slot: u32;
+}
+
+public data CallingVocabPair [copy] {
+    calling_symbol: u32;
+    policy_symbol: u32;
+}
+
+public data CallingVocabTable [copy] {
+    per_file: [CallingFilePair; 64];
+    per_file_len: u64;
+    out: [CallingVocabPair; 64];
+    out_len: u64;
+}
+
+public machine cv_reset(
+    tbl: @mutable CallingVocabTable
+)
+    reaches none
+    terminates?
+{
+    tbl.per_file_len = 0u64;
+    tbl.out_len = 0u64;
+}
+
+machine cv_lower_bound(
+    tbl: @CallingVocabTable,
+    lo: u64,
+    hi: u64,
+    source_id: u64
+) -> u64
+    requires lo <= hi && hi <= CV_MAX_FILES
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition tbl.per_file[mid].source_id < source_id {
+                true -> cv_lower_bound(tbl, mid + 1u64, hi, source_id),
+                _ -> cv_lower_bound(tbl, lo, mid, source_id)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine cv_shift_right(
+    tbl: @mutable CallingVocabTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < CV_MAX_FILES
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            tbl.per_file[cur] = tbl.per_file[cur - 1u64];
+            cv_shift_right(tbl, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine cv_record_file_slot(
+    tbl: @mutable CallingVocabTable,
+    source_id: u64,
+    name_kind: u8,
+    trait_slot: u32
+)
+    reaches none
+    terminates?
+{
+    let len: u64 = tbl.per_file_len;
+    transition len <= CV_MAX_FILES {
+        true -> {
+            let pos: u64 = cv_lower_bound(tbl, 0u64, len, source_id);
+            transition pos < len {
+                true -> {
+                    transition tbl.per_file[pos].source_id == source_id {
+                        true -> {
+                            transition name_kind == CV_NAME_CALLING {
+                                true -> {
+                                    tbl.per_file[pos].calling_slot = trait_slot;
+                                },
+                                _ -> {
+                                    tbl.per_file[pos].policy_slot = trait_slot;
+                                }
+                            }
+                        },
+                        _ -> {
+                            transition len < CV_MAX_FILES {
+                                true -> {
+                                    cv_shift_right(tbl, pos, len);
+                                    let c_slot: u32 = match name_kind == CV_NAME_CALLING {
+                                        true -> trait_slot,
+                                        _ -> CV_INVALID_SLOT
+                                    };
+                                    let p_slot: u32 = match name_kind == CV_NAME_CALLING_POLICY {
+                                        true -> trait_slot,
+                                        _ -> CV_INVALID_SLOT
+                                    };
+                                    tbl.per_file[pos] = CallingFilePair {
+                                        source_id: source_id,
+                                        calling_slot: c_slot,
+                                        policy_slot: p_slot
+                                    };
+                                    tbl.per_file_len = len + 1u64;
+                                },
+                                _ -> {
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition len < CV_MAX_FILES && pos <= len {
+                        true -> {
+                            cv_shift_right(tbl, pos, len);
+                            let c_slot: u32 = match name_kind == CV_NAME_CALLING {
+                                true -> trait_slot,
+                                _ -> CV_INVALID_SLOT
+                            };
+                            let p_slot: u32 = match name_kind == CV_NAME_CALLING_POLICY {
+                                true -> trait_slot,
+                                _ -> CV_INVALID_SLOT
+                            };
+                            tbl.per_file[pos] = CallingFilePair {
+                                source_id: source_id,
+                                calling_slot: c_slot,
+                                policy_slot: p_slot
+                            };
+                            tbl.per_file_len = len + 1u64;
+                        },
+                        _ -> {
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine cv_has_calling_interface(
+    calling: CallingTraitRow,
+    policy: CallingTraitRow
+) -> bool
+    reaches none
+    terminates?
+{
+    let valid_binder: bool = (calling.binder_kind == CV_BINDER_IMPL || calling.binder_kind == CV_BINDER_CONST) && calling.conformance_bounds_valid
+        && calling.policy_target_symbol == policy.symbol;
+    calling.type_param_count == 1u32 && valid_binder && calling.machine_sig_count == 0u32 && policy.type_param_count == 0u32 && policy.plan_sig_count == 1u32
+        && policy.plan_valid_signature
+}
+
+machine cv_scan_traits(
+    traits: @[CallingTraitRow],
+    tbl: @mutable CallingVocabTable,
+    i: u64
+)
+    requires i <= traits.length
+    reaches none
+    terminates?
+{
+    transition i < traits.length {
+        true -> {
+            let row: CallingTraitRow = traits[i];
+            let relevant: bool = !row.is_boundary && !row.has_refines && (row.name_kind == CV_NAME_CALLING || row.name_kind == CV_NAME_CALLING_POLICY);
+            transition relevant && i < 4294967295u64 {
+                true -> {
+                    cv_record_file_slot(tbl, row.source_id, row.name_kind, i as u32);
+                    cv_scan_traits(traits, tbl, i + 1u64)
+                },
+                _ -> cv_scan_traits(traits, tbl, i + 1u64)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine cv_emit_pairs(
+    traits: @[CallingTraitRow],
+    tbl: @mutable CallingVocabTable,
+    i: u64,
+    n: u64
+)
+    requires n <= CV_MAX_FILES && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            let fp: CallingFilePair = tbl.per_file[i];
+            let ci: u64 = fp.calling_slot as u64;
+            let pi: u64 = fp.policy_slot as u64;
+            transition fp.calling_slot != CV_INVALID_SLOT && fp.policy_slot != CV_INVALID_SLOT && ci < traits.length && pi < traits.length {
+                true -> {
+                    let c_row: CallingTraitRow = traits[ci];
+                    let p_row: CallingTraitRow = traits[pi];
+                    let olen: u64 = tbl.out_len;
+                    transition cv_has_calling_interface(c_row, p_row) && olen < CV_MAX_FILES {
+                        true -> {
+                            tbl.out[olen] = CallingVocabPair { calling_symbol: c_row.symbol, policy_symbol: p_row.symbol };
+                            tbl.out_len = olen + 1u64;
+                            cv_emit_pairs(traits, tbl, i + 1u64, n)
+                        },
+                        _ -> cv_emit_pairs(traits, tbl, i + 1u64, n)
+                    }
+                },
+                _ -> cv_emit_pairs(traits, tbl, i + 1u64, n)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine cv_collect_standard_vocabularies(
+    traits: @[CallingTraitRow],
+    tbl: @mutable CallingVocabTable
+) -> u64
+    reaches none
+    terminates?
+{
+    cv_reset(tbl);
+    cv_scan_traits(traits, tbl, 0u64);
+    let n: u64 = tbl.per_file_len;
+    transition n <= CV_MAX_FILES {
+        true -> {
+            cv_emit_pairs(traits, tbl, 0u64, n);
+            tbl.out_len
+        },
+        _ -> 0u64
+    }
+}
