@@ -1345,6 +1345,25 @@ mod tests {
                     .any(|inst| matches!(inst.kind, SelectedInstructionKind::Load64Frame { .. })),
                 "{target:?}: cold block must reload split register after the call"
             );
+            // Every emitted Store64/Load64Frame must match its constraint operand count
+            // (including AArch64's optional second address-scratch operand).
+            for inst in cold_insts {
+                if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Store64 { .. }
+                        | SelectedInstructionKind::Load64Frame { .. }
+                ) {
+                    let row = env
+                        .constraint(inst.constraint)
+                        .expect("spill instruction constraint exists");
+                    assert_eq!(
+                        inst.operands.len(),
+                        row.operands.len(),
+                        "{target:?}: {:?} operand count must match constraint",
+                        inst.kind
+                    );
+                }
+            }
 
             // 3. At least one of the `live_count` hot loop-carried registers
             //    must now live in a caller-saved register!
@@ -1441,5 +1460,87 @@ mod tests {
                 "{target:?}: unconditional call block dominating loop latch must NOT be classified as cold"
             );
         }
+    }
+
+    #[test]
+    fn cold_call_split_falls_back_to_per_use_spill_when_loop_remains_saturated() {
+        // When a loop carries more live GPRs than the entire hardware register
+        // file (30 > 27 on AArch64), cold-call splitting on the optimistic pass
+        // cannot relieve pressure alone and claims `LocalStorageSlotId::Spill`
+        // for split registers. `recover_single_function` must fall back cleanly
+        // to the conservative `allow_shared = false` pass without re-running
+        // `cold_call_split`, recovering via whole-function `PerUse` spilling.
+        let target = NativeTarget::macos_arm64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let program = build_loop_with_call(target, &env, 30, true);
+        let liveness = analyze_liveness(&program).unwrap();
+        let ranges = analyze_live_ranges(&program, &liveness).unwrap();
+        let availability = materialize_allocator_availability(
+            env.identity(),
+            env.target(),
+            env.physical(),
+            env.constraints(),
+            env.reservations(),
+            &env.allocation_constraint_keys(),
+            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+        )
+        .unwrap();
+        let legality = analyze_allocation_legality(
+            &ranges,
+            &availability,
+            env.identity(),
+            env.physical(),
+            env.constraints(),
+            env.reservations(),
+            &env.allocation_constraint_keys(),
+        )
+        .unwrap();
+
+        let mut pressure = Vec::new();
+        let initial_err = compute_function(
+            0,
+            &legality.plan().functions[0],
+            &ranges.plan().functions[0],
+            Some(&program.plan.functions[0]),
+            env.physical(),
+            Some(&mut pressure),
+        )
+        .expect_err("30 live GPRs across cold call must exceed AArch64 register file");
+        pressure.reverse();
+        pressure.pop();
+
+        let facts = UnsealedRecoveryFacts::from_validated(&liveness, &ranges, &legality);
+        let recovered = recover_single_function(
+            0,
+            program.clone(),
+            facts,
+            initial_err,
+            pressure,
+            &env,
+            &availability,
+            OptimizationWorkBudget::new(1 << 20, 1 << 20, 1 << 30, 1 << 20, 1 << 20).unwrap(),
+        )
+        .expect("saturated cold-call loop must recover via PerUse fallback");
+
+        let mut final_plan = (*program.plan).clone();
+        final_plan.functions =
+            selected_instructions::SelectedFunctions::from_single_shared(Arc::clone(
+                &recovered.function,
+            ));
+        let range_plan = selected_instructions::LiveRangePlan {
+            selected: Arc::new(final_plan.clone()),
+            optimization_unit: program.optimization_unit,
+            work_schedule: program.work_schedule,
+            target,
+            functions: vec![Arc::clone(&recovered.ranges)],
+        };
+        let home_plan = register_homes::RegisterHomePlan {
+            selected: Arc::new(final_plan.clone()),
+            register_environment: env.identity(),
+            allocator_availability: availability.receipt().identity(),
+            functions: vec![recovered.homes],
+        };
+        verify_post_allocation_invariants(&final_plan, &range_plan, &home_plan, &env)
+            .expect("PerUse fallback recovery must preserve all post-allocation invariants");
     }
 }

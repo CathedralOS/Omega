@@ -549,7 +549,8 @@ fn recover_single_function_pass(
         } else {
             None
         };
-        let cold_split = if batch.is_none()
+        let cold_split = if allow_shared
+            && batch.is_none()
             && split.is_none()
             && before_use.is_none()
             && remat.is_none()
@@ -651,6 +652,7 @@ fn recover_single_function_pass(
                 PostAllocationSelectedTransformation::RuntimeRematerialization,
             )
         } else if let Some((reg, rewritten)) = cold_split {
+            *performed_spill = true;
             rewritten_candidate = (pressured, reg);
             pending_pressure.clear();
             (

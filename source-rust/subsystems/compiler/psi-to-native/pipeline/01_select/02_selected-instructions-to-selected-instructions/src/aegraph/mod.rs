@@ -138,6 +138,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
     }
 
     let mut total_uses = vec![0u32; vreg_cap];
+    let mut is_edge_transfer_arg = vec![false; vreg_cap];
     let mut initial_def_inst: Vec<Option<SelectedInstructionId>> = vec![None; vreg_cap];
     let mut next_inst_id = 0u32;
 
@@ -189,7 +190,11 @@ pub(crate) fn optimize_function_aegraph_with_model(
                         EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
                             def_count[idx] = def_count[idx].saturating_add(1);
                         }
-                        EdgeRegister::Argument | EdgeRegister::Case | EdgeRegister::Structural => {
+                        EdgeRegister::Argument | EdgeRegister::Case => {
+                            total_uses[idx] = total_uses[idx].saturating_add(1);
+                            is_edge_transfer_arg[idx] = true;
+                        }
+                        EdgeRegister::Structural => {
                             total_uses[idx] = total_uses[idx].saturating_add(1);
                         }
                     }
@@ -272,6 +277,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                     &def_count,
                     &is_gpr64,
                     &is_vec128,
+                    &is_edge_transfer_arg,
                     &mem_inst_ids,
                     &protected_foreign_ops,
                     &emit_rows,
@@ -299,6 +305,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &def_count,
                 &is_gpr64,
                 &is_vec128,
+                &is_edge_transfer_arg,
                 &mem_inst_ids,
                 &protected_foreign_ops,
                 &emit_rows,
@@ -325,6 +332,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                     &def_count,
                     &is_gpr64,
                     &is_vec128,
+                    &is_edge_transfer_arg,
                     &mem_inst_ids,
                     &protected_foreign_ops,
                     &emit_rows,
@@ -840,6 +848,7 @@ fn is_pure_aegraph_inst(
     def_count: &[u32],
     is_gpr64: &[bool],
     is_vec128: &[bool],
+    is_edge_transfer_arg: &[bool],
     mem_inst_ids: &[SelectedInstructionId],
     protected_foreign_ops: &[semantic_vocabulary::OperationId],
     emit_rows: &EmitRows<'_>,
@@ -863,7 +872,12 @@ fn is_pure_aegraph_inst(
         return false;
     }
     let dst_idx = inst.operands[n_ops - 1].virtual_register.0 as usize;
-    if dst_idx >= def_count.len() || def_count[dst_idx] != 1 {
+    // Stage 07 assigns each edge-transfer argument and its target block
+    // parameter to one `SameHomeComponent` and refuses if they interfere
+    // (`UnsupportedEdgeTransfer`). Treat definitions of edge-transfer arguments
+    // as region barriers so `aegraph` never folds snapshot copies into them or
+    // reorders them ahead of a parallel-copy read of the target parameter.
+    if dst_idx >= def_count.len() || def_count[dst_idx] != 1 || is_edge_transfer_arg[dst_idx] {
         return false;
     }
 
@@ -5134,5 +5148,142 @@ mod tests {
         assert!(a.work_settles_only_claimed_sites());
         assert_eq!(a.as_data().work.len(), 1);
         assert_eq!(a.as_data().work[0].units, 3);
+    }
+
+    #[test]
+    fn aegraph_treats_edge_transfer_argument_defs_as_barriers() {
+        // In an `EdgeTransferContinuation` block, parallel copies are lowered
+        // as a round of snapshot copies followed by a round of edge-transfer
+        // argument copies:
+        //   snap0 = CopyI64(v_new)
+        //   snap1 = CopyI64(param0)   // last use of param0
+        //   arg0  = CopyI64(snap0)    // edge arg -> param0 (same home!)
+        //   arg1  = CopyI64(snap1)    // edge arg -> param1
+        // `aegraph` must treat definitions of edge-transfer arguments (`arg0`,
+        // `arg1`) as region barriers so it never collapses `snap0`/`snap1` into
+        // `arg0 = CopyI64(v_new); arg1 = CopyI64(param0)`, which would make
+        // `arg0` and `param0` interfere (`UnsupportedEdgeTransfer`).
+        let target = NativeTarget::macos_arm64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let copy_row = env.constraint(keys.copy_i64).unwrap();
+        let jump_row = env.constraint(keys.jump).unwrap();
+        let gpr64 = copy_row.operands[0].class;
+
+        let mk_copy = |id: u32, src: u32, dst: u32| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: keys.copy_i64,
+            operands: make_operands(copy_row, &[VirtualRegisterId(src), VirtualRegisterId(dst)]),
+            implicit_uses: copy_row.implicit_uses.clone(),
+            implicit_defs: copy_row.implicit_defs.clone(),
+            clobbers: copy_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        // v0: entry param (v_new)
+        // v1: block param0 of block 0
+        // v2: block param1 of block 0
+        // v3: snap0 = CopyI64(v0)
+        // v4: snap1 = CopyI64(v1)
+        // v5: arg0  = CopyI64(v3)  -> transfers to v1
+        // v6: arg1  = CopyI64(v4)  -> transfers to v2
+        let insts = vec![
+            mk_copy(0, 0, 3),
+            mk_copy(1, 1, 4),
+            mk_copy(2, 3, 5),
+            mk_copy(3, 4, 6),
+        ];
+        let (mut func, env, keys, gpr64_actual) =
+            build_single_block_fn(target, 3, 4, insts, VirtualRegisterId(6));
+        assert_eq!(gpr64_actual, gpr64);
+
+        let contracts = Arc::make_mut(&mut func.contracts);
+        contracts.virtual_registers[1].origin = VirtualRegisterOrigin::BlockParameter {
+            source_value: ValueId::new(10).unwrap(),
+            block: SelectedBlockId(0),
+            parameter_index: 0,
+        };
+        contracts.virtual_registers[2].origin = VirtualRegisterOrigin::BlockParameter {
+            source_value: ValueId::new(11).unwrap(),
+            block: SelectedBlockId(0),
+            parameter_index: 1,
+        };
+        func.blocks[0].terminator = SelectedTerminator::Jump {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(4),
+                kind: SelectedInstructionKind::Jump,
+                constraint: keys.jump,
+                operands: Vec::new(),
+                implicit_uses: jump_row.implicit_uses.clone(),
+                implicit_defs: jump_row.implicit_defs.clone(),
+                clobbers: jump_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            successor: selected_instructions::SelectedSuccessor {
+                role: selected_instructions::SelectedSuccessorRole::EdgeTransferContinuation,
+                psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
+                block: SelectedBlockId(0),
+                source_target: semantic_vocabulary::BlockId::new(1).unwrap(),
+                bindings: vec![
+                    selected_instructions::SelectedValueBinding {
+                        semantic: target_vocabulary::ValueBinding {
+                            parameter: ValueId::new(10).unwrap(),
+                            argument: ValueId::new(20).unwrap(),
+                            scalar_type: ScalarType::Integer(
+                                IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                            ),
+                        },
+                        transport: selected_instructions::SelectedValueTransport::Registers {
+                            argument: VirtualRegisterId(5),
+                            parameter: VirtualRegisterId(1),
+                        },
+                    },
+                    selected_instructions::SelectedValueBinding {
+                        semantic: target_vocabulary::ValueBinding {
+                            parameter: ValueId::new(11).unwrap(),
+                            argument: ValueId::new(10).unwrap(),
+                            scalar_type: ScalarType::Integer(
+                                IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                            ),
+                        },
+                        transport: selected_instructions::SelectedValueTransport::Registers {
+                            argument: VirtualRegisterId(6),
+                            parameter: VirtualRegisterId(2),
+                        },
+                    },
+                ],
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+        };
+
+        let _ = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
+
+        // `v5` (edge arg for `v1`) must still be defined strictly AFTER the
+        // last use of `v1` so `v1` and `v5` never interfere.
+        let last_use_v1 = func.blocks[0]
+            .instructions
+            .iter()
+            .rposition(|inst| {
+                inst.operands
+                    .iter()
+                    .any(|op| op.virtual_register == VirtualRegisterId(1) && op.access.reads())
+            })
+            .expect("v1 must still be read");
+        let def_v5 = func.blocks[0]
+            .instructions
+            .iter()
+            .position(|inst| {
+                inst.operands
+                    .iter()
+                    .any(|op| op.virtual_register == VirtualRegisterId(5) && op.access.writes())
+            })
+            .expect("v5 must still be defined");
+        assert!(
+            last_use_v1 < def_v5,
+            "edge-transfer argument v5 (pos {def_v5}) must not be defined before last use of target parameter v1 (pos {last_use_v1})"
+        );
     }
 }

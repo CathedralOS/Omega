@@ -148,9 +148,9 @@ impl SelectedFunction {
             VirtualRegisterOrigin::EntryParameter { .. }
             | VirtualRegisterOrigin::StructuralParameter { .. } => true,
             VirtualRegisterOrigin::AbiTransport {
-                instruction: SelectedInstructionId(0),
                 place,
                 byte_offset: 0,
+                ..
             } => {
                 register.entry_fixed_view.is_some()
                     && register.definition_site.is_none()

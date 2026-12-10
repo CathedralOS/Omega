@@ -897,4 +897,55 @@ mod tests {
         });
         assert_eq!(verify_selected_function_invariants(&function), Ok(()));
     }
+
+    #[test]
+    fn is_entry_register_recognizes_reanchored_indirect_return_abi_transport() {
+        let mut function = minimal_function();
+        let result_place = semantic_vocabulary::PlaceId::new(1).expect("nonzero place");
+        let contracts = Arc::make_mut(&mut function.contracts);
+        contracts.structural = Some(target_vocabulary::LegalizedStructuralContract {
+            result: Some(terminal_psi::StructuralResultDeclaration {
+                place: result_place,
+                structural_type: semantic_vocabulary::StructuralTypeId::new(1)
+                    .expect("nonzero structural type"),
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                reference_sources: Vec::new(),
+            }),
+            structural_types: Vec::new().into(),
+            parameters: Vec::new(),
+            structural_places: Vec::new(),
+            entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+        });
+        // Re-anchored to instruction 1 (e.g. after aegraph folds instruction 0).
+        let reanchored = VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: contracts.virtual_registers[0].scalar_type,
+            class: RegisterClassId(0),
+            origin: VirtualRegisterOrigin::AbiTransport {
+                instruction: SelectedInstructionId(1),
+                place: result_place,
+                byte_offset: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: Some(register_model::RegisterViewId(16)),
+        };
+        assert!(function.is_entry_register(&reanchored));
+
+        // Negative control: without `entry_fixed_view`, it is not an entry register.
+        let mut non_entry = reanchored.clone();
+        non_entry.entry_fixed_view = None;
+        assert!(!function.is_entry_register(&non_entry));
+
+        // Negative control: a different place is not the function's indirect return.
+        let mut wrong_place = reanchored;
+        wrong_place.origin = VirtualRegisterOrigin::AbiTransport {
+            instruction: SelectedInstructionId(1),
+            place: semantic_vocabulary::PlaceId::new(2).expect("nonzero place"),
+            byte_offset: 0,
+        };
+        assert!(!function.is_entry_register(&wrong_place));
+    }
 }
