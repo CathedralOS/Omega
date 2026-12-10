@@ -86,6 +86,49 @@ Omega construction begins with five zero bytes (Epsilon exit 0), followed by
 the complete Alpha tape. A constructor rejection has an Epsilon exit code
 in the four bytes following the observation tag.
 
+### Pass the complete deployment to the Epsilon evaluator
+
+On Linux x86-64, the direct Delta interpreter first checks the evaluator
+source, then admits the evaluator's sealed EEREQ as application stdin.
+The construction interpreter returned status 253 with zero output for both
+the 10,272,069-byte construction EEREQ at `a675929dc4bc` and the
+45,205,515-byte hosted CLI EEREQ at `7c42a180560c`. Its input limit is
+8 MiB. Select the Epsilon deployment profile to give this application 64 MiB.
+
+From the repository root, prepare the pinned deployed source and run the
+evaluator's input and identity controls. Here `compiled/gamma-compiler` is
+the seed-built Linux Gamma compiler produced by the [offline launcher](../../independent/WHOLE_REQUEST.md#build-from-the-seed).
+
+```sh
+python3 tests/bootstrap/independent/whole_request.py "$work/hosted" \
+  --product-cli --deployment-revision 7c42a180560cf3a11cd16b5101b646e8be4a6917
+python3 tests/bootstrap/interpreted/delta/interpreter.py "$work/hosted-controls" \
+  --host linux --runner "$work/compiled/gamma-compiler" --profile epsilon-deployment \
+  --deployment-controls "$work/hosted"
+```
+
+The resulting 76,260-byte interpreter (SHA-256
+`93708abee0daecd4573a1156d8d5bed3bb35beec88f1729a539b3581dbdf8c48`)
+ran an Epsilon program on all 20,566,032 deployed bytes. Its output reported
+guest exit 42, the exact length and three byte observations from a retained
+view and a sequential read. Changing the first evaluator-identity byte in
+the full hosted EEREQ produced a 40-byte EEOUT refusal at coordinate 20.
+At the Delta input boundary, a guest read the last byte of a 64 MiB operand.
+One byte beyond that limit produced status 253 and zero output.
+
+To run the unmodified constructor, present the authored Epsilon evaluator
+and the original EEREQ together. The runner saves verbatim output in
+`hosted-execution/guest.output`. The controls above exercise the envelope
+and data path. Completing this interpreted route requires construction and execution of
+the hosted CLI, followed by its pinned optimized rebuild.
+
+```sh
+cat "$work/hosted/evaluator.delta" bootstrap/epsilon/interpreter.delta > "$work/evaluator-program.delta"
+python3 tests/bootstrap/interpreted/delta/interpreter.py "$work/hosted-execution" \
+  --host linux --runner "$work/compiled/gamma-compiler" --profile epsilon-deployment \
+  --source "$work/evaluator-program.delta" --stdin "$work/hosted/whole.eereq"
+```
+
 ### Complete constructor on the 111-byte Omega package
 
 The construction-profile direct Delta interpreter at `1068e79a837` ran the complete

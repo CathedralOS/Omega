@@ -26,18 +26,22 @@ records. Runtime traps and byte limits use the
 [Delta application statuses](../LANGUAGE.md). The Gamma host also has its own
 resource limits.
 
-Two source configurations share the checker, evaluator and framing. The default
-list includes `conformance.gamma`. To build for construction, replace that one
-list member with `interpreter/construction.gamma`. The selected declaration
-block supplies the same byte and syntax limits as the corresponding Delta
-application profile. Source admission and guest input have separate limits.
+The source configurations share the checker, evaluator and framing. The
+default list includes `conformance.gamma`. For a different resource profile,
+the host runner substitutes the corresponding source member from this
+directory. The Delta source and its application's stdin have separate limits.
 
 | Source profile | Delta source | Syntax storage | Guest input | Guest output |
 | --- | ---: | ---: | ---: | ---: |
 | Conformance | 4 MiB | 114,294,752 bytes | 4 MiB | 4 MiB |
-| Construction | 64 MiB | 1 GiB | 8 MiB | 128 MiB |
+| Construction | 64 MiB | 2 GiB | 8 MiB | 128 MiB |
+| Epsilon deployment | 64 MiB | 2 GiB | 64 MiB | 128 MiB |
 
-The host runner accepts `--profile construction` to select that member.
+`--profile construction` selects [construction.gamma](construction.gamma).
+`--profile epsilon-deployment` selects [epsilon_deployment.gamma](epsilon_deployment.gamma).
+The Epsilon evaluator receives its complete checked source, interpreter
+identity and deployed application stdin in one EEREQ. This profile
+accommodates the resulting 45,205,515-byte request for the hosted CLI.
 Supply `--source PROGRAM.delta` and an optional `--stdin INPUT` to execute
 an application and save its exact result in `guest.output`. The runner's
 process status reports the interpreter's exit. A Delta program may encode its

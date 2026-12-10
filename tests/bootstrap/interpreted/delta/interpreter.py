@@ -1,6 +1,7 @@
 """Build the authored Delta interpreter on one Gamma host and run sealed inputs."""
 import argparse
 import hashlib
+from itertools import chain
 from pathlib import Path
 import struct
 import subprocess
@@ -11,12 +12,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from compiled import (
     ROOT, add_invocation_budget, execute, gamma_program, gamma_request as frame, pack, reconstruct, shell,
 )
-from conformance.vectors import epsilon_observations, epsilon_syntax_controls
+from conformance.vectors import epsilon_observations, epsilon_request, epsilon_syntax_controls
 from interpreted.delta.character_literals import character_programs, invalid_characters
 
 HERE = Path(__file__).resolve().parent
 DELTA = ROOT / "bootstrap/delta"
-PROFILE_MEMBERS = {"conformance": "interpreter/conformance.gamma", "construction": "interpreter/construction.gamma"}
+PROFILE_MEMBERS = {
+    "conformance": "interpreter/conformance.gamma",
+    "construction": "interpreter/construction.gamma",
+    "epsilon-deployment": "interpreter/epsilon_deployment.gamma",
+}
 DOUBLER = b"(def main ((source Bytes)) Bytes (bytes_concat source source))\n"
 
 
@@ -96,12 +101,13 @@ def observations(profile="conformance"):
     yield "short source", struct.pack("<I", 9) + b"abc", failure(1, 4, 1, 7)
     source_limit = (4 if profile == "conformance" else 64) * 1024 * 1024
     yield "source extent", struct.pack("<I", source_limit + 1), failure(2, 4, 1, 0, source_limit, source_limit + 1)
-    if profile == "construction":
+    if profile != "conformance":
         # This frame is inside the construction source limit but lacks its body.
         yield "larger source admitted", struct.pack("<I", 4194305), failure(1, 4, 1, 4)
-        peek = b"(def main ((x Bytes)) Bytes (bytes_single (bytes_get x 4194304)))"
-        yield "larger guest input", frame(peek, bytes(4194304) + b"X"), (0, b"X")
-        yield "guest input extent", frame(peek, bytes(8388609)), (253, b"")
+        maximum = (8 if profile == "construction" else 64) * 1024 * 1024
+        peek = b"(def main ((x Bytes)) Bytes (bytes_single (bytes_get x (- (bytes_length x) 1))))"
+        yield "last admitted guest byte", frame(peek, bytes(maximum - 1) + b"X"), (0, b"X")
+        yield "guest input extent", frame(peek, bytes(maximum + 1)), (253, b"")
 
     mismatch = b"(def bad () Bytes 42)\n" + DOUBLER
     missing = b"(data Bit (Zero) (One))\n(def main ((x Bytes)) Bytes (match One (One x)))"
@@ -119,15 +125,40 @@ def observations(profile="conformance"):
         yield label, frame(source), failure(1, 1, code, offset)
 
 
-def epsilon_cases(work):
+def checked_evaluator(work):
     shell('''. "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
         . "$OMEGA_REPO_ROOT/tools/bootstrap/delta/compiler_env.sh"
         . "$OMEGA_REPO_ROOT/tools/bootstrap/epsilon/evaluator_env.sh"
         require_epsilon_evaluator_entry_identity''')
     closure = pack("bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources", work / "epsilon.delta")
     entry = (ROOT / "bootstrap/epsilon/interpreter.delta").read_bytes()
+    return closure, closure + entry
+
+
+def epsilon_cases(work):
+    closure, evaluator = checked_evaluator(work)
     for name, payload, expected in (*epsilon_observations(closure), *epsilon_syntax_controls(closure)):
-        yield name, frame(closure + entry, payload), expected
+        yield name, frame(evaluator, payload), expected
+
+
+def deployment_observations(work, prepared):
+    # Bind the controls to the checked interpreter and a whole_request.py deployment.
+    closure, evaluator = checked_evaluator(work)
+    if (prepared / "evaluator.delta").read_bytes() != closure:
+        raise ValueError("prepared deployment and repository evaluator closures differ")
+    product = (prepared / "product.bin").read_bytes()
+    source = (prepared / "whole.epsilon").read_bytes()
+    request = (prepared / "whole.eereq").read_bytes()
+    if product[:8] != struct.pack("<II", 0, 2) or request != epsilon_request(closure, source, product):
+        raise ValueError("expected a matching version-two deployment and Epsilon evaluator request")
+    probe = (HERE / "deployment_input.epsilon").read_bytes()
+    expected = struct.pack("<BiI", 0, 42, len(product)) + bytes([product[4], product[0], product[-1]])
+    yield "deployment stdin view and read", frame(evaluator, epsilon_request(closure, probe, product)), (0, expected)
+
+    altered = bytearray(request)
+    altered[20] ^= 1
+    refusal = b"\xffEEOUT\x01\x00" + struct.pack("<BBHIQQQ", 1, 1, 0, 5, 20, 0, 0)
+    yield "deployment evaluator identity", frame(evaluator, altered), (0, refusal)
 
 
 def main():
@@ -141,10 +172,12 @@ def main():
     parser.add_argument("--profile", choices=PROFILE_MEMBERS, default="conformance")
     parser.add_argument("--source", type=Path, help="execute this Delta program and write guest.output")
     parser.add_argument("--stdin", type=Path, help="guest input file for --source (default empty)")
+    parser.add_argument("--deployment-controls", type=Path, metavar="PREPARED",
+                        help="exercise the Epsilon input view and evaluator identity on a prepared v2 deployment")
     args = parser.parse_args()
     if args.stdin and not args.source:
         parser.error("--stdin requires --source")
-    if args.source and (args.epsilon or args.epsilon_case):
+    if args.source and (args.epsilon or args.epsilon_case or args.deployment_controls):
         parser.error("choose --source or the Epsilon observations")
     if (args.runner is None) != (args.host == "gamma"):
         parser.error("--runner is required only for the Alpha and Linux compiler hosts")
@@ -166,14 +199,16 @@ def main():
         (work / "guest.output").write_bytes(output)
         print(f"Wrote {len(output)} guest bytes with interpreter exit {status}", flush=True)
         raise SystemExit(status)
-    cases = list(observations(args.profile))
+    cases = observations(args.profile)
     if args.epsilon or args.epsilon_case:
         epsilon = list(epsilon_cases(work))
         if args.epsilon_case:
             epsilon = [case for case in epsilon if case[0] == args.epsilon_case]
             if not epsilon:
                 parser.error("unknown --epsilon-case")
-        cases.extend(epsilon)
+        cases = chain(cases, epsilon)
+    if args.deployment_controls:
+        cases = chain(cases, deployment_observations(work, args.deployment_controls))
     for label, request, expected in cases:
         started = time.monotonic()
         try:
