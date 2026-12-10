@@ -27,10 +27,12 @@ pub fn accepts_graph(
     let Some(scalar_count) = call_plan.parameters.len().checked_sub(parameters.len()) else {
         return false;
     };
-    let mut shapes = call_plan.parameters[..scalar_count]
-        .iter()
-        .map(|placement| placement.shape)
-        .collect::<Vec<_>>();
+    let mut shapes = Vec::with_capacity(call_plan.parameters.len());
+    shapes.extend(
+        call_plan.parameters[..scalar_count]
+            .iter()
+            .map(|placement| placement.shape),
+    );
     for (position, parameter) in parameters.iter().enumerate() {
         let semantic = parameter.semantic;
         let Some(shape) = (if semantic.access == StructuralAccess::Owned {

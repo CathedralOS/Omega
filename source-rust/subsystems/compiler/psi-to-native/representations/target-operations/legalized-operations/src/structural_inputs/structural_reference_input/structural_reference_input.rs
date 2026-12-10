@@ -122,9 +122,15 @@ pub fn stack_pointer_offset(placement: &ValuePlacement) -> Option<u32> {
     }
 }
 
-pub fn align(value: u32, alignment: u16) -> Option<u32> {
-    let alignment = u32::from(alignment);
-    Some(value.checked_add(alignment.checked_sub(1)?)? / alignment * alignment)
+pub const fn align(value: u32, alignment: u16) -> Option<u32> {
+    if alignment == 0 {
+        return None;
+    }
+    let alignment = alignment as u32;
+    let Some(sum) = value.checked_add(alignment - 1) else {
+        return None;
+    };
+    Some(sum / alignment * alignment)
 }
 
 pub fn scalar_shape(scalar: impl Into<ScalarType>) -> Option<ValueShape> {

@@ -142,13 +142,7 @@ pub fn primitive_geometry(
     scalar: ScalarType,
     declarations: &NativeGeometry<'_>,
 ) -> Option<(u32, u32, Vec<RuntimeElement>)> {
-    let mut roots = declarations
-        .iter()
-        .filter(|declaration| declaration.id == root);
-    roots.next()?;
-    if roots.next().is_some() {
-        return None;
-    }
+    find_structural_type(declarations, root)?;
     if let Some((selector, prefix)) = path.split_last()
         && matches!(
             selector,
@@ -215,12 +209,8 @@ pub fn primitive_geometry(
         }
     }
     let (leaf, offset, elements) = runtime_projection(root, path, declarations)?;
-    let mut matches = declarations
-        .iter()
-        .filter(|declaration| declaration.id == leaf);
-    let declaration = matches.next()?;
-    if matches.next().is_some() || declaration.shape != StructuralTypeShape::PrimitiveScalar(scalar)
-    {
+    let declaration = find_structural_type(declarations, leaf)?;
+    if declaration.shape != StructuralTypeShape::PrimitiveScalar(scalar) {
         return None;
     }
     let bytes = scalar_shape(scalar).map(|s| s.byte_size).or_else(|| {
