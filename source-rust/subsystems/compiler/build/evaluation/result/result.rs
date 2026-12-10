@@ -41,12 +41,16 @@ impl EvaluatedBuild {
     /// A source graph can use one Product for two independently executed registrations
     /// when their Build choices, staged outputs and accepted demands agree.
     pub fn same_product_and_observations(&self, other: &Self) -> bool {
-        self.configuration
-            .same_product_and_observations(&other.configuration)
+        (std::sync::Arc::ptr_eq(&self.configuration, &other.configuration)
+            || self
+                .configuration
+                .same_product_and_observations(&other.configuration))
             && self.preparations.len() == other.preparations.len()
             && self.preparations.iter().zip(&other.preparations).all(
                 |((entry, result), (other_entry, other_result))| {
-                    entry == other_entry && result.same_product_and_observations(other_result)
+                    entry == other_entry
+                        && (std::sync::Arc::ptr_eq(result, other_result)
+                            || result.same_product_and_observations(other_result))
                 },
             )
             && self.restricted_build_requests == other.restricted_build_requests
@@ -62,8 +66,9 @@ impl EvaluatedBuild {
                 .all(|(a, b)| {
                     a.purpose == b.purpose
                         && a.inputs == b.inputs
-                        && a.configuration
-                            .same_product_and_observations(&b.configuration)
+                        && (std::sync::Arc::ptr_eq(&a.configuration, &b.configuration)
+                            || a.configuration
+                                .same_product_and_observations(&b.configuration))
                 })
     }
 }

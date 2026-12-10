@@ -1,0 +1,215 @@
+// Normalized Build configuration observation equivalence and evaluated Build comparison.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/result/{configuration.rs, result.rs}` 1:1.
+
+public const SUBJECT_ENTRY_ONLY: u8 = 0u8;
+public const SUBJECT_NEEDS_OWNER_CHECK: u8 = 1u8;
+public const SUBJECT_CHECKED: u8 = 2u8;
+
+public data ComputedBuildConfigSummary [copy] {
+    config_identity: u64;
+    enabled_unsafe_mask: u64;
+    accepted_builds_count: u64;
+    dependency_preparations_id: u64;
+    dependency_preparations_hash: u64;
+    build_config_hash: u64;
+    root_binding_requests_hash: u64;
+    declared_product_selections_hash: u64;
+    product_selection_requests_hash: u64;
+    native_formations_hash: u64;
+    native_binding_requests_hash: u64;
+    native_export_requests_hash: u64;
+    behavior_exclusion_requests_hash: u64;
+    project_declaration_hash: u64;
+    optimization_report_hash: u64;
+    has_evaluation_usage: bool;
+    evaluation_usage_peak: u64;
+    observation_summary_hash: u64;
+    executed_entry_hash: u64;
+    generated_sources_hash: u64;
+}
+
+public data PreparationEntry [copy] {
+    entry_path_hash: u64;
+    config: ComputedBuildConfigSummary;
+}
+
+public data DependencyValidationEntry [copy] {
+    purpose: u8;
+    inputs_hash: u64;
+    config: ComputedBuildConfigSummary;
+}
+
+public data EvaluatedBuildSummary [copy] {
+    configuration: ComputedBuildConfigSummary;
+    restricted_requests_hash: u64;
+    has_base_commitment: bool;
+    base_commitment_hash: u64;
+    subject_validation: u8;
+    constants_folded_under_providers: bool;
+    constants_read_hash: u64;
+    interpreter_providers_hash: u64;
+}
+
+machine same_dep_preparations(
+    a: ComputedBuildConfigSummary,
+    b: ComputedBuildConfigSummary
+) -> bool {
+    match a.dependency_preparations_id != 0u64 {
+        true ->
+            match a.dependency_preparations_id == b.dependency_preparations_id {
+                true -> true,
+                false -> {
+                    a.dependency_preparations_hash == b.dependency_preparations_hash
+                }
+            },
+        false -> {
+            a.dependency_preparations_hash == b.dependency_preparations_hash
+        }
+    }
+}
+
+// Independent executions can produce the same Product while retaining different
+// custody handles (`accepted_builds_count`) or reporting different storage peaks
+// (`evaluation_usage`).
+public machine same_computed_config_observations(
+    a: ComputedBuildConfigSummary,
+    b: ComputedBuildConfigSummary
+) -> bool {
+    match a.config_identity != 0u64 {
+        true ->
+            match a.config_identity == b.config_identity {
+                true -> true,
+                false -> same_computed_config_fields(a, b)
+            },
+        false -> same_computed_config_fields(a, b)
+    }
+}
+
+machine same_computed_config_fields(
+    a: ComputedBuildConfigSummary,
+    b: ComputedBuildConfigSummary
+) -> bool {
+    let basic_eq: bool = a.enabled_unsafe_mask == b.enabled_unsafe_mask && same_dep_preparations(a, b) && a.build_config_hash == b.build_config_hash
+        && a.root_binding_requests_hash == b.root_binding_requests_hash && a.declared_product_selections_hash == b.declared_product_selections_hash
+        && a.product_selection_requests_hash == b.product_selection_requests_hash;
+    match basic_eq {
+        true -> {
+            a.native_formations_hash == b.native_formations_hash && a.native_binding_requests_hash == b.native_binding_requests_hash && a.native_export_requests_hash == b.native_export_requests_hash
+                && a.behavior_exclusion_requests_hash == b.behavior_exclusion_requests_hash && a.project_declaration_hash == b.project_declaration_hash
+                && a.optimization_report_hash == b.optimization_report_hash && a.observation_summary_hash == b.observation_summary_hash && a.executed_entry_hash == b.executed_entry_hash
+                && a.generated_sources_hash == b.generated_sources_hash
+        },
+        false -> false
+    }
+}
+
+public machine computed_config_eq(
+    a: ComputedBuildConfigSummary,
+    b: ComputedBuildConfigSummary
+) -> bool {
+    match same_computed_config_observations(a, b) {
+        true -> {
+            a.has_evaluation_usage == b.has_evaluation_usage && a.evaluation_usage_peak == b.evaluation_usage_peak
+        },
+        false -> false
+    }
+}
+
+machine same_preparations_loop(
+    a: @[PreparationEntry],
+    b: @[PreparationEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= a.length
+    requires count <= b.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let pa: PreparationEntry = a[idx];
+            let pb: PreparationEntry = b[idx];
+            match pa.entry_path_hash == pb.entry_path_hash {
+                true ->
+                    match same_computed_config_observations(pa.config, pb.config) {
+                        true -> same_preparations_loop(a, b, count, idx + 1u64),
+                        false -> false
+                    },
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine same_dep_validations_loop(
+    a: @[DependencyValidationEntry],
+    b: @[DependencyValidationEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= a.length
+    requires count <= b.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let da: DependencyValidationEntry = a[idx];
+            let db: DependencyValidationEntry = b[idx];
+            let head_eq: bool = da.purpose == db.purpose && da.inputs_hash == db.inputs_hash;
+            match head_eq {
+                true ->
+                    match same_computed_config_observations(da.config, db.config) {
+                        true -> same_dep_validations_loop(a, b, count, idx + 1u64),
+                        false -> false
+                    },
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine same_evaluated_build_observations(
+    a: EvaluatedBuildSummary,
+    a_preps: @[PreparationEntry],
+    a_prep_count: u64,
+    a_deps: @[DependencyValidationEntry],
+    a_dep_count: u64,
+    b: EvaluatedBuildSummary,
+    b_preps: @[PreparationEntry],
+    b_prep_count: u64,
+    b_deps: @[DependencyValidationEntry],
+    b_dep_count: u64
+) -> bool
+    terminates?
+{
+    let scalar_eq: bool = same_computed_config_observations(a.configuration, b.configuration) && a_prep_count == b_prep_count && a_dep_count == b_dep_count
+        && a.restricted_requests_hash == b.restricted_requests_hash && a.has_base_commitment == b.has_base_commitment && a.base_commitment_hash == b.base_commitment_hash
+        && a.subject_validation == b.subject_validation && a.constants_folded_under_providers == b.constants_folded_under_providers && a.constants_read_hash == b.constants_read_hash
+        && a.interpreter_providers_hash == b.interpreter_providers_hash;
+    match scalar_eq {
+        true ->
+            match a_prep_count <= a_preps.length {
+                true ->
+                    match a_prep_count <= b_preps.length {
+                        true ->
+                            match same_preparations_loop(a_preps, b_preps, a_prep_count, 0u64) {
+                                true ->
+                                    match a_dep_count <= a_deps.length {
+                                        true ->
+                                            match a_dep_count <= b_deps.length {
+                                                true -> same_dep_validations_loop(a_deps, b_deps, a_dep_count, 0u64),
+                                                false -> false
+                                            },
+                                        false -> false
+                                    },
+                                false -> false
+                            },
+                        false -> false
+                    },
+                false -> false
+            },
+        false -> false
+    }
+}

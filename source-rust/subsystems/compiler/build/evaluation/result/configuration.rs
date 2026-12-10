@@ -77,7 +77,8 @@ pub struct ComputedBuildConfig {
     pub behavior_exclusion_requests:
         Vec<source_declarations::declaration_selection::ExecutedEnumExclusion>,
     pub project_declaration: Option<package_compilation::build_declarations::BuildDeclaration>,
-    pub optimization_report_request: package_compilation::optimization_requests::OptimizationReportRequest,
+    pub optimization_report_request:
+        package_compilation::optimization_requests::OptimizationReportRequest,
     pub evaluation_usage: Option<build_model::contracts::BuildEvaluationUsage>,
     pub observation_summary: Option<package_compilation::BuildObservationSummary>,
     /// Exact declaration of the machine whose checked invocation returned this Build.
@@ -92,6 +93,9 @@ impl ComputedBuildConfig {
     /// Independent executions can produce the same Product while their session
     /// sponsors report different storage peaks. Resource usage belongs to the invocation.
     pub fn same_product_and_observations(&self, other: &Self) -> bool {
+        if std::ptr::eq(self, other) {
+            return true;
+        }
         let Self {
             enabled_unsafe_atoms,
             accepted_builds: _,
@@ -112,7 +116,8 @@ impl ComputedBuildConfig {
             generated_sources,
         } = self;
         enabled_unsafe_atoms == &other.enabled_unsafe_atoms
-            && dependency_preparations == &other.dependency_preparations
+            && (std::sync::Arc::ptr_eq(dependency_preparations, &other.dependency_preparations)
+                || dependency_preparations == &other.dependency_preparations)
             && config == &other.config
             && root_binding_requests == &other.root_binding_requests
             && declared_product_selections == &other.declared_product_selections
