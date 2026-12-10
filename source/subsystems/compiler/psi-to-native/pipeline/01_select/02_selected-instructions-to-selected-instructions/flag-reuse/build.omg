@@ -1,0 +1,8 @@
+use flag_reuse_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_flag_reuse" };
+    _ = builder.tests.group::<|test|::FlagReuseTests::run, |test|::with_bufs>();
+}
