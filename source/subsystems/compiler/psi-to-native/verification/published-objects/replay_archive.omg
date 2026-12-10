@@ -1,0 +1,270 @@
+// Native stage replay archive indexing, component lookup, and selected
+// optimization replay policy.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs` 1:1.
+
+public const REPLAY_OK: u8 = 0;
+public const REPLAY_UNSORTED: u8 = 1;
+public const REPLAY_DUPLICATE_PRIVATE: u8 = 2;
+public const REPLAY_DUPLICATE_COMPONENT: u8 = 3;
+
+public const OPT_NOT_REWRITTEN: u8 = 0;
+public const OPT_VERIFIED: u8 = 1;
+public const OPT_REPLAY_UNAVAILABLE: u8 = 2;
+public const OPT_REPLAY_INVALID: u8 = 3;
+
+public data PrivateBodyEntry [copy] {
+    identity: [u8; 32];
+    physical_id: u64;
+    encoding_id: u64;
+}
+
+public data ComponentBodyEntry [copy] {
+    slot: [u8; 32];
+    physical_id: u64;
+    encoding_id: u64;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine cmp_key32(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> i8
+    terminates?
+{
+    scan(a, b, 0)
+
+    machine scan(
+        x: @[u8; 32],
+        y: @[u8; 32],
+        i: u64
+    ) -> i8
+        requires i <= 32
+        terminates?
+    {
+        transition i < 32 {
+            true ->
+                match x[i] < y[i] {
+                    true -> -1i8,
+                    _ ->
+                        match x[i] > y[i] {
+                            true -> 1i8,
+                            _ -> scan(x, y, i + 1)
+                        }
+                },
+            _ -> 0i8
+        }
+    }
+}
+
+public machine validate_sorted_private_bodies(
+    entries: @[PrivateBodyEntry]
+) -> u8
+    terminates?
+{
+    scan(entries, 1)
+
+    machine scan(
+        es: @[PrivateBodyEntry],
+        i: u64
+    ) -> u8
+        requires i >= 1
+        terminates?
+    {
+        transition i < es.length {
+            true -> {
+                let cmp: i8 = cmp_key32(@es[i - 1].identity, @es[i].identity);
+                match cmp == 0i8 {
+                    true -> REPLAY_DUPLICATE_PRIVATE,
+                    _ ->
+                        match cmp > 0i8 {
+                            true -> REPLAY_UNSORTED,
+                            _ -> scan(es, i + 1)
+                        }
+                }
+            },
+            _ -> REPLAY_OK
+        }
+    }
+}
+
+public machine lookup_private_body(
+    entries: @[PrivateBodyEntry],
+    identity: @[u8; 32]
+) -> LookupResult
+    terminates?
+{
+    bsearch(entries, identity, 0, entries.length)
+
+    machine bsearch(
+        es: @[PrivateBodyEntry],
+        key: @[u8; 32],
+        lo: u64,
+        hi: u64
+    ) -> LookupResult
+        requires lo <= hi
+        requires hi <= es.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                let cmp: i8 = cmp_key32(@es[mid].identity, key);
+                match cmp == 0i8 {
+                    true -> LookupResult { found: true, index: mid },
+                    _ ->
+                        match cmp < 0i8 {
+                            true -> bsearch(es, key, mid + 1, hi),
+                            _ -> bsearch(es, key, lo, mid)
+                        }
+                }
+            },
+            _ -> LookupResult { found: false, index: lo }
+        }
+    }
+}
+
+// Validates components sorted by 32-byte `slot`, allowing distinct encodings
+// for the same slot (shared physical export across receivers) while rejecting
+// duplicate `(slot, encoding_id)` entries.
+public machine validate_sorted_components(
+    entries: @[ComponentBodyEntry]
+) -> u8
+    terminates?
+{
+    scan(entries, 1)
+
+    machine scan(
+        es: @[ComponentBodyEntry],
+        i: u64
+    ) -> u8
+        requires i >= 1
+        terminates?
+    {
+        transition i < es.length {
+            true -> {
+                let cmp: i8 = cmp_key32(@es[i - 1].slot, @es[i].slot);
+                match cmp > 0i8 {
+                    true -> REPLAY_UNSORTED,
+                    _ ->
+                        match cmp == 0i8 && has_same_encoding_before(es, i, es[i].encoding_id, i) {
+                            true -> REPLAY_DUPLICATE_COMPONENT,
+                            _ -> scan(es, i + 1)
+                        }
+                }
+            },
+            _ -> REPLAY_OK
+        }
+    }
+
+    machine has_same_encoding_before(
+        es: @[ComponentBodyEntry],
+        cur: u64,
+        enc_id: u64,
+        k: u64
+    ) -> bool
+        requires cur < es.length
+        requires k <= cur
+        terminates?
+    {
+        transition k > 0 {
+            true -> {
+                let prev: u64 = k - 1;
+                match cmp_key32(@es[prev].slot, @es[cur].slot) == 0i8 {
+                    true ->
+                        match es[prev].encoding_id == enc_id {
+                            true -> true,
+                            _ -> has_same_encoding_before(es, cur, enc_id, prev)
+                        },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine lookup_component_body(
+    entries: @[ComponentBodyEntry],
+    slot: @[u8; 32],
+    physical_id: u64,
+    encoding_id: u64
+) -> LookupResult
+    terminates?
+{
+    let start: u64 = lower_bound(entries, slot, 0, entries.length);
+    match start <= entries.length {
+        true -> scan_run(entries, slot, physical_id, encoding_id, start),
+        _ -> LookupResult { found: false, index: 0 }
+    }
+
+    machine lower_bound(
+        es: @[ComponentBodyEntry],
+        key: @[u8; 32],
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi
+        requires hi <= es.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match cmp_key32(@es[mid].slot, key) < 0i8 {
+                    true -> lower_bound(es, key, mid + 1, hi),
+                    _ -> lower_bound(es, key, lo, mid)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine scan_run(
+        es: @[ComponentBodyEntry],
+        key: @[u8; 32],
+        phys_id: u64,
+        enc_id: u64,
+        i: u64
+    ) -> LookupResult
+        requires i <= es.length
+        terminates?
+    {
+        transition i < es.length {
+            true ->
+                match cmp_key32(@es[i].slot, key) == 0i8 {
+                    true ->
+                        match es[i].physical_id == phys_id && es[i].encoding_id == enc_id {
+                            true -> LookupResult { found: true, index: i },
+                            _ -> scan_run(es, key, phys_id, enc_id, i + 1)
+                        },
+                    _ -> LookupResult { found: false, index: i }
+                },
+            _ -> LookupResult { found: false, index: i }
+        }
+    }
+}
+
+public machine check_selected_optimization_replay(
+    has_replay: bool,
+    is_rewritten: bool,
+    replay_valid: bool
+) -> u8
+    terminates?
+{
+    match has_replay {
+        true ->
+            match replay_valid {
+                true -> OPT_VERIFIED,
+                _ -> OPT_REPLAY_INVALID
+            },
+        _ ->
+            match is_rewritten {
+                true -> OPT_REPLAY_UNAVAILABLE,
+                _ -> OPT_NOT_REWRITTEN
+            }
+    }
+}

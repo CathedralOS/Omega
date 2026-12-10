@@ -1,0 +1,132 @@
+// Allocation custody root validation, callee-saved preservation checks,
+// and keyed function-home binary search.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/allocation.rs` 1:1.
+
+public const ALLOC_OK: u8 = 0;
+public const ALLOC_ROOT_MISMATCH: u8 = 1;
+public const ALLOC_UNSUPPORTED_POLICY: u8 = 2;
+public const ALLOC_ROSTER_MISMATCH: u8 = 3;
+public const ALLOC_USAGE_MISMATCH: u8 = 4;
+public const ALLOC_NON_CANONICAL_REQUIREMENTS: u8 = 5;
+
+public const POLICY_ALLOCATED_SELECTED_WRITES_INTERSECT_ABI_V1: u8 = 1;
+
+public data AllocationRootsCheck [copy] {
+    selected_matches: bool;
+    homes_matches: bool;
+    manifest_matches: bool;
+    register_env_matches: bool;
+    physical_model_matches: bool;
+    target_matches: bool;
+}
+
+public data HomeLookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine validate_allocation_roots(
+    roots: AllocationRootsCheck
+) -> u8
+    terminates?
+{
+    match roots.selected_matches && roots.homes_matches && roots.manifest_matches && roots.register_env_matches && roots.physical_model_matches
+            && roots.target_matches {
+        true -> ALLOC_OK,
+        _ -> ALLOC_ROOT_MISMATCH
+    }
+}
+
+public machine validate_preservation_replay(
+    roots: AllocationRootsCheck,
+    policy: u8,
+    usage_matches: bool,
+    abi_matches: bool,
+    callee_saved_matches: bool,
+    functions_match: bool
+) -> u8
+    terminates?
+{
+    let root_status: u8 = validate_allocation_roots(roots);
+    match root_status != ALLOC_OK {
+        true -> root_status,
+        _ ->
+            match policy != POLICY_ALLOCATED_SELECTED_WRITES_INTERSECT_ABI_V1 {
+                true -> ALLOC_UNSUPPORTED_POLICY,
+                _ ->
+                    match !usage_matches {
+                        true -> ALLOC_USAGE_MISMATCH,
+                        _ ->
+                            match !abi_matches || !callee_saved_matches || !functions_match {
+                                true -> ALLOC_NON_CANONICAL_REQUIREMENTS,
+                                _ -> ALLOC_OK
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_keyed_homes_roster(
+    sorted_home_machines: @[u32],
+    expected_function_count: u64
+) -> u8
+    terminates?
+{
+    match sorted_home_machines.length != expected_function_count {
+        true -> ALLOC_ROSTER_MISMATCH,
+        _ -> scan(sorted_home_machines, 1)
+    }
+
+    machine scan(
+        ms: @[u32],
+        i: u64
+    ) -> u8
+        requires i >= 1
+        terminates?
+    {
+        transition i < ms.length {
+            true ->
+                match ms[i - 1] >= ms[i] {
+                    true -> ALLOC_ROSTER_MISMATCH,
+                    _ -> scan(ms, i + 1)
+                },
+            _ -> ALLOC_OK
+        }
+    }
+}
+
+public machine lookup_keyed_home(
+    sorted_home_machines: @[u32],
+    machine_id: u32
+) -> HomeLookupResult
+    terminates?
+{
+    bsearch(sorted_home_machines, machine_id, 0, sorted_home_machines.length)
+
+    machine bsearch(
+        ms: @[u32],
+        target: u32,
+        lo: u64,
+        hi: u64
+    ) -> HomeLookupResult
+        requires lo <= hi
+        requires hi <= ms.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                let cur: u32 = ms[mid];
+                match cur == target {
+                    true -> HomeLookupResult { found: true, index: mid },
+                    _ ->
+                        match cur < target {
+                            true -> bsearch(ms, target, mid + 1, hi),
+                            _ -> bsearch(ms, target, lo, mid)
+                        }
+                }
+            },
+            _ -> HomeLookupResult { found: false, index: lo }
+        }
+    }
+}

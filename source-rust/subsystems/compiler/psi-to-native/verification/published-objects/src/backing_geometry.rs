@@ -106,7 +106,9 @@ mod incoming_calls {
                         }
                     }
                 }
-                rows.sort_by_key(|row| (row.caller, row.site));
+                if !rows.is_sorted_by_key(|row| (row.caller, row.site)) {
+                    rows.sort_by_key(|row| (row.caller, row.site));
+                }
                 Self { rows }
             }
             pub(super) fn get(
@@ -118,13 +120,19 @@ mod incoming_calls {
                 let start = self
                     .rows
                     .partition_point(|row| (row.caller, row.site) < key);
-                let end = self
+                let row = self
                     .rows
-                    .partition_point(|row| (row.caller, row.site) <= key);
-                if end != start + 1 {
+                    .get(start)
+                    .filter(|row| (row.caller, row.site) == key)
+                    .ok_or("terminal call has no unique abstract snapshot")?;
+                if self
+                    .rows
+                    .get(start + 1)
+                    .is_some_and(|next| (next.caller, next.site) == key)
+                {
                     return Err("terminal call has no unique abstract snapshot");
                 }
-                Ok(&self.rows[start].source)
+                Ok(&row.source)
             }
         }
         #[cfg(test)]
