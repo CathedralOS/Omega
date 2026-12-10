@@ -53,4 +53,18 @@ fn float_builtins_keep_their_wire_rows_and_reject_noncanonical_bytes() {
             .unwrap()[..4],
         [0, 5, 1, 0]
     );
+    for builtin in FloatBuiltin::ALL {
+        assert_eq!(
+            FloatBuiltin::from_name(builtin.name).map(|b| b.name),
+            Some(builtin.name)
+        );
+        for format in [FloatFormat::F32, FloatFormat::F64] {
+            let intrinsic = builtin.intrinsic(format);
+            assert_eq!(intrinsic.float_operation_name(), Some(builtin.name));
+            let mut trailing = intrinsic.canonical_encoding().unwrap();
+            trailing[NumericIntrinsic::ENCODED_SIZE - 1] = 1;
+            assert_eq!(NumericIntrinsic::from_canonical_encoding(trailing), None);
+        }
+    }
+    assert!(FloatBuiltin::from_name("not_a_builtin").is_none());
 }

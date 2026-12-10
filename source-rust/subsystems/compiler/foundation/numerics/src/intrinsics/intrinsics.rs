@@ -65,23 +65,22 @@ impl NumericType {
     }
 
     pub fn from_canonical_encoding(bytes: [u8; Self::ENCODED_SIZE]) -> Option<Self> {
-        let value = match bytes[0] {
+        match bytes[0] {
             0 => {
                 let sign = match bytes[1] {
                     0 => IntegerSign::Unsigned,
                     1 => IntegerSign::Signed,
                     _ => return None,
                 };
-                Self::Integer(FixedInteger::new(
+                Some(Self::Integer(FixedInteger::new(
                     sign,
                     u64::from_le_bytes(bytes[2..].try_into().ok()?),
-                )?)
+                )?))
             }
-            1 => Self::F32,
-            2 => Self::F64,
-            _ => return None,
-        };
-        (value.canonical_encoding() == bytes).then_some(value)
+            1 => (bytes[1..] == [0; Self::ENCODED_SIZE - 1]).then_some(Self::F32),
+            2 => (bytes[1..] == [0; Self::ENCODED_SIZE - 1]).then_some(Self::F64),
+            _ => None,
+        }
     }
 }
 
@@ -203,10 +202,6 @@ pub struct FloatBuiltin {
 }
 
 impl FloatBuiltin {
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.iter().find(|row| row.name == name).copied()
-    }
-
     pub fn intrinsic(self, format: FloatFormat) -> NumericIntrinsic {
         NumericIntrinsic::Builtin {
             format,
@@ -229,6 +224,26 @@ macro_rules! float_builtins {
                 binary32: BuiltinFunction::$binary32,
                 binary64: BuiltinFunction::$binary64,
             },)+];
+
+            pub fn from_name(name: &str) -> Option<Self> {
+                let tag: usize = match name {
+                    $(stringify!($name) => $tag,)+
+                    _ => return None,
+                };
+                Some(Self::ALL[tag])
+            }
+
+            pub const fn from_builtin_function(
+                format: FloatFormat,
+                function: BuiltinFunction,
+            ) -> Option<Self> {
+                let tag: usize = match (format, function) {
+                    $((FloatFormat::F32, BuiltinFunction::$binary32) => $tag,)+
+                    $((FloatFormat::F64, BuiltinFunction::$binary64) => $tag,)+
+                    _ => return None,
+                };
+                Some(Self::ALL[tag])
+            }
         }
     };
 }
@@ -287,14 +302,11 @@ impl NumericSignature {
 }
 
 impl NumericIntrinsic {
-    fn float_builtin(self) -> Option<FloatBuiltin> {
-        let Self::Builtin { format, .. } = self else {
+    const fn float_builtin(self) -> Option<FloatBuiltin> {
+        let Self::Builtin { format, function } = self else {
             return None;
         };
-        FloatBuiltin::ALL
-            .iter()
-            .find(|row| row.intrinsic(format) == self)
-            .copied()
+        FloatBuiltin::from_builtin_function(format, function)
     }
 
     /// The Core member used for a same-format float operation.
@@ -378,15 +390,14 @@ impl NumericIntrinsic {
     const SECOND_TYPE_OFFSET: usize = 4 + NumericType::ENCODED_SIZE;
 
     pub fn canonical_encoding(self) -> Option<[u8; Self::ENCODED_SIZE]> {
-        self.signature()?;
         let format_tag = |format| match format {
             FloatFormat::F32 => 0,
             FloatFormat::F64 => 1,
         };
         let mut bytes = [0; Self::ENCODED_SIZE];
         let header = match self {
-            Self::Builtin { format, .. } => {
-                let row = self.float_builtin()?;
+            Self::Builtin { format, function } => {
+                let row = FloatBuiltin::from_builtin_function(format, function)?;
                 [0, row.tag, format_tag(format), 0]
             }
             Self::FloatBinary { operation, format } => [
@@ -399,6 +410,9 @@ impl NumericIntrinsic {
                 operation,
                 integer_type,
             } => {
+                if integer_type.is_float() {
+                    return None;
+                }
                 bytes[4..Self::SECOND_TYPE_OFFSET]
                     .copy_from_slice(&integer_type.canonical_encoding());
                 [
@@ -414,6 +428,13 @@ impl NumericIntrinsic {
                 target,
                 domain,
             } => {
+                if source == target
+                    || (!source.is_float() && !target.is_float())
+                    || (target.is_float() && domain != ArithmeticDomain::Exact)
+                    || domain == ArithmeticDomain::Wrapping
+                {
+                    return None;
+                }
                 bytes[4..Self::SECOND_TYPE_OFFSET].copy_from_slice(&source.canonical_encoding());
                 bytes[Self::SECOND_TYPE_OFFSET..].copy_from_slice(&target.canonical_encoding());
                 [
@@ -434,7 +455,10 @@ impl NumericIntrinsic {
     }
 
     pub fn from_canonical_encoding(bytes: [u8; Self::ENCODED_SIZE]) -> Option<Self> {
-        let [kind, first, second, _]: [u8; 4] = bytes[..4].try_into().ok()?;
+        let [kind, first, second, reserved]: [u8; 4] = bytes[..4].try_into().ok()?;
+        if reserved != 0 {
+            return None;
+        }
         let format = |tag| match tag {
             0 => Some(FloatFormat::F32),
             1 => Some(FloatFormat::F64),
@@ -447,33 +471,75 @@ impl NumericIntrinsic {
                     .ok()?,
             )
         };
-        let meaning = match kind {
-            0 => FloatBuiltin::ALL
-                .get(usize::from(first))?
-                .intrinsic(format(second)?),
-            1 => Self::FloatBinary {
-                operation: *PrimitiveFloatBinaryOperation::ALL.get(usize::from(first))?,
-                format: format(second)?,
-            },
-            2 => Self::IntegerComparison {
-                operation: *PrimitiveIntegerComparisonOperation::ALL.get(usize::from(first))?,
-                integer_type: numeric(4)?,
-            },
-            3 => Self::Negation(format(first)?),
-            4 => Self::Conversion {
-                source: numeric(4)?,
-                target: numeric(Self::SECOND_TYPE_OFFSET)?,
-                domain: match first {
+        match kind {
+            0 => {
+                if bytes[4..] != [0; Self::ENCODED_SIZE - 4] {
+                    return None;
+                }
+                Some(
+                    FloatBuiltin::ALL
+                        .get(usize::from(first))?
+                        .intrinsic(format(second)?),
+                )
+            }
+            1 => {
+                if bytes[4..] != [0; Self::ENCODED_SIZE - 4] {
+                    return None;
+                }
+                Some(Self::FloatBinary {
+                    operation: *PrimitiveFloatBinaryOperation::ALL.get(usize::from(first))?,
+                    format: format(second)?,
+                })
+            }
+            2 => {
+                if second != 0
+                    || bytes[Self::SECOND_TYPE_OFFSET..] != [0; NumericType::ENCODED_SIZE]
+                {
+                    return None;
+                }
+                let integer_type = numeric(4)?;
+                if integer_type.is_float() {
+                    return None;
+                }
+                Some(Self::IntegerComparison {
+                    operation: *PrimitiveIntegerComparisonOperation::ALL.get(usize::from(first))?,
+                    integer_type,
+                })
+            }
+            3 => {
+                if second != 0 || bytes[4..] != [0; Self::ENCODED_SIZE - 4] {
+                    return None;
+                }
+                Some(Self::Negation(format(first)?))
+            }
+            4 => {
+                if second != 0 {
+                    return None;
+                }
+                let domain = match first {
                     0 => ArithmeticDomain::Exact,
                     1 => ArithmeticDomain::Wrapping,
                     2 => ArithmeticDomain::Saturating,
                     3 => ArithmeticDomain::Trapping,
                     _ => return None,
-                },
-            },
-            _ => return None,
-        };
-        (meaning.canonical_encoding()? == bytes).then_some(meaning)
+                };
+                let source = numeric(4)?;
+                let target = numeric(Self::SECOND_TYPE_OFFSET)?;
+                if source == target
+                    || (!source.is_float() && !target.is_float())
+                    || (target.is_float() && domain != ArithmeticDomain::Exact)
+                    || domain == ArithmeticDomain::Wrapping
+                {
+                    return None;
+                }
+                Some(Self::Conversion {
+                    source,
+                    target,
+                    domain,
+                })
+            }
+            _ => None,
+        }
     }
 
     pub fn builtin_format(self) -> Option<FloatFormat> {
