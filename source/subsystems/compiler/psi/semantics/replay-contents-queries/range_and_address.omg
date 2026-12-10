@@ -1,0 +1,232 @@
+// 1:1 Omega port of fixed-range subslice collapsing (`storage_family_targets`),
+// `contents_address_hidden`, and `access_view_provider_contents` inline-tail check
+// from `descriptors/replay/contents_queries.rs`.
+// Path segment kinds:
+// 0 = Field/Other(id)
+// 1 = FixedRange(start, end)
+// 2 = RuntimeIndex(selector)
+// 3 = FixedIndex(offset)
+public data RawPathSeg [copy] {
+    kind: u64;
+    a: u64;
+    b: u64;
+}
+
+public machine seg_field(
+    id: u64
+) -> RawPathSeg {
+    RawPathSeg { kind: 0u64, a: id, b: 0u64 }
+}
+
+public machine seg_fixed_range(
+    start: u64,
+    end: u64
+) -> RawPathSeg {
+    RawPathSeg { kind: 1u64, a: start, b: end }
+}
+
+public machine seg_runtime_index(
+    selector: u64
+) -> RawPathSeg {
+    RawPathSeg { kind: 2u64, a: selector, b: 0u64 }
+}
+
+public machine seg_fixed_index(
+    offset: u64
+) -> RawPathSeg {
+    RawPathSeg { kind: 3u64, a: offset, b: 0u64 }
+}
+
+public data CollapsedPath [copy] {
+    valid: bool;
+    len: u64;
+    segs: [RawPathSeg; 8];
+}
+
+machine pick_seg(
+    cond: bool,
+    a: RawPathSeg,
+    b: RawPathSeg
+) -> RawPathSeg {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_seg_8(
+    arr: [RawPathSeg; 8],
+    slot: u64,
+    val: RawPathSeg
+) -> [RawPathSeg; 8] {
+    [
+        pick_seg(slot == 0u64, val, arr[0u64]),
+        pick_seg(slot == 1u64, val, arr[1u64]),
+        pick_seg(slot == 2u64, val, arr[2u64]),
+        pick_seg(slot == 3u64, val, arr[3u64]),
+        pick_seg(slot == 4u64, val, arr[4u64]),
+        pick_seg(slot == 5u64, val, arr[5u64]),
+        pick_seg(slot == 6u64, val, arr[6u64]),
+        pick_seg(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+machine invalid_collapsed(
+    out: [RawPathSeg; 8]
+) -> CollapsedPath {
+    CollapsedPath { valid: false, len: 0u64, segs: out }
+}
+
+machine collapse_ranges_loop(
+    raw: [RawPathSeg; 8],
+    raw_len: u64,
+    idx: u64,
+    has_range: bool,
+    r_start: u64,
+    r_end: u64,
+    out: [RawPathSeg; 8],
+    out_len: u64
+) -> CollapsedPath
+    requires raw_len <= 8u64
+    requires idx <= raw_len
+    requires out_len <= idx
+    requires r_start <= r_end
+    requires r_end <= 1000000u64
+    terminates by raw_len - idx
+{
+    transition (idx < raw_len) {
+        false -> {
+            transition (has_range) {
+                true -> invalid_collapsed(out),
+                false -> CollapsedPath { valid: true, len: out_len, segs: out }
+            }
+        },
+        true -> {
+            let seg: RawPathSeg = raw[idx];
+            transition (seg.kind == 1u64) {
+                true -> {
+                    transition (seg.a <= seg.b && seg.b <= 1000000u64) {
+                        false -> invalid_collapsed(out),
+                        true -> {
+                            transition (has_range) {
+                                false -> collapse_ranges_loop(raw, raw_len, idx + 1u64, true, seg.a, seg.b, out, out_len),
+                                true -> {
+                                    let outer_span: u64 = r_end - r_start;
+                                    transition (seg.b <= outer_span) {
+                                        false -> invalid_collapsed(out),
+                                        true -> collapse_ranges_loop(raw, raw_len, idx + 1u64, true, r_start + seg.a, r_start + seg.b, out, out_len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (seg.kind == 2u64) {
+                        true -> collapse_ranges_loop(raw, raw_len, idx + 1u64, false, 0u64, 0u64, set_seg_8(out, out_len, seg), out_len + 1u64),
+                        false -> {
+                            transition (seg.kind == 3u64) {
+                                true -> {
+                                    transition (has_range) {
+                                        false -> collapse_ranges_loop(raw, raw_len, idx + 1u64, false, 0u64, 0u64, set_seg_8(out, out_len, seg), out_len + 1u64),
+                                        true -> {
+                                            let outer_span: u64 = r_end - r_start;
+                                            transition (seg.a < outer_span) {
+                                                false -> invalid_collapsed(out),
+                                                true ->
+                                                    collapse_ranges_loop(
+                                                        raw,
+                                                        raw_len,
+                                                        idx + 1u64,
+                                                        false,
+                                                        0u64,
+                                                        0u64,
+                                                        set_seg_8(out, out_len, seg_fixed_index(r_start + seg.a)),
+                                                        out_len + 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (has_range) {
+                                        true -> invalid_collapsed(out),
+                                        false -> collapse_ranges_loop(raw, raw_len, idx + 1u64, false, 0u64, 0u64, set_seg_8(out, out_len, seg), out_len + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collapse_fixed_ranges(
+    raw: [RawPathSeg; 8],
+    raw_len: u64
+) -> CollapsedPath
+    requires raw_len <= 8u64
+{
+    let z: RawPathSeg = seg_field(0u64);
+    collapse_ranges_loop(raw, raw_len, 0u64, false, 0u64, 0u64, [z, z, z, z, z, z, z, z], 0u64)
+}
+
+machine tail_all_inline_loop(
+    inline: [bool; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= 8u64
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> true,
+        true -> {
+            transition (inline[idx]) {
+                false -> false,
+                true -> tail_all_inline_loop(inline, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `contents_address_hidden`: given an unknown strict ancestor prefix
+// of length `prefix_len`, determines whether the leaf's address is hidden.
+public machine unknown_prefix_hides_address(
+    leaf_known: bool,
+    ends_with_referent: bool,
+    inline_steps: [bool; 8],
+    steps_len: u64,
+    prefix_len: u64
+) -> bool
+    requires steps_len <= 8u64
+    requires prefix_len <= steps_len
+{
+    transition (leaf_known) {
+        true -> false,
+        false -> {
+            transition (ends_with_referent) {
+                true -> true,
+                false -> {
+                    !tail_all_inline_loop(inline_steps, steps_len, prefix_len)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `access_view_provider_contents` tail validation.
+public machine access_view_tail_is_inline(
+    inline_steps: [bool; 8],
+    steps_len: u64,
+    boundary_idx: u64,
+    all_providers_are_access_views: bool
+) -> bool
+    requires steps_len <= 8u64
+    requires boundary_idx < steps_len
+{
+    all_providers_are_access_views && tail_all_inline_loop(inline_steps, steps_len, boundary_idx + 1u64)
+}

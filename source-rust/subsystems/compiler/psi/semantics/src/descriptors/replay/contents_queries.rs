@@ -111,22 +111,27 @@ impl Replay<'_> {
                 else {
                     return None;
                 };
-                let selected = DescriptorLocation {
-                    root: location.root,
-                    path: prefix.to_vec(),
-                };
                 let captured = self.target_state(machine, state, depth.captured.get(), depth)?;
-                let origins = match captured.slots.get(&selected) {
-                    Some(Some(origins)) => origins.clone(),
-                    Some(None) => return None,
-                    None => self.read_with_depth(machine, captured, &selected, depth)?,
-                };
+                let origins: std::borrow::Cow<'_, OriginSet> =
+                    match captured.slots.get_by_parts(location.root, prefix) {
+                        Some(Some(origins)) => std::borrow::Cow::Borrowed(origins),
+                        Some(None) => return None,
+                        None => {
+                            let selected = DescriptorLocation {
+                                root: location.root,
+                                path: prefix.to_vec(),
+                            };
+                            std::borrow::Cow::Owned(
+                                self.read_with_depth(machine, captured, &selected, depth)?,
+                            )
+                        }
+                    };
                 if origins.is_empty() {
                     return None;
                 }
-                for origin in origins {
+                for origin in origins.iter() {
                     let backing = match origin {
-                        Origin::CapturedStorage(account) => account.local_coordinate()?.clone(),
+                        Origin::CapturedStorage(account) => account.local_coordinate()?,
                         Origin::Storage(backing) => backing,
                         _ => return None,
                     };
@@ -147,7 +152,7 @@ impl Replay<'_> {
                         }
                     } else {
                         let (_, origins) =
-                            self.returned_roster_origins(machine, &backing, depth.captured.get())?;
+                            self.returned_roster_origins(machine, backing, depth.captured.get())?;
                         if origins.is_empty() {
                             return None;
                         }
@@ -381,17 +386,15 @@ impl Replay<'_> {
         if self.slot_kind.tracks_references()
             && let Some(location) = query.exact_location()
             && self.location_capture(machine, &location, depth).is_none()
-            && let Some(carrier) =
+        {
+            if let Some(carrier) =
                 self.reference_referent_carrier(machine, state, &location, depth)?
-        {
-            return self.read_with_depth(machine, state, &carrier, depth);
-        }
-        if self.slot_kind.tracks_references()
-            && let Some(queried) = query.exact_location()
-            && self.location_capture(machine, &queried, depth).is_none()
-            && let Some(value) = self.known_current_contents(machine, state, &queried, depth)
-        {
-            return value.clone();
+            {
+                return self.read_with_depth(machine, state, &carrier, depth);
+            }
+            if let Some(value) = self.known_current_contents(machine, state, &location, depth) {
+                return value.clone();
+            }
         }
         if state.contents_path_invalidated(query) {
             return None;
@@ -801,6 +804,7 @@ impl Replay<'_> {
             })
             .unwrap_or(steps.len());
         let mut selected = location.clone();
+        selected.path.reserve(prefix_length);
         for step in &steps[..prefix_length] {
             let DescriptorContentsStep::Address(segment) = step else {
                 return None;
@@ -1161,7 +1165,7 @@ impl Replay<'_> {
                 )
             })
             .unwrap_or(steps.len());
-        let mut path = Vec::new();
+        let mut path = Vec::with_capacity(length);
         for step in &steps[..length] {
             let DescriptorContentsStep::Address(segment) = step else {
                 return None;
@@ -1420,8 +1424,6 @@ impl Replay<'_> {
                 depth,
             );
         }
-        let mut steps = vec![DescriptorContentsStep::any_element(element)];
-        steps.extend_from_slice(suffix);
         let incoming = match origin {
             Origin::Backing(DescriptorCallOrigin::Empty) => return Some(BTreeSet::new()),
             Origin::Storage(location) => {
@@ -1471,6 +1473,9 @@ impl Replay<'_> {
                     }
                     return Some(targets);
                 }
+                let mut steps = Vec::with_capacity(1 + suffix.len());
+                steps.push(DescriptorContentsStep::any_element(element));
+                steps.extend_from_slice(suffix);
                 let state = self.live_state(machine, state, depth)?;
                 let _live = depth.capture(None);
                 return self.contents_targets_at(machine, state, &location, &steps, depth, None);
@@ -1500,7 +1505,9 @@ impl Replay<'_> {
                         None,
                     )?
                     .steps;
-                backing_steps.extend(steps);
+                backing_steps.reserve(1 + suffix.len());
+                backing_steps.push(DescriptorContentsStep::any_element(element));
+                backing_steps.extend_from_slice(suffix);
                 let state = self.live_state(machine, state, depth)?;
                 let _live = depth.capture(None);
                 return self.incoming_targets_at(
@@ -1549,7 +1556,11 @@ impl Replay<'_> {
                             path,
                             None,
                         )?;
-                    backing.steps.extend(steps);
+                    backing.steps.reserve(1 + suffix.len());
+                    backing
+                        .steps
+                        .push(DescriptorContentsStep::any_element(element));
+                    backing.steps.extend_from_slice(suffix);
                     backing.validate_indexed(&self.type_index, root_type)?;
                     return self.contents_targets_at(
                         machine,
@@ -1581,6 +1592,9 @@ impl Replay<'_> {
         derivations: &[(DescriptorLocation, DescriptorLocation)],
         reads: &DescriptorReadDepth<'_>,
     ) {
+        if transfers.is_empty() {
+            return;
+        }
         let mut replacements = BTreeMap::new();
         for transfer in transfers {
             if transfer.removes_source
@@ -1609,34 +1623,38 @@ impl Replay<'_> {
         // descendant facts. Installing that same root again would erase
         // those facts. Omit only proven redundant replacements; other
         // writes retain the ordinary descendant-clearing behavior.
-        let mut derivations = derivations.iter().collect::<Vec<_>>();
-        derivations.sort_unstable();
-        for transfer in transfers {
-            let (Some(source), Some(destination)) = (
-                transfer.source.exact_location(),
-                transfer.destination.exact_location(),
-            ) else {
-                continue;
-            };
-            if derivations
-                .binary_search_by(|actual| {
-                    actual
-                        .0
-                        .cmp(&source)
-                        .then_with(|| actual.1.cmp(&destination))
-                })
-                .is_err()
-            {
-                continue;
+        if !replacements.is_empty() && !derivations.is_empty() {
+            let mut derivations = derivations.iter().collect::<Vec<_>>();
+            if derivations.len() > 1 {
+                derivations.sort_unstable();
             }
-            let target = DescriptorPayloadTarget::current(destination.clone());
-            let Some(Some(incoming)) = replacements.get(&target) else {
-                continue;
-            };
-            if !incoming.is_empty()
-                && after.slots.get(&destination).and_then(Option::as_ref) == Some(incoming)
-            {
-                replacements.remove(&target);
+            for transfer in transfers {
+                let (Some(source), Some(destination)) = (
+                    transfer.source.exact_location(),
+                    transfer.destination.exact_location(),
+                ) else {
+                    continue;
+                };
+                if derivations
+                    .binary_search_by(|actual| {
+                        actual
+                            .0
+                            .cmp(&source)
+                            .then_with(|| actual.1.cmp(&destination))
+                    })
+                    .is_err()
+                {
+                    continue;
+                }
+                let target = DescriptorPayloadTarget::current(destination.clone());
+                let Some(Some(incoming)) = replacements.get(&target) else {
+                    continue;
+                };
+                if !incoming.is_empty()
+                    && after.slots.get(&destination).and_then(Option::as_ref) == Some(incoming)
+                {
+                    replacements.remove(&target);
+                }
             }
         }
         Self::install_contents(after, replacements);
@@ -1799,18 +1817,17 @@ impl Replay<'_> {
         replacements: &mut BTreeMap<DescriptorPayloadTarget, Value>,
         reads: &DescriptorReadDepth<'_>,
     ) -> Option<()> {
-        if targets.iter().any(|target| {
-            matches!(
-                target,
-                DescriptorPayloadTarget::Storage {
-                    completed: Some(_),
-                    ..
-                }
-            )
-        }) {
-            return None;
-        }
-        if targets.is_empty() {
+        if targets.is_empty()
+            || targets.iter().any(|target| {
+                matches!(
+                    target,
+                    DescriptorPayloadTarget::Storage {
+                        completed: Some(_),
+                        ..
+                    }
+                )
+            })
+        {
             return None;
         }
         let strong = targets.len() == 1
@@ -1818,9 +1835,12 @@ impl Replay<'_> {
                 DescriptorPayloadTarget::Storage { completed, .. } => completed.is_none(),
                 DescriptorPayloadTarget::Incoming(query) => query.is_symbolic_location(),
             });
+        let mut incoming_slot = Some(incoming);
         for target in targets {
             let value = if strong {
-                incoming.clone()
+                incoming_slot
+                    .take()
+                    .expect("strong replacement visits a single target")
             } else {
                 let previous = match target {
                     DescriptorPayloadTarget::Storage {
@@ -1832,7 +1852,13 @@ impl Replay<'_> {
                     } => return None,
                     DescriptorPayloadTarget::Incoming(query) => before.incoming_contents(query),
                 };
-                match (previous, incoming.as_ref()) {
+                match (
+                    previous,
+                    incoming_slot
+                        .as_ref()
+                        .expect("weak replacement retains incoming value")
+                        .as_ref(),
+                ) {
                     (Some(mut previous), Some(incoming)) => {
                         previous.extend(incoming.iter().cloned());
                         Some(previous)
@@ -1880,7 +1906,7 @@ impl Replay<'_> {
             }
         }
         if !storage_updates.is_empty() {
-            if !storage_updates.windows(2).all(|w| w[0].0 < w[1].0) {
+            if storage_updates.len() > 1 && !storage_updates.windows(2).all(|w| w[0].0 < w[1].0) {
                 storage_updates.sort_by(|(a, _), (b, _)| a.cmp(b));
                 let mut deduped: Vec<(DescriptorLocation, Value)> =
                     Vec::with_capacity(storage_updates.len());
@@ -1932,7 +1958,7 @@ impl Replay<'_> {
             return Some(query);
         }
         let mut carrier = *machine.place_types.get(&query.root)?;
-        let mut path = Vec::new();
+        let mut path = Vec::with_capacity(query.steps.len());
         for step in &query.steps {
             match step {
                 DescriptorContentsStep::Address(segment) => path.push(*segment),
