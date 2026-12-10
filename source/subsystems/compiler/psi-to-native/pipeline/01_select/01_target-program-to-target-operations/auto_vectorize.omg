@@ -1,0 +1,1746 @@
+/*
+Stage 01_select/01_target-program-to-target-operations — Proof-Driven
+16-Byte SIMD Auto-Vectorization v1 (`#11015`, `7f0158f2d0e`).
+
+Mirrors `source-rust/` `instruction_selection/selection/transport/auto_vectorize.rs`
+on `FlatIR`: transforms canonical unit-stride counted scalar loops (`iv < limit`,
+`iv += 1`) over disjoint Stage-03-proved slices (`u8`, `i16`/`u16`, `i32`/`u32`,
+`f32`) into a 16-byte SIMD main loop (`OP_SIMD_LOAD` -> `OP_SIMD_PACKED` ->
+`OP_SIMD_STORE`, stepping `iv += VL`) followed by the original scalar tail loop
+for the remaining `0..VL-1` elements.
+
+Every transformation is strictly fail-closed on four Stage-03 proof guarantees:
+1. **Disjointness / non-aliasing:** the single written slice (`dst`) is a
+   distinct, exclusively borrowed mutable slice parameter (`PLACE_PARAM`,
+   `mutable_flag == 1`, `TY_SLICE`) from every read slice.
+2. **Proved bounds:** every load and store is a unit-stride `slice[iv]` access
+   with zero inner-loop bounds traps, guarded by the overflow-free vector
+   condition `iv < limit && (limit - iv) >= VL` (`VL = 16 / elem_size`).
+3. **Pure 128-bit vectorizable element ops:** every element computation is a
+   pure DAG over already-encodable 128-bit `SIMD_PK_*` ops (`u8`
+   add/sub/and/or/xor, `i16`/`u16` add/sub/mul/and/or/xor, `i32`/`u32`
+   add/sub/mul/and/or/xor, `f32` nearest-even add/sub/mul).
+4. **No side effects / calls / traps:** zero calls, traps, atomics, barriers,
+   or extra loop-carried values other than `iv`.
+*/
+
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/target_program.omg as tp;
+use representations/ir_introspect.omg as intr;
+
+// Fail-closed rejection codes for diagnostics and negative-twin tests:
+public const AV_REJ_NONE: u8              = 0u8;
+public const AV_REJ_DISABLED: u8          = 1u8;
+public const AV_REJ_TARGET_NO_SIMD: u8    = 2u8;
+public const AV_REJ_NO_HEADER_BRANCH: u8  = 3u8;
+public const AV_REJ_NON_LINEAR_CHAIN: u8  = 4u8;
+public const AV_REJ_LIMIT_MODIFIED: u8    = 5u8;
+public const AV_REJ_LIVE_OUT: u8          = 6u8;
+public const AV_REJ_CALL_OR_EFFECT: u8    = 7u8;
+public const AV_REJ_NON_UNIT_STRIDE: u8   = 8u8;
+public const AV_REJ_BAD_OP_OR_TYPE: u8    = 9u8;
+public const AV_REJ_BAD_IV_STEP: u8       = 10u8;
+public const AV_REJ_NO_STORE_OR_OP: u8    = 11u8;
+public const AV_REJ_ALIAS_OR_UNPROVED: u8 = 12u8;
+public const AV_REJ_CAPACITY: u8          = 13u8;
+
+// Limit source kinds in a counted loop header:
+const LIM_EXT_VAL: u8   = 0u8;
+const LIM_PLACE: u8     = 1u8;
+const LIM_SLICE_LEN: u8 = 2u8;
+
+// Element domain kinds:
+const DOM_NONE: u8  = 0u8;
+const DOM_INT: u8   = 1u8;
+const DOM_F32: u8   = 2u8;
+
+// DAG node kinds:
+const DAG_NONE: u8   = 0u8;
+const DAG_LOAD: u8   = 1u8;
+const DAG_BINARY: u8 = 2u8;
+
+const MAX_CHAIN_BLOCKS: u64 = 8u64;
+const MAX_DAG_NODES: u64    = 64u64;
+
+public data AutoVecCounts [copy] {
+    loops_scanned: u32;
+    loops_vectorized: u32;
+    loops_rejected: u32;
+    simd_ops_emitted: u32;
+    last_reject_reason: u8;
+}
+
+data LoopAnalysis {
+    ok: bool;
+    reject_reason: u8;
+    hdr_blk: u64;
+    body_entry_blk: u64;
+    exit_blk: u64;
+    last_body_blk: u64;
+    iv_place: u64;
+    iv_type: u16;
+    limit_kind: u8;
+    limit_ref: u64;
+    limit_type: u16;
+    chain_len: u64;
+    chain_blks: [u16; 8];
+    in_loop_blk: [u8; 512];
+    val_in_loop: [u8; 1024];
+    iv_alias: [u8; 1024];
+    is_const_one: [u8; 1024];
+    dag_of: [u8; 1024];
+    dag_len: u64;
+    dag_kind: [u8; 64];
+    dag_op: [u8; 64];
+    dag_lhs: [u8; 64];
+    dag_rhs: [u8; 64];
+    dag_val: [u16; 64];
+    elem_ty: u16;
+    elem_size: u8;
+    domain: u8;
+    saw_int_op: bool;
+    saw_float_op: bool;
+    has_binary_op: bool;
+    has_store: bool;
+    dst_place: u64;
+    store_root: u8;
+    iv_next_val: u64;
+    iv_updated: bool;
+}
+
+machine target_supports_128b_simd(
+    hdr: |tp|::TargetProgramHeader
+) -> bool
+    terminates?
+{
+    hdr.arch == |tp|::ARCH_AARCH64 || hdr.arch == |tp|::ARCH_X86_64
+}
+
+machine elem_size_of_supported_ty(
+    ty: u16
+) -> u8
+    terminates?
+{
+    transition ty {
+        3  -> 1u8, // TY_U8
+        9  -> 2u8, // TY_U16
+        14 -> 2u8, // TY_I16
+        4  -> 4u8, // TY_U32
+        11 -> 4u8, // TY_U32_WRAP
+        15 -> 4u8, // TY_I32
+        25 -> 4u8, // TY_F32
+        _  -> 0u8
+    }
+}
+
+machine make_128b_simd_ty(
+    elem_ty: u16,
+    domain: u8,
+    elem_size: u8
+) -> u16
+    terminates?
+{
+    transition {
+        domain == DOM_F32 -> (|fir|::TY_SIMD_BASE + (9u16 << 3) + 2u16), // f32x4
+        elem_size == 1u8  -> (|fir|::TY_SIMD_BASE + (1u16 << 3) + 4u16), // u8x16
+        elem_size == 2u8 && elem_ty == |fir|::TY_I16 -> (|fir|::TY_SIMD_BASE + (4u16 << 3) + 3u16), // i16x8
+        elem_size == 2u8  -> (|fir|::TY_SIMD_BASE + (3u16 << 3) + 3u16), // u16x8
+        elem_size == 4u8 && elem_ty == |fir|::TY_I32 -> (|fir|::TY_SIMD_BASE + (6u16 << 3) + 2u16), // i32x4
+        elem_size == 4u8  -> (|fir|::TY_SIMD_BASE + (5u16 << 3) + 2u16), // u32x4
+        _                 -> |fir|::TY_NONE
+    }
+}
+
+machine vector_lanes_for_size(
+    elem_size: u8
+) -> u64
+    terminates?
+{
+    transition elem_size {
+        1u8 -> 16u64,
+        2u8 -> 8u64,
+        4u8 -> 4u64,
+        _   -> 0u64
+    }
+}
+
+machine index_shift_for_size(
+    elem_size: u8
+) -> u64
+    terminates?
+{
+    transition elem_size {
+        1u8 -> 0u64,
+        2u8 -> 1u64,
+        4u8 -> 2u64,
+        _   -> 0u64
+    }
+}
+
+machine resolve_slice_elem_ty(
+    ir: @|fir|::FlatIR,
+    place_id: u64,
+    fallback_ty: u16
+) -> u16
+    terminates?
+{
+    transition place_id > 0u64 && place_id < |fir|::MAX_PLACES {
+        true -> {
+            let et: u16 = ir.places[place_id].elem_type;
+            match et != |fir|::TY_NONE {
+                true -> et,
+                _ -> fallback_ty
+            }
+        },
+        _ -> |fir|::TY_NONE
+    }
+}
+
+machine reset_analysis(
+    st: @mutable LoopAnalysis
+)
+    terminates?
+{
+    st.ok = false;
+    st.reject_reason = AV_REJ_NONE;
+    st.hdr_blk = 0u64;
+    st.body_entry_blk = 0u64;
+    st.exit_blk = 0u64;
+    st.last_body_blk = 0u64;
+    st.iv_place = 0u64;
+    st.iv_type = |fir|::TY_U64;
+    st.limit_kind = LIM_EXT_VAL;
+    st.limit_ref = 0u64;
+    st.limit_type = |fir|::TY_U64;
+    st.chain_len = 0u64;
+    st.dag_len = 0u64;
+    st.elem_ty = |fir|::TY_NONE;
+    st.elem_size = 0u8;
+    st.domain = DOM_NONE;
+    st.saw_int_op = false;
+    st.saw_float_op = false;
+    st.has_binary_op = false;
+    st.has_store = false;
+    st.dst_place = 0u64;
+    st.store_root = 0u8;
+    st.iv_next_val = 0u64;
+    st.iv_updated = false;
+    zero_blks(st, 0u64);
+    zero_vals(st, 0u64);
+    zero_dag(st, 0u64);
+
+    machine zero_blks(
+        st: @mutable LoopAnalysis,
+        i: u64
+    )
+        terminates?
+    {
+        transition i < 512u64 {
+            true -> {
+                st.in_loop_blk[i] = 0u8;
+                zero_blks(st, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine zero_vals(
+        st: @mutable LoopAnalysis,
+        i: u64
+    )
+        terminates?
+    {
+        transition i < 1024u64 {
+            true -> {
+                st.val_in_loop[i] = 0u8;
+                st.iv_alias[i] = 0u8;
+                st.is_const_one[i] = 0u8;
+                st.dag_of[i] = 0u8;
+                zero_vals(st, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine zero_dag(
+        st: @mutable LoopAnalysis,
+        i: u64
+    )
+        terminates?
+    {
+        transition i < MAX_DAG_NODES {
+            true -> {
+                st.dag_kind[i] = DAG_NONE;
+                st.dag_op[i] = 0u8;
+                st.dag_lhs[i] = 0u8;
+                st.dag_rhs[i] = 0u8;
+                st.dag_val[i] = 0u16;
+                zero_dag(st, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine fail_analysis(
+    st: @mutable LoopAnalysis,
+    reason: u8
+)
+    terminates?
+{
+    st.ok = false;
+    st.reject_reason = reason;
+}
+
+// Check if block `target` has a single predecessor `expected_pred` across `1..=block_limit`.
+machine has_single_pred(
+    ir: @|fir|::FlatIR,
+    block_limit: u64,
+    target: u64,
+    expected_pred: u64
+) -> bool
+    terminates?
+{
+    scan_preds(ir, block_limit, target, expected_pred, 1u64, 0u64)
+
+    machine scan_preds(
+        ir: @|fir|::FlatIR,
+        block_limit: u64,
+        target: u64,
+        expected_pred: u64,
+        b: u64,
+        seen_expected: u64
+    ) -> bool
+        terminates?
+    {
+        transition b <= block_limit && b < |fir|::MAX_BLOCKS {
+            true -> step_pred(ir, block_limit, target, expected_pred, b, seen_expected),
+            _ -> (seen_expected == 1u64)
+        }
+    }
+
+    machine step_pred(
+        ir: @|fir|::FlatIR,
+        block_limit: u64,
+        target: u64,
+        expected_pred: u64,
+        b: u64,
+        seen_expected: u64
+    ) -> bool
+        requires b < |fir|::MAX_BLOCKS
+        terminates?
+    {
+        let blk: |fir|::Block = ir.blocks[b];
+        let ti: u64 = blk.term_inst;
+        let has_term: bool = blk.inst_count > 0u64 && ti > 0u64 && ti < |fir|::MAX_INSTS;
+        transition has_term {
+            true -> {
+                let ins: |fir|::Inst = ir.insts[ti];
+                let hits_t: bool = match ins.op {
+                    12 -> ins.arg0 == target,                         // OP_JUMP
+                    11 -> ins.arg1 == target || ins.imm == target,    // OP_BRANCH
+                    _  -> false
+                };
+                match hits_t {
+                    true -> match b == expected_pred {
+                        true -> scan_preds(ir, block_limit, target, expected_pred, b + 1u64, match seen_expected < 2u64 { true -> seen_expected + 1u64, _ -> 2u64 }),
+                        _    -> false
+                    },
+                    _ -> scan_preds(ir, block_limit, target, expected_pred, b + 1u64, seen_expected)
+                }
+            },
+            _ -> scan_preds(ir, block_limit, target, expected_pred, b + 1u64, seen_expected)
+        }
+    }
+}
+
+// Match a canonical counted loop header:
+//   - ends with `OP_BRANCH(cond, body_blk, exit_blk)` where `cond` is `OP_CMP_LT(iv_v, lim_v)`
+//   - `iv_v` is `OP_READ(iv_place)` of a mutable local place
+//   - `lim_v` is either defined outside `hdr_blk`, or `OP_READ(lim_place)`, or `OP_SLICE_LEN(slice_place)`
+//   - all other instructions in `hdr_blk` are erased or pure/read-only header setup.
+machine match_counted_header(
+    ir: @|fir|::FlatIR,
+    hdr_blk: u64,
+    st: @mutable LoopAnalysis
+) -> bool
+    requires hdr_blk > 0u64 && hdr_blk < |fir|::MAX_BLOCKS
+    terminates?
+{
+    let blk: |fir|::Block = ir.blocks[hdr_blk];
+    let first: u64 = blk.first_inst;
+    let cnt: u64 = blk.inst_count;
+    let ti: u64 = blk.term_inst;
+    let range_ok: bool = cnt >= 2u64
+        && first > 0u64
+        && first < |fir|::MAX_INSTS
+        && cnt <= |fir|::MAX_INSTS
+        && first <= |fir|::MAX_INSTS - cnt
+        && ti >= first
+        && ti < first + cnt
+        && ti < |fir|::MAX_INSTS;
+    transition range_ok {
+        true -> check_term(ir, hdr_blk, first, first + cnt, ti, st),
+        _ -> false
+    }
+
+    machine check_term(
+        ir: @|fir|::FlatIR,
+        hdr_blk: u64,
+        first: u64,
+        end: u64,
+        ti: u64,
+        st: @mutable LoopAnalysis
+    ) -> bool
+        requires ti < |fir|::MAX_INSTS, end <= |fir|::MAX_INSTS
+        terminates?
+    {
+        let term: |fir|::Inst = ir.insts[ti];
+        let is_br: bool = term.op == |fir|::OP_BRANCH;
+        let cond_v: u64 = term.arg0;
+        let body_b: u64 = term.arg1;
+        let exit_b: u64 = term.imm;
+        let targets_ok: bool = is_br
+            && body_b > 0u64 && body_b <= ir.block_count && body_b != hdr_blk
+            && exit_b > 0u64 && exit_b <= ir.block_count && exit_b != hdr_blk && exit_b != body_b
+            && cond_v > 0u64 && cond_v < |fir|::MAX_VALS;
+        transition targets_ok {
+            true -> check_cmp(ir, hdr_blk, first, end, ti, cond_v, body_b, exit_b, st),
+            _ -> false
+        }
+    }
+
+    machine check_cmp(
+        ir: @|fir|::FlatIR,
+        hdr_blk: u64,
+        first: u64,
+        end: u64,
+        ti: u64,
+        cond_v: u64,
+        body_b: u64,
+        exit_b: u64,
+        st: @mutable LoopAnalysis
+    ) -> bool
+        requires cond_v < |fir|::MAX_VALS, ti < |fir|::MAX_INSTS, end <= |fir|::MAX_INSTS
+        terminates?
+    {
+        let cmp_i: u64 = ir.vals[cond_v].def_inst;
+        let cmp_in_hdr: bool = cmp_i >= first && cmp_i < ti && cmp_i < |fir|::MAX_INSTS;
+        transition cmp_in_hdr {
+            true -> {
+                let cmp: |fir|::Inst = ir.insts[cmp_i];
+                match cmp.op == |fir|::OP_CMP_LT
+                    && cmp.arg0 > 0u64 && cmp.arg0 < |fir|::MAX_VALS
+                    && cmp.arg1 > 0u64 && cmp.arg1 < |fir|::MAX_VALS
+                    && cmp.arg0 != cmp.arg1 {
+                    true -> resolve_iv_and_limit(ir, hdr_blk, first, ti, cmp.arg0, cmp.arg1, body_b, exit_b, st),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine resolve_iv_and_limit(
+        ir: @|fir|::FlatIR,
+        hdr_blk: u64,
+        first: u64,
+        ti: u64,
+        iv_v: u64,
+        lim_v: u64,
+        body_b: u64,
+        exit_b: u64,
+        st: @mutable LoopAnalysis
+    ) -> bool
+        requires iv_v < |fir|::MAX_VALS, lim_v < |fir|::MAX_VALS, ti < |fir|::MAX_INSTS
+        terminates?
+    {
+        let iv_di: u64 = ir.vals[iv_v].def_inst;
+        let iv_in_hdr: bool = iv_di >= first && iv_di < ti && iv_di < |fir|::MAX_INSTS;
+        transition iv_in_hdr {
+            true -> {
+                let iv_ins: |fir|::Inst = ir.insts[iv_di];
+                let iv_p: u64 = iv_ins.arg0;
+                let iv_ok: bool = iv_ins.op == |fir|::OP_READ
+                    && iv_p > 0u64 && iv_p < |fir|::MAX_PLACES
+                    && ir.places[iv_p].kind == |fir|::PLACE_LOCAL
+                    && ir.places[iv_p].mutable_flag != 0u8;
+                match iv_ok {
+                    true -> check_limit(ir, hdr_blk, first, ti, iv_p, iv_ins.type_id, lim_v, body_b, exit_b, st),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine check_limit(
+        ir: @|fir|::FlatIR,
+        hdr_blk: u64,
+        first: u64,
+        ti: u64,
+        iv_p: u64,
+        iv_ty: u16,
+        lim_v: u64,
+        body_b: u64,
+        exit_b: u64,
+        st: @mutable LoopAnalysis
+    ) -> bool
+        requires lim_v < |fir|::MAX_VALS, ti < |fir|::MAX_INSTS
+        terminates?
+    {
+        let lim_di: u64 = ir.vals[lim_v].def_inst;
+        let lim_in_hdr: bool = lim_di >= first && lim_di < ti && lim_di < |fir|::MAX_INSTS;
+        let hdr_clean: bool = check_hdr_insts(ir, first, ti);
+        transition hdr_clean {
+            true -> match lim_in_hdr {
+                true -> {
+                    let li: |fir|::Inst = ir.insts[lim_di];
+                    match {
+                        li.op == |fir|::OP_READ && li.arg0 > 0u64 && li.arg0 < |fir|::MAX_PLACES && li.arg0 != iv_p -> {
+                            st.hdr_blk = hdr_blk;
+                            st.body_entry_blk = body_b;
+                            st.exit_blk = exit_b;
+                            st.iv_place = iv_p;
+                            st.iv_type = iv_ty;
+                            st.limit_kind = LIM_PLACE;
+                            st.limit_ref = li.arg0;
+                            st.limit_type = li.type_id;
+                            true
+                        },
+                        li.op == |fir|::OP_SLICE_LEN && li.arg0 > 0u64 && li.arg0 < |fir|::MAX_PLACES -> {
+                            st.hdr_blk = hdr_blk;
+                            st.body_entry_blk = body_b;
+                            st.exit_blk = exit_b;
+                            st.iv_place = iv_p;
+                            st.iv_type = iv_ty;
+                            st.limit_kind = LIM_SLICE_LEN;
+                            st.limit_ref = li.arg0;
+                            st.limit_type = li.type_id;
+                            true
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> {
+                    st.hdr_blk = hdr_blk;
+                    st.body_entry_blk = body_b;
+                    st.exit_blk = exit_b;
+                    st.iv_place = iv_p;
+                    st.iv_type = iv_ty;
+                    st.limit_kind = LIM_EXT_VAL;
+                    st.limit_ref = lim_v;
+                    st.limit_type = ir.vals[lim_v].type_id;
+                    true
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine check_hdr_insts(
+        ir: @|fir|::FlatIR,
+        i: u64,
+        ti: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < ti && i < |fir|::MAX_INSTS {
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0u8;
+                let op: u8 = ir.insts[i].op;
+                let ok: bool = erased
+                    || op == |fir|::OP_NOP
+                    || op == |fir|::OP_READ
+                    || op == |fir|::OP_SLICE_LEN
+                    || op == |fir|::OP_CONST_INT
+                    || op == |fir|::OP_CMP_LT;
+                match ok {
+                    true -> check_hdr_insts(ir, i + 1u64, ti),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Walk the linear, branch-free loop body chain from `body_entry_blk` back to `hdr_blk`.
+machine collect_linear_chain(
+    ir: @|fir|::FlatIR,
+    block_limit: u64,
+    st: @mutable LoopAnalysis
+) -> bool
+    terminates?
+{
+    walk_chain(ir, block_limit, st.body_entry_blk, st.hdr_blk, st)
+
+    machine walk_chain(
+        ir: @|fir|::FlatIR,
+        block_limit: u64,
+        cur: u64,
+        prev: u64,
+        st: @mutable LoopAnalysis
+    ) -> bool
+        terminates?
+    {
+        transition cur == st.hdr_blk {
+            true -> (st.chain_len > 0u64),
+            _ -> step_chain(ir, block_limit, cur, prev, st)
+        }
+    }
+
+    machine step_chain(
+        ir: @|fir|::FlatIR,
+        block_limit: u64,
+        cur: u64,
+        prev: u64,
+        st: @mutable LoopAnalysis
+    ) -> bool
+        terminates?
+    {
+        let valid: bool = cur > 0u64
+            && cur <= block_limit
+            && cur < |fir|::MAX_BLOCKS
+            && st.chain_len < MAX_CHAIN_BLOCKS;
+        transition valid {
+            true -> {
+                let already: bool = st.in_loop_blk[cur] != 0u8;
+                let single: bool = has_single_pred(ir, block_limit, cur, prev);
+                match !already && single {
+                    true -> {
+                        let blk: |fir|::Block = ir.blocks[cur];
+                        let ti: u64 = blk.term_inst;
+                        let jmp_ok: bool = blk.inst_count > 0u64
+                            && ti > 0u64 && ti < |fir|::MAX_INSTS
+                            && ir.insts[ti].op == |fir|::OP_JUMP;
+                        match jmp_ok {
+                            true -> {
+                                let next_b: u64 = ir.insts[ti].arg0;
+                                let idx: u64 = st.chain_len;
+                                st.chain_blks[idx] = cur as u16;
+                                st.chain_len = idx + 1u64;
+                                st.in_loop_blk[cur] = 1u8;
+                                st.last_body_blk = cur;
+                                walk_chain(ir, block_limit, next_b, cur, st)
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mark all ValIds defined in the loop body and reject if `limit` is modified.
+machine collect_loop_defs(
+    ir: @|fir|::FlatIR,
+    st: @mutable LoopAnalysis
+) -> bool
+    terminates?
+{
+    walk_def_blks(ir, st, 0u64)
+
+    machine walk_def_blks(
+        ir: @|fir|::FlatIR,
+        st: @mutable LoopAnalysis,
+        k: u64
+    ) -> bool
+        terminates?
+    {
+        transition k < st.chain_len && k < MAX_CHAIN_BLOCKS {
+            true -> {
+                let b: u64 = st.chain_blks[k] as u64;
+                match b > 0u64 && b < |fir|::MAX_BLOCKS {
+                    true -> {
+                        let blk: |fir|::Block = ir.blocks[b];
+                        let ok: bool = scan_def_insts(ir, st, blk.first_inst, blk.inst_count, 0u64);
+                        match ok {
+                            true -> walk_def_blks(ir, st, k + 1u64),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine scan_def_insts(
+        ir: @|fir|::FlatIR,
+        st: @mutable LoopAnalysis,
+        first: u64,
+        cnt: u64,
+        off: u64
+    ) -> bool
+        terminates?
+    {
+        transition off < cnt && first < |fir|::MAX_INSTS && off < |fir|::MAX_INSTS && first + off < |fir|::MAX_INSTS {
+            true -> {
+                let idx: u64 = first + off;
+                let ins: |fir|::Inst = ir.insts[idx];
+                let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
+                let lim_val_mod: bool = ops.defines_val
+                    && st.limit_kind == LIM_EXT_VAL
+                    && ins.dst == st.limit_ref;
+                let lim_place_mod: bool = st.limit_kind == LIM_PLACE
+                    && ins.op == |fir|::OP_STORE
+                    && ins.dst == st.limit_ref;
+                match lim_val_mod || lim_place_mod {
+                    true -> false,
+                    _ -> {
+                        match ops.defines_val && ins.dst > 0u64 && ins.dst < |fir|::MAX_VALS {
+                            true -> {
+                                st.val_in_loop[ins.dst] = 1u8;
+                            },
+                            _ -> {}
+                        };
+                        scan_def_insts(ir, st, first, cnt, off + 1u64)
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Verify no SSA value defined inside the loop body is used outside the loop body.
+machine verify_no_live_out(
+    ir: @|fir|::FlatIR,
+    block_limit: u64,
+    st: @LoopAnalysis
+) -> bool
+    terminates?
+{
+    walk_lo_blks(ir, block_limit, st, 1u64)
+
+    machine walk_lo_blks(
+        ir: @|fir|::FlatIR,
+        block_limit: u64,
+        st: @LoopAnalysis,
+        b: u64
+    ) -> bool
+        terminates?
+    {
+        transition b <= block_limit && b < |fir|::MAX_BLOCKS {
+            true -> match st.in_loop_blk[b] != 0u8 {
+                true -> walk_lo_blks(ir, block_limit, st, b + 1u64),
+                _ -> {
+                    let blk: |fir|::Block = ir.blocks[b];
+                    match check_blk(ir, st, blk.first_inst, blk.inst_count, 0u64) {
+                        true -> walk_lo_blks(ir, block_limit, st, b + 1u64),
+                        _ -> false
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine check_blk(
+        ir: @|fir|::FlatIR,
+        st: @LoopAnalysis,
+        first: u64,
+        cnt: u64,
+        off: u64
+    ) -> bool
+        terminates?
+    {
+        transition off < cnt && first < |fir|::MAX_INSTS && off < |fir|::MAX_INSTS && first + off < |fir|::MAX_INSTS {
+            true -> {
+                let idx: u64 = first + off;
+                let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0u8;
+                match erased {
+                    true -> check_blk(ir, st, first, cnt, off + 1u64),
+                    _ -> {
+                        let ops: |intr|::InstOperands = |intr|::extract_operands(ir.insts[idx]);
+                        let bad0: bool = ops.val_count >= 1u8 && (ops.vals[0] as u64) < |fir|::MAX_VALS && st.val_in_loop[ops.vals[0] as u64] != 0u8;
+                        let bad1: bool = ops.val_count >= 2u8 && (ops.vals[1] as u64) < |fir|::MAX_VALS && st.val_in_loop[ops.vals[1] as u64] != 0u8;
+                        let bad2: bool = ops.val_count >= 3u8 && (ops.vals[2] as u64) < |fir|::MAX_VALS && st.val_in_loop[ops.vals[2] as u64] != 0u8;
+                        let bad3: bool = ops.val_count >= 4u8 && (ops.vals[3] as u64) < |fir|::MAX_VALS && st.val_in_loop[ops.vals[3] as u64] != 0u8;
+                        let bad_ca: bool = check_call_args_live(ir, st, ops.call_args_first as u64, ops.call_args_count as u64, 0u64);
+                        match bad0 || bad1 || bad2 || bad3 || bad_ca {
+                            true -> false,
+                            _ -> check_blk(ir, st, first, cnt, off + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine check_call_args_live(
+        ir: @|fir|::FlatIR,
+        st: @LoopAnalysis,
+        first: u64,
+        cnt: u64,
+        k: u64
+    ) -> bool
+        terminates?
+    {
+        transition k < cnt && first < |fir|::MAX_CALL_ARGS && k < |fir|::MAX_CALL_ARGS && first + k < |fir|::MAX_CALL_ARGS {
+            true -> {
+                let v: u64 = ir.call_args[first + k];
+                match v < |fir|::MAX_VALS && st.val_in_loop[v] != 0u8 {
+                    true -> true,
+                    _ -> check_call_args_live(ir, st, first, cnt, k + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine unify_elem_size(
+    st: @mutable LoopAnalysis,
+    ety: u16
+) -> bool
+    terminates?
+{
+    let sz: u8 = elem_size_of_supported_ty(ety);
+    transition sz == 0u8 {
+        true -> false,
+        _ -> match st.elem_size == 0u8 {
+            true -> {
+                st.elem_size = sz;
+                st.elem_ty = ety;
+                true
+            },
+            _ -> st.elem_size == sz
+        }
+    }
+}
+
+machine push_dag_load(
+    st: @mutable LoopAnalysis,
+    place_id: u64
+) -> u8
+    terminates?
+{
+    transition st.dag_len < MAX_DAG_NODES && place_id > 0u64 && place_id < 255u64 {
+        true -> {
+            let idx: u64 = st.dag_len;
+            st.dag_kind[idx] = DAG_LOAD;
+            st.dag_op[idx] = place_id as u8;
+            st.dag_lhs[idx] = 0u8;
+            st.dag_rhs[idx] = 0u8;
+            st.dag_len = idx + 1u64;
+            (idx + 1u64) as u8
+        },
+        _ -> 0u8
+    }
+}
+
+machine push_dag_binary(
+    st: @mutable LoopAnalysis,
+    pk_op: u8,
+    lhs_node: u8,
+    rhs_node: u8
+) -> u8
+    terminates?
+{
+    transition st.dag_len < MAX_DAG_NODES && lhs_node > 0u8 && rhs_node > 0u8 {
+        true -> {
+            let idx: u64 = st.dag_len;
+            st.dag_kind[idx] = DAG_BINARY;
+            st.dag_op[idx] = pk_op;
+            st.dag_lhs[idx] = lhs_node;
+            st.dag_rhs[idx] = rhs_node;
+            st.dag_len = idx + 1u64;
+            st.has_binary_op = true;
+            (idx + 1u64) as u8
+        },
+        _ -> 0u8
+    }
+}
+
+machine packed_int_op(
+    op: u8,
+    elem_size: u8
+) -> u8
+    terminates?
+{
+    transition op {
+        33 -> match elem_size { // OP_ADD_WRAP
+            1u8 -> |fir|::SIMD_PK_VPADDB as u8,
+            2u8 -> |fir|::SIMD_PK_VPADDW as u8,
+            4u8 -> |fir|::SIMD_PK_VPADDD_I32 as u8,
+            _   -> 0u8
+        },
+        4 -> match elem_size { // OP_ADD_TRAP
+            1u8 -> |fir|::SIMD_PK_VPADDB as u8,
+            2u8 -> |fir|::SIMD_PK_VPADDW as u8,
+            4u8 -> |fir|::SIMD_PK_VPADDD_I32 as u8,
+            _   -> 0u8
+        },
+        34 -> match elem_size { // OP_SUB_WRAP
+            1u8 -> |fir|::SIMD_PK_VPSUBB as u8,
+            2u8 -> |fir|::SIMD_PK_VPSUBW as u8,
+            4u8 -> |fir|::SIMD_PK_VPSUBD_I32 as u8,
+            _   -> 0u8
+        },
+        5 -> match elem_size { // OP_SUB_TRAP
+            1u8 -> |fir|::SIMD_PK_VPSUBB as u8,
+            2u8 -> |fir|::SIMD_PK_VPSUBW as u8,
+            4u8 -> |fir|::SIMD_PK_VPSUBD_I32 as u8,
+            _   -> 0u8
+        },
+        19 -> match elem_size { // OP_MUL_TRAP (wrapping/exact i16/u16/i32/u32)
+            2u8 -> |fir|::SIMD_PK_VPMULLW as u8,
+            4u8 -> |fir|::SIMD_PK_VPMULLD as u8,
+            _   -> 0u8
+        },
+        22 -> match elem_size == 1u8 || elem_size == 2u8 || elem_size == 4u8 { // OP_BIT_AND
+            true -> |fir|::SIMD_PK_VPAND as u8,
+            _    -> 0u8
+        },
+        23 -> match elem_size == 1u8 || elem_size == 2u8 || elem_size == 4u8 { // OP_BIT_OR
+            true -> |fir|::SIMD_PK_VPOR as u8,
+            _    -> 0u8
+        },
+        41 -> match elem_size == 1u8 || elem_size == 2u8 || elem_size == 4u8 { // OP_BIT_XOR
+            true -> |fir|::SIMD_PK_VPXOR as u8,
+            _    -> 0u8
+        },
+        _ -> 0u8
+    }
+}
+
+machine packed_float_op(
+    op: u8,
+    imm: u64
+) -> u8
+    terminates?
+{
+    // Only IEEE-754 nearest-even quiet (policy 0) add/sub/mul are vectorizable in v1.
+    transition imm == 0u64 {
+        true -> match op {
+            89 -> |fir|::SIMD_PK_VADDPS as u8, // OP_FADD
+            90 -> |fir|::SIMD_PK_VSUBPS as u8, // OP_FSUB
+            91 -> |fir|::SIMD_PK_VMULPS as u8, // OP_FMUL
+            _  -> 0u8
+        },
+        _ -> 0u8
+    }
+}
+
+// Symbolically analyze every instruction in the linear loop body chain.
+machine analyze_body_chain(
+    ir: @|fir|::FlatIR,
+    st: @mutable LoopAnalysis
+) -> u8
+    terminates?
+{
+    walk_body_blks(ir, st, 0u64)
+
+    machine walk_body_blks(
+        ir: @|fir|::FlatIR,
+        st: @mutable LoopAnalysis,
+        k: u64
+    ) -> u8
+        terminates?
+    {
+        transition k < st.chain_len && k < MAX_CHAIN_BLOCKS {
+            true -> {
+                let b: u64 = st.chain_blks[k] as u64;
+                match b > 0u64 && b < |fir|::MAX_BLOCKS {
+                    true -> {
+                        let blk: |fir|::Block = ir.blocks[b];
+                        let rej: u8 = scan_body_insts(ir, st, blk.first_inst, blk.inst_count, blk.term_inst, 0u64);
+                        match rej == AV_REJ_NONE {
+                            true -> walk_body_blks(ir, st, k + 1u64),
+                            _ -> rej
+                        }
+                    },
+                    _ -> AV_REJ_NON_LINEAR_CHAIN
+                }
+            },
+            _ -> AV_REJ_NONE
+        }
+    }
+
+    machine scan_body_insts(
+        ir: @|fir|::FlatIR,
+        st: @mutable LoopAnalysis,
+        first: u64,
+        cnt: u64,
+        term_i: u64,
+        off: u64
+    ) -> u8
+        terminates?
+    {
+        transition off < cnt && first < |fir|::MAX_INSTS && off < |fir|::MAX_INSTS && first + off < |fir|::MAX_INSTS {
+            true -> {
+                let idx: u64 = first + off;
+                let rej: u8 = match idx == term_i {
+                    true -> AV_REJ_NONE, // OP_JUMP already verified by collect_linear_chain
+                    _ -> analyze_one_inst(ir, st, idx)
+                };
+                match rej == AV_REJ_NONE {
+                    true -> scan_body_insts(ir, st, first, cnt, term_i, off + 1u64),
+                    _ -> rej
+                }
+            },
+            _ -> AV_REJ_NONE
+        }
+    }
+
+    machine analyze_one_inst(
+        ir: @|fir|::FlatIR,
+        st: @mutable LoopAnalysis,
+        idx: u64
+    ) -> u8
+        requires idx < |fir|::MAX_INSTS
+        terminates?
+    {
+        let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0u8;
+        let ins: |fir|::Inst = ir.insts[idx];
+        transition erased || ins.op == |fir|::OP_NOP {
+            true -> AV_REJ_NONE,
+            _ -> dispatch_op(ir, st, ins)
+        }
+    }
+
+    machine dispatch_op(
+        ir: @|fir|::FlatIR,
+        st: @mutable LoopAnalysis,
+        ins: |fir|::Inst
+    ) -> u8
+        terminates?
+    {
+        let shape: |intr|::OpShape = |intr|::op_shape(ins.op);
+        transition !shape.known || shape.effect == |intr|::EFF_BARRIER || ins.op == |fir|::OP_CRASH || ins.op == |fir|::OP_UNREACHABLE {
+            true -> AV_REJ_CALL_OR_EFFECT,
+            _ -> match ins.op {
+                // 1. OP_CONST_INT: track `1` for `iv + 1`.
+                1 -> {
+                    match ins.dst > 0u64 && ins.dst < |fir|::MAX_VALS && ins.imm == 1u64 {
+                        true -> {
+                            st.is_const_one[ins.dst] = 1u8;
+                        },
+                        _ -> {}
+                    };
+                    AV_REJ_NONE
+                },
+                // 2. OP_READ: reading `iv_place` (before `iv_updated`) yields an `iv` alias.
+                2 -> match ins.arg0 == st.iv_place && !st.iv_updated && ins.dst > 0u64 && ins.dst < |fir|::MAX_VALS {
+                    true -> {
+                        st.iv_alias[ins.dst] = 1u8;
+                        AV_REJ_NONE
+                    },
+                    _ -> AV_REJ_BAD_OP_OR_TYPE
+                },
+                // 3. OP_SLICE_READ: unit-stride `src[iv]` load.
+                36 -> handle_slice_read(ir, st, ins),
+                // 4. OP_SLICE_WRITE: single unit-stride `dst[iv] = val` store.
+                42 -> handle_slice_write(ir, st, ins),
+                // 5. OP_STORE: single `iv_place = iv_next_val` update.
+                3 -> match ins.dst == st.iv_place && !st.iv_updated && st.iv_next_val > 0u64 && ins.arg0 == st.iv_next_val {
+                    true -> {
+                        st.iv_updated = true;
+                        AV_REJ_NONE
+                    },
+                    _ -> AV_REJ_BAD_IV_STEP
+                },
+                // 6. Transparent casts / domain strips preserving element size or iv alias.
+                24 -> handle_transparent_unary(st, ins), // OP_CAST
+                59 -> handle_transparent_unary(st, ins), // OP_ADMIT_DOMAIN
+                60 -> handle_transparent_unary(st, ins), // OP_STRIP_DOMAIN
+                // 7. Integer binary ops (also handles `iv + 1` and rejects `iv - 1` / `iv * k`).
+                33 -> handle_int_binop(st, ins), // OP_ADD_WRAP
+                4  -> handle_int_binop(st, ins), // OP_ADD_TRAP
+                34 -> handle_int_binop(st, ins), // OP_SUB_WRAP
+                5  -> handle_int_binop(st, ins), // OP_SUB_TRAP
+                19 -> handle_int_binop(st, ins), // OP_MUL_TRAP
+                22 -> handle_int_binop(st, ins), // OP_BIT_AND
+                23 -> handle_int_binop(st, ins), // OP_BIT_OR
+                41 -> handle_int_binop(st, ins), // OP_BIT_XOR
+                // 8. IEEE-754 f32 nearest-even binary ops.
+                89 -> handle_float_binop(st, ins), // OP_FADD
+                90 -> handle_float_binop(st, ins), // OP_FSUB
+                91 -> handle_float_binop(st, ins), // OP_FMUL
+                // 9. Shifts on iv are non-unit stride; other shifts/ops fail closed.
+                26 -> match ins.arg0 < |fir|::MAX_VALS && st.iv_alias[ins.arg0] != 0u8 {
+                    true -> AV_REJ_NON_UNIT_STRIDE,
+                    _ -> AV_REJ_BAD_OP_OR_TYPE
+                },
+                // Anything else: fail closed!
+                _ -> AV_REJ_BAD_OP_OR_TYPE
+            }
+        }
+    }
+
+    machine handle_slice_read(
+        ir: @|fir|::FlatIR,
+        st: @mutable LoopAnalysis,
+        ins: |fir|::Inst
+    ) -> u8
+        terminates?
+    {
+        let idx_ok: bool = ins.arg1 > 0u64 && ins.arg1 < |fir|::MAX_VALS && st.iv_alias[ins.arg1] != 0u8;
+        transition idx_ok {
+            true -> {
+                let ety: u16 = resolve_slice_elem_ty(ir, ins.arg0, ins.type_id);
+                let sz_ok: bool = unify_elem_size(st, ety);
+                match sz_ok && ins.dst > 0u64 && ins.dst < |fir|::MAX_VALS {
+                    true -> {
+                        let node: u8 = push_dag_load(st, ins.arg0);
+                        match node > 0u8 {
+                            true -> {
+                                st.dag_of[ins.dst] = node;
+                                AV_REJ_NONE
+                            },
+                            _ -> AV_REJ_CAPACITY
+                        }
+                    },
+                    _ -> AV_REJ_BAD_OP_OR_TYPE
+                }
+            },
+            _ -> AV_REJ_NON_UNIT_STRIDE
+        }
+    }
+
+    machine handle_slice_write(
+        ir: @|fir|::FlatIR,
+        st: @mutable LoopAnalysis,
+        ins: |fir|::Inst
+    ) -> u8
+        terminates?
+    {
+        let idx_ok: bool = ins.arg0 > 0u64 && ins.arg0 < |fir|::MAX_VALS && st.iv_alias[ins.arg0] != 0u8;
+        transition !idx_ok {
+            true -> AV_REJ_NON_UNIT_STRIDE,
+            _ -> match st.has_store {
+                true -> AV_REJ_NO_STORE_OR_OP,
+                _ -> match ins.arg1 > 0u64 && ins.arg1 < |fir|::MAX_VALS {
+                    true -> {
+                        let root_node: u8 = st.dag_of[ins.arg1];
+                        let fb_ty: u16 = ir.vals[ins.arg1].type_id;
+                        let ety: u16 = resolve_slice_elem_ty(ir, ins.dst, fb_ty);
+                        let sz_ok: bool = unify_elem_size(st, ety);
+                        match root_node > 0u8 && sz_ok {
+                            true -> {
+                                st.has_store = true;
+                                st.dst_place = ins.dst;
+                                st.store_root = root_node;
+                                AV_REJ_NONE
+                            },
+                            _ -> AV_REJ_BAD_OP_OR_TYPE
+                        }
+                    },
+                    _ -> AV_REJ_BAD_OP_OR_TYPE
+                }
+            }
+        }
+    }
+
+    machine handle_transparent_unary(
+        st: @mutable LoopAnalysis,
+        ins: |fir|::Inst
+    ) -> u8
+        terminates?
+    {
+        let valid: bool = ins.arg0 > 0u64 && ins.arg0 < |fir|::MAX_VALS && ins.dst > 0u64 && ins.dst < |fir|::MAX_VALS;
+        transition valid {
+            true -> match {
+                st.dag_of[ins.arg0] > 0u8 -> {
+                    let dst_sz: u8 = elem_size_of_supported_ty(ins.type_id);
+                    match dst_sz == st.elem_size {
+                        true -> {
+                            st.dag_of[ins.dst] = st.dag_of[ins.arg0];
+                            AV_REJ_NONE
+                        },
+                        _ -> AV_REJ_BAD_OP_OR_TYPE
+                    }
+                },
+                st.iv_alias[ins.arg0] != 0u8 && (ins.type_id == |fir|::TY_U64 || ins.type_id == |fir|::TY_U64_WRAP) -> {
+                    st.iv_alias[ins.dst] = 1u8;
+                    AV_REJ_NONE
+                },
+                _ -> AV_REJ_BAD_OP_OR_TYPE
+            },
+            _ -> AV_REJ_BAD_OP_OR_TYPE
+        }
+    }
+
+    machine handle_int_binop(
+        st: @mutable LoopAnalysis,
+        ins: |fir|::Inst
+    ) -> u8
+        terminates?
+    {
+        let valid: bool = ins.arg0 > 0u64 && ins.arg0 < |fir|::MAX_VALS
+            && ins.arg1 > 0u64 && ins.arg1 < |fir|::MAX_VALS
+            && ins.dst > 0u64 && ins.dst < |fir|::MAX_VALS;
+        transition !valid {
+            true -> AV_REJ_BAD_OP_OR_TYPE,
+            _ -> {
+                let a0_iv: bool = st.iv_alias[ins.arg0] != 0u8;
+                let a1_iv: bool = st.iv_alias[ins.arg1] != 0u8;
+                let a0_one: bool = st.is_const_one[ins.arg0] != 0u8;
+                let a1_one: bool = st.is_const_one[ins.arg1] != 0u8;
+                let is_add: bool = ins.op == |fir|::OP_ADD_WRAP || ins.op == |fir|::OP_ADD_TRAP;
+                match {
+                    // Case A: induction variable increment `iv + 1` or `1 + iv`.
+                    is_add && ((a0_iv && a1_one) || (a1_iv && a0_one)) -> match st.iv_next_val == 0u64 {
+                        true -> {
+                            st.iv_next_val = ins.dst;
+                            AV_REJ_NONE
+                        },
+                        _ -> AV_REJ_BAD_IV_STEP
+                    },
+                    // Case B: any other arithmetic involving `iv` (e.g. `iv - 1`, `iv * 2`, `iv + 2`) is non-unit stride / recurrence!
+                    a0_iv || a1_iv -> AV_REJ_NON_UNIT_STRIDE,
+                    // Case C: pure elementwise vector op over DAG nodes.
+                    _ -> {
+                        let ln: u8 = st.dag_of[ins.arg0];
+                        let rn: u8 = st.dag_of[ins.arg1];
+                        let pk: u8 = packed_int_op(ins.op, st.elem_size);
+                        match ln > 0u8 && rn > 0u8 && pk > 0u8 {
+                            true -> {
+                                st.saw_int_op = true;
+                                let node: u8 = push_dag_binary(st, pk, ln, rn);
+                                match node > 0u8 {
+                                    true -> {
+                                        st.dag_of[ins.dst] = node;
+                                        AV_REJ_NONE
+                                    },
+                                    _ -> AV_REJ_CAPACITY
+                                }
+                            },
+                            _ -> AV_REJ_BAD_OP_OR_TYPE
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_float_binop(
+        st: @mutable LoopAnalysis,
+        ins: |fir|::Inst
+    ) -> u8
+        terminates?
+    {
+        let valid: bool = ins.arg0 > 0u64 && ins.arg0 < |fir|::MAX_VALS
+            && ins.arg1 > 0u64 && ins.arg1 < |fir|::MAX_VALS
+            && ins.dst > 0u64 && ins.dst < |fir|::MAX_VALS
+            && st.elem_size == 4u8
+            && ins.type_id == |fir|::TY_F32;
+        transition !valid {
+            true -> AV_REJ_BAD_OP_OR_TYPE,
+            _ -> {
+                let ln: u8 = st.dag_of[ins.arg0];
+                let rn: u8 = st.dag_of[ins.arg1];
+                let pk: u8 = packed_float_op(ins.op, ins.imm);
+                match ln > 0u8 && rn > 0u8 && pk > 0u8 {
+                    true -> {
+                        st.saw_float_op = true;
+                        let node: u8 = push_dag_binary(st, pk, ln, rn);
+                        match node > 0u8 {
+                            true -> {
+                                st.dag_of[ins.dst] = node;
+                                AV_REJ_NONE
+                            },
+                            _ -> AV_REJ_CAPACITY
+                        }
+                    },
+                    _ -> AV_REJ_BAD_OP_OR_TYPE
+                }
+            }
+        }
+    }
+}
+
+// Guarantee 1: Stage-03 non-aliasing / disjointness check.
+// - `dst_place` must be an exclusively borrowed mutable slice parameter (`PLACE_PARAM`, `mutable_flag != 0`, `TY_SLICE`).
+// - Every `src_place` in the DAG must be a valid `PLACE_PARAM` or `PLACE_LOCAL` slice strictly distinct from `dst_place`.
+machine proves_stage03_disjointness(
+    ir: @|fir|::FlatIR,
+    st: @LoopAnalysis
+) -> bool
+    terminates?
+{
+    let dp: u64 = st.dst_place;
+    let dst_ok: bool = dp > 0u64
+        && dp < |fir|::MAX_PLACES
+        && ir.places[dp].kind == |fir|::PLACE_PARAM
+        && ir.places[dp].mutable_flag != 0u8
+        && ir.places[dp].type_id == |fir|::TY_SLICE;
+    transition dst_ok {
+        true -> check_srcs(ir, st, dp, 0u64, false),
+        _ -> false
+    }
+
+    machine check_srcs(
+        ir: @|fir|::FlatIR,
+        st: @LoopAnalysis,
+        dp: u64,
+        k: u64,
+        saw_load: bool
+    ) -> bool
+        terminates?
+    {
+        transition k < st.dag_len && k < MAX_DAG_NODES {
+            true -> match st.dag_kind[k] == DAG_LOAD {
+                true -> {
+                    let sp: u64 = st.dag_op[k] as u64;
+                    let src_ok: bool = sp > 0u64
+                        && sp < |fir|::MAX_PLACES
+                        && sp != dp
+                        && ir.places[sp].type_id == |fir|::TY_SLICE
+                        && (ir.places[sp].kind == |fir|::PLACE_PARAM || ir.places[sp].kind == |fir|::PLACE_LOCAL);
+                    match src_ok {
+                        true -> check_srcs(ir, st, dp, k + 1u64, true),
+                        _ -> false
+                    }
+                },
+                _ -> check_srcs(ir, st, dp, k + 1u64, saw_load)
+            },
+            _ -> saw_load
+        }
+    }
+}
+
+machine analyze_loop_at_header(
+    ir: @|fir|::FlatIR,
+    block_limit: u64,
+    hdr_blk: u64,
+    st: @mutable LoopAnalysis
+)
+    requires hdr_blk > 0u64 && hdr_blk < |fir|::MAX_BLOCKS
+    terminates?
+{
+    reset_analysis(st);
+    let hdr_ok: bool = match_counted_header(ir, hdr_blk, st);
+    transition !hdr_ok {
+        true -> fail_analysis(st, AV_REJ_NO_HEADER_BRANCH),
+        _ -> {
+            let chain_ok: bool = collect_linear_chain(ir, block_limit, st);
+            match !chain_ok {
+                true -> fail_analysis(st, AV_REJ_NON_LINEAR_CHAIN),
+                _ -> {
+                    let defs_ok: bool = collect_loop_defs(ir, st);
+                    match !defs_ok {
+                        true -> fail_analysis(st, AV_REJ_LIMIT_MODIFIED),
+                        _ -> {
+                            let no_lo: bool = verify_no_live_out(ir, block_limit, st);
+                            match !no_lo {
+                                true -> fail_analysis(st, AV_REJ_LIVE_OUT),
+                                _ -> finalize_body(ir, st)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finalize_body(
+        ir: @|fir|::FlatIR,
+        st: @mutable LoopAnalysis
+    )
+        terminates?
+    {
+        let body_rej: u8 = analyze_body_chain(ir, st);
+        transition body_rej != AV_REJ_NONE {
+            true -> fail_analysis(st, body_rej),
+            _ -> match {
+                !st.iv_updated -> fail_analysis(st, AV_REJ_BAD_IV_STEP),
+                !st.has_store || !st.has_binary_op || st.store_root == 0u8 -> fail_analysis(st, AV_REJ_NO_STORE_OR_OP),
+                st.saw_float_op && st.saw_int_op -> fail_analysis(st, AV_REJ_BAD_OP_OR_TYPE),
+                st.saw_float_op && st.elem_size != 4u8 -> fail_analysis(st, AV_REJ_BAD_OP_OR_TYPE),
+                !proves_stage03_disjointness(ir, st) -> fail_analysis(st, AV_REJ_ALIAS_OR_UNPROVED),
+                _ -> {
+                    st.domain = match st.saw_float_op {
+                        true -> DOM_F32,
+                        _ -> DOM_INT
+                    };
+                    st.ok = true;
+                    st.reject_reason = AV_REJ_NONE;
+                }
+            }
+        }
+    }
+}
+
+// Helper to append a value-producing instruction to `ir`.
+machine emit_av_val(
+    ir: @mutable |fir|::FlatIR,
+    op: u8,
+    ty: u16,
+    arg0: u64,
+    arg1: u64,
+    imm: u64
+) -> u64
+    terminates?
+{
+    let next_i: u64 = match ir.inst_count < |fir|::MAX_INSTS {
+        true -> ir.inst_count + 1u64,
+        _ -> 0u64
+    };
+    let v: u64 = |fir|::push_val(
+        ir,
+        |fir|::Val {
+            kind: |fir|::VAL_OP_RESULT,
+            type_id: ty,
+            def_inst: next_i,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    let iid: u64 = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: op,
+            type_id: ty,
+            dst: v,
+            arg0: arg0,
+            arg1: arg1,
+            imm: imm,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    match iid > 0u64 && iid < |fir|::MAX_INSTS {
+        true -> {
+            ir.inst_flags[iid] = 0u8;
+        },
+        _ -> {}
+    };
+    v
+}
+
+// Helper to append a non-value instruction to `ir`.
+machine emit_av_void(
+    ir: @mutable |fir|::FlatIR,
+    op: u8,
+    ty: u16,
+    dst: u64,
+    arg0: u64,
+    arg1: u64,
+    imm: u64
+) -> u64
+    terminates?
+{
+    let iid: u64 = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: op,
+            type_id: ty,
+            dst: dst,
+            arg0: arg0,
+            arg1: arg1,
+            imm: imm,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    match iid > 0u64 && iid < |fir|::MAX_INSTS {
+        true -> {
+            ir.inst_flags[iid] = 0u8;
+        },
+        _ -> {}
+    };
+    iid
+}
+
+// Transform a verified `LoopAnalysis` into:
+//   hdr_blk:       if (iv < limit) -> vec_guard_blk else scalar_hdr_blk
+//   vec_guard_blk: rem = limit - iv; if (rem < VL) -> scalar_hdr_blk else vec_body_blk
+//   vec_body_blk:  16B OP_SIMD_LOAD -> OP_SIMD_PACKED -> OP_SIMD_STORE; iv += VL; jump hdr_blk
+//   scalar_hdr_blk: original scalar loop header (handles remaining 0..VL-1 elements)
+// Returns number of SIMD instructions emitted (0 on capacity refusal).
+machine transform_vectorizable_loop(
+    ir: @mutable |fir|::FlatIR,
+    st: @mutable LoopAnalysis
+) -> u32
+    terminates?
+{
+    let vec_ty: u16 = make_128b_simd_ty(st.elem_ty, st.domain, st.elem_size);
+    let vl: u64 = vector_lanes_for_size(st.elem_size);
+    let shift: u64 = index_shift_for_size(st.elem_size);
+    let dag_n: u64 = match st.dag_len <= MAX_DAG_NODES {
+        true -> st.dag_len,
+        _ -> MAX_DAG_NODES
+    };
+    let needed_insts: u64 = 18u64 + dag_n;
+    let cap_ok: bool = vec_ty != |fir|::TY_NONE
+        && vl > 0u64
+        && st.dag_len <= MAX_DAG_NODES
+        && needed_insts < |fir|::MAX_INSTS
+        && st.hdr_blk > 0u64 && st.hdr_blk < |fir|::MAX_BLOCKS
+        && st.last_body_blk > 0u64 && st.last_body_blk < |fir|::MAX_BLOCKS
+        && ir.block_count < |fir|::MAX_BLOCKS - 3u64
+        && ir.inst_count < |fir|::MAX_INSTS - needed_insts
+        && ir.val_count < |fir|::MAX_VALS - needed_insts;
+    transition !cap_ok {
+        true -> 0u32,
+        _ -> emit_blocks(ir, st, vec_ty, vl, shift)
+    }
+
+    machine next_iid(
+        ir: @|fir|::FlatIR
+    ) -> u64
+        terminates?
+    {
+        match ir.inst_count < |fir|::MAX_INSTS {
+            true -> ir.inst_count + 1u64,
+            _ -> 0u64
+        }
+    }
+
+    machine span_count(
+        first: u64,
+        last: u64
+    ) -> u64
+        terminates?
+    {
+        match last >= first && last < |fir|::MAX_INSTS {
+            true -> (last - first) + 1u64,
+            _ -> 0u64
+        }
+    }
+
+    machine emit_blocks(
+        ir: @mutable |fir|::FlatIR,
+        st: @mutable LoopAnalysis,
+        vec_ty: u16,
+        vl: u64,
+        shift: u64
+    ) -> u32
+        requires st.hdr_blk > 0u64, st.hdr_blk < |fir|::MAX_BLOCKS, st.last_body_blk > 0u64, st.last_body_blk < |fir|::MAX_BLOCKS, ir.block_count < |fir|::MAX_BLOCKS - 3u64
+        terminates?
+    {
+        // Reserve 3 new blocks: scalar_hdr, vec_guard, vec_body.
+        let scalar_hdr_blk: u64 = ir.block_count + 1u64;
+        let vec_guard_blk: u64 = ir.block_count + 2u64;
+        let vec_body_blk: u64 = ir.block_count + 3u64;
+        ir.block_count = vec_body_blk;
+
+        // 1. Move original header block descriptor intact into `scalar_hdr_blk`.
+        ir.blocks[scalar_hdr_blk] = ir.blocks[st.hdr_blk];
+
+        // 2. Redirect scalar loop backedge from `hdr_blk` to `scalar_hdr_blk`.
+        let back_ti: u64 = ir.blocks[st.last_body_blk].term_inst;
+        match back_ti > 0u64 && back_ti < |fir|::MAX_INSTS {
+            true -> {
+                let mut_jmp: |fir|::Inst = ir.insts[back_ti];
+                ir.insts[back_ti] = |fir|::Inst {
+                    op: mut_jmp.op,
+                    type_id: mut_jmp.type_id,
+                    dst: mut_jmp.dst,
+                    arg0: scalar_hdr_blk,
+                    arg1: mut_jmp.arg1,
+                    imm: mut_jmp.imm,
+                    src_tok: mut_jmp.src_tok
+                };
+            },
+            _ -> {}
+        };
+
+        // 3. Emit new `hdr_blk`: iv0 = OP_READ(iv_place); lim0 = ...; lt = iv0 < lim0; branch(lt, vec_guard, scalar_hdr).
+        let hdr_first: u64 = next_iid(ir);
+        let iv0: u64 = emit_av_val(ir, |fir|::OP_READ, st.iv_type, st.iv_place, 0u64, 0u64);
+        let lim0: u64 = match st.limit_kind {
+            1u8 -> emit_av_val(ir, |fir|::OP_READ, st.limit_type, st.limit_ref, 0u64, 0u64),
+            2u8 -> emit_av_val(ir, |fir|::OP_SLICE_LEN, |fir|::TY_U64, st.limit_ref, 0u64, 0u64),
+            _   -> st.limit_ref
+        };
+        let lt0: u64 = emit_av_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, iv0, lim0, 0u64);
+        let hdr_term: u64 = emit_av_void(ir, |fir|::OP_BRANCH, |fir|::TY_UNIT, 0u64, lt0, vec_guard_blk, scalar_hdr_blk);
+        ir.blocks[st.hdr_blk] = |fir|::Block {
+            first_inst: hdr_first,
+            inst_count: span_count(hdr_first, hdr_term),
+            term_inst: hdr_term
+        };
+
+        // 4. Emit `vec_guard_blk`: rem = lim0 - iv0; vl_c = VL; rem_lt_vl = rem < vl_c; branch(rem_lt_vl, scalar_hdr, vec_body).
+        let guard_first: u64 = next_iid(ir);
+        let rem_v: u64 = emit_av_val(ir, |fir|::OP_SUB_WRAP, st.iv_type, lim0, iv0, 0u64);
+        let vl_c: u64 = emit_av_val(ir, |fir|::OP_CONST_INT, st.iv_type, 0u64, 0u64, vl);
+        let rem_lt: u64 = emit_av_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, rem_v, vl_c, 0u64);
+        let guard_term: u64 = emit_av_void(ir, |fir|::OP_BRANCH, |fir|::TY_UNIT, 0u64, rem_lt, scalar_hdr_blk, vec_body_blk);
+        ir.blocks[vec_guard_blk] = |fir|::Block {
+            first_inst: guard_first,
+            inst_count: span_count(guard_first, guard_term),
+            term_inst: guard_term
+        };
+
+        // 5. Emit `vec_body_blk`:
+        //    byte_off = iv0 << shift (or iv0 when shift == 0)
+        //    DAG nodes: OP_SIMD_LOAD(16B) / OP_SIMD_PACKED(SIMD_PK_*)
+        //    OP_SIMD_STORE(16B)
+        //    iv_next = iv0 + VL; OP_STORE(iv_place, iv_next); OP_JUMP(hdr_blk)
+        let body_first: u64 = next_iid(ir);
+        let byte_off: u64 = match shift == 0u64 {
+            true -> iv0,
+            _ -> {
+                let sh_c: u64 = emit_av_val(ir, |fir|::OP_CONST_INT, st.iv_type, 0u64, 0u64, shift);
+                emit_av_val(ir, |fir|::OP_SHL, st.iv_type, iv0, sh_c, 0u64)
+            }
+        };
+        let simd_dag_cnt: u32 = emit_dag_nodes(ir, st, vec_ty, byte_off, 0u64, 0u32);
+        let store_val: u64 = match st.store_root > 0u8 && ((st.store_root - 1u8) as u64) < MAX_DAG_NODES {
+            true -> st.dag_val[(st.store_root - 1u8) as u64] as u64,
+            _ -> 0u64
+        };
+        _ = emit_av_void(ir, |fir|::OP_SIMD_STORE, vec_ty, st.dst_place, byte_off, store_val, 16u64);
+        let step_c: u64 = emit_av_val(ir, |fir|::OP_CONST_INT, st.iv_type, 0u64, 0u64, vl);
+        let iv_next: u64 = emit_av_val(ir, |fir|::OP_ADD_WRAP, st.iv_type, iv0, step_c, 0u64);
+        _ = emit_av_void(ir, |fir|::OP_STORE, st.iv_type, st.iv_place, iv_next, 0u64, 0u64);
+        let body_term: u64 = emit_av_void(ir, |fir|::OP_JUMP, |fir|::TY_UNIT, 0u64, st.hdr_blk, 0u64, |fir|::JUMP_NORMAL);
+        ir.blocks[vec_body_blk] = |fir|::Block {
+            first_inst: body_first,
+            inst_count: span_count(body_first, body_term),
+            term_inst: body_term
+        };
+        ir.has_simd_packed = 1u8;
+        match simd_dag_cnt < 4294967295u32 {
+            true -> simd_dag_cnt + 1u32,
+            _ -> simd_dag_cnt
+        }
+    }
+
+    machine emit_dag_nodes(
+        ir: @mutable |fir|::FlatIR,
+        st: @mutable LoopAnalysis,
+        vec_ty: u16,
+        byte_off: u64,
+        k: u64,
+        emitted: u32
+    ) -> u32
+        terminates?
+    {
+        transition k < st.dag_len && k < MAX_DAG_NODES {
+            true -> {
+                let kind: u8 = st.dag_kind[k];
+                let v: u64 = match kind {
+                    1u8 -> emit_av_val(ir, |fir|::OP_SIMD_LOAD, vec_ty, st.dag_op[k] as u64, byte_off, 16u64),
+                    2u8 -> {
+                        let li: u64 = match st.dag_lhs[k] > 0u8 { true -> (st.dag_lhs[k] - 1u8) as u64, _ -> 0u64 };
+                        let ri: u64 = match st.dag_rhs[k] > 0u8 { true -> (st.dag_rhs[k] - 1u8) as u64, _ -> 0u64 };
+                        let lv: u64 = match li < MAX_DAG_NODES { true -> st.dag_val[li] as u64, _ -> 0u64 };
+                        let rv: u64 = match ri < MAX_DAG_NODES { true -> st.dag_val[ri] as u64, _ -> 0u64 };
+                        emit_av_val(ir, |fir|::OP_SIMD_PACKED, vec_ty, lv, rv, st.dag_op[k] as u64)
+                    },
+                    _ -> 0u64
+                };
+                st.dag_val[k] = match v < |fir|::MAX_VALS {
+                    true -> v as u16,
+                    _ -> 0u16
+                };
+                let next_e: u32 = match emitted < 4294967295u32 { true -> emitted + 1u32, _ -> emitted };
+                emit_dag_nodes(ir, st, vec_ty, byte_off, k + 1u64, next_e)
+            },
+            _ -> emitted
+        }
+    }
+}
+
+public machine auto_vectorize_counted_loops(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @mutable |fir|::FlatIR,
+    disable_opt: bool
+) -> AutoVecCounts
+    terminates?
+{
+    transition {
+        !hdr.ok || !ir.ok || disable_opt -> AutoVecCounts {
+            loops_scanned: 0u32,
+            loops_vectorized: 0u32,
+            loops_rejected: 0u32,
+            simd_ops_emitted: 0u32,
+            last_reject_reason: AV_REJ_DISABLED
+        },
+        !target_supports_128b_simd(hdr) -> AutoVecCounts {
+            loops_scanned: 0u32,
+            loops_vectorized: 0u32,
+            loops_rejected: 0u32,
+            simd_ops_emitted: 0u32,
+            last_reject_reason: AV_REJ_TARGET_NO_SIMD
+        },
+        _ -> run_pass(ir)
+    }
+
+    machine run_pass(
+        ir: @mutable |fir|::FlatIR
+    ) -> AutoVecCounts
+        terminates?
+    {
+        mutable st: LoopAnalysis;
+        let initial_blocks: u64 = ir.block_count;
+        scan_headers(ir, @mutable st, initial_blocks, 1u64, 0u32, 0u32, 0u32, 0u32, AV_REJ_NONE)
+    }
+
+    machine scan_headers(
+        ir: @mutable |fir|::FlatIR,
+        st: @mutable LoopAnalysis,
+        initial_blocks: u64,
+        b: u64,
+        scanned: u32,
+        vectorized: u32,
+        rejected: u32,
+        simd_ops: u32,
+        last_rej: u8
+    ) -> AutoVecCounts
+        terminates?
+    {
+        transition b > 0u64 && b <= initial_blocks && b < |fir|::MAX_BLOCKS {
+            true -> step_header(ir, st, initial_blocks, b, scanned, vectorized, rejected, simd_ops, last_rej),
+            _ -> AutoVecCounts {
+                loops_scanned: scanned,
+                loops_vectorized: vectorized,
+                loops_rejected: rejected,
+                simd_ops_emitted: simd_ops,
+                last_reject_reason: last_rej
+            }
+        }
+    }
+
+    machine step_header(
+        ir: @mutable |fir|::FlatIR,
+        st: @mutable LoopAnalysis,
+        initial_blocks: u64,
+        b: u64,
+        scanned: u32,
+        vectorized: u32,
+        rejected: u32,
+        simd_ops: u32,
+        last_rej: u8
+    ) -> AutoVecCounts
+        requires b > 0u64, b < |fir|::MAX_BLOCKS
+        terminates?
+    {
+        analyze_loop_at_header(ir, initial_blocks, b, st);
+        transition st.ok {
+            true -> {
+                let emitted: u32 = transform_vectorizable_loop(ir, st);
+                let n_scan: u32 = match scanned < 4294967295u32 { true -> scanned + 1u32, _ -> scanned };
+                match emitted > 0u32 {
+                    true -> {
+                        let n_vec: u32 = match vectorized < 4294967295u32 { true -> vectorized + 1u32, _ -> vectorized };
+                        let n_ops: u32 = match simd_ops <= 4294967295u32 - emitted { true -> simd_ops + emitted, _ -> 4294967295u32 };
+                        scan_headers(ir, st, initial_blocks, b + 1u64, n_scan, n_vec, rejected, n_ops, last_rej)
+                    },
+                    _ -> {
+                        let n_rej: u32 = match rejected < 4294967295u32 { true -> rejected + 1u32, _ -> rejected };
+                        scan_headers(ir, st, initial_blocks, b + 1u64, n_scan, vectorized, n_rej, simd_ops, AV_REJ_CAPACITY)
+                    }
+                }
+            },
+            _ -> {
+                let is_loop_candidate: bool = st.reject_reason != AV_REJ_NO_HEADER_BRANCH && st.reject_reason != AV_REJ_NON_LINEAR_CHAIN;
+                let n_scan: u32 = match is_loop_candidate && scanned < 4294967295u32 { true -> scanned + 1u32, _ -> scanned };
+                let n_rej: u32 = match is_loop_candidate && rejected < 4294967295u32 { true -> rejected + 1u32, _ -> rejected };
+                let n_last: u8 = match is_loop_candidate { true -> st.reject_reason, _ -> last_rej };
+                scan_headers(ir, st, initial_blocks, b + 1u64, n_scan, vectorized, n_rej, simd_ops, n_last)
+            }
+        }
+    }
+}

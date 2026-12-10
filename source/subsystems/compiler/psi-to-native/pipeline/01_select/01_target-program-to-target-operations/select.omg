@@ -11,6 +11,7 @@ use representations/ir_introspect.omg as intr;
 use representations/operation-evidence/value_ranges.omg as vr;
 use pipeline/01_select/01_target-program-to-target-operations/range_strength_reduce.omg as rsr;
 use pipeline/01_select/01_target-program-to-target-operations/scoped_ranges.omg as sr;
+use pipeline/01_select/01_target-program-to-target-operations/auto_vectorize.omg as av;
 
 machine fail_ops(
     code: u8,
@@ -175,4 +176,15 @@ public machine analyze_scoped_ranges(
     terminates?
 {
     |sr|::analyze_scoped_ranges(ir, ranges, out)
+}
+
+// Re-export proof-driven 16-byte SIMD auto-vectorization v1 (`#11015`).
+public machine auto_vectorize_counted_loops(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @mutable |fir|::FlatIR,
+    disable_opt: bool
+) -> |av|::AutoVecCounts
+    terminates?
+{
+    |av|::auto_vectorize_counted_loops(hdr, ir, disable_opt)
 }
