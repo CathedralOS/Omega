@@ -1,3 +1,8 @@
-machine build(builder: @mutable BuildPlan) {
+use graphs/reach_test.omg as rtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Package { name: "compiler_foundation" };
+    _ = builder.tests.group::<|rtest|::ReachTests::run, |rtest|::with_reach_workspace>();
 }
