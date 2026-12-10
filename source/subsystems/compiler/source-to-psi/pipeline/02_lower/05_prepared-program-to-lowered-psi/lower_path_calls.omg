@@ -135,7 +135,7 @@ machine lower_console_write_byte_call(
 machine classify_path_call_kind(src: @[u8], base_s: u64, base_l: u64, op_s: u64, op_l: u64) -> u8 terminates? {
     // 1=ProcessExit, 2=Con::write, 3=Con::write_line, 4=Err::write, 5=Err::write_line,
     // 6=Con::write_byte, 7=Con::read_line, 8=Squash::new, 9=Squash::elim,
-    // 10=Simd, 11=F32, 12=F64, 13=sys_bnd, 14=ActivationClaim, 0=normal.
+    // 10=Simd, 11=F32, 12=F64, 13=sys_bnd, 14=ActivationClaim, 15=IntFromFloat, 0=normal.
     transition {
         |lcor|::span_eq(src, base_s, base_l, "Console") -> cls_con(src, op_s, op_l),
         |lcor|::span_eq(src, base_s, base_l, "ErrorConsole") -> cls_err(src, op_s, op_l),
@@ -145,8 +145,19 @@ machine classify_path_call_kind(src: @[u8], base_s: u64, base_l: u64, op_s: u64,
         |lcor|::span_eq(src, base_s, base_l, "F32") -> 11,
         |lcor|::span_eq(src, base_s, base_l, "F64") -> 12,
         |lcor|::span_eq(src, base_s, base_l, "ActivationClaim") -> 14,
+        is_int_from_float(src, base_s, base_l, op_s, op_l) -> 15,
         is_sys_bnd_name(src, base_s, base_l) -> 13,
         _ -> 0
+    }
+    machine is_int_from_float(src: @[u8], bs: u64, bl: u64, os: u64, ol: u64) -> bool terminates? {
+        let is_op: bool = |lcor|::span_eq(src, os, ol, "from_f32") || |lcor|::span_eq(src, os, ol, "from_f64");
+        transition is_op {
+            true -> |lcor|::span_eq(src, bs, bl, "I8") || |lcor|::span_eq(src, bs, bl, "I16")
+                || |lcor|::span_eq(src, bs, bl, "I32") || |lcor|::span_eq(src, bs, bl, "I64")
+                || |lcor|::span_eq(src, bs, bl, "U8") || |lcor|::span_eq(src, bs, bl, "U16")
+                || |lcor|::span_eq(src, bs, bl, "U32") || |lcor|::span_eq(src, bs, bl, "U64"),
+            _ -> false
+        }
     }
     machine cls_con(src: @[u8], op_s: u64, op_l: u64) -> u8 terminates? {
         transition {
@@ -244,6 +255,7 @@ public machine lower_path_call(
             _ -> lower_sys_bnd_call(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, pos, base, expected_ty, ir)
         },
         14 -> lower_act_claim_call(src, prog, mono, prov, ts, op_s, op_l, arg_i, pos, base, expected_ty, ir),
+        15 -> lower_int_from_float_call(src, prog, ts, base_s, base_l, op_s, op_l, arg_i, pos, base, expected_ty, ir),
         _ -> match akind > 0 {
             true -> |llfp|::lower_atomic_path_call(src, ts, akind, arg_i, pos, base, expected_ty, ir),
             _ -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir)
@@ -274,6 +286,36 @@ public machine lower_path_call(
                 pl.prov_kind == |arena|::PROV_CHECKED
                 || (pl.prov_kind == |arena|::PROV_NATIVE && pl.prov_decl > 5)
             )
+        }
+    }
+    machine lower_int_from_float_call(src: @[u8], prog: @mutable |pops|::ProgramArena, ts: @|lex|::TokenStream, bs: u64, bl: u64, os: u64, ol: u64, arg_i: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        let src_ty: u16 = match |lcor|::span_eq(src, os, ol, "from_f32") { true -> |fir|::TY_F32, _ -> |fir|::TY_F64 };
+        let dst_bty: u16 = match {
+            |lcor|::span_eq(src, bs, bl, "I8") -> |fir|::TY_I8,
+            |lcor|::span_eq(src, bs, bl, "I16") -> |fir|::TY_I16,
+            |lcor|::span_eq(src, bs, bl, "I32") -> |fir|::TY_I32,
+            |lcor|::span_eq(src, bs, bl, "I64") -> |fir|::TY_I64,
+            |lcor|::span_eq(src, bs, bl, "U8") -> |fir|::TY_U8,
+            |lcor|::span_eq(src, bs, bl, "U16") -> |fir|::TY_U16,
+            |lcor|::span_eq(src, bs, bl, "U32") -> |fir|::TY_U32,
+            _ -> |fir|::TY_U64
+        };
+        let a: |lcor|::ExprResult = |lcal|::lower_acyclic_val_expr(src, prog, ts, arg_i, base, |fir|::TY_NONE, ir);
+        let src_ok: bool = a.val_id > 0 && |fir|::strip_domains(prog, a.type_id) == src_ty
+            && a.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_RPAREN;
+        let out_ty: u16 = match expected_ty != |fir|::TY_NONE && |fir|::strip_domains(prog, expected_ty) == dst_bty {
+            true -> expected_ty,
+            _ -> dst_bty
+        };
+        let pol: u64 = |fir|::policy_mode_from_mask(|fir|::type_domain_mask(prog, out_ty)) as u64;
+        let imm: u64 = ((|fir|::FCVT_F2I as u64) << 4) | (pol & 15);
+        let vid: u64 = match src_ok && (expected_ty == |fir|::TY_NONE || |fir|::strip_domains(prog, expected_ty) == dst_bty) {
+            true -> |lcor|::emit_val_inst_local(|fir|::OP_FCVT, out_ty, a.val_id, 0, imm, pos, ir),
+            _ -> 0
+        };
+        transition vid > 0 && a.next_tok < |lex|::TOK_LAST {
+            true -> |lcor|::ExprResult { val_id: vid, type_id: out_ty, next_tok: a.next_tok + 1 },
+            _ -> |lcor|::err_expr_d(ir, 151, pos)
         }
     }
     machine lower_float_op_call(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, fty: u16, op_s: u64, op_l: u64, arg_i: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {

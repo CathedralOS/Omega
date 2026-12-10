@@ -7,6 +7,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use representations/mono.omg as mono;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
@@ -1006,7 +1007,8 @@ requires did < |arena|::MAX_DECLS terminates? {
         let is_q_sum: bool = vi < 4087 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_PIPE
             && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 2) == |lex|::TOK_PIPE
             && |lcor|::tok_kind(ts, vi + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, vi + 4) == |lex|::TOK_IDENT
-            && |lcor|::tok_kind(ts, vi + 5) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, vi + 6) == |lex|::TOK_IDENT;
+            && |lcor|::tok_kind(ts, vi + 5) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, vi + 6) == |lex|::TOK_IDENT
+            && |lcor|::tok_kind(ts, vi + 7) != |lex|::TOK_LPAREN;
         let is_sub_sum: bool = is_q_sum || (cur < 4089 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT
             && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, vi + 2) == |lex|::TOK_IDENT
             && |lcor|::tok_kind(ts, vi + 3) != |lex|::TOK_LPAREN
@@ -1041,7 +1043,7 @@ requires did < |arena|::MAX_DECLS terminates? {
                 -> lower_acyclic_pratt_from(src, prog, ts, |lcor|::PrattState { mode: 1, tok: raw_val.next_tok, val_id: raw_val.val_id, type_id: raw_val.type_id }, fi.type_id, base, ir),
             _ -> raw_val
         };
-        let val_res: |lcor|::ExprResult = match (is_sub_call || is_sub_fld) && sc_res.val_id > 0 && sc_res.next_tok < 4093 && |lcor|::tok_kind(ts, sc_res.next_tok) == |lex|::TOK_AS {
+        let val_res: |lcor|::ExprResult = match (is_sub_call || is_sub_fld || is_sl_str || is_sl_lit || is_sl_at_arg) && sc_res.val_id > 0 && sc_res.next_tok < 4093 && |lcor|::tok_kind(ts, sc_res.next_tok) == |lex|::TOK_AS {
             true -> |lcst|::apply_cast(src, prog, ts, sc_res, fi.type_id, base, ir),
             _ -> sc_res
         };
@@ -1230,10 +1232,10 @@ public machine lower_reflect_call(src: @[u8], prog: @mutable |pops|::ProgramAren
             _ -> |lcor|::err_expr_d(ir, 165, pos)
         }
     }
-    machine is_decl_visible(prog: @|pops|::ProgramArena, did: u64, cur_fid: u64) -> bool
+    machine is_decl_visible(prog: @|pops|::ProgramArena, did: u64, cur_fid: u64, pos: u64) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |ptab|::Decl = prog.decls[did];
-        cur_fid == 0 || d.file_id == 0 || d.file_id == cur_fid || (d.flags & |arena|::FLAG_PUBLIC) != 0
+        cur_fid == 0 || d.file_id == 0 || d.file_id == cur_fid || (d.flags & |arena|::FLAG_PUBLIC) != 0 || |lali|::is_pos_in_decl_file(prog, did, cur_fid, pos)
     }
     machine do_ref_fields(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, cur_fid: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
         transition arg_i < 4093 && |lcor|::tok_kind(ts, arg_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, arg_i + 1) == |lex|::TOK_RPAREN {
@@ -1246,7 +1248,7 @@ public machine lower_reflect_call(src: @[u8], prog: @mutable |pops|::ProgramAren
             let ts_l: u64 = |lcor|::tok_len(ts, arg_i);
             let ddid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, ts_s, ts_l);
             transition {
-                ddid > 0 && ddid < |arena|::MAX_DECLS && !is_decl_visible(prog, ddid, cur_fid) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
+                ddid > 0 && ddid < |arena|::MAX_DECLS && !is_decl_visible(prog, ddid, cur_fid, pos) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
                 ddid > 0 && ddid < |arena|::MAX_DECLS -> emit_rc(|fir|::TY_U64, ddid, prog.decls[ddid].member_count, |fir|::REFLECT_Q_FIELDS, arg_i + 2, pos, ir),
                 _ -> emit_rc(|fir|::TY_U64, 0, 0, |fir|::REFLECT_Q_FIELDS, arg_i + 2, pos, ir)
             }
@@ -1269,7 +1271,7 @@ public machine lower_reflect_call(src: @[u8], prog: @mutable |pops|::ProgramAren
             let fl: u64 = |lcor|::tok_len(ts, arg_i + 2);
             transition {
                 ddid == 0 || ddid >= |arena|::MAX_DECLS -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir),
-                !is_decl_visible(prog, ddid, cur_fid) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
+                !is_decl_visible(prog, ddid, cur_fid, pos) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
                 _ -> find_m(src, prog, ddid, fs, fl, arg_i + 4, pos, ir)
             }
         }
@@ -1324,7 +1326,7 @@ public machine lower_reflect_call(src: @[u8], prog: @mutable |pops|::ProgramAren
             let mdid: u64 = match pid == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, ns, nl), _ -> 0 };
             transition {
                 pid > 0 || mdid == 0 || mdid >= |arena|::MAX_DECLS -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir),
-                !is_decl_visible(prog, mdid, cur_fid) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
+                !is_decl_visible(prog, mdid, cur_fid, pos) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
                 _ -> emit_rc(|fir|::TY_CALLABLE_INFO, mdid, 0, |fir|::REFLECT_Q_CALLABLE, arg_i + 2, pos, ir)
             }
         }
@@ -1364,7 +1366,7 @@ public machine lower_reflect_call(src: @[u8], prog: @mutable |pops|::ProgramAren
             let vis_did: u64 = match md1 > 0 { true -> md1, _ -> owner_t };
             transition {
                 mdid == 0 || mdid >= |arena|::MAX_DECLS -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir),
-                vis_did > 0 && vis_did < |arena|::MAX_DECLS && !is_decl_visible(prog, vis_did, cur_fid) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
+                vis_did > 0 && vis_did < |arena|::MAX_DECLS && !is_decl_visible(prog, vis_did, cur_fid, pos) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
                 _ -> emit_rc(|fir|::TY_CALLABLE_INFO, mdid, 0, |fir|::REFLECT_Q_CALLABLE, arg_i + 4, pos, ir)
             }
         }
@@ -1373,7 +1375,7 @@ public machine lower_reflect_call(src: @[u8], prog: @mutable |pops|::ProgramAren
             let mdid: u64 = |lcor|::lookup_qualified_decl(src, prog, cur_fid, |lcor|::tok_abs_start(ts, arg_i + 1, base), |lcor|::tok_len(ts, arg_i + 1), |lcor|::tok_abs_start(ts, arg_i + 4, base), |lcor|::tok_len(ts, arg_i + 4), |arena|::DECL_MACHINE);
             transition {
                 mdid == 0 || mdid >= |arena|::MAX_DECLS -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir),
-                !is_decl_visible(prog, mdid, cur_fid) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
+                !is_decl_visible(prog, mdid, cur_fid, pos) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
                 _ -> emit_rc(|fir|::TY_CALLABLE_INFO, mdid, 0, |fir|::REFLECT_Q_CALLABLE, arg_i + 6, pos, ir)
             }
         }
@@ -1393,7 +1395,7 @@ public machine lower_reflect_call(src: @[u8], prog: @mutable |pops|::ProgramAren
             };
             transition {
                 mdid == 0 || mdid >= |arena|::MAX_DECLS -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir),
-                ot > 0 && ot < |arena|::MAX_DECLS && !is_decl_visible(prog, ot, cur_fid) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
+                ot > 0 && ot < |arena|::MAX_DECLS && !is_decl_visible(prog, ot, cur_fid, pos) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
                 _ -> emit_rc(|fir|::TY_CALLABLE_INFO, mdid, 0, |fir|::REFLECT_Q_CALLABLE, arg_i + 8, pos, ir)
             }
         }
@@ -1415,7 +1417,7 @@ public machine lower_reflect_call(src: @[u8], prog: @mutable |pops|::ProgramAren
             let pl: u64 = |lcor|::tok_len(ts, arg_i + 2);
             transition {
                 mdid == 0 || mdid >= |arena|::MAX_DECLS -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir),
-                !is_decl_visible(prog, mdid, cur_fid) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
+                !is_decl_visible(prog, mdid, cur_fid, pos) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
                 _ -> find_p(src, prog, mdid, ps, pl, arg_i + 4, pos, ir)
             }
         }
@@ -2484,11 +2486,55 @@ requires i < 4093 terminates? {
         true -> detect_atomic_member_carrier(src, prog, ts, i + 1, rec_ty, base),
         _ -> 0
     };
+    let br_fp: |lcor|::FieldPathResult = match active && !is_len && chain_carrier == 0 && |fir|::is_data_type(rec_ty) {
+        true -> |lidx|::resolve_field_path(src, prog, ts, i + 1, rec_ty, base),
+        _ -> |lcor|::FieldPathResult { ok: false, next_tok: 0, leaf_slot: 0, byte_off: 0, type_id: |fir|::TY_NONE, owner_did: 0, member_slot: 0 }
+    };
+    let is_br_chain: bool = br_fp.ok && |fir|::is_borrow_type(br_fp.type_id)
+        && br_fp.next_tok < 4093 && |lcor|::tok_kind(ts, br_fp.next_tok) == |lex|::TOK_DOT
+        && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, br_fp.next_tok + 1));
     transition {
         !active || is_len -> |lcst|::lower_field_read_ex(src, prog, ts, i, base, expected_ty, force_move, ir),
         |fir|::is_atomic_type(rec_ty) -> run_direct_atomic(src, prog, mono, ts, i + 1, v_pos, pid, rec_ty, is_deref, expected_ty, base, ir),
         chain_carrier != 0 -> run_chain_atomic(src, prog, mono, ts, i + 1, v_pos, pid, rec_ty, is_deref, expected_ty, base, ir),
+        is_br_chain -> run_borrow_field_chain(src, prog, ts, pid, is_deref, br_fp, v_pos, expected_ty, base, 0, ir),
         _ -> |lcst|::lower_field_read_ex(src, prog, ts, i, base, expected_ty, false, ir)
+    }
+    machine run_borrow_field_chain(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, cur_pid: u64, cur_deref: bool, fp: |lcor|::FieldPathResult, pos: u64, expected_ty: u16, base: u64, depth: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        let ety: u16 = |llfp|::resolve_member_borrow_elem(src, prog, fp.member_slot);
+        let rd_op: u8 = match cur_deref { true -> |fir|::OP_DEREF_FIELD_READ, _ -> |fir|::OP_FIELD_READ };
+        let br_v: u64 = match ety != |fir|::TY_NONE && depth < 8 {
+            true -> |lcor|::emit_val_inst_local(rd_op, fp.type_id, cur_pid, fp.leaf_slot, fp.byte_off, pos, ir),
+            _ -> 0
+        };
+        let mut_f: u8 = match fp.type_id == |fir|::TY_BORROW_MUT || fp.type_id == |fir|::TY_BORROW_WRITE { true -> 1, _ -> 0 };
+        let br_p: u64 = match br_v > 0 {
+            true -> |fir|::push_place_sized_anon(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: mut_f, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: fp.type_id, elem_type: ety, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1 }, 8, 8, pos),
+            _ -> 0
+        };
+        let st_i: u64 = match br_p > 0 {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: fp.type_id, dst: br_p, arg0: br_v, arg1: 0, imm: 0, src_tok: pos }, pos),
+            _ -> 0
+        };
+        let next_rec: u16 = |fir|::strip_domains(prog, ety);
+        let nfp: |lcor|::FieldPathResult = match st_i > 0 && |fir|::is_data_type(next_rec) {
+            true -> |lidx|::resolve_field_path(src, prog, ts, fp.next_tok, next_rec, base),
+            _ -> |lcor|::FieldPathResult { ok: false, next_tok: 0, leaf_slot: 0, byte_off: 0, type_id: |fir|::TY_NONE, owner_did: 0, member_slot: 0 }
+        };
+        let more_br: bool = nfp.ok && |fir|::is_borrow_type(nfp.type_id)
+            && nfp.next_tok < 4093 && |lcor|::tok_kind(ts, nfp.next_tok) == |lex|::TOK_DOT
+            && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, nfp.next_tok + 1));
+        transition {
+            more_br -> run_borrow_field_chain(src, prog, ts, br_p, true, nfp, pos, expected_ty, base, depth + 1, ir),
+            nfp.ok && (expected_ty == |fir|::TY_NONE || nfp.type_id == expected_ty) -> {
+                let fv: u64 = |lcor|::emit_val_inst_local(|fir|::OP_DEREF_FIELD_READ, nfp.type_id, br_p, nfp.leaf_slot, nfp.byte_off, pos, ir);
+                match fv > 0 {
+                    true -> |lcor|::ExprResult { val_id: fv, type_id: nfp.type_id, next_tok: nfp.next_tok },
+                    _ -> |lcor|::err_expr_d(ir, 202, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 202, pos)
+        }
     }
     machine detect_atomic_member_carrier(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, dot_i: u64, rec_ty: u16, base: u64) -> u16 terminates? {
         let fp: |lcor|::FieldPathResult = |lidx|::resolve_field_path(src, prog, ts, dot_i, rec_ty, base);
