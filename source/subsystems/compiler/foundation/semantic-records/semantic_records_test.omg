@@ -5,10 +5,15 @@ use semantic-records/authority.omg as auth;
 use semantic-records/boundary.omg as bnd;
 use semantic-records/declaration_contracts.omg as dc;
 use semantic-records/source_selections.omg as ss;
+use semantic-records/authored_storage.omg as astor;
+use semantic-records/byte_predicates.omg as bp;
+use semantic-records/structural_path_encoding.omg as spe;
+use semantic-records/bit_ranges.omg as br;
 
 public data SemanticRecordsTestBufs {
     buf: [u8; 128];
     tags: [u8; 16];
+    frags: [|astor|::AuthoredBitFragment; 8];
 }
 
 public trait SemanticRecordsTests {
@@ -258,4 +263,97 @@ public machine test_product_targets_and_selections(
 
     machine done() {
     }
+}
+
+public machine test_storage_predicates_paths_and_bit_ranges(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. AuthoredBitFragment LE/BE destination intervals, BE physical split, and tiling validation.
+    let low: |astor|::AuthoredBitFragment = |astor|::AuthoredBitFragment {
+        container_byte_offset: 10u64,
+        container_width_bits: 16u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 8u64
+    };
+    let le_iv: |astor|::DestIntervals = |astor|::fragment_destination_intervals(low, true);
+    require_true(le_iv.ok && le_iv.count == 1u64 && le_iv.items[0u64].start == 80u64 && le_iv.items[0u64].end == 88u64);
+    let be_iv: |astor|::DestIntervals = |astor|::fragment_destination_intervals(low, false);
+    require_true(be_iv.ok && be_iv.count == 1u64 && be_iv.items[0u64].start == 88u64 && be_iv.items[0u64].end == 96u64);
+
+    let split: |astor|::AuthoredBitFragment = |astor|::AuthoredBitFragment {
+        container_byte_offset: 10u64,
+        container_width_bits: 32u64,
+        destination_lsb: 4u64,
+        source_lsb: 0u64,
+        width: 17u64
+    };
+    let sp_iv: |astor|::DestIntervals = |astor|::fragment_destination_intervals(split, false);
+    require_true(sp_iv.ok && sp_iv.count == 3u64);
+    require_true(sp_iv.items[0u64].start == 88u64 && sp_iv.items[0u64].end == 93u64);
+    require_true(sp_iv.items[1u64].start == 96u64 && sp_iv.items[1u64].end == 104u64);
+    require_true(sp_iv.items[2u64].start == 108u64 && sp_iv.items[2u64].end == 112u64);
+
+    let sr: |astor|::SplitResult = |astor|::fragment_physical_byte_fragments(split, @mutable bufs.frags[..], 0u64);
+    require_true(sr.ok && sr.written == 3u64);
+    require_true(bufs.frags[0u64].container_byte_offset == 11u64 && bufs.frags[0u64].destination_lsb == 0u64 && bufs.frags[0u64].source_lsb == 12u64
+        && bufs.frags[0u64].width == 5u64);
+    require_true(bufs.frags[1u64].container_byte_offset == 12u64 && bufs.frags[1u64].destination_lsb == 0u64 && bufs.frags[1u64].source_lsb == 4u64
+        && bufs.frags[1u64].width == 8u64);
+    require_true(bufs.frags[2u64].container_byte_offset == 13u64 && bufs.frags[2u64].destination_lsb == 4u64 && bufs.frags[2u64].source_lsb == 0u64
+        && bufs.frags[2u64].width == 4u64);
+    require_true(|astor|::validate_authored_bit_fragments(@bufs.frags[..3u64], 17u64, 16u64));
+    require_true(!|astor|::validate_authored_bit_fragments(@bufs.frags[..2u64], 17u64, 16u64));
+    let env: |astor|::ByteEnvelope = |astor|::fragments_byte_envelope(@bufs.frags[..3u64]);
+    require_true(env.ok && env.start == 11u64 && env.len == 3u64);
+
+    // 2. ByteSequencePredicateSet closure, subslice, concatenation, and holding (ASCII, UTF-8, NUL, invalid).
+    let s_alpha: [u8; 5] = "alpha";
+    let s_nul: [u8; 3] = [65u8, 0u8, 90u8];
+    let s_utf8: [u8; 2] = [195u8, 169u8]; // U+00E9
+    let s_bad: [u8; 1] = [255u8];
+    let p_alpha: |bp|::ByteSequencePredicateSet = |bp|::bp_set_holding(@s_alpha[..]);
+    let p_nul: |bp|::ByteSequencePredicateSet = |bp|::bp_set_holding(@s_nul[..]);
+    let p_utf8: |bp|::ByteSequencePredicateSet = |bp|::bp_set_holding(@s_utf8[..]);
+    let p_bad: |bp|::ByteSequencePredicateSet = |bp|::bp_set_holding(@s_bad[..]);
+    require_true(p_alpha.bits == |bp|::BP_ALL_MASK);
+    require_true(p_nul.bits == (|bp|::BP_VALID_UTF8 | |bp|::BP_ASCII_ONLY | |bp|::BP_NON_EMPTY));
+    require_true(p_utf8.bits == (|bp|::BP_VALID_UTF8 | |bp|::BP_NO_NUL | |bp|::BP_NON_EMPTY));
+    require_true(p_bad.bits == (|bp|::BP_NO_NUL | |bp|::BP_NON_EMPTY));
+
+    // AsciiOnly implies ValidUtf8.
+    let only_ascii: |bp|::ByteSequencePredicateSet = |bp|::ByteSequencePredicateSet { bits: |bp|::BP_ASCII_ONLY };
+    let req_utf8: |bp|::ByteSequencePredicateSet = |bp|::ByteSequencePredicateSet { bits: |bp|::BP_VALID_UTF8 };
+    require_true(|bp|::bp_set_implies(only_ascii, req_utf8));
+    require_true(!|bp|::bp_set_implies(req_utf8, only_ascii));
+
+    // Subslice drops ValidUtf8 and NonEmpty; concatenation keeps NonEmpty from either side.
+    require_true(|bp|::bp_set_subslice(p_alpha).bits == (|bp|::BP_NO_NUL | |bp|::BP_ASCII_ONLY));
+    let cat: |bp|::ByteSequencePredicateSet = |bp|::bp_set_concatenation(p_alpha, p_utf8);
+    require_true(cat.bits == (|bp|::BP_VALID_UTF8 | |bp|::BP_NO_NUL | |bp|::BP_NON_EMPTY));
+    let ne_only: |bp|::ByteSequencePredicateSet = |bp|::ByteSequencePredicateSet { bits: |bp|::BP_NON_EMPTY };
+    require_true(|bp|::bp_set_implies(|bp|::bp_set_concatenation(ne_only, |bp|::bp_set_empty()), ne_only));
+
+    // 3. Structural path segment tags & encoding (retired tag 5 rejected).
+    require_true(|spe|::segment_tag_from_byte(1u8) == |spe|::SEG_TAG_FIELD);
+    require_true(|spe|::segment_tag_from_byte(5u8) == |spe|::SEG_TAG_NONE);
+    require_true(|spe|::segment_tag_from_byte(10u8) == |spe|::SEG_TAG_ALL_ELEMENTS);
+    let seg: |spe|::CanonicalStructuralPathSegment = |spe|::CanonicalStructuralPathSegment { tag: |spe|::SEG_TAG_FIXED_INDEX, id_or_index: 42u64 };
+    let swr: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(seg, @mutable bufs.buf[..], 0u64);
+    require_true(swr.ok && swr.next_pos == 9u64 && bufs.buf[0u64] == |spe|::SEG_TAG_FIXED_INDEX && bufs.buf[1u64] == 42u8);
+
+    // 4. Bitwise range bounds (unsigned ASCII prefix, 32-bit clamp, signed negative/mixed intervals).
+    let u_asc: |br|::OptUnsignedBounds = |br|::unsigned_bitwise_bounds(64u64, |br|::BIT_OP_AND, 48u64, 57u64, 255u64, 255u64);
+    require_true(u_asc.some && u_asc.low == 48u64 && u_asc.high == 57u64);
+    let u_32: |br|::OptUnsignedBounds = |br|::unsigned_bitwise_bounds(32u64, |br|::BIT_OP_AND, 0u64, 100u64, 0u64, 4294967295u64);
+    require_true(u_32.some && u_32.low == 0u64 && u_32.high == 100u64);
+    let s_neg: |br|::OptSignedBounds = |br|::signed_bitwise_bounds(4u64, |br|::BIT_OP_OR, -8i64, -5i64, -4i64, -1i64);
+    require_true(s_neg.some && s_neg.low <= -4i64 && s_neg.high >= -1i64 && s_neg.high < 0i64);
+    let s_mix: |br|::OptSignedBounds = |br|::signed_bitwise_bounds(4u64, |br|::BIT_OP_XOR, -2i64, 2i64, 1i64, 3i64);
+    require_true(s_mix.some && s_mix.low == -8i64 && s_mix.high == 7i64);
+    require_true(!|br|::signed_bitwise_bounds(4u64, |br|::BIT_OP_AND, -9i64, 0i64, 0i64, 1i64).some);
 }

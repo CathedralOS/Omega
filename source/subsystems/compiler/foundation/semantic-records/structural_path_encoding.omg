@@ -1,0 +1,101 @@
+// Shared canonical structural-path segment tags and wire encoding.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/structural_path_encoding.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const SEG_TAG_NONE: u8 = 0u8;
+public const SEG_TAG_FIELD: u8 = 1u8;
+public const SEG_TAG_FIXED_INDEX: u8 = 2u8;
+public const SEG_TAG_REFERENT: u8 = 3u8;
+public const SEG_TAG_FIXED_RANGE: u8 = 4u8;
+// Tag 5 is permanently retired.
+public const SEG_TAG_RUNTIME_INDEX: u8 = 6u8;
+public const SEG_TAG_CASE: u8 = 7u8;
+public const SEG_TAG_REPRESENTATION_VIEW: u8 = 8u8;
+public const SEG_TAG_ALL_ELEMENTS: u8 = 10u8;
+
+public data CanonicalStructuralPathSegment [copy] {
+    tag: u8;
+    id_or_index: u64;
+}
+
+// Rejects retired tag 5 and tags belonging to enclosing path vocabularies.
+public machine segment_tag_from_byte(
+    tag: u8
+) -> u8 {
+    match tag {
+        1u8 -> SEG_TAG_FIELD,
+        2u8 -> SEG_TAG_FIXED_INDEX,
+        3u8 -> SEG_TAG_REFERENT,
+        4u8 -> SEG_TAG_FIXED_RANGE,
+        6u8 -> SEG_TAG_RUNTIME_INDEX,
+        7u8 -> SEG_TAG_CASE,
+        8u8 -> SEG_TAG_REPRESENTATION_VIEW,
+        10u8 -> SEG_TAG_ALL_ELEMENTS,
+        _ -> SEG_TAG_NONE
+    }
+}
+
+public machine encode_canonical_structural_path_segment(
+    segment: CanonicalStructuralPathSegment,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    match segment.tag {
+        1u8 -> encode_tag_u32_checked(SEG_TAG_FIELD, segment.id_or_index, out, pos),
+        2u8 -> encode_tag_u64(SEG_TAG_FIXED_INDEX, segment.id_or_index, out, pos),
+        7u8 -> encode_tag_u32_checked(SEG_TAG_CASE, segment.id_or_index, out, pos),
+        3u8 -> |cb|::write_byte(out, pos, SEG_TAG_REFERENT),
+        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+    }
+
+    machine encode_tag_u32_checked(
+        tag: u8,
+        val: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        match val <= 4294967295u64 {
+            true -> encode_tag_u32(tag, val as u32, out, pos),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        }
+    }
+
+    machine encode_tag_u32(
+        tag: u8,
+        val: u32,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, tag);
+        match w1.ok && w1.next_pos <= out.length {
+            true -> |cb|::write_u32(out, w1.next_pos, val),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        }
+    }
+
+    machine encode_tag_u64(
+        tag: u8,
+        val: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, tag);
+        match w1.ok && w1.next_pos <= out.length {
+            true -> |cb|::write_u64(out, w1.next_pos, val),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        }
+    }
+}

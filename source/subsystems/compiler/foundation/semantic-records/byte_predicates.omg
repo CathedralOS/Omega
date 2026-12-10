@@ -1,0 +1,301 @@
+// Closed bitset of byte-sequence observations with O(1) implication, subslice, and concatenation laws.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/byte_predicates/byte_predicates.rs` 1:1.
+
+public const BP_VALID_UTF8: u8 = 1u8;
+public const BP_NO_NUL: u8 = 2u8;
+public const BP_ASCII_ONLY: u8 = 4u8;
+public const BP_NON_EMPTY: u8 = 8u8;
+public const BP_ALL_MASK: u8 = 15u8;
+
+public data ByteSequencePredicateSet [copy] {
+    bits: u8;
+}
+
+public data OptBytePredicateSet [copy] {
+    some: bool;
+    set: ByteSequencePredicateSet;
+}
+
+public machine bp_set_empty(
+) -> ByteSequencePredicateSet {
+    ByteSequencePredicateSet { bits: 0u8 }
+}
+
+public machine bp_set_from_bits(
+    bits: u8
+) -> OptBytePredicateSet {
+    match (bits & (~BP_ALL_MASK)) == 0u8 {
+        true -> OptBytePredicateSet { some: true, set: ByteSequencePredicateSet { bits: bits } },
+        _ -> OptBytePredicateSet { some: false, set: bp_set_empty() }
+    }
+}
+
+public machine bp_set_insert(
+    set: ByteSequencePredicateSet,
+    bit: u8
+) -> ByteSequencePredicateSet {
+    ByteSequencePredicateSet { bits: (set.bits | bit) & BP_ALL_MASK }
+}
+
+// Closes implication (`AsciiOnly => ValidUtf8`) in one bitwise operation.
+public machine bp_set_closed_bits(
+    set: ByteSequencePredicateSet
+) -> u8 {
+    set.bits | ((set.bits & BP_ASCII_ONLY) >> 2u8)
+}
+
+public machine bp_set_implies(
+    set: ByteSequencePredicateSet,
+    required: ByteSequencePredicateSet
+) -> bool {
+    (required.bits & (~bp_set_closed_bits(set))) == 0u8
+}
+
+// Subslice preserves `NoNul` and `AsciiOnly`, dropping `ValidUtf8` and `NonEmpty`.
+public machine bp_set_subslice(
+    set: ByteSequencePredicateSet
+) -> ByteSequencePredicateSet {
+    ByteSequencePredicateSet { bits: set.bits & (BP_NO_NUL | BP_ASCII_ONLY) }
+}
+
+// Concatenation preserves `ValidUtf8`/`NoNul`/`AsciiOnly` from both sides and `NonEmpty` from either side.
+public machine bp_set_concatenation(
+    left: ByteSequencePredicateSet,
+    right: ByteSequencePredicateSet
+) -> ByteSequencePredicateSet {
+    let l: u8 = bp_set_closed_bits(left);
+    let r: u8 = bp_set_closed_bits(right);
+    let both: u8 = (l & r) & (BP_VALID_UTF8 | BP_NO_NUL | BP_ASCII_ONLY);
+    let either: u8 = (l | r) & BP_NON_EMPTY;
+    ByteSequencePredicateSet { bits: both | either }
+}
+
+// Full RFC 3629 UTF-8 validity check.
+public machine bytes_is_valid_utf8(
+    bytes: @[u8]
+) -> bool
+    terminates?
+{
+    scan(bytes, 0u64)
+
+    machine scan(
+        bytes: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= bytes.length
+        terminates?
+    {
+        transition i < bytes.length {
+            true -> step(bytes, i),
+            _ -> true
+        }
+    }
+
+    machine step(
+        bytes: @[u8],
+        i: u64
+    ) -> bool
+        requires i < bytes.length
+        terminates?
+    {
+        let b0: u8 = bytes[i];
+        match b0 < 128u8 {
+            true -> scan(bytes, i + 1u64),
+            _ -> check_multibyte(bytes, i, b0)
+        }
+    }
+
+    machine is_cont(
+        b: u8
+    ) -> bool {
+        b >= 128u8 && b <= 191u8
+    }
+
+    machine check_multibyte(
+        bytes: @[u8],
+        i: u64,
+        b0: u8
+    ) -> bool
+        requires i < bytes.length
+        terminates?
+    {
+        match b0 >= 194u8 && b0 <= 223u8 {
+            true -> check_2(bytes, i),
+            _ ->
+                match b0 >= 224u8 && b0 <= 239u8 {
+                    true -> check_3(bytes, i, b0),
+                    _ ->
+                        match b0 >= 240u8 && b0 <= 244u8 {
+                            true -> check_4(bytes, i, b0),
+                            _ -> false
+                        }
+                }
+        }
+    }
+
+    machine check_2(
+        bytes: @[u8],
+        i: u64
+    ) -> bool
+        requires i < bytes.length
+        terminates?
+    {
+        let i1: u64 = i + 1u64;
+        match i1 < bytes.length {
+            true ->
+                match is_cont(bytes[i1]) {
+                    true -> scan(bytes, i1 + 1u64),
+                    _ -> false
+                },
+            _ -> false
+        }
+    }
+
+    machine check_3(
+        bytes: @[u8],
+        i: u64,
+        b0: u8
+    ) -> bool
+        requires i < bytes.length
+        terminates?
+    {
+        let i1: u64 = i + 1u64;
+        match i1 < bytes.length {
+            false -> false,
+            true -> {
+                let i2: u64 = i1 + 1u64;
+                match i2 < bytes.length {
+                    false -> false,
+                    true -> {
+                        let b1: u8 = bytes[i1];
+                        let b2: u8 = bytes[i2];
+                        let b1_ok: bool = match b0 == 224u8 {
+                            true -> b1 >= 160u8 && b1 <= 191u8,
+                            _ ->
+                                match b0 == 237u8 {
+                                    true -> b1 >= 128u8 && b1 <= 159u8,
+                                    _ -> is_cont(b1)
+                                }
+                        };
+                        match b1_ok && is_cont(b2) {
+                            true -> scan(bytes, i2 + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_4(
+        bytes: @[u8],
+        i: u64,
+        b0: u8
+    ) -> bool
+        requires i < bytes.length
+        terminates?
+    {
+        let i1: u64 = i + 1u64;
+        match i1 < bytes.length {
+            false -> false,
+            true -> {
+                let i2: u64 = i1 + 1u64;
+                match i2 < bytes.length {
+                    false -> false,
+                    true -> {
+                        let i3: u64 = i2 + 1u64;
+                        match i3 < bytes.length {
+                            false -> false,
+                            true -> {
+                                let b1: u8 = bytes[i1];
+                                let b2: u8 = bytes[i2];
+                                let b3: u8 = bytes[i3];
+                                let b1_ok: bool = match b0 == 240u8 {
+                                    true -> b1 >= 144u8 && b1 <= 191u8,
+                                    _ ->
+                                        match b0 == 244u8 {
+                                            true -> b1 >= 128u8 && b1 <= 143u8,
+                                            _ -> is_cont(b1)
+                                        }
+                                };
+                                match b1_ok && is_cont(b2) && is_cont(b3) {
+                                    true -> scan(bytes, i3 + 1u64),
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass scan computing ASCII-only and no-NUL together, skipping UTF-8 validation when ASCII.
+public machine bp_set_holding(
+    bytes: @[u8]
+) -> ByteSequencePredicateSet
+    terminates?
+{
+    scan_ascii_nul(bytes, 0u64, true, true)
+
+    machine scan_ascii_nul(
+        bytes: @[u8],
+        i: u64,
+        ascii: bool,
+        no_nul: bool
+    ) -> ByteSequencePredicateSet
+        requires i <= bytes.length
+        terminates?
+    {
+        transition i < bytes.length {
+            true -> {
+                let b: u8 = bytes[i];
+                let next_ascii: bool = ascii && b < 128u8;
+                let next_no_nul: bool = no_nul && b != 0u8;
+                scan_ascii_nul(bytes, i + 1u64, next_ascii, next_no_nul)
+            },
+            _ -> finish(bytes, ascii, no_nul)
+        }
+    }
+
+    machine finish(
+        bytes: @[u8],
+        ascii: bool,
+        no_nul: bool
+    ) -> ByteSequencePredicateSet
+        terminates?
+    {
+        let utf8: bool = match ascii {
+            true -> true,
+            _ -> bytes_is_valid_utf8(bytes)
+        };
+        let b_utf8: u8 = match utf8 {
+            true -> BP_VALID_UTF8,
+            _ -> 0u8
+        };
+        let b_nul: u8 = match no_nul {
+            true -> BP_NO_NUL,
+            _ -> 0u8
+        };
+        let b_asc: u8 = match ascii {
+            true -> BP_ASCII_ONLY,
+            _ -> 0u8
+        };
+        let b_ne: u8 = match bytes.length > 0u64 {
+            true -> BP_NON_EMPTY,
+            _ -> 0u8
+        };
+        ByteSequencePredicateSet { bits: b_utf8 | b_nul | b_asc | b_ne }
+    }
+}
+
+public machine bp_set_holds_for(
+    set: ByteSequencePredicateSet,
+    bytes: @[u8]
+) -> bool
+    terminates?
+{
+    let actual: ByteSequencePredicateSet = bp_set_holding(bytes);
+    bp_set_implies(actual, set)
+}

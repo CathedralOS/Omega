@@ -101,11 +101,13 @@ impl AuthoredBitFragments {
 
     /// Each bit of the declared scalar is supplied once. Neighbors may share a container.
     pub fn validate(&self, source_width: u64, record_size: u64) -> Result<(), &'static str> {
-        if self.fragments().is_empty() {
+        let fragments = self.fragments();
+        if fragments.is_empty() {
             return Err("fragmented field requires a complete recipe");
         }
-        let mut source_intervals = Vec::with_capacity(self.fragments().len());
-        for fragment in self.fragments() {
+        let mut ordered_cursor = 0u64;
+        let mut already_tiled_in_order = true;
+        for fragment in fragments {
             if fragment.container_width_bits == 0
                 || !fragment.container_width_bits.is_multiple_of(8)
                 || fragment.width == 0
@@ -127,7 +129,21 @@ impl AuthoredBitFragments {
             if end > source_width {
                 return Err("fragment source range exceeds its declaration representation");
             }
-            source_intervals.push((fragment.source_lsb, end));
+            if already_tiled_in_order && fragment.source_lsb == ordered_cursor {
+                ordered_cursor = end;
+            } else {
+                already_tiled_in_order = false;
+            }
+        }
+        if already_tiled_in_order {
+            if ordered_cursor != source_width {
+                return Err("fragment source ranges do not tile the declaration representation");
+            }
+            return Ok(());
+        }
+        let mut source_intervals = Vec::with_capacity(fragments.len());
+        for fragment in fragments {
+            source_intervals.push((fragment.source_lsb, fragment.source_lsb + fragment.width));
         }
         source_intervals.sort_unstable();
         let mut cursor = 0;
@@ -215,7 +231,7 @@ impl AuthoredFieldStorage {
         little_endian: bool,
     ) -> Result<Vec<(u128, u128)>, &'static str> {
         if let AuthoredFieldStorage::Fragmented(recipe) = self {
-            let mut occupied = Vec::new();
+            let mut occupied = Vec::with_capacity(recipe.fragments().len());
             for fragment in recipe.fragments() {
                 occupied.extend(
                     fragment
@@ -239,7 +255,7 @@ impl AuthoredFieldStorage {
         if let Self::Fragmented(recipe) = self
             && !little_endian
         {
-            let mut physical = Vec::new();
+            let mut physical = Vec::with_capacity(recipe.fragments().len());
             for fragment in recipe.fragments() {
                 physical.extend(fragment.physical_byte_fragments()?);
             }
