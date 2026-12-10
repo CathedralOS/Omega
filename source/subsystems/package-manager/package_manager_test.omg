@@ -2,11 +2,18 @@
 // baseline lookup, sorted acceptance-row merge, and source replacement detection.
 
 use occurrences_and_compare.omg as oc;
+use closure_graph.omg as cg;
 
 public data PackageManagerTestBufs {
     occ_ws: |oc|::OccurrenceWorkspace;
     changes: [|oc|::PolicyRowChangeSummary; 8];
     replacements: [|oc|::SourceReplacementSummary; 8];
+    walk_ws: |cg|::ClosureWalkWorkspace;
+    path_tree: |cg|::ShortestPathTree;
+    order_ws: |cg|::ClosureOrderWorkspace;
+    cycle_out: [u64; 8];
+    path_edges: [u64; 8];
+    order_out: [u64; 8];
 }
 
 public data PackageManagerTestFn = machine(bufs: @mutable PackageManagerTestBufs) crashes? Trap terminates?;
@@ -203,4 +210,310 @@ public machine test_acceptance_row_merge_and_source_replacements(
     assert_true(bufs.replacements[0].site_kind == |oc|::REPLACEMENT_ROOT && bufs.replacements[0].baseline_pkg == 10u64 && bufs.replacements[0].candidate_pkg == 11u64);
     assert_true(bufs.replacements[1].site_kind == |oc|::REPLACEMENT_DEPENDENCY && bufs.replacements[1].alias_hash == 5u64 && bufs.replacements[1].baseline_pkg == 20u64
         && bufs.replacements[1].candidate_pkg == 21u64);
+}
+
+public machine test_closure_validation_and_canonical_walk(
+    bufs: @mutable PackageManagerTestBufs
+)
+    satisfies PackageManagerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Valid diamond closure: 10 -> 20, 10 -> 30, 20 -> 40, 30 -> 40.
+    let pkgs: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let edges: [|cg|::ClosureEdge; 4] = [
+        |cg|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 1u64,
+            target_key: 20u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |oc|::PURPOSE_BUILD,
+            dependency_index: 0u64,
+            alias_hash: 1u64,
+            target_key: 30u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 20u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 2u64,
+            target_key: 40u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 30u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 3u64,
+            target_key: 40u64
+        }
+    ];
+    let walk_ok: u8 = |cg|::validate_canonical_subject_walk(@pkgs[..], @edges[..], 0u64, @mutable bufs.walk_ws);
+    assert_true(walk_ok == |cg|::WALK_OK);
+
+    let nodes: [|cg|::ClosurePackageNode; 4] = [
+        |cg|::ClosurePackageNode {
+            key_hash: 10u64,
+            resolution_hash: 100u64,
+            edge_start: 0u64,
+            edge_end: 2u64
+        },
+        |cg|::ClosurePackageNode {
+            key_hash: 20u64,
+            resolution_hash: 200u64,
+            edge_start: 2u64,
+            edge_end: 3u64
+        },
+        |cg|::ClosurePackageNode {
+            key_hash: 30u64,
+            resolution_hash: 300u64,
+            edge_start: 3u64,
+            edge_end: 4u64
+        },
+        |cg|::ClosurePackageNode {
+            key_hash: 40u64,
+            resolution_hash: 400u64,
+            edge_start: 4u64,
+            edge_end: 4u64
+        }
+    ];
+    let ok_res: |cg|::ClosureValidationResult = |cg|::validate_closure_graph(
+        |cg|::ROLE_PACKAGE,
+        10u64,
+        @nodes[..],
+        @edges[..],
+        @mutable bufs.walk_ws,
+        @mutable bufs.cycle_out[..]
+    );
+    assert_true(ok_res.status == |cg|::CLOSURE_OK && ok_res.cycle_len == 0u64);
+
+    // Workspace root role is rejected.
+    let ws_res: |cg|::ClosureValidationResult = |cg|::validate_closure_graph(
+        |cg|::ROLE_WORKSPACE,
+        10u64,
+        @nodes[..],
+        @edges[..],
+        @mutable bufs.walk_ws,
+        @mutable bufs.cycle_out[..]
+    );
+    assert_true(ws_res.status == |cg|::CLOSURE_ERR_INVALID_ROOT_ROLE);
+
+    // Conflicting resolution for same package key.
+    let conflict_nodes: [|cg|::ClosurePackageNode; 2] = [
+        |cg|::ClosurePackageNode {
+            key_hash: 10u64,
+            resolution_hash: 100u64,
+            edge_start: 0u64,
+            edge_end: 0u64
+        },
+        |cg|::ClosurePackageNode {
+            key_hash: 10u64,
+            resolution_hash: 101u64,
+            edge_start: 0u64,
+            edge_end: 0u64
+        }
+    ];
+    let conflict_res: |cg|::ClosureValidationResult = |cg|::validate_closure_graph(
+        |cg|::ROLE_PACKAGE,
+        10u64,
+        @conflict_nodes[..],
+        @edges[0..0],
+        @mutable bufs.walk_ws,
+        @mutable bufs.cycle_out[..]
+    );
+    assert_true(conflict_res.status == |cg|::CLOSURE_ERR_CONFLICTING_RESOLUTION);
+
+    // Duplicate (purpose, alias) on same requester.
+    let dup_alias_edges: [|cg|::ClosureEdge; 2] = [
+        |cg|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 9u64,
+            target_key: 20u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 1u64,
+            alias_hash: 9u64,
+            target_key: 20u64
+        }
+    ];
+    let dup_alias_nodes: [|cg|::ClosurePackageNode; 2] = [
+        |cg|::ClosurePackageNode {
+            key_hash: 10u64,
+            resolution_hash: 100u64,
+            edge_start: 0u64,
+            edge_end: 2u64
+        },
+        |cg|::ClosurePackageNode {
+            key_hash: 20u64,
+            resolution_hash: 200u64,
+            edge_start: 2u64,
+            edge_end: 2u64
+        }
+    ];
+    let dup_alias_res: |cg|::ClosureValidationResult = |cg|::validate_closure_graph(
+        |cg|::ROLE_PACKAGE,
+        10u64,
+        @dup_alias_nodes[..],
+        @dup_alias_edges[..],
+        @mutable bufs.walk_ws,
+        @mutable bufs.cycle_out[..]
+    );
+    assert_true(dup_alias_res.status == |cg|::CLOSURE_ERR_DUPLICATE_ALIAS);
+
+    // Unreachable package 50 rejected by both canonical walk and closure validation.
+    let unreach_pkgs: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    assert_true(|cg|::validate_canonical_subject_walk(@unreach_pkgs[..], @edges[..], 0u64, @mutable bufs.walk_ws) == |cg|::WALK_ERR_UNREACHABLE);
+
+    // Cycle: 10 -> 20 -> 30 -> 20. Both walk and closure validation reject; closure reports [20, 30, 20].
+    let cyc_pkgs: [u64; 3] = [10u64, 20u64, 30u64];
+    let cyc_edges: [|cg|::ClosureEdge; 3] = [
+        |cg|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 1u64,
+            target_key: 20u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 20u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 2u64,
+            target_key: 30u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 30u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 3u64,
+            target_key: 20u64
+        }
+    ];
+    assert_true(|cg|::validate_canonical_subject_walk(@cyc_pkgs[..], @cyc_edges[..], 0u64, @mutable bufs.walk_ws) == |cg|::WALK_ERR_CYCLE);
+
+    let cyc_nodes: [|cg|::ClosurePackageNode; 3] = [
+        |cg|::ClosurePackageNode {
+            key_hash: 10u64,
+            resolution_hash: 100u64,
+            edge_start: 0u64,
+            edge_end: 1u64
+        },
+        |cg|::ClosurePackageNode {
+            key_hash: 20u64,
+            resolution_hash: 200u64,
+            edge_start: 1u64,
+            edge_end: 2u64
+        },
+        |cg|::ClosurePackageNode {
+            key_hash: 30u64,
+            resolution_hash: 300u64,
+            edge_start: 2u64,
+            edge_end: 3u64
+        }
+    ];
+    let cyc_res: |cg|::ClosureValidationResult = |cg|::validate_closure_graph(
+        |cg|::ROLE_PACKAGE,
+        10u64,
+        @cyc_nodes[..],
+        @cyc_edges[..],
+        @mutable bufs.walk_ws,
+        @mutable bufs.cycle_out[..]
+    );
+    assert_true(cyc_res.status == |cg|::CLOSURE_ERR_CYCLE && cyc_res.cycle_len == 3u64);
+    assert_true(bufs.cycle_out[0] == 20u64 && bufs.cycle_out[1] == 30u64 && bufs.cycle_out[2] == 20u64);
+}
+
+public machine test_shortest_paths_and_dependency_first_order(
+    bufs: @mutable PackageManagerTestBufs
+)
+    satisfies PackageManagerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Packages: [10, 20, 30, 40, 50]
+    // Authored edges (grouped by requester):
+    //   0: 10 -> 30
+    //   1: 10 -> 20
+    //   2: 20 -> 40
+    //   3: 30 -> 40
+    //   4: 30 -> 50
+    //   5: 40 -> 50
+    let pkgs: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let edges: [|cg|::ClosureEdge; 6] = [
+        |cg|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 1u64,
+            target_key: 30u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 1u64,
+            alias_hash: 2u64,
+            target_key: 20u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 20u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 3u64,
+            target_key: 40u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 30u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 4u64,
+            target_key: 40u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 30u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 1u64,
+            alias_hash: 5u64,
+            target_key: 50u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 40u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 6u64,
+            target_key: 50u64
+        }
+    ];
+    let build_st: u8 = |cg|::build_shortest_paths(@pkgs[..], @edges[..], 0u64, @mutable bufs.path_tree);
+    assert_true(build_st == |cg|::WALK_OK);
+
+    // Root path has 0 steps.
+    let root_path: |cg|::PathResult = |cg|::reconstruct_dependency_path(@bufs.path_tree, 0u64, 8u64, @mutable bufs.path_edges[..]);
+    assert_true(root_path.status == |cg|::PATH_OK && root_path.step_count == 0u64);
+
+    // Shortest path to 50 is 10 -> 30 -> 50 (edges [0, 4]).
+    let p50: |cg|::PathResult = |cg|::reconstruct_dependency_path(@bufs.path_tree, 4u64, 8u64, @mutable bufs.path_edges[..]);
+    assert_true(p50.status == |cg|::PATH_OK && p50.step_count == 2u64);
+    assert_true(bufs.path_edges[0] == 0u64 && bufs.path_edges[1] == 4u64);
+
+    // Shortest path to 40 breaks ties by authored edge order: 10 -> 30 -> 40 (edges [0, 3]).
+    let p40: |cg|::PathResult = |cg|::reconstruct_dependency_path(@bufs.path_tree, 3u64, 8u64, @mutable bufs.path_edges[..]);
+    assert_true(p40.status == |cg|::PATH_OK && p40.step_count == 2u64);
+    assert_true(bufs.path_edges[0] == 0u64 && bufs.path_edges[1] == 3u64);
+
+    // Tight step limit refuses path to 50.
+    let lim_res: |cg|::PathResult = |cg|::reconstruct_dependency_path(@bufs.path_tree, 4u64, 1u64, @mutable bufs.path_edges[..]);
+    assert_true(lim_res.status == |cg|::PATH_ERR_LIMIT);
+
+    // Dependency-first order visits 10's children in ascending key order (20 before 30):
+    //   20 -> 40 -> 50 => emits [50, 40, 20], then 30 (40 and 50 already visited) => [30], then 10.
+    let ord: |cg|::OrderResult = |cg|::compute_dependency_first_order(@pkgs[..], @edges[..], 0u64, @mutable bufs.order_ws, @mutable bufs.order_out[..]);
+    assert_true(ord.status == |cg|::ORDER_OK && ord.count == 5u64);
+    assert_true(bufs.order_out[0] == 50u64 && bufs.order_out[1] == 40u64 && bufs.order_out[2] == 20u64 && bufs.order_out[3] == 30u64 && bufs.order_out[4] == 10u64);
 }
