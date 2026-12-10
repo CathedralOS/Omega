@@ -1430,3 +1430,95 @@ machine lower_wave8b_contracts_and_indexing(
 {
     require_true(test_wave8b_contracts_and_indexing(ts, prog, mono, ir));
 }
+
+machine lower_signed_slice_length_contract(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let bounded: [u8; 176] = "machine read(items: @[u8], idx: i32) -> u8 requires idx < items.length && 0 <= idx { items[idx] } machine caller() -> u8 { let items: [u8; 2] = [7, 9]; read(@items[..], 1i32) }";
+    let missing_lower: [u8; 85] = "machine read(items: @[u8], idx: i32) -> u8 requires idx < items.length { items[idx] }";
+    let inclusive_upper: [u8; 98] = "machine read(items: @[u8], idx: i32) -> u8 requires idx <= items.length && 0 <= idx { items[idx] }";
+    require_true(|index|::scan_file(@bounded[..], ts, prog) && lower_plain(@bounded[..], prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(lower_plain(@bounded[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(@missing_lower[..], ts, prog) && lower_plain(@missing_lower[..], prog, mono, 1, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(|index|::scan_file(@inclusive_upper[..], ts, prog) && lower_plain(@inclusive_upper[..], prog, mono, 1, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+}
+
+machine lower_borrowed_field_contract_carrier(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 294] = "data Counter [copy] { value: u64; } machine set_value(slot: @mutable u64) ensures $slot == 4294967296u64 { $slot = 4294967296u64; } machine observed() -> u64 ensures result == 4294967296u64 { mutable counter: Counter = Counter { value: 0u64 }; set_value(@mutable counter.value); counter.value }";
+    let invalid: [u8; 294] = "data Counter [copy] { value: u64; } machine set_value(slot: @mutable u64) ensures $slot == 4294967296u64 { $slot = 4294967296u64; } machine observed() -> u64 ensures result == 4294967297u64 { mutable counter: Counter = Counter { value: 0u64 }; set_value(@mutable counter.value); counter.value }";
+    require_true(|index|::scan_file(@valid[..], ts, prog) && lower_plain(@valid[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(lower_plain(@valid[..], prog, mono, 3, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(@invalid[..], ts, prog) && lower_plain(@invalid[..], prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+}
+
+machine lower_mutable_sum_argument_case_contract(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 335] = "data Cell [copy] { case Empty; case Full(value: u64); } machine requires_full(slot: @mutable Cell) -> u64 requires slot in Cell::Full { 7 } machine forward(slot: @mutable Cell) -> u64 requires slot in Cell::Full { requires_full(slot) } machine caller() -> u64 { mutable cell: Cell = Cell::Full { value: 7u64 }; forward(@mutable cell) }";
+    let wrong_argument: [u8; 320] = "data Cell [copy] { case Empty; case Full(value: u64); } machine requires_full(slot: @mutable Cell) -> u64 requires slot in Cell::Full { 7 } machine forward(slot: @mutable Cell) -> u64 requires slot in Cell::Full { requires_full(slot) } machine caller() -> u64 { mutable cell: Cell = Cell::Empty; forward(@mutable cell) }";
+    let wrong_forwarding: [u8; 336] = "data Cell [copy] { case Empty; case Full(value: u64); } machine requires_full(slot: @mutable Cell) -> u64 requires slot in Cell::Full { 7 } machine forward(slot: @mutable Cell) -> u64 requires slot in Cell::Empty { requires_full(slot) } machine caller() -> u64 { mutable cell: Cell = Cell::Full { value: 7u64 }; forward(@mutable cell) }";
+
+    require_true(|index|::scan_file(@valid[..], ts, prog) && lower_plain(@valid[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(lower_plain(@valid[..], prog, mono, 3, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(lower_plain(@valid[..], prog, mono, 4, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(@wrong_argument[..], ts, prog) && lower_plain(@wrong_argument[..], prog, mono, 4, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(|index|::scan_file(@wrong_forwarding[..], ts, prog) && lower_plain(@wrong_forwarding[..], prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+}
