@@ -1,0 +1,816 @@
+// 1:1 port of copy_and_extension_rewrites/copy_removal/{copy_removal.rs, admission.rs}.
+
+public const COPY_OK: u8 = 0u8;
+public const COPY_ERR_SOURCE_MISMATCH: u8 = 1u8;
+public const COPY_ERR_UNSUPPORTED_INSTRUCTION: u8 = 2u8;
+public const COPY_ERR_UNSUPPORTED_REGISTER: u8 = 3u8;
+public const COPY_ERR_UNSUPPORTED_USE: u8 = 4u8;
+public const COPY_ERR_CONSTRAINT_MISMATCH: u8 = 5u8;
+public const COPY_ERR_WORK_BUDGET_EXCEEDED: u8 = 6u8;
+public const COPY_ERR_IDENTITY_OVERFLOW: u8 = 7u8;
+
+public const ACCESS_USE: u8 = 0u8;
+public const ACCESS_DEF: u8 = 1u8;
+public const ACCESS_USE_DEF: u8 = 2u8;
+
+public const KIND_OTHER: u8 = 0u8;
+public const KIND_COPY_I64: u8 = 1u8;
+
+public const ORIGIN_OTHER: u8 = 0u8;
+public const ORIGIN_INSTRUCTION_RESULT: u8 = 1u8;
+public const ORIGIN_INSTRUCTION_SCRATCH: u8 = 2u8;
+public const ORIGIN_SPILL_ADDRESS: u8 = 3u8;
+
+public const NO_ID: u32 = 4294967295u32;
+
+public data VirtualRegister [copy] {
+    id: u32;
+    origin_kind: u8;
+    origin_instruction: u32;
+    origin_operand: u16;
+    origin_subject_vreg: u32;
+    has_entry_fixed_view: bool;
+    entry_fixed_view: u16;
+    scalar_type: u16;
+    reg_class: u16;
+}
+
+public data SelectedOperand [copy] {
+    operand: u16;
+    virtual_register: u32;
+    access: u8;
+    reg_class: u16;
+    has_fixed_view: bool;
+    fixed_view: u16;
+    has_tied_to: bool;
+    tied_to: u16;
+    early_clobber: bool;
+}
+
+public data SelectedInstruction [copy] {
+    id: u32;
+    kind: u8;
+    block_index: u32;
+    position: u32;
+    is_terminator: bool;
+    operands_start: u32;
+    operands_len: u32;
+    is_call: bool;
+    is_memory_access: bool;
+    is_normalized_foreign_call: bool;
+    has_local_spill_slot: bool;
+    local_spill_vreg: u32;
+    constraint_matches_copy: bool;
+    constraint_use_class: u16;
+    constraint_def_class: u16;
+}
+
+public data SuccessorBinding [copy] {
+    block_index: u32;
+    argument_vreg: u32;
+    parameter_vreg: u32;
+    has_argument: bool;
+    has_parameter: bool;
+    has_local_spill_vreg: bool;
+    local_spill_vreg: u32;
+}
+
+public data CopyUse [copy] {
+    inst_index: u64;
+    operand_index: u64;
+}
+
+public data CopyRemovalAdmission [copy] {
+    status: u8;
+    copy_inst_index: u64;
+    copy_block_index: u32;
+    copy_position: u32;
+    input_vreg: u32;
+    output_vreg: u32;
+    output_vreg_index: u64;
+    uses_len: u64;
+    measured_steps: u64;
+}
+
+machine find_inst_by_id(
+    insts: @[SelectedInstruction],
+    inst_id: u32,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= insts.length {
+        true -> insts.length,
+        _ -> {
+            let inst: SelectedInstruction = insts[idx];
+            transition !inst.is_terminator && inst.id == inst_id {
+                true -> idx,
+                _ -> find_inst_by_id(insts, inst_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_vreg_by_id(
+    vregs: @[VirtualRegister],
+    vreg_id: u32,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= vregs.length {
+        true -> vregs.length,
+        _ -> {
+            transition vregs[idx].id == vreg_id {
+                true -> idx,
+                _ -> find_vreg_by_id(vregs, vreg_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine other_origin_mentions(
+    vregs: @[VirtualRegister],
+    skip_index: u64,
+    copy_id: u32,
+    output_vreg: u32,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition idx >= vregs.length {
+        true -> false,
+        _ -> {
+            let r: VirtualRegister = vregs[idx];
+            let hit: bool = idx != skip_index && ((r.origin_kind == ORIGIN_INSTRUCTION_RESULT || r.origin_kind == ORIGIN_INSTRUCTION_SCRATCH)
+                && r.origin_instruction == copy_id || r.origin_kind == ORIGIN_SPILL_ADDRESS && (r.origin_instruction == copy_id || r.origin_subject_vreg == output_vreg));
+            transition hit {
+                true -> true,
+                _ -> other_origin_mentions(vregs, skip_index, copy_id, output_vreg, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine any_spill_slot_mentions(
+    slots: @[u32],
+    vreg: u32,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition idx >= slots.length {
+        true -> false,
+        _ -> {
+            transition slots[idx] == vreg {
+                true -> true,
+                _ -> any_spill_slot_mentions(slots, vreg, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine any_successor_mentions(
+    bindings: @[SuccessorBinding],
+    vreg: u32,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition idx >= bindings.length {
+        true -> false,
+        _ -> {
+            let b: SuccessorBinding = bindings[idx];
+            let hit: bool = (b.has_argument && b.argument_vreg == vreg) || (b.has_parameter && b.parameter_vreg == vreg) || (b.has_local_spill_vreg
+                && b.local_spill_vreg == vreg);
+            transition hit {
+                true -> true,
+                _ -> any_successor_mentions(bindings, vreg, idx + 1u64)
+            }
+        }
+    }
+}
+
+data CollectUsesResult [copy] {
+    ok: bool;
+    uses_len: u64;
+    last_position: u32;
+}
+
+machine scan_inst_operands_for_output(
+    operands: @[SelectedOperand],
+    op_end: u64,
+    op_idx: u64,
+    inst_idx: u64,
+    same_block: bool,
+    after_copy: bool,
+    inst_pos: u32,
+    output_vreg: u32,
+    input_class: u16,
+    out_uses: @mutable [CopyUse],
+    uses_len: u64,
+    last_pos: u32
+) -> CollectUsesResult
+    requires op_end <= operands.length
+    terminates?
+{
+    transition op_idx >= op_end {
+        true -> CollectUsesResult { ok: true, uses_len: uses_len, last_position: last_pos },
+        _ -> {
+            let op: SelectedOperand = operands[op_idx];
+            transition op.virtual_register != output_vreg {
+                true ->
+                    scan_inst_operands_for_output(
+                        operands,
+                        op_end,
+                        op_idx + 1u64,
+                        inst_idx,
+                        same_block,
+                        after_copy,
+                        inst_pos,
+                        output_vreg,
+                        input_class,
+                        out_uses,
+                        uses_len,
+                        last_pos
+                    ),
+                _ -> {
+                    let valid: bool = same_block && after_copy && op.access == ACCESS_USE && !op.has_fixed_view && !op.has_tied_to && !op.early_clobber
+                        && op.reg_class == input_class;
+                    transition !valid || uses_len >= out_uses.length {
+                        true -> CollectUsesResult { ok: false, uses_len: uses_len, last_position: last_pos },
+                        _ -> {
+                            out_uses[uses_len] = CopyUse { inst_index: inst_idx, operand_index: op_idx };
+                            let next_last: u32 = max_u32(last_pos, inst_pos);
+                            scan_inst_operands_for_output(
+                                operands,
+                                op_end,
+                                op_idx + 1u64,
+                                inst_idx,
+                                same_block,
+                                after_copy,
+                                inst_pos,
+                                output_vreg,
+                                input_class,
+                                out_uses,
+                                uses_len + 1u64,
+                                next_last
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine max_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    transition a >= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+machine collect_copy_uses(
+    insts: @[SelectedInstruction],
+    operands: @[SelectedOperand],
+    copy_inst_id: u32,
+    copy_block_index: u32,
+    copy_position: u32,
+    output_vreg: u32,
+    input_class: u16,
+    idx: u64,
+    out_uses: @mutable [CopyUse],
+    uses_len: u64,
+    last_pos: u32
+) -> CollectUsesResult
+    terminates?
+{
+    transition idx >= insts.length {
+        true -> CollectUsesResult { ok: true, uses_len: uses_len, last_position: last_pos },
+        _ -> {
+            let inst: SelectedInstruction = insts[idx];
+            transition inst.has_local_spill_slot && inst.local_spill_vreg == output_vreg {
+                true -> CollectUsesResult { ok: false, uses_len: uses_len, last_position: last_pos },
+                _ -> {
+                    transition inst.id == copy_inst_id {
+                        true ->
+                            collect_copy_uses(
+                                insts,
+                                operands,
+                                copy_inst_id,
+                                copy_block_index,
+                                copy_position,
+                                output_vreg,
+                                input_class,
+                                idx + 1u64,
+                                out_uses,
+                                uses_len,
+                                last_pos
+                            ),
+                        _ -> {
+                            let start: u64 = inst.operands_start as u64;
+                            let len: u64 = inst.operands_len as u64;
+                            transition start > operands.length || len > operands.length - start {
+                                true -> CollectUsesResult { ok: false, uses_len: uses_len, last_position: last_pos },
+                                _ -> {
+                                    let res: CollectUsesResult = scan_inst_operands_for_output(
+                                        operands,
+                                        start + len,
+                                        start,
+                                        idx,
+                                        inst.block_index == copy_block_index,
+                                        inst.position > copy_position,
+                                        inst.position,
+                                        output_vreg,
+                                        input_class,
+                                        out_uses,
+                                        uses_len,
+                                        last_pos
+                                    );
+                                    transition !res.ok {
+                                        true -> res,
+                                        _ ->
+                                            collect_copy_uses(
+                                                insts,
+                                                operands,
+                                                copy_inst_id,
+                                                copy_block_index,
+                                                copy_position,
+                                                output_vreg,
+                                                input_class,
+                                                idx + 1u64,
+                                                out_uses,
+                                                res.uses_len,
+                                                res.last_position
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine operand_redefines_vreg(
+    operands: @[SelectedOperand],
+    op_end: u64,
+    op_idx: u64,
+    vreg: u32
+) -> bool
+    requires op_end <= operands.length
+    terminates?
+{
+    transition op_idx >= op_end {
+        true -> false,
+        _ -> {
+            let op: SelectedOperand = operands[op_idx];
+            transition op.access != ACCESS_USE && op.virtual_register == vreg {
+                true -> true,
+                _ -> operand_redefines_vreg(operands, op_end, op_idx + 1u64, vreg)
+            }
+        }
+    }
+}
+
+machine intervening_redefinition(
+    insts: @[SelectedInstruction],
+    operands: @[SelectedOperand],
+    block_index: u32,
+    after_pos: u32,
+    before_pos: u32,
+    vreg: u32,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition idx >= insts.length {
+        true -> false,
+        _ -> {
+            let inst: SelectedInstruction = insts[idx];
+            let in_window: bool = inst.block_index == block_index && !inst.is_terminator && inst.position > after_pos && inst.position < before_pos;
+            transition !in_window {
+                true -> intervening_redefinition(insts, operands, block_index, after_pos, before_pos, vreg, idx + 1u64),
+                _ -> {
+                    let start: u64 = inst.operands_start as u64;
+                    let len: u64 = inst.operands_len as u64;
+                    transition start > operands.length || len > operands.length - start {
+                        true -> true,
+                        _ -> {
+                            transition operand_redefines_vreg(operands, start + len, start, vreg) {
+                                true -> true,
+                                _ -> intervening_redefinition(insts, operands, block_index, after_pos, before_pos, vreg, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> CheckedU64 {
+    transition a > 18446744073709551615u64 - b {
+        true -> CheckedU64 { ok: false, value: 0u64 },
+        _ -> CheckedU64 { ok: true, value: a + b }
+    }
+}
+
+machine checked_add5_u64(
+    a: u64,
+    b: u64,
+    c: u64,
+    d: u64,
+    e: u64
+) -> CheckedU64 {
+    let s1: CheckedU64 = checked_add_u64(a, b);
+    transition !s1.ok {
+        true -> s1,
+        _ -> {
+            let s2: CheckedU64 = checked_add_u64(s1.value, c);
+            transition !s2.ok {
+                true -> s2,
+                _ -> {
+                    let s3: CheckedU64 = checked_add_u64(s2.value, d);
+                    transition !s3.ok {
+                        true -> s3,
+                        _ -> checked_add_u64(s3.value, e)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_err(
+    code: u8
+) -> CopyRemovalAdmission {
+    CopyRemovalAdmission {
+        status: code,
+        copy_inst_index: 0u64,
+        copy_block_index: 0u32,
+        copy_position: 0u32,
+        input_vreg: 0u32,
+        output_vreg: 0u32,
+        output_vreg_index: 0u64,
+        uses_len: 0u64,
+        measured_steps: 0u64
+    }
+}
+
+public machine admit_copy_removal(
+    insts: @[SelectedInstruction],
+    operands: @[SelectedOperand],
+    vregs: @[VirtualRegister],
+    spill_slots: @[u32],
+    successor_bindings: @[SuccessorBinding],
+    copy_id: u32,
+    base_scan_steps: u64,
+    budget_limit: u64,
+    out_uses: @mutable [CopyUse]
+) -> CopyRemovalAdmission
+    terminates?
+{
+    let copy_idx: u64 = find_inst_by_id(insts, copy_id, 0u64);
+    transition copy_idx >= insts.length {
+        true -> copy_err(COPY_ERR_SOURCE_MISMATCH),
+        _ -> {
+            let copy_inst: SelectedInstruction = insts[copy_idx];
+            transition copy_inst.kind != KIND_COPY_I64 || copy_inst.operands_len != 2u32 {
+                true -> copy_err(COPY_ERR_UNSUPPORTED_INSTRUCTION),
+                _ -> {
+                    let start: u64 = copy_inst.operands_start as u64;
+                    transition operands.length < 2u64 || start > operands.length - 2u64 {
+                        true -> copy_err(COPY_ERR_UNSUPPORTED_INSTRUCTION),
+                        _ -> {
+                            let in_op: SelectedOperand = operands[start];
+                            let out_op: SelectedOperand = operands[start + 1u64];
+                            let pair_ok: bool = in_op.operand == 0u16 && in_op.access == ACCESS_USE && !in_op.has_fixed_view && !in_op.has_tied_to
+                                && !in_op.early_clobber && out_op.operand == 1u16 && out_op.access == ACCESS_DEF && !out_op.has_fixed_view && !out_op.has_tied_to
+                                && !out_op.early_clobber;
+                            transition !pair_ok {
+                                true -> copy_err(COPY_ERR_UNSUPPORTED_INSTRUCTION),
+                                _ ->
+                                    admit_copy_after_pair(
+                                        insts,
+                                        operands,
+                                        vregs,
+                                        spill_slots,
+                                        successor_bindings,
+                                        copy_idx,
+                                        copy_inst,
+                                        in_op.virtual_register,
+                                        out_op.virtual_register,
+                                        base_scan_steps,
+                                        budget_limit,
+                                        out_uses
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine admit_copy_after_pair(
+    insts: @[SelectedInstruction],
+    operands: @[SelectedOperand],
+    vregs: @[VirtualRegister],
+    spill_slots: @[u32],
+    successor_bindings: @[SuccessorBinding],
+    copy_idx: u64,
+    copy_inst: SelectedInstruction,
+    input_vreg: u32,
+    output_vreg: u32,
+    base_scan_steps: u64,
+    budget_limit: u64,
+    out_uses: @mutable [CopyUse]
+) -> CopyRemovalAdmission
+    terminates?
+{
+    transition input_vreg == output_vreg {
+        true -> copy_err(COPY_ERR_UNSUPPORTED_REGISTER),
+        _ -> {
+            let out_reg_idx: u64 = find_vreg_by_id(vregs, output_vreg, 0u64);
+            let in_reg_idx: u64 = find_vreg_by_id(vregs, input_vreg, 0u64);
+            transition out_reg_idx >= vregs.length || in_reg_idx >= vregs.length {
+                true -> copy_err(COPY_ERR_UNSUPPORTED_REGISTER),
+                _ -> {
+                    let out_reg: VirtualRegister = vregs[out_reg_idx];
+                    let in_reg: VirtualRegister = vregs[in_reg_idx];
+                    let copy_defined: bool = (out_reg.origin_kind == ORIGIN_INSTRUCTION_RESULT && out_reg.origin_instruction == copy_inst.id)
+                        || (out_reg.origin_kind == ORIGIN_INSTRUCTION_SCRATCH && out_reg.origin_instruction == copy_inst.id && out_reg.origin_operand == 1u16);
+                    let reg_ok: bool = copy_defined && !out_reg.has_entry_fixed_view && out_reg.scalar_type == in_reg.scalar_type && out_reg.reg_class == in_reg.reg_class;
+                    transition !reg_ok {
+                        true -> copy_err(COPY_ERR_UNSUPPORTED_REGISTER),
+                        _ -> {
+                            let constraint_ok: bool = copy_inst.constraint_matches_copy && copy_inst.constraint_use_class == in_reg.reg_class
+                                && copy_inst.constraint_def_class == out_reg.reg_class;
+                            transition !constraint_ok {
+                                true -> copy_err(COPY_ERR_CONSTRAINT_MISMATCH),
+                                _ -> {
+                                    let forbidden_inst: bool = copy_inst.is_call || copy_inst.is_memory_access || copy_inst.is_normalized_foreign_call;
+                                    transition forbidden_inst {
+                                        true -> copy_err(COPY_ERR_UNSUPPORTED_INSTRUCTION),
+                                        _ ->
+                                            admit_copy_uses_and_budget(
+                                                insts,
+                                                operands,
+                                                vregs,
+                                                spill_slots,
+                                                successor_bindings,
+                                                copy_idx,
+                                                copy_inst,
+                                                input_vreg,
+                                                output_vreg,
+                                                out_reg_idx,
+                                                in_reg.reg_class,
+                                                base_scan_steps,
+                                                budget_limit,
+                                                out_uses
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine admit_copy_uses_and_budget(
+    insts: @[SelectedInstruction],
+    operands: @[SelectedOperand],
+    vregs: @[VirtualRegister],
+    spill_slots: @[u32],
+    successor_bindings: @[SuccessorBinding],
+    copy_idx: u64,
+    copy_inst: SelectedInstruction,
+    input_vreg: u32,
+    output_vreg: u32,
+    out_reg_idx: u64,
+    input_class: u16,
+    base_scan_steps: u64,
+    budget_limit: u64,
+    out_uses: @mutable [CopyUse]
+) -> CopyRemovalAdmission
+    terminates?
+{
+    let forbidden_mention: bool = any_spill_slot_mentions(spill_slots, output_vreg, 0u64) || other_origin_mentions(
+        vregs,
+        out_reg_idx,
+        copy_inst.id,
+        output_vreg,
+        0u64
+    ) || any_successor_mentions(successor_bindings, output_vreg, 0u64);
+    transition forbidden_mention {
+        true -> copy_err(COPY_ERR_UNSUPPORTED_USE),
+        _ -> {
+            let collected: CollectUsesResult = collect_copy_uses(
+                insts,
+                operands,
+                copy_inst.id,
+                copy_inst.block_index,
+                copy_inst.position,
+                output_vreg,
+                input_class,
+                0u64,
+                out_uses,
+                0u64,
+                0u32
+            );
+            transition !collected.ok || collected.uses_len == 0u64 {
+                true -> copy_err(COPY_ERR_UNSUPPORTED_USE),
+                _ -> {
+                    let clobbered: bool = intervening_redefinition(
+                        insts,
+                        operands,
+                        copy_inst.block_index,
+                        copy_inst.position,
+                        collected.last_position,
+                        input_vreg,
+                        0u64
+                    );
+                    transition clobbered {
+                        true -> copy_err(COPY_ERR_UNSUPPORTED_USE),
+                        _ -> {
+                            let total_checked: CheckedU64 = checked_add5_u64(
+                                base_scan_steps,
+                                insts.length,
+                                successor_bindings.length,
+                                vregs.length,
+                                spill_slots.length
+                            );
+                            transition !total_checked.ok {
+                                true -> copy_err(COPY_ERR_IDENTITY_OVERFLOW),
+                                _ -> {
+                                    transition total_checked.value > budget_limit {
+                                        true -> copy_err(COPY_ERR_WORK_BUDGET_EXCEEDED),
+                                        _ ->
+                                            CopyRemovalAdmission {
+                                                status: COPY_OK,
+                                                copy_inst_index: copy_idx,
+                                                copy_block_index: copy_inst.block_index,
+                                                copy_position: copy_inst.position,
+                                                input_vreg: input_vreg,
+                                                output_vreg: output_vreg,
+                                                output_vreg_index: out_reg_idx,
+                                                uses_len: collected.uses_len,
+                                                measured_steps: total_checked.value
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data LowerRegResult [copy] {
+    ok: bool;
+    value: u32;
+}
+
+public machine lower_register(
+    id: u32,
+    removed: u32
+) -> LowerRegResult {
+    transition id == removed {
+        true -> LowerRegResult { ok: false, value: 0u32 },
+        _ -> {
+            transition id > removed {
+                true -> LowerRegResult { ok: true, value: id - 1u32 },
+                _ -> LowerRegResult { ok: true, value: id }
+            }
+        }
+    }
+}
+
+machine rewrite_copy_uses_loop(
+    uses: @[CopyUse],
+    uses_len: u64,
+    input_vreg: u32,
+    operands: @mutable [SelectedOperand],
+    idx: u64
+) -> bool
+    requires uses_len <= uses.length
+    terminates?
+{
+    transition idx >= uses_len {
+        true -> true,
+        _ -> {
+            let op_idx: u64 = uses[idx].operand_index;
+            transition op_idx >= operands.length {
+                true -> false,
+                _ -> {
+                    operands[op_idx].virtual_register = input_vreg;
+                    rewrite_copy_uses_loop(uses, uses_len, input_vreg, operands, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine redensify_operands_loop(
+    operands: @mutable [SelectedOperand],
+    skip_start: u64,
+    skip_end: u64,
+    removed: u32,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition idx >= operands.length {
+        true -> true,
+        _ -> {
+            transition idx >= skip_start && idx < skip_end {
+                true -> redensify_operands_loop(operands, skip_start, skip_end, removed, idx + 1u64),
+                _ -> {
+                    let lr: LowerRegResult = lower_register(operands[idx].virtual_register, removed);
+                    transition !lr.ok {
+                        true -> false,
+                        _ -> {
+                            operands[idx].virtual_register = lr.value;
+                            redensify_operands_loop(operands, skip_start, skip_end, removed, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine redensify_slots_loop(
+    slots: @mutable [u32],
+    removed: u32,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition idx >= slots.length {
+        true -> true,
+        _ -> {
+            let lr: LowerRegResult = lower_register(slots[idx], removed);
+            transition !lr.ok {
+                true -> false,
+                _ -> {
+                    slots[idx] = lr.value;
+                    redensify_slots_loop(slots, removed, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine apply_copy_removal(
+    admitted: CopyRemovalAdmission,
+    uses: @[CopyUse],
+    copy_op_start: u32,
+    copy_op_len: u32,
+    operands: @mutable [SelectedOperand],
+    spill_slots: @mutable [u32]
+) -> u8
+    terminates?
+{
+    let ulen: u64 = admitted.uses_len;
+    transition admitted.status != COPY_OK || ulen > uses.length {
+        true -> COPY_ERR_SOURCE_MISMATCH,
+        _ -> {
+            let rw_ok: bool = rewrite_copy_uses_loop(uses, ulen, admitted.input_vreg, operands, 0u64);
+            transition !rw_ok {
+                true -> COPY_ERR_SOURCE_MISMATCH,
+                _ -> {
+                    let s_start: u64 = copy_op_start as u64;
+                    let s_end: u64 = s_start + (copy_op_len as u64);
+                    let ops_ok: bool = redensify_operands_loop(operands, s_start, s_end, admitted.output_vreg, 0u64);
+                    let slots_ok: bool = redensify_slots_loop(spill_slots, admitted.output_vreg, 0u64);
+                    transition ops_ok && slots_ok {
+                        true -> COPY_OK,
+                        _ -> COPY_ERR_SOURCE_MISMATCH
+                    }
+                }
+            }
+        }
+    }
+}

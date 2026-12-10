@@ -266,13 +266,7 @@ pub(crate) fn admit<'source>(
         return Err(CopyRemovalError::UnsupportedUse);
     }
     let last = uses.last().map(|site| site.position).unwrap_or(0);
-    for (position, instruction) in block_instructions(block).enumerate() {
-        if position <= copy_index {
-            continue;
-        }
-        if position >= last {
-            break;
-        }
+    for instruction in &block.instructions[copy_index + 1..last] {
         if instruction.operands.iter().any(|operand| {
             operand.access != RegisterOperandAccess::Use && operand.virtual_register == input
         }) {
@@ -380,9 +374,9 @@ fn redensify(
         for instruction in block_instructions_mut(block) {
             lower_selected_instruction(instruction, removed_register)?;
         }
-        for successor in terminator_successors_mut(&mut block.terminator) {
-            lower_successor(successor, removed_register)?;
-        }
+        try_for_each_successor_mut(&mut block.terminator, |successor| {
+            lower_successor(successor, removed_register)
+        })?;
     }
     Ok(())
 }
@@ -398,40 +392,61 @@ fn block_instructions_mut(
         )))
 }
 
-fn terminator_successors_mut(terminator: &mut SelectedTerminator) -> Vec<&mut SelectedSuccessor> {
+fn try_for_each_successor_mut(
+    terminator: &mut SelectedTerminator,
+    mut visit: impl FnMut(&mut SelectedSuccessor) -> Result<(), CopyRemovalError>,
+) -> Result<(), CopyRemovalError> {
     match terminator {
-        SelectedTerminator::Jump { successor, .. } => vec![successor],
+        SelectedTerminator::Jump { successor, .. } => visit(successor),
         SelectedTerminator::ConditionalBranch {
             when_nonzero,
             when_zero,
             ..
-        } => vec![when_nonzero, when_zero],
+        } => {
+            visit(when_nonzero)?;
+            visit(when_zero)
+        }
         SelectedTerminator::ConditionalBranchZero {
             when_zero,
             when_nonzero,
             ..
-        } => vec![when_zero, when_nonzero],
+        } => {
+            visit(when_zero)?;
+            visit(when_nonzero)
+        }
         selected_instructions::conditional_branch_less_pair_pattern!(
             when_less,
             when_not_less,
             ..
-        ) => vec![when_less, when_not_less],
+        ) => {
+            visit(when_less)?;
+            visit(when_not_less)
+        }
         selected_instructions::conditional_branch_greater_or_equal_pair_pattern!(
             when_not_less,
             when_less,
             ..
-        ) => vec![when_not_less, when_less],
+        ) => {
+            visit(when_not_less)?;
+            visit(when_less)
+        }
         SelectedTerminator::ConditionalBranchU64LessOrEqual {
             when_less_or_equal,
             when_greater,
             ..
-        } => vec![when_less_or_equal, when_greater],
+        } => {
+            visit(when_less_or_equal)?;
+            visit(when_greater)
+        }
         SelectedTerminator::ConditionalBranchU64GreaterThan {
             when_greater,
             when_less_or_equal,
             ..
-        } => vec![when_greater, when_less_or_equal],
-        selected_instructions::terminator_no_successor_pattern!(..) => Vec::new(),
+        } => {
+            visit(when_greater)?;
+            visit(when_less_or_equal)
+        }
+        selected_instructions::terminator_no_successor_pattern!(..) => Ok(()),
     }
 }
 

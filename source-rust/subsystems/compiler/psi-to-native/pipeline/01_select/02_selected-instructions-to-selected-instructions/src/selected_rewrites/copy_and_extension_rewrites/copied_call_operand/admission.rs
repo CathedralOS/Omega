@@ -174,26 +174,34 @@ pub(crate) fn admit<'source>(
     }) {
         return Err(CopiedCallOperandError::UnsupportedUse);
     }
-    let mut source_views = std::collections::BTreeSet::new();
+    let mut single_view = source_register.entry_fixed_view;
+    let mut observe_view = |view: Option<_>| -> bool {
+        let Some(view) = view else {
+            return true;
+        };
+        match single_view {
+            None => {
+                single_view = Some(view);
+                true
+            }
+            Some(existing) => existing == view,
+        }
+    };
     for operand in consumer.operands.iter().filter(|operand| {
         operand.access == RegisterOperandAccess::Use && operand.virtual_register == destination
     }) {
-        source_views.extend(operand.fixed_view);
-    }
-    source_views.extend(source_register.entry_fixed_view);
-    for block in &function.blocks {
-        for instruction in block_instructions(block) {
-            source_views.extend(
-                instruction
-                    .operands
-                    .iter()
-                    .filter(|operand| operand.virtual_register == copied_source)
-                    .filter_map(|operand| operand.fixed_view),
-            );
+        if !observe_view(operand.fixed_view) {
+            return Err(CopiedCallOperandError::UnsupportedUse);
         }
     }
-    if source_views.len() > 1 {
-        return Err(CopiedCallOperandError::UnsupportedUse);
+    for block in &function.blocks {
+        for instruction in block_instructions(block) {
+            for operand in &instruction.operands {
+                if operand.virtual_register == copied_source && !observe_view(operand.fixed_view) {
+                    return Err(CopiedCallOperandError::UnsupportedUse);
+                }
+            }
+        }
     }
     for instruction in &function.blocks[block_index].instructions[producer_index + 1..position] {
         if instruction.operands.iter().any(|operand| {
@@ -256,19 +264,16 @@ fn pinned_view_written_by_call(
             .flatten()
             .copied()
     };
-    let written: std::collections::BTreeSet<_> = call
-        .clobbers
-        .iter()
-        .chain(&call.implicit_defs)
-        .copied()
-        .chain(
-            call.operands
-                .iter()
-                .filter(|operand| operand.access != RegisterOperandAccess::Use)
-                .filter_map(|operand| operand.fixed_view)
-                .flat_map(view_units),
-        )
-        .collect();
+    let unit_written = |unit| {
+        call.clobbers.contains(&unit)
+            || call.implicit_defs.contains(&unit)
+            || call.operands.iter().any(|operand| {
+                operand.access != RegisterOperandAccess::Use
+                    && operand
+                        .fixed_view
+                        .is_some_and(|view| view_units(view).any(|written| written == unit))
+            })
+    };
     call.operands
         .iter()
         .filter(|operand| {
@@ -276,7 +281,7 @@ fn pinned_view_written_by_call(
         })
         .filter_map(|operand| operand.fixed_view)
         .flat_map(view_units)
-        .any(|unit| written.contains(&unit))
+        .any(unit_written)
 }
 
 fn mentioned_after_call(

@@ -1,0 +1,482 @@
+// 1:1 port of copy_and_extension_rewrites/redundant_extension/{redundant_extension.rs, admission.rs}.
+
+use copy_removal.omg as cr;
+
+public const EXT_OK: u8 = 0u8;
+public const EXT_ERR_SOURCE_MISMATCH: u8 = 1u8;
+public const EXT_ERR_UNSUPPORTED_INSTRUCTION: u8 = 2u8;
+public const EXT_ERR_UNSUPPORTED_PRODUCER: u8 = 3u8;
+public const EXT_ERR_UNSUPPORTED_USE: u8 = 4u8;
+public const EXT_ERR_CONSTRAINT_MISMATCH: u8 = 5u8;
+public const EXT_ERR_WORK_BUDGET_EXCEEDED: u8 = 6u8;
+public const EXT_ERR_IDENTITY_OVERFLOW: u8 = 7u8;
+
+// SelectedInstructionKind subset relevant to redundant extension elimination
+public const IK_OTHER: u8 = 0u8;
+public const IK_COPY_I64: u8 = 1u8;
+public const IK_ZERO_EXTEND_U8: u8 = 2u8;
+public const IK_ZERO_EXTEND_U16: u8 = 3u8;
+public const IK_ZERO_EXTEND_U32: u8 = 4u8;
+public const IK_SIGN_EXTEND_I8: u8 = 5u8;
+public const IK_SIGN_EXTEND_I16: u8 = 6u8;
+public const IK_SIGN_EXTEND_I32: u8 = 7u8;
+public const IK_LOAD8: u8 = 8u8;
+public const IK_LOAD8_INDEXED: u8 = 9u8;
+public const IK_LOAD16: u8 = 10u8;
+public const IK_LOAD32: u8 = 11u8;
+public const IK_LOAD_PACKED: u8 = 12u8;
+public const IK_FLOAT32_TO_BITS: u8 = 13u8;
+public const IK_MATERIALIZE_BOOL: u8 = 14u8;
+public const IK_MATERIALIZE_I64: u8 = 15u8;
+
+public const EXT_FORM_NONE: u8 = 0u8;
+public const EXT_FORM_ZERO: u8 = 1u8;
+public const EXT_FORM_SIGN: u8 = 2u8;
+
+public const NORM_NONE: u8 = 0u8;
+public const NORM_ZERO_EXTENDED: u8 = 1u8;
+public const NORM_SIGN_EXTENDED: u8 = 2u8;
+public const NORM_MEANINGFUL_LOW: u8 = 3u8;
+public const NORM_PATTERN: u8 = 4u8;
+
+public data ExtensionForm [copy] {
+    form: u8;
+    width: u8;
+}
+
+public data ProducerNormalization [copy] {
+    kind: u8;
+    width: u8;
+    pattern: u64;
+}
+
+public data ExtInstruction [copy] {
+    id: u32;
+    kind: u8;
+    block_index: u32;
+    position: u32;
+    operands_start: u32;
+    operands_len: u32;
+    is_normalized_foreign_call: bool;
+    packed_width_bytes: u8;
+    literal_pattern: u64;
+    constraint_matches_ext: bool;
+    constraint_use_class: u16;
+    constraint_def_class: u16;
+    has_integer_copy_row: bool;
+}
+
+public data RedundantExtensionAdmission [copy] {
+    status: u8;
+    block_index: u32;
+    extension_index: u64;
+    extension_id: u32;
+    value_vreg: u32;
+    output_vreg: u32;
+    measured_steps: u64;
+}
+
+public machine extension_of_kind(
+    kind: u8
+) -> ExtensionForm {
+    transition kind {
+        2u8 -> ExtensionForm { form: EXT_FORM_ZERO, width: 8u8 },
+        3u8 -> ExtensionForm { form: EXT_FORM_ZERO, width: 16u8 },
+        4u8 -> ExtensionForm { form: EXT_FORM_ZERO, width: 32u8 },
+        5u8 -> ExtensionForm { form: EXT_FORM_SIGN, width: 8u8 },
+        6u8 -> ExtensionForm { form: EXT_FORM_SIGN, width: 16u8 },
+        7u8 -> ExtensionForm { form: EXT_FORM_SIGN, width: 32u8 },
+        _ -> ExtensionForm { form: EXT_FORM_NONE, width: 0u8 }
+    }
+}
+
+public machine producer_normalization(
+    kind: u8,
+    defined_operand: u16,
+    packed_width_bytes: u8,
+    literal_pattern: u64
+) -> ProducerNormalization {
+    transition kind {
+        8u8 -> ProducerNormalization { kind: NORM_ZERO_EXTENDED, width: 8u8, pattern: 0u64 },
+        9u8 -> ProducerNormalization { kind: NORM_ZERO_EXTENDED, width: 8u8, pattern: 0u64 },
+        10u8 -> ProducerNormalization { kind: NORM_ZERO_EXTENDED, width: 16u8, pattern: 0u64 },
+        11u8 -> ProducerNormalization { kind: NORM_ZERO_EXTENDED, width: 32u8, pattern: 0u64 },
+        12u8 -> {
+            transition defined_operand == 1u16 && packed_width_bytes <= 8u8 {
+                true -> ProducerNormalization {
+                        kind: NORM_MEANINGFUL_LOW,
+                        width: packed_width_bytes * 8u8,
+                        pattern: 0u64
+                    },
+                _ -> ProducerNormalization { kind: NORM_NONE, width: 0u8, pattern: 0u64 }
+            }
+        },
+        2u8 -> ProducerNormalization { kind: NORM_ZERO_EXTENDED, width: 8u8, pattern: 0u64 },
+        3u8 -> ProducerNormalization { kind: NORM_ZERO_EXTENDED, width: 16u8, pattern: 0u64 },
+        4u8 -> ProducerNormalization { kind: NORM_MEANINGFUL_LOW, width: 32u8, pattern: 0u64 },
+        5u8 -> ProducerNormalization { kind: NORM_SIGN_EXTENDED, width: 8u8, pattern: 0u64 },
+        6u8 -> ProducerNormalization { kind: NORM_SIGN_EXTENDED, width: 16u8, pattern: 0u64 },
+        7u8 -> ProducerNormalization { kind: NORM_SIGN_EXTENDED, width: 32u8, pattern: 0u64 },
+        13u8 -> ProducerNormalization { kind: NORM_MEANINGFUL_LOW, width: 32u8, pattern: 0u64 },
+        14u8 -> ProducerNormalization { kind: NORM_ZERO_EXTENDED, width: 1u8, pattern: 0u64 },
+        15u8 -> ProducerNormalization { kind: NORM_PATTERN, width: 64u8, pattern: literal_pattern },
+        _ -> ProducerNormalization { kind: NORM_NONE, width: 0u8, pattern: 0u64 }
+    }
+}
+
+machine zero_pattern_fits_width(
+    width: u8,
+    pattern: u64
+) -> bool {
+    transition width {
+        8u8 -> {
+            pattern < 256u64
+        },
+        16u8 -> {
+            pattern < 65536u64
+        },
+        32u8 -> {
+            pattern < 4294967296u64
+        },
+        _ -> false
+    }
+}
+
+machine sign_pattern_fits_width(
+    width: u8,
+    pattern: u64
+) -> bool {
+    transition width {
+        8u8 -> {
+            pattern <= 127u64 || pattern >= 18446744073709551488u64
+        },
+        16u8 -> {
+            pattern <= 32767u64 || pattern >= 18446744073709518848u64
+        },
+        32u8 -> {
+            pattern <= 2147483647u64 || pattern >= 18446744071562067968u64
+        },
+        _ -> false
+    }
+}
+
+public machine extension_is_identity(
+    ext: ExtensionForm,
+    norm: ProducerNormalization
+) -> bool {
+    transition ext.form {
+        1u8 -> {
+            transition norm.kind {
+                1u8 -> {
+                    norm.width <= ext.width
+                },
+                3u8 -> {
+                    ext.width == 32u8 && norm.width <= 32u8
+                },
+                4u8 -> zero_pattern_fits_width(ext.width, norm.pattern),
+                _ -> false
+            }
+        },
+        2u8 -> {
+            transition norm.kind {
+                2u8 -> {
+                    norm.width <= ext.width
+                },
+                1u8 -> {
+                    norm.width < ext.width
+                },
+                4u8 -> sign_pattern_fits_width(ext.width, norm.pattern),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+data UniqueDefResult [copy] {
+    count: u8;
+    defined_operand: u16;
+}
+
+machine count_defs_in_inst(
+    operands: @[|cr|::SelectedOperand],
+    op_end: u64,
+    op_idx: u64,
+    vreg: u32,
+    found_count: u8,
+    found_operand: u16
+) -> UniqueDefResult
+    requires op_end <= operands.length
+    terminates?
+{
+    transition op_idx >= op_end {
+        true -> UniqueDefResult { count: found_count, defined_operand: found_operand },
+        _ -> {
+            let op: |cr|::SelectedOperand = operands[op_idx];
+            transition op.access != |cr|::ACCESS_USE && op.virtual_register == vreg {
+                true -> {
+                    transition found_count >= 1u8 {
+                        true -> UniqueDefResult { count: 2u8, defined_operand: found_operand },
+                        _ -> count_defs_in_inst(operands, op_end, op_idx + 1u64, vreg, 1u8, op.operand)
+                    }
+                },
+                _ -> count_defs_in_inst(operands, op_end, op_idx + 1u64, vreg, found_count, found_operand)
+            }
+        }
+    }
+}
+
+data UniqueProducerResult [copy] {
+    count: u8;
+    inst_index: u64;
+    defined_operand: u16;
+}
+
+machine find_unique_producer(
+    insts: @[ExtInstruction],
+    operands: @[|cr|::SelectedOperand],
+    vreg: u32,
+    idx: u64,
+    found_count: u8,
+    found_inst: u64,
+    found_op: u16
+) -> UniqueProducerResult
+    terminates?
+{
+    transition idx >= insts.length {
+        true -> UniqueProducerResult {
+                count: found_count,
+                inst_index: found_inst,
+                defined_operand: found_op
+            },
+        _ -> {
+            let inst: ExtInstruction = insts[idx];
+            let start: u64 = inst.operands_start as u64;
+            let len: u64 = inst.operands_len as u64;
+            transition start > operands.length || len > operands.length - start {
+                true -> UniqueProducerResult { count: 2u8, inst_index: 0u64, defined_operand: 0u16 },
+                _ -> {
+                    let defs: UniqueDefResult = count_defs_in_inst(operands, start + len, start, vreg, 0u8, 0u16);
+                    transition defs.count == 0u8 {
+                        true -> find_unique_producer(insts, operands, vreg, idx + 1u64, found_count, found_inst, found_op),
+                        _ -> {
+                            transition defs.count > 1u8 || found_count >= 1u8 {
+                                true -> UniqueProducerResult { count: 2u8, inst_index: 0u64, defined_operand: 0u16 },
+                                _ -> find_unique_producer(insts, operands, vreg, idx + 1u64, 1u8, idx, defs.defined_operand)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_ext_inst(
+    insts: @[ExtInstruction],
+    ext_id: u32,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= insts.length {
+        true -> insts.length,
+        _ -> {
+            transition insts[idx].id == ext_id {
+                true -> idx,
+                _ -> find_ext_inst(insts, ext_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_vreg(
+    vregs: @[|cr|::VirtualRegister],
+    vreg_id: u32,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= vregs.length {
+        true -> vregs.length,
+        _ -> {
+            transition vregs[idx].id == vreg_id {
+                true -> idx,
+                _ -> find_vreg(vregs, vreg_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine ext_err(
+    code: u8
+) -> RedundantExtensionAdmission {
+    RedundantExtensionAdmission {
+        status: code,
+        block_index: 0u32,
+        extension_index: 0u64,
+        extension_id: 0u32,
+        value_vreg: 0u32,
+        output_vreg: 0u32,
+        measured_steps: 0u64
+    }
+}
+
+public machine admit_redundant_extension(
+    insts: @[ExtInstruction],
+    operands: @[|cr|::SelectedOperand],
+    vregs: @[|cr|::VirtualRegister],
+    extension_id: u32,
+    base_scan_steps: u64,
+    budget_limit: u64
+) -> RedundantExtensionAdmission
+    terminates?
+{
+    let ext_idx: u64 = find_ext_inst(insts, extension_id, 0u64);
+    transition ext_idx >= insts.length {
+        true -> ext_err(EXT_ERR_SOURCE_MISMATCH),
+        _ -> {
+            let ext_inst: ExtInstruction = insts[ext_idx];
+            let form: ExtensionForm = extension_of_kind(ext_inst.kind);
+            transition ext_inst.is_normalized_foreign_call || form.form == EXT_FORM_NONE || ext_inst.operands_len != 2u32 {
+                true -> ext_err(EXT_ERR_UNSUPPORTED_INSTRUCTION),
+                _ -> {
+                    let start: u64 = ext_inst.operands_start as u64;
+                    transition operands.length < 2u64 || start > operands.length - 2u64 {
+                        true -> ext_err(EXT_ERR_UNSUPPORTED_INSTRUCTION),
+                        _ -> {
+                            let use_op: |cr|::SelectedOperand = operands[start];
+                            let def_op: |cr|::SelectedOperand = operands[start + 1u64];
+                            let pair_ok: bool = use_op.operand == 0u16 && use_op.access == |cr|::ACCESS_USE && !use_op.has_fixed_view && !use_op.has_tied_to
+                                && !use_op.early_clobber && def_op.operand == 1u16 && def_op.access == |cr|::ACCESS_DEF && !def_op.has_fixed_view
+                                && !def_op.has_tied_to && !def_op.early_clobber;
+                            transition !pair_ok {
+                                true -> ext_err(EXT_ERR_UNSUPPORTED_INSTRUCTION),
+                                _ ->
+                                    admit_ext_after_pair(
+                                        insts,
+                                        operands,
+                                        vregs,
+                                        ext_idx,
+                                        ext_inst,
+                                        form,
+                                        use_op.virtual_register,
+                                        def_op.virtual_register,
+                                        def_op.operand,
+                                        base_scan_steps,
+                                        budget_limit
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine admit_ext_after_pair(
+    insts: @[ExtInstruction],
+    operands: @[|cr|::SelectedOperand],
+    vregs: @[|cr|::VirtualRegister],
+    ext_idx: u64,
+    ext_inst: ExtInstruction,
+    form: ExtensionForm,
+    value_vreg: u32,
+    output_vreg: u32,
+    def_operand: u16,
+    base_scan_steps: u64,
+    budget_limit: u64
+) -> RedundantExtensionAdmission
+    terminates?
+{
+    transition value_vreg == output_vreg {
+        true -> ext_err(EXT_ERR_UNSUPPORTED_USE),
+        _ -> {
+            let val_idx: u64 = find_vreg(vregs, value_vreg, 0u64);
+            let out_idx: u64 = find_vreg(vregs, output_vreg, 0u64);
+            transition val_idx >= vregs.length {
+                true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),
+                _ -> {
+                    transition out_idx >= vregs.length {
+                        true -> ext_err(EXT_ERR_UNSUPPORTED_USE),
+                        _ -> {
+                            let val_reg: |cr|::VirtualRegister = vregs[val_idx];
+                            let out_reg: |cr|::VirtualRegister = vregs[out_idx];
+                            let defines_here: bool = (out_reg.origin_kind == |cr|::ORIGIN_INSTRUCTION_RESULT && out_reg.origin_instruction == ext_inst.id)
+                                || (out_reg.origin_kind == |cr|::ORIGIN_INSTRUCTION_SCRATCH && out_reg.origin_instruction == ext_inst.id && out_reg.origin_operand == def_operand);
+                            transition !defines_here || out_reg.has_entry_fixed_view {
+                                true -> ext_err(EXT_ERR_UNSUPPORTED_USE),
+                                _ -> {
+                                    let row_ok: bool = ext_inst.constraint_matches_ext && ext_inst.constraint_use_class == val_reg.reg_class && ext_inst.constraint_def_class == out_reg.reg_class;
+                                    transition !row_ok {
+                                        true -> ext_err(EXT_ERR_CONSTRAINT_MISMATCH),
+                                        _ ->
+                                            admit_ext_producer(insts, operands, ext_idx, ext_inst, form, value_vreg, output_vreg, base_scan_steps, budget_limit)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine admit_ext_producer(
+    insts: @[ExtInstruction],
+    operands: @[|cr|::SelectedOperand],
+    ext_idx: u64,
+    ext_inst: ExtInstruction,
+    form: ExtensionForm,
+    value_vreg: u32,
+    output_vreg: u32,
+    base_scan_steps: u64,
+    budget_limit: u64
+) -> RedundantExtensionAdmission
+    terminates?
+{
+    let prod: UniqueProducerResult = find_unique_producer(insts, operands, value_vreg, 0u64, 0u8, 0u64, 0u16);
+    transition prod.count != 1u8 || prod.inst_index >= insts.length {
+        true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),
+        _ -> {
+            let prod_inst: ExtInstruction = insts[prod.inst_index];
+            let norm: ProducerNormalization = producer_normalization(
+                prod_inst.kind,
+                prod.defined_operand,
+                prod_inst.packed_width_bytes,
+                prod_inst.literal_pattern
+            );
+            transition !extension_is_identity(form, norm) {
+                true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),
+                _ -> {
+                    transition !ext_inst.has_integer_copy_row {
+                        true -> ext_err(EXT_ERR_CONSTRAINT_MISMATCH),
+                        _ -> {
+                            transition base_scan_steps > 18446744073709551615u64 - insts.length {
+                                true -> ext_err(EXT_ERR_IDENTITY_OVERFLOW),
+                                _ -> {
+                                    let total_steps: u64 = base_scan_steps + insts.length;
+                                    transition total_steps > budget_limit {
+                                        true -> ext_err(EXT_ERR_WORK_BUDGET_EXCEEDED),
+                                        _ ->
+                                            RedundantExtensionAdmission {
+                                                status: EXT_OK,
+                                                block_index: ext_inst.block_index,
+                                                extension_index: ext_idx,
+                                                extension_id: ext_inst.id,
+                                                value_vreg: value_vreg,
+                                                output_vreg: output_vreg,
+                                                measured_steps: total_steps
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

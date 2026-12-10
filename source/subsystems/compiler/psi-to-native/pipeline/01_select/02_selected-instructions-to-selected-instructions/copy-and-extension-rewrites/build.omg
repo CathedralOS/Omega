@@ -1,0 +1,8 @@
+use copy_and_extension_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_copy_and_extension_rewrites" };
+    _ = builder.tests.group::<|test|::CopyAndExtensionTests::run, |test|::with_bufs>();
+}
