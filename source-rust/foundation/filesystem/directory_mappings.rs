@@ -4,7 +4,7 @@
 use crate::bound_directory::BoundDirectory;
 use std::collections::BTreeMap;
 use std::io;
-use std::path::{Component, Path};
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectoryAccess {
@@ -104,12 +104,17 @@ impl<B> DirectoryMappings<B> {
         &'a self,
         from: &'a str,
     ) -> impl Iterator<Item = (&'a str, &'a DirectoryMapping<B>)> + 'a {
-        self.0.iter().filter_map(move |(name, child)| {
-            let suffix = name
-                .strip_prefix(from.trim_end_matches('/'))?
-                .strip_prefix('/')?;
-            (!suffix.is_empty()).then_some((suffix, child))
-        })
+        let prefix = from.trim_end_matches('/');
+        self.0
+            .range::<str, _>((
+                std::ops::Bound::Included(prefix),
+                std::ops::Bound::Unbounded,
+            ))
+            .take_while(move |(name, _)| name.starts_with(prefix))
+            .filter_map(move |(name, child)| {
+                let suffix = name.strip_prefix(prefix)?.strip_prefix('/')?;
+                (!suffix.is_empty()).then_some((suffix, child))
+            })
     }
 
     pub fn entries(&self) -> impl Iterator<Item = (&str, &DirectoryMapping<B>)> {
@@ -213,11 +218,9 @@ pub(super) fn valid_components(spelling: &str) -> bool {
         && !spelling.contains('\\')
         && spelling.split('/').all(|part| {
             !part.is_empty()
+                && part != "."
+                && part != ".."
                 && (!cfg!(windows) || !part.contains(':'))
-                && matches!(
-                    Path::new(part).components().next(),
-                    Some(Component::Normal(_))
-                )
         })
 }
 

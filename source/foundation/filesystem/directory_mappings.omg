@@ -1,0 +1,661 @@
+// Guest directory mount resolution, canonical path validation, and subtree
+// remounting with read-only attenuation.
+// Mirrors `source-rust/foundation/filesystem/directory_mappings.rs` 1:1.
+
+public const ACCESS_READ_ONLY: u8 = 0u8;
+public const ACCESS_READ_WRITE: u8 = 1u8;
+
+public const MAP_OK: u8 = 0u8;
+public const MAP_ERR_INVALID_INPUT: u8 = 1u8;
+public const MAP_ERR_ALREADY_EXISTS: u8 = 2u8;
+public const MAP_ERR_PERMISSION_DENIED: u8 = 3u8;
+public const MAP_ERR_IS_A_DIRECTORY: u8 = 4u8;
+public const MAP_ERR_CAPACITY: u8 = 5u8;
+
+public const MAX_MOUNTS: u64 = 16u64;
+public const PATH_POOL_CAP: u64 = 512u64;
+
+public data MountEntry [copy] {
+    guest_start: u64;
+    guest_len: u64;
+    backing_id: u64;
+    access: u8;
+}
+
+public data DirectoryMappings [copy] {
+    count: u64;
+    pool_used: u64;
+    entries: [MountEntry; 16];
+    pool: [u8; 512];
+}
+
+public data ResolveResult [copy] {
+    status: u8;
+    backing_id: u64;
+    access: u8;
+    rel_start: u64;
+    rel_len: u64;
+}
+
+public machine mappings_empty(
+) -> DirectoryMappings
+    reaches none
+{
+    mutable m: DirectoryMappings;
+    m.count = 0u64;
+    m.pool_used = 0u64;
+    m
+}
+
+// Validates UTF-8 byte sequence (RFC 3629).
+machine is_valid_utf8(
+    bytes: @[u8]
+) -> bool
+    reaches none
+{
+    scan(bytes, 0u64)
+
+    machine scan(
+        s: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= s.length
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            false -> true,
+            true -> {
+                let b0: u8 = s[i];
+                match b0 < 0x80u8 {
+                    true -> scan(s, i + 1u64),
+                    false ->
+                        match b0 >= 0xc2u8 && b0 <= 0xdfu8 {
+                            true -> {
+                                let i1: u64 = i + 1u64;
+                                match i1 < s.length && (s[i1] & 0xc0u8) == 0x80u8 {
+                                    true -> scan(s, i1 + 1u64),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match b0 >= 0xe0u8 && b0 <= 0xefu8 {
+                                    true -> {
+                                        let i1: u64 = i + 1u64;
+                                        match i1 < s.length {
+                                            false -> false,
+                                            true -> {
+                                                let i2: u64 = i1 + 1u64;
+                                                match i2 < s.length {
+                                                    false -> false,
+                                                    true -> {
+                                                        let b1: u8 = s[i1];
+                                                        let b2: u8 = s[i2];
+                                                        let ok1: bool = match b0 == 0xe0u8 {
+                                                            true -> b1 >= 0xa0u8 && b1 <= 0xbfu8,
+                                                            false ->
+                                                                match b0 == 0xedu8 {
+                                                                    true -> b1 >= 0x80u8 && b1 <= 0x9fu8,
+                                                                    false -> (b1 & 0xc0u8) == 0x80u8
+                                                                }
+                                                        };
+                                                        match ok1 && (b2 & 0xc0u8) == 0x80u8 {
+                                                            true -> scan(s, i2 + 1u64),
+                                                            false -> false
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    false ->
+                                        match b0 >= 0xf0u8 && b0 <= 0xf4u8 {
+                                            true -> {
+                                                let i1: u64 = i + 1u64;
+                                                match i1 < s.length {
+                                                    false -> false,
+                                                    true -> {
+                                                        let i2: u64 = i1 + 1u64;
+                                                        match i2 < s.length {
+                                                            false -> false,
+                                                            true -> {
+                                                                let i3: u64 = i2 + 1u64;
+                                                                match i3 < s.length {
+                                                                    false -> false,
+                                                                    true -> {
+                                                                        let b1: u8 = s[i1];
+                                                                        let b2: u8 = s[i2];
+                                                                        let b3: u8 = s[i3];
+                                                                        let ok1: bool = match b0 == 0xf0u8 {
+                                                                            true -> b1 >= 0x90u8 && b1 <= 0xbfu8,
+                                                                            false ->
+                                                                                match b0 == 0xf4u8 {
+                                                                                    true -> b1 >= 0x80u8 && b1 <= 0x8fu8,
+                                                                                    false -> (b1 & 0xc0u8) == 0x80u8
+                                                                                }
+                                                                        };
+                                                                        match ok1 && (b2 & 0xc0u8) == 0x80u8 && (b3 & 0xc0u8) == 0x80u8 {
+                                                                            true -> scan(s, i3 + 1u64),
+                                                                            false -> false
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            false -> false
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `directory_mappings.rs::valid_components`: no NUL, no `\`, no empty/`.`/`..`
+// segments, and optional Windows `:` rejection.
+public machine valid_components(
+    spelling: @[u8],
+    reject_colon: bool
+) -> bool
+    reaches none
+{
+    match spelling.length == 0u64 {
+        true -> false,
+        false -> scan(spelling, 0u64, 0u64, reject_colon)
+    }
+
+    machine part_ok(
+        seg: @[u8]
+    ) -> bool {
+        match seg.length == 0u64 {
+            true -> false,
+            false ->
+                match seg.length == 1u64 && seg[0] == 46u8 {
+                    true -> false,
+                    false -> !(seg.length == 2u64 && seg[0] == 46u8 && seg[1] == 46u8)
+                }
+        }
+    }
+
+    machine scan(
+        s: @[u8],
+        seg_start: u64,
+        i: u64,
+        no_colon: bool
+    ) -> bool
+        requires seg_start <= i && i <= s.length
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            false -> part_ok(@s[seg_start..s.length]),
+            true -> {
+                let b: u8 = s[i];
+                match b == 0u8 || b == 92u8 || (no_colon && b == 58u8) {
+                    true -> false,
+                    false ->
+                        match b == 47u8 {
+                            true ->
+                                match part_ok(@s[seg_start..i]) {
+                                    false -> false,
+                                    true -> scan(s, i + 1u64, i + 1u64, no_colon)
+                                },
+                            false -> scan(s, seg_start, i + 1u64, no_colon)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine is_canonical_guest_path(
+    path: @[u8],
+    reject_colon: bool
+) -> bool
+    reaches none
+{
+    match path.length == 0u64 || path[0] != 47u8 || !is_valid_utf8(path) {
+        true -> false,
+        false ->
+            match path.length == 1u64 {
+                true -> true,
+                false -> valid_components(@path[1..path.length], reject_colon)
+            }
+    }
+}
+
+// Lexicographic byte comparison: -1 (a < b), 0 (a == b), 1 (a > b).
+machine cmp_bytes(
+    a: @[u8],
+    b: @[u8]
+) -> i8
+    reaches none
+{
+    step(a, b, 0u64)
+
+    machine step(
+        x: @[u8],
+        y: @[u8],
+        i: u64
+    ) -> i8
+        requires i <= x.length && i <= y.length
+        terminates by x.length - i
+    {
+        transition i < x.length && i < y.length {
+            false ->
+                match x.length < y.length {
+                    true -> -1i8,
+                    false ->
+                        match x.length > y.length {
+                            true -> 1i8,
+                            false -> 0i8
+                        }
+                },
+            true ->
+                match x[i] < y[i] {
+                    true -> -1i8,
+                    false ->
+                        match x[i] > y[i] {
+                            true -> 1i8,
+                            false -> step(x, y, i + 1u64)
+                        }
+                }
+        }
+    }
+}
+
+data FindMountResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+// Binary search over sorted `m.entries[0..m.count]` for exact guest path `key`.
+machine find_mount(
+    m: @DirectoryMappings,
+    key: @[u8]
+) -> FindMountResult
+    reaches none
+{
+    let n: u64 = match m.count <= MAX_MOUNTS {
+        true -> m.count,
+        false -> MAX_MOUNTS
+    };
+    bsearch(m, key, 0u64, n, MAX_MOUNTS)
+
+    machine bsearch(
+        m: @DirectoryMappings,
+        key: @[u8],
+        lo: u64,
+        hi: u64,
+        fuel: u64
+    ) -> FindMountResult
+        requires lo <= hi && hi <= MAX_MOUNTS
+        terminates by fuel
+    {
+        transition lo < hi && fuel > 0u64 {
+            false -> FindMountResult { found: false, index: lo },
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let e: MountEntry = m.entries[mid];
+                match e.guest_start <= PATH_POOL_CAP && e.guest_len <= PATH_POOL_CAP - e.guest_start {
+                    false -> FindMountResult { found: false, index: lo },
+                    true -> {
+                        let c: i8 = cmp_bytes(@m.pool[e.guest_start..e.guest_start + e.guest_len], key);
+                        match c == 0i8 {
+                            true -> FindMountResult { found: true, index: mid },
+                            false ->
+                                match c < 0i8 {
+                                    true -> bsearch(m, key, mid + 1u64, hi, fuel - 1u64),
+                                    false -> bsearch(m, key, lo, mid, fuel - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `DirectoryMappings::insert`: validates canonical absolute guest path,
+// rejects duplicates, and keeps mounts sorted in canonical byte order.
+public machine mappings_insert(
+    m: @mutable DirectoryMappings,
+    guest: @[u8],
+    backing_id: u64,
+    access: u8,
+    reject_colon: bool
+) -> u8
+    reaches none
+{
+    match !is_canonical_guest_path(guest, reject_colon) {
+        true -> MAP_ERR_INVALID_INPUT,
+        false ->
+            match m.count >= MAX_MOUNTS || m.pool_used > PATH_POOL_CAP || guest.length > PATH_POOL_CAP - m.pool_used {
+                true -> MAP_ERR_CAPACITY,
+                false -> {
+                    let pos: FindMountResult = find_mount(m, guest);
+                    match pos.found {
+                        true -> MAP_ERR_ALREADY_EXISTS,
+                        false -> {
+                            let start: u64 = m.pool_used;
+                            copy_into_pool(@mutable m.pool, start, guest, 0u64);
+                            m.pool_used = start + guest.length;
+                            let count: u64 = m.count;
+                            match pos.index <= count && count < MAX_MOUNTS {
+                                false -> MAP_ERR_CAPACITY,
+                                true -> {
+                                    shift_right(@mutable m.entries, pos.index, count);
+                                    m.entries[pos.index] = MountEntry {
+                                        guest_start: start,
+                                        guest_len: guest.length,
+                                        backing_id: backing_id,
+                                        access: access
+                                    };
+                                    m.count = count + 1u64;
+                                    MAP_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine copy_into_pool(
+        pool: @mutable [u8; 512],
+        base: u64,
+        src: @[u8],
+        i: u64
+    )
+        requires i <= src.length && base <= 512u64 && src.length <= 512u64 - base
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            false -> {
+            },
+            true -> {
+                pool[base + i] = src[i];
+                copy_into_pool(pool, base, src, i + 1u64)
+            }
+        }
+    }
+
+    machine shift_right(
+        entries: @mutable [MountEntry; 16],
+        insert_at: u64,
+        k: u64
+    )
+        requires insert_at <= k && k < 16u64
+        terminates by k - insert_at
+    {
+        transition k > insert_at {
+            false -> {
+            },
+            true -> {
+                entries[k] = entries[k - 1u64];
+                shift_right(entries, insert_at, k - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `DirectoryMappings::resolve_entry`: longest-prefix mount match over sorted mounts.
+public machine mappings_resolve_entry(
+    m: @DirectoryMappings,
+    path: @[u8],
+    reject_colon: bool
+) -> ResolveResult
+    reaches none
+{
+    let fail_invalid: ResolveResult = ResolveResult {
+        status: MAP_ERR_INVALID_INPUT,
+        backing_id: 0u64,
+        access: ACCESS_READ_ONLY,
+        rel_start: 0u64,
+        rel_len: 0u64
+    };
+    let fail_denied: ResolveResult = ResolveResult {
+        status: MAP_ERR_PERMISSION_DENIED,
+        backing_id: 0u64,
+        access: ACCESS_READ_ONLY,
+        rel_start: 0u64,
+        rel_len: 0u64
+    };
+    match !is_canonical_guest_path(path, reject_colon) {
+        true -> fail_invalid,
+        false -> {
+            let exact: FindMountResult = find_mount(m, path);
+            match exact.found && exact.index < MAX_MOUNTS {
+                true -> {
+                    let e: MountEntry = m.entries[exact.index];
+                    ResolveResult {
+                        status: MAP_OK,
+                        backing_id: e.backing_id,
+                        access: e.access,
+                        rel_start: path.length,
+                        rel_len: 0u64
+                    }
+                },
+                false -> scan_parents(m, path, path.length, fail_denied)
+            }
+        }
+    }
+
+    machine scan_parents(
+        m: @DirectoryMappings,
+        p: @[u8],
+        pos: u64,
+        denied: ResolveResult
+    ) -> ResolveResult
+        requires pos <= p.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            false -> denied,
+            true -> {
+                let idx: u64 = pos - 1u64;
+                match p[idx] != 47u8 {
+                    true -> scan_parents(m, p, idx, denied),
+                    false -> {
+                        let mount_end: u64 = match idx == 0u64 {
+                            true -> 1u64,
+                            false -> idx
+                        };
+                        let lk: FindMountResult = find_mount(m, @p[0..mount_end]);
+                        match lk.found && lk.index < MAX_MOUNTS {
+                            true -> {
+                                let e: MountEntry = m.entries[lk.index];
+                                let rel_start: u64 = idx + 1u64;
+                                ResolveResult {
+                                    status: MAP_OK,
+                                    backing_id: e.backing_id,
+                                    access: e.access,
+                                    rel_start: rel_start,
+                                    rel_len: p.length - rel_start
+                                }
+                            },
+                            false -> scan_parents(m, p, idx, denied)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `DirectoryMappings::resolve_file`: rejects empty relative suffix (`IsADirectory`).
+public machine mappings_resolve_file(
+    m: @DirectoryMappings,
+    path: @[u8],
+    reject_colon: bool
+) -> ResolveResult
+    reaches none
+{
+    let res: ResolveResult = mappings_resolve_entry(m, path, reject_colon);
+    match res.status != MAP_OK {
+        true -> res,
+        false ->
+            match res.rel_len == 0u64 {
+                true -> ResolveResult {
+                        status: MAP_ERR_IS_A_DIRECTORY,
+                        backing_id: 0u64,
+                        access: ACCESS_READ_ONLY,
+                        rel_start: 0u64,
+                        rel_len: 0u64
+                    },
+                false -> res
+            }
+    }
+}
+
+machine trim_trailing_slashes(
+    s: @[u8]
+) -> u64
+    ensures result <= s.length
+    reaches none
+{
+    step(s, s.length)
+
+    machine step(
+        p: @[u8],
+        n: u64
+    ) -> u64
+        requires n <= p.length
+        ensures result <= p.length
+        terminates by n
+    {
+        transition n > 0u64 && p[n - 1u64] == 47u8 {
+            false -> n,
+            true -> step(p, n - 1u64)
+        }
+    }
+}
+
+machine has_prefix_bytes(
+    s: @[u8],
+    pref: @[u8]
+) -> bool
+    reaches none
+{
+    match s.length < pref.length {
+        true -> false,
+        false -> cmp_bytes(@s[0..pref.length], pref) == 0i8
+    }
+}
+
+// Mirrors `DirectoryMappings::remount`: re-roots `from` at `to` with `new_root_backing_id`,
+// refuses ReadWrite escalation over ReadOnly, and preserves all descendant mounts with
+// read-only attenuation when `access == ACCESS_READ_ONLY`.
+public machine mappings_remount(
+    src: @DirectoryMappings,
+    from: @[u8],
+    to: @[u8],
+    access: u8,
+    new_root_backing_id: u64,
+    reject_colon: bool,
+    dst: @mutable DirectoryMappings
+) -> u8
+    reaches none
+{
+    let root: ResolveResult = mappings_resolve_entry(src, from, reject_colon);
+    match root.status != MAP_OK {
+        true -> root.status,
+        false ->
+            match access == ACCESS_READ_WRITE && root.access == ACCESS_READ_ONLY {
+                true -> MAP_ERR_PERMISSION_DENIED,
+                false -> {
+                    dst.count = 0u64;
+                    dst.pool_used = 0u64;
+                    let ins: u8 = mappings_insert(dst, to, new_root_backing_id, access, reject_colon);
+                    match ins != MAP_OK {
+                        true -> ins,
+                        false -> {
+                            let from_pref_len: u64 = trim_trailing_slashes(from);
+                            let to_pref_len: u64 = trim_trailing_slashes(to);
+                            let n: u64 = match src.count <= MAX_MOUNTS {
+                                true -> src.count,
+                                false -> MAX_MOUNTS
+                            };
+                            copy_descendants(src, @from[0..from_pref_len], @to[0..to_pref_len], access, reject_colon, dst, 0u64, n)
+                        }
+                    }
+                }
+            }
+    }
+
+    machine copy_slice(
+        out: @mutable [u8; 512],
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires i <= s.length && base <= 512u64 && s.length <= 512u64 - base
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            false -> {
+            },
+            true -> {
+                out[base + i] = s[i];
+                copy_slice(out, base, s, i + 1u64)
+            }
+        }
+    }
+
+    machine copy_descendants(
+        src: @DirectoryMappings,
+        from_pref: @[u8],
+        to_pref: @[u8],
+        parent_access: u8,
+        reject_colon: bool,
+        dst: @mutable DirectoryMappings,
+        idx: u64,
+        n: u64
+    ) -> u8
+        requires idx <= n && n <= MAX_MOUNTS
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> MAP_OK,
+            true -> {
+                let e: MountEntry = src.entries[idx];
+                match e.guest_start <= PATH_POOL_CAP && e.guest_len <= PATH_POOL_CAP - e.guest_start {
+                    false -> MAP_ERR_INVALID_INPUT,
+                    true -> {
+                        let name: @[u8] = @src.pool[e.guest_start..e.guest_start + e.guest_len];
+                        let is_desc: bool = has_prefix_bytes(name, from_pref) && name.length > from_pref.length && name.length - from_pref.length > 1u64
+                            && name[from_pref.length] == 47u8;
+                        match !is_desc {
+                            true -> copy_descendants(src, from_pref, to_pref, parent_access, reject_colon, dst, idx + 1u64, n),
+                            false -> {
+                                let suf_start: u64 = from_pref.length + 1u64;
+                                let suf: @[u8] = @name[suf_start..name.length];
+                                match to_pref.length > 511u64 || suf.length > 511u64 - to_pref.length {
+                                    true -> MAP_ERR_CAPACITY,
+                                    false -> {
+                                        mutable buf: [u8; 512];
+                                        copy_slice(@mutable buf, 0u64, to_pref, 0u64);
+                                        buf[to_pref.length] = 47u8;
+                                        copy_slice(@mutable buf, to_pref.length + 1u64, suf, 0u64);
+                                        let total_len: u64 = to_pref.length + 1u64 + suf.length;
+                                        let child_access: u8 = match parent_access == ACCESS_READ_ONLY {
+                                            true -> ACCESS_READ_ONLY,
+                                            false -> e.access
+                                        };
+                                        let st: u8 = mappings_insert(dst, @buf[0..total_len], e.backing_id, child_access, reject_colon);
+                                        match st != MAP_OK {
+                                            true -> st,
+                                            false -> copy_descendants(src, from_pref, to_pref, parent_access, reject_colon, dst, idx + 1u64, n)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
