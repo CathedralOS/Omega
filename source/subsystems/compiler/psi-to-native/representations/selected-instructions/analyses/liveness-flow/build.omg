@@ -1,0 +1,8 @@
+use liveness_flow_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_liveness_flow" };
+    _ = builder.tests.group::<|test|::LivenessFlowTests::run>();
+}

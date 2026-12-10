@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::liveness::LivenessError;
@@ -124,26 +123,30 @@ pub fn compute_function_units_filtered(
                     });
                 }
             } else {
-                let mut live: BTreeSet<_> = state.unit_exit.iter().copied().collect();
+                let mut live = state.unit_exit.clone();
                 for instruction in block_instructions(block).rev() {
-                    let unit_live_out = sorted(&live);
+                    let unit_live_out = live.clone();
                     for killed in instruction
                         .implicit_defs
                         .iter()
                         .chain(&instruction.clobbers)
                     {
-                        if unit_filter.contains(killed) {
-                            live.remove(killed);
+                        if unit_filter.contains(killed)
+                            && let Ok(pos) = live.binary_search(killed)
+                        {
+                            live.remove(pos);
                         }
                     }
                     for used in &instruction.implicit_uses {
-                        if unit_filter.contains(used) {
-                            live.insert(*used);
+                        if unit_filter.contains(used)
+                            && let Err(pos) = live.binary_search(used)
+                        {
+                            live.insert(pos, *used);
                         }
                     }
                     instructions.push(UnitInstructionLiveness {
                         instruction: instruction.id,
-                        unit_live_in: sorted(&live),
+                        unit_live_in: live.clone(),
                         unit_live_out,
                     });
                 }
@@ -531,8 +534,4 @@ fn block_instructions(
     block.instructions.iter().chain(std::iter::once(
         selected_instructions::terminator_instruction(&block.terminator),
     ))
-}
-
-fn sorted<T: Copy + Ord>(values: &BTreeSet<T>) -> Vec<T> {
-    values.iter().copied().collect()
 }

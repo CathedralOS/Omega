@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use register_model::RegisterUnitId;
 use selected_instructions::{SelectedFunction, SelectedValueTransport, VirtualRegisterId};
@@ -119,6 +119,37 @@ pub(super) fn mask_to_units(mut mask: u128) -> Vec<RegisterUnitId> {
     out
 }
 
+fn sorted_unit_union_diff(
+    exit: &[RegisterUnitId],
+    kills: &[RegisterUnitId],
+    uses: &[RegisterUnitId],
+    out: &mut Vec<RegisterUnitId>,
+) {
+    out.clear();
+    let (mut ei, mut ki, mut ui) = (0usize, 0usize, 0usize);
+    while ei < exit.len() {
+        let ev = exit[ei];
+        while ki < kills.len() && kills[ki] < ev {
+            ki += 1;
+        }
+        if ki < kills.len() && kills[ki] == ev {
+            ei += 1;
+            ki += 1;
+            continue;
+        }
+        while ui < uses.len() && uses[ui] < ev {
+            out.push(uses[ui]);
+            ui += 1;
+        }
+        if ui < uses.len() && uses[ui] == ev {
+            ui += 1;
+        }
+        out.push(ev);
+        ei += 1;
+    }
+    out.extend_from_slice(&uses[ui..]);
+}
+
 fn bits_to_vregs_range(words: &[u64], start_word: usize) -> Vec<VirtualRegisterId> {
     let mut count = 0usize;
     for &w in words {
@@ -185,7 +216,7 @@ impl FunctionFlow {
             }
         }
         let mut dense_ordinals = Vec::new();
-        let mut sparse_ordinals = BTreeMap::new();
+        let mut sparse_ordinals: Vec<(selected_instructions::SelectedBlockId, usize)> = Vec::new();
         if !blocks_identity {
             if max_block_id < 65536 {
                 dense_ordinals.resize(max_block_id + 1, u32::MAX);
@@ -197,10 +228,16 @@ impl FunctionFlow {
                     *slot = block_index as u32;
                 }
             } else {
+                sparse_ordinals.reserve(function.blocks.len());
                 for (block_index, block) in function.blocks.iter().enumerate() {
-                    if sparse_ordinals.insert(block.id, block_index).is_some() {
-                        return Err(mismatch());
-                    }
+                    sparse_ordinals.push((block.id, block_index));
+                }
+                sparse_ordinals.sort_unstable_by_key(|&(id, _)| id);
+                if sparse_ordinals
+                    .windows(2)
+                    .any(|pair| pair[0].0 == pair[1].0)
+                {
+                    return Err(mismatch());
                 }
             }
         }
@@ -221,7 +258,10 @@ impl FunctionFlow {
                         .map(|v| v as usize)
                         .ok_or_else(mismatch)
                 } else {
-                    sparse_ordinals.get(&id).copied().ok_or_else(mismatch)
+                    sparse_ordinals
+                        .binary_search_by_key(&id, |&(block_id, _)| block_id)
+                        .map(|pos| sparse_ordinals[pos].1)
+                        .map_err(|_| mismatch())
                 }
             };
         let word_count = if include_virtual {
@@ -357,29 +397,39 @@ impl FunctionFlow {
                 pred_cursors[target] = (pos + 1) as u32;
             }
         }
-        let mut fallback_unit_uses: Vec<BTreeSet<RegisterUnitId>> = Vec::new();
-        let mut fallback_unit_kills: Vec<BTreeSet<RegisterUnitId>> = Vec::new();
+        let mut fallback_unit_uses: Vec<Vec<RegisterUnitId>> = Vec::new();
+        let mut fallback_unit_kills: Vec<Vec<RegisterUnitId>> = Vec::new();
         if !can_use_unit_masks {
-            fallback_unit_uses = vec![BTreeSet::new(); num_blocks];
-            fallback_unit_kills = vec![BTreeSet::new(); num_blocks];
+            fallback_unit_uses = vec![Vec::new(); num_blocks];
+            fallback_unit_kills = vec![Vec::new(); num_blocks];
             for block_index in 0..num_blocks {
                 if let Some((upward_unit_uses, unit_kills)) =
                     function.blocks.block_unit_transfer(block_index)
                 {
+                    let uses_buf = &mut fallback_unit_uses[block_index];
+                    let kills_buf = &mut fallback_unit_kills[block_index];
                     if let Some(filter) = unit_filter {
                         for &unit in upward_unit_uses {
                             if filter.contains(&unit) {
-                                fallback_unit_uses[block_index].insert(unit);
+                                uses_buf.push(unit);
                             }
                         }
                         for &unit in unit_kills {
                             if filter.contains(&unit) {
-                                fallback_unit_kills[block_index].insert(unit);
+                                kills_buf.push(unit);
                             }
                         }
                     } else {
-                        fallback_unit_uses[block_index].extend(upward_unit_uses.iter().copied());
-                        fallback_unit_kills[block_index].extend(unit_kills.iter().copied());
+                        uses_buf.extend_from_slice(upward_unit_uses);
+                        kills_buf.extend_from_slice(unit_kills);
+                    }
+                    if uses_buf.len() > 1 {
+                        uses_buf.sort_unstable();
+                        uses_buf.dedup();
+                    }
+                    if kills_buf.len() > 1 {
+                        kills_buf.sort_unstable();
+                        kills_buf.dedup();
                     }
                 }
             }
@@ -419,7 +469,7 @@ impl FunctionFlow {
         };
         if !include_virtual
             && ((can_use_unit_masks && transfers.iter().all(|t| t.unit_uses_mask == 0))
-                || (!can_use_unit_masks && fallback_unit_uses.iter().all(BTreeSet::is_empty)))
+                || (!can_use_unit_masks && fallback_unit_uses.iter().all(Vec::is_empty)))
         {
             return Ok(flow);
         }
@@ -440,16 +490,18 @@ impl FunctionFlow {
         };
         let mut next_exit_bits = vec![0u64; word_count];
         let mut scratch_param_bits = vec![0u64; word_count];
-        let mut unit_entry_sets = if can_use_unit_masks {
+        let mut unit_entry_sets: Vec<Vec<RegisterUnitId>> = if can_use_unit_masks {
             Vec::new()
         } else {
-            vec![BTreeSet::new(); num_blocks]
+            vec![Vec::new(); num_blocks]
         };
-        let mut unit_exit_sets = if can_use_unit_masks {
+        let mut unit_exit_sets: Vec<Vec<RegisterUnitId>> = if can_use_unit_masks {
             Vec::new()
         } else {
-            vec![BTreeSet::new(); num_blocks]
+            vec![Vec::new(); num_blocks]
         };
+        let mut scratch_unit_exit: Vec<RegisterUnitId> = Vec::new();
+        let mut scratch_unit_entry: Vec<RegisterUnitId> = Vec::new();
         let mut pending = vec![true; num_blocks];
         let mut work = (0..num_blocks).rev().collect::<VecDeque<_>>();
         while let Some(block_index) = work.pop_front() {
@@ -471,7 +523,7 @@ impl FunctionFlow {
             let e_end = flow.edge_offsets[block_index + 1] as usize;
             if include_virtual {
                 let mut unit_exit_mask = 0u128;
-                let mut unit_exit = BTreeSet::new();
+                scratch_unit_exit.clear();
                 let transfer = &transfers[block_index];
                 let old_lo = entry_lo[block_index] as usize;
                 let old_hi = entry_hi[block_index] as usize;
@@ -527,7 +579,7 @@ impl FunctionFlow {
                     if can_use_unit_masks {
                         unit_exit_mask = flow.blocks[target].unit_entry_mask;
                     } else {
-                        unit_exit.extend(unit_entry_sets[target].iter().copied());
+                        scratch_unit_exit.extend_from_slice(&unit_entry_sets[target]);
                     }
                     let t_lo = entry_lo[target] as usize;
                     let t_hi = entry_hi[target] as usize;
@@ -607,8 +659,12 @@ impl FunctionFlow {
                         if can_use_unit_masks {
                             unit_exit_mask |= flow.blocks[target].unit_entry_mask;
                         } else {
-                            unit_exit.extend(unit_entry_sets[target].iter().copied());
+                            scratch_unit_exit.extend_from_slice(&unit_entry_sets[target]);
                         }
+                    }
+                    if !can_use_unit_masks && e_end - e_start > 1 && scratch_unit_exit.len() > 1 {
+                        scratch_unit_exit.sort_unstable();
+                        scratch_unit_exit.dedup();
                     }
                     let lo = exit_lo.min(transfer.use_lo).min(old_lo);
                     let hi = exit_hi.max(transfer.use_hi).max(old_hi);
@@ -642,15 +698,18 @@ impl FunctionFlow {
                     state.unit_exit_mask = unit_exit_mask;
                     changed
                 } else {
-                    let unit_entry: BTreeSet<RegisterUnitId> = unit_exit
-                        .difference(&fallback_unit_kills[block_index])
-                        .copied()
-                        .chain(fallback_unit_uses[block_index].iter().copied())
-                        .collect();
-                    let changed = virtual_changed || unit_entry_sets[block_index] != unit_entry;
-                    unit_entry_sets[block_index] = unit_entry;
-                    unit_exit_sets[block_index] = unit_exit;
-                    changed
+                    sorted_unit_union_diff(
+                        &scratch_unit_exit,
+                        &fallback_unit_kills[block_index],
+                        &fallback_unit_uses[block_index],
+                        &mut scratch_unit_entry,
+                    );
+                    let unit_changed = unit_entry_sets[block_index] != scratch_unit_entry;
+                    if unit_changed {
+                        unit_entry_sets[block_index].clone_from(&scratch_unit_entry);
+                    }
+                    unit_exit_sets[block_index].clone_from(&scratch_unit_exit);
+                    virtual_changed || unit_changed
                 };
                 schedule_predecessors(entry_changed);
             } else if can_use_unit_masks {
@@ -667,18 +726,25 @@ impl FunctionFlow {
                 state.unit_exit_mask = unit_exit_mask;
                 schedule_predecessors(entry_changed);
             } else {
-                let mut unit_exit = BTreeSet::new();
+                scratch_unit_exit.clear();
                 for &target in &flow.edge_targets[e_start..e_end] {
-                    unit_exit.extend(unit_entry_sets[target as usize].iter().copied());
+                    scratch_unit_exit.extend_from_slice(&unit_entry_sets[target as usize]);
                 }
-                let unit_entry: BTreeSet<RegisterUnitId> = unit_exit
-                    .difference(&fallback_unit_kills[block_index])
-                    .copied()
-                    .chain(fallback_unit_uses[block_index].iter().copied())
-                    .collect();
-                let entry_changed = unit_entry_sets[block_index] != unit_entry;
-                unit_entry_sets[block_index] = unit_entry;
-                unit_exit_sets[block_index] = unit_exit;
+                if e_end - e_start > 1 && scratch_unit_exit.len() > 1 {
+                    scratch_unit_exit.sort_unstable();
+                    scratch_unit_exit.dedup();
+                }
+                sorted_unit_union_diff(
+                    &scratch_unit_exit,
+                    &fallback_unit_kills[block_index],
+                    &fallback_unit_uses[block_index],
+                    &mut scratch_unit_entry,
+                );
+                let entry_changed = unit_entry_sets[block_index] != scratch_unit_entry;
+                if entry_changed {
+                    unit_entry_sets[block_index].clone_from(&scratch_unit_entry);
+                }
+                unit_exit_sets[block_index].clone_from(&scratch_unit_exit);
                 schedule_predecessors(entry_changed);
             }
         }
@@ -787,8 +853,8 @@ impl FunctionFlow {
                 state.unit_entry = mask_to_units(state.unit_entry_mask);
                 state.unit_exit = mask_to_units(state.unit_exit_mask);
             } else {
-                state.unit_entry = unit_entry_sets[block_index].iter().copied().collect();
-                state.unit_exit = unit_exit_sets[block_index].iter().copied().collect();
+                state.unit_entry = std::mem::take(&mut unit_entry_sets[block_index]);
+                state.unit_exit = std::mem::take(&mut unit_exit_sets[block_index]);
             }
         }
         if include_virtual && !materialize_virtual {
