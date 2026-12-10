@@ -13,13 +13,20 @@ use terminal_interpreter::{
     TerminalScalarValue, TerminalStructuralValue,
 };
 
+use std::sync::Arc;
+
 /// Validated Linux x86-64 static ELF argument view retaining the initial stack
 /// image privately.
 #[derive(Debug, Clone)]
 pub struct LinuxStaticElfArguments {
-    initial_rsp: u64,
+    inner: Arc<LinuxStaticElfArgumentsInner>,
+}
+
+#[derive(Debug)]
+struct LinuxStaticElfArgumentsInner {
     argc: u64,
-    stack_bytes: Vec<u8>,
+    stack_bytes: Box<[u8]>,
+    arg_ranges: Box<[(usize, usize)]>,
 }
 
 impl LinuxStaticElfArguments {
@@ -103,35 +110,46 @@ impl LinuxStaticElfArguments {
         if null_slot != 0 {
             return Err("Linux static ELF argv table is missing its trailing NULL pointer".into());
         }
-        let view = Self {
-            initial_rsp,
-            argc,
-            stack_bytes: stack_bytes.to_vec(),
-        };
+        let argc_usize = usize::try_from(argc)
+            .map_err(|_| "Linux static ELF argc exceeds host address space".to_string())?;
+        let mut arg_ranges = Vec::with_capacity(argc_usize);
         for index in 0..argc {
-            let _ = view.scan_argument(index)?;
+            arg_ranges.push(Self::scan_argument_range(initial_rsp, stack_bytes, index)?);
         }
-        Ok(view)
+        Ok(Self {
+            inner: Arc::new(LinuxStaticElfArgumentsInner {
+                argc,
+                stack_bytes: stack_bytes.into(),
+                arg_ranges: arg_ranges.into_boxed_slice(),
+            }),
+        })
     }
 
     /// Number of arguments (`argc`) at `[initial_rsp]`.
-    pub const fn count(&self) -> u64 {
-        self.argc
+    pub fn count(&self) -> u64 {
+        self.inner.argc
     }
 
-    /// Read the pointer at `initial_rsp + 8 + 8 * index` and scan its bytes to
-    /// the first NUL terminator. An empty argument yields a zero-length slice.
+    /// Return the pre-validated byte slice for `argv[index]`. An empty argument
+    /// yields a zero-length slice.
     pub fn argument(&self, index: u64) -> Result<&[u8], String> {
-        if index >= self.argc {
+        let Some(&(start, end)) = usize::try_from(index)
+            .ok()
+            .and_then(|idx| self.inner.arg_ranges.get(idx))
+        else {
             return Err(format!(
                 "Linux static ELF argument index {index} is out of range for argc {}",
-                self.argc
+                self.inner.argc
             ));
-        }
-        self.scan_argument(index)
+        };
+        Ok(&self.inner.stack_bytes[start..end])
     }
 
-    fn scan_argument(&self, index: u64) -> Result<&[u8], String> {
+    fn scan_argument_range(
+        initial_rsp: u64,
+        stack_bytes: &[u8],
+        index: u64,
+    ) -> Result<(usize, usize), String> {
         let slot_offset = 8usize
             .checked_add(
                 usize::try_from(index)
@@ -140,25 +158,23 @@ impl LinuxStaticElfArguments {
                     .ok_or_else(|| "Linux static ELF argv index overflow".to_string())?,
             )
             .ok_or_else(|| "Linux static ELF argv slot overflow".to_string())?;
-        let ptr_bytes = self
-            .stack_bytes
+        let ptr_bytes = stack_bytes
             .get(slot_offset..slot_offset + 8)
             .ok_or_else(|| format!("Linux static ELF argv slot {index} is out of bounds"))?;
         let ptr = u64::from_le_bytes(ptr_bytes.try_into().expect("8 bytes for argv pointer"));
-        let rel = ptr.checked_sub(self.initial_rsp).ok_or_else(|| {
+        let rel = ptr.checked_sub(initial_rsp).ok_or_else(|| {
             format!("Linux static ELF argv[{index}] pointer precedes initial_rsp")
         })?;
         let start = usize::try_from(rel)
             .map_err(|_| format!("Linux static ELF argv[{index}] pointer out of range"))?;
-        let tail = self
-            .stack_bytes
+        let tail = stack_bytes
             .get(start..)
             .ok_or_else(|| format!("Linux static ELF argv[{index}] pointer exceeds stack image"))?;
         let nul = tail
             .iter()
             .position(|&byte| byte == 0)
             .ok_or_else(|| format!("Linux static ELF argv[{index}] is missing a NUL terminator"))?;
-        Ok(&tail[..nul])
+        Ok((start, start + nul))
     }
 
     /// Service a `ProcessArguments::count` or `ProcessArguments::argument`
@@ -200,7 +216,7 @@ impl LinuxStaticElfArguments {
             }
             return Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
                 scalar_type: IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
-                value: IntegerValue::Unsigned(u128::from(self.argc)),
+                value: IntegerValue::Unsigned(u128::from(self.inner.argc)),
             }));
         }
         if site.boundary == argument_boundary {
@@ -297,5 +313,38 @@ impl TerminalImportAdapter for LinuxArgumentsImportAdapter {
 
     fn serves_contained_execution(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn static_elf_arguments_roundtrip_and_refuse_malformed_images() {
+        let rsp = 0x7fff_0000_0000u64;
+        let stack =
+            LinuxStaticElfArguments::build_initial_stack(rsp, &[b"omega", b"", b"--flag"]).unwrap();
+        let view = LinuxStaticElfArguments::from_initial_stack(rsp, &stack).unwrap();
+        assert_eq!(view.count(), 3);
+        assert_eq!(view.argument(0).unwrap(), b"omega");
+        assert_eq!(view.argument(1).unwrap(), b"");
+        assert_eq!(view.argument(2).unwrap(), b"--flag");
+        assert!(view.argument(3).is_err());
+
+        // Cloning shares backing via Arc.
+        let cloned = view.clone();
+        assert!(Arc::ptr_eq(&view.inner, &cloned.inner));
+
+        // Unaligned RSP, embedded NUL, missing NULL terminator, and unterminated string refused.
+        assert!(LinuxStaticElfArguments::build_initial_stack(rsp + 8, &[b"a"]).is_err());
+        assert!(LinuxStaticElfArguments::build_initial_stack(rsp, &[b"a\0b"]).is_err());
+        assert!(LinuxStaticElfArguments::from_initial_stack(rsp + 8, &stack).is_err());
+        let mut missing_null = stack.clone();
+        missing_null[32] = 1;
+        assert!(LinuxStaticElfArguments::from_initial_stack(rsp, &missing_null).is_err());
+        let mut unterminated = stack.clone();
+        *unterminated.last_mut().unwrap() = b'x';
+        assert!(LinuxStaticElfArguments::from_initial_stack(rsp, &unterminated).is_err());
     }
 }
