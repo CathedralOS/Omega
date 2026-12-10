@@ -569,9 +569,16 @@ machine has_split_radix(
     {
         let lane: u64 = |int_ops|::trailing_zeros_u64(candidates) % 64u64;
         let bounded: @[u8] = @src[0u64..end];
-        let number: |numbers|::ScannedNumericLiteral = |numbers|::scan_number(bounded, pos + lane);
-        let offset: u64 = number.end_offset;
-        transition offset < end && is_digit(src[offset]) {
+        let candidate: u64 = (pos + 72u64) - (72u64 - lane);
+        let split: bool = match candidate < bounded.length {
+            true -> {
+                let number: |numbers|::ScannedNumericLiteral = |numbers|::scan_number(bounded, candidate);
+                let offset: u64 = number.end_offset;
+                offset < bounded.length && is_digit(bounded[offset])
+            },
+            _ -> false
+        };
+        transition split {
             true -> true,
             _ -> has_split_radix(src, pos, end, candidates & (candidates -% 1u64))
         }
@@ -608,13 +615,17 @@ machine prepare_chunk64(
         true -> 63u64 - (|int_ops|::leading_zeros_u64(starts) % 64u64),
         _ -> 64u64
     };
+    let bad: u64 = starts & (always_complex | overlaps | crosses | m.operators.comments | m.operators.leading_float | bad_digits);
+    // Bytes beyond the first scalar bridge may belong to strings or comments.
+    let first_bad: u64 = bad & (0u64 -% bad);
+    let active: u64 = (first_bad -% 1u64) | first_bad;
     PreparedChunk {
         starts: starts,
         ident_cont: m.ident_cont,
         digit: m.digit,
         operators: OperatorStarts { pairs: pairs, triples: triples },
-        bad: starts & (always_complex | overlaps | crosses | m.operators.comments | m.operators.leading_float | bad_digits),
-        radix: digit_starts & m.operators.short_radix,
+        bad: bad,
+        radix: digit_starts & m.operators.short_radix & active,
         last_bit: last_bit
     }
 }
