@@ -1356,35 +1356,47 @@ impl<'a> Storage<'a> {
     ) -> Checked<()> {
         let may_retain_mutable = self.lowered.blocks.iter().any(|block| {
             block.operations.iter().any(|operation| {
-                (operation.kind.declared_invocation().is_some()
-                    || operation.kind.callable_invocation().is_some())
-                    && operation
-                        .kind
-                        .structural_arguments()
-                        .iter()
-                        .any(|argument| {
-                            matches!(
-                                argument.access,
-                                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
-                            ) || (argument.access == StructuralAccess::SharedBorrow
-                                && self
-                                    .native_write_ceiling(
-                                        operation,
-                                        Construct::Operation(operation.id),
-                                    )
-                                    .is_ok_and(|(upgrade, _)| upgrade))
-                        })
+                if operation.kind.declared_invocation().is_none()
+                    && operation.kind.callable_invocation().is_none()
+                {
+                    return false;
+                }
+                let arguments = operation.kind.structural_arguments();
+                let has_mutable_arg = arguments.iter().any(|argument| {
+                    matches!(
+                        argument.access,
+                        StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                    ) || (argument.access == StructuralAccess::SharedBorrow
+                        && self
+                            .native_write_ceiling(operation, Construct::Operation(operation.id))
+                            .is_ok_and(|(upgrade, _)| upgrade))
+                });
+                if !has_mutable_arg {
+                    return false;
+                }
+                let result_borrows = operation
+                    .result
+                    .as_structural()
+                    .is_some_and(|res| self.type_index.has_borrowed_storage(res.structural_type));
+                if result_borrows {
+                    return true;
+                }
+                arguments.len() >= 2
+                    && arguments.iter().any(|argument| {
+                        self.root_type(argument.place, Construct::Operation(operation.id))
+                            .is_ok_and(|ty| self.type_index.has_borrowed_storage(ty))
+                    })
             })
         });
         if !may_retain_mutable {
             return Ok(());
         }
-        let flow = references.flow(self.machine).ok();
+        let flow = references.flow_arc(self.machine).ok();
         let flow_predecessors = flow
-            .as_ref()
+            .as_deref()
             .map(terminal_semantics::descriptor_lifetimes::FlowPredecessors::new);
         let tail_cutoff =
-            flow.as_ref()
+            flow.as_deref()
                 .zip(flow_predecessors.as_ref())
                 .map(|(flow, predecessors)| {
                     terminal_semantics::reference_ends::dead_tail_cutoff(

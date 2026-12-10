@@ -1338,6 +1338,17 @@ impl<'a> Prover<'a> {
         self
     }
 
+    /// Cap search effort for a speculative weakenable join arrival that falls
+    /// back to weakening on failure. Declared invariants and mandatory
+    /// obligations always run with the full budget.
+    pub(crate) fn with_speculative_join_budget(mut self) -> Self {
+        self.speculative_step_limit = Some(SPECULATIVE_BOUND_STEP_BUDGET);
+        self.remaining_case_combinations = self
+            .remaining_case_combinations
+            .min(SPECULATIVE_BOUND_CASE_COMBINATIONS);
+        self
+    }
+
     pub(crate) const fn floor_only(&self) -> bool {
         matches!(self.mode, crate::AutomaticDischargeMode::FloorOnly)
     }
