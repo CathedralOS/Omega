@@ -10169,6 +10169,44 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             SelectedInstructionKind::AddShiftedLeftI64 { shift: 3 }
         );
 
+        for (producer, direction) in [
+            (
+                SelectedInstructionKind::ShiftRightU64Immediate { shift: 63 },
+                ShiftDirection::RightUnsigned,
+            ),
+            (
+                SelectedInstructionKind::ShiftRightI64Immediate { shift: 63 },
+                ShiftDirection::RightSigned,
+            ),
+        ] {
+            for shifted_lhs in [false, true] {
+                let mut pair = build_pair(
+                    producer,
+                    SelectedInstructionKind::WrappingAddI64,
+                    keys.add_i64,
+                    shifted_lhs,
+                    false,
+                );
+                assert_eq!(
+                    super::strength_reduce::fuse_shifted_alu_and_adds(
+                        &mut pair, &env, &keys, gpr_class
+                    ),
+                    is_aarch64
+                );
+                if is_aarch64 {
+                    assert_eq!(pair.blocks[0].instructions.len(), 1);
+                    assert_eq!(
+                        pair.blocks[0].instructions[0].kind,
+                        SelectedInstructionKind::ShiftedAluI64 {
+                            op: ShiftedAluOp::Add,
+                            shift_kind: direction,
+                            shift: 63
+                        }
+                    );
+                }
+            }
+        }
+
         // lsl #4 + ExactAddI64 -> AddShiftedLeftI64(4) on AArch64 only (exceeds x86-64 lea scale 8).
         let mut add4 = build_pair(
             SelectedInstructionKind::ShiftLeftI64Immediate { shift: 4 },

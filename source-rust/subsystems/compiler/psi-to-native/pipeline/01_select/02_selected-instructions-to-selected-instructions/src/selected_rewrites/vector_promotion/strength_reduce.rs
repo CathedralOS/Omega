@@ -2762,6 +2762,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                             && mem_inst_ids.binary_search(&inst.id).is_err()
                         {
                             let valid_for_target = match alu_op {
+                                None if is_aarch64 => true,
                                 None => {
                                     dir == ShiftDirection::Left
                                         && (1..=max_add_shift).contains(&shift)
@@ -2826,9 +2827,11 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                 let sh_prov = std::mem::take(&mut block.instructions[sh_pos].provenance);
                 let dst_inst = &mut block.instructions[k];
                 dst_inst.kind = match alu_op {
-                    None => SelectedInstructionKind::AddShiftedLeftI64 { shift },
-                    Some(op) => SelectedInstructionKind::ShiftedAluI64 {
-                        op,
+                    None if dir == ShiftDirection::Left => {
+                        SelectedInstructionKind::AddShiftedLeftI64 { shift }
+                    }
+                    op => SelectedInstructionKind::ShiftedAluI64 {
+                        op: op.unwrap_or(ShiftedAluOp::Add),
                         shift_kind: dir,
                         shift,
                     },
