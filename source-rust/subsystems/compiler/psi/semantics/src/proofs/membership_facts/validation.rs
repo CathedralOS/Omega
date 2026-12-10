@@ -57,7 +57,10 @@ pub(super) fn validate_boundary_headers(
 ) -> Judged<()> {
     let diagnostic = None;
     for boundary in &module.interfaces.boundary_machines {
-        if !boundary.membership_requires.is_empty() {
+        if boundary.membership_requires.is_empty() && boundary.membership_ensures.is_empty() {
+            continue;
+        }
+        let values = if !boundary.membership_requires.is_empty() {
             let values = boundary
                 .scalar_contract_parameters()
                 .ok_or_else(|| unavailable(None, "input membership lost its boundary formals"))?;
@@ -69,13 +72,19 @@ pub(super) fn validate_boundary_headers(
                 &boundary.membership_requires,
                 &boundary.scalar_requires,
             )?;
-        }
+            Some(values)
+        } else {
+            None
+        };
         if boundary.membership_ensures.is_empty() {
             continue;
         }
-        let values = boundary
-            .scalar_contract_parameters()
-            .ok_or_else(|| unavailable(None, "normal membership lost its boundary formals"))?;
+        let values = match values {
+            Some(values) => values,
+            None => boundary
+                .scalar_contract_parameters()
+                .ok_or_else(|| unavailable(None, "normal membership lost its boundary formals"))?,
+        };
         NormalSubjects {
             values: &values,
             places: &boundary.structural_parameters,
@@ -129,14 +138,9 @@ pub(super) fn validate_predicates<'a>(
                     RuntimeDomainMembership::Structural { root, path, .. },
                     Domain::Structural(domain),
                 ) => {
-                    let domain = module
-                        .types
-                        .structural_domains
-                        .iter()
-                        .find(|row| row.id == domain)
-                        .ok_or_else(|| {
-                            unavailable(machine, "membership contract lost its structural domain")
-                        })?;
+                    let domain = module.structural_domain(domain).ok_or_else(|| {
+                        unavailable(machine, "membership contract lost its structural domain")
+                    })?;
                     let replacement = (*root, path.clone());
                     let SubjectBinding::Structural { carrier, .. } = binding else {
                         return Err(unavailable(
@@ -244,23 +248,29 @@ pub(super) fn transport_scalar_bindings(
     state: &Facts,
     bindings: &[(ValueId, ScalarTerm)],
 ) -> Vec<(Fact, Dependencies)> {
-    bindings
-        .iter()
-        .flat_map(|(destination, source)| {
-            state.0.iter().filter_map(move |(fact, dependencies)| {
-                let (Subject::Value(source_value), ScalarTerm::Value { id, .. }) =
-                    (&fact.subject, source)
-                else {
-                    return None;
-                };
-                (*source_value == *id).then_some((
-                    Fact {
-                        subject: Subject::Value(*destination),
-                        domain: fact.domain,
-                    },
-                    dependencies.clone(),
-                ))
-            })
-        })
-        .collect()
+    let min_domain = Domain::Scalar(ScalarDomainId::new(1).expect("domain IDs start at one"));
+    let mut transported = Vec::new();
+    for (destination, source) in bindings {
+        let ScalarTerm::Value { id, .. } = source else {
+            continue;
+        };
+        let first = Fact {
+            subject: Subject::Value(*id),
+            domain: min_domain,
+        };
+        for (fact, dependencies) in state
+            .0
+            .range(first..)
+            .take_while(|(fact, _)| fact.subject == Subject::Value(*id))
+        {
+            transported.push((
+                Fact {
+                    subject: Subject::Value(*destination),
+                    domain: fact.domain,
+                },
+                dependencies.clone(),
+            ));
+        }
+    }
+    transported
 }

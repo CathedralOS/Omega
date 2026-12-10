@@ -1,0 +1,437 @@
+// 1:1 Omega port of `proofs/membership_facts/{validation.rs, service.rs}`:
+// - `validate_roster_canonical`: strict ascending roster canonicality check
+// - `transport_scalar_bindings`: O(B * (log F + k)) sorted range lookup for scalar edge bindings
+// - `strip_carrier_qualified_identity`: zero-allocation right-to-left parser for `"{flen}:{family}@{clen}:{carrier}"`
+// - `structural_domains_are_dense` + `unique_structural_domain`: O(1) dense / exact-uniqueness sparse domain lookup
+
+public const BIND_NON_VALUE: u8 = 0u8;
+public const BIND_VALUE: u8 = 1u8;
+
+public data RosterRow [copy] {
+    subject_kind: u8;
+    subject_id: u64;
+    domain_kind: u8;
+    domain_id: u64;
+}
+
+public data ScalarFactRow [copy] {
+    value_id: u64;
+    domain_kind: u8;
+    domain_id: u64;
+}
+
+public data ScalarBindingRow [copy] {
+    destination_id: u64;
+    source_kind: u8;
+    source_id: u64;
+}
+
+public data DomainDeclRow [copy] {
+    id: u64;
+    carrier_id: u64;
+}
+
+public data DomainLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data FamilySlice [copy] {
+    matched: bool;
+    start: u64;
+    len: u64;
+}
+
+/// 1:1 port of `validation::validate_roster`: requires strictly ascending rows.
+public machine validate_roster_canonical(
+    rows: @[RosterRow]
+) -> bool {
+    match rows.length <= 1u64 {
+        true -> true,
+        _ -> check(rows, rows[0u64], 1u64)
+    }
+
+    machine row_lt(
+        a: RosterRow,
+        b: RosterRow
+    ) -> bool {
+        a.subject_kind < b.subject_kind || (a.subject_kind == b.subject_kind && a.subject_id < b.subject_id) || (a.subject_kind == b.subject_kind
+            && a.subject_id == b.subject_id && a.domain_kind < b.domain_kind) || (a.subject_kind == b.subject_kind && a.subject_id == b.subject_id
+            && a.domain_kind == b.domain_kind && a.domain_id < b.domain_id)
+    }
+
+    machine check(
+        rows: @[RosterRow],
+        prev: RosterRow,
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            false -> true,
+            true -> {
+                let cur: RosterRow = rows[idx];
+                match row_lt(prev, cur) {
+                    true -> check(rows, cur, idx + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `validation::transport_scalar_bindings`: skips non-value sources
+/// in O(1) and binary-searches sorted `facts` by `value_id` in O(log F + k).
+public machine transport_scalar_bindings(
+    facts: @[ScalarFactRow],
+    bindings: @[ScalarBindingRow],
+    out: @mutable [ScalarFactRow]
+) -> u64 {
+    walk_bindings(facts, bindings, out, 0u64, 0u64)
+
+    machine lower_bound(
+        facts: @[ScalarFactRow],
+        target_id: u64,
+        lo: u64,
+        hi: u64,
+        fuel: u64
+    ) -> u64
+        requires lo <= hi
+        requires hi <= facts.length
+        terminates by fuel
+    {
+        transition lo < hi && fuel > 0u64 {
+            false -> lo,
+            true -> {
+                let half: u64 = (hi - lo) >> 1u64;
+                match half < hi - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match mid >= lo && mid < hi {
+                            true ->
+                                match facts[mid].value_id < target_id {
+                                    true -> lower_bound(facts, target_id, mid + 1u64, hi, fuel - 1u64),
+                                    _ -> lower_bound(facts, target_id, lo, mid, fuel - 1u64)
+                                },
+                            _ -> lo
+                        }
+                    },
+                    _ -> lo
+                }
+            }
+        }
+    }
+
+    machine copy_matching(
+        facts: @[ScalarFactRow],
+        source_id: u64,
+        dest_id: u64,
+        out: @mutable [ScalarFactRow],
+        fi: u64,
+        written: u64
+    ) -> u64
+        requires fi <= facts.length
+        requires written <= out.length
+        terminates by facts.length - fi
+    {
+        transition fi < facts.length {
+            false -> written,
+            true -> {
+                let f: ScalarFactRow = facts[fi];
+                match f.value_id != source_id {
+                    true -> written,
+                    _ ->
+                        match written < out.length {
+                            true -> {
+                                out[written] = ScalarFactRow {
+                                    value_id: dest_id,
+                                    domain_kind: f.domain_kind,
+                                    domain_id: f.domain_id
+                                };
+                                copy_matching(facts, source_id, dest_id, out, fi + 1u64, written + 1u64)
+                            },
+                            _ -> written
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk_bindings(
+        facts: @[ScalarFactRow],
+        bindings: @[ScalarBindingRow],
+        out: @mutable [ScalarFactRow],
+        bi: u64,
+        written: u64
+    ) -> u64
+        requires bi <= bindings.length
+        requires written <= out.length
+        terminates by bindings.length - bi
+    {
+        transition bi < bindings.length {
+            false -> written,
+            true -> {
+                let b: ScalarBindingRow = bindings[bi];
+                match b.source_kind != BIND_VALUE {
+                    true -> walk_bindings(facts, bindings, out, bi + 1u64, written),
+                    _ -> {
+                        let start: u64 = lower_bound(facts, b.source_id, 0u64, facts.length, 64u64);
+                        let next_w: u64 = match start <= facts.length {
+                            true -> copy_matching(facts, b.source_id, b.destination_id, out, start, written),
+                            _ -> written
+                        };
+                        match next_w <= out.length {
+                            true -> walk_bindings(facts, bindings, out, bi + 1u64, next_w),
+                            _ -> written
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Returns true iff `domains` are densely 1-based (`domains[i].id == i + 1`).
+public machine structural_domains_are_dense(
+    domains: @[DomainDeclRow]
+) -> bool {
+    check(domains, 0u64)
+
+    machine check(
+        domains: @[DomainDeclRow],
+        idx: u64
+    ) -> bool
+        requires idx <= domains.length
+        terminates by domains.length - idx
+    {
+        transition idx < domains.length {
+            false -> true,
+            true ->
+                match domains[idx].id == idx + 1u64 {
+                    true -> check(domains, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+}
+
+/// 1:1 port of the dense O(1) / sparse `exactly_one` structural domain lookup in `service.rs`.
+public machine unique_structural_domain(
+    domains: @[DomainDeclRow],
+    dense: bool,
+    domain_id: u64
+) -> DomainLookup {
+    match dense {
+        true ->
+            match domain_id >= 1u64 && domain_id - 1u64 < domains.length {
+                true -> DomainLookup { found: true, index: domain_id - 1u64 },
+                _ -> DomainLookup { found: false, index: 0u64 }
+            },
+        _ -> scan(domains, domain_id, 0u64, 0u64, 0u64)
+    }
+
+    machine scan(
+        domains: @[DomainDeclRow],
+        domain_id: u64,
+        idx: u64,
+        hits: u64,
+        first_idx: u64
+    ) -> DomainLookup
+        requires idx <= domains.length
+        terminates by domains.length - idx
+    {
+        transition idx < domains.length {
+            false -> DomainLookup { found: hits == 1u64, index: first_idx },
+            true ->
+                match domains[idx].id == domain_id {
+                    true ->
+                        match hits == 0u64 {
+                            true -> scan(domains, domain_id, idx + 1u64, 1u64, idx),
+                            _ -> DomainLookup { found: false, index: 0u64 }
+                        },
+                    _ -> scan(domains, domain_id, idx + 1u64, hits, first_idx)
+                }
+        }
+    }
+}
+
+/// 1:1 zero-allocation port of `service::strip_carrier_qualified_identity`:
+/// unwraps `"{family_len}:{family}@{carrier_len}:{carrier}"` returning the
+/// family slice range `(start, len)`.
+public machine strip_carrier_qualified_identity(
+    qualified: @[u8],
+    carrier: @[u8]
+) -> FamilySlice {
+    let none: FamilySlice = FamilySlice { matched: false, start: 0u64, len: 0u64 };
+    match qualified.length <= carrier.length {
+        true -> none,
+        _ -> {
+            let carrier_start: u64 = qualified.length - carrier.length;
+            match !bytes_equal_at(qualified, carrier_start, carrier, 0u64) {
+                true -> none,
+                _ ->
+                    match carrier_start == 0u64 || qualified[carrier_start - 1u64] != 58u8 {
+                        true -> none,
+                        _ -> {
+                            let before_colon: u64 = carrier_start - 1u64;
+                            let at_pos: u64 = rfind_byte(qualified, before_colon, 64u8);
+                            match at_pos >= before_colon {
+                                true -> none,
+                                _ -> {
+                                    let clen_start: u64 = at_pos + 1u64;
+                                    match before_colon <= qualified.length && clen_start <= before_colon {
+                                        false -> none,
+                                        true -> {
+                                            let clen_len: u64 = before_colon - clen_start;
+                                            match !is_canonical_decimal(qualified, clen_start, clen_len, carrier.length) {
+                                                true -> none,
+                                                _ -> {
+                                                    let first_colon: u64 = find_byte(qualified, 0u64, at_pos, 58u8);
+                                                    match first_colon >= at_pos || first_colon > qualified.length {
+                                                        true -> none,
+                                                        _ -> {
+                                                            let fam_start: u64 = first_colon + 1u64;
+                                                            let fam_len: u64 = at_pos - fam_start;
+                                                            match fam_len == 0u64 || !is_canonical_decimal(qualified, 0u64, first_colon, fam_len) {
+                                                                true -> none,
+                                                                _ -> FamilySlice { matched: true, start: fam_start, len: fam_len }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine bytes_equal_at(
+        haystack: @[u8],
+        offset: u64,
+        needle: @[u8],
+        idx: u64
+    ) -> bool
+        requires offset <= haystack.length
+        requires needle.length <= haystack.length - offset
+        requires idx <= needle.length
+        terminates by needle.length - idx
+    {
+        transition idx < needle.length {
+            false -> true,
+            true ->
+                match haystack[offset + idx] == needle[idx] {
+                    true -> bytes_equal_at(haystack, offset, needle, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+
+    machine rfind_byte(
+        bytes: @[u8],
+        end: u64,
+        target: u8
+    ) -> u64
+        requires end <= bytes.length
+    {
+        scan_back(bytes, end, target, end)
+
+        machine scan_back(
+            bytes: @[u8],
+            end: u64,
+            target: u8,
+            pos: u64
+        ) -> u64
+            requires end <= bytes.length
+            requires pos <= end
+            terminates by pos
+        {
+            transition pos > 0u64 {
+                false -> end,
+                true ->
+                    match bytes[pos - 1u64] == target {
+                        true -> pos - 1u64,
+                        _ -> scan_back(bytes, end, target, pos - 1u64)
+                    }
+            }
+        }
+    }
+
+    machine find_byte(
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        target: u8
+    ) -> u64
+        requires start <= end
+        requires end <= bytes.length
+        terminates by end - start
+    {
+        transition start < end {
+            false -> end,
+            true ->
+                match bytes[start] == target {
+                    true -> start,
+                    _ -> find_byte(bytes, start + 1u64, end, target)
+                }
+        }
+    }
+
+    machine is_canonical_decimal(
+        bytes: @[u8],
+        start: u64,
+        len: u64,
+        expected: u64
+    ) -> bool
+        requires start <= bytes.length
+        requires len <= bytes.length - start
+    {
+        match len == 0u64 || start >= bytes.length {
+            true -> false,
+            _ ->
+                match len > 1u64 {
+                    true ->
+                        match bytes[start] == 48u8 {
+                            true -> false,
+                            _ -> parse_dec(bytes, start, len, 0u64, 0u64, expected)
+                        },
+                    _ -> parse_dec(bytes, start, len, 0u64, 0u64, expected)
+                }
+        }
+
+        machine parse_dec(
+            bytes: @[u8],
+            start: u64,
+            len: u64,
+            offset: u64,
+            acc: u64,
+            expected: u64
+        ) -> bool
+            requires start <= bytes.length
+            requires len <= bytes.length - start
+            requires offset <= len
+            terminates by len - offset
+        {
+            transition offset < len {
+                false -> {
+                    acc == expected
+                },
+                true -> {
+                    let b: u8 = bytes[start + offset];
+                    match b < 48u8 || b > 57u8 || acc > 0x0FFF_FFFF_FFFF_FFFFu64 {
+                        true -> false,
+                        _ -> {
+                            let digit: u64 = (b - 48u8) as u64;
+                            parse_dec(bytes, start, len, offset + 1u64, acc * 10u64 + digit, expected)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,160 @@
+use membership_validation.omg as mv;
+
+public trait MembershipValidationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_roster_and_scalar_binding_transport()
+    satisfies MembershipValidationTests::run
+    crashes? Trap
+{
+    // Strictly ascending roster -> valid.
+    let ok_roster: [|mv|::RosterRow; 3] = [
+        |mv|::RosterRow {
+            subject_kind: 0u8,
+            subject_id: 1u64,
+            domain_kind: 0u8,
+            domain_id: 1u64
+        },
+        |mv|::RosterRow {
+            subject_kind: 0u8,
+            subject_id: 1u64,
+            domain_kind: 0u8,
+            domain_id: 2u64
+        },
+        |mv|::RosterRow {
+            subject_kind: 1u8,
+            subject_id: 1u64,
+            domain_kind: 1u8,
+            domain_id: 1u64
+        }
+    ];
+    require_true(|mv|::validate_roster_canonical(@ok_roster[..]));
+
+    // Duplicate entry -> invalid.
+    let dup_roster: [|mv|::RosterRow; 2] = [ok_roster[0u64], ok_roster[0u64]];
+    require_true(!|mv|::validate_roster_canonical(@dup_roster[..]));
+
+    // Unordered entry -> invalid.
+    let rev_roster: [|mv|::RosterRow; 2] = [ok_roster[1u64], ok_roster[0u64]];
+    require_true(!|mv|::validate_roster_canonical(@rev_roster[..]));
+
+    // Sorted scalar facts: v2 has domains 10 & 11; v5 has domain 20; v9 has domain 30.
+    let facts: [|mv|::ScalarFactRow; 4] = [
+        |mv|::ScalarFactRow { value_id: 2u64, domain_kind: 0u8, domain_id: 10u64 },
+        |mv|::ScalarFactRow { value_id: 2u64, domain_kind: 0u8, domain_id: 11u64 },
+        |mv|::ScalarFactRow { value_id: 5u64, domain_kind: 0u8, domain_id: 20u64 },
+        |mv|::ScalarFactRow { value_id: 9u64, domain_kind: 0u8, domain_id: 30u64 }
+    ];
+    // Bindings: v100 <- v2 (2 facts), v101 <- non-value (0 facts), v102 <- v9 (1 fact), v103 <- v7 (0 facts).
+    let bindings: [|mv|::ScalarBindingRow; 4] = [
+        |mv|::ScalarBindingRow {
+            destination_id: 100u64,
+            source_kind: |mv|::BIND_VALUE,
+            source_id: 2u64
+        },
+        |mv|::ScalarBindingRow {
+            destination_id: 101u64,
+            source_kind: |mv|::BIND_NON_VALUE,
+            source_id: 2u64
+        },
+        |mv|::ScalarBindingRow {
+            destination_id: 102u64,
+            source_kind: |mv|::BIND_VALUE,
+            source_id: 9u64
+        },
+        |mv|::ScalarBindingRow {
+            destination_id: 103u64,
+            source_kind: |mv|::BIND_VALUE,
+            source_id: 7u64
+        }
+    ];
+    let z: |mv|::ScalarFactRow = |mv|::ScalarFactRow { value_id: 0u64, domain_kind: 0u8, domain_id: 0u64 };
+    mutable out: [|mv|::ScalarFactRow; 8] = [z, z, z, z, z, z, z, z];
+    let written: u64 = |mv|::transport_scalar_bindings(@facts[..], @bindings[..], @mutable out[..]);
+    require_true(written == 3u64);
+    require_true(out[0u64].value_id == 100u64 && out[0u64].domain_id == 10u64);
+    require_true(out[1u64].value_id == 100u64 && out[1u64].domain_id == 11u64);
+    require_true(out[2u64].value_id == 102u64 && out[2u64].domain_id == 30u64);
+}
+
+public machine test_strip_carrier_qualified_identity_and_domain_lookup()
+    satisfies MembershipValidationTests::run
+    crashes? Trap
+{
+    // "3:Dom@2:Ty" -> family = "Dom" (start=2, len=3), carrier = "Ty"
+    // ASCII: '3'=51, ':'=58, 'D'=68, 'o'=111, 'm'=109, '@'=64, '2'=50, 'T'=84, 'y'=121
+    let qualified: [u8; 10] = [51u8, 58u8, 68u8, 111u8, 109u8, 64u8, 50u8, 58u8, 84u8, 121u8];
+    let carrier: [u8; 2] = [84u8, 121u8];
+    let other_carrier: [u8; 2] = [84u8, 122u8];
+
+    let ok: |mv|::FamilySlice = |mv|::strip_carrier_qualified_identity(@qualified[..], @carrier[..]);
+    require_true(ok.matched && ok.start == 2u64 && ok.len == 3u64);
+
+    // Mismatched carrier -> unmatched.
+    let bad_c: |mv|::FamilySlice = |mv|::strip_carrier_qualified_identity(@qualified[..], @other_carrier[..]);
+    require_true(!bad_c.matched);
+
+    // Leading-zero family length "03:Dom@2:Ty" -> unmatched.
+    let leading_zero: [u8; 11] = [
+        48u8,
+        51u8,
+        58u8,
+        68u8,
+        111u8,
+        109u8,
+        64u8,
+        50u8,
+        58u8,
+        84u8,
+        121u8
+    ];
+    require_true(!|mv|::strip_carrier_qualified_identity(@leading_zero[..], @carrier[..]).matched);
+
+    // Wrong family length "4:Dom@2:Ty" -> unmatched.
+    let wrong_len: [u8; 10] = [52u8, 58u8, 68u8, 111u8, 109u8, 64u8, 50u8, 58u8, 84u8, 121u8];
+    require_true(!|mv|::strip_carrier_qualified_identity(@wrong_len[..], @carrier[..]).matched);
+
+    // Plain unqualified "Dom" -> unmatched.
+    let plain: [u8; 3] = [68u8, 111u8, 109u8];
+    require_true(!|mv|::strip_carrier_qualified_identity(@plain[..], @carrier[..]).matched);
+
+    // Dense vs sparse/duplicate structural domain lookup.
+    let dense_doms: [|mv|::DomainDeclRow; 2] = [
+        |mv|::DomainDeclRow { id: 1u64, carrier_id: 10u64 },
+        |mv|::DomainDeclRow { id: 2u64, carrier_id: 20u64 }
+    ];
+    let is_dense: bool = |mv|::structural_domains_are_dense(@dense_doms[..]);
+    require_true(is_dense);
+    let d2: |mv|::DomainLookup = |mv|::unique_structural_domain(@dense_doms[..], is_dense, 2u64);
+    require_true(d2.found && d2.index == 1u64);
+
+    let dup_doms: [|mv|::DomainDeclRow; 2] = [
+        |mv|::DomainDeclRow { id: 5u64, carrier_id: 10u64 },
+        |mv|::DomainDeclRow { id: 5u64, carrier_id: 20u64 }
+    ];
+    require_true(!|mv|::structural_domains_are_dense(@dup_doms[..]));
+    require_true(!|mv|::unique_structural_domain(@dup_doms[..], false, 5u64).found);
+}
