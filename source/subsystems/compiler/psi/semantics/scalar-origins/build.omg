@@ -1,0 +1,8 @@
+use scalar_origins_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_scalar_origins" };
+    _ = builder.tests.group::<|tests|::PsiSemanticsScalarOriginsTests::run>();
+}

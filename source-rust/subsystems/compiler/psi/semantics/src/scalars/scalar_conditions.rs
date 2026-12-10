@@ -31,6 +31,12 @@ pub fn invocation_declarations(
     roots: &[ProofDeclarationId],
     machines: &[ProofDeclarationId],
 ) -> Vec<ProofDeclarationId> {
+    if roots.is_empty() {
+        return scope.plan.declaration_closure(machines);
+    }
+    if machines.is_empty() {
+        return scope.plan.declaration_closure(roots);
+    }
     let mut dependencies = Vec::with_capacity(roots.len() + machines.len());
     dependencies.extend_from_slice(roots);
     dependencies.extend_from_slice(machines);

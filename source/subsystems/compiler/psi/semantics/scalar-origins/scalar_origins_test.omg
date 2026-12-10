@@ -1,0 +1,335 @@
+use atomic_update.omg as atomic;
+use float_meaning_sources.omg as floats;
+use unchanged_scalar.omg as unchanged;
+use scalar_conditions.omg as conds;
+
+public trait PsiSemanticsScalarOriginsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine atomic_update_rmw_test()
+    satisfies PsiSemanticsScalarOriginsTests::run
+    crashes? Trap
+    terminates?
+{
+    let u8_250: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
+        carrier_kind: |atomic|::CARRIER_INTEGER,
+        is_signed: false,
+        is_address: false,
+        bit_width: 8u8,
+        bits: 250u64
+    };
+    let u8_10: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
+        carrier_kind: |atomic|::CARRIER_INTEGER,
+        is_signed: false,
+        is_address: false,
+        bit_width: 8u8,
+        bits: 10u64
+    };
+    let add_wrap: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_ADD, u8_250, u8_10);
+    assert_true(add_wrap.ok && add_wrap.value.bits == 4u64);
+
+    let sub_wrap: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_SUB, u8_10, u8_250);
+    assert_true(sub_wrap.ok && sub_wrap.value.bits == 16u64);
+
+    let xor_res: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_XOR, u8_250, u8_10);
+    assert_true(xor_res.ok && xor_res.value.bits == 240u64);
+
+    // Address carriers and mismatched widths are rejected.
+    let addr_val: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
+        carrier_kind: |atomic|::CARRIER_INTEGER,
+        is_signed: false,
+        is_address: true,
+        bit_width: 64u8,
+        bits: 1u64
+    };
+    let addr_res: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_ADD, addr_val, addr_val);
+    assert_true(!addr_res.ok);
+
+    let u64_max: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
+        carrier_kind: |atomic|::CARRIER_INTEGER,
+        is_signed: false,
+        is_address: false,
+        bit_width: 64u8,
+        bits: 18446744073709551615u64
+    };
+    let u64_one: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
+        carrier_kind: |atomic|::CARRIER_INTEGER,
+        is_signed: false,
+        is_address: false,
+        bit_width: 64u8,
+        bits: 1u64
+    };
+    let wrap64: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_ADD, u64_max, u64_one);
+    assert_true(wrap64.ok && wrap64.value.bits == 0u64);
+}
+
+machine float_meaning_sources_test()
+    satisfies PsiSemanticsScalarOriginsTests::run
+    crashes? Trap
+    terminates?
+{
+    let machine_params: [|floats|::ValueParamDecl; 2] = [
+        |floats|::ValueParamDecl { value_id: 1u64, float_format: |floats|::FORMAT_BINARY64 },
+        |floats|::ValueParamDecl { value_id: 2u64, float_format: |floats|::FORMAT_NON_FLOAT }
+    ];
+    // Block 1 repeats the entry header (suppressed); block 2 introduces a block param + call + op.
+    let blocks: [|floats|::BlockHeaderDecl; 2] = [
+        |floats|::BlockHeaderDecl {
+            block_id: 10u64,
+            param_start: 0u64,
+            param_len: 2u64,
+            op_start: 0u64,
+            op_len: 1u64
+        },
+        |floats|::BlockHeaderDecl {
+            block_id: 20u64,
+            param_start: 2u64,
+            param_len: 1u64,
+            op_start: 1u64,
+            op_len: 1u64
+        }
+    ];
+    let block_params: [|floats|::ValueParamDecl; 3] = [
+        |floats|::ValueParamDecl { value_id: 1u64, float_format: |floats|::FORMAT_BINARY64 },
+        |floats|::ValueParamDecl { value_id: 2u64, float_format: |floats|::FORMAT_NON_FLOAT },
+        |floats|::ValueParamDecl { value_id: 5u64, float_format: |floats|::FORMAT_BINARY32 }
+    ];
+    let ops: [|floats|::OperationDecl; 2] = [
+        |floats|::OperationDecl {
+            op_id: 100u64,
+            has_scalar_result: true,
+            result_id: 3u64,
+            float_format: |floats|::FORMAT_BINARY64,
+            custody: |floats|::CUSTODY_CALL_COMPOSITION
+        },
+        |floats|::OperationDecl {
+            op_id: 101u64,
+            has_scalar_result: true,
+            result_id: 8u64,
+            float_format: |floats|::FORMAT_BINARY32,
+            custody: |floats|::CUSTODY_OTHER
+        }
+    ];
+    mutable entries: [|floats|::FloatSourceEntry; 8] = [
+        |floats|::empty_source(),
+        |floats|::empty_source(),
+        |floats|::empty_source(),
+        |floats|::empty_source(),
+        |floats|::empty_source(),
+        |floats|::empty_source(),
+        |floats|::empty_source(),
+        |floats|::empty_source()
+    ];
+    let built: |floats|::BuildSourcesResult = |floats|::build_float_sources(
+        7u64,
+        10u64,
+        @machine_params[..],
+        @blocks[..],
+        @block_params[..],
+        @ops[..],
+        @mutable entries[..]
+    );
+    assert_true(built.error == |floats|::ERR_OK);
+    assert_true(built.count == 4u64);
+    assert_true(built.sorted_fast_path);
+
+    let call_term: |floats|::ScalarTermSpec = |floats|::ScalarTermSpec {
+        kind: |floats|::TERM_VALUE,
+        value_id: 3u64,
+        format: |floats|::FORMAT_BINARY64,
+        literal_bits: 0u64
+    };
+    let resolved: |floats|::SourceLookupResult = |floats|::resolve_term_source(@entries[..], built.count, call_term);
+    assert_true(resolved.error == |floats|::ERR_OK);
+    assert_true(resolved.source.kind == |floats|::SOURCE_CALL_RESULT);
+    assert_true(resolved.source.block_or_op_id == 100u64);
+
+    // Format mismatch is rejected; bare float field requires captured observation.
+    let bad_fmt: |floats|::ScalarTermSpec = |floats|::ScalarTermSpec {
+        kind: |floats|::TERM_VALUE,
+        value_id: 3u64,
+        format: |floats|::FORMAT_BINARY32,
+        literal_bits: 0u64
+    };
+    let bad_res: |floats|::SourceLookupResult = |floats|::resolve_term_source(@entries[..], built.count, bad_fmt);
+    assert_true(bad_res.error == |floats|::ERR_FORMAT_MISMATCH);
+
+    let field_term: |floats|::ScalarTermSpec = |floats|::ScalarTermSpec {
+        kind: |floats|::TERM_FLOAT_FIELD,
+        value_id: 0u64,
+        format: |floats|::FORMAT_BINARY64,
+        literal_bits: 0u64
+    };
+    assert_true(|floats|::validate_term_source(@entries[..], built.count, field_term, resolved.source) == |floats|::ERR_NEEDS_CAPTURED_FIELD);
+}
+
+machine unchanged_scalar_and_conditions_test()
+    satisfies PsiSemanticsScalarOriginsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1 -> Known(42), 2 -> Incoming([1]) (1-hop fast path), 3 -> Incoming([2, 1]) (join -> 42), 4 -> Incoming([4]) (cycle -> None)
+    let nodes: [|unchanged|::ScalarOriginNode; 4] = [
+        |unchanged|::ScalarOriginNode {
+            value_id: 1u64,
+            kind: |unchanged|::ORIGIN_KNOWN,
+            identity: 42u64,
+            incoming_start: 0u64,
+            incoming_len: 0u64
+        },
+        |unchanged|::ScalarOriginNode {
+            value_id: 2u64,
+            kind: |unchanged|::ORIGIN_INCOMING,
+            identity: 0u64,
+            incoming_start: 0u64,
+            incoming_len: 1u64
+        },
+        |unchanged|::ScalarOriginNode {
+            value_id: 3u64,
+            kind: |unchanged|::ORIGIN_INCOMING,
+            identity: 0u64,
+            incoming_start: 1u64,
+            incoming_len: 2u64
+        },
+        |unchanged|::ScalarOriginNode {
+            value_id: 4u64,
+            kind: |unchanged|::ORIGIN_INCOMING,
+            identity: 0u64,
+            incoming_start: 3u64,
+            incoming_len: 1u64
+        }
+    ];
+    let incoming: [u64; 4] = [1u64, 2u64, 1u64, 4u64];
+    let ef: |unchanged|::DfsFrame = |unchanged|::empty_frame();
+    mutable stack: [|unchanged|::DfsFrame; 8] = [ef, ef, ef, ef, ef, ef, ef, ef];
+    mutable completed: [|unchanged|::CompletedEntry; 8] = [
+        |unchanged|::CompletedEntry { value_id: 0u64, has_identity: false, identity: 0u64 },
+        |unchanged|::CompletedEntry { value_id: 0u64, has_identity: false, identity: 0u64 },
+        |unchanged|::CompletedEntry { value_id: 0u64, has_identity: false, identity: 0u64 },
+        |unchanged|::CompletedEntry { value_id: 0u64, has_identity: false, identity: 0u64 },
+        |unchanged|::CompletedEntry { value_id: 0u64, has_identity: false, identity: 0u64 },
+        |unchanged|::CompletedEntry { value_id: 0u64, has_identity: false, identity: 0u64 },
+        |unchanged|::CompletedEntry { value_id: 0u64, has_identity: false, identity: 0u64 },
+        |unchanged|::CompletedEntry { value_id: 0u64, has_identity: false, identity: 0u64 }
+    ];
+
+    let hop1: |unchanged|::IdentityResult = |unchanged|::unchanged_scalar_identity(
+        @nodes[..],
+        @incoming[..],
+        2u64,
+        @mutable stack[..],
+        @mutable completed[..],
+        32u64
+    );
+    assert_true(hop1.found && hop1.identity == 42u64 && hop1.completed_count == 0u64);
+
+    let join_res: |unchanged|::IdentityResult = |unchanged|::unchanged_scalar_identity(
+        @nodes[..],
+        @incoming[..],
+        3u64,
+        @mutable stack[..],
+        @mutable completed[..],
+        32u64
+    );
+    assert_true(join_res.found && join_res.identity == 42u64);
+
+    let cyc_res: |unchanged|::IdentityResult = |unchanged|::unchanged_scalar_identity(
+        @nodes[..],
+        @incoming[..],
+        4u64,
+        @mutable stack[..],
+        @mutable completed[..],
+        32u64
+    );
+    assert_true(!cyc_res.found);
+
+    // Scalar condition rows and application collection
+    let bindings: [|conds|::CallableDeclBinding; 2] = [
+        |conds|::CallableDeclBinding {
+            callable_kind: |conds|::CALLABLE_BOUNDARY,
+            callable_id: 10u64,
+            declaration_id: 100u64
+        },
+        |conds|::CallableDeclBinding {
+            callable_kind: |conds|::CALLABLE_MACHINE,
+            callable_id: 20u64,
+            declaration_id: 200u64
+        }
+    ];
+    let providers: [|conds|::ProviderPair; 1] = [|conds|::ProviderPair { boundary_id: 10u64, machine_id: 20u64 }];
+    mutable edges: [|conds|::ProofEdge; 2] = [
+        |conds|::ProofEdge { requirement_decl: 0u64, realization_decl: 0u64 },
+        |conds|::ProofEdge { requirement_decl: 0u64, realization_decl: 0u64 }
+    ];
+    let edge_res: |conds|::EdgeBuildResult = |conds|::proof_provider_edges(@bindings[..], @providers[..], @mutable edges[..]);
+    assert_true(edge_res.error == |conds|::COND_OK && edge_res.count == 1u64);
+    assert_true(edges[0u64].requirement_decl == 100u64 && edges[0u64].realization_decl == 200u64);
+
+    let ranges: [|conds|::RangeConditionRow; 1] = [|conds|::RangeConditionRow { present: true, subject_id: 7u64, requires_address_model: true, obs_start: 0u64, obs_len: 2u64 }];
+    let preds: [|conds|::PredicateConditionRow; 1] = [|conds|::PredicateConditionRow { subject_id: 8u64, obs_start: 2u64, obs_len: 1u64 }];
+    let comps: [|conds|::CompletionConditionRow; 1] = [|conds|::CompletionConditionRow { present: true, subject_id: 9u64, application_id: 99u64 }];
+    let leaves: [|conds|::ObservationLeaf; 3] = [
+        |conds|::ObservationLeaf { kind: |conds|::OBS_APPLICATION, application_id: 51u64 },
+        |conds|::ObservationLeaf { kind: |conds|::OBS_LITERAL, application_id: 0u64 },
+        |conds|::ObservationLeaf { kind: |conds|::OBS_ENTRY_RESULT, application_id: 52u64 }
+    ];
+    mutable rows: [|conds|::VisitedConditionRow; 4] = [
+        |conds|::VisitedConditionRow {
+            subject_id: 0u64,
+            requires_address_model: false,
+            cond_kind: 0u8,
+            position: 0u64
+        },
+        |conds|::VisitedConditionRow {
+            subject_id: 0u64,
+            requires_address_model: false,
+            cond_kind: 0u8,
+            position: 0u64
+        },
+        |conds|::VisitedConditionRow {
+            subject_id: 0u64,
+            requires_address_model: false,
+            cond_kind: 0u8,
+            position: 0u64
+        },
+        |conds|::VisitedConditionRow {
+            subject_id: 0u64,
+            requires_address_model: false,
+            cond_kind: 0u8,
+            position: 0u64
+        }
+    ];
+    let row_res: |conds|::EdgeBuildResult = |conds|::collect_condition_rows(@ranges[..], @preds[..], @comps[..], @mutable rows[..]);
+    assert_true(row_res.error == |conds|::COND_OK && row_res.count == 3u64);
+    assert_true(rows[0u64].requires_address_model && !rows[1u64].requires_address_model && rows[2u64].requires_address_model);
+
+    mutable apps: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let app_res: |conds|::EdgeBuildResult = |conds|::collect_condition_applications(
+        @ranges[..],
+        @preds[..],
+        @comps[..],
+        @leaves[..],
+        |conds|::COND_RANGE,
+        0u64,
+        @mutable apps[..]
+    );
+    assert_true(app_res.error == |conds|::COND_OK && app_res.count == 1u64 && apps[0u64] == 51u64);
+}

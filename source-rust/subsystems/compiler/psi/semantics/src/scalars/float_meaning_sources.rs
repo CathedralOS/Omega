@@ -80,9 +80,13 @@ impl Sources {
             }
         }
         if sources.values.len() > 1 {
-            sources.values.sort_unstable_by_key(|(value, _)| *value);
-            if sources.values.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-                return Err("float meaning source has more than one actual producer");
+            // SSA producer IDs normally arrive strictly ascending; check sortedness
+            // and uniqueness in one pass before falling back to sorting.
+            if sources.values.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+                sources.values.sort_unstable_by_key(|(value, _)| *value);
+                if sources.values.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                    return Err("float meaning source has more than one actual producer");
+                }
             }
         }
         Ok(sources)
