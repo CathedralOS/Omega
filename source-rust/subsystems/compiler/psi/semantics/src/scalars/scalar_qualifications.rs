@@ -152,20 +152,22 @@ pub fn matches_arithmetic_policy(
     let Some(identity) = arithmetic_policy_identity(policy) else {
         return false;
     };
-    let actual_identity = module.identities.text(domain.identity);
-    let identity_matches = actual_identity == Some(identity)
-        || core_policy_domain_identity(carrier, policy)
-            .is_some_and(|core_id| actual_identity == Some(core_id.as_str()));
-    matches!(carrier, semantic_vocabulary::ScalarType::Integer(_))
-        && domain.carrier == carrier
-        && identity_matches
-        && domain.predicate.is_none()
-        && domain.establishment_routes.is_none()
-        && domain.access_policy.is_none()
-        && domain
+    if !matches!(carrier, semantic_vocabulary::ScalarType::Integer(_))
+        || domain.carrier != carrier
+        || domain.predicate.is_some()
+        || domain.establishment_routes.is_some()
+        || domain.access_policy.is_some()
+        || !domain
             .required_memberships
             .as_ref()
             .is_some_and(Vec::is_empty)
+    {
+        return false;
+    }
+    let actual_identity = module.identities.text(domain.identity);
+    actual_identity == Some(identity)
+        || core_policy_domain_identity(carrier, policy)
+            .is_some_and(|core_id| actual_identity == Some(core_id.as_str()))
 }
 
 fn same_type(left: &ValueDeclaration, right: &ValueDeclaration) -> bool {
@@ -357,13 +359,11 @@ fn validate_machine_transfers(
     for block in &machine.blocks {
         if let Terminator::StructuralCase { cases, .. } = &block.terminator {
             for case in cases {
-                let target = machine
-                    .blocks
-                    .iter()
-                    .find(|block| block.id == case.target)
-                    .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                let target = machine.block(&case.target).ok_or(
+                    ScalarQualificationError::MalformedStructuralFoundation(
                         "scalar payload binding lost its destination",
-                    ))?;
+                    ),
+                )?;
                 if target.parameters.len() != case.payload_fields.len() {
                     return malformed(
                         "scalar payload binding has a different declared field roster",
@@ -792,31 +792,50 @@ fn validate_machine_transfers(
                 continue;
             };
             let qualified = !result.qualifications.is_empty();
-            let stored = match &operation.kind {
+            match &operation.kind {
                 OperationKind::ScalarStructuralField { field, .. }
-                | OperationKind::BooleanStructuralField { field, .. } => Some(
-                    qualification_domains(module, field_qualifications(module, *field))
-                        .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
-                            "scalar field names an absent qualification set",
-                        ))?
-                        .to_vec(),
-                ),
-                OperationKind::PrimitiveScalarRead { source, path }
-                | OperationKind::StructuralLeafCopy { source, path } => Some(
-                    storage_qualification_domains(module, types, machine, *source, path)?,
-                ),
-                OperationKind::ElementViewRead { source, path, .. } => Some(
-                    element_view_qualification_domains(module, types, machine, source, path)?,
-                ),
-                _ => None,
-            };
-            if let Some(expected) = stored {
-                if qualification_domains(module, result.qualifications) != Some(expected.as_slice())
-                {
-                    return malformed("scalar field read differs from its declared qualification");
+                | OperationKind::BooleanStructuralField { field, .. } => {
+                    let expected =
+                        qualification_domains(module, field_qualifications(module, *field)).ok_or(
+                            ScalarQualificationError::MalformedStructuralFoundation(
+                                "scalar field names an absent qualification set",
+                            ),
+                        )?;
+                    if qualification_domains(module, result.qualifications) != Some(expected) {
+                        return malformed(
+                            "scalar field read differs from its declared qualification",
+                        );
+                    }
                 }
-            } else if qualified {
-                return malformed("ordinary scalar operation cannot establish a declared domain");
+                OperationKind::PrimitiveScalarRead { source, path }
+                | OperationKind::StructuralLeafCopy { source, path } => {
+                    let expected =
+                        storage_qualification_domains(module, types, machine, *source, path)?;
+                    if qualification_domains(module, result.qualifications)
+                        != Some(expected.as_slice())
+                    {
+                        return malformed(
+                            "scalar field read differs from its declared qualification",
+                        );
+                    }
+                }
+                OperationKind::ElementViewRead { source, path, .. } => {
+                    let expected =
+                        element_view_qualification_domains(module, types, machine, source, path)?;
+                    if qualification_domains(module, result.qualifications)
+                        != Some(expected.as_slice())
+                    {
+                        return malformed(
+                            "scalar field read differs from its declared qualification",
+                        );
+                    }
+                }
+                _ if qualified => {
+                    return malformed(
+                        "ordinary scalar operation cannot establish a declared domain",
+                    );
+                }
+                _ => {}
             }
         }
     }
@@ -862,9 +881,13 @@ fn element_view_qualification_domains(
             "scalar element view has no declared root",
         ),
     )?;
-    let mut full_path = view_arg.path.clone();
+    if projected.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut full_path = Vec::with_capacity(view_arg.path.len() + 1 + path.len());
+    full_path.extend_from_slice(&view_arg.path);
     full_path.push(terminal_psi::StructuralPathSegment::AllElements);
-    full_path.extend(path.iter().cloned());
+    full_path.extend_from_slice(path);
     let (selected, _) =
         terminal_psi::StructuralPathQualification::select(whole, projected, &full_path);
     if selected.is_empty() {
@@ -1470,6 +1493,9 @@ fn storage_qualification_domains(
             ))?
             .to_vec());
     }
+    if (path.is_empty() && whole.is_empty()) || (!path.is_empty() && projected.is_empty()) {
+        return Ok(Vec::new());
+    }
     let (selected, _) = terminal_psi::StructuralPathQualification::select(whole, projected, path);
     if selected.is_empty() {
         return Ok(Vec::new());
@@ -1886,7 +1912,7 @@ fn validate_bodies_into(
         if set
             .domains
             .iter()
-            .any(|id| !catalog.domains.iter().any(|domain| domain.id == *id))
+            .any(|id| scalar_domain(module, *id).is_none())
         {
             return malformed("scalar qualification set names an absent domain");
         }
@@ -2293,48 +2319,58 @@ fn validate_bodies_into(
         }
     }
     for machine in &module.machines {
+        let declared_values = std::cell::OnceCell::new();
         for block in &machine.blocks {
-            let successors = match &block.terminator {
-                Terminator::Jump {
-                    edge,
-                    target,
-                    arguments,
-                    ..
-                } => vec![(*edge, *target, arguments.as_slice())],
-                Terminator::Conditional {
-                    when_true,
-                    when_false,
-                    ..
-                } => vec![
-                    (
-                        when_true.edge,
-                        when_true.target,
-                        when_true.arguments.as_slice(),
-                    ),
-                    (
-                        when_false.edge,
-                        when_false.target,
-                        when_false.arguments.as_slice(),
-                    ),
-                ],
-                _ => Vec::new(),
-            };
-            for (edge, target, arguments) in successors {
-                let target = machine
-                    .blocks
-                    .iter()
-                    .find(|block| block.id == target)
-                    .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+            let successors: [Option<(EdgeId, semantic_vocabulary::BlockId, &[ValueId])>; 2] =
+                match &block.terminator {
+                    Terminator::Jump {
+                        edge,
+                        target,
+                        arguments,
+                        ..
+                    } => [Some((*edge, *target, arguments.as_slice())), None],
+                    Terminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => [
+                        Some((
+                            when_true.edge,
+                            when_true.target,
+                            when_true.arguments.as_slice(),
+                        )),
+                        Some((
+                            when_false.edge,
+                            when_false.target,
+                            when_false.arguments.as_slice(),
+                        )),
+                    ],
+                    _ => [None, None],
+                };
+            for (edge, target, arguments) in successors.into_iter().flatten() {
+                let target = machine.block(&target).ok_or(
+                    ScalarQualificationError::MalformedStructuralFoundation(
                         "scalar successor target is absent",
-                    ))?;
+                    ),
+                )?;
+                if arguments.is_empty() || target.parameters.is_empty() {
+                    continue;
+                }
+                let declared = match declared_values.get() {
+                    Some(declared) => declared,
+                    None => {
+                        let built = ScalarValues::new(machine)?;
+                        declared_values.get_or_init(|| built)
+                    }
+                };
                 for (ordinal, (argument, destination)) in
                     arguments.iter().zip(&target.parameters).enumerate()
                 {
-                    let source = values(machine).find(|value| value.id == *argument).ok_or(
+                    let source = declared.get(*argument).map_err(|_| {
                         ScalarQualificationError::MalformedStructuralFoundation(
                             "scalar successor source is absent",
-                        ),
-                    )?;
+                        )
+                    })?;
                     if source.scalar_type != destination.scalar_type {
                         return malformed("scalar successor changes its payload carrier");
                     }
@@ -2345,40 +2381,50 @@ fn validate_bodies_into(
                         membership_facts.scalar_on_edge(module, machine.id, edge, source.id, id)
                             == Some(true)
                     })?;
-                    if !catalog.coercions.iter().any(|row| {
+                    let has_coercion = catalog.coercions.iter().any(|row| {
                         row.machine == machine.id
                             && row.edge == edge
                             && row.source == source.id
                             && row.destination == destination.id
                             && row.argument_ordinal as usize == ordinal
-                    }) && !checked_introduction(
-                        module,
-                        machine.id,
-                        edge,
-                        source,
-                        destination,
-                        ScalarReturnSite::Completion {
-                            argument_ordinal: ordinal as u32,
-                        },
-                    )? {
+                    });
+                    if !has_coercion
+                        && !checked_introduction(
+                            module,
+                            machine.id,
+                            edge,
+                            source,
+                            destination,
+                            ScalarReturnSite::Completion {
+                                argument_ordinal: ordinal as u32,
+                            },
+                        )?
+                    {
                         return malformed(
                             "scalar successor changes membership without its explicit cast or checked completion",
                         );
                     }
-                    for domain in &catalog.domains {
-                        let contains = |qualification| {
-                            catalog.sets.iter().any(|set| {
-                                set.id == qualification && set.domains.contains(&domain.id)
-                            })
-                        };
-                        if contains(destination.qualifications) && !contains(source.qualifications)
-                            && !catalog.coercions.iter().any(|row| row.machine == machine.id && row.edge == edge
-                                && row.source == source.id && row.destination == destination.id && row.argument_ordinal as usize == ordinal)
-                            && !catalog.returns.iter().any(|row| row.machine == machine.id && row.edge == edge
-                                && row.source == source.id && row.result == destination.id && row.domain == domain.id
-                                && matches!(row.site, ScalarReturnSite::Completion { argument_ordinal } if argument_ordinal as usize == ordinal))
-                        {
-                            return malformed("scalar successor introduces membership without its checked return completion");
+                    if !has_coercion
+                        && let Some(dst_domains) =
+                            qualification_domains(module, destination.qualifications)
+                    {
+                        let src_domains = qualification_domains(module, source.qualifications)
+                            .unwrap_or_default();
+                        for &domain_id in dst_domains {
+                            if !src_domains.contains(&domain_id)
+                                && !catalog.returns.iter().any(|row| {
+                                    row.machine == machine.id
+                                        && row.edge == edge
+                                        && row.source == source.id
+                                        && row.result == destination.id
+                                        && row.domain == domain_id
+                                        && matches!(row.site, ScalarReturnSite::Completion { argument_ordinal } if argument_ordinal as usize == ordinal)
+                                })
+                            {
+                                return malformed(
+                                    "scalar successor introduces membership without its checked return completion",
+                                );
+                            }
                         }
                     }
                 }
@@ -2387,30 +2433,28 @@ fn validate_bodies_into(
         let Some(result) = machine.result.scalar() else {
             continue;
         };
-        let Some(set) = catalog
-            .sets
-            .iter()
-            .find(|set| set.id == result.qualifications)
-        else {
+        let Some(set_domains) = qualification_domains(module, result.qualifications) else {
             continue;
         };
-        for domain in set.domains.iter().filter(|id| {
-            catalog.domains.iter().any(|domain| {
-                domain.id == **id
-                    && domain
-                        .required_domain_closure(&catalog.domains)
-                        .is_none_or(|required| {
-                            required
-                                .iter()
-                                .any(|node| node.establishment_routes.is_some())
-                        })
+        for &domain_id in set_domains.iter().filter(|&&id| {
+            scalar_domain(module, id).is_some_and(|domain| {
+                domain
+                    .required_domain_closure(&catalog.domains)
+                    .is_none_or(|required| {
+                        required
+                            .iter()
+                            .any(|node| node.establishment_routes.is_some())
+                    })
             })
         }) {
             for block in &machine.blocks {
                 if let Terminator::Return { edge, .. } = block.terminator
-                    && !catalog.returns.iter().any(|row| {
-                        row.machine == machine.id && row.edge == edge && row.domain == *domain
-                    })
+                    && catalog
+                        .returns
+                        .binary_search_by_key(&(machine.id, edge, domain_id), |row| {
+                            (row.machine, row.edge, row.domain)
+                        })
+                        .is_err()
                 {
                     return malformed(
                         "routed scalar return has no establishment or forwarding row",
@@ -2436,9 +2480,8 @@ fn retains_conjunct(actual: &Proposition, expected: &Proposition) -> bool {
 /// Substituting a field for a scalar subject changes the wire ordering of
 /// otherwise identical clauses. Compare only the order-insensitive logical
 /// structure; no arithmetic rewriting or new predicate premise is admitted.
-fn reordered_predicate(proposition: &Proposition) -> Proposition {
-    let mut proposition = proposition.clone();
-    match &mut proposition {
+fn reorder_predicate_in_place(proposition: &mut Proposition) {
+    match proposition {
         Proposition::Equal(left, right) => {
             if *left > *right {
                 std::mem::swap(left, right);
@@ -2446,7 +2489,7 @@ fn reordered_predicate(proposition: &Proposition) -> Proposition {
         }
         Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
             for part in parts.iter_mut() {
-                *part = reordered_predicate(part);
+                reorder_predicate_in_place(part);
             }
             parts.sort_unstable();
         }
@@ -2454,11 +2497,16 @@ fn reordered_predicate(proposition: &Proposition) -> Proposition {
             premise,
             conclusion,
         } => {
-            **premise = reordered_predicate(premise);
-            **conclusion = reordered_predicate(conclusion);
+            reorder_predicate_in_place(premise);
+            reorder_predicate_in_place(conclusion);
         }
         _ => {}
     }
+}
+
+fn reordered_predicate(proposition: &Proposition) -> Proposition {
+    let mut proposition = proposition.clone();
+    reorder_predicate_in_place(&mut proposition);
     proposition
 }
 

@@ -1,0 +1,486 @@
+// Scalar qualification catalog canonicalization, arithmetic policy matching,
+// coercion & return origin rules, and prerequisite checks.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_qualifications.rs`.
+
+public const POLICY_EXACT: u8 = 0u8;
+public const POLICY_WRAPPING: u8 = 1u8;
+public const POLICY_SATURATING: u8 = 2u8;
+public const POLICY_TRAPPING: u8 = 3u8;
+
+public const SCALAR_BOOL: u8 = 0u8;
+public const SCALAR_INT: u8 = 1u8;
+public const SCALAR_FLOAT: u8 = 2u8;
+public const SCALAR_CALLABLE: u8 = 3u8;
+
+public const SITE_NORMAL_EXIT: u8 = 0u8;
+public const SITE_COMPLETION: u8 = 1u8;
+
+public const ORIGIN_VACUOUS: u8 = 0u8;
+public const ORIGIN_PROVED: u8 = 1u8;
+public const ORIGIN_FORWARDED: u8 = 2u8;
+public const ORIGIN_ESTABLISHED: u8 = 3u8;
+
+public const COERCION_OK: u8 = 0u8;
+public const COERCION_CARRIER_OR_NOOP: u8 = 1u8;
+public const COERCION_ERASES_ACCESS_RULES: u8 = 2u8;
+public const COERCION_MISSING_DOMAIN: u8 = 3u8;
+public const COERCION_MISSING_PREDICATE_ARRIVAL: u8 = 4u8;
+public const COERCION_MISSING_COMPLETION: u8 = 5u8;
+
+public data ScalarTypeTag [copy] {
+    kind: u8;
+    bits: u8;
+    is_signed: bool;
+}
+
+public data ValueDeclRow [copy] {
+    id: u64;
+    scalar_type: ScalarTypeTag;
+    qualifications: u64;
+}
+
+public data ScalarDomainRow [copy] {
+    id: u64;
+    carrier: ScalarTypeTag;
+    semantic_domain: u64;
+    identity_tag: u64;
+    has_predicate: bool;
+    has_establishment_routes: bool;
+    has_access_policy: bool;
+    has_access_rules: bool;
+    has_required_memberships: bool;
+    required_count: u64;
+}
+
+public data ScalarSetRow [copy] {
+    id: u64;
+    dom_start: u64;
+    dom_len: u64;
+}
+
+public machine scalar_type_eq(
+    left: ScalarTypeTag,
+    right: ScalarTypeTag
+) -> bool {
+    left.kind == right.kind && left.bits == right.bits && left.is_signed == right.is_signed
+}
+
+public machine same_value_type(
+    left: ValueDeclRow,
+    right: ValueDeclRow
+) -> bool {
+    scalar_type_eq(left.scalar_type, right.scalar_type) && left.qualifications == right.qualifications
+}
+
+// Mirrors `arithmetic_policy_identity`: returns non-zero policy tag (1..=3) or 0 for Exact.
+public machine arithmetic_policy_tag(
+    policy: u8
+) -> u64 {
+    transition (policy == POLICY_WRAPPING) {
+        true -> 1u64,
+        false -> {
+            transition (policy == POLICY_SATURATING) {
+                true -> 2u64,
+                false -> {
+                    transition (policy == POLICY_TRAPPING) {
+                        true -> 3u64,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `matches_arithmetic_policy` with cheap O(1) field checks BEFORE identity resolution.
+public machine matches_arithmetic_policy(
+    domain: ScalarDomainRow,
+    carrier: ScalarTypeTag,
+    policy: u8,
+    core_policy_tag: u64
+) -> bool {
+    let builtin_tag: u64 = arithmetic_policy_tag(policy);
+    transition (builtin_tag == 0u64 || carrier.kind != SCALAR_INT || !scalar_type_eq(domain.carrier, carrier) || domain.has_predicate || domain.has_establishment_routes
+            || domain.has_access_policy || !domain.has_required_memberships || domain.required_count != 0u64) {
+        true -> false,
+        false -> {
+            domain.identity_tag == builtin_tag || (core_policy_tag != 0u64 && domain.identity_tag == core_policy_tag)
+        }
+    }
+}
+
+public machine u64_slice_strictly_ascending_loop(
+    items: @[u64],
+    start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (len <= 1u64 || idx >= len - 1u64 || start >= items.length || len > items.length - start) {
+        true -> true,
+        false -> {
+            let pos: u64 = start + idx;
+            let next: u64 = pos + 1u64;
+            transition (next >= items.length) {
+                true -> true,
+                false -> {
+                    transition (items[pos] >= items[next]) {
+                        true -> false,
+                        false -> u64_slice_strictly_ascending_loop(items, start, len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sets_canonical_loop(
+    sets: @[ScalarSetRow],
+    set_count: u64,
+    dom_pool: @[u64],
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= set_count || idx >= sets.length) {
+        true -> true,
+        false -> {
+            let row: ScalarSetRow = sets[idx];
+            transition (row.id == 0u64 || row.dom_len == 0u64) {
+                true -> false,
+                false -> {
+                    transition (!u64_slice_strictly_ascending_loop(dom_pool, row.dom_start, row.dom_len, 0u64)) {
+                        true -> false,
+                        false -> {
+                            transition (idx > 0u64 && sets[idx - 1u64].id >= row.id) {
+                                true -> false,
+                                false -> sets_canonical_loop(sets, set_count, dom_pool, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine domains_sorted_loop(
+    domains: @[ScalarDomainRow],
+    count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (count <= 1u64 || idx >= count - 1u64 || count > domains.length) {
+        true -> true,
+        false -> {
+            transition (domains[idx].id >= domains[idx + 1u64].id) {
+                true -> false,
+                false -> domains_sorted_loop(domains, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine find_domain_idx_loop(
+    domains: @[ScalarDomainRow],
+    count: u64,
+    id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= count || idx >= domains.length) {
+        true -> count,
+        false -> {
+            transition (domains[idx].id == id) {
+                true -> idx,
+                false -> find_domain_idx_loop(domains, count, id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine u64_contains_loop(
+    items: @[u64],
+    start: u64,
+    len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= len || start >= items.length || len > items.length - start) {
+        true -> false,
+        false -> {
+            transition (items[start + idx] == target) {
+                true -> true,
+                false -> u64_contains_loop(items, start, len, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine u64_slices_equal_loop(
+    a: @[u64],
+    a_start: u64,
+    b: @[u64],
+    b_start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            transition (a_start >= a.length || len > a.length - a_start || b_start >= b.length || len > b.length - b_start) {
+                true -> false,
+                false -> {
+                    transition (a[a_start + idx] != b[b_start + idx]) {
+                        true -> false,
+                        false -> u64_slices_equal_loop(a, a_start, b, b_start, len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine any_erased_loop(
+    src_doms: @[u64],
+    src_start: u64,
+    src_len: u64,
+    dst_doms: @[u64],
+    dst_start: u64,
+    dst_len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
+        true -> false,
+        false -> {
+            transition (!u64_contains_loop(dst_doms, dst_start, dst_len, src_doms[src_start + idx], 0u64)) {
+                true -> true,
+                false -> any_erased_loop(src_doms, src_start, src_len, dst_doms, dst_start, dst_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine any_erased_access_rules_loop(
+    domains: @[ScalarDomainRow],
+    domain_count: u64,
+    src_doms: @[u64],
+    src_start: u64,
+    src_len: u64,
+    dst_doms: @[u64],
+    dst_start: u64,
+    dst_len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
+        true -> false,
+        false -> {
+            let dom_id: u64 = src_doms[src_start + idx];
+            transition (!u64_contains_loop(dst_doms, dst_start, dst_len, dom_id, 0u64)) {
+                true -> {
+                    let pos: u64 = find_domain_idx_loop(domains, domain_count, dom_id, 0u64);
+                    transition (pos < domain_count && pos < domains.length && domains[pos].has_access_rules) {
+                        true -> true,
+                        false -> any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, idx + 1u64)
+                    }
+                },
+                false -> any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_added_coercion_domains_loop(
+    domains: @[ScalarDomainRow],
+    domain_count: u64,
+    src_doms: @[u64],
+    src_start: u64,
+    src_len: u64,
+    dst_doms: @[u64],
+    dst_start: u64,
+    dst_len: u64,
+    erases: bool,
+    invariant_domains: @[u64],
+    invariant_count: u64,
+    completion_domains: @[u64],
+    completion_count: u64,
+    idx: u64
+) -> u8
+    terminates?
+{
+    transition (idx >= dst_len || dst_start >= dst_doms.length || dst_len > dst_doms.length - dst_start) {
+        true -> COERCION_OK,
+        false -> {
+            let dom_id: u64 = dst_doms[dst_start + idx];
+            let pos: u64 = find_domain_idx_loop(domains, domain_count, dom_id, 0u64);
+            transition (pos >= domain_count || pos >= domains.length) {
+                true -> COERCION_MISSING_DOMAIN,
+                false -> {
+                    transition (u64_contains_loop(src_doms, src_start, src_len, dom_id, 0u64)) {
+                        true ->
+                            validate_added_coercion_domains_loop(
+                                domains,
+                                domain_count,
+                                src_doms,
+                                src_start,
+                                src_len,
+                                dst_doms,
+                                dst_start,
+                                dst_len,
+                                erases,
+                                invariant_domains,
+                                invariant_count,
+                                completion_domains,
+                                completion_count,
+                                idx + 1u64
+                            ),
+                        false -> {
+                            let decl: ScalarDomainRow = domains[pos];
+                            transition (decl.has_predicate && !u64_contains_loop(invariant_domains, 0u64, invariant_count, dom_id, 0u64)) {
+                                true -> COERCION_MISSING_PREDICATE_ARRIVAL,
+                                false -> {
+                                    // Unrestricted leaf tag can be added directly when not erasing.
+                                    transition (!erases && !decl.has_establishment_routes && !decl.has_predicate && decl.has_required_memberships
+                                            && decl.required_count == 0u64) {
+                                        true ->
+                                            validate_added_coercion_domains_loop(
+                                                domains,
+                                                domain_count,
+                                                src_doms,
+                                                src_start,
+                                                src_len,
+                                                dst_doms,
+                                                dst_start,
+                                                dst_len,
+                                                erases,
+                                                invariant_domains,
+                                                invariant_count,
+                                                completion_domains,
+                                                completion_count,
+                                                idx + 1u64
+                                            ),
+                                        false -> {
+                                            transition (!u64_contains_loop(completion_domains, 0u64, completion_count, dom_id, 0u64)) {
+                                                true -> COERCION_MISSING_COMPLETION,
+                                                false ->
+                                                    validate_added_coercion_domains_loop(
+                                                        domains,
+                                                        domain_count,
+                                                        src_doms,
+                                                        src_start,
+                                                        src_len,
+                                                        dst_doms,
+                                                        dst_start,
+                                                        dst_len,
+                                                        erases,
+                                                        invariant_domains,
+                                                        invariant_count,
+                                                        completion_domains,
+                                                        completion_count,
+                                                        idx + 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors scalar coercion validation in `validate_bodies_into`.
+public machine validate_scalar_coercion(
+    domains: @[ScalarDomainRow],
+    domain_count: u64,
+    source: ValueDeclRow,
+    destination: ValueDeclRow,
+    src_doms: @[u64],
+    src_start: u64,
+    src_len: u64,
+    dst_doms: @[u64],
+    dst_start: u64,
+    dst_len: u64,
+    invariant_domains: @[u64],
+    invariant_count: u64,
+    completion_domains: @[u64],
+    completion_count: u64
+) -> u8
+    terminates?
+{
+    let same_doms: bool = src_len == dst_len && u64_slices_equal_loop(src_doms, src_start, dst_doms, dst_start, src_len, 0u64);
+    transition (!scalar_type_eq(source.scalar_type, destination.scalar_type) || source.id == destination.id || same_doms) {
+        true -> COERCION_CARRIER_OR_NOOP,
+        false -> {
+            transition (any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, 0u64)) {
+                true -> COERCION_ERASES_ACCESS_RULES,
+                false -> {
+                    let erases: bool = any_erased_loop(src_doms, src_start, src_len, dst_doms, dst_start, dst_len, 0u64);
+                    validate_added_coercion_domains_loop(
+                        domains,
+                        domain_count,
+                        src_doms,
+                        src_start,
+                        src_len,
+                        dst_doms,
+                        dst_start,
+                        dst_len,
+                        erases,
+                        invariant_domains,
+                        invariant_count,
+                        completion_domains,
+                        completion_count,
+                        0u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarReturnOrigin` authorization check in `validate_bodies_into`.
+public machine scalar_return_origin_authorized(
+    origin: u8,
+    site: u8,
+    domain: ScalarDomainRow,
+    source_satisfies_closure: bool,
+    edge_fact_holds: bool,
+    route_authorized: bool
+) -> bool {
+    transition (origin == ORIGIN_VACUOUS) {
+        true -> {
+            site == SITE_COMPLETION && !domain.has_predicate && !domain.has_establishment_routes && domain.has_required_memberships
+        },
+        false -> {
+            transition (origin == ORIGIN_PROVED) {
+                true -> {
+                    site == SITE_COMPLETION && domain.has_predicate && !domain.has_establishment_routes && domain.has_required_memberships
+                },
+                false -> {
+                    transition (origin == ORIGIN_FORWARDED) {
+                        true -> {
+                            source_satisfies_closure || (site == SITE_COMPLETION && edge_fact_holds)
+                        },
+                        false -> {
+                            origin == ORIGIN_ESTABLISHED && route_authorized
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,115 @@
+// Scalar field requirements, zero-acceptance, bounded integer entailment,
+// and scalar domain zero admission.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_field_requirements.rs`.
+
+use scalar_qualifications.omg as sq;
+
+public const FIELD_PLAIN_SCALAR: u8 = 0u8;
+public const FIELD_BOUNDED_INT: u8 = 1u8;
+public const FIELD_REFINED_SCALAR: u8 = 2u8;
+public const FIELD_ATOMIC_SCALAR: u8 = 3u8;
+public const FIELD_ATOMIC_BOUNDED_INT: u8 = 4u8;
+public const FIELD_STRUCTURAL: u8 = 5u8;
+
+public data BoundedFieldSpec [copy] {
+    kind: u8;
+    carrier: |sq|::ScalarTypeTag;
+    min_i64: i64;
+    max_i64: i64;
+    has_bounds: bool;
+}
+
+public machine scalar_field_requires_evidence(
+    field_kind: u8
+) -> bool {
+    field_kind == FIELD_BOUNDED_INT || field_kind == FIELD_REFINED_SCALAR
+}
+
+public machine scalar_field_requires_initialization_evidence(
+    field_kind: u8
+) -> bool {
+    scalar_field_requires_evidence(field_kind) || field_kind == FIELD_ATOMIC_BOUNDED_INT
+}
+
+public machine bounded_field_accepts_i64(
+    field: BoundedFieldSpec,
+    value: i64
+) -> bool {
+    transition (field.carrier.kind != |sq|::SCALAR_INT) {
+        true -> false,
+        false -> {
+            transition (!field.has_bounds) {
+                true -> true,
+                false -> {
+                    value >= field.min_i64 && value <= field.max_i64
+                }
+            }
+        }
+    }
+}
+
+public machine scalar_field_accepts_zero(
+    field: BoundedFieldSpec,
+    refinement_accepts_zero: bool
+) -> bool {
+    transition (field.kind == FIELD_STRUCTURAL || field.carrier.kind == |sq|::SCALAR_CALLABLE) {
+        true -> false,
+        false -> {
+            transition (!scalar_field_requires_initialization_evidence(field.kind)) {
+                true -> true,
+                false -> {
+                    transition (field.kind == FIELD_BOUNDED_INT || field.kind == FIELD_ATOMIC_BOUNDED_INT) {
+                        true -> bounded_field_accepts_i64(field, 0i64),
+                        false -> refinement_accepts_zero
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bounded_field_entails(
+    established: BoundedFieldSpec,
+    required: BoundedFieldSpec
+) -> bool {
+    transition (!|sq|::scalar_type_eq(established.carrier, required.carrier)) {
+        true -> false,
+        false -> {
+            transition (!scalar_field_requires_evidence(required.kind)) {
+                true -> true,
+                false -> {
+                    transition (established.kind == FIELD_BOUNDED_INT && required.kind == FIELD_BOUNDED_INT) {
+                        true -> {
+                            established.min_i64 >= required.min_i64 && established.max_i64 <= required.max_i64
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_domain_admits_zero`: routed domains never admit zero, callable
+// carriers never admit zero, and absent predicates always admit zero.
+public machine scalar_domain_admits_zero(
+    has_nonempty_routes: bool,
+    carrier_kind: u8,
+    has_predicate: bool,
+    predicate_holds_for_zero: bool
+) -> bool {
+    transition (has_nonempty_routes) {
+        true -> false,
+        false -> {
+            transition (!has_predicate) {
+                true -> true,
+                false -> {
+                    transition (carrier_kind == |sq|::SCALAR_CALLABLE) {
+                        true -> false,
+                        false -> predicate_holds_for_zero
+                    }
+                }
+            }
+        }
+    }
+}
