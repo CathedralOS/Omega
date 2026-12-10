@@ -3602,8 +3602,17 @@ public machine lower_one_simple_arg(
     ) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_DOT) || (|lcor|::tok_kind(ts, i + 1) == |lex|::TOK_MUTABLE && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT
         && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_DOT));
     let base_pti: u16 = |fir|::strip_domains(prog, pti.type_id);
-    let raw_arg: |lcor|::ExprResult = match is_blk_call && blk_ci < 4092 {
-        true -> {
+    let at_record: bool = i < 4090 && |lcor|::tok_kind(ts, i) == |lex|::TOK_AT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_LBRACE;
+    let at_call: bool = i < 4090 && |lcor|::tok_kind(ts, i) == |lex|::TOK_AT && is_nested_call_start(src, prog, ts, i + 1, base, ir);
+    let raw_arg: |lcor|::ExprResult = match {
+        pti.type_id == |fir|::TY_BORROW && i < 4090 && (at_record || at_call) -> {
+            let value: |lcor|::ExprResult = match at_record {
+                true -> lower_inline_record_lit(src, prog, mono, prov, ts, i + 1, base, |fir|::TY_NONE, ir),
+                _ -> |lcac|::lower_acyclic_call(src, prog, mono, ts, i + 1, base, |fir|::TY_NONE, ir)
+            };
+            |lcst|::borrow_call_temporary(src, prog, ts, value, pti.elem_type, |lcor|::tok_abs_start(ts, i, base), base, ir)
+        },
+        is_blk_call && blk_ci < 4092 -> {
             let bc: |lcor|::ExprResult = |lcac|::lower_acyclic_call(src, prog, mono, ts, blk_ci, base, pti.type_id, ir);
             |lcor|::stamp_call_ack(ir, bc.val_id, blk_ack);
             bc
