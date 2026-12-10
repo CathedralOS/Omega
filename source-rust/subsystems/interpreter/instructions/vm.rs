@@ -755,6 +755,9 @@ fn compile_op(
         OperationKind::PrimitiveScalarRead { source, path } => {
             if let [StructuralPathSegment::Field(field_identity)] = path.as_slice()
                 && let Some(res) = operation.result.scalar()
+                // Callable fields can retain a narrower bound descriptor. The
+                // general read checks its route against the field contract.
+                && !matches!(res.scalar_type, ScalarType::Callable(_))
                 && let Some(dst) = dense(res.id)
                 && let Some(expected_type) = machine.structural_place_type(*source)
                 && let Some(decl) = types.get(&expected_type)
