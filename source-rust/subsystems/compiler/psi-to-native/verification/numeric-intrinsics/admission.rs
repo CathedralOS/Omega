@@ -50,7 +50,7 @@ pub fn admit_terminal_intrinsics<'selection>(
     artifact: terminal_codec::TerminalExecutionView<'_>,
     selected: &'selection build_providers::selections::SelectedProviderPlanFacts,
     provenance: impl ExactSizeIterator<Item = CompilerIntrinsicPlanProvenance<'selection>>,
-    demanded: &std::collections::BTreeSet<String>,
+    demanded: &[String],
 ) -> Result<AdmittedTerminalIntrinsics, Vec<Diagnostic>> {
     let module = artifact.module();
     validate_external_provider_owners(module, selected).map_err(|reason| {

@@ -6,7 +6,6 @@ use crate::{
     builtins::SelectedCompilerBuiltin,
 };
 use diagnostics::Diagnostic;
-use std::collections::BTreeSet;
 
 /// A native program whose reachable provider bindings stage 01 completed.
 /// Only stage 01 holds the issuer capability needed to construct it.
@@ -86,7 +85,7 @@ impl PreparedNativeExecution {
         &self.providers.external_bindings
     }
 
-    pub fn demands(&self) -> &BTreeSet<String> {
+    pub fn demands(&self) -> &[String] {
         &self.providers.demands
     }
 

@@ -2,7 +2,6 @@
 use super::PreparedNativeExecution;
 use diagnostics::Diagnostic;
 use provider_correspondence::CompilerIntrinsicPlanProvenance;
-use std::collections::BTreeSet;
 use target_bound_program::{NativeExecutionScope, ScopedProviderSelection};
 use target_bound_program::{ScopedProviderBindings, builtins::SelectedCompilerBuiltin};
 use target_bound_proposal::TerminalNativeRealizationProposal;
@@ -123,8 +122,8 @@ pub(super) fn bind(
                 ]
             })
     };
-    let mut demands = BTreeSet::new();
-    let mut direct_demands = BTreeSet::new();
+    let mut demands: Vec<String> = Vec::new();
+    let mut direct_demands: Vec<&str> = Vec::new();
     for boundary in module
         .interfaces
         .boundary_machines
@@ -132,7 +131,7 @@ pub(super) fn bind(
         .filter(|boundary| scope.reach().contains_boundary(boundary.id))
     {
         let name = identity(boundary)?;
-        demands.insert(name.to_owned());
+        demands.push(name.to_owned());
         if proposal
             .providers()
             .selection
@@ -141,8 +140,12 @@ pub(super) fn bind(
         {
             continue;
         }
-        direct_demands.insert(name);
+        direct_demands.push(name);
     }
+    demands.sort_unstable();
+    demands.dedup();
+    direct_demands.sort_unstable();
+    direct_demands.dedup();
     let mut direct = Vec::new();
     let mut external_bindings = proposal.providers().external_bindings.clone();
     for (index, leaf) in proposal
@@ -206,7 +209,7 @@ pub(super) fn bind(
         artifact.view(),
         &proposal.providers().direct_boundary_leaves,
     )?;
-    let demands = demands
+    let mut demands: Vec<String> = demands
         .into_iter()
         .map(|identity| {
             selection
@@ -214,6 +217,8 @@ pub(super) fn bind(
                 .to_owned()
         })
         .collect();
+    demands.sort_unstable();
+    demands.dedup();
     if std::env::var_os("OMEGA_TRACE_NATIVE_BOUNDARY").is_some() {
         // A missing settlement can originate before native admission. Show
         // the retained choices without changing which boundaries are used.

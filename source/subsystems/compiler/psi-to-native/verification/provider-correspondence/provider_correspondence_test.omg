@@ -238,3 +238,33 @@ public machine test_installation_reach_publisher_rules(
     let r3: |reach|::ReachResult = |ir|::resolve_installation_reach(@mutable bufs.ws, @rows3[..], @fixed1[..], @deps3[..], @mutable bufs.scratch_deps[..]);
     require_true(r3.status == |reach|::REACH_ERR_UNRESOLVED);
 }
+
+public machine test_indexed_installation_reach_binary_search(
+    bufs: @mutable CorrespondenceBufs
+)
+    satisfies ProviderCorrespondenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u64 = bufs.ws.row_count;
+    // Sorted `(requirement_id, plan_id) -> row_position`:
+    //   req 2 published by plan 1 (row 1) and plan 2 (row 2) -> ambiguous foreign publisher
+    //   req 3 published uniquely by plan 5 (row 3) -> unambiguous foreign publisher
+    let own: [|ir|::OwnPlanEntry; 3] = [
+        |ir|::OwnPlanEntry { requirement_id: 2u32, plan_id: 1u64, row_position: 1u32 },
+        |ir|::OwnPlanEntry { requirement_id: 2u32, plan_id: 2u64, row_position: 2u32 },
+        |ir|::OwnPlanEntry { requirement_id: 3u32, plan_id: 5u64, row_position: 3u32 }
+    ];
+    let publishers: [|ir|::PublisherEntry; 2] = [
+        |ir|::PublisherEntry { requirement_id: 2u32, unique: false, row_position: 0u32 },
+        |ir|::PublisherEntry { requirement_id: 3u32, unique: true, row_position: 3u32 }
+    ];
+    // Owning plan wins even when req 2 has multiple publishers.
+    require_true(|ir|::resolve_indexed_dep_target(@own[..], @publishers[..], 2u32, 1u64) == 1u32);
+    require_true(|ir|::resolve_indexed_dep_target(@own[..], @publishers[..], 2u32, 2u64) == 2u32);
+    // Foreign plan fails on ambiguous req 2, succeeds on unique req 3.
+    require_true(|ir|::resolve_indexed_dep_target(@own[..], @publishers[..], 2u32, 9u64) == |reach|::REACH_DEP_NONE);
+    require_true(|ir|::resolve_indexed_dep_target(@own[..], @publishers[..], 3u32, 9u64) == 3u32);
+    // Missing req fails.
+    require_true(|ir|::resolve_indexed_dep_target(@own[..], @publishers[..], 99u32, 1u64) == |reach|::REACH_DEP_NONE);
+}

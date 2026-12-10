@@ -3,7 +3,7 @@ use crate::DirectBoundaryLeaf;
 use build_providers::selections::SelectedProviderPlanFacts;
 use diagnostics::Diagnostic;
 use native_execution_reach::ExecutionReach;
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 pub struct VerifiedDirectProviderSelection<'a> {
     module: &'a terminal_psi::TerminalModule,
@@ -24,7 +24,7 @@ impl<'a> VerifiedDirectProviderSelection<'a> {
         reach: &Arc<ExecutionReach>,
         nominees: &[usize],
     ) -> Result<Self, Vec<Diagnostic>> {
-        let mut unbound = BTreeSet::new();
+        let mut unbound: Vec<&str> = Vec::new();
         for boundary in module
             .interfaces
             .boundary_machines
@@ -44,9 +44,11 @@ impl<'a> VerifiedDirectProviderSelection<'a> {
                     ]
                 })?;
             if authored.selected_requirement_row(name).is_none() {
-                unbound.insert(name);
+                unbound.push(name);
             }
         }
+        unbound.sort_unstable();
+        unbound.dedup();
         check_nominees(
             nominees,
             leaves

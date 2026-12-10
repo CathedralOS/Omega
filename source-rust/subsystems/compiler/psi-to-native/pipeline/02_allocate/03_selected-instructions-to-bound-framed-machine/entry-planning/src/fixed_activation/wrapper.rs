@@ -526,17 +526,20 @@ fn require_stepped_park(
         entry: root,
     }
     .plan()?;
+    let mut calls: Vec<_> = graph.functions.iter().map(|f| (f.machine, f)).collect();
+    if !calls.is_sorted_by_key(|(machine, _)| *machine) {
+        calls.sort_unstable_by_key(|(machine, _)| *machine);
+    }
+    let mut visited = vec![false; calls.len()];
     let mut pending = vec![root];
-    let mut visited = std::collections::BTreeSet::new();
-    let calls = graph
-        .functions
-        .iter()
-        .map(|f| (f.machine, f))
-        .collect::<std::collections::BTreeMap<_, _>>();
     while let Some(machine) = pending.pop() {
-        if !visited.insert(machine) {
+        let pos = calls
+            .binary_search_by_key(&machine, |(id, _)| *id)
+            .map_err(|_| "entry call lacks a solved call graph")?;
+        if visited[pos] {
             continue;
         }
+        visited[pos] = true;
         let function = body
             .instructions
             .function(machine)
@@ -548,10 +551,7 @@ fn require_stepped_park(
         {
             return Err("native park is reachable without stepping an owned activation");
         }
-        let row = calls
-            .get(&machine)
-            .ok_or("entry call lacks a solved call graph")?;
-        pending.extend(row.calls.iter().map(|call| call.target));
+        pending.extend(calls[pos].1.calls.iter().map(|call| call.target));
     }
     Ok(())
 }
