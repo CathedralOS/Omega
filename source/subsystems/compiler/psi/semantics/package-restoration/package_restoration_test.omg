@@ -1,0 +1,145 @@
+// Tests for `restoration.omg` and `fields.omg`.
+
+use fields.omg as fld;
+use restoration.omg as rest;
+
+public trait PsiSemanticsPackageRestorationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine restoration_field_homes_and_opened_calls_test()
+    satisfies PsiSemanticsPackageRestorationTests::run
+    crashes? Trap
+    terminates?
+{
+    let sites: [|rest|::EstablishSiteRow; 2] = [
+        |rest|::EstablishSiteRow {
+            is_establish_record: true,
+            result_record_type: 99u64,
+            has_checked_field: true,
+            has_matching_arg: true,
+            initializer_matches_pending: true
+        },
+        |rest|::EstablishSiteRow {
+            is_establish_record: true,
+            result_record_type: 10u64,
+            has_checked_field: true,
+            has_matching_arg: true,
+            initializer_matches_pending: true
+        }
+    ];
+    assert_true(|rest|::resolve_local_mutable_field_homes(false, false, true, |rest|::ACCESS_MUTABLE_BORROW, false, 10u64, @sites[..]));
+    // Empty schemas or shared borrow or runtime index on member path rejects.
+    assert_true(!|rest|::resolve_local_mutable_field_homes(true, false, true, |rest|::ACCESS_MUTABLE_BORROW, false, 10u64, @sites[..]));
+    assert_true(!|rest|::resolve_local_mutable_field_homes(false, false, true, |rest|::ACCESS_SHARED_BORROW, false, 10u64, @sites[..]));
+    assert_true(!|rest|::resolve_local_mutable_field_homes(false, false, true, |rest|::ACCESS_MUTABLE_BORROW, true, 10u64, @sites[..]));
+
+    // Opened call homes counts only unique static targets with borrowed_argument + hidden ref.
+    let oargs: [|rest|::OpenedCallArgRow; 3] = [
+        |rest|::OpenedCallArgRow {
+            has_borrowed_argument: true,
+            ends_with_referent: true,
+            has_hidden_reference_field: true,
+            target_count: 1u64,
+            target_has_runtime_index: false,
+            input_and_backing_valid: true
+        },
+        |rest|::OpenedCallArgRow {
+            has_borrowed_argument: true,
+            ends_with_referent: true,
+            has_hidden_reference_field: true,
+            target_count: 2u64,
+            target_has_runtime_index: false,
+            input_and_backing_valid: true
+        },
+        |rest|::OpenedCallArgRow {
+            has_borrowed_argument: true,
+            ends_with_referent: true,
+            has_hidden_reference_field: true,
+            target_count: 1u64,
+            target_has_runtime_index: true,
+            input_and_backing_valid: true
+        }
+    ];
+    assert_true(|rest|::count_opened_call_homes(true, @oargs[..]) == 1u64);
+    assert_true(|rest|::count_opened_call_homes(false, @oargs[..]) == 0u64);
+}
+
+machine restoration_call_write_origins_test()
+    satisfies PsiSemanticsPackageRestorationTests::run
+    crashes? Trap
+    terminates?
+{
+    let direct_arg: [|rest|::CallWriteArgRow; 1] = [|rest|::CallWriteArgRow { arg_place: 5u64, arg_access: |rest|::ACCESS_MUTABLE_BORROW, direct_path_covers_package: true, is_mutable_elem_view: false, backing_place: 0u64, backing_path_covers_package: false }];
+    assert_true(|rest|::local_call_write_origins_resolved(false, true, true, 5u64, @direct_arg[..], true, false));
+    // Runtime index in recovered home rejects.
+    assert_true(!|rest|::local_call_write_origins_resolved(false, true, true, 5u64, @direct_arg[..], true, true));
+
+    // Mutable ElementView symbolic backing covering location_root also matches.
+    let view_arg: [|rest|::CallWriteArgRow; 1] = [|rest|::CallWriteArgRow { arg_place: 9u64, arg_access: |rest|::ACCESS_OWNED, direct_path_covers_package: false, is_mutable_elem_view: true, backing_place: 5u64, backing_path_covers_package: true }];
+    assert_true(|rest|::local_call_write_origins_resolved(false, true, true, 5u64, @view_arg[..], true, false));
+    assert_true(!|rest|::local_call_write_origins_resolved(true, true, true, 5u64, @view_arg[..], true, false));
+}
+
+machine package_fields_opening_and_access_test()
+    satisfies PsiSemanticsPackageRestorationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Copyable non-witness record needs no opening; linear non-reference needs opening;
+    // reference needs opening only if it uses a witness.
+    let linear_non_ref: |fld|::FieldOpeningInput = |fld|::FieldOpeningInput {
+        has_package_schema: true,
+        field_kind: |fld|::FIELD_STRUCTURAL,
+        callable_contract_present: false,
+        structural_type_found: true,
+        structural_is_copyable: false,
+        structural_is_reference: false,
+        uses_any_witness: false
+    };
+    assert_true(|fld|::field_needs_opening(linear_non_ref));
+
+    let plain_ref: |fld|::FieldOpeningInput = |fld|::FieldOpeningInput {
+        has_package_schema: true,
+        field_kind: |fld|::FIELD_STRUCTURAL,
+        callable_contract_present: false,
+        structural_type_found: true,
+        structural_is_copyable: false,
+        structural_is_reference: true,
+        uses_any_witness: false
+    };
+    assert_true(!|fld|::field_needs_opening(plain_ref));
+
+    assert_true(|fld|::enters_package_fast_skip(true, false, true));
+    assert_true(|fld|::enters_package_fast_skip(false, true, false));
+    assert_true(!|fld|::enters_package_fast_skip(false, true, true));
+
+    // Field access validation: Projection needs Project / checked Store / tested Invoke.
+    let uses_proj: [|fld|::StorageUseRow; 1] = [|fld|::StorageUseRow { kind: |fld|::USE_PROJECTION, enters_package: true, matches_tested_invoke_arg: false, canonical_enters_opening_field: false }];
+    assert_true(|fld|::check_field_accesses(false, false, |fld|::EVENT_PROJECT, false, @uses_proj[..]) == |fld|::ACCESS_CHECK_OK);
+    assert_true(|fld|::check_field_accesses(false, false, |fld|::EVENT_STORE, true, @uses_proj[..]) == |fld|::ACCESS_CHECK_OK);
+    assert_true(|fld|::check_field_accesses(false, false, |fld|::EVENT_NONE, false, @uses_proj[..]) == |fld|::ACCESS_CHECK_ERR_UNOPENED_PROJECTION);
+    // ReleaseReference on hidden reference field or empty schemas passes immediately.
+    assert_true(|fld|::check_field_accesses(false, true, |fld|::EVENT_NONE, false, @uses_proj[..]) == |fld|::ACCESS_CHECK_OK);
+    assert_true(|fld|::check_field_accesses(true, false, |fld|::EVENT_NONE, false, @uses_proj[..]) == |fld|::ACCESS_CHECK_OK);
+
+    let uses_elem: [|fld|::StorageUseRow; 1] = [|fld|::StorageUseRow { kind: |fld|::USE_ELEMENT, enters_package: true, matches_tested_invoke_arg: false, canonical_enters_opening_field: false }];
+    assert_true(|fld|::check_field_accesses(false, false, |fld|::EVENT_PROJECT, false, @uses_elem[..]) == |fld|::ACCESS_CHECK_ERR_UNOPENED_ELEMENT);
+}

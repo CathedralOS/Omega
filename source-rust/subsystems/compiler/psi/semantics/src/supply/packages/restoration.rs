@@ -16,6 +16,9 @@ pub(crate) fn local_mutable_field_homes(
     path: &[StructuralPathSegment],
     checked: Option<&CheckedPackageSites>,
 ) -> Option<Vec<(PlaceId, Vec<StructuralPathSegment>)>> {
+    if module.execution.packages.schemas.is_empty() || path.is_empty() {
+        return None;
+    }
     let root = machine.structural_place_type(source)?;
     let member =
         fields::hidden_reference_field_indexed(module, references.type_index(), root, path)?;
@@ -120,6 +123,9 @@ pub fn local_call_write_origins(
     references: &mut DescriptorAnalysis<'_>,
     location: &DescriptorLocation,
 ) -> Option<Vec<DescriptorCallOrigin>> {
+    if module.execution.packages.schemas.is_empty() {
+        return None;
+    }
     let operation = machine
         .block(&at.0)?
         .operations
