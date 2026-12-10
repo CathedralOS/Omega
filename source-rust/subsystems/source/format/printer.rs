@@ -274,50 +274,56 @@ impl<'a> Printer<'a> {
 
     fn format_use_item(&mut self, start: usize, end: usize, indent: usize) -> usize {
         self.start_line(indent);
-        let semi = self.find_top_level(start, end, PunctuationKind::Semicolon);
-        let item_end = semi.map_or(end, |s| s + 1);
-        let skip_as = self.redundant_import_alias_start(start, item_end);
-        let mut prev_emitted: Option<usize> = None;
-        let mut broke = false;
-        for i in start..item_end {
-            let tok = &self.tokens[i];
-            let skipped = skip_as.is_some_and(|as_idx| i == as_idx || i == as_idx + 1);
-            if i > start && self.tokens[i - 1].has_trailing_comment() {
-                self.emit_trailing_comment(i - 1);
-                broke = true;
+        let semicolon_index = self.find_top_level(start, end, PunctuationKind::Semicolon);
+        let item_end = semicolon_index.map_or(end, |semicolon| semicolon + 1);
+        let redundant_alias_start = self.redundant_import_alias_start(start, item_end);
+        let mut previous_token_index: Option<usize> = None;
+        let mut needs_continuation_line = false;
+        for token_index in start..item_end {
+            let token = &self.tokens[token_index];
+            let skipped = redundant_alias_start.is_some_and(|alias_keyword_index| {
+                token_index == alias_keyword_index || token_index == alias_keyword_index + 1
+            });
+            if token_index > start && self.tokens[token_index - 1].has_trailing_comment() {
+                self.emit_trailing_comment(token_index - 1);
+                needs_continuation_line = true;
             }
-            if i > start && tok.has_leading_comments() {
-                self.emit_leading_comments_and_blank(i, indent + self.rules.indent_width, false);
-                broke = true;
+            if token_index > start && token.has_leading_comments() {
+                self.emit_leading_comments_and_blank(
+                    token_index,
+                    indent + self.rules.indent_width,
+                    false,
+                );
+                needs_continuation_line = true;
             }
             if skipped {
-                if tok.has_inline_comments() {
-                    if broke {
+                if token.has_inline_comments() {
+                    if needs_continuation_line {
                         self.start_line(indent + self.rules.indent_width);
-                        broke = false;
+                        needs_continuation_line = false;
                     }
-                    self.emit_inline_comments_before(i);
+                    self.emit_inline_comments_before(token_index);
                 }
                 continue;
             }
-            if i == start {
-                self.emit_token_text(i);
+            if token_index == start {
+                self.emit_token_text(token_index);
             } else {
-                if broke {
+                if needs_continuation_line {
                     self.start_line(indent + self.rules.indent_width);
-                    broke = false;
-                } else if let Some(prev) = prev_emitted
-                    && (tok.kind == TokenKind::Keyword(KeywordKind::As)
-                        || self.tokens[prev].kind == TokenKind::Keyword(KeywordKind::Use)
-                        || self.tokens[prev].kind == TokenKind::Keyword(KeywordKind::As))
+                    needs_continuation_line = false;
+                } else if let Some(previous_index) = previous_token_index
+                    && (token.kind == TokenKind::Keyword(KeywordKind::As)
+                        || self.tokens[previous_index].kind == TokenKind::Keyword(KeywordKind::Use)
+                        || self.tokens[previous_index].kind == TokenKind::Keyword(KeywordKind::As))
                 {
                     self.out.push(' ');
                 }
-                self.emit_token_text(i);
+                self.emit_token_text(token_index);
             }
-            prev_emitted = Some(i);
-            if i + 1 == item_end {
-                self.emit_trailing_comment(i);
+            previous_token_index = Some(token_index);
+            if token_index + 1 == item_end {
+                self.emit_trailing_comment(token_index);
             }
         }
         self.push_newline();
@@ -358,19 +364,24 @@ impl<'a> Printer<'a> {
         self.start_line(indent);
 
         // Emit modifiers (`public`, `boundary`, `asm`) + `machine`.
-        let mut prev: Option<usize> = None;
-        for i in start..=machine_kw {
-            self.emit_token_in_expr(i, prev, indent, i == start);
-            prev = Some(i);
+        let mut previous_token_index: Option<usize> = None;
+        for token_index in start..=machine_kw {
+            self.emit_token_in_expr(
+                token_index,
+                previous_token_index,
+                indent,
+                token_index == start,
+            );
+            previous_token_index = Some(token_index);
         }
 
         // Find parameter list `(` or header end (`{` / `;`).
         let mut cur = machine_kw + 1;
         // Scan name, optional operator, path, and optional `<generics>` until `(` or clause or `{`/`;`.
         let name_end = self.scan_machine_name_and_generics(cur, end);
-        for i in cur..name_end {
-            self.emit_token_in_expr(i, prev, indent, false);
-            prev = Some(i);
+        for token_index in cur..name_end {
+            self.emit_token_in_expr(token_index, previous_token_index, indent, false);
+            previous_token_index = Some(token_index);
         }
         cur = name_end;
 
@@ -388,9 +399,9 @@ impl<'a> Printer<'a> {
         let has_immediate_return = after_params < end
             && self.tokens[after_params].kind == TokenKind::Punctuation(PunctuationKind::Arrow);
 
-        let mut last_header_tok = prev;
+        let mut last_header_tok = previous_token_index;
         if let Some((lparen, rparen)) = params_range {
-            if let Some(p) = prev
+            if let Some(p) = previous_token_index
                 && (self.tokens[p].has_trailing_comment()
                     || self.tokens[lparen].has_leading_comments())
             {
@@ -1489,10 +1500,15 @@ impl<'a> Printer<'a> {
     }
 
     fn format_inline_tokens(&mut self, start: usize, end: usize, indent: usize) {
-        let mut prev: Option<usize> = None;
-        for i in start..end {
-            self.emit_token_in_expr(i, prev, indent, i == start);
-            prev = Some(i);
+        let mut previous_token_index: Option<usize> = None;
+        for token_index in start..end {
+            self.emit_token_in_expr(
+                token_index,
+                previous_token_index,
+                indent,
+                token_index == start,
+            );
+            previous_token_index = Some(token_index);
         }
     }
 
