@@ -1,0 +1,331 @@
+// Compiler-evaluation custody, declaration descriptions, function-field binding digests, and source-review vocabulary.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/source/{compiler_evaluation.rs, declaration_descriptions.rs, source_review.rs}` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+
+// DeclarationCustody variants matching `source/compiler_evaluation.rs`.
+public const CUSTODY_PACKAGE: u8 = 0u8;
+public const CUSTODY_TOOLCHAIN: u8 = 1u8;
+public const CUSTODY_UNOWNED_USER: u8 = 2u8;
+public const CUSTODY_MISSING: u8 = 3u8;
+public const CUSTODY_TOOLCHAIN_CONTRACT: u8 = 4u8;
+
+// `declaration_authority_request` decision status codes.
+public const AUTH_DECISION_OK_NONE: u8 = 0u8;
+public const AUTH_DECISION_OK_REQUEST: u8 = 1u8;
+public const AUTH_DECISION_ERR_MISSING_PROVENANCE: u8 = 2u8;
+public const AUTH_DECISION_ERR_UNOWNED_USER: u8 = 3u8;
+public const AUTH_DECISION_ERR_CLOSED_CONTRACT_CROSSING: u8 = 4u8;
+
+public data DeclarationCustody [copy] {
+    kind: u8;
+    package_key: [u8; 32];
+}
+
+public data DeclarationAuthorityDecision [copy] {
+    status: u8;
+    requester: [u8; 32];
+    owner: [u8; 32];
+}
+
+machine zero_digest(
+) -> [u8; 32] {
+    mutable z: [u8; 32];
+    z
+}
+
+// Mirrors `declaration_authority_request(requester, owner)` in `source/compiler_evaluation.rs`.
+public machine declaration_authority_request(
+    requester: @DeclarationCustody,
+    owner: @DeclarationCustody
+) -> DeclarationAuthorityDecision {
+    let z: [u8; 32] = zero_digest();
+    match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING {
+        true -> DeclarationAuthorityDecision {
+                status: AUTH_DECISION_ERR_MISSING_PROVENANCE,
+                requester: z,
+                owner: z
+            },
+        _ ->
+            match requester.kind == CUSTODY_UNOWNED_USER || owner.kind == CUSTODY_UNOWNED_USER {
+                true -> DeclarationAuthorityDecision {
+                        status: AUTH_DECISION_ERR_UNOWNED_USER,
+                        requester: z,
+                        owner: z
+                    },
+                _ ->
+                    match (requester.kind == CUSTODY_TOOLCHAIN_CONTRACT && owner.kind == CUSTODY_PACKAGE) || (requester.kind == CUSTODY_PACKAGE
+                            && owner.kind == CUSTODY_TOOLCHAIN_CONTRACT) {
+                        true -> DeclarationAuthorityDecision {
+                                status: AUTH_DECISION_ERR_CLOSED_CONTRACT_CROSSING,
+                                requester: z,
+                                owner: z
+                            },
+                        _ ->
+                            match requester.kind == CUSTODY_PACKAGE && owner.kind == CUSTODY_PACKAGE {
+                                true ->
+                                    DeclarationAuthorityDecision {
+                                        status: AUTH_DECISION_OK_REQUEST,
+                                        requester: requester.package_key,
+                                        owner: owner.package_key
+                                    },
+                                _ -> DeclarationAuthorityDecision { status: AUTH_DECISION_OK_NONE, requester: z, owner: z }
+                            }
+                    }
+            }
+    }
+}
+
+// Byte-span into a caller-supplied pool for zero-copy declaration description records.
+public data ByteSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ParameterDescription [copy] {
+    requirement_identity: ByteSpan;
+    requirement_application: ByteSpan;
+    parameter_identity: ByteSpan;
+    qualified_type: ByteSpan;
+    declaration_position: u64;
+    source_revision: ByteSpan;
+}
+
+public data FieldInfoDescription [copy] {
+    member_identity: ByteSpan;
+    case_identity: ByteSpan;
+    owner_identity: ByteSpan;
+    owner_application: ByteSpan;
+    name: ByteSpan;
+    qualified_type: ByteSpan;
+    declaration_position: u64;
+    has_stable_number: bool;
+    is_erased: bool;
+    stable_number: u64;
+    source_revision: ByteSpan;
+}
+
+public data CaseInfoDescription [copy] {
+    member_identity: ByteSpan;
+    owner_identity: ByteSpan;
+    owner_application: ByteSpan;
+    name: ByteSpan;
+    declaration_position: u64;
+    has_stable_number: bool;
+    stable_number: u64;
+}
+
+public data FunctionFieldBinding [copy] {
+    table: ParameterDescription;
+    field: FieldInfoDescription;
+}
+
+machine span_in_bounds(
+    s: ByteSpan,
+    pool_len: u64
+) -> bool {
+    s.start <= pool_len && s.len <= pool_len - s.start
+}
+
+machine binding_domain(
+) -> [u8; 32] {
+    "omega-function-field-binding-v1\0"
+}
+
+public data BindingDigestResult [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
+machine bool_to_byte(
+    v: bool
+) -> u8 {
+    match v {
+        true -> 1u8,
+        _ -> 0u8
+    }
+}
+
+machine table_spans_valid(
+    t: @ParameterDescription,
+    pool_len: u64
+) -> bool {
+    match span_in_bounds(t.requirement_identity, pool_len) {
+        false -> false,
+        true ->
+            match span_in_bounds(t.requirement_application, pool_len) {
+                false -> false,
+                true ->
+                    match span_in_bounds(t.parameter_identity, pool_len) {
+                        false -> false,
+                        true ->
+                            match span_in_bounds(t.qualified_type, pool_len) {
+                                false -> false,
+                                true -> span_in_bounds(t.source_revision, pool_len)
+                            }
+                    }
+            }
+    }
+}
+
+machine field_spans_valid(
+    f: @FieldInfoDescription,
+    pool_len: u64
+) -> bool {
+    match span_in_bounds(f.member_identity, pool_len) {
+        false -> false,
+        true ->
+            match span_in_bounds(f.case_identity, pool_len) {
+                false -> false,
+                true ->
+                    match span_in_bounds(f.owner_identity, pool_len) {
+                        false -> false,
+                        true ->
+                            match span_in_bounds(f.owner_application, pool_len) {
+                                false -> false,
+                                true ->
+                                    match span_in_bounds(f.name, pool_len) {
+                                        false -> false,
+                                        true ->
+                                            match span_in_bounds(f.qualified_type, pool_len) {
+                                                false -> false,
+                                                true -> span_in_bounds(f.source_revision, pool_len)
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine feed_checked_span(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    pool: @[u8],
+    s: ByteSpan
+)
+    terminates?
+{
+    match s.start <= pool.length {
+        true ->
+            match s.len <= pool.length - s.start {
+                true -> |dde|::dde_bytes(enc, @pool[s.start..s.start + s.len]),
+                _ -> {
+                }
+            },
+        _ -> {
+        }
+    }
+}
+
+// Computes `FunctionFieldBinding::identity_digest` bit-for-bit using SHA-256 `DomainDigestEncoder`.
+// Returns `ok: false` if any `ByteSpan` exceeds `pool.length`.
+public machine function_field_binding_identity_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    binding: @FunctionFieldBinding,
+    pool: @[u8]
+) -> BindingDigestResult
+    terminates?
+{
+    let z: [u8; 32] = zero_digest();
+    match table_spans_valid(@binding.table, pool.length) {
+        false -> BindingDigestResult { ok: false, digest: z },
+        true ->
+            match field_spans_valid(@binding.field, pool.length) {
+                false -> BindingDigestResult { ok: false, digest: z },
+                true -> {
+                    let dom: [u8; 32] = binding_domain();
+                    |dde|::dde_init(enc, @dom[..]);
+                    feed_checked_span(enc, pool, binding.table.requirement_identity);
+                    feed_checked_span(enc, pool, binding.table.requirement_application);
+                    feed_checked_span(enc, pool, binding.table.parameter_identity);
+                    feed_checked_span(enc, pool, binding.table.qualified_type);
+                    |dde|::dde_u64(enc, binding.table.declaration_position);
+                    feed_checked_span(enc, pool, binding.table.source_revision);
+                    feed_checked_span(enc, pool, binding.field.member_identity);
+                    feed_checked_span(enc, pool, binding.field.case_identity);
+                    feed_checked_span(enc, pool, binding.field.owner_identity);
+                    feed_checked_span(enc, pool, binding.field.owner_application);
+                    feed_checked_span(enc, pool, binding.field.name);
+                    feed_checked_span(enc, pool, binding.field.qualified_type);
+                    |dde|::dde_u64(enc, binding.field.declaration_position);
+                    |dde|::dde_byte(enc, bool_to_byte(binding.field.has_stable_number));
+                    |dde|::dde_byte(enc, bool_to_byte(binding.field.is_erased));
+                    |dde|::dde_u64(enc, binding.field.stable_number);
+                    feed_checked_span(enc, pool, binding.field.source_revision);
+                    BindingDigestResult { ok: true, digest: |dde|::dde_finish(enc) }
+                }
+            }
+    }
+}
+
+// IntegerBinaryKind ordinals matching `source/source_review.rs` variant order (0..=30).
+public const INT_BIN_EXACT_ADD: u8 = 0u8;
+public const INT_BIN_EXACT_SUBTRACT: u8 = 1u8;
+public const INT_BIN_EXACT_MULTIPLY: u8 = 2u8;
+public const INT_BIN_EXACT_DIVIDE: u8 = 3u8;
+public const INT_BIN_EXACT_REMAINDER: u8 = 4u8;
+public const INT_BIN_WRAPPING_DIVIDE: u8 = 5u8;
+public const INT_BIN_WRAPPING_REMAINDER: u8 = 6u8;
+public const INT_BIN_SATURATING_DIVIDE: u8 = 7u8;
+public const INT_BIN_SATURATING_REMAINDER: u8 = 8u8;
+public const INT_BIN_WRAPPING_ADD: u8 = 9u8;
+public const INT_BIN_SATURATING_ADD: u8 = 10u8;
+public const INT_BIN_WRAPPING_SUBTRACT: u8 = 11u8;
+public const INT_BIN_SATURATING_SUBTRACT: u8 = 12u8;
+public const INT_BIN_WRAPPING_MULTIPLY: u8 = 13u8;
+public const INT_BIN_SATURATING_MULTIPLY: u8 = 14u8;
+public const INT_BIN_BITWISE_AND: u8 = 15u8;
+public const INT_BIN_BITWISE_OR: u8 = 16u8;
+public const INT_BIN_BITWISE_XOR: u8 = 17u8;
+public const INT_BIN_WRAPPING_SHIFT_LEFT: u8 = 18u8;
+public const INT_BIN_WRAPPING_SHIFT_RIGHT: u8 = 19u8;
+public const INT_BIN_EXACT_SHIFT_LEFT: u8 = 20u8;
+public const INT_BIN_EXACT_SHIFT_RIGHT: u8 = 21u8;
+public const INT_BIN_SATURATING_SHIFT_LEFT: u8 = 22u8;
+public const INT_BIN_SATURATING_SHIFT_RIGHT: u8 = 23u8;
+public const INT_BIN_TRAPPING_SHIFT_LEFT: u8 = 24u8;
+public const INT_BIN_TRAPPING_SHIFT_RIGHT: u8 = 25u8;
+public const INT_BIN_TRAPPING_ADD: u8 = 26u8;
+public const INT_BIN_TRAPPING_SUBTRACT: u8 = 27u8;
+public const INT_BIN_TRAPPING_MULTIPLY: u8 = 28u8;
+public const INT_BIN_TRAPPING_DIVIDE: u8 = 29u8;
+public const INT_BIN_TRAPPING_REMAINDER: u8 = 30u8;
+public const INT_BIN_KIND_COUNT: u8 = 31u8;
+
+public machine integer_binary_kind_is_valid(
+    kind: u8
+) -> bool {
+    kind < INT_BIN_KIND_COUNT
+}
+
+public machine integer_binary_kind_is_exact(
+    kind: u8
+) -> bool {
+    kind <= INT_BIN_EXACT_REMAINDER || kind == INT_BIN_EXACT_SHIFT_LEFT || kind == INT_BIN_EXACT_SHIFT_RIGHT
+}
+
+public machine integer_binary_kind_is_trapping(
+    kind: u8
+) -> bool {
+    kind >= INT_BIN_TRAPPING_SHIFT_LEFT && kind <= INT_BIN_TRAPPING_REMAINDER
+}
+
+public machine integer_binary_kind_is_bitwise(
+    kind: u8
+) -> bool {
+    kind >= INT_BIN_BITWISE_AND && kind <= INT_BIN_BITWISE_XOR
+}
+
+// SemanticDependencyKind ordinals matching `source/source_review.rs` variant order (0..=4).
+public const SEMANTIC_DEP_NOMINAL_IDENTITY: u8 = 0u8;
+public const SEMANTIC_DEP_LAYOUT: u8 = 1u8;
+public const SEMANTIC_DEP_OWNERSHIP_BEHAVIOR: u8 = 2u8;
+public const SEMANTIC_DEP_AUTOMATIC_CLEANUP: u8 = 3u8;
+public const SEMANTIC_DEP_AUTOMATIC_CLEANUP_MACHINE: u8 = 4u8;
+public const SEMANTIC_DEP_KIND_COUNT: u8 = 5u8;
+
+public machine semantic_dependency_kind_is_valid(
+    kind: u8
+) -> bool {
+    kind < SEMANTIC_DEP_KIND_COUNT
+}
