@@ -3838,9 +3838,70 @@ public machine expire_nll_loans(
                 }
         };
         let ready: bool = active == |cst|::LOAN_ACTIVE && ccnt == 0 && !is_param_root && lu > 0 && lu <= idx;
-        transition ready {
+        let descriptor: bool = lval > 0 && lval < |fir|::MAX_VALS && |fir|::is_borrow_type(|fir|::strip_domains(prog, ir.vals[lval].type_id));
+        transition ready && !(descriptor && stored_descriptor_live(prog, ir, cs, lval, idx, 1)) {
             true -> close_loan(prog, ir, idx, lid, car, cs),
             _ -> scan_once(prog, ir, idx, lid + 1, status, cs)
+        }
+    }
+    // A store through a borrow can retain a descriptor in the backing record
+    // without rebinding the loan to a standalone reference place.
+    machine stored_descriptor_live(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        value: u64,
+        idx: u64,
+        pid: u64
+    ) -> bool
+        terminates?
+    {
+        transition pid <= ir.place_count && pid < 128 {
+            true -> inspect_owner(prog, ir, cs, value, idx, pid),
+            _ -> false
+        }
+    }
+    machine inspect_owner(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        value: u64,
+        idx: u64,
+        pid: u64
+    ) -> bool
+        requires pid < 128
+        terminates?
+    {
+        let place: |fir|::Place = ir.places[pid];
+        let base: u64 = |cint|::place_slot(ir, pid);
+        let eligible: bool = (cs.nll_uses.place_last_use[pid] as u64) > idx && cs.place_state[pid] != |cst|::PSTATE_MOVED && |fir|::is_data_type(|fir|::strip_domains(
+            prog,
+            place.type_id
+        )) && place.field_count <= 16 && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0 && base > 0 && base < 128;
+        transition eligible && find_stored_descriptor(cs, value, base, place.field_count, cs.place_init_mask[pid], 0) {
+            true -> true,
+            _ -> stored_descriptor_live(prog, ir, cs, value, idx, pid + 1)
+        }
+    }
+    machine find_stored_descriptor(
+        cs: @|cst|::CheckState,
+        value: u64,
+        base: u64,
+        count: u64,
+        initialized: u64,
+        field: u64
+    ) -> bool
+        terminates?
+    {
+        transition base < 128 && field < count && field < 16 && base + field < 128 {
+            true -> {
+                let slot: u64 = base + field;
+                transition (initialized & field_bit(field)) != 0 && cs.place_live[slot] == 1 && cs.place_val[slot] == value {
+                    true -> true,
+                    _ -> find_stored_descriptor(cs, value, base, count, initialized, field + 1)
+                }
+            },
+            _ -> false
         }
     }
     machine close_loan(
