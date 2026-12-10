@@ -173,7 +173,18 @@ impl<'a> NativeGeometries<'a> {
         declarations: impl Iterator<Item = (&'a [StructuralTypeDeclaration], StorageLayoutInputs<'a>)>,
         target: NativeTarget,
     ) -> Result<Self, NonDenseIdentities> {
-        let mut catalogs = declarations.collect::<Vec<_>>();
+        let mut catalogs: Vec<(&'a [StructuralTypeDeclaration], StorageLayoutInputs<'a>)> =
+            Vec::new();
+        for (rows, bounds) in declarations {
+            let key = Self::key(rows, bounds);
+            if catalogs
+                .last()
+                .is_some_and(|(prev_rows, prev_bounds)| Self::key(prev_rows, *prev_bounds) == key)
+            {
+                continue;
+            }
+            catalogs.push((rows, bounds));
+        }
         if catalogs.len() > 1 {
             if !catalogs.is_sorted_by_key(|(rows, bounds)| Self::key(rows, *bounds)) {
                 catalogs.sort_unstable_by_key(|(rows, bounds)| Self::key(rows, *bounds));

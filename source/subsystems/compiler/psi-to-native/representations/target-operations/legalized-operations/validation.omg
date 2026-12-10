@@ -1,0 +1,165 @@
+// Graph instruction validation, O(1)/O(log N) block lookup, and structural
+// producer range queries.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations/src/{validation.rs, control_flow/scalar_graph.rs, native_geometry.rs}` 1:1.
+
+use {target_vocabulary}/calling.omg as callv;
+use reference_geometry.omg as rg;
+use legalized_plan.omg as lp;
+
+public data HostedReadByteShape [copy] {
+    is_hosted_read_byte: bool;
+    has_scalar_result: bool;
+    ownership_is_empty_claim_completion: bool;
+    result_multiplicity: u8;
+    qualification_count: u32;
+    projected_qualification_count: u32;
+    claim_count: u32;
+    layout_shape: |callv|::AbiValueShape;
+    tag_byte_offset: u32;
+    tag_shape: |callv|::AbiValueShape;
+    common_field_count: u32;
+    payload_byte_offset: u32;
+    case_count: u32;
+    case0_field_count: u32;
+    case1_field_count: u32;
+    case1_field0_shape: |callv|::AbiValueShape;
+    case1_field0_byte_offset: u32;
+}
+
+public data LegalizedBlockRow [copy] {
+    block_id: u64;
+    instruction_count: u64;
+}
+
+public data StructuralProducerRow [copy] {
+    place_id: u64;
+    block_index: u64;
+    instruction_position: u64;
+}
+
+public data ProducerSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+// Mirrors `LegalizedScalarInstruction::has_valid_hosted_read_byte_shape` in `validation.rs`.
+public machine has_valid_hosted_read_byte_shape(
+    s: HostedReadByteShape
+) -> bool {
+    let i8_a4: |callv|::AbiValueShape = |callv|::AbiValueShape {
+        class: |callv|::VCLASS_INTEGER,
+        byte_size: 8u32,
+        alignment: 4u16
+    };
+    let i4_a4: |callv|::AbiValueShape = |callv|::AbiValueShape {
+        class: |callv|::VCLASS_INTEGER,
+        byte_size: 4u32,
+        alignment: 4u16
+    };
+    s.is_hosted_read_byte && !s.has_scalar_result && s.ownership_is_empty_claim_completion && s.result_multiplicity == |rg|::MULT_AFFINE && s.qualification_count == 0u32
+        && s.projected_qualification_count == 0u32 && s.claim_count == 0u32 && |callv|::abi_shape_eq(s.layout_shape, i8_a4) && s.tag_byte_offset == 0u32
+        && |callv|::abi_shape_eq(s.tag_shape, i4_a4) && s.common_field_count == 0u32 && s.payload_byte_offset == 4u32 && s.case_count == 2u32
+        && s.case0_field_count == 0u32 && s.case1_field_count == 1u32 && |callv|::abi_shape_eq(s.case1_field0_shape, i4_a4) && s.case1_field0_byte_offset == 4u32
+}
+
+// Mirrors `LegalizedScalarFunction::block_index` with O(1) dense 1-based BlockId probe + binary search.
+public machine find_block_index(
+    blocks: @[LegalizedBlockRow],
+    block_id: u64
+) -> |lp|::IndexLookup
+    terminates?
+{
+    transition block_id > 0u64 {
+        true -> {
+            let probe: u64 = block_id - 1u64;
+            transition probe < blocks.length {
+                true -> {
+                    transition blocks[probe].block_id == block_id {
+                        true -> |lp|::IndexLookup { found: true, index: probe },
+                        _ -> bsearch(blocks, 0u64, blocks.length, block_id)
+                    }
+                },
+                _ -> bsearch(blocks, 0u64, blocks.length, block_id)
+            }
+        },
+        _ -> bsearch(blocks, 0u64, blocks.length, block_id)
+    }
+
+    machine bsearch(
+        rows: @[LegalizedBlockRow],
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> |lp|::IndexLookup
+        requires lo <= hi && hi <= rows.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: u64 = rows[mid].block_id;
+                transition cur == target {
+                    true -> |lp|::IndexLookup { found: true, index: mid },
+                    _ -> {
+                        transition cur < target {
+                            true -> bsearch(rows, mid + 1u64, hi, target),
+                            _ -> bsearch(rows, lo, mid, target)
+                        }
+                    }
+                }
+            },
+            _ -> |lp|::IndexLookup { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `NativeFunction::structural_result_instructions` sorted-row partition range lookup.
+public machine find_structural_producers(
+    sorted_rows: @[StructuralProducerRow],
+    place_id: u64
+) -> ProducerSpan
+    terminates?
+{
+    let first: u64 = lower_bound(sorted_rows, 0u64, sorted_rows.length, place_id);
+    let end: u64 = scan_end(sorted_rows, first, place_id);
+    ProducerSpan { start: first, end: end }
+
+    machine lower_bound(
+        rows: @[StructuralProducerRow],
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> u64
+        requires lo <= hi && hi <= rows.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                transition rows[mid].place_id < target {
+                    true -> lower_bound(rows, mid + 1u64, hi, target),
+                    _ -> lower_bound(rows, lo, mid, target)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine scan_end(
+        rows: @[StructuralProducerRow],
+        i: u64,
+        target: u64
+    ) -> u64
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                transition rows[i].place_id == target {
+                    true -> scan_end(rows, i + 1u64, target),
+                    _ -> i
+                }
+            },
+            _ -> i
+        }
+    }
+}

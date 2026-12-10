@@ -9,6 +9,7 @@ use structural_inputs.omg as si;
 use reference_geometry.omg as rg;
 use {target_vocabulary}/operations.omg as ops;
 use {target_vocabulary}/calling.omg as callv;
+use validation.omg as val;
 
 public trait LegalizedOperationsTests {
     machine run()
@@ -609,4 +610,107 @@ public machine test_reference_geometry_and_views()
     let bad_slots: [|rg|::PointerSlot; 1] = [|rg|::PointerSlot { byte_offset: 0u32, indices_start: 0u64, indices_end: 0u64, scalar_descriptor: true }];
     require_true(|rg|::case_projection_admissible(case_geom, 7u64, @good_slots[..]));
     require_true(!|rg|::case_projection_admissible(case_geom, 7u64, @bad_slots[..]));
+}
+
+public machine test_validation_blocks_and_producers()
+    satisfies LegalizedOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let i8_a4: |callv|::AbiValueShape = |callv|::AbiValueShape {
+        class: |callv|::VCLASS_INTEGER,
+        byte_size: 8u32,
+        alignment: 4u16
+    };
+    let i4_a4: |callv|::AbiValueShape = |callv|::AbiValueShape {
+        class: |callv|::VCLASS_INTEGER,
+        byte_size: 4u32,
+        alignment: 4u16
+    };
+    let good_read: |val|::HostedReadByteShape = |val|::HostedReadByteShape {
+        is_hosted_read_byte: true,
+        has_scalar_result: false,
+        ownership_is_empty_claim_completion: true,
+        result_multiplicity: |rg|::MULT_AFFINE,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32,
+        claim_count: 0u32,
+        layout_shape: i8_a4,
+        tag_byte_offset: 0u32,
+        tag_shape: i4_a4,
+        common_field_count: 0u32,
+        payload_byte_offset: 4u32,
+        case_count: 2u32,
+        case0_field_count: 0u32,
+        case1_field_count: 1u32,
+        case1_field0_shape: i4_a4,
+        case1_field0_byte_offset: 4u32
+    };
+    require_true(|val|::has_valid_hosted_read_byte_shape(good_read));
+
+    let bad_read: |val|::HostedReadByteShape = |val|::HostedReadByteShape {
+        is_hosted_read_byte: true,
+        has_scalar_result: false,
+        ownership_is_empty_claim_completion: true,
+        result_multiplicity: |rg|::MULT_LINEAR,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32,
+        claim_count: 0u32,
+        layout_shape: i8_a4,
+        tag_byte_offset: 0u32,
+        tag_shape: i4_a4,
+        common_field_count: 0u32,
+        payload_byte_offset: 4u32,
+        case_count: 2u32,
+        case0_field_count: 0u32,
+        case1_field_count: 1u32,
+        case1_field0_shape: i4_a4,
+        case1_field0_byte_offset: 4u32
+    };
+    require_true(!|val|::has_valid_hosted_read_byte_shape(bad_read));
+
+    // O(1) dense 1-based BlockId lookup + sparse binary-search fallback.
+    let blocks: [|val|::LegalizedBlockRow; 3] = [
+        |val|::LegalizedBlockRow { block_id: 1u64, instruction_count: 3u64 },
+        |val|::LegalizedBlockRow { block_id: 2u64, instruction_count: 5u64 },
+        |val|::LegalizedBlockRow { block_id: 9u64, instruction_count: 1u64 }
+    ];
+    let b1: |lp|::IndexLookup = |val|::find_block_index(@blocks[..], 1u64);
+    let b2: |lp|::IndexLookup = |val|::find_block_index(@blocks[..], 2u64);
+    let b9: |lp|::IndexLookup = |val|::find_block_index(@blocks[..], 9u64);
+    let b5: |lp|::IndexLookup = |val|::find_block_index(@blocks[..], 5u64);
+    require_true(b1.found && b1.index == 0u64);
+    require_true(b2.found && b2.index == 1u64);
+    require_true(b9.found && b9.index == 2u64);
+    require_true(!b5.found);
+
+    // Structural producer range lookup (including duplicate producers in malformed inputs).
+    let prod_rows: [|val|::StructuralProducerRow; 4] = [
+        |val|::StructuralProducerRow {
+            place_id: 2u64,
+            block_index: 0u64,
+            instruction_position: 1u64
+        },
+        |val|::StructuralProducerRow {
+            place_id: 5u64,
+            block_index: 0u64,
+            instruction_position: 3u64
+        },
+        |val|::StructuralProducerRow {
+            place_id: 5u64,
+            block_index: 1u64,
+            instruction_position: 0u64
+        },
+        |val|::StructuralProducerRow {
+            place_id: 8u64,
+            block_index: 2u64,
+            instruction_position: 2u64
+        }
+    ];
+    let sp5: |val|::ProducerSpan = |val|::find_structural_producers(@prod_rows[..], 5u64);
+    require_true(sp5.start == 1u64 && sp5.end == 3u64);
+    let sp8: |val|::ProducerSpan = |val|::find_structural_producers(@prod_rows[..], 8u64);
+    require_true(sp8.start == 3u64 && sp8.end == 4u64);
+    let sp3: |val|::ProducerSpan = |val|::find_structural_producers(@prod_rows[..], 3u64);
+    require_true(sp3.start == 1u64 && sp3.end == 1u64);
 }

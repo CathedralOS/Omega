@@ -50,7 +50,7 @@ pub mod installed_interrupt_geometry;
 pub mod native_geometry;
 pub mod structural_inputs;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct LegalizedOperationPlan {
     pub psi: TerminalPsiIdentity,
     pub optimization_unit: OptimizationUnitIdentity,
@@ -81,10 +81,37 @@ pub struct LegalizedOperationPlan {
     pub proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
 }
 
+impl PartialEq for LegalizedOperationPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.entry == other.entry
+            && self.target == other.target
+            && self.profile == other.profile
+            && self.work_schedule == other.work_schedule
+            && self.psi == other.psi
+            && self.optimization_unit == other.optimization_unit
+            && self.scalar_functions.len() == other.scalar_functions.len()
+            && self.installation_operations.len() == other.installation_operations.len()
+            && (std::sync::Arc::ptr_eq(&self.function_abis, &other.function_abis)
+                || self.function_abis == other.function_abis)
+            && self.installation_operations == other.installation_operations
+            && self.borrowed_storage_layouts == other.borrowed_storage_layouts
+            && self.publication == other.publication
+            && self.execution == other.execution
+            && self.proved_value_ranges == other.proved_value_ranges
+            && self.scalar_functions == other.scalar_functions
+    }
+}
+
 impl LegalizedOperationPlan {
     /// The function selection starts from, with the calling plan its callers
     /// and the entry bridge must follow.
     pub fn entry_function(&self) -> Option<&LegalizedScalarFunction> {
+        let probe = self.entry.get().saturating_sub(1) as usize;
+        if let Some(function) = self.scalar_functions.get(probe)
+            && function.machine == self.entry
+        {
+            return Some(function);
+        }
         self.scalar_functions
             .iter()
             .find(|function| function.machine == self.entry)
@@ -92,6 +119,12 @@ impl LegalizedOperationPlan {
 
     /// The target calling contract preparation chose for `machine`.
     pub fn function_abi(&self, machine: MachineId) -> Option<&LegalizedFunctionAbi> {
+        let probe = machine.get().saturating_sub(1) as usize;
+        if let Some(row) = self.function_abis.get(probe)
+            && row.machine == machine
+        {
+            return Some(row);
+        }
         self.function_abis
             .binary_search_by_key(&machine, |row| row.machine)
             .ok()
@@ -193,6 +226,15 @@ impl PreparedExecutionPlan {
         entry: MachineId,
     ) -> Option<&terminal_semantics::callable_values::ReachableCallableInvocations> {
         let summary = self.execution.callable_invocations_from(entry)?;
+        let probe = entry.get().saturating_sub(1) as usize;
+        if self
+            .plan
+            .scalar_functions
+            .get(probe)
+            .is_some_and(|function| function.machine == entry)
+        {
+            return Some(summary);
+        }
         self.plan
             .scalar_functions
             .iter()
