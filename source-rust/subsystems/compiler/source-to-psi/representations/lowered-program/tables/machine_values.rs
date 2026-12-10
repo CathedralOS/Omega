@@ -5,14 +5,32 @@
 
 use arena::IdTable;
 use semantic_vocabulary::ValueId;
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::HashSet,
+    sync::{Arc, OnceLock},
+};
 
 use super::{Checked, Construct, MachineId, checked_row, values::ValueRow};
 
-#[derive(Debug, Default, Clone)]
+fn empty_value_rows() -> Arc<Vec<ValueRow>> {
+    static EMPTY: OnceLock<Arc<Vec<ValueRow>>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::new(Vec::new())))
+}
+
+#[derive(Debug, Clone)]
 pub struct MachineValues {
     produced: Arc<Vec<ValueRow>>,
     observation_tail: Arc<Vec<ValueRow>>,
+}
+
+impl Default for MachineValues {
+    fn default() -> Self {
+        let empty = empty_value_rows();
+        Self {
+            produced: Arc::clone(&empty),
+            observation_tail: empty,
+        }
+    }
 }
 
 impl MachineValues {
@@ -102,6 +120,10 @@ impl MachineValues {
         sections: &mut HashSet<Arc<Vec<ValueRow>>, arena::BuildIndexHasher>,
     ) {
         for section in [&mut self.produced, &mut self.observation_tail] {
+            if section.is_empty() {
+                *section = empty_value_rows();
+                continue;
+            }
             if let Some(existing) = sections.get(section.as_ref()) {
                 *section = Arc::clone(existing);
             } else {
@@ -123,6 +145,19 @@ mod tests {
             origin,
             rigid: None,
         }
+    }
+
+    #[test]
+    fn default_and_empty_sections_share_singleton_without_hashing() {
+        let mut a = MachineValues::default();
+        let b = MachineValues::default();
+        assert!(Arc::ptr_eq(&a.produced, &b.produced));
+        assert!(Arc::ptr_eq(&a.produced, &a.observation_tail));
+        assert!(Arc::ptr_eq(&a.observation_tail, &b.observation_tail));
+        let mut sections = HashSet::default();
+        a.share(&mut sections);
+        assert!(sections.is_empty());
+        assert!(Arc::ptr_eq(&a.produced, &b.produced));
     }
 
     #[test]
