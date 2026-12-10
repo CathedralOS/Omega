@@ -921,19 +921,19 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires win_len <= |pl_pool|::STREAM_WIN_CAP terminates? {
         transition scan.output {
-            |pl_pool|::ScanOutput::BuildEntry { status } -> do_build_entry(pool, scan, win_len, status, prog),
+            |pl_pool|::ScanOutput::BuildEntry { scope } -> do_build_entry(pool, scan, win_len, scope, prog),
             _ -> index_batch(pool, scan, win_len, fid, ts, prog, sidx)
         }
         machine do_build_entry(
             pool: @mutable |pl_pool|::ProjectPool,
             scan: @mutable |pl_pool|::SourceScan,
             win_len: u64,
-            status: u8,
+            prior: |pl_pool|::BuildSourceScope,
             prog: @mutable |pops|::ProgramArena
         ) -> bool
         requires win_len <= |pl_pool|::STREAM_WIN_CAP terminates? {
-            let entry: u8 = |pl_pool|::declared_build_entry(@pool.buf[0 .. |pl_pool|::META_CAP + win_len], prog);
-            let next_out: |pl_pool|::ScanOutput = |pl_pool|::ScanOutput::BuildEntry { status: |pl_pool|::merge_build_entries(status, entry) };
+            let scope: |pl_pool|::BuildSourceScope = |pl_pool|::inspect_build_scope(@pool.buf[0 .. |pl_pool|::META_CAP + win_len], prog, prior);
+            let next_out: |pl_pool|::ScanOutput = |pl_pool|::ScanOutput::BuildEntry { scope: scope };
             scan.output = next_out;
             true
         }
@@ -1450,7 +1450,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |fsauth|::DirectoryEnumeration terminates? {
-        let init_out: |pl_pool|::ScanOutput = |pl_pool|::ScanOutput::BuildEntry { status: |pl_pool|::LOAD_ERR_NO_BUILD_ENTRY };
+        let init_out: |pl_pool|::ScanOutput = |pl_pool|::ScanOutput::BuildEntry { scope: |pl_pool|::empty_build_scope() };
         mutable scan: |pl_pool|::SourceScan;
         scan.package = |arena|::PKG_ROOT;
         scan.path_start = path_s + dlen;
@@ -1464,7 +1464,7 @@ reaches |fsauth|::FilesystemContentRead
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH)
         };
         let entry: u8 = match scan.output {
-            |pl_pool|::ScanOutput::BuildEntry { status } -> status,
+            |pl_pool|::ScanOutput::BuildEntry { scope } -> |pl_pool|::selected_build_entry(scope),
             _ -> |pl_pool|::LOAD_ERR_BUILD_PARSE
         };
         match ok {
@@ -2564,6 +2564,7 @@ public machine is_scannable_omega_rel(buf: @[u8; 262144], rel_s: u64, rel_l: u64
 public const LOAD_ERR_AMBIGUOUS_BUILD: u8 = |pl_pool|::LOAD_ERR_AMBIGUOUS_BUILD;
 public const LOAD_ERR_BUILD_PARSE: u8 = |pl_pool|::LOAD_ERR_BUILD_PARSE;
 public const LOAD_ERR_BUILD_RECEIVER: u8 = |pl_pool|::LOAD_ERR_BUILD_RECEIVER;
+public const LOAD_ERR_BUILD_PLAN_OWNER: u8 = |pl_pool|::LOAD_ERR_BUILD_PLAN_OWNER;
 public const LOAD_ERR_INDEX: u8 = |pl_pool|::LOAD_ERR_INDEX;
 public const LOAD_ERR_INVALID_PATH: u8 = |pl_pool|::LOAD_ERR_INVALID_PATH;
 public const LOAD_ERR_IO_READ: u8 = |pl_pool|::LOAD_ERR_IO_READ;

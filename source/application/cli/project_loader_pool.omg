@@ -40,10 +40,16 @@ public const LOAD_ERR_MISSING_SUCCESSOR_ENTRY: u8 = 10;
 public const LOAD_ERR_MATHEMATICAL_DECLARATION: u8 = 11;
 public const LOAD_ERR_UNDECLARED_DEP: u8 = 12;
 public const LOAD_ERR_GIT_SOURCE: u8 = 13;
+public const LOAD_ERR_BUILD_PLAN_OWNER: u8 = 14;
+
+public data BuildSourceScope [copy] {
+    entry_status: u8;
+    declares_build_plan: bool;
+}
 
 public data ScanOutput [copy] {
     case Product(bundled_index: bool);
-    case BuildEntry(status: u8);
+    case BuildEntry(scope: BuildSourceScope);
 }
 
 public data SourceScan {
@@ -1321,33 +1327,93 @@ public machine merge_build_entries(previous: u8, batch: u8) -> u8 {
     }
 }
 
-public machine declared_build_entry(src: @[u8], prog: @|pops|::ProgramArena) -> u8 terminates? {
-    find_entry(src, prog, 1, 0)
+public machine empty_build_scope(
+) -> BuildSourceScope {
+    BuildSourceScope {
+        entry_status: LOAD_ERR_NO_BUILD_ENTRY,
+        declares_build_plan: false
+    }
+}
 
-    machine find_entry(src: @[u8], prog: @|pops|::ProgramArena, i: u64, found: u64) -> u8 terminates? {
-        transition {
-            i <= prog.decl_count && i < |arena|::MAX_DECLS -> inspect(src, prog, i, found),
-            found > 0 && found < |arena|::MAX_DECLS -> receiver(prog, found),
-            _ -> LOAD_ERR_NO_BUILD_ENTRY
+// Only the selected Build source can suppress installation of the Build prelude.
+public machine selected_build_entry(
+    scope: BuildSourceScope
+) -> u8 {
+    transition {
+        scope.entry_status == LOAD_ERR_NONE && scope.declares_build_plan -> LOAD_ERR_BUILD_PLAN_OWNER,
+        _ -> scope.entry_status
+    }
+}
+
+public machine declared_build_entry(
+    src: @[u8],
+    prog: @|pops|::ProgramArena
+) -> u8
+    terminates?
+{
+    selected_build_entry(inspect_build_scope(src, prog, empty_build_scope()))
+}
+
+public machine inspect_build_scope(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    prior: BuildSourceScope
+) -> BuildSourceScope
+    terminates?
+{
+    walk(src, prog, 1, prior)
+
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        i: u64,
+        scope: BuildSourceScope
+    ) -> BuildSourceScope
+        terminates?
+    {
+        transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
+            true -> inspect(src, prog, i, scope),
+            _ -> scope
         }
     }
-    machine inspect(src: @[u8], prog: @|pops|::ProgramArena, i: u64, found: u64) -> u8
-    requires i < |arena|::MAX_DECLS terminates? {
+    machine inspect(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        i: u64,
+        scope: BuildSourceScope
+    ) -> BuildSourceScope
+        requires i < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[i];
-        let free_build: bool = d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0
-            && d.name_start <= src.length && d.name_len <= src.length - d.name_start
-            && slice_eq_lit(@src[d.name_start..d.name_start + d.name_len], "build");
+        let free_build: bool = d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0 && buf_span_eq_lit(src, d.name_start, d.name_len, "build");
+        let local_plan: bool = d.kind == |arena|::DECL_DATA && d.parent_decl == 0 && buf_span_eq_lit(src, d.name_start, d.name_len, "BuildPlan");
+        let status: u8 = match free_build {
+            true -> merge_build_entries(scope.entry_status, receiver(prog, i)),
+            _ -> scope.entry_status
+        };
+        let next: BuildSourceScope = BuildSourceScope {
+            entry_status: status,
+            declares_build_plan: scope.declares_build_plan || local_plan
+        };
         transition {
-            free_build && found != 0 -> LOAD_ERR_AMBIGUOUS_BUILD,
-            free_build -> find_entry(src, prog, i + 1, i),
-            _ -> find_entry(src, prog, i + 1, found)
+            _ -> walk(src, prog, i + 1, next)
         }
     }
-    machine receiver(prog: @|pops|::ProgramArena, id: u64) -> u8
-    requires id < |arena|::MAX_DECLS terminates? {
+    machine receiver(
+        prog: @|pops|::ProgramArena,
+        id: u64
+    ) -> u8
+        requires id < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[id];
         transition d.body_len > 0 && d.param_count == 1 && d.first_param > 0 && d.first_param < |arena|::MAX_PARAMS {
-            true -> match (prog.param_flags[d.first_param] & |arena|::PARAM_ERASED) == 0 { true -> LOAD_ERR_NONE, _ -> LOAD_ERR_BUILD_RECEIVER },
+            true ->
+                match (prog.param_flags[d.first_param] & |arena|::PARAM_ERASED) == 0 {
+                    true -> LOAD_ERR_NONE,
+                    _ -> LOAD_ERR_BUILD_RECEIVER
+                },
             _ -> LOAD_ERR_BUILD_RECEIVER
         }
     }
