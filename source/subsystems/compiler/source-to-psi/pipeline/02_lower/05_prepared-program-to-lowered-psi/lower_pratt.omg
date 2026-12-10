@@ -5282,8 +5282,10 @@ public machine lower_simple_atom(
                 },
             44 ->
                 match {
+                    i < 4088 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LPAREN ->
+                        lower_call_index_read(src, prog, mono, prov, ts, i, base, true, ir),
                     i < 4088 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_LPAREN ->
-                        lower_path_call_index_read(src, prog, mono, prov, ts, i, base, expected_ty, ir),
+                        lower_call_index_read(src, prog, mono, prov, ts, i, base, false, ir),
                     i < 4093 -> |lcal|::lower_index_read_mono(src, prog, mono, ts, i, base, |fir|::TY_NONE, ir),
                     _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
                 },
@@ -5295,7 +5297,7 @@ public machine lower_simple_atom(
             _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
         }
     }
-    machine lower_path_call_index_read(
+    machine lower_call_index_read(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
@@ -5303,7 +5305,7 @@ public machine lower_simple_atom(
         ts: @|lex|::TokenStream,
         i: u64,
         base: u64,
-        expected_ty: u16,
+        direct: bool,
         ir: @mutable |fir|::FlatIR
     ) -> |lcor|::ExprResult
         requires i < 4088
@@ -5311,23 +5313,30 @@ public machine lower_simple_atom(
     {
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         let pid: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i));
-        let idx_res: |lcor|::ExprResult = |lpth|::lower_path_call(
-            src,
-            prog,
-            mono,
-            prov,
-            ts,
-            |lcor|::tok_abs_start(ts, i + 2, base),
-            |lcor|::tok_len(ts, i + 2),
-            |lcor|::tok_abs_start(ts, i + 4, base),
-            |lcor|::tok_len(ts, i + 4),
-            i + 6,
-            0,
-            |lcor|::tok_abs_start(ts, i + 2, base),
-            base,
-            |fir|::TY_NONE,
-            ir
-        );
+        let idx_res: |lcor|::ExprResult = match direct {
+            true -> {
+                let raw: |lcor|::ExprResult = lower_call(src, prog, mono, prov, ts, i + 2, base, |fir|::TY_NONE, ir);
+                |llfp|::widen_index_to_u64(raw, pos, ir)
+            },
+            _ ->
+                |lpth|::lower_path_call(
+                    src,
+                    prog,
+                    mono,
+                    prov,
+                    ts,
+                    |lcor|::tok_abs_start(ts, i + 2, base),
+                    |lcor|::tok_len(ts, i + 2),
+                    |lcor|::tok_abs_start(ts, i + 4, base),
+                    |lcor|::tok_len(ts, i + 4),
+                    i + 6,
+                    0,
+                    |lcor|::tok_abs_start(ts, i + 2, base),
+                    base,
+                    |fir|::TY_NONE,
+                    ir
+                )
+        };
         let ok_rb: bool = pid > 0 && pid < |fir|::MAX_PLACES && idx_res.val_id > 0 && idx_res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
             ts,
             idx_res.next_tok
@@ -5344,7 +5353,11 @@ public machine lower_simple_atom(
             true -> |fir|::OP_SLICE_READ,
             _ -> |fir|::OP_INDEX_READ
         };
-        let ok_c: bool = ok_rb && (p_base == |fir|::TY_ARRAY || p_base == |fir|::TY_SLICE) && ety != |fir|::TY_NONE;
+        let direct_ok: bool = match direct && ok_rb {
+            true -> |fir|::type_domain_mask(prog, ir.places[pid].type_id) == 0 && ety != |fir|::TY_ARRAY && ety != |fir|::TY_SLICE,
+            _ -> true
+        };
+        let ok_c: bool = ok_rb && direct_ok && (p_base == |fir|::TY_ARRAY || p_base == |fir|::TY_SLICE) && ety != |fir|::TY_NONE;
         let out_v: u64 = match ok_c {
             true -> |lcor|::emit_val_inst_local(op, ety, pid, idx_res.val_id, 0, pos, ir),
             _ -> 0
