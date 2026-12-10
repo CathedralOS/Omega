@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use declarations_and_progress_test.omg as dtest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage03_declarations_and_progress" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = builder.tests.group::<|dtest|::Stage03DeclarationsAndProgressTests::run>();
 }

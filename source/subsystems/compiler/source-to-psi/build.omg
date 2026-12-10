@@ -20,9 +20,6 @@ machine build(builder: @mutable BuildPlan) {
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path {
         location: "../math-kernel"
     }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "pipeline/01_analyze/03_resolved-program-to-typed-program/declarations_and_progress"
-    }));
     let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
         location: "../../../foundation/bignum"
     }));

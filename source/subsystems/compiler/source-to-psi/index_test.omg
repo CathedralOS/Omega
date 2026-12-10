@@ -2,6 +2,7 @@
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_tables.omg as tables;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/mono_core.omg as mcor;
@@ -588,9 +589,9 @@ public machine test_transparent_refinement_axes(ts: @mutable |lex|::TokenStream,
     let wildcard_widens: [u8; 98] = "trait Base { machine slow() blocks?; machine fast(); } trait Refined = Base { machine * blocks?; }";
     let named_allowed_ok: bool = |index|::scan_file(@named_allowed[..], ts, prog);
     let wildcard_allowed_ok: bool = |index|::scan_file(@wildcard_allowed[..], ts, prog);
-    let named_block_widens_ok: bool = !|index|::scan_file(@named_block_widens[..], ts, prog) && prog.err_kind == |arena|::CHK_EFFECT_TRAIT_REFINE;
-    let named_suspend_widens_ok: bool = !|index|::scan_file(@named_suspend_widens[..], ts, prog) && prog.err_kind == |arena|::CHK_EFFECT_TRAIT_REFINE;
-    let wildcard_widens_ok: bool = !|index|::scan_file(@wildcard_widens[..], ts, prog) && prog.err_kind == |arena|::CHK_EFFECT_TRAIT_REFINE;
+    let named_block_widens_ok: bool = !|index|::scan_file(@named_block_widens[..], ts, prog) && prog.err_kind == |tables|::CHK_REFINEMENT_ADDS_BLOCKS;
+    let named_suspend_widens_ok: bool = !|index|::scan_file(@named_suspend_widens[..], ts, prog) && prog.err_kind == |tables|::CHK_REFINEMENT_ADDS_SUSPENDS;
+    let wildcard_widens_ok: bool = !|index|::scan_file(@wildcard_widens[..], ts, prog) && prog.err_kind == |tables|::CHK_REFINEMENT_ADDS_BLOCKS;
     named_allowed_ok && wildcard_allowed_ok && named_block_widens_ok && named_suspend_widens_ok && wildcard_widens_ok
 }
 

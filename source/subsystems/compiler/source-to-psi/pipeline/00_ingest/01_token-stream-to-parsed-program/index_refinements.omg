@@ -2,7 +2,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {stage03_declarations_and_progress}/traits_providers_and_escapes.omg as rules;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
 
 public machine check_operational_clauses(
@@ -48,12 +48,13 @@ public machine check_operational_clauses(
                         let member: |ptab|::Decl = prog.decls[sig];
                         let covered: bool = all || |icor|::spans_eq(src, clause.name_start, clause.name_len, member.name_start, member.name_len);
                         let ceiling: u8 = prog.effects.decl_op_flags[sig];
-                        let status: u8 = |rules|::check_refined_operational_axes(
+                        let status: |semantics|::WidenedOperationalAxis = |semantics|::widened_operational_axis(
                             (ceiling & |arena|::EFF_SUSPENDS) != 0, (ceiling & |arena|::EFF_BLOCKS) != 0,
                             (flags & |arena|::EFF_SUSPENDS) != 0, (flags & |arena|::EFF_BLOCKS) != 0
                         );
-                        transition covered && status != |rules|::REFINE_OK {
-                            true -> |arena|::fail_program_kind(prog, |arena|::CHK_EFFECT_TRAIT_REFINE, clause.name_start),
+                        transition {
+                            covered && status == |semantics|::WidenedOperationalAxis::Suspends -> |arena|::fail_program_kind(prog, |ptab|::CHK_REFINEMENT_ADDS_SUSPENDS, clause.name_start),
+                            covered && status == |semantics|::WidenedOperationalAxis::Blocks -> |arena|::fail_program_kind(prog, |ptab|::CHK_REFINEMENT_ADDS_BLOCKS, clause.name_start),
                             _ -> requirements(src, prog, clause, flags, all, slot + 1, remaining - 1)
                         }
                     },

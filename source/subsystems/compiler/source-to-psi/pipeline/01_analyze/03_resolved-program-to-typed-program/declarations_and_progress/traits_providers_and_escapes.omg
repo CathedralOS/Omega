@@ -1,3 +1,5 @@
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+
 // Stage 03 trait refinement validation, provider-default selection finalization,
 // and package-opening witness escape/invalidation tracking over flat tables.
 // Mirrors:
@@ -43,23 +45,14 @@ public data RefinementCheckResult [copy] {
     covered_count: u64;
 }
 
-public machine check_refined_operational_axes(
-    base_suspends: bool, base_blocks: bool, clause_suspends: bool, clause_blocks: bool
-) -> u8 {
-    transition {
-        clause_suspends && !base_suspends -> REFINE_ERR_ADDS_SUSPENDS,
-        clause_blocks && !base_blocks -> REFINE_ERR_ADDS_BLOCKS,
-        _ -> REFINE_OK
-    }
-}
-
 machine check_single_machine_narrowing(
     clause: RefinementClauseInput,
     base_m: BaseTraitMachine
 ) -> u8 {
-    let axes: u8 = check_refined_operational_axes(base_m.suspends, base_m.blocks, clause.clause_suspends, clause.clause_blocks);
+    let axes: |semantics|::WidenedOperationalAxis = |semantics|::widened_operational_axis(base_m.suspends, base_m.blocks, clause.clause_suspends, clause.clause_blocks);
     transition {
-        axes != REFINE_OK -> axes,
+        axes == |semantics|::WidenedOperationalAxis::Suspends -> REFINE_ERR_ADDS_SUSPENDS,
+        axes == |semantics|::WidenedOperationalAxis::Blocks -> REFINE_ERR_ADDS_BLOCKS,
         clause.service_reach_count > 0u32 && !base_m.reaches_open && !base_m.has_nonempty_reach_row -> REFINE_ERR_NARROWS_EMPTY_REACH,
         _ -> REFINE_OK
     }
