@@ -692,7 +692,36 @@ machine OmegaScalarCompiler::guard_u64_below_max(
 ) -> i32 {
     transition (amount == 1) && (self.same_scalar_place(expression, subject) == 1) {
         true -> upper()
-        _ -> offset_headroom()
+        _ -> entry_order()
+    }
+    machine entry_order() {
+        transition (amount == 1) && (state >= 0) {
+            true -> entry_expr()
+            _ -> offset_headroom()
+        }
+    }
+    machine entry_expr() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Place -> entry_subj()
+            _ -> offset_headroom()
+        }
+    }
+    machine entry_subj() {
+        transition self.value_kinds[subject] {
+            OmegaCheckedValueKind::Place -> entry_path(self.place_roots[expression], self.place_roots[subject])
+            _ -> offset_headroom()
+        }
+    }
+    machine entry_path(expr_root: i32, subj_root: i32) {
+        transition (self.place_fields[expression] < 0) && (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) &&
+            (self.place_fields[subject] < 0) && (self.place_offsets[subject] == 0) && (self.place_indirect[subject] == 0) &&
+            (expr_root >= 0) && (expr_root < 16384) && (subj_root >= 0) && (subj_root < 16384) &&
+            (self.preserve_entry_place(state, before, expr_root, 0) == 1) &&
+            (self.preserve_entry_place(state, before, subj_root, 0) == 1) &&
+            (self.entry_order_path(state, expr_root, 0, subj_root, 0, -1, 0) == 1) {
+            true -> upper()
+            _ -> offset_headroom()
+        }
     }
     machine upper() {
         transition (strict == 1) && (omega_unsigned_width(self.cell_types[49152 + other]) > 0) {

@@ -582,10 +582,8 @@ machine OmegaScalarCompiler::statement_arm_stable_goal(
     }
     machine inspect(test: i32, truth: i32) {
         let condition: i32 = self.parser.statements[test].item_index;
-        transition (self.pure_value(condition) == 1) &&
-            (self.stable_predicate(state, condition) == 1) &&
-            (self.predicate_implies(goal, condition, truth) == 1) {
-            true -> return 1
+        transition self.predicate_implies_in_scope(goal, condition, truth, condition, truth, 1, 0, 1) {
+            1 -> return 1
             _ -> next(self.enclosing_match_edges[test])
         }
     }
