@@ -3,7 +3,16 @@ use crate::boundary::errors::malformed;
 use crate::boundary::values::aggregates::result_cases;
 use crate::engine::custody::verified_structural_place;
 use crate::storage::scalar_array::TerminalScalarArrayResult;
+use semantic_vocabulary::StructuralTypeId;
 use terminal_semantics::normal_completion::structural_return_carrier_matches;
+
+fn frontier_place_start(place: PlaceId) -> StructuralAffineDiscard {
+    StructuralAffineDiscard {
+        place,
+        path: Vec::new(),
+        structural_type: StructuralTypeId::new(1).expect("1 is nonzero"),
+    }
+}
 
 impl TerminalExecution<'_> {
     // A prepared worker returns into its ActivationStep case, while
@@ -75,9 +84,10 @@ impl TerminalExecution<'_> {
                 && !scalar_array_values.contains_key(&result.place)
                 && !element_view_values.contains_key(&result.place)
                 && !byte_sequence_values.contains_key(&result.place)
-                && live_affine_frontier
-                    .iter()
-                    .all(|entry| entry.place != result.place) =>
+                && !live_affine_frontier
+                    .range(frontier_place_start(result.place)..)
+                    .next()
+                    .is_some_and(|entry| entry.place == result.place) =>
             {
                 Some(result.clone())
             }
@@ -156,16 +166,24 @@ impl TerminalExecution<'_> {
                     },
                 ..
             }) = self.ordinary_return_caller()
+                && !preserved_projected_qualifications.is_empty()
             {
+                let types = self.structural_types();
+                let cases = self.array_initialization.cases(&self.structural_cases);
                 for row in preserved_projected_qualifications {
                     if crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
-                    &self.structural_types(), &value, &self.array_initialization.cases(&self.structural_cases), &row.path,
-                )? {
-                    value.projected_qualifications.push(row.clone());
+                        &types,
+                        &value,
+                        &cases,
+                        &row.path,
+                    )? {
+                        value.projected_qualifications.push(row.clone());
+                    }
                 }
+                if value.projected_qualifications.len() > 1 {
+                    value.projected_qualifications.sort();
+                    value.projected_qualifications.dedup();
                 }
-                value.projected_qualifications.sort();
-                value.projected_qualifications.dedup();
             }
             if let Some(SuspendedCall {
                 result:
@@ -177,18 +195,27 @@ impl TerminalExecution<'_> {
                 ..
             }) = self.ordinary_return_caller()
             {
-                let mut receiving = Vec::new();
-                for row in &result.projected_qualifications {
-                    if crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
-                    &self.structural_types(), &value, &self.array_initialization.cases(&self.structural_cases), &row.path,
-                )? {
-                    if !value.projected_qualifications.contains(row) {
-                        return Err(malformed());
+                if result.projected_qualifications.is_empty() {
+                    value.projected_qualifications.clear();
+                } else {
+                    let types = self.structural_types();
+                    let cases = self.array_initialization.cases(&self.structural_cases);
+                    let mut receiving = Vec::with_capacity(result.projected_qualifications.len());
+                    for row in &result.projected_qualifications {
+                        if crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
+                            &types,
+                            &value,
+                            &cases,
+                            &row.path,
+                        )? {
+                            if !value.projected_qualifications.contains(row) {
+                                return Err(malformed());
+                            }
+                            receiving.push(row.clone());
+                        }
                     }
-                    receiving.push(row.clone());
+                    value.projected_qualifications = receiving;
                 }
-                }
-                value.projected_qualifications = receiving;
             }
             if value.structural_type != signature.structural_type
                 || signature
@@ -295,8 +322,8 @@ impl TerminalExecution<'_> {
             )?;
             if self
                 .live_affine_frontier
-                .iter()
-                .filter(|entry| entry.place == *source)
+                .range(frontier_place_start(*source)..)
+                .take_while(|entry| entry.place == *source)
                 .ne(carried.iter())
             {
                 return Err(
@@ -305,8 +332,8 @@ impl TerminalExecution<'_> {
                         expected: carried.into_iter().collect(),
                         actual: self
                             .live_affine_frontier
-                            .iter()
-                            .filter(|entry| entry.place == *source)
+                            .range(frontier_place_start(*source)..)
+                            .take_while(|entry| entry.place == *source)
                             .cloned()
                             .collect(),
                     },
@@ -350,18 +377,27 @@ impl TerminalExecution<'_> {
                 ..
             }) = self.ordinary_return_caller()
             {
-                let mut active = Vec::new();
-                for row in &result.projected_qualifications {
-                    if crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
-                    &self.structural_types(), &value, &self.array_initialization.cases(&self.structural_cases), &row.path,
-                )? {
-                    if !value.projected_qualifications.contains(row) {
-                        return Err(malformed());
+                if result.projected_qualifications.is_empty() {
+                    value.projected_qualifications.clear();
+                } else {
+                    let types = self.structural_types();
+                    let cases = self.array_initialization.cases(&self.structural_cases);
+                    let mut active = Vec::with_capacity(result.projected_qualifications.len());
+                    for row in &result.projected_qualifications {
+                        if crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
+                            &types,
+                            &value,
+                            &cases,
+                            &row.path,
+                        )? {
+                            if !value.projected_qualifications.contains(row) {
+                                return Err(malformed());
+                            }
+                            active.push(row.clone());
+                        }
                     }
-                    active.push(row.clone());
+                    value.projected_qualifications = active;
                 }
-                }
-                value.projected_qualifications = active;
             }
             let byte_sequence = byte_sequence.map(|binding| {
                 if binding.access() == StructuralAccess::SharedBorrow {

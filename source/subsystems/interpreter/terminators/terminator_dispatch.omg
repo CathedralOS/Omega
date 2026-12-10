@@ -1,0 +1,154 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/terminators/terminators.rs.
+// Lazy runtime-index argument resolution, conditional branch target selection,
+// and sorted frontier lower-bound validation for Crash / ExternalCompletion.
+
+public const MAX_EDGE_STRUCT_ARGS: u64 = 8u64;
+public const MAX_CLAIM_BOUND: u64 = 8u64;
+
+public data EdgeStructArg [copy] {
+    place_id: u64;
+    has_runtime_index: bool;
+}
+
+public data SuccessorSelection [copy] {
+    cloned_args: bool;
+    runtime_resolved_count: u64;
+}
+
+// Mirrors `settle_successor_with_scalars`: avoids cloning structural arguments
+// whenever no outgoing argument contains a runtime index segment.
+public machine prepare_successor_arguments(
+    args: [EdgeStructArg; 8],
+    count: u64
+) -> SuccessorSelection {
+    let needs_clone: bool = any_runtime_index(args, 0u64, count);
+    transition (!needs_clone) {
+        true -> SuccessorSelection { cloned_args: false, runtime_resolved_count: 0u64 },
+        false -> {
+            let resolved: u64 = count_runtime_indices(args, 0u64, count, 0u64);
+            SuccessorSelection { cloned_args: true, runtime_resolved_count: resolved }
+        }
+    }
+}
+
+machine any_runtime_index(
+    args: [EdgeStructArg; 8],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx <= MAX_EDGE_STRUCT_ARGS
+    terminates by MAX_EDGE_STRUCT_ARGS - idx
+{
+    transition (idx >= count || idx >= MAX_EDGE_STRUCT_ARGS) {
+        true -> false,
+        false -> {
+            transition (args[idx].has_runtime_index) {
+                true -> true,
+                false -> any_runtime_index(args, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+machine sat_inc_8(
+    n: u64
+) -> u64
+    requires n <= MAX_EDGE_STRUCT_ARGS
+    ensures result <= MAX_EDGE_STRUCT_ARGS
+{
+    transition (n < MAX_EDGE_STRUCT_ARGS) {
+        true -> {
+            n + 1u64
+        },
+        false -> MAX_EDGE_STRUCT_ARGS
+    }
+}
+
+machine inc_if_dyn(
+    flag: bool,
+    acc: u64
+) -> u64
+    requires acc <= MAX_EDGE_STRUCT_ARGS
+    ensures result <= MAX_EDGE_STRUCT_ARGS
+{
+    transition (flag) {
+        true -> sat_inc_8(acc),
+        false -> acc
+    }
+}
+
+machine count_runtime_indices(
+    args: [EdgeStructArg; 8],
+    idx: u64,
+    count: u64,
+    acc: u64
+) -> u64
+    requires idx <= MAX_EDGE_STRUCT_ARGS
+    requires acc <= MAX_EDGE_STRUCT_ARGS
+    terminates by MAX_EDGE_STRUCT_ARGS - idx
+{
+    transition (idx >= count || idx >= MAX_EDGE_STRUCT_ARGS) {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = inc_if_dyn(args[idx].has_runtime_index, acc);
+            count_runtime_indices(args, idx + 1u64, count, next_acc)
+        }
+    }
+}
+
+// Mirrors `holds_frontier_lower_bound`: strictly ascending claim IDs, each live.
+public machine holds_frontier_lower_bound(
+    lower_bound: [u64; 8],
+    bound_len: u64,
+    live_claims: [u64; 8],
+    live_len: u64
+) -> bool {
+    transition (bound_len > MAX_CLAIM_BOUND || live_len > MAX_CLAIM_BOUND) {
+        true -> false,
+        false -> check_bound_loop(lower_bound, 0u64, bound_len, live_claims, live_len)
+    }
+}
+
+machine claim_is_live(
+    live: [u64; 8],
+    idx: u64,
+    len: u64,
+    target: u64
+) -> bool
+    requires idx <= MAX_CLAIM_BOUND
+    terminates by MAX_CLAIM_BOUND - idx
+{
+    transition (idx >= len || idx >= MAX_CLAIM_BOUND) {
+        true -> false,
+        false -> {
+            transition (live[idx] == target) {
+                true -> true,
+                false -> claim_is_live(live, idx + 1u64, len, target)
+            }
+        }
+    }
+}
+
+machine check_bound_loop(
+    lower_bound: [u64; 8],
+    idx: u64,
+    bound_len: u64,
+    live_claims: [u64; 8],
+    live_len: u64
+) -> bool
+    requires idx <= MAX_CLAIM_BOUND
+    terminates by MAX_CLAIM_BOUND - idx
+{
+    transition (idx >= bound_len || idx >= MAX_CLAIM_BOUND) {
+        true -> true,
+        false -> {
+            let cur: u64 = lower_bound[idx];
+            let order_ok: bool = idx == 0u64 || lower_bound[idx - 1u64] < cur;
+            transition (!order_ok || !claim_is_live(live_claims, 0u64, live_len, cur)) {
+                true -> false,
+                false -> check_bound_loop(lower_bound, idx + 1u64, bound_len, live_claims, live_len)
+            }
+        }
+    }
+}

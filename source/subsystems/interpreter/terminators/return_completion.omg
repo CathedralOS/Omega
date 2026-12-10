@@ -1,0 +1,212 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/terminators/completion.rs.
+// Normal-return rejection for no-normal / external-completion callers,
+// return-frontier settlement, and completed-value installation with lazy
+// opened-owner public-type rebinding.
+
+public const CALLER_UNIT: u64 = 0u64;
+public const CALLER_SCALAR: u64 = 1u64;
+public const CALLER_STRUCTURAL: u64 = 2u64;
+public const CALLER_NO_NORMAL: u64 = 3u64;
+public const CALLER_EXTERNAL_COMPLETION: u64 = 4u64;
+public const CALLER_OWNED_CLEANUPS: u64 = 5u64;
+
+public const RET_VAL_UNIT: u64 = 0u64;
+public const RET_VAL_SCALAR: u64 = 1u64;
+public const RET_VAL_STRUCTURAL: u64 = 2u64;
+public const RET_VAL_SCALAR_ARRAY: u64 = 3u64;
+
+public const COMP_OK: u64 = 0u64;
+public const COMP_NO_NORMAL_RETURNED: u64 = 1u64;
+public const COMP_EXTERNAL_PROVIDER_RETURNED: u64 = 2u64;
+public const COMP_UNSETTLED_FRONTIER: u64 = 3u64;
+public const COMP_MALFORMED: u64 = 4u64;
+
+public data ReturnInstallResult [copy] {
+    status: u64;
+    installed_type: u64;
+    recorded_package_owner: bool;
+    skipped_empty_retire_vec: bool;
+}
+
+public machine check_normal_return_allowed(
+    caller_kind: u64
+) -> u64 {
+    transition (caller_kind == CALLER_NO_NORMAL) {
+        true -> COMP_NO_NORMAL_RETURNED,
+        false -> {
+            transition (caller_kind == CALLER_EXTERNAL_COMPLETION) {
+                true -> COMP_EXTERNAL_PROVIDER_RETURNED,
+                false -> COMP_OK
+            }
+        }
+    }
+}
+
+public machine settle_and_install_return(
+    caller_kind: u64,
+    returned_kind: u64,
+    live_affine_count: u64,
+    live_claims_count: u64,
+    has_local_structural_homes: bool,
+    has_opened_owner: bool,
+    concrete_type: u64,
+    public_owner_type: u64,
+    has_byte_or_view_binding: bool,
+    dest_already_occupied: bool
+) -> ReturnInstallResult {
+    let allow: u64 = check_normal_return_allowed(caller_kind);
+    transition (allow != COMP_OK) {
+        true ->
+            ReturnInstallResult {
+                status: allow,
+                installed_type: 0u64,
+                recorded_package_owner: false,
+                skipped_empty_retire_vec: !has_local_structural_homes
+            },
+        false -> {
+            transition (live_affine_count > 0u64 || live_claims_count > 0u64) {
+                true ->
+                    ReturnInstallResult {
+                        status: COMP_UNSETTLED_FRONTIER,
+                        installed_type: 0u64,
+                        recorded_package_owner: false,
+                        skipped_empty_retire_vec: !has_local_structural_homes
+                    },
+                false ->
+                    install_by_caller_kind(
+                        caller_kind,
+                        returned_kind,
+                        !has_local_structural_homes,
+                        has_opened_owner,
+                        concrete_type,
+                        public_owner_type,
+                        has_byte_or_view_binding,
+                        dest_already_occupied
+                    )
+            }
+        }
+    }
+}
+
+machine install_by_caller_kind(
+    caller_kind: u64,
+    returned_kind: u64,
+    skipped_retire: bool,
+    has_opened_owner: bool,
+    concrete_type: u64,
+    public_owner_type: u64,
+    has_byte_or_view_binding: bool,
+    dest_already_occupied: bool
+) -> ReturnInstallResult {
+    transition (caller_kind == CALLER_UNIT || caller_kind == CALLER_OWNED_CLEANUPS) {
+        true -> {
+            transition (returned_kind == RET_VAL_UNIT) {
+                true -> ReturnInstallResult {
+                        status: COMP_OK,
+                        installed_type: 0u64,
+                        recorded_package_owner: false,
+                        skipped_empty_retire_vec: skipped_retire
+                    },
+                false ->
+                    ReturnInstallResult {
+                        status: COMP_MALFORMED,
+                        installed_type: 0u64,
+                        recorded_package_owner: false,
+                        skipped_empty_retire_vec: skipped_retire
+                    }
+            }
+        },
+        false -> {
+            transition (caller_kind == CALLER_SCALAR) {
+                true -> {
+                    transition (returned_kind == RET_VAL_SCALAR) {
+                        true ->
+                            ReturnInstallResult {
+                                status: COMP_OK,
+                                installed_type: concrete_type,
+                                recorded_package_owner: false,
+                                skipped_empty_retire_vec: skipped_retire
+                            },
+                        false ->
+                            ReturnInstallResult {
+                                status: COMP_MALFORMED,
+                                installed_type: 0u64,
+                                recorded_package_owner: false,
+                                skipped_empty_retire_vec: skipped_retire
+                            }
+                    }
+                },
+                false ->
+                    install_structural_return(
+                        returned_kind,
+                        skipped_retire,
+                        has_opened_owner,
+                        concrete_type,
+                        public_owner_type,
+                        has_byte_or_view_binding,
+                        dest_already_occupied
+                    )
+            }
+        }
+    }
+}
+
+machine install_structural_return(
+    returned_kind: u64,
+    skipped_retire: bool,
+    has_opened_owner: bool,
+    concrete_type: u64,
+    public_owner_type: u64,
+    has_byte_or_view_binding: bool,
+    dest_already_occupied: bool
+) -> ReturnInstallResult {
+    transition (returned_kind == RET_VAL_SCALAR_ARRAY) {
+        true -> ReturnInstallResult {
+                status: COMP_OK,
+                installed_type: concrete_type,
+                recorded_package_owner: false,
+                skipped_empty_retire_vec: skipped_retire
+            },
+        false -> {
+            transition (returned_kind != RET_VAL_STRUCTURAL || dest_already_occupied) {
+                true ->
+                    ReturnInstallResult {
+                        status: COMP_MALFORMED,
+                        installed_type: 0u64,
+                        recorded_package_owner: false,
+                        skipped_empty_retire_vec: skipped_retire
+                    },
+                false -> {
+                    transition (has_opened_owner) {
+                        true -> {
+                            transition (has_byte_or_view_binding) {
+                                true ->
+                                    ReturnInstallResult {
+                                        status: COMP_MALFORMED,
+                                        installed_type: 0u64,
+                                        recorded_package_owner: false,
+                                        skipped_empty_retire_vec: skipped_retire
+                                    },
+                                false ->
+                                    ReturnInstallResult {
+                                        status: COMP_OK,
+                                        installed_type: public_owner_type,
+                                        recorded_package_owner: true,
+                                        skipped_empty_retire_vec: skipped_retire
+                                    }
+                            }
+                        },
+                        false ->
+                            ReturnInstallResult {
+                                status: COMP_OK,
+                                installed_type: concrete_type,
+                                recorded_package_owner: false,
+                                skipped_empty_retire_vec: skipped_retire
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

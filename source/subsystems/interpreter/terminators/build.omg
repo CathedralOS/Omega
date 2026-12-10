@@ -1,0 +1,8 @@
+use terminators_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_terminators" };
+    _ = builder.tests.group::<|tests|::InterpreterTerminatorsTests::run>();
+}
