@@ -79,8 +79,10 @@ pub(super) fn owner_homes(
         homes.push(home(shape.suspended_owner)?);
         steps.push((*id, shape));
     }
-    homes.sort_unstable_by_key(|home| home.ty());
-    homes.dedup();
+    if homes.len() > 1 {
+        homes.sort_unstable_by_key(|home| home.ty());
+        homes.dedup();
+    }
     Ok((homes, steps))
 }
 

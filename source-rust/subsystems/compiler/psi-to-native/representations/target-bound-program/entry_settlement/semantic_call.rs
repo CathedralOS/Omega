@@ -53,6 +53,9 @@ pub fn bind_selected_program_entry_call(
                 _ => None,
             })
     }) {
+        if selected.is_some_and(|(_, _, previous_boundary)| previous_boundary == boundary_id) {
+            continue;
+        }
         let boundary = module
             .boundary_machine(boundary_id)
             .ok_or("semantic-entry occurrence names an absent Terminal requirement")?;
@@ -61,11 +64,12 @@ pub fn bind_selected_program_entry_call(
             .text(boundary.identity)
             .filter(|identity| !identity.is_empty())
             .ok_or("semantic-entry occurrence has no exact requirement identity")?;
+        let selected_requirement = selection.selected_requirement_identity(requirement);
         let mut matching_rows = entry_rows
             .iter()
             .copied()
             .filter(|(plan, row_requirement)| {
-                selection.selected_requirement_identity(requirement) == *row_requirement
+                selected_requirement == *row_requirement
                     && selection.selected_row_matches_requirement(
                         requirement,
                         row_requirement,

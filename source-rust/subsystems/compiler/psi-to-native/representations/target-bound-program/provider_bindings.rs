@@ -42,7 +42,12 @@ impl SelectedProviderAdapters {
         mut self,
         imported: &[semantic_vocabulary::provider_identity::ProviderPlanDigest],
     ) -> Self {
-        if !imported.is_empty() {
+        if !imported.is_empty()
+            && self
+                .rows
+                .iter()
+                .any(|row| imported.contains(&row.provider_plan_digest))
+        {
             self.rows = self
                 .rows
                 .iter()
@@ -201,23 +206,25 @@ pub fn retain_selected_provider_adapters(
             }
         }
     }
-    adapters.sort_by(|left, right| {
-        left.requirement_identity
-            .cmp(&right.requirement_identity)
-            .then_with(|| {
-                left.provider_plan_digest
-                    .as_bytes()
-                    .cmp(right.provider_plan_digest.as_bytes())
-            })
-    });
-    if let Some(duplicate) = adapters.windows(2).find(|rows| {
-        rows[0].requirement_identity == rows[1].requirement_identity
-            && rows[0].provider_plan_digest == rows[1].provider_plan_digest
-    }) {
-        return Err(format!(
-            "one selected whole provider plan projects repeated checked adapters for exact requirement `{}`",
-            duplicate[0].requirement_identity
-        ));
+    if adapters.len() > 1 {
+        adapters.sort_unstable_by(|left, right| {
+            left.requirement_identity
+                .cmp(&right.requirement_identity)
+                .then_with(|| {
+                    left.provider_plan_digest
+                        .as_bytes()
+                        .cmp(right.provider_plan_digest.as_bytes())
+                })
+        });
+        if let Some(duplicate) = adapters.windows(2).find(|rows| {
+            rows[0].requirement_identity == rows[1].requirement_identity
+                && rows[0].provider_plan_digest == rows[1].provider_plan_digest
+        }) {
+            return Err(format!(
+                "one selected whole provider plan projects repeated checked adapters for exact requirement `{}`",
+                duplicate[0].requirement_identity
+            ));
+        }
     }
     Ok(adapters)
 }

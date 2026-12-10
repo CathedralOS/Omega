@@ -1,0 +1,368 @@
+use entry_call.omg as ec;
+use provider_bindings.omg as pb;
+use builtins.omg as blt;
+use execution_preparation.omg as ep;
+use entry_settlement.omg as es;
+use bound_reach.omg as br;
+
+public data TbpTestBufs {
+    adapter_inputs: [|pb|::AdapterPlanRowInput; 4];
+    adapter_rows: [|pb|::SelectedProviderAdapter; 4];
+    imported_digests: [u64; 4];
+    direct_leaves: [|blt|::DirectBoundaryLeafSummary; 4];
+    workers: [|ep|::PreparedWorkerRecord; 4];
+    act_boundaries: [|ep|::ReachedBoundaryActivation; 4];
+    out_homes: [u32; 8];
+    out_steps: [u32; 8];
+    methods: [|es|::ServiceMethodRecord; 4];
+    machine_ids: [u32; 4];
+    entry_rows: [|es|::EntryIntrinsicRow; 4];
+    entry_occs: [|es|::ModuleBoundaryOccurrence; 4];
+    emitted_machines: [u32; 4];
+    emitted_boundaries: [u32; 4];
+    cand_positions: [u64; 4];
+}
+
+public trait TargetBoundProgramTests {
+    machine run(
+        bufs: @mutable TbpTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TbpTestFn = machine(bufs: @mutable TbpTestBufs) crashes? Trap terminates?;
+
+public machine with_tbp_bufs<const Test: TbpTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TbpTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: provider_bindings retention, deduplication/duplicate rejection, without_imports, and builtins.
+public machine test_provider_adapters_and_builtins(
+    bufs: @mutable TbpTestBufs
+)
+    satisfies TargetBoundProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.adapter_inputs[0u64] = |pb|::AdapterPlanRowInput {
+        is_checked_adapter: true,
+        provider_plan_digest: 200u64,
+        provider_type_id: 10u32,
+        has_provider_declaration: true,
+        provider_declaration_id: 1u32,
+        has_origin_package: true,
+        origin_package_id: 5u32,
+        has_machine_package: true,
+        machine_package_id: 5u32,
+        selected_requirement_id: 50u32,
+        requirement_id: 50u32,
+        machine_identity_id: 90u32
+    };
+    bufs.adapter_inputs[1u64] = |pb|::AdapterPlanRowInput {
+        is_checked_adapter: true,
+        provider_plan_digest: 100u64,
+        provider_type_id: 11u32,
+        has_provider_declaration: true,
+        provider_declaration_id: 2u32,
+        has_origin_package: true,
+        origin_package_id: 5u32,
+        has_machine_package: true,
+        machine_package_id: 5u32,
+        selected_requirement_id: 40u32,
+        requirement_id: 40u32,
+        machine_identity_id: 91u32
+    };
+
+    let ret: |pb|::RetainAdaptersOutcome = |pb|::retain_selected_provider_adapters(@bufs.adapter_inputs[0u64..2u64], @mutable bufs.adapter_rows[..]);
+    require_true(ret.status == |pb|::PB_OK && ret.count == 2u64);
+    // Sorted by (requirement_id, provider_plan_digest): 40 before 50.
+    require_true(bufs.adapter_rows[0u64].requirement_id == 40u32);
+    require_true(bufs.adapter_rows[1u64].requirement_id == 50u32);
+
+    // Exclude imported plan 100.
+    bufs.imported_digests[0u64] = 100u64;
+    let rem: u64 = |pb|::adapters_without_imports(@mutable bufs.adapter_rows[..], 2u64, @bufs.imported_digests[0u64..1u64]);
+    require_true(rem == 1u64 && bufs.adapter_rows[0u64].provider_plan_digest == 200u64);
+
+    // Duplicate (requirement_id, provider_plan_digest) rejected.
+    bufs.adapter_inputs[1u64] = bufs.adapter_inputs[0u64];
+    let dup: |pb|::RetainAdaptersOutcome = |pb|::retain_selected_provider_adapters(@bufs.adapter_inputs[0u64..2u64], @mutable bufs.adapter_rows[..]);
+    require_true(dup.status == |pb|::PB_ERR_DUPLICATE_ADAPTER);
+
+    // Builtins: direct boundary leaf validation and belongs_to.
+    bufs.direct_leaves[0u64] = |blt|::DirectBoundaryLeafSummary {
+        plan_digest: 777u64,
+        calling_custody_ok: true,
+        satisfied_schema_digest: 888u64,
+        is_intrinsic_execution: true,
+        has_execution: true,
+        execution_id: 105u32
+    };
+    let blt_ok: |blt|::SelectOneBuiltinOutcome = |blt|::select_one_compiler_builtin(
+        50u32,
+        0u64,
+        777u64,
+        880u64,
+        888u64,
+        999u64,
+        1234u64,
+        3u32,
+        true,
+        105u32,
+        false,
+        false,
+        0u32,
+        true,
+        105u32,
+        true,
+        2u8,
+        @bufs.direct_leaves[0u64..1u64]
+    );
+    require_true(blt_ok.status == |blt|::BLT_OK);
+    require_true(blt_ok.builtin.has_override_schema);
+    require_true(|blt|::builtin_belongs_to(blt_ok.builtin, 999u64));
+    require_true(!|blt|::builtin_belongs_to(blt_ok.builtin, 1000u64))
+}
+
+// Test 2: entry_settlement (selected_method, validate_native_program_entry_settlement, admit_physical_entry, bind_selected_program_entry_call).
+public machine test_entry_settlement_and_physical_admission(
+    bufs: @mutable TbpTestBufs
+)
+    satisfies TargetBoundProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors `calling_plans::replay_selects_the_exact_hosted_arrival_owner_and_method`.
+    bufs.methods[0u64] = |es|::ServiceMethodRecord {
+        owner_id: 2u32,
+        name_id: 1u32,
+        requirement_identity_id: 10u32,
+        has_result: false
+    };
+    bufs.methods[1u64] = |es|::ServiceMethodRecord {
+        owner_id: 1u32,
+        name_id: 2u32,
+        requirement_identity_id: 11u32,
+        has_result: false
+    };
+    let miss: |es|::MethodSelectOutcome = |es|::select_entry_method(@bufs.methods[0u64..2u64], 1u32, 1u32);
+    require_true(miss.status == |es|::SETTLE_ERR_CALLING_PLAN_DRIFT);
+
+    bufs.methods[2u64] = |es|::ServiceMethodRecord {
+        owner_id: 1u32,
+        name_id: 1u32,
+        requirement_identity_id: 12u32,
+        has_result: false
+    };
+    let hit: |es|::MethodSelectOutcome = |es|::select_entry_method(@bufs.methods[0u64..3u64], 1u32, 1u32);
+    require_true(hit.status == |es|::SETTLE_OK && hit.index == 2u64);
+
+    // Duplicate method rejected.
+    bufs.methods[3u64] = bufs.methods[2u64];
+    let dup_m: |es|::MethodSelectOutcome = |es|::select_entry_method(@bufs.methods[0u64..4u64], 1u32, 1u32);
+    require_true(dup_m.status == |es|::SETTLE_ERR_CALLING_PLAN_DRIFT);
+
+    // Validate full UEFI entry settlement + physical entry admission + semantic entry call.
+    bufs.machine_ids[0u64] = 7u32;
+    bufs.machine_ids[1u64] = 8u32;
+    let inp: |es|::EntrySettlementInput = |es|::EntrySettlementInput {
+        slot_owner_target: 1u32,
+        slot_schema: |es|::SCHEMA_PROGRAM_STORAGE_APP,
+        declares_two_surfaces: true,
+        has_paired_calling_plans: true,
+        paired_calling_plans_valid: true,
+        expected_target: 1u32,
+        checked_source_sig_digest: 500u64,
+        source_sig_digest: 500u64,
+        checked_decl_name_id: 10u32,
+        source_decl_name_id: 10u32,
+        artifact_view_psi: 8000u64,
+        artifact_manifest_semantic: 8000u64,
+        checked_terminal_psi: 8000u64,
+        artifact_manifest_id: 8001u64,
+        has_physical_adapter: true,
+        physical_adapter_belongs: true,
+        physical_adapter_machine: 8u32,
+        physical_adapter_psi: 8000u64,
+        checked_terminal_entry: 7u32,
+        selected_entry_machine: 7u32,
+        entry_decl_matches: true,
+        erased_inputs_ok: true,
+        has_direct_physical_ordinals: false
+    };
+    let val: |es|::ValidateSettlementOutcome = |es|::validate_native_program_entry_settlement(inp, @bufs.machine_ids[0u64..2u64], 99u32);
+    require_true(val.status == |es|::SETTLE_OK);
+
+    let adm: |es|::AdmittedPhysicalEntryOutcome = |es|::admit_physical_entry(val.validated, 99u32, 8000u64, 8u32);
+    require_true(adm.status == |es|::SETTLE_OK && adm.adapter_machine == 8u32 && adm.semantic_entry == 7u32);
+
+    bufs.entry_rows[0u64] = |es|::EntryIntrinsicRow {
+        plan_digest: 444u64,
+        requirement_id: 300u32,
+        is_compiler_intrinsic: true,
+        is_program_storage_entry: true
+    };
+    bufs.entry_occs[0u64] = |es|::ModuleBoundaryOccurrence {
+        boundary_id: 15u32,
+        requirement_id: 300u32,
+        abi_matches: true,
+        scalar_params_len: 0u64,
+        structural_params_len: 2u64,
+        is_unit_result: true
+    };
+    let bound_call: |es|::BindEntryCallOutcome = |es|::bind_selected_program_entry_call(
+        val.validated,
+        99u32,
+        @bufs.entry_rows[0u64..1u64],
+        @bufs.entry_occs[0u64..1u64]
+    );
+    require_true(bound_call.status == |es|::SETTLE_OK && bound_call.has_call);
+    require_true(bound_call.call.boundary_id == 15u32 && bound_call.call.callee_machine_id == 7u32)
+}
+
+// Test 3: execution_preparation owner homes + bound_reach + PreparedNativeExecution.
+public machine test_execution_preparation_and_bound_reach(
+    bufs: @mutable TbpTestBufs
+)
+    satisfies TargetBoundProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.workers[0u64] = |ep|::PreparedWorkerRecord {
+        artifact_psi: 8000u64,
+        preparation_boundary_id: 10u32,
+        entry_machine_id: 7u32,
+        owner_type_id: 50u32
+    };
+    bufs.act_boundaries[0u64] = |ep|::ReachedBoundaryActivation {
+        boundary_id: 11u32,
+        op_kind: |ep|::ACT_OP_OPEN_LEASE,
+        has_first_owner_param: false,
+        first_owner_type_id: 0u32,
+        matched_prep_boundary_id: 10u32,
+        lease_or_suspended_owner_type_id: 30u32
+    };
+    bufs.act_boundaries[1u64] = |ep|::ReachedBoundaryActivation {
+        boundary_id: 12u32,
+        op_kind: |ep|::ACT_OP_STEP,
+        has_first_owner_param: true,
+        first_owner_type_id: 50u32,
+        matched_prep_boundary_id: 10u32,
+        lease_or_suspended_owner_type_id: 40u32
+    };
+    let oh: |ep|::OwnerHomesOutcome = |ep|::compute_owner_homes(
+        @bufs.workers[0u64..1u64],
+        @bufs.act_boundaries[0u64..2u64],
+        false,
+        @mutable bufs.out_homes[..],
+        0u64,
+        @mutable bufs.out_steps[..]
+    );
+    require_true(oh.status == |ep|::PREP_OK && oh.homes_len == 3u64 && oh.steps_len == 1u64);
+    require_true(bufs.out_homes[0u64] == 30u32 && bufs.out_homes[1u64] == 40u32 && bufs.out_homes[2u64] == 50u32);
+    require_true(bufs.out_steps[0u64] == 12u32);
+
+    // Bind TargetBoundReach, NativeScopeSource, and PreparedNativeExecution.
+    bufs.emitted_machines[0u64] = 7u32;
+    bufs.emitted_boundaries[0u64] = 10u32;
+    bufs.cand_positions[0u64] = 2u64;
+    let w_st: u32 = |br|::validate_prepared_workers_in_scope(
+        8000u64,
+        @bufs.emitted_machines[0u64..1u64],
+        @bufs.emitted_boundaries[0u64..1u64],
+        @bufs.workers[0u64..1u64],
+        0u64
+    );
+    require_true(w_st == |br|::TBP_OK);
+
+    let reach_out: |br|::BindReachOutcome = |br|::bind_target_bound_reach(
+        8000u64,
+        8000u64,
+        1u32,
+        1u32,
+        7u32,
+        @bufs.emitted_machines[0u64..1u64],
+        @bufs.cand_positions[0u64..1u64],
+        5u64,
+        false,
+        0u64,
+        0u32,
+        0u64,
+        1111u64,
+        2222u64
+    );
+    require_true(reach_out.status == |br|::TBP_OK && reach_out.reach.layouts_digest == 1111u64);
+
+    let root: |br|::NativeRoot = |br|::NativeRoot {
+        kind: |br|::ROOT_KIND_PROGRAM,
+        target_profile: 1u32,
+        semantic_entry: 7u32,
+        program_artifact_manifest: 8001u64,
+        program_has_physical_adapter: false,
+        program_adapter_selection_digest: 0u64,
+        component_provider_psi: 0u64
+    };
+    let adm_src: |br|::AdmitScopeSourceOutcome = |br|::admit_native_scope_source(
+        8001u64,
+        8000u64,
+        root,
+        3333u64,
+        |pb|::SelectedProviderAdaptersHeader { selection_digest: 3333u64, rows_len: 1u64 },
+        4444u64,
+        false,
+        |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
+    );
+    require_true(adm_src.status == |br|::TBP_OK);
+
+    let scope: |br|::NativeExecutionScope = |br|::NativeExecutionScope {
+        reach: reach_out.reach,
+        source: adm_src.source,
+        program_entry: true,
+        selected_provider_closure: 3333u64
+    };
+    let exec_ok: |br|::PreparedExecutionOutcome = |br|::prepared_native_execution_from_binding(
+        |br|::STAGE_01_TARGET_BINDING_ISSUER,
+        8001u64,
+        8000u64,
+        scope,
+        3333u64,
+        2222u64,
+        true,
+        8000u64,
+        true
+    );
+    require_true(exec_ok.status == |br|::TBP_OK);
+
+    // Mismatched coverage demands digest rejected.
+    let exec_bad: |br|::PreparedExecutionOutcome = |br|::prepared_native_execution_from_binding(
+        |br|::STAGE_01_TARGET_BINDING_ISSUER,
+        8001u64,
+        8000u64,
+        scope,
+        3333u64,
+        9999u64,
+        false,
+        0u64,
+        true
+    );
+    require_true(exec_bad.status == |br|::TBP_ERR_COVERAGE_SCOPE_MISMATCH)
+}

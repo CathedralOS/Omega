@@ -74,7 +74,9 @@ impl TargetBoundReach {
         if !emitted.contains_machine(entry) {
             return Err("native execution scope omitted its selected entry".into());
         }
-        selected_candidate_positions.sort_unstable();
+        if selected_candidate_positions.len() > 1 {
+            selected_candidate_positions.sort_unstable();
+        }
         if selected_candidate_positions
             .last()
             .is_some_and(|position| *position >= module.interfaces.provider_candidates.len())
@@ -174,7 +176,7 @@ impl TargetBoundReach {
         self.entry
     }
 
-    pub fn target_context(&self) -> &psi_target_layouts::TerminalTargetContext {
+    pub const fn target_context(&self) -> &psi_target_layouts::TerminalTargetContext {
         &self.target_context
     }
 
@@ -186,7 +188,7 @@ impl TargetBoundReach {
         self.emitted.contains_machine(machine)
     }
 
-    pub fn boundary_application_demands(
+    pub const fn boundary_application_demands(
         &self,
     ) -> &terminal_psi::TerminalBoundaryApplicationDemands {
         &self.demands
