@@ -1,0 +1,138 @@
+// Port of `source-rust/subsystems/compiler/psi/proofs/evidence/declarations.rs`
+// and `proof_application_scope.rs`.
+
+public const PRED_BODY_PROPOSITION: u8 = 0u8;
+public const PRED_BODY_TYPE_PARAM: u8 = 1u8;
+
+public const CLAUSE_ERR: u8 = 0u8;
+public const CLAUSE_PROPOSITION: u8 = 1u8;
+public const CLAUSE_TYPE_PROJECTION: u8 = 2u8;
+
+machine type_params_strictly_ascending_step(
+    params: @[u32],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= params.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let next: u64 = idx + 1u64;
+            transition next == len {
+                true -> true,
+                false -> {
+                    transition params[idx] < params[next] {
+                        false -> false,
+                        true -> type_params_strictly_ascending_step(params, next, len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_u32_sorted_step(
+    params: @[u32],
+    lo: u64,
+    hi: u64,
+    target: u32
+) -> bool
+    requires lo <= hi
+    requires hi <= params.length
+    terminates?
+{
+    transition lo == hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let v: u32 = params[mid];
+            transition v == target {
+                true -> true,
+                false -> {
+                    transition v < target {
+                        true -> contains_u32_sorted_step(params, mid + 1u64, hi, target),
+                        false -> contains_u32_sorted_step(params, lo, mid, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarPredicateDefinition::clause_body`.
+public machine validate_scalar_predicate_clause_body(
+    scalar_param_count: u64,
+    type_params: @[u32],
+    type_param_count: u64,
+    body_kind: u8,
+    body_type_slot: u32
+) -> u8
+    requires type_param_count <= type_params.length
+    requires scalar_param_count <= 1000000u64
+    requires type_param_count <= 1000000u64
+    terminates?
+{
+    let arity: u64 = scalar_param_count + type_param_count;
+    transition !type_params_strictly_ascending_step(type_params, 0u64, type_param_count) {
+        true -> CLAUSE_ERR,
+        false -> {
+            let last_ok: bool = match type_param_count == 0u64 {
+                true -> true,
+                false -> (type_params[type_param_count - 1u64] as u64) < arity
+            };
+            transition !last_ok {
+                true -> CLAUSE_ERR,
+                false -> {
+                    transition body_kind == PRED_BODY_PROPOSITION {
+                        true -> CLAUSE_PROPOSITION,
+                        false -> {
+                            transition contains_u32_sorted_step(type_params, 0u64, type_param_count, body_type_slot) {
+                                true -> CLAUSE_TYPE_PROJECTION,
+                                false -> CLAUSE_ERR
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public const SUBJ_PARAMETER: u8 = 0u8;
+public const SUBJ_RESULT: u8 = 1u8;
+public const SUBJ_CLOSED: u8 = 2u8;
+public const SUBJ_UNKNOWN: u8 = 3u8;
+
+public data EvidenceArgumentSubject [copy] {
+    kind: u8;
+    argument_position: u32;
+    parameter_position: u32;
+}
+
+public machine subject_argument_position(
+    s: EvidenceArgumentSubject
+) -> u32 {
+    s.argument_position
+}
+
+// Mirrors `ProofApplicationScope::declaration` (1-based `ProofDeclarationId` -> 0-based slot).
+public const NO_SLOT: u64 = 18446744073709551615u64;
+
+public machine proof_declaration_slot(
+    raw_id: u32,
+    decl_len: u64
+) -> u64 {
+    transition raw_id == 0u32 {
+        true -> NO_SLOT,
+        false -> {
+            let slot: u64 = (raw_id - 1u32) as u64;
+            transition slot < decl_len {
+                true -> slot,
+                false -> NO_SLOT
+            }
+        }
+    }
+}

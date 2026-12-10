@@ -1,0 +1,8 @@
+use evidence_test.omg as etest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_proofs_evidence" };
+    _ = builder.tests.group::<|etest|::PsiProofsEvidenceTests::run>();
+}

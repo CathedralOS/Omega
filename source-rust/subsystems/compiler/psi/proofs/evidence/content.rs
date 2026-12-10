@@ -81,8 +81,7 @@ pub struct ContentBoundaryBodyRequirement {
     pub substitutions: Vec<ContentBodyProjectionSubstitution>,
 }
 
-pub type ContentBodyProjectionSubstitution =
-    ContentSubstitution<semantic_vocabulary::ContentTerm>;
+pub type ContentBodyProjectionSubstitution = ContentSubstitution<semantic_vocabulary::ContentTerm>;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ContentBackingAddressTransport {
@@ -129,7 +128,7 @@ impl ContentTransformationDerivation {
                         .iter()
                         .map(|child| term(child, map))
                         .collect::<Vec<_>>();
-                    children.sort();
+                    children.sort_unstable();
                     semantic_vocabulary::ContentTerm::Separate(children)
                 }
             }
@@ -151,16 +150,16 @@ impl ContentTransformationDerivation {
                 for substitution in &mut requirement.substitutions {
                     substitution.target = term(&substitution.target, map);
                 }
-                requirement.substitutions.sort();
+                requirement.substitutions.sort_unstable();
             }
-            requirements.sort();
+            requirements.sort_unstable();
             for address in addresses.iter_mut() {
                 address.input.subject.root = map(address.input.subject.root);
                 address.output.subject.root = map(address.output.subject.root);
             }
-            addresses.sort();
+            addresses.sort_unstable();
         }
-        self.inputs.sort();
-        self.outputs.sort();
+        self.inputs.sort_unstable();
+        self.outputs.sort_unstable();
     }
 }

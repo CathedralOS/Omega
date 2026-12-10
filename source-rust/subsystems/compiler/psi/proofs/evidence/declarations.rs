@@ -143,7 +143,7 @@ pub enum EvidenceArgumentSubject {
 }
 
 impl EvidenceArgumentSubject {
-    pub fn argument_position(&self) -> u32 {
+    pub const fn argument_position(&self) -> u32 {
         match self {
             Self::Parameter(parameter) => parameter.argument_position,
             Self::Result { argument_position }

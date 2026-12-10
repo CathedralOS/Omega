@@ -126,23 +126,43 @@ impl MachineContract {
     }
 
     pub fn runtime_parameter_formals(&self) -> Result<Vec<u32>, &'static str> {
-        self.validate_parameter_order()?;
-        let positions = |kind| {
-            self.parameter_order
-                .iter()
-                .enumerate()
-                .filter_map(move |(position, candidate)| (*candidate == kind).then_some(position))
-        };
-        positions(crate::BoundaryParameterKind::Scalar)
-            .chain(positions(crate::BoundaryParameterKind::Structural))
-            .map(|position| {
-                u32::try_from(position)
-                    .map_err(|_| "machine runtime formal ordinal cannot be represented")
-            })
-            .collect()
+        let total = self.parameter_order.len();
+        let scalar_len = self.parameters.len();
+        if total != scalar_len + self.structural_parameters.len() {
+            return Err("machine runtime parameter order does not cover its signature");
+        }
+        let mut formals = vec![0u32; total];
+        let mut scalar_cursor = 0usize;
+        let mut structural_cursor = scalar_len;
+        for (position, &kind) in self.parameter_order.iter().enumerate() {
+            let slot = match kind {
+                crate::BoundaryParameterKind::Scalar => {
+                    if scalar_cursor >= scalar_len {
+                        return Err("machine runtime parameter order does not cover its signature");
+                    }
+                    let slot = scalar_cursor;
+                    scalar_cursor += 1;
+                    slot
+                }
+                crate::BoundaryParameterKind::Structural => {
+                    if structural_cursor >= total {
+                        return Err("machine runtime parameter order does not cover its signature");
+                    }
+                    let slot = structural_cursor;
+                    structural_cursor += 1;
+                    slot
+                }
+            };
+            formals[slot] = u32::try_from(position)
+                .map_err(|_| "machine runtime formal ordinal cannot be represented")?;
+        }
+        if scalar_cursor != scalar_len || structural_cursor != total {
+            return Err("machine runtime parameter order does not cover its signature");
+        }
+        Ok(formals)
     }
 
-    pub fn empty(id: ContractId) -> Self {
+    pub const fn empty(id: ContractId) -> Self {
         Self {
             id,
             declaration: None,

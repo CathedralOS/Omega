@@ -1,0 +1,143 @@
+// Port of `source-rust/subsystems/compiler/psi/proofs/evidence/contracts.rs`.
+
+public const PARAM_KIND_SCALAR: u8 = 0u8;
+public const PARAM_KIND_STRUCTURAL: u8 = 1u8;
+
+public const SCALAR_TYPE_BOOL: u8 = 0u8;
+public const SCALAR_TYPE_INTEGER: u8 = 1u8;
+public const SCALAR_TYPE_FLOAT: u8 = 2u8;
+public const SCALAR_TYPE_CALLABLE: u8 = 3u8;
+
+public data WriteFormalResult [copy] {
+    valid: bool;
+    kind: u8;
+    index: u64;
+}
+
+machine check_scalar_formal(
+    scalar_types: @[u8],
+    scalar_idx: u64
+) -> WriteFormalResult
+    requires scalar_idx < scalar_types.length
+{
+    let st: u8 = scalar_types[scalar_idx];
+    transition st == SCALAR_TYPE_INTEGER {
+        true -> WriteFormalResult { valid: true, kind: PARAM_KIND_SCALAR, index: scalar_idx },
+        false -> WriteFormalResult { valid: false, kind: 0u8, index: 0u64 }
+    }
+}
+
+// Mirrors `MachineContract::write_formal`: structural parameters occupy 0..structural_len,
+// followed by integer scalar parameters at structural_len..structural_len + scalar_len.
+public machine resolve_write_formal(
+    structural_len: u64,
+    scalar_types: @[u8],
+    scalar_len: u64,
+    ordinal: u64
+) -> WriteFormalResult
+    requires scalar_len <= scalar_types.length
+{
+    transition ordinal < structural_len {
+        true -> WriteFormalResult { valid: true, kind: PARAM_KIND_STRUCTURAL, index: ordinal },
+        false -> {
+            let scalar_idx: u64 = ordinal - structural_len;
+            transition scalar_idx < scalar_len {
+                false -> WriteFormalResult { valid: false, kind: 0u8, index: 0u64 },
+                true -> {
+                    transition scalar_idx < scalar_types.length {
+                        false -> WriteFormalResult { valid: false, kind: 0u8, index: 0u64 },
+                        true -> check_scalar_formal(scalar_types, scalar_idx)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data RuntimeFormalsResult [copy] {
+    ok: bool;
+    len: u64;
+    formals: [u32; 32];
+}
+
+machine collect_runtime_formals_step(
+    order: @[u8],
+    idx: u64,
+    total: u64,
+    scalar_len: u64,
+    scalar_cur: u64,
+    struct_cur: u64,
+    out: @mutable [u32]
+) -> bool
+    requires idx <= total
+    requires total <= 32u64
+    requires total <= order.length
+    requires total <= out.length
+    requires scalar_len <= total
+    requires scalar_cur <= scalar_len
+    requires struct_cur <= total
+    terminates?
+{
+    transition idx == total {
+        true -> {
+            scalar_cur == scalar_len && struct_cur == total
+        },
+        false -> {
+            let kind: u8 = order[idx];
+            transition kind == PARAM_KIND_SCALAR {
+                true -> {
+                    transition scalar_cur < scalar_len {
+                        false -> false,
+                        true -> {
+                            out[scalar_cur] = idx as u32;
+                            collect_runtime_formals_step(order, idx + 1u64, total, scalar_len, scalar_cur + 1u64, struct_cur, out)
+                        }
+                    }
+                },
+                false -> {
+                    transition struct_cur < total {
+                        false -> false,
+                        true -> {
+                            out[struct_cur] = idx as u32;
+                            collect_runtime_formals_step(order, idx + 1u64, total, scalar_len, scalar_cur, struct_cur + 1u64, out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass `MachineContract::runtime_parameter_formals`: validates parameter order counts
+// and emits scalar positions followed by structural positions in one pass.
+public machine compute_runtime_parameter_formals(
+    order: @[u8],
+    order_len: u64,
+    scalar_len: u64,
+    structural_len: u64
+) -> RuntimeFormalsResult
+    requires order_len <= order.length
+    requires order_len <= 32u64
+    terminates?
+{
+    mutable formals: [u32; 32];
+    transition scalar_len <= order_len {
+        false -> RuntimeFormalsResult { ok: false, len: 0u64, formals: formals },
+        true -> {
+            transition structural_len == order_len - scalar_len {
+                false -> RuntimeFormalsResult { ok: false, len: 0u64, formals: formals },
+                true -> {
+                    let ok: bool = collect_runtime_formals_step(order, 0u64, order_len, scalar_len, 0u64, scalar_len, @mutable formals[..]);
+                    RuntimeFormalsResult {
+                        ok: ok,
+                        len: match ok {
+                            true -> order_len,
+                            false -> 0u64
+                        },
+                        formals: formals
+                    }
+                }
+            }
+        }
+    }
+}
