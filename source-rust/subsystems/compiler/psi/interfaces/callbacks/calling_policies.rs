@@ -35,20 +35,20 @@ impl CallingAbiDeclaration {
                 .map(str::to_owned)
                 .ok_or_else(|| "declaration ABI lost a portable identity".to_owned())
         };
+        let requirement_identity = text(self.requirement_identity)?;
+        let declaring_application = text(self.declaring_application)?;
+        let mut operands = Vec::with_capacity(self.operands.len());
+        for operand in &self.operands {
+            operands.push(semantic_vocabulary::CallingStaticOperand {
+                ordinal: operand.ordinal,
+                kind: operand.kind,
+                identity: text(operand.identity)?,
+            });
+        }
         let identity = semantic_vocabulary::CallingAbiIdentity {
-            requirement_identity: text(self.requirement_identity)?,
-            declaring_application: text(self.declaring_application)?,
-            operands: self
-                .operands
-                .iter()
-                .map(|operand| {
-                    Ok(semantic_vocabulary::CallingStaticOperand {
-                        ordinal: operand.ordinal,
-                        kind: operand.kind,
-                        identity: text(operand.identity)?,
-                    })
-                })
-                .collect::<Result<_, String>>()?,
+            requirement_identity,
+            declaring_application,
+            operands,
         };
         identity.validate()?;
         if identity.id() != self.id {

@@ -1,0 +1,297 @@
+use callback_declarations.omg as cd;
+use calling_policies.omg as cp;
+use result_regions.omg as rr;
+
+public trait PsiInterfacesCallbacksTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine callback_roster_and_interrupt_test()
+    satisfies PsiInterfacesCallbacksTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_req: |cd|::CallbackRequirementDeclaration = |cd|::default_callback_requirement();
+    expect(!|cd|::callback_requirement_is_complete(empty_req));
+
+    let reqs: [|cd|::CallbackRequirementDeclaration; 2] = [
+        |cd|::CallbackRequirementDeclaration {
+            has_owner: true,
+            owner_identity: 10u64,
+            has_member: true,
+            member_identity: 20u64,
+            has_callable: true,
+            callable_identity: 30u64,
+            is_boundary: true
+        },
+        |cd|::CallbackRequirementDeclaration {
+            has_owner: true,
+            owner_identity: 11u64,
+            has_member: true,
+            member_identity: 21u64,
+            has_callable: true,
+            callable_identity: 31u64,
+            is_boundary: false
+        }
+    ];
+    expect(|cd|::callback_requirement_is_complete(reqs[0u64]));
+
+    let env: |cd|::CallbackContractEnvelope = |cd|::default_callback_envelope();
+    let usage: |cd|::CallbackUseDeclaration = |cd|::CallbackUseDeclaration {
+        application_index: 3u32,
+        static_machine_ordinal: 1u32,
+        has_registration: true,
+        registration_id: 77u64,
+        has_registration_declaration: true,
+        requirement_index: 0u64,
+        requirement_overload_identity: 900u64,
+        published: env,
+        actual: env,
+        refinement: |cd|::CallbackContractRefinement { published: env, actual: env },
+        has_entry: true,
+        has_selected_declaration: true,
+        has_selected_entry: true
+    };
+    let view: |cd|::CallbackDeclarationView = |cd|::roster_callback_declaration(@reqs[..], 2u64, usage);
+    expect(view.valid && view.has_registration && view.registration_id == 77u64 && view.satisfaction_is_boundary && view.has_checked_entry && view.requirement_overload_identity == 900u64);
+
+    let bad_usage: |cd|::CallbackUseDeclaration = |cd|::CallbackUseDeclaration {
+        application_index: 4u32,
+        static_machine_ordinal: 2u32,
+        has_registration: false,
+        registration_id: 0u64,
+        has_registration_declaration: false,
+        requirement_index: 9u64,
+        requirement_overload_identity: 0u64,
+        published: env,
+        actual: env,
+        refinement: |cd|::CallbackContractRefinement { published: env, actual: env },
+        has_entry: false,
+        has_selected_declaration: false,
+        has_selected_entry: false
+    };
+    let bad_view: |cd|::CallbackDeclarationView = |cd|::roster_callback_declaration(@reqs[..], 2u64, bad_usage);
+    expect(!bad_view.valid);
+
+    let apps: [|cd|::TerminalCallbackApplication; 3] = [
+        |cd|::TerminalCallbackApplication {
+            application_index: 0u32,
+            registrar_machine: 1u64,
+            registrar_operation: 2u64,
+            static_machine_ordinal: 0u32,
+            requirement_identity: 10u64,
+            calling_owner_application: 20u64,
+            has_boundary: true,
+            boundary_id: 5u64,
+            published_contract_lo: 111u64,
+            entry_admitted: true,
+            body_machine: 9u64
+        },
+        |cd|::TerminalCallbackApplication {
+            application_index: 1u32,
+            registrar_machine: 1u64,
+            registrar_operation: 3u64,
+            static_machine_ordinal: 1u32,
+            requirement_identity: 11u64,
+            calling_owner_application: 20u64,
+            has_boundary: false,
+            boundary_id: 0u64,
+            published_contract_lo: 222u64,
+            entry_admitted: false,
+            body_machine: 10u64
+        },
+        |cd|::TerminalCallbackApplication {
+            application_index: 2u32,
+            registrar_machine: 1u64,
+            registrar_operation: 4u64,
+            static_machine_ordinal: 2u32,
+            requirement_identity: 12u64,
+            calling_owner_application: 20u64,
+            has_boundary: true,
+            boundary_id: 6u64,
+            published_contract_lo: 333u64,
+            entry_admitted: true,
+            body_machine: 11u64
+        }
+    ];
+    expect(|cd|::callback_application_is_admitted_boundary(apps[0u64]));
+    expect(!|cd|::callback_application_is_admitted_boundary(apps[1u64]));
+
+    let reg: |cd|::TerminalInstalledInterruptRegistration = |cd|::TerminalInstalledInterruptRegistration {
+        machine: 1u64,
+        operation: 2u64,
+        installer: 3u64,
+        service: 4u64,
+        registrar_boundary: 5u64,
+        registrar_identity: 6u64,
+        slot_commitment_lo: 7u64,
+        callbacks_start: 0u64,
+        callbacks_len: 3u64
+    };
+    expect(|cd|::count_admitted_interrupt_callbacks(reg, @apps[..]) == 2u64);
+}
+
+machine calling_abi_validation_test()
+    satisfies PsiInterfacesCallbacksTests::run
+    crashes? Trap
+    terminates?
+{
+    let identities: [|cp|::IdentityTextEntry; 5] = [
+        |cp|::IdentityTextEntry { present: true, non_empty: true, digest: 1001u64 },
+        |cp|::IdentityTextEntry { present: true, non_empty: true, digest: 2002u64 },
+        |cp|::IdentityTextEntry { present: true, non_empty: true, digest: 3003u64 },
+        |cp|::IdentityTextEntry { present: true, non_empty: true, digest: 4004u64 },
+        |cp|::IdentityTextEntry { present: true, non_empty: false, digest: 0u64 }
+    ];
+    let ops: [|cp|::CallingStaticOperand; 4] = [
+        |cp|::CallingStaticOperand { ordinal: 0u32, kind: |cp|::OPERAND_KIND_TYPE, identity: 2u64 },
+        |cp|::CallingStaticOperand {
+            ordinal: 2u32,
+            kind: |cp|::OPERAND_KIND_MACHINE,
+            identity: 3u64
+        },
+        |cp|::CallingStaticOperand {
+            ordinal: 2u32,
+            kind: |cp|::OPERAND_KIND_CONST,
+            identity: 3u64
+        },
+        |cp|::CallingStaticOperand {
+            ordinal: 3u32,
+            kind: |cp|::OPERAND_KIND_VALUE,
+            identity: 4u64
+        }
+    ];
+
+    let probe: |cp|::CallingAbiDeclaration = |cp|::CallingAbiDeclaration {
+        id: 0u64,
+        requirement_identity: 0u64,
+        declaring_application: 1u64,
+        operands_start: 0u64,
+        operands_len: 2u64,
+        default_eligible: true,
+        has_physical_owner: true,
+        has_storage: true
+    };
+    let expected_coord: u64 = |cp|::compute_calling_abi_coordinate(probe, @ops[..], @identities[..], 5u64);
+    expect(expected_coord > 1u64);
+
+    let good_decl: |cp|::CallingAbiDeclaration = |cp|::CallingAbiDeclaration {
+        id: expected_coord,
+        requirement_identity: 0u64,
+        declaring_application: 1u64,
+        operands_start: 0u64,
+        operands_len: 2u64,
+        default_eligible: true,
+        has_physical_owner: true,
+        has_storage: true
+    };
+    expect(|cp|::validate_calling_abi_identity(good_decl, @ops[..], @identities[..], 5u64) == |cp|::ABI_IDENTITY_OK);
+
+    // Mismatched compact coordinate
+    let mismatch_decl: |cp|::CallingAbiDeclaration = |cp|::CallingAbiDeclaration {
+        id: expected_coord ^ 1u64,
+        requirement_identity: 0u64,
+        declaring_application: 1u64,
+        operands_start: 0u64,
+        operands_len: 2u64,
+        default_eligible: true,
+        has_physical_owner: true,
+        has_storage: true
+    };
+    expect(|cp|::validate_calling_abi_identity(mismatch_decl, @ops[..], @identities[..], 5u64) == |cp|::ABI_IDENTITY_COORDINATE_MISMATCH);
+
+    // Duplicate/unordered ordinals [2, 2]
+    let unordered_decl: |cp|::CallingAbiDeclaration = |cp|::CallingAbiDeclaration {
+        id: expected_coord,
+        requirement_identity: 0u64,
+        declaring_application: 1u64,
+        operands_start: 1u64,
+        operands_len: 2u64,
+        default_eligible: true,
+        has_physical_owner: true,
+        has_storage: true
+    };
+    expect(|cp|::validate_calling_abi_identity(unordered_decl, @ops[..], @identities[..], 5u64) == |cp|::ABI_IDENTITY_UNORDERED_OPERANDS);
+
+    // Empty operand text identity (index 4)
+    let empty_text_decl: |cp|::CallingAbiDeclaration = |cp|::CallingAbiDeclaration {
+        id: expected_coord,
+        requirement_identity: 0u64,
+        declaring_application: 1u64,
+        operands_start: 2u64,
+        operands_len: 2u64,
+        default_eligible: true,
+        has_physical_owner: true,
+        has_storage: true
+    };
+    expect(|cp|::validate_calling_abi_identity(empty_text_decl, @ops[..], @identities[..], 5u64) == |cp|::ABI_IDENTITY_MISSING_TEXT);
+}
+
+machine reference_result_regions_test()
+    satisfies PsiInterfacesCallbacksTests::run
+    crashes? Trap
+    terminates?
+{
+    let segs: [u64; 6] = [10u64, 20u64, 10u64, 30u64, 10u64, 20u64];
+    let regions: [|rr|::ReferenceRegionRow; 3] = [
+        |rr|::ReferenceRegionRow {
+            path_start: 0u64,
+            path_len: 2u64,
+            origin_kind: 1u8,
+            origin_value: 0u64,
+            source_path_start: 0u64,
+            source_path_len: 0u64,
+            access: 2u8
+        },
+        |rr|::ReferenceRegionRow {
+            path_start: 2u64,
+            path_len: 2u64,
+            origin_kind: 1u8,
+            origin_value: 1u64,
+            source_path_start: 0u64,
+            source_path_len: 0u64,
+            access: 3u8
+        },
+        |rr|::ReferenceRegionRow {
+            path_start: 4u64,
+            path_len: 2u64,
+            origin_kind: 2u8,
+            origin_value: 99u64,
+            source_path_start: 0u64,
+            source_path_len: 0u64,
+            access: 2u8
+        }
+    ];
+    let target: [u64; 2] = [10u64, 20u64];
+
+    expect(|rr|::maximum_reference_leaves(3u64) == 3u64);
+    mutable matched: [u64; 4];
+    let n: u64 = |rr|::collect_reference_regions_for_path(@regions[..], 3u64, @segs[..], @target [..], 2u64, @mutable matched[..]);
+    expect(n == 2u64 && matched[0u64] == 0u64 && matched[1u64] == 2u64);
+
+    let params: [|rr|::StructuralParamSummary; 2] = [
+        |rr|::StructuralParamSummary { structural_type: 50u64, access: 1u8 },
+        |rr|::StructuralParamSummary { structural_type: 60u64, access: 3u8 }
+    ];
+    expect(|rr|::structural_parameter_count(2u64) == 2u64);
+    let p1: |rr|::StructuralParamLookup = |rr|::structural_parameter_at(@params[..], 2u64, 1u64);
+    let p_oob: |rr|::StructuralParamLookup = |rr|::structural_parameter_at(@params[..], 2u64, 2u64);
+    expect(p1.found && p1.structural_type == 60u64 && p1.access == 3u8);
+    expect(!p_oob.found);
+}
