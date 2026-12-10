@@ -379,13 +379,15 @@ fn encode_body_demand(body_demand: &BodyDemandRequest, sources: &SourceMap) -> O
 fn encode_item_identity(
     syntax: &syntax_trees::SyntaxTrees,
     handle: syntax_trees::item::ItemHandle,
+    override_source_id: Option<source_text::SourceId>,
 ) -> (u8, Vec<(String, u64, u64, u64)>) {
     use syntax_trees::item::Item;
     let id_tuple = |ident: &syntax_trees::identifier::Identifier| {
         let span = ident.source_span();
+        let source_id = override_source_id.unwrap_or(span.source_id);
         (
             ident.as_str(syntax).to_owned(),
-            span.source_id.0 as u64,
+            source_id.0 as u64,
             span.span.start as u64,
             span.span.end as u64,
         )
@@ -418,7 +420,7 @@ fn encode_item_identity(
 pub(super) fn source_selection_digest(
     root_sources: &[source_text::SourceId],
     source_items: &[(source_text::SourceId, crate::SourceItems)],
-    syntax: &syntax_trees::SyntaxTrees,
+    syntax: &crate::SourceSyntax,
 ) -> Option<[u8; 32]> {
     let roots: Vec<u64> = root_sources.iter().map(|id| id.0 as u64).collect();
     let items: Vec<_> = source_items
@@ -429,19 +431,48 @@ pub(super) fn source_selection_digest(
                 .iter()
                 .map(|span| (span.start as u64, span.end as u64))
                 .collect();
-            let item_identities: Vec<_> = source_items
-                .handles
-                .iter()
-                .map(|&handle| encode_item_identity(syntax, handle))
-                .collect();
-            (
+            let item_identities: Vec<_> = if let Some(deferred) = syntax.deferred_unit(*id) {
+                if let Some(summary) = deferred.unit.summary() {
+                    summary
+                        .item_identities
+                        .iter()
+                        .map(|(tag, parts)| {
+                            (
+                                *tag,
+                                parts
+                                    .iter()
+                                    .map(|(name, start, end)| {
+                                        (name.clone(), id.0 as u64, *start, *end)
+                                    })
+                                    .collect(),
+                            )
+                        })
+                        .collect()
+                } else if let Ok(parsed) = deferred.unit.parsed_unit() {
+                    let unit_syntax = &parsed.syntax;
+                    source_items
+                        .handles
+                        .iter()
+                        .map(|&handle| encode_item_identity(unit_syntax, handle, Some(*id)))
+                        .collect()
+                } else {
+                    return None;
+                }
+            } else {
+                source_items
+                    .handles
+                    .iter()
+                    .map(|&handle| encode_item_identity(&syntax.trees, handle, None))
+                    .collect()
+            };
+            Some((
                 id.0 as u64,
                 source_items.declares_build_data(),
                 build_machines,
                 item_identities,
-            )
+            ))
         })
-        .collect();
+        .collect::<Option<Vec<_>>>()?;
     let encoded = record_storage::encode(&(roots, items), core_record_limits()).ok()?;
     Some(core_store::hash_domain(
         b"omega-prechecked-core-selection-v1",
@@ -634,7 +665,7 @@ pub(super) fn load_prechecked_core(
     let selection_digest = source_selection_digest(
         &request.root_sources,
         &request.source_items,
-        &request.syntax.trees,
+        &request.syntax,
     )?;
     let key = prechecked_core_key(
         &request.sources,
@@ -1249,22 +1280,16 @@ mod tests {
             build_helper_identity: std::borrow::Cow::Borrowed(""),
             purpose: DependencyScope::Product,
         };
-        let digest_a = source_selection_digest(
-            &req_a.root_sources,
-            &req_a.source_items,
-            &req_a.syntax.trees,
-        )
-        .unwrap();
-        let digest_b = source_selection_digest(
-            &req_b.root_sources,
-            &req_b.source_items,
-            &req_b.syntax.trees,
-        )
-        .unwrap();
+        let digest_a =
+            source_selection_digest(&req_a.root_sources, &req_a.source_items, &req_a.syntax)
+                .unwrap();
+        let digest_b =
+            source_selection_digest(&req_b.root_sources, &req_b.source_items, &req_b.syntax)
+                .unwrap();
         let digest_roots = source_selection_digest(
             &req_diff_roots.root_sources,
             &req_diff_roots.source_items,
-            &req_diff_roots.syntax.trees,
+            &req_diff_roots.syntax,
         )
         .unwrap();
         assert_ne!(digest_a, digest_b);
@@ -1425,8 +1450,15 @@ mod tests {
         let parsed =
             crate::ParsedStageSources::parse(Arc::clone(&sources), vec![user_id], Vec::new())
                 .unwrap();
-        let req = parsed
+        let mut req = parsed
             .into_request("", DependencyScope::Product, user_id)
+            .unwrap();
+        req.syntax
+            .materialize_deferred(
+                &req.sources,
+                &mut req.source_items,
+                &mut crate::CompileTimings::default(),
+            )
             .unwrap();
         let frontier = resolution::resolve(resolution::ResolutionRequest {
             syntax: req.syntax.trees,

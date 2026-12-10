@@ -128,6 +128,10 @@ pub(super) fn remove_syntax_for_sources(
 }
 
 impl ActivatedSource {
+    pub fn contains_source(&self, source_id: SourceId) -> bool {
+        self.sources.source_is_selected(source_id)
+    }
+
     pub fn remove_retained_syntax(
         &self,
         syntax: &mut SyntaxTrees,

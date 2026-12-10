@@ -104,7 +104,10 @@ fn adopted_discovery_parse_equals_a_fresh_parse_at_admitted_coordinates() {
             .unwrap();
         assert_eq!(offered, 1);
         assert_eq!(actual, expected, "{}", path.display());
-        if path.file_name().is_some_and(|name| name == "memory/extent.omg") {
+        if path
+            .file_name()
+            .is_some_and(|name| name == "memory/extent.omg")
+        {
             // Equality alone would miss both paths dropping mathematical roots.
             for forest in [&fresh.trees, &adopted.trees] {
                 let handle = forest
@@ -220,7 +223,7 @@ fn refused_reuse_does_not_leave_the_fresh_file_in_the_forest() {
         .unwrap()
         .pop()
         .unwrap();
-    retained.unit.syntax.begin_page(2);
+    retained.parsed_unit_mut().syntax.begin_page(2);
     let mut forest = SourceSyntax::default();
     let before = forest.clone();
     let errors = SourceInput([fresh, cached].into_iter().collect())

@@ -7,11 +7,78 @@ use source_text::{SourceId, SourceSpan};
 use std::{path::PathBuf, sync::Arc};
 use syntax_trees::{SyntaxTrees, item::Item};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, record_storage::Record)]
-#[record(format = b"OmegaSourceSyntax4")]
+use std::sync::OnceLock;
+
+const SOURCE_SYNTAX_FORMAT: &[u8] = b"OmegaSourceSyntax4";
+
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub(crate) struct RetainedParseSummary {
+    pub(crate) imports: Vec<SourceImport>,
+    pub(crate) build_machines: Vec<source_text::Span>,
+    pub(crate) build_data: bool,
+    pub(crate) item_identities: Vec<(u8, Vec<(String, u64, u64)>)>,
+    pub(crate) float_literal_spans: Vec<source_text::Span>,
+    pub(crate) free_machines: Vec<(String, source_text::Span)>,
+    pub(crate) declares_operator_family: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EncodedSyntaxPayload {
+    pub(crate) digest: [u8; 32],
+    pub(crate) bytes: Arc<[u8]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DeferredParsedUnit {
+    pub(crate) id: SourceId,
+    pub(crate) path: PathBuf,
+    pub(crate) source: Arc<str>,
+    pub(crate) scope: DependencyScope,
+    pub(crate) origin: Option<SourceOrigin>,
+    pub(crate) unit: Arc<RetainedSourceParse>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SourceSyntax {
     pub(crate) trees: SyntaxTrees,
     files: Vec<ParsedFile>,
+    pub(crate) deferred: Vec<DeferredParsedUnit>,
+}
+
+impl record_storage::Record for SourceSyntax {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.extend(SOURCE_SYNTAX_FORMAT)?;
+        if self.deferred.is_empty() {
+            self.trees.write(output)?;
+            self.files.write(output)
+        } else {
+            let mut materialized = self.clone();
+            materialized
+                .materialize_all_deferred(&mut artifacts::compile_timings::CompileTimings::default())
+                .map_err(|_| output.error("deferred syntax materialization failed"))?;
+            materialized.trees.write(output)?;
+            materialized.files.write(output)
+        }
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let format = input.take(SOURCE_SYNTAX_FORMAT.len())?;
+        if format != SOURCE_SYNTAX_FORMAT {
+            return Err(input.error("unsupported SourceSyntax record format"));
+        }
+        let trees = SyntaxTrees::read(input)?;
+        let files = Vec::<ParsedFile>::read(input)?;
+        Ok(Self {
+            trees,
+            files,
+            deferred: Vec::new(),
+        })
+    }
 }
 
 /// File and item coordinates issued together by the parser.
@@ -28,22 +95,38 @@ struct ParsedFile {
 impl SourceSyntax {
     #[cfg(feature = "test-support")]
     pub fn record_bytes(&self) -> Result<Vec<u8>, record_storage::RecordError> {
-        record_storage::encode(&self.trees, record_storage::RecordLimits::default())
+        if self.deferred.is_empty() {
+            record_storage::encode(&self.trees, record_storage::RecordLimits::default())
+        } else {
+            let trees = self.clone().into_trees();
+            record_storage::encode(&trees, record_storage::RecordLimits::default())
+        }
     }
 
     #[cfg(feature = "test-support")]
     pub fn root_item_count(&self) -> usize {
         self.trees.root_item_count()
+            + self
+                .deferred
+                .iter()
+                .map(|unit| unit.unit.root_item_count())
+                .sum::<usize>()
     }
 
     #[cfg(feature = "test-support")]
-    pub fn into_trees(self) -> SyntaxTrees {
+    pub fn into_trees(mut self) -> SyntaxTrees {
+        if !self.deferred.is_empty() {
+            let _ = self.materialize_all_deferred(
+                &mut artifacts::compile_timings::CompileTimings::default(),
+            );
+        }
         self.trees
     }
     pub fn new(source: SourceId) -> Self {
         Self {
             trees: SyntaxTrees::new(source),
             files: Vec::new(),
+            deferred: Vec::new(),
         }
     }
     pub fn primary_source(&self) -> SourceId {
@@ -55,6 +138,124 @@ impl SourceSyntax {
     pub fn share_pages(&mut self) {
         self.trees.share_pages();
     }
+    pub(super) fn retain_deferred(
+        &mut self,
+        file: &source_files::LoadedSource,
+        unit: Arc<RetainedSourceParse>,
+    ) -> ParsedSourceSummary {
+        let summary = if let Some(retained_summary) = unit.summary() {
+            ParsedSourceSummary {
+                source_id: file.source_id,
+                path: file.path.clone(),
+                source: Arc::clone(&file.source),
+                origin: file.origin,
+                root_items: SourceItems {
+                    handles: Vec::new(),
+                    build_machines: retained_summary.build_machines.clone(),
+                    build_data: retained_summary.build_data,
+                },
+                imports: retained_summary.imports.clone(),
+                scope: file.scope,
+            }
+        } else {
+            let parsed = unit
+                .parsed_unit()
+                .expect("fresh retained parse always has decoded syntax");
+            ParsedSourceSummary::project_unit(
+                file.source_id,
+                &file.path,
+                &file.source,
+                file.origin,
+                file.scope,
+                &parsed.root_items,
+                &parsed.import_root_range,
+                &parsed.syntax,
+            )
+        };
+        self.files.push(ParsedFile {
+            id: summary.source_id,
+            path: summary.path.clone(),
+            source: Arc::clone(&summary.source),
+            scope: summary.scope,
+            origin: summary.origin,
+            items: summary.root_items.clone(),
+        });
+        self.deferred.push(DeferredParsedUnit {
+            id: file.source_id,
+            path: file.path.clone(),
+            source: Arc::clone(&file.source),
+            scope: file.scope,
+            origin: file.origin,
+            unit,
+        });
+        summary
+    }
+
+    pub(crate) fn deferred_unit(&self, source_id: SourceId) -> Option<&DeferredParsedUnit> {
+        self.deferred.iter().find(|unit| unit.id == source_id)
+    }
+
+    pub(crate) fn drop_deferred_matching(&mut self, predicate: impl Fn(SourceId) -> bool) {
+        self.deferred.retain(|unit| !predicate(unit.id));
+    }
+
+    pub(crate) fn materialize_all_deferred(
+        &mut self,
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<Vec<(SourceId, Vec<syntax_trees::item::ItemHandle>)>, Vec<Diagnostic>> {
+        if self.deferred.is_empty() {
+            return Ok(Vec::new());
+        }
+        let deferred = std::mem::take(&mut self.deferred);
+        let mut loaded = Vec::with_capacity(deferred.len());
+        let mut units = Vec::with_capacity(deferred.len());
+        for entry in deferred {
+            loaded.push(source_files::LoadedSource {
+                source_id: entry.id,
+                path: entry.path,
+                source: entry.source,
+                origin: entry.origin,
+                scope: entry.scope,
+            });
+            units.push(Some(entry.unit));
+        }
+        let parsed = super::SourceInput(loaded.into_iter().collect()).append_reusing_arcs_eager(
+            &mut self.trees,
+            timings,
+            units,
+        )?;
+        let relocated: Vec<(SourceId, Vec<syntax_trees::item::ItemHandle>)> = parsed
+            .sources
+            .span_or_empty(parsed.batch)
+            .iter()
+            .map(|unit| (unit.source_id, unit.root_items.clone()))
+            .collect();
+        for (source_id, handles) in &relocated {
+            if let Some(file) = self.files.iter_mut().find(|file| file.id == *source_id) {
+                file.items.handles = handles.clone();
+            }
+        }
+        Ok(relocated)
+    }
+
+    pub(crate) fn materialize_deferred(
+        &mut self,
+        files: &crate::source_inputs::SourceMap,
+        source_items: &mut [(SourceId, SourceItems)],
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<(), Vec<Diagnostic>> {
+        if self.deferred.is_empty() {
+            return Ok(());
+        }
+        let relocated = self.materialize_all_deferred(timings)?;
+        for (source_id, handles) in relocated {
+            if let Some((_, items)) = source_items.iter_mut().find(|(id, _)| *id == source_id) {
+                items.handles = handles;
+            }
+        }
+        self.canonicalize_tree_roots(files, source_items)
+    }
+
     pub(super) fn retain_batch(
         &mut self,
         parsed: syntax_trees::ParsedSources,
@@ -151,6 +352,16 @@ impl SourceSyntax {
             .iter()
             .map(|(_, _, _, position)| items[*position].clone())
             .collect();
+        self.canonicalize_tree_roots(files, &sorted)?;
+        items.swap_with_slice(&mut sorted);
+        Ok(())
+    }
+
+    fn canonicalize_tree_roots(
+        &mut self,
+        _files: &crate::source_inputs::SourceMap,
+        sorted: &[(SourceId, SourceItems)],
+    ) -> Result<(), Vec<Diagnostic>> {
         // Each file's rank in the canonical order, looked up by its source,
         // for the root lists that record a span instead of their file.
         let mut ranks: Vec<(usize, usize)> = sorted
@@ -167,9 +378,11 @@ impl SourceSyntax {
 
         // Each root item's file rank, looked up by its handle. An item no
         // parsed file lists keeps its place after the files' items.
+        // Skip deferred units whose handles belong to their standalone syntax trees.
         let mut item_ranks: Vec<((u32, u32), usize)> = sorted
             .iter()
             .enumerate()
+            .filter(|(_, (id, _))| self.deferred_unit(*id).is_none())
             .flat_map(|(rank, (_, file))| {
                 file.handles
                     .iter()
@@ -199,17 +412,45 @@ impl SourceSyntax {
             .sort_by_cached_key(|(expression, _)| {
                 rank_of(tables.expressions.source_span(*expression).source_id)
             });
-        items.swap_with_slice(&mut sorted);
         Ok(())
     }
 
     pub fn float_literal_spans(&self) -> impl Iterator<Item = SourceSpan> + '_ {
-        self.trees
+        let materialized = self
+            .trees
             .tables
             .expressions
             .iter_expressions()
             .filter(|(_, node)| matches!(node, syntax_trees::expression::ExpressionNode::Float(_)))
-            .map(|(handle, _)| self.trees.tables.expressions.source_span(handle))
+            .map(|(handle, _)| self.trees.tables.expressions.source_span(handle));
+        let deferred = self.deferred.iter().flat_map(|unit| {
+            let source_id = unit.id;
+            let spans: Vec<SourceSpan> = if let Some(summary) = unit.unit.summary() {
+                summary
+                    .float_literal_spans
+                    .iter()
+                    .map(|span| SourceSpan::new(source_id, *span))
+                    .collect()
+            } else if let Ok(parsed) = unit.unit.parsed_unit() {
+                let syntax = &parsed.syntax;
+                syntax
+                    .tables
+                    .expressions
+                    .iter_expressions()
+                    .filter(|(_, node)| {
+                        matches!(node, syntax_trees::expression::ExpressionNode::Float(_))
+                    })
+                    .map(|(handle, _)| {
+                        let span = syntax.tables.expressions.source_span(handle);
+                        SourceSpan::new(source_id, span.span)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            spans
+        });
+        materialized.chain(deferred)
     }
 }
 
@@ -313,110 +554,398 @@ pub struct ParsedSourceBatch {
     pub sources: Arena<ParsedSourceSummary>,
     pub batch: HandleSpan<ParsedSourceSummary>,
 }
-impl ParsedSourceBatch {
-    fn project(parsed: syntax_trees::ParsedSources, syntax: &SyntaxTrees) -> Self {
-        let mut sources = Arena::default();
-        let batch = sources.insert_many(
-            parsed
-                .sources
-                .span_or_empty(parsed.batch)
-                .iter()
-                .map(|unit| {
-                    let imports = unit.root_items[unit.import_root_range.clone()]
+impl ParsedSourceSummary {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn project_unit(
+        source_id: SourceId,
+        path: &std::path::Path,
+        source: &Arc<str>,
+        origin: Option<SourceOrigin>,
+        scope: DependencyScope,
+        unit_root_items: &[syntax_trees::item::ItemHandle],
+        import_root_range: &std::ops::Range<usize>,
+        syntax: &SyntaxTrees,
+    ) -> Self {
+        let imports = unit_root_items[import_root_range.clone()]
+            .iter()
+            .enumerate()
+            .filter_map(|(offset, handle)| match syntax.root_item(*handle) {
+                Item::Use(import) => {
+                    let mut path = syntax
+                        .items
+                        .identifier_path_members(import.components)
                         .iter()
-                        .enumerate()
-                        .filter_map(|(offset, handle)| match syntax.root_item(*handle) {
-                            Item::Use(import) => {
-                                let mut path = syntax
-                                    .items
-                                    .identifier_path_members(import.components)
-                                    .iter()
-                                    .map(|name| name.as_str(syntax))
-                                    .collect::<Vec<_>>()
-                                    .join("/");
-                                path.push_str(".omg");
-                                Some(SourceImport {
-                                    ordinal: unit.import_root_range.start + offset,
-                                    span: import.span.span,
-                                    target: SourceImportTarget {
-                                        root: import
-                                            .root
-                                            .as_ref()
-                                            .map(|name| name.as_str(syntax).to_owned()),
-                                        path,
-                                        alias: import.alias.as_str(syntax).to_owned(),
-                                    },
-                                    qualifiers: import.qualifiers.clone(),
-                                })
-                            }
-                            _ => None,
-                        })
-                        .collect();
-                    let mut root_items = SourceItems {
-                        handles: unit.root_items.clone(),
-                        ..Default::default()
-                    };
-                    for handle in &unit.root_items {
-                        match syntax.root_item(*handle) {
-                            Item::Machine(machine)
-                                if machine.attached_data.is_none()
-                                    && machine.name.as_str(syntax) == "build" =>
-                            {
-                                root_items
-                                    .build_machines
-                                    .push(machine.name.source_span().span)
-                            }
-                            Item::Data(data) if data.name.as_str(syntax) == "BuildPlan" => {
-                                root_items.build_data = true
-                            }
-                            _ => {}
-                        }
-                    }
-                    ParsedSourceSummary {
-                        source_id: unit.source_id,
-                        path: unit.path.clone(),
-                        source: Arc::clone(&unit.source),
-                        origin: unit.origin,
-                        root_items,
-                        imports,
-                        scope: unit.scope,
-                    }
-                })
-                .collect::<Vec<_>>(),
-        );
-        Self { sources, batch }
+                        .map(|name| name.as_str(syntax))
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    path.push_str(".omg");
+                    Some(SourceImport {
+                        ordinal: import_root_range.start + offset,
+                        span: import.span.span,
+                        target: SourceImportTarget {
+                            root: import
+                                .root
+                                .as_ref()
+                                .map(|name| name.as_str(syntax).to_owned()),
+                            path,
+                            alias: import.alias.as_str(syntax).to_owned(),
+                        },
+                        qualifiers: import.qualifiers.clone(),
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        let mut root_items = SourceItems {
+            handles: unit_root_items.to_vec(),
+            ..Default::default()
+        };
+        for handle in unit_root_items {
+            match syntax.root_item(*handle) {
+                Item::Machine(machine)
+                    if machine.attached_data.is_none()
+                        && machine.name.as_str(syntax) == "build" =>
+                {
+                    root_items
+                        .build_machines
+                        .push(machine.name.source_span().span)
+                }
+                Item::Data(data) if data.name.as_str(syntax) == "BuildPlan" => {
+                    root_items.build_data = true
+                }
+                _ => {}
+            }
+        }
+        Self {
+            source_id,
+            path: path.to_path_buf(),
+            source: Arc::clone(source),
+            origin,
+            root_items,
+            imports,
+            scope,
+        }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+impl ParsedSourceBatch {
+    pub(super) fn from_summaries(summaries: Vec<ParsedSourceSummary>) -> Self {
+        let mut sources = Arena::with_capacity(summaries.len());
+        let batch = sources.insert_many(summaries);
+        Self { sources, batch }
+    }
+
+    fn project(parsed: syntax_trees::ParsedSources, syntax: &SyntaxTrees) -> Self {
+        let summaries = parsed
+            .sources
+            .span_or_empty(parsed.batch)
+            .iter()
+            .map(|unit| {
+                ParsedSourceSummary::project_unit(
+                    unit.source_id,
+                    &unit.path,
+                    &unit.source,
+                    unit.origin,
+                    unit.scope,
+                    &unit.root_items,
+                    &unit.import_root_range,
+                    syntax,
+                )
+            })
+            .collect();
+        Self::from_summaries(summaries)
+    }
+}
+
+#[derive(Debug)]
 pub struct RetainedSourceParse {
-    pub(super) unit: syntax_trees::ParsedUnit,
+    source: Arc<str>,
+    summary: Option<RetainedParseSummary>,
+    decoded: OnceLock<syntax_trees::ParsedUnit>,
+    encoded_syntax: Option<EncodedSyntaxPayload>,
+}
+
+impl Clone for RetainedSourceParse {
+    fn clone(&self) -> Self {
+        let decoded = OnceLock::new();
+        if let Some(unit) = self.decoded.get() {
+            let _ = decoded.set(unit.clone());
+        }
+        Self {
+            source: Arc::clone(&self.source),
+            summary: self.summary.clone(),
+            decoded,
+            encoded_syntax: self.encoded_syntax.clone(),
+        }
+    }
+}
+
+impl PartialEq for RetainedSourceParse {
+    fn eq(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.summary == other.summary
+            && self.decoded.get() == other.decoded.get()
+            && self.encoded_syntax == other.encoded_syntax
+    }
+}
+
+impl Eq for RetainedSourceParse {}
+
+impl record_storage::Record for RetainedSourceParse {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        let unit = self
+            .parsed_unit()
+            .map_err(|_| output.error("retained source parse failed verification"))?;
+        unit.write(output)
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let unit = syntax_trees::ParsedUnit::read(input)?;
+        Ok(Self::from_unit(unit))
+    }
 }
 
 impl RetainedSourceParse {
+    pub(crate) fn from_unit(unit: syntax_trees::ParsedUnit) -> Self {
+        let source = Arc::clone(&unit.source);
+        let decoded = OnceLock::new();
+        let _ = decoded.set(unit);
+        Self {
+            source,
+            summary: None,
+            decoded,
+            encoded_syntax: None,
+        }
+    }
+
+    pub(crate) fn from_summary_and_encoded(
+        source: Arc<str>,
+        summary: RetainedParseSummary,
+        encoded_syntax: EncodedSyntaxPayload,
+    ) -> Self {
+        Self {
+            source,
+            summary: Some(summary),
+            decoded: OnceLock::new(),
+            encoded_syntax: Some(encoded_syntax),
+        }
+    }
+
+    pub(crate) fn source(&self) -> &Arc<str> {
+        &self.source
+    }
+
+    pub(crate) fn summary(&self) -> Option<&RetainedParseSummary> {
+        self.summary.as_ref()
+    }
+
+    pub(crate) fn compute_summary(&self) -> Option<RetainedParseSummary> {
+        if let Some(summary) = &self.summary {
+            return Some(summary.clone());
+        }
+        let unit = self.parsed_unit().ok()?;
+        let syntax = &unit.syntax;
+        let imports = unit.root_items[unit.import_root_range.clone()]
+            .iter()
+            .enumerate()
+            .filter_map(|(offset, handle)| match syntax.root_item(*handle) {
+                Item::Use(import) => {
+                    let mut path = syntax
+                        .items
+                        .identifier_path_members(import.components)
+                        .iter()
+                        .map(|name| name.as_str(syntax))
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    path.push_str(".omg");
+                    Some(SourceImport {
+                        ordinal: unit.import_root_range.start + offset,
+                        span: import.span.span,
+                        target: SourceImportTarget {
+                            root: import
+                                .root
+                                .as_ref()
+                                .map(|name| name.as_str(syntax).to_owned()),
+                            path,
+                            alias: import.alias.as_str(syntax).to_owned(),
+                        },
+                        qualifiers: import.qualifiers.clone(),
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        let mut build_machines = Vec::new();
+        let mut build_data = false;
+        let mut free_machines = Vec::new();
+        let mut declares_operator_family = false;
+        let id_tuple = |ident: &syntax_trees::identifier::Identifier| {
+            let span = ident.source_span();
+            (
+                ident.as_str(syntax).to_owned(),
+                span.span.start as u64,
+                span.span.end as u64,
+            )
+        };
+        let path_tuples = |span: arena::HandleSpan<syntax_trees::identifier::Identifier>| {
+            syntax
+                .tables
+                .items
+                .identifier_path_members(span)
+                .iter()
+                .map(id_tuple)
+                .collect()
+        };
+        let mut item_identities = Vec::with_capacity(unit.root_items.len());
+        for &handle in &unit.root_items {
+            let item = syntax.root_item(handle);
+            let identity = match item {
+                Item::Capability(item) => (0u8, vec![id_tuple(&item.name)]),
+                Item::Conformance(item) => (1, vec![id_tuple(&item.trait_name)]),
+                Item::Const(item) => (2, vec![id_tuple(&item.declaration.name)]),
+                Item::Data(item) => (3, vec![id_tuple(&item.name)]),
+                Item::Domain(item) => (4, vec![id_tuple(&item.name)]),
+                Item::Measure(item) => (5, path_tuples(item.name)),
+                Item::Package(item) => (6, path_tuples(item.path)),
+                Item::Proposition(item) => (7, vec![id_tuple(&item.name)]),
+                Item::Use(item) => (8, vec![id_tuple(&item.alias)]),
+                Item::Machine(item) => (9, vec![id_tuple(&item.name)]),
+                Item::Trait(item) => (10, vec![id_tuple(&item.name)]),
+                Item::TypeAlias(item) => (11, vec![id_tuple(&item.name)]),
+            };
+            item_identities.push(identity);
+            match item {
+                Item::Machine(machine) => {
+                    if machine.spelling.is_some() {
+                        declares_operator_family = true;
+                    }
+                    if machine.attached_data.is_none() {
+                        let name = machine.name.as_str(syntax);
+                        let span = machine.name.source_span().span;
+                        if name == "build" {
+                            build_machines.push(span);
+                        }
+                        free_machines.push((name.to_owned(), span));
+                    }
+                }
+                Item::Data(data) if data.name.as_str(syntax) == "BuildPlan" => {
+                    build_data = true;
+                }
+                _ => {}
+            }
+        }
+        let float_literal_spans = syntax
+            .tables
+            .expressions
+            .iter_expressions()
+            .filter(|(_, node)| matches!(node, syntax_trees::expression::ExpressionNode::Float(_)))
+            .map(|(handle, _)| syntax.tables.expressions.source_span(handle).span)
+            .collect();
+        Some(RetainedParseSummary {
+            imports,
+            build_machines,
+            build_data,
+            item_identities,
+            float_literal_spans,
+            free_machines,
+            declares_operator_family,
+        })
+    }
+
+    pub(crate) fn parsed_unit(&self) -> Result<&syntax_trees::ParsedUnit, String> {
+        if let Some(unit) = self.decoded.get() {
+            return Ok(unit);
+        }
+        let payload = self
+            .encoded_syntax
+            .as_ref()
+            .ok_or_else(|| "retained parse has neither decoded nor encoded syntax".to_owned())?;
+        let unit = super::toolchain_store::decode_syntax_payload(payload, self.source.as_ref())
+            .ok_or_else(|| "stored toolchain parse payload failed verification".to_owned())?;
+        let _ = self.decoded.set(unit);
+        Ok(self.decoded.get().expect("just initialized decoded unit"))
+    }
+
+    pub(crate) fn into_parsed_unit(self) -> Result<syntax_trees::ParsedUnit, String> {
+        let Self {
+            source,
+            decoded,
+            encoded_syntax,
+            ..
+        } = self;
+        if let Some(unit) = decoded.into_inner() {
+            return Ok(unit);
+        }
+        let payload = encoded_syntax
+            .ok_or_else(|| "retained parse has neither decoded nor encoded syntax".to_owned())?;
+        super::toolchain_store::decode_syntax_payload(&payload, source.as_ref())
+            .ok_or_else(|| "stored toolchain parse payload failed verification".to_owned())
+    }
+
+    #[cfg(test)]
+    pub(super) fn parsed_unit_mut(&mut self) -> &mut syntax_trees::ParsedUnit {
+        self.decoded
+            .get_mut()
+            .expect("test retained parse has decoded unit")
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn root_item_count(&self) -> usize {
+        if let Some(summary) = &self.summary {
+            summary.item_identities.len()
+        } else if let Some(unit) = self.decoded.get() {
+            unit.root_items.len()
+        } else {
+            0
+        }
+    }
+
     /// Name spans of free machines in this file, before source coordinates are assigned.
     pub fn free_machines<'a>(
         &'a self,
         name: &'a str,
     ) -> impl Iterator<Item = source_text::Span> + 'a {
-        let syntax = &self.unit.syntax;
-        self.unit
-            .root_items()
-            .iter()
-            .filter_map(move |item| match syntax.root_item(*item) {
-                Item::Machine(machine)
-                    if machine.attached_data.is_none() && machine.name.as_str(syntax) == name =>
-                {
-                    Some(machine.name.source_span().span)
-                }
-                _ => None,
-            })
+        let spans: Vec<source_text::Span> = if let Some(summary) = &self.summary {
+            summary
+                .free_machines
+                .iter()
+                .filter_map(|(machine_name, span)| (machine_name == name).then_some(*span))
+                .collect()
+        } else if let Ok(unit) = self.parsed_unit() {
+            let syntax = &unit.syntax;
+            unit.root_items()
+                .iter()
+                .filter_map(|item| match syntax.root_item(*item) {
+                    Item::Machine(machine)
+                        if machine.attached_data.is_none()
+                            && machine.name.as_str(syntax) == name =>
+                    {
+                        Some(machine.name.source_span().span)
+                    }
+                    _ => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        spans.into_iter()
     }
 
     pub fn declares_operator_family(&self) -> bool {
-        let syntax = &self.unit.syntax;
-        self.unit.root_items().iter().any(|item| {
-            matches!(syntax.root_item(*item), Item::Machine(machine) if machine.spelling.is_some())
-        })
+        if let Some(summary) = &self.summary {
+            summary.declares_operator_family
+        } else if let Ok(unit) = self.parsed_unit() {
+            let syntax = &unit.syntax;
+            unit.root_items().iter().any(|item| {
+                matches!(syntax.root_item(*item), Item::Machine(machine) if machine.spelling.is_some())
+            })
+        } else {
+            false
+        }
     }
 }
