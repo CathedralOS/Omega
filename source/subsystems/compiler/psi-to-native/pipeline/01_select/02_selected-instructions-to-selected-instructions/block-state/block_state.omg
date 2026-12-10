@@ -550,3 +550,224 @@ public machine vreg_used_outside_block(
     let ub: u64 = use_blocks[vreg];
     ub != NO_BLOCK && ub != current_block_idx
 }
+
+public machine sym_vec_lane(
+    vreg: u64,
+    byte_index: u8
+) -> SymByte {
+    SymByte {
+        kind: SYM_VEC_LANE,
+        vreg: vreg,
+        byte_index: byte_index,
+        value: 0u8
+    }
+}
+
+/// 1:1 port of call-clobber preservation on `slot_bytes`: constants survive a
+/// call, while live register-backed symbolic lanes revert to `SYM_UNKNOWN`.
+public machine clear_call_clobbered_slot_bytes(
+    bytes: @mutable [SymByte]
+) {
+    step(bytes, 0u64);
+
+    machine step(
+        bytes: @mutable [SymByte],
+        idx: u64
+    )
+        requires idx <= bytes.length
+        terminates by bytes.length - idx
+    {
+        transition idx < bytes.length {
+            true -> {
+                let b: SymByte = bytes[idx];
+                match b.kind != SYM_CONST {
+                    true -> {
+                        bytes[idx] = sym_unknown();
+                    },
+                    _ -> {
+                    }
+                };
+                step(bytes, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+/// 1:1 port of 16-byte `maybe_complete_local_vec_chunk` lane verification.
+public machine match_vec16_chunk(
+    bytes: @[SymByte],
+    chunk_off: u64
+) -> u64
+    requires chunk_off <= bytes.length
+{
+    match chunk_off < bytes.length && bytes.length - chunk_off >= 16u64 && chunk_off <= 1000000000000u64 {
+        false -> NO_VREG,
+        _ -> {
+            let first: SymByte = bytes[chunk_off];
+            match first.kind == SYM_VEC_LANE && first.byte_index == 0u8 {
+                false -> NO_VREG,
+                _ -> verify(bytes, chunk_off, first.vreg, 0u64)
+            }
+        }
+    }
+
+    machine verify(
+        bytes: @[SymByte],
+        chunk_off: u64,
+        vreg: u64,
+        lane: u64
+    ) -> u64
+        requires chunk_off < bytes.length && bytes.length - chunk_off >= 16u64 && chunk_off <= 1000000000000u64 && lane <= 16u64
+        terminates by 16u64 - lane
+    {
+        transition lane < 16u64 {
+            true -> {
+                let b: SymByte = bytes[chunk_off + lane];
+                match b.kind == SYM_VEC_LANE && b.vreg == vreg && (b.byte_index as u64) == lane {
+                    true -> verify(bytes, chunk_off, vreg, lane + 1u64),
+                    _ -> NO_VREG
+                }
+            },
+            _ -> vreg
+        }
+    }
+}
+
+public data FlatCacheEntry [copy] {
+    key_lo: u64;
+    key_hi: u64;
+    value: u64;
+}
+
+machine flat_key_lt(
+    a_lo: u64,
+    a_hi: u64,
+    b_lo: u64,
+    b_hi: u64
+) -> bool {
+    a_lo < b_lo || (a_lo == b_lo && a_hi < b_hi)
+}
+
+/// 1:1 port of `FlatMap` sorted binary-search lookup (returns `NO_VREG` on miss).
+public machine flat_cache_get(
+    entries: @[FlatCacheEntry],
+    len: u64,
+    key_lo: u64,
+    key_hi: u64
+) -> u64
+    requires len <= entries.length
+{
+    search(entries, 0u64, len, key_lo, key_hi, len)
+
+    machine search(
+        entries: @[FlatCacheEntry],
+        lo: u64,
+        hi: u64,
+        key_lo: u64,
+        key_hi: u64,
+        fuel: u64
+    ) -> u64
+        requires lo <= hi && hi <= entries.length
+        terminates by fuel
+    {
+        transition fuel > 0u64 && lo < hi {
+            false -> NO_VREG,
+            _ -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let cur: FlatCacheEntry = entries[mid];
+                match cur.key_lo == key_lo && cur.key_hi == key_hi {
+                    true -> cur.value,
+                    _ ->
+                        match flat_key_lt(cur.key_lo, cur.key_hi, key_lo, key_hi) {
+                            true -> search(entries, mid + 1u64, hi, key_lo, key_hi, fuel - 1u64),
+                            _ -> search(entries, lo, mid, key_lo, key_hi, fuel - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `FlatMap` sorted insertion (returns updated length).
+public machine flat_cache_insert(
+    entries: @mutable [FlatCacheEntry],
+    len: u64,
+    key_lo: u64,
+    key_hi: u64,
+    value: u64
+) -> u64
+    requires len <= entries.length
+    ensures result <= entries.length
+{
+    let pos: u64 = find_pos(entries, len, key_lo, key_hi, 0u64);
+    match pos < len {
+        true -> {
+            let cur: FlatCacheEntry = entries[pos];
+            match cur.key_lo == key_lo && cur.key_hi == key_hi {
+                true -> {
+                    entries[pos] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
+                    len
+                },
+                _ ->
+                    match len < entries.length {
+                        true -> {
+                            shift_right(entries, pos, len);
+                            entries[pos] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
+                            len + 1u64
+                        },
+                        _ -> len
+                    }
+            }
+        },
+        _ ->
+            match len < entries.length {
+                true -> {
+                    entries[len] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
+                    len + 1u64
+                },
+                _ -> len
+            }
+    }
+
+    machine find_pos(
+        entries: @[FlatCacheEntry],
+        len: u64,
+        key_lo: u64,
+        key_hi: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= len && len <= entries.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> idx,
+            _ -> {
+                let cur: FlatCacheEntry = entries[idx];
+                match flat_key_lt(cur.key_lo, cur.key_hi, key_lo, key_hi) {
+                    true -> find_pos(entries, len, key_lo, key_hi, idx + 1u64),
+                    _ -> idx
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        entries: @mutable [FlatCacheEntry],
+        pos: u64,
+        cursor: u64
+    )
+        requires pos <= cursor && cursor < entries.length
+        terminates by cursor - pos
+    {
+        transition cursor > pos {
+            false -> {
+            },
+            _ -> {
+                entries[cursor] = entries[cursor - 1u64];
+                shift_right(entries, pos, cursor - 1u64)
+            }
+        }
+    }
+}

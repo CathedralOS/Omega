@@ -174,3 +174,53 @@ public machine test_splats_u32_bounds_and_use_blocks()
     require_true(|bs|::vreg_used_outside_block(@use_blocks[..], 2u64, 2u64));
     require_true(|bs|::vreg_used_outside_block(@use_blocks[..], 2u64, 3u64));
 }
+
+public machine test_call_clobber_vec16_chunk_and_flat_cache()
+    satisfies BlockStateTests::run
+    crashes? Trap
+{
+    // 16-byte complete vector chunk match + call-clobber preservation of constants.
+    mutable slot_bytes: [|bs|::SymByte; 20] = [
+        |bs|::sym_vec_lane(42u64, 0u8),
+        |bs|::sym_vec_lane(42u64, 1u8),
+        |bs|::sym_vec_lane(42u64, 2u8),
+        |bs|::sym_vec_lane(42u64, 3u8),
+        |bs|::sym_vec_lane(42u64, 4u8),
+        |bs|::sym_vec_lane(42u64, 5u8),
+        |bs|::sym_vec_lane(42u64, 6u8),
+        |bs|::sym_vec_lane(42u64, 7u8),
+        |bs|::sym_vec_lane(42u64, 8u8),
+        |bs|::sym_vec_lane(42u64, 9u8),
+        |bs|::sym_vec_lane(42u64, 10u8),
+        |bs|::sym_vec_lane(42u64, 11u8),
+        |bs|::sym_vec_lane(42u64, 12u8),
+        |bs|::sym_vec_lane(42u64, 13u8),
+        |bs|::sym_vec_lane(42u64, 14u8),
+        |bs|::sym_vec_lane(42u64, 15u8),
+        |bs|::sym_const(99u8),
+        |bs|::sym_gpr(7u64, 0u8),
+        |bs|::sym_const(12u8),
+        |bs|::sym_unknown()
+    ];
+    require_true(|bs|::match_vec16_chunk(@slot_bytes[..], 0u64) == 42u64);
+    require_true(|bs|::match_vec16_chunk(@slot_bytes[..], 4u64) == |bs|::NO_VREG);
+
+    |bs|::clear_call_clobbered_slot_bytes(@mutable slot_bytes[..]);
+    require_true(slot_bytes[0u64].kind == |bs|::SYM_UNKNOWN);
+    require_true(slot_bytes[16u64].kind == |bs|::SYM_CONST && slot_bytes[16u64].value == 99u8);
+    require_true(slot_bytes[17u64].kind == |bs|::SYM_UNKNOWN);
+    require_true(slot_bytes[18u64].kind == |bs|::SYM_CONST && slot_bytes[18u64].value == 12u8);
+
+    // Sorted FlatCache insert, update, and binary-search lookup.
+    let z: |bs|::FlatCacheEntry = |bs|::FlatCacheEntry { key_lo: 0u64, key_hi: 0u64, value: 0u64 };
+    mutable cache: [|bs|::FlatCacheEntry; 4] = [z, z, z, z];
+    let n1: u64 = |bs|::flat_cache_insert(@mutable cache[..], 0u64, 20u64, 2u64, 200u64);
+    let n2: u64 = |bs|::flat_cache_insert(@mutable cache[..], n1, 10u64, 1u64, 100u64);
+    let n3: u64 = |bs|::flat_cache_insert(@mutable cache[..], n2, 10u64, 5u64, 150u64);
+    let n4: u64 = |bs|::flat_cache_insert(@mutable cache[..], n3, 10u64, 1u64, 101u64);
+    require_true(n4 == 3u64);
+    require_true(|bs|::flat_cache_get(@cache[..], n4, 10u64, 1u64) == 101u64);
+    require_true(|bs|::flat_cache_get(@cache[..], n4, 10u64, 5u64) == 150u64);
+    require_true(|bs|::flat_cache_get(@cache[..], n4, 20u64, 2u64) == 200u64);
+    require_true(|bs|::flat_cache_get(@cache[..], n4, 15u64, 0u64) == |bs|::NO_VREG);
+}

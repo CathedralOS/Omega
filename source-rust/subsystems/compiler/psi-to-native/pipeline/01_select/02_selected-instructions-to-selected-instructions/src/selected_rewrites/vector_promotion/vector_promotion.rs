@@ -1781,9 +1781,7 @@ fn promote_function(
 
             // 2. Flush only pending writes that may be observed in memory by an unpromoted successor
             //    or `structural_bindings` edge read.
-            let mut pending_slots: Vec<LocalStorageSlotId> =
-                ctx.pending_vec_writes.keys().copied().collect();
-            pending_slots.sort();
+            let pending_slots: Vec<LocalStorageSlotId> = ctx.pending_vec_writes.keys().collect();
             for slot in pending_slots {
                 if slot_analysis
                     .structural_edge_read_slots
