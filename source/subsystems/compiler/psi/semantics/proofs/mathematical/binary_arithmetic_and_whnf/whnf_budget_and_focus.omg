@@ -1,0 +1,173 @@
+// Pure Omega port of mathematical-kernel WHNF focus selection, budget accounting,
+// and stack-driven head reduction.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/conversion.rs`
+
+public data TermNode [copy] {
+    // 0=Var, 1=Const, 2=Lambda, 3=Apply, 4=Pair, 5=Fst, 6=Snd,
+    // 7=TwoZero, 8=TwoOne, 9=CaseTwo, 10=Refl, 11=IdElim,
+    // 12=BoxIntro, 13=BoxElim, 14=SquashIntro, 15=SquashElim, 16=EmptyElim
+    tag: u8;
+    a: u32;
+    b: u32;
+    c: u32;
+    d: u32;
+}
+
+public data FocusResult [copy] {
+    has_focus: bool;
+    child: u32;
+    slot: u8;
+}
+
+public data WhnfResult [copy] {
+    // status: 0 = Ok, 1 = StepCeiling, 2 = OutOfBounds, 3 = StackOverflow
+    status: u8;
+    term: u32;
+    remaining_steps: u32;
+}
+
+public machine weak_head_focus(
+    node: TermNode
+) -> FocusResult {
+    match node.tag {
+        3u8 -> FocusResult { has_focus: true, child: node.a, slot: 0u8 },
+        5u8 -> FocusResult { has_focus: true, child: node.a, slot: 0u8 },
+        6u8 -> FocusResult { has_focus: true, child: node.a, slot: 0u8 },
+        9u8 -> FocusResult { has_focus: true, child: node.d, slot: 3u8 },
+        11u8 -> FocusResult { has_focus: true, child: node.d, slot: 3u8 },
+        13u8 -> FocusResult { has_focus: true, child: node.c, slot: 2u8 },
+        15u8 -> FocusResult { has_focus: true, child: node.c, slot: 2u8 },
+        16u8 -> FocusResult { has_focus: true, child: node.b, slot: 1u8 },
+        _ -> FocusResult { has_focus: false, child: 0u32, slot: 0u8 }
+    }
+}
+
+data DirectRedex [copy] {
+    matched: bool;
+    next_term: u32;
+}
+
+machine try_direct_redex(
+    parent: TermNode,
+    head: TermNode
+) -> DirectRedex {
+    match parent.tag {
+        5u8 ->
+            match head.tag == 4u8 {
+                true -> DirectRedex { matched: true, next_term: head.a },
+                false -> DirectRedex { matched: false, next_term: 0u32 }
+            },
+        6u8 ->
+            match head.tag == 4u8 {
+                true -> DirectRedex { matched: true, next_term: head.b },
+                false -> DirectRedex { matched: false, next_term: 0u32 }
+            },
+        9u8 ->
+            match head.tag {
+                7u8 -> DirectRedex { matched: true, next_term: parent.b },
+                8u8 -> DirectRedex { matched: true, next_term: parent.c },
+                _ -> DirectRedex { matched: false, next_term: 0u32 }
+            },
+        11u8 ->
+            match head.tag == 10u8 {
+                true -> DirectRedex { matched: true, next_term: parent.b },
+                false -> DirectRedex { matched: false, next_term: 0u32 }
+            },
+        _ -> DirectRedex { matched: false, next_term: 0u32 }
+    }
+}
+
+machine whnf_unwind_step(
+    nodes: @[TermNode],
+    frames: @mutable [u32],
+    sp: u64,
+    current: u32,
+    budget: u32,
+    fuel: u64
+) -> WhnfResult
+    requires sp <= frames.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> WhnfResult { status: 1u8, term: current, remaining_steps: budget },
+        false ->
+            match sp == 0u64 {
+                true -> WhnfResult { status: 0u8, term: current, remaining_steps: budget },
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let parent_id: u32 = frames[top];
+                    let p64: u64 = parent_id as u64;
+                    let c64: u64 = current as u64;
+                    match p64 >= nodes.length || c64 >= nodes.length {
+                        true -> WhnfResult { status: 2u8, term: current, remaining_steps: budget },
+                        false -> {
+                            let redex: DirectRedex = try_direct_redex(nodes[p64], nodes[c64]);
+                            match redex.matched {
+                                true ->
+                                    match budget == 0u32 {
+                                        true -> WhnfResult { status: 1u8, term: current, remaining_steps: 0u32 },
+                                        false -> whnf_focus_step(nodes, frames, top, redex.next_term, budget - 1u32, fuel - 1u64)
+                                    },
+                                false -> whnf_unwind_step(nodes, frames, top, parent_id, budget, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine whnf_focus_step(
+    nodes: @[TermNode],
+    frames: @mutable [u32],
+    sp: u64,
+    current: u32,
+    budget: u32,
+    fuel: u64
+) -> WhnfResult
+    requires sp <= frames.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> WhnfResult { status: 1u8, term: current, remaining_steps: budget },
+        false -> {
+            let c64: u64 = current as u64;
+            match c64 >= nodes.length {
+                true -> WhnfResult { status: 2u8, term: current, remaining_steps: budget },
+                false -> {
+                    let focus: FocusResult = weak_head_focus(nodes[c64]);
+                    match focus.has_focus {
+                        true ->
+                            match sp >= frames.length {
+                                true -> WhnfResult { status: 3u8, term: current, remaining_steps: budget },
+                                false -> {
+                                    frames[sp] = current;
+                                    whnf_focus_step(nodes, frames, sp + 1u64, focus.child, budget, fuel - 1u64)
+                                }
+                            },
+                        false -> whnf_unwind_step(nodes, frames, sp, current, budget, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine whnf_reduce_closed(
+    nodes: @[TermNode],
+    root: u32,
+    budget_steps: u32,
+    frames: @mutable [u32]
+) -> WhnfResult {
+    let r64: u64 = root as u64;
+    match r64 >= nodes.length {
+        true -> WhnfResult { status: 2u8, term: root, remaining_steps: budget_steps },
+        false -> {
+            let first_focus: FocusResult = weak_head_focus(nodes[r64]);
+            match first_focus.has_focus {
+                false -> WhnfResult { status: 0u8, term: root, remaining_steps: budget_steps },
+                true -> whnf_focus_step(nodes, frames, 0u64, root, budget_steps, 128u64)
+            }
+        }
+    }
+}

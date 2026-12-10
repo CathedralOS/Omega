@@ -1678,13 +1678,12 @@ pub(super) fn push_def(
     build_ty: impl FnOnce(&Builder<'_>) -> TermHandle,
     build_body: impl FnOnce(&Builder<'_>) -> TermHandle,
 ) -> Option<u32> {
-    let ty = {
+    let (ty, body) = {
         let b = Builder::new(arena);
-        build_ty(&b)
-    };
-    let body = {
-        let b = Builder::new(arena);
-        build_body(&b)
+        let ty = build_ty(&b);
+        debug_assert!(b.scope.borrow().is_empty());
+        let body = build_body(&b);
+        (ty, body)
     };
     let pos = u32::try_from(declarations.len()).ok()?;
     declarations.push(Declaration::definition(0, ty, body));

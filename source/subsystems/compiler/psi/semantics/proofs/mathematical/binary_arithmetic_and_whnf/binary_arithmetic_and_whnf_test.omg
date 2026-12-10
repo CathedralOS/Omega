@@ -1,0 +1,150 @@
+use binary_numerals.omg as bn;
+use whnf_budget_and_focus.omg as whnf;
+
+public trait BinaryArithmeticAndWhnfTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_binary_numerals_msb_build_and_ordering()
+    satisfies BinaryArithmeticAndWhnfTests::run
+    crashes? Trap
+{
+    let z: |bn|::BinPosNode = |bn|::BinPosNode { tag: 0u8, inner: 0u32 };
+    mutable nodes: [|bn|::BinPosNode; 32] = [
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z
+    ];
+
+    // Build literals 1, 6 (110_2), 13 (1101_2), 42 (101010_2)
+    let b1: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(1u64, @mutable nodes[..], 0u64);
+    let b6: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(6u64, @mutable nodes[..], b1.next_slot);
+    let b13: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(13u64, @mutable nodes[..], b6.next_slot);
+    let b42: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(42u64, @mutable nodes[..], b13.next_slot);
+    require_true(b1.ok && b6.ok && b13.ok && b42.ok);
+    require_true(!|bn|::build_bin_pos_literal(0u64, @mutable nodes[..], b42.next_slot).ok);
+
+    // Exact roundtrip evaluation
+    require_true(|bn|::eval_bin_pos(@nodes[..], b1.root) == 1u64);
+    require_true(|bn|::eval_bin_pos(@nodes[..], b6.root) == 6u64);
+    require_true(|bn|::eval_bin_pos(@nodes[..], b13.root) == 13u64);
+    require_true(|bn|::eval_bin_pos(@nodes[..], b42.root) == 42u64);
+
+    // Structural O(bits) comparisons on BinPos and BinInt
+    require_true(|bn|::pos_cmp(@nodes[..], b6.root, b13.root) == 0u8);
+    require_true(|bn|::pos_cmp(@nodes[..], b13.root, b13.root) == 1u8);
+    require_true(|bn|::pos_cmp(@nodes[..], b42.root, b13.root) == 2u8);
+
+    let zero: |bn|::BinIntVal = |bn|::BinIntVal { tag: 0u8, pos_root: 0u32 };
+    let pos6: |bn|::BinIntVal = |bn|::BinIntVal { tag: 1u8, pos_root: b6.root };
+    let neg6: |bn|::BinIntVal = |bn|::BinIntVal { tag: 2u8, pos_root: b6.root };
+    let neg42: |bn|::BinIntVal = |bn|::BinIntVal { tag: 2u8, pos_root: b42.root };
+    require_true(|bn|::bin_int_cmp(@nodes[..], neg42, neg6) == 0u8);
+    require_true(|bn|::bin_int_cmp(@nodes[..], neg6, zero) == 0u8);
+    require_true(|bn|::bin_int_cmp(@nodes[..], zero, pos6) == 0u8);
+    require_true(|bn|::bin_int_cmp(@nodes[..], pos6, neg42) == 2u8);
+    require_true(|bn|::cmp3_is_lt(|bn|::cmp3_flip(2u8)));
+    require_true(|bn|::cmp3_is_eq(|bn|::cmp3_flip(1u8)));
+}
+
+public machine test_whnf_focus_reduction_and_step_budget()
+    satisfies BinaryArithmeticAndWhnfTests::run
+    crashes? Trap
+{
+    // Term graph:
+    // 0: TwoZero
+    // 1: TwoOne
+    // 2: Pair(0, 1)
+    // 3: Snd(2)             -> reduces to 1 (TwoOne) in 1 step
+    // 4: Var(7)             (zero branch)
+    // 5: Var(9)             (one branch)
+    // 6: CaseTwo(_, 4, 5, 3) -> reduces scrutinee 3->1, then picks 5 (Var(9)) in 2 steps
+    // 7: Refl
+    // 8: IdElim(_, 6, _, 7) -> reduces to 6, then to 5 in 3 steps total!
+    let nodes: [|whnf|::TermNode; 9] = [
+        |whnf|::TermNode { tag: 7u8, a: 0u32, b: 0u32, c: 0u32, d: 0u32 },
+        |whnf|::TermNode { tag: 8u8, a: 0u32, b: 0u32, c: 0u32, d: 0u32 },
+        |whnf|::TermNode { tag: 4u8, a: 0u32, b: 1u32, c: 0u32, d: 0u32 },
+        |whnf|::TermNode { tag: 6u8, a: 2u32, b: 0u32, c: 0u32, d: 0u32 },
+        |whnf|::TermNode { tag: 0u8, a: 7u32, b: 0u32, c: 0u32, d: 0u32 },
+        |whnf|::TermNode { tag: 0u8, a: 9u32, b: 0u32, c: 0u32, d: 0u32 },
+        |whnf|::TermNode { tag: 9u8, a: 0u32, b: 4u32, c: 5u32, d: 3u32 },
+        |whnf|::TermNode { tag: 10u8, a: 0u32, b: 0u32, c: 0u32, d: 0u32 },
+        |whnf|::TermNode { tag: 11u8, a: 0u32, b: 6u32, c: 0u32, d: 7u32 }
+    ];
+    mutable frames: [u32; 16] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+
+    // Fast path on non-reducible leaf (0 steps consumed)
+    let r_leaf: |whnf|::WhnfResult = |whnf|::whnf_reduce_closed(@nodes[..], 5u32, 10u32, @mutable frames[..]);
+    require_true(r_leaf.status == 0u8 && r_leaf.term == 5u32 && r_leaf.remaining_steps == 10u32);
+
+    // Full 3-step chain: IdElim -> CaseTwo -> Snd(Pair(0,1)) -> Var(9)
+    let r_ok: |whnf|::WhnfResult = |whnf|::whnf_reduce_closed(@nodes[..], 8u32, 10u32, @mutable frames[..]);
+    require_true(r_ok.status == 0u8 && r_ok.term == 5u32 && r_ok.remaining_steps == 7u32);
+
+    // Tight step ceiling (budget=2 for a 3-step reduction) must refuse with status 1
+    let r_ceil: |whnf|::WhnfResult = |whnf|::whnf_reduce_closed(@nodes[..], 8u32, 2u32, @mutable frames[..]);
+    require_true(r_ceil.status == 1u8 && r_ceil.remaining_steps == 0u32);
+}

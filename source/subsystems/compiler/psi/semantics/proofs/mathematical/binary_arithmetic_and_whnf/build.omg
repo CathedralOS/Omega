@@ -1,0 +1,8 @@
+use binary_arithmetic_and_whnf_test.omg as bawtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_mathematical_binary_arithmetic_and_whnf" };
+    _ = builder.tests.group::<|bawtest|::BinaryArithmeticAndWhnfTests::run>();
+}

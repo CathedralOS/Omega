@@ -1,0 +1,234 @@
+// Pure Omega port of mathematical-kernel O(bits) binary positive/signed numerals
+// and structural three-way comparisons.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary.rs`
+
+public data BinPosNode [copy] {
+    // 0 = POne, 1 = PX0(inner), 2 = PX1(inner)
+    tag: u8;
+    inner: u32;
+}
+
+public data BinPosBuildResult [copy] {
+    ok: bool;
+    root: u32;
+    next_slot: u64;
+}
+
+public data BinIntVal [copy] {
+    // 0 = BZero, 1 = BPos(pos_root), 2 = BNeg(pos_root)
+    tag: u8;
+    pos_root: u32;
+}
+
+// Cmp3 encoding: 0 = CLt, 1 = CEq, 2 = CGt
+public machine cmp3_flip(
+    c: u8
+) -> u8 {
+    match c {
+        0u8 -> 2u8,
+        2u8 -> 0u8,
+        _ -> 1u8
+    }
+}
+
+public machine cmp3_is_lt(
+    c: u8
+) -> bool {
+    c == 0u8
+}
+
+public machine cmp3_is_eq(
+    c: u8
+) -> bool {
+    c == 1u8
+}
+
+machine find_top_bit_step(
+    n: u64,
+    bit: u64
+) -> u64
+    requires bit <= 63u64
+    terminates by bit
+{
+    match bit == 0u64 {
+        true -> 0u64,
+        false ->
+            match ((n >> bit) & 1u64) != 0u64 {
+                true -> bit,
+                false -> find_top_bit_step(n, bit - 1u64)
+            }
+    }
+}
+
+machine emit_bits_msb_to_lsb(
+    n: u64,
+    remaining_bits: u64,
+    nodes: @mutable [BinPosNode],
+    cur_root: u32,
+    slot: u64
+) -> BinPosBuildResult
+    requires remaining_bits <= 63u64
+    requires slot <= nodes.length
+    terminates by remaining_bits
+{
+    match remaining_bits == 0u64 {
+        true -> BinPosBuildResult { ok: true, root: cur_root, next_slot: slot },
+        false ->
+            match slot >= nodes.length || slot > 4294967295u64 {
+                true -> BinPosBuildResult { ok: false, root: 0u32, next_slot: slot },
+                false -> {
+                    let shift: u64 = remaining_bits - 1u64;
+                    let tag: u8 = match ((n >> shift) & 1u64) != 0u64 {
+                        true -> 2u8,
+                        false -> 1u8
+                    };
+                    nodes[slot] = BinPosNode { tag: tag, inner: cur_root };
+                    emit_bits_msb_to_lsb(n, shift, nodes, slot as u32, slot + 1u64)
+                }
+            }
+    }
+}
+
+// Build a closed BinPos literal for n >= 1 directly from MSB to LSB with zero scratch allocation.
+public machine build_bin_pos_literal(
+    n: u64,
+    nodes: @mutable [BinPosNode],
+    start: u64
+) -> BinPosBuildResult {
+    match n == 0u64 || start >= nodes.length || start > 4294967295u64 {
+        true -> BinPosBuildResult { ok: false, root: 0u32, next_slot: start },
+        false -> {
+            nodes[start] = BinPosNode { tag: 0u8, inner: 0u32 };
+            let top_bit: u64 = find_top_bit_step(n, 63u64);
+            match top_bit > 63u64 {
+                true -> BinPosBuildResult { ok: false, root: 0u32, next_slot: start },
+                false -> emit_bits_msb_to_lsb(n, top_bit, nodes, start as u32, start + 1u64)
+            }
+        }
+    }
+}
+
+machine eval_bin_pos_step(
+    nodes: @[BinPosNode],
+    cur: u32,
+    bit_pos: u64,
+    acc: u64,
+    fuel: u64
+) -> u64
+    requires bit_pos <= 63u64
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> 0u64,
+        false -> {
+            let cur64: u64 = cur as u64;
+            match cur64 >= nodes.length {
+                true -> 0u64,
+                false -> {
+                    let node: BinPosNode = nodes[cur64];
+                    match node.tag {
+                        0u8 -> acc | (1u64 << bit_pos),
+                        1u8 ->
+                            match bit_pos >= 63u64 {
+                                true -> 0u64,
+                                false -> eval_bin_pos_step(nodes, node.inner, bit_pos + 1u64, acc, fuel - 1u64)
+                            },
+                        2u8 ->
+                            match bit_pos >= 63u64 {
+                                true -> 0u64,
+                                false -> eval_bin_pos_step(nodes, node.inner, bit_pos + 1u64, acc | (1u64 << bit_pos), fuel - 1u64)
+                            },
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine eval_bin_pos(
+    nodes: @[BinPosNode],
+    root: u32
+) -> u64 {
+    eval_bin_pos_step(nodes, root, 0u64, 0u64, 64u64)
+}
+
+machine pos_cmp_acc_step(
+    nodes: @[BinPosNode],
+    a: u32,
+    b: u32,
+    acc: u8,
+    fuel: u64
+) -> u8
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> 1u8,
+        false -> {
+            let a64: u64 = a as u64;
+            let b64: u64 = b as u64;
+            match a64 >= nodes.length || b64 >= nodes.length {
+                true -> 1u8,
+                false -> {
+                    let na: BinPosNode = nodes[a64];
+                    let nb: BinPosNode = nodes[b64];
+                    match na.tag == 0u8 {
+                        true ->
+                            match nb.tag == 0u8 {
+                                true -> acc,
+                                false -> 0u8
+                            },
+                        false ->
+                            match nb.tag == 0u8 {
+                                true -> 2u8,
+                                false -> {
+                                    let next_acc: u8 = match na.tag == nb.tag {
+                                        true -> acc,
+                                        false ->
+                                            match na.tag == 1u8 {
+                                                true -> 0u8,
+                                                false -> 2u8
+                                            }
+                                    };
+                                    pos_cmp_acc_step(nodes, na.inner, nb.inner, next_acc, fuel - 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine pos_cmp(
+    nodes: @[BinPosNode],
+    a: u32,
+    b: u32
+) -> u8 {
+    pos_cmp_acc_step(nodes, a, b, 1u8, 64u64)
+}
+
+public machine bin_int_cmp(
+    nodes: @[BinPosNode],
+    a: BinIntVal,
+    b: BinIntVal
+) -> u8 {
+    match a.tag {
+        0u8 ->
+            match b.tag {
+                0u8 -> 1u8,
+                1u8 -> 0u8,
+                _ -> 2u8
+            },
+        1u8 ->
+            match b.tag {
+                1u8 -> pos_cmp(nodes, a.pos_root, b.pos_root),
+                _ -> 2u8
+            },
+        _ ->
+            match b.tag {
+                2u8 -> cmp3_flip(pos_cmp(nodes, a.pos_root, b.pos_root)),
+                _ -> 0u8
+            }
+    }
+}
