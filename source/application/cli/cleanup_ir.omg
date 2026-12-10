@@ -1,7 +1,9 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
+use cli/standalone_core.omg as sa_cor;
 
 // Post-check FlatIR normalization helpers owned by the CLI driver:
 // 1. Overwrite cleanup on `OP_DEREF_WRITE` (`$slot = rhs;`) for types with `dropped by`.
@@ -630,6 +632,7 @@ public machine fixup_cleanup_ir(
 
 public machine rewrite_psi_mod_nat_ffi(
     pm: @mutable |pw_cod|::PsiModule,
+    prog: @|pops|::ProgramArena,
     req_dids: @[u64; 32],
     syms: @[u8; 32],
     cnt: u64
@@ -637,12 +640,13 @@ public machine rewrite_psi_mod_nat_ffi(
     terminates?
 {
     transition cnt > 0 {
-        true -> walk_o(pm, req_dids, syms, cnt, 0),
+        true -> walk_o(pm, prog, req_dids, syms, cnt, 1),
         _ -> {
         }
     }
     machine walk_o(
         pm: @mutable |pw_cod|::PsiModule,
+        prog: @|pops|::ProgramArena,
         req_dids: @[u64; 32],
         syms: @[u8; 32],
         cnt: u64,
@@ -650,14 +654,15 @@ public machine rewrite_psi_mod_nat_ffi(
     )
         terminates?
     {
-        transition o < pm.op_count && o < |pw_cod|::PSI_MAX_OPS {
-            true -> step_o(pm, req_dids, syms, cnt, o),
+        transition o <= pm.op_count && o < |pw_cod|::PSI_MAX_OPS {
+            true -> step_o(pm, prog, req_dids, syms, cnt, o),
             _ -> {
             }
         }
     }
     machine step_o(
         pm: @mutable |pw_cod|::PsiModule,
+        prog: @|pops|::ProgramArena,
         req_dids: @[u64; 32],
         syms: @[u8; 32],
         cnt: u64,
@@ -672,14 +677,23 @@ public machine rewrite_psi_mod_nat_ffi(
             true -> find_sym(req_dids, syms, cnt, pm.op_arg0[o], 0),
             _ -> 0
         };
-        match sym > 0 {
+        let service: u64 = match {
+            sym == |sa_cor|::NAT_SYM_LLDIV ->
+                match is_division_signature(prog, pm.op_arg0[o], pm.op_res_ty[o]) {
+                    true -> |pw_cod|::HOST_SVC_FOREIGN_LLDIV,
+                    _ -> 0
+                },
+            sym > 0 -> |pw_cod|::HOST_SVC_FOREIGN_BASE + (sym as u64),
+            _ -> 0
+        };
+        match service > 0 {
             true -> {
-                pm.op_arg0[o] = |pw_cod|::HOST_SVC_FOREIGN_BASE + (sym as u64);
+                pm.op_arg0[o] = service;
             },
             _ -> {
             }
         };
-        walk_o(pm, req_dids, syms, cnt, o + 1)
+        walk_o(pm, prog, req_dids, syms, cnt, o + 1)
     }
     machine find_sym(
         req_dids: @[u64; 32],
@@ -697,6 +711,55 @@ public machine rewrite_psi_mod_nat_ffi(
                     _ -> find_sym(req_dids, syms, cnt, did, j + 1)
                 },
             _ -> 0
+        }
+    }
+}
+
+// The C carrier of lldiv has two signed 64-bit fields at offsets 0 and 8.
+machine is_division_signature(
+    prog: @|pops|::ProgramArena,
+    req: u64,
+    result_ty: u16
+) -> bool
+    terminates?
+{
+    transition req > 0 && req < |arena|::MAX_DECLS && |fir|::is_data_type(result_ty) {
+        true -> check_parameters(prog, req, |fir|::data_decl_id(result_ty)),
+        _ -> false
+    }
+    machine check_parameters(
+        prog: @|pops|::ProgramArena,
+        req: u64,
+        result_decl: u64
+    ) -> bool
+        requires req < |arena|::MAX_DECLS
+        terminates?
+    {
+        let sig: |ptab|::Decl = prog.decls[req];
+        let p: u64 = sig.first_param;
+        transition sig.param_count == 2 && p < |arena|::MAX_PARAMS - 1 {
+            true -> {
+                prog.params[p].type_id == |fir|::TY_I64 && prog.params[p + 1].type_id == |fir|::TY_I64 && check_record(prog, result_decl)
+            },
+            _ -> false
+        }
+    }
+    machine check_record(
+        prog: @|pops|::ProgramArena,
+        result_decl: u64
+    ) -> bool
+        terminates?
+    {
+        transition result_decl > 0 && result_decl < |arena|::MAX_DECLS {
+            true -> {
+                let rec: |ptab|::Decl = prog.decls[result_decl];
+                let field: u64 = rec.first_member;
+                rec.kind == |arena|::DECL_DATA && (rec.flags & |arena|::FLAG_IS_SUM) == 0 && rec.copy_kind == |arena|::COPY_COPY && rec.member_count == 2
+                    && rec.byte_size == 16 && rec.align == 8 && field < |arena|::MAX_MEMBERS - 1 && prog.members[field].kind == |arena|::MEMBER_FIELD
+                    && prog.members[field].type_id == |fir|::TY_I64 && prog.members[field].byte_offset == 0 && prog.members[field + 1].kind == |arena|::MEMBER_FIELD
+                    && prog.members[field + 1].type_id == |fir|::TY_I64 && prog.members[field + 1].byte_offset == 8
+            },
+            _ -> false
         }
     }
 }

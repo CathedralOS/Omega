@@ -1503,7 +1503,70 @@ machine dispatch_host_svc_call(
         2024 -> svc_foreign_toupper(a0, out_rval),
         2025 -> svc_foreign_inet_makeaddr(a0, a1, out_rval),
         2026 -> svc_foreign_inet_lnaof(m, st, f, oidx, a0, out_rval),
+        |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> svc_foreign_lldiv(m, st, f, oidx, a0, a1, out_rval),
         _ -> CHK_HOST_DENIED
+    }
+
+    machine svc_foreign_lldiv(
+        m: @|pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        oidx: u64,
+        numerator: u64,
+        denominator: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
+        transition {
+            f >= |pw_cod|::PSI_MAX_FRAMES || oidx >= |pw_cod|::PSI_MAX_OPS || denominator == 0 -> CHK_HOST_DENIED,
+            numerator == 9223372036854775808u64 && denominator == 18446744073709551615u64 -> CHK_HOST_DENIED,
+            _ -> write_division(m, st, f, oidx, numerator, denominator, out_rval)
+        }
+        machine write_division(
+            m: @|pw_cod|::PsiModule,
+            st: @mutable |pw_cod|::PsiExecState,
+            f: u64,
+            oidx: u64,
+            numerator: u64,
+            denominator: u64,
+            out_rval: @mutable u64
+        ) -> u8
+            requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+            terminates?
+        {
+            let next: u64 = st.frame_mem_end[f] as u64;
+            let ty: u16 = m.op_res_ty[oidx];
+            let left_negative: bool = (numerator >> 63) != 0;
+            let right_negative: bool = (denominator >> 63) != 0;
+            let left: u64 = signed_bits(left_negative, numerator);
+            let right: u64 = signed_bits(right_negative, denominator);
+            transition {
+                right == 0 || m.op_imm[oidx] != 2 || m.op_dst[oidx] == 0 || !|fir|::is_data_type(ty) || |pw_cod|::type_byte_size_m(m, ty) != 16 ->
+                    CHK_HOST_DENIED,
+                next > |pw_cod|::PSI_MAX_MEM - 16 -> CHK_HOST_LIMIT,
+                _ -> {
+                    let quotient: u64 = signed_bits(left_negative != right_negative, left / right);
+                    let remainder: u64 = signed_bits(left_negative, left % right);
+                    |pw_cod|::mem_write_le(st, next, 8, quotient);
+                    |pw_cod|::mem_write_le(st, next + 8, 8, remainder);
+                    st.frame_mem_end[f] = (next + 16) as u32;
+                    $out_rval = next;
+                    CHK_HOST_OK
+                }
+            }
+        }
+        machine signed_bits(
+            negative: bool,
+            bits: u64
+        ) -> u64
+            terminates?
+        {
+            match negative {
+                true -> |pw_cod|::sub_w(0, bits),
+                _ -> bits
+            }
+        }
     }
 
     machine svc_foreign_strlen(
@@ -2159,6 +2222,15 @@ public machine psi_run_module_with_host(
                 },
             _ -> {
                 |psi|::psi_host_write_ret(m, st, f, oidx, rval);
+                match cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV && f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
+                    true -> {
+                        let dst: u64 = m.op_dst[oidx];
+                        |pw_cod|::set_val_agg(st, f, dst, 1);
+                        |pw_cod|::set_val_agg_size(st, f, dst, 16);
+                    },
+                    _ -> {
+                    }
+                };
                 step_loop(m, ram_slot, next_hc, st, mem, env)
             }
         }

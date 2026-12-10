@@ -3202,6 +3202,8 @@ public const HOST_SVC_FOREIGN_TOUPPER: u64 = 2024;
 public const HOST_SVC_FOREIGN_INET_MAKEADDR: u64 = 2025;
 public const HOST_SVC_FOREIGN_INET_LNAOF: u64 = 2026;
 public const HOST_SVC_MAX: u64 = 2026;
+// Keep new service IDs outside the source declaration ID range.
+public const HOST_SVC_FOREIGN_LLDIV: u64 = 4294967296u64;
 
 public const PSI_STEP_CONTINUE: u8 = 0;
 public const PSI_STEP_HOST_CALL: u8 = 10;

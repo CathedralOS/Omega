@@ -556,5 +556,61 @@ machine g5_host_ffi_foreign_calls(
     let res_bad: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
     let neg_ok: bool = ok_bad && res_bad.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && res_bad.host_err == |phost|::CHK_HOST_DENIED;
 
-    require_true(pos_ok && neg_ok);
+    reset_clean(prog, ir, cs, m, 1, |fir|::TY_U64);
+    m.entry_machine_id = 1;
+    prog.decls[1].kind = |arena|::DECL_DATA;
+    prog.decls[1].byte_size = 16;
+    prog.decls[1].align = 8;
+    m.decl_byte_sizes[1] = 16;
+    let record_ty: u16 = |fir|::TY_DATA_BASE + 1;
+    let numerator: u64 = add_c(ir, |fir|::TY_I64, 18446744073709551607u64);
+    let denominator: u64 = add_c(ir, |fir|::TY_I64, 4);
+    let first: u64 = add_division_call(ir, record_ty, numerator, denominator);
+    let second: u64 = add_division_call(ir, record_ty, denominator, numerator);
+    let zero: u64 = add_c(ir, |fir|::TY_U64, 0);
+    let ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: zero, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    let appended: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, m);
+    |pmem|::reset_psi_mem_arena(@mutable mem);
+    |phost|::reset_psi_host_env(@mutable env, 0);
+    let division: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+    let first_address: u64 = |pw_cod|::get_val(st, 0, first);
+    let second_address: u64 = |pw_cod|::get_val(st, 0, second);
+    require_true(pos_ok && neg_ok && appended && division.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && division.host_calls == 2 && |pw_cod|::get_val_agg_size(
+        st,
+        0,
+        first
+    ) == 16 && |pw_cod|::get_val_agg_size(st, 0, second) == 16 && first_address < second_address && first_address <= |pw_cod|::PSI_MAX_MEM - 16
+        && second_address <= |pw_cod|::PSI_MAX_MEM - 16 && |pw_cod|::mem_read_le(st, first_address, 8) == 18446744073709551614u64 && |pw_cod|::mem_read_le(
+        st,
+        first_address + 8,
+        8
+    ) == 18446744073709551615u64 && |pw_cod|::mem_read_le(st, second_address, 8) == 0 && |pw_cod|::mem_read_le(st, second_address + 8, 8) == 4);
+
+    machine add_division_call(
+        ir: @mutable |fir|::FlatIR,
+        ty: u16,
+        lhs: u64,
+        rhs: u64
+    ) -> u64
+        terminates?
+    {
+        let args: u64 = |fir|::push_call_arg(ir, lhs, 0);
+        _ = |fir|::push_call_arg(ir, rhs, 0);
+        let dst: u64 = add_v(ir, |fir|::VAL_OP_RESULT, ty);
+        _ = |fir|::push_inst(
+            ir,
+            |fir|::Inst {
+                op: |fir|::OP_CALL,
+                type_id: ty,
+                dst: dst,
+                arg0: |pw_cod|::HOST_SVC_FOREIGN_LLDIV,
+                arg1: args,
+                imm: 2,
+                src_tok: 0
+            },
+            0
+        );
+        dst
+    }
 }
