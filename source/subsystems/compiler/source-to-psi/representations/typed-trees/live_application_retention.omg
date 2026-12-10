@@ -1,0 +1,465 @@
+/*
+Representations/typed-trees/live_application_retention.omg:
+1:1 Omega port of `retain_live_trait_implementation_applications` from
+`source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/declaration_tables_and_index/declaration_tables.rs`.
+
+Uses a flat sorted `(supplying_application, conformance_app_sig)` pair table
+with binary-search lower bound instead of `HashMap<_, Vec<_>>` (zero heap
+maps, zero inner vectors, zero work when no captures are live).
+*/
+
+public const LR_OK: u8 = 0u8;
+public const LR_ERR_OVERFLOW: u8 = 1u8;
+
+public const LR_INVALID_SYM: u32 = 4294967295u32;
+public const LR_MAX_ITEMS: u64 = 64u64;
+
+public data ParentRow [copy] {
+    symbol: u32;
+    parent: u32;
+}
+
+public data CapturedSupplyRow [copy] {
+    supplying_application: u32;
+    conformance_app_sig: u64;
+    decls_start: u32;
+    decls_len: u32;
+}
+
+public data SupplyPair [copy] {
+    supplying_application: u32;
+    conformance_app_sig: u64;
+}
+
+public data DataImplAppRow [copy] {
+    id: u32;
+    lexical_owner: u32;
+    supplying_application: u32;
+    conformance_app_sig: u64;
+}
+
+public data TraitImplAppRow [copy] {
+    id: u32;
+    source_owner: u32;
+    supplying_owner: u32;
+    has_scope: bool;
+    scope_arg_owner: u32;
+    scope_app_sig: u64;
+}
+
+public data AppliedRootRow [copy] {
+    argument_owner: u32;
+    app_sig: u64;
+}
+
+public data RetentionInput {
+    parents: [ParentRow; 64];
+    parents_len: u64;
+    removed_symbols: [u32; 64];
+    removed_len: u64;
+    live_machines: [u32; 64];
+    live_machines_len: u64;
+    capture_instances: [u32; 64];
+    capture_instances_len: u64;
+    captures: [CapturedSupplyRow; 64];
+    captures_len: u64;
+    data_apps: [DataImplAppRow; 64];
+    data_apps_len: u64;
+    trait_apps: [TraitImplAppRow; 64];
+    trait_apps_len: u64;
+    applied_roots: [AppliedRootRow; 64];
+    applied_roots_len: u64;
+}
+
+public data RetentionResult {
+    captured_supplies: [SupplyPair; 64];
+    captured_supplies_len: u64;
+    retained_data_ids: [u32; 64];
+    retained_data_len: u64;
+    retained_trait_ids: [u32; 64];
+    retained_trait_len: u64;
+}
+
+machine lr_contains_u32(
+    arr: @[u32; 64],
+    idx: u64,
+    len: u64,
+    target: u32
+) -> bool
+    requires idx <= len && len <= LR_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition idx < len {
+        true -> {
+            transition arr[idx] == target {
+                true -> true,
+                _ -> lr_contains_u32(arr, idx + 1u64, len, target)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine lr_find_parent(
+    input: @RetentionInput,
+    symbol: u32,
+    idx: u64,
+    len: u64
+) -> u32
+    requires idx <= len && len <= LR_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition idx < len {
+        true -> {
+            transition input.parents[idx].symbol == symbol {
+                true -> input.parents[idx].parent,
+                _ -> lr_find_parent(input, symbol, idx + 1u64, len)
+            }
+        },
+        _ -> LR_INVALID_SYM
+    }
+}
+
+machine lr_owner_removed_steps(
+    input: @RetentionInput,
+    owner: u32,
+    steps_left: u64,
+    parents_len: u64,
+    removed_len: u64
+) -> bool
+    requires parents_len <= LR_MAX_ITEMS && removed_len <= LR_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition owner == LR_INVALID_SYM || steps_left == 0u64 {
+        true -> false,
+        _ -> {
+            transition lr_contains_u32(@input.removed_symbols, 0u64, removed_len, owner) {
+                true -> true,
+                _ -> {
+                    let parent: u32 = lr_find_parent(input, owner, 0u64, parents_len);
+                    lr_owner_removed_steps(input, parent, steps_left - 1u64, parents_len, removed_len)
+                }
+            }
+        }
+    }
+}
+
+machine lr_capture_has_live_machine(
+    input: @RetentionInput,
+    idx: u64,
+    end: u64,
+    live_len: u64
+) -> bool
+    requires idx <= end && end <= LR_MAX_ITEMS && live_len <= LR_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition idx < end {
+        true -> {
+            let inst: u32 = input.capture_instances[idx];
+            transition lr_contains_u32(@input.live_machines, 0u64, live_len, inst) {
+                true -> true,
+                _ -> lr_capture_has_live_machine(input, idx + 1u64, end, live_len)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine lr_supply_lower_bound(
+    res: @RetentionResult,
+    lo: u64,
+    hi: u64,
+    supply_app: u32
+) -> u64
+    requires lo <= hi && hi <= LR_MAX_ITEMS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition res.captured_supplies[mid].supplying_application < supply_app {
+                true -> lr_supply_lower_bound(res, mid + 1u64, hi, supply_app),
+                _ -> lr_supply_lower_bound(res, lo, mid, supply_app)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine lr_supply_shift_right(
+    res: @mutable RetentionResult,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < LR_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            res.captured_supplies[cur] = res.captured_supplies[cur - 1u64];
+            lr_supply_shift_right(res, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine lr_insert_sorted_supply(
+    res: @mutable RetentionResult,
+    pair: SupplyPair
+) -> u8
+    reaches none
+    terminates?
+{
+    let len: u64 = res.captured_supplies_len;
+    transition len < LR_MAX_ITEMS {
+        true -> {
+            let pos: u64 = lr_supply_lower_bound(res, 0u64, len, pair.supplying_application);
+            lr_supply_shift_right(res, pos, len);
+            res.captured_supplies[pos] = pair;
+            res.captured_supplies_len = len + 1u64;
+            LR_OK
+        },
+        _ -> LR_ERR_OVERFLOW
+    }
+}
+
+machine lr_scan_supply_range(
+    res: @RetentionResult,
+    idx: u64,
+    len: u64,
+    supply_app: u32,
+    app_sig: u64
+) -> bool
+    requires idx <= len && len <= LR_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition idx < len {
+        true -> {
+            let cur: SupplyPair = res.captured_supplies[idx];
+            transition cur.supplying_application != supply_app {
+                true -> false,
+                _ -> {
+                    transition cur.conformance_app_sig == app_sig {
+                        true -> true,
+                        _ -> lr_scan_supply_range(res, idx + 1u64, len, supply_app, app_sig)
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine lr_has_captured_supply(
+    res: @RetentionResult,
+    supply_app: u32,
+    app_sig: u64
+) -> bool
+    reaches none
+    terminates?
+{
+    let len: u64 = res.captured_supplies_len;
+    transition len <= LR_MAX_ITEMS {
+        true -> {
+            let start: u64 = lr_supply_lower_bound(res, 0u64, len, supply_app);
+            lr_scan_supply_range(res, start, len, supply_app, app_sig)
+        },
+        _ -> false
+    }
+}
+
+machine lr_collect_captures_loop(
+    input: @RetentionInput,
+    idx: u64,
+    cap_len: u64,
+    inst_len: u64,
+    live_len: u64,
+    res: @mutable RetentionResult
+) -> u8
+    requires idx <= cap_len && cap_len <= LR_MAX_ITEMS && inst_len <= LR_MAX_ITEMS && live_len <= LR_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition idx < cap_len {
+        true -> {
+            let row: CapturedSupplyRow = input.captures[idx];
+            let start: u64 = row.decls_start as u64;
+            let count: u64 = row.decls_len as u64;
+            transition start <= inst_len && count <= inst_len && start + count <= inst_len {
+                true -> {
+                    let is_live: bool = lr_capture_has_live_machine(input, start, start + count, live_len);
+                    transition is_live {
+                        true -> {
+                            let ins: u8 = lr_insert_sorted_supply(
+                                res,
+                                SupplyPair {
+                                    supplying_application: row.supplying_application,
+                                    conformance_app_sig: row.conformance_app_sig
+                                }
+                            );
+                            transition ins != LR_OK {
+                                true -> ins,
+                                _ -> lr_collect_captures_loop(input, idx + 1u64, cap_len, inst_len, live_len, res)
+                            }
+                        },
+                        _ -> lr_collect_captures_loop(input, idx + 1u64, cap_len, inst_len, live_len, res)
+                    }
+                },
+                _ -> LR_ERR_OVERFLOW
+            }
+        },
+        _ -> LR_OK
+    }
+}
+
+machine lr_retain_data_loop(
+    input: @RetentionInput,
+    idx: u64,
+    data_len: u64,
+    parents_len: u64,
+    removed_len: u64,
+    res: @mutable RetentionResult
+) -> u8
+    requires idx <= data_len && data_len <= LR_MAX_ITEMS && parents_len <= LR_MAX_ITEMS && removed_len <= LR_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition idx < data_len {
+        true -> {
+            let row: DataImplAppRow = input.data_apps[idx];
+            let rem: bool = lr_owner_removed_steps(input, row.lexical_owner, LR_MAX_ITEMS, parents_len, removed_len);
+            let keep: bool = !rem || lr_has_captured_supply(res, row.supplying_application, row.conformance_app_sig);
+            transition keep {
+                true -> {
+                    let out_len: u64 = res.retained_data_len;
+                    transition out_len < LR_MAX_ITEMS {
+                        true -> {
+                            res.retained_data_ids[out_len] = row.id;
+                            res.retained_data_len = out_len + 1u64;
+                            lr_retain_data_loop(input, idx + 1u64, data_len, parents_len, removed_len, res)
+                        },
+                        _ -> LR_ERR_OVERFLOW
+                    }
+                },
+                _ -> lr_retain_data_loop(input, idx + 1u64, data_len, parents_len, removed_len, res)
+            }
+        },
+        _ -> LR_OK
+    }
+}
+
+machine lr_matches_applied_root(
+    input: @RetentionInput,
+    idx: u64,
+    roots_len: u64,
+    arg_owner: u32,
+    app_sig: u64
+) -> bool
+    requires idx <= roots_len && roots_len <= LR_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition idx < roots_len {
+        true -> {
+            let root: AppliedRootRow = input.applied_roots[idx];
+            transition root.argument_owner == arg_owner && root.app_sig == app_sig {
+                true -> true,
+                _ -> lr_matches_applied_root(input, idx + 1u64, roots_len, arg_owner, app_sig)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine lr_retain_trait_loop(
+    input: @RetentionInput,
+    idx: u64,
+    trait_len: u64,
+    parents_len: u64,
+    removed_len: u64,
+    roots_len: u64,
+    res: @mutable RetentionResult
+) -> u8
+    requires idx <= trait_len && trait_len <= LR_MAX_ITEMS && parents_len <= LR_MAX_ITEMS && removed_len <= LR_MAX_ITEMS && roots_len <= LR_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition idx < trait_len {
+        true -> {
+            let row: TraitImplAppRow = input.trait_apps[idx];
+            let src_rem: bool = lr_owner_removed_steps(input, row.source_owner, LR_MAX_ITEMS, parents_len, removed_len);
+            let sup_rem: bool = lr_owner_removed_steps(input, row.supplying_owner, LR_MAX_ITEMS, parents_len, removed_len);
+            let known_live: bool = !(src_rem && sup_rem);
+            let keep: bool = match known_live {
+                true -> {
+                    match row.has_scope {
+                        true -> lr_matches_applied_root(input, 0u64, roots_len, row.scope_arg_owner, row.scope_app_sig),
+                        _ -> true
+                    }
+                },
+                _ -> false
+            };
+            transition keep {
+                true -> {
+                    let out_len: u64 = res.retained_trait_len;
+                    transition out_len < LR_MAX_ITEMS {
+                        true -> {
+                            res.retained_trait_ids[out_len] = row.id;
+                            res.retained_trait_len = out_len + 1u64;
+                            lr_retain_trait_loop(input, idx + 1u64, trait_len, parents_len, removed_len, roots_len, res)
+                        },
+                        _ -> LR_ERR_OVERFLOW
+                    }
+                },
+                _ -> lr_retain_trait_loop(input, idx + 1u64, trait_len, parents_len, removed_len, roots_len, res)
+            }
+        },
+        _ -> LR_OK
+    }
+}
+
+public machine lr_retain_live_applications(
+    input: @RetentionInput,
+    res: @mutable RetentionResult
+) -> u8
+    reaches none
+    terminates?
+{
+    res.captured_supplies_len = 0u64;
+    res.retained_data_len = 0u64;
+    res.retained_trait_len = 0u64;
+    let p_len: u64 = input.parents_len;
+    let r_len: u64 = input.removed_len;
+    let l_len: u64 = input.live_machines_len;
+    let ci_len: u64 = input.capture_instances_len;
+    let c_len: u64 = input.captures_len;
+    let d_len: u64 = input.data_apps_len;
+    let t_len: u64 = input.trait_apps_len;
+    let rt_len: u64 = input.applied_roots_len;
+    transition p_len <= LR_MAX_ITEMS && r_len <= LR_MAX_ITEMS && l_len <= LR_MAX_ITEMS && ci_len <= LR_MAX_ITEMS && c_len <= LR_MAX_ITEMS && d_len <= LR_MAX_ITEMS
+            && t_len <= LR_MAX_ITEMS && rt_len <= LR_MAX_ITEMS {
+        true -> {
+            let cap_rc: u8 = lr_collect_captures_loop(input, 0u64, c_len, ci_len, l_len, res);
+            transition cap_rc != LR_OK {
+                true -> cap_rc,
+                _ -> {
+                    let data_rc: u8 = lr_retain_data_loop(input, 0u64, d_len, p_len, r_len, res);
+                    transition data_rc != LR_OK {
+                        true -> data_rc,
+                        _ -> lr_retain_trait_loop(input, 0u64, t_len, p_len, r_len, rt_len, res)
+                    }
+                }
+            }
+        },
+        _ -> LR_ERR_OVERFLOW
+    }
+}

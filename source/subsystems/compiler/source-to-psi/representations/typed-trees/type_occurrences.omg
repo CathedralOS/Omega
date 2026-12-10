@@ -1,0 +1,555 @@
+/*
+Representations/typed-trees/type_occurrences.omg:
+1:1 Omega port of `authored_type_occurrences` owner-scope resolution,
+`lexical_description` / `consistent_header` disambiguation, ancestor
+selection, description-owner deduplication, and occurrence filtering from
+`source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/references/source_occurrences.rs`.
+
+Uses flat sorted arrays (`SortedSymbolSet`) and a hoisted scratch scope buffer
+(zero hash sets, zero per-owner heap allocations).
+*/
+
+public const TO_OK: u8 = 0u8;
+public const TO_ERR_OVERFLOW: u8 = 1u8;
+
+public const TO_INVALID_SYM: u32 = 4294967295u32;
+public const TO_MAX_SYMBOLS: u64 = 64u64;
+public const TO_MAX_COPIES: u64 = 64u64;
+public const TO_MAX_OCCURRENCES: u64 = 64u64;
+
+public const TO_KIND_OTHER: u8 = 0u8;
+public const TO_KIND_MACHINE: u8 = 1u8;
+public const TO_KIND_DATA: u8 = 2u8;
+public const TO_KIND_TRAIT: u8 = 3u8;
+public const TO_KIND_ALIAS: u8 = 4u8;
+public const TO_KIND_CONST: u8 = 5u8;
+
+public const TO_HDR_NONE: u8 = 0u8;
+public const TO_HDR_FOUND: u8 = 1u8;
+public const TO_HDR_AMBIGUOUS: u8 = 2u8;
+
+public data SymbolRow [copy] {
+    symbol: u32;
+    parent: u32;
+    kind: u8;
+}
+
+public data DeclarationCopyRow [copy] {
+    symbol: u32;
+    kind: u8;
+    is_current: bool;
+    header_sig: u64;
+    desc_id: u32;
+}
+
+public data TypeOccurrenceRow [copy] {
+    lexical_owner: u32;
+    occurrence_id: u32;
+}
+
+public data OccurrenceGraph {
+    symbols: [SymbolRow; 64];
+    symbols_len: u64;
+    copies: [DeclarationCopyRow; 64];
+    copies_len: u64;
+}
+
+public data SortedSymbolSet [copy] {
+    items: [u32; 64];
+    len: u64;
+}
+
+public data HeaderLookup [copy] {
+    status: u8;
+    desc_id: u32;
+}
+
+public data OccurrencePlan {
+    requested: SortedSymbolSet;
+    ancestors: SortedSymbolSet;
+    description_owners: SortedSymbolSet;
+    descriptions: [u32; 64];
+    descriptions_len: u64;
+    scope_scratch: [u32; 64];
+}
+
+public data FilteredOccurrences {
+    occurrence_ids: [u32; 64];
+    len: u64;
+}
+
+machine to_lower_bound(
+    set: @SortedSymbolSet,
+    lo: u64,
+    hi: u64,
+    target: u32
+) -> u64
+    requires lo <= hi && hi <= TO_MAX_SYMBOLS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition set.items[mid] < target {
+                true -> to_lower_bound(set, mid + 1u64, hi, target),
+                _ -> to_lower_bound(set, lo, mid, target)
+            }
+        },
+        _ -> lo
+    }
+}
+
+public machine to_set_contains(
+    set: @SortedSymbolSet,
+    target: u32
+) -> bool
+    reaches none
+    terminates?
+{
+    let len: u64 = set.len;
+    transition len <= TO_MAX_SYMBOLS {
+        true -> {
+            let pos: u64 = to_lower_bound(set, 0u64, len, target);
+            transition pos < len {
+                true -> {
+                    set.items[pos] == target
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine to_shift_right(
+    set: @mutable SortedSymbolSet,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < TO_MAX_SYMBOLS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            set.items[cur] = set.items[cur - 1u64];
+            to_shift_right(set, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Returns 0 = already present, 1 = inserted, 2 = overflow.
+public machine to_set_insert(
+    set: @mutable SortedSymbolSet,
+    key: u32
+) -> u8
+    reaches none
+    terminates?
+{
+    let len: u64 = set.len;
+    transition len <= TO_MAX_SYMBOLS {
+        true -> {
+            let pos: u64 = to_lower_bound(set, 0u64, len, key);
+            transition pos < len {
+                true -> {
+                    transition set.items[pos] == key {
+                        true -> 0u8,
+                        _ -> {
+                            transition len < TO_MAX_SYMBOLS {
+                                true -> {
+                                    to_shift_right(set, pos, len);
+                                    set.items[pos] = key;
+                                    set.len = len + 1u64;
+                                    1u8
+                                },
+                                _ -> 2u8
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition len < TO_MAX_SYMBOLS && pos <= len {
+                        true -> {
+                            to_shift_right(set, pos, len);
+                            set.items[pos] = key;
+                            set.len = len + 1u64;
+                            1u8
+                        },
+                        _ -> 2u8
+                    }
+                }
+            }
+        },
+        _ -> 2u8
+    }
+}
+
+machine to_find_symbol_slot(
+    graph: @OccurrenceGraph,
+    symbol: u32,
+    idx: u64,
+    len: u64
+) -> u64
+    requires idx <= len && len <= TO_MAX_SYMBOLS
+    ensures result <= TO_MAX_SYMBOLS
+    reaches none
+    terminates?
+{
+    transition idx < len {
+        true -> {
+            transition graph.symbols[idx].symbol == symbol {
+                true -> idx,
+                _ -> to_find_symbol_slot(graph, symbol, idx + 1u64, len)
+            }
+        },
+        _ -> TO_MAX_SYMBOLS
+    }
+}
+
+machine to_scope_contains(
+    plan: @OccurrencePlan,
+    scope_len: u64,
+    idx: u64,
+    symbol: u32
+) -> bool
+    requires idx <= scope_len && scope_len <= TO_MAX_SYMBOLS
+    reaches none
+    terminates?
+{
+    transition idx < scope_len {
+        true -> {
+            transition plan.scope_scratch[idx] == symbol {
+                true -> true,
+                _ -> to_scope_contains(plan, scope_len, idx + 1u64, symbol)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine to_collect_scope(
+    graph: @OccurrenceGraph,
+    plan: @mutable OccurrencePlan,
+    current: u32,
+    scope_len: u64,
+    sym_len: u64
+) -> u64
+    requires scope_len <= TO_MAX_SYMBOLS && sym_len <= TO_MAX_SYMBOLS
+    ensures result <= TO_MAX_SYMBOLS
+    reaches none
+    terminates?
+{
+    transition current == TO_INVALID_SYM || scope_len >= TO_MAX_SYMBOLS {
+        true -> scope_len,
+        _ -> {
+            transition to_scope_contains(plan, scope_len, 0u64, current) {
+                true -> scope_len,
+                _ -> {
+                    plan.scope_scratch[scope_len] = current;
+                    let slot: u64 = to_find_symbol_slot(graph, current, 0u64, sym_len);
+                    transition slot < TO_MAX_SYMBOLS {
+                        true -> to_collect_scope(graph, plan, graph.symbols[slot].parent, scope_len + 1u64, sym_len),
+                        _ -> {
+                            scope_len + 1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine to_scan_current_copy(
+    graph: @OccurrenceGraph,
+    symbol: u32,
+    kind: u8,
+    idx: u64,
+    len: u64
+) -> HeaderLookup
+    requires idx <= len && len <= TO_MAX_COPIES
+    reaches none
+    terminates?
+{
+    transition idx < len {
+        true -> {
+            let row: DeclarationCopyRow = graph.copies[idx];
+            transition row.symbol == symbol && row.kind == kind && row.is_current {
+                true -> HeaderLookup { status: TO_HDR_FOUND, desc_id: row.desc_id },
+                _ -> to_scan_current_copy(graph, symbol, kind, idx + 1u64, len)
+            }
+        },
+        _ -> HeaderLookup { status: TO_HDR_NONE, desc_id: 0u32 }
+    }
+}
+
+machine to_scan_consistent_copies(
+    graph: @OccurrenceGraph,
+    symbol: u32,
+    kind: u8,
+    idx: u64,
+    len: u64,
+    has_first: bool,
+    first_sig: u64,
+    first_desc: u32
+) -> HeaderLookup
+    requires idx <= len && len <= TO_MAX_COPIES
+    reaches none
+    terminates?
+{
+    transition idx < len {
+        true -> {
+            let row: DeclarationCopyRow = graph.copies[idx];
+            transition row.symbol == symbol && row.kind == kind {
+                true -> {
+                    transition has_first {
+                        true -> {
+                            transition row.header_sig == first_sig {
+                                true -> to_scan_consistent_copies(graph, symbol, kind, idx + 1u64, len, true, first_sig, first_desc),
+                                _ -> HeaderLookup { status: TO_HDR_AMBIGUOUS, desc_id: 0u32 }
+                            }
+                        },
+                        _ -> to_scan_consistent_copies(graph, symbol, kind, idx + 1u64, len, true, row.header_sig, row.desc_id)
+                    }
+                },
+                _ -> to_scan_consistent_copies(graph, symbol, kind, idx + 1u64, len, has_first, first_sig, first_desc)
+            }
+        },
+        _ -> {
+            transition has_first {
+                true -> HeaderLookup { status: TO_HDR_FOUND, desc_id: first_desc },
+                _ -> HeaderLookup { status: TO_HDR_NONE, desc_id: 0u32 }
+            }
+        }
+    }
+}
+
+public machine to_lexical_description(
+    graph: @OccurrenceGraph,
+    symbol: u32
+) -> HeaderLookup
+    reaches none
+    terminates?
+{
+    let sym_len: u64 = graph.symbols_len;
+    let copy_len: u64 = graph.copies_len;
+    transition sym_len <= TO_MAX_SYMBOLS && copy_len <= TO_MAX_COPIES {
+        true -> {
+            let slot: u64 = to_find_symbol_slot(graph, symbol, 0u64, sym_len);
+            transition slot < TO_MAX_SYMBOLS {
+                true -> {
+                    let kind: u8 = graph.symbols[slot].kind;
+                    transition kind == TO_KIND_OTHER {
+                        true -> HeaderLookup { status: TO_HDR_NONE, desc_id: 0u32 },
+                        _ -> {
+                            let cur: HeaderLookup = to_scan_current_copy(graph, symbol, kind, 0u64, copy_len);
+                            transition cur.status == TO_HDR_FOUND {
+                                true -> cur,
+                                _ -> to_scan_consistent_copies(graph, symbol, kind, 0u64, copy_len, false, 0u64, 0u32)
+                            }
+                        }
+                    }
+                },
+                _ -> HeaderLookup { status: TO_HDR_NONE, desc_id: 0u32 }
+            }
+        },
+        _ -> HeaderLookup { status: TO_HDR_NONE, desc_id: 0u32 }
+    }
+}
+
+public data ScopeDescriptionResult [copy] {
+    status: u8;
+    owner_symbol: u32;
+    desc_id: u32;
+}
+
+machine to_select_scope_description(
+    graph: @OccurrenceGraph,
+    plan: @OccurrencePlan,
+    idx: u64,
+    scope_len: u64
+) -> ScopeDescriptionResult
+    requires idx <= scope_len && scope_len <= TO_MAX_SYMBOLS
+    reaches none
+    terminates?
+{
+    transition idx < scope_len {
+        true -> {
+            let anc: u32 = plan.scope_scratch[idx];
+            let hdr: HeaderLookup = to_lexical_description(graph, anc);
+            transition hdr.status == TO_HDR_NONE {
+                true -> to_select_scope_description(graph, plan, idx + 1u64, scope_len),
+                _ -> ScopeDescriptionResult { status: hdr.status, owner_symbol: anc, desc_id: hdr.desc_id }
+            }
+        },
+        _ -> ScopeDescriptionResult {
+                status: TO_HDR_NONE,
+                owner_symbol: TO_INVALID_SYM,
+                desc_id: 0u32
+            }
+    }
+}
+
+machine to_extend_ancestors(
+    plan: @mutable OccurrencePlan,
+    idx: u64,
+    scope_len: u64
+) -> u8
+    requires idx <= scope_len && scope_len <= TO_MAX_SYMBOLS
+    reaches none
+    terminates?
+{
+    transition idx < scope_len {
+        true -> {
+            let sym: u32 = plan.scope_scratch[idx];
+            let ins: u8 = to_set_insert(@mutable plan.ancestors, sym);
+            transition ins == 2u8 {
+                true -> TO_ERR_OVERFLOW,
+                _ -> to_extend_ancestors(plan, idx + 1u64, scope_len)
+            }
+        },
+        _ -> TO_OK
+    }
+}
+
+machine to_plan_owners_loop(
+    graph: @OccurrenceGraph,
+    owners: @[u32; 64],
+    idx: u64,
+    owners_len: u64,
+    sym_len: u64,
+    plan: @mutable OccurrencePlan
+) -> u8
+    requires idx <= owners_len && owners_len <= TO_MAX_SYMBOLS && sym_len <= TO_MAX_SYMBOLS
+    reaches none
+    terminates?
+{
+    transition idx < owners_len {
+        true -> {
+            let owner: u32 = owners[idx];
+            transition owner == TO_INVALID_SYM || to_set_contains(@plan.requested, owner) {
+                true -> to_plan_owners_loop(graph, owners, idx + 1u64, owners_len, sym_len, plan),
+                _ -> {
+                    let scope_len: u64 = to_collect_scope(graph, plan, owner, 0u64, sym_len);
+                    let picked: ScopeDescriptionResult = to_select_scope_description(graph, plan, 0u64, scope_len);
+                    transition picked.status == TO_HDR_AMBIGUOUS {
+                        true -> to_plan_owners_loop(graph, owners, idx + 1u64, owners_len, sym_len, plan),
+                        _ -> {
+                            let req_ins: u8 = to_set_insert(@mutable plan.requested, owner);
+                            transition req_ins == 2u8 {
+                                true -> TO_ERR_OVERFLOW,
+                                _ -> {
+                                    let anc_res: u8 = to_extend_ancestors(plan, 0u64, scope_len);
+                                    transition anc_res != TO_OK {
+                                        true -> anc_res,
+                                        _ -> {
+                                            transition picked.status == TO_HDR_FOUND {
+                                                true -> {
+                                                    let desc_ins: u8 = to_set_insert(@mutable plan.description_owners, picked.owner_symbol);
+                                                    transition desc_ins == 2u8 {
+                                                        true -> TO_ERR_OVERFLOW,
+                                                        _ -> {
+                                                            transition desc_ins == 1u8 {
+                                                                true -> {
+                                                                    let dlen: u64 = plan.descriptions_len;
+                                                                    transition dlen < TO_MAX_SYMBOLS {
+                                                                        true -> {
+                                                                            plan.descriptions[dlen] = picked.desc_id;
+                                                                            plan.descriptions_len = dlen + 1u64;
+                                                                            to_plan_owners_loop(graph, owners, idx + 1u64, owners_len, sym_len, plan)
+                                                                        },
+                                                                        _ -> TO_ERR_OVERFLOW
+                                                                    }
+                                                                },
+                                                                _ -> to_plan_owners_loop(graph, owners, idx + 1u64, owners_len, sym_len, plan)
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> to_plan_owners_loop(graph, owners, idx + 1u64, owners_len, sym_len, plan)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> TO_OK
+    }
+}
+
+public machine to_plan_authored_occurrences(
+    graph: @OccurrenceGraph,
+    owners: @[u32; 64],
+    owners_len: u64,
+    plan: @mutable OccurrencePlan
+) -> u8
+    reaches none
+    terminates?
+{
+    plan.requested.len = 0u64;
+    plan.ancestors.len = 0u64;
+    plan.description_owners.len = 0u64;
+    plan.descriptions_len = 0u64;
+    let sym_len: u64 = graph.symbols_len;
+    let copy_len: u64 = graph.copies_len;
+    transition owners_len <= TO_MAX_SYMBOLS && sym_len <= TO_MAX_SYMBOLS && copy_len <= TO_MAX_COPIES {
+        true -> to_plan_owners_loop(graph, owners, 0u64, owners_len, sym_len, plan),
+        _ -> TO_ERR_OVERFLOW
+    }
+}
+
+machine to_filter_loop(
+    requested: @SortedSymbolSet,
+    occurrences: @[TypeOccurrenceRow; 64],
+    idx: u64,
+    occ_len: u64,
+    out: @mutable FilteredOccurrences
+) -> u8
+    requires idx <= occ_len && occ_len <= TO_MAX_OCCURRENCES
+    reaches none
+    terminates?
+{
+    transition idx < occ_len {
+        true -> {
+            let row: TypeOccurrenceRow = occurrences[idx];
+            transition to_set_contains(requested, row.lexical_owner) {
+                true -> {
+                    let olen: u64 = out.len;
+                    transition olen < TO_MAX_OCCURRENCES {
+                        true -> {
+                            out.occurrence_ids[olen] = row.occurrence_id;
+                            out.len = olen + 1u64;
+                            to_filter_loop(requested, occurrences, idx + 1u64, occ_len, out)
+                        },
+                        _ -> TO_ERR_OVERFLOW
+                    }
+                },
+                _ -> to_filter_loop(requested, occurrences, idx + 1u64, occ_len, out)
+            }
+        },
+        _ -> TO_OK
+    }
+}
+
+public machine to_filter_occurrences_for_requested(
+    requested: @SortedSymbolSet,
+    occurrences: @[TypeOccurrenceRow; 64],
+    occ_len: u64,
+    out: @mutable FilteredOccurrences
+) -> u8
+    reaches none
+    terminates?
+{
+    out.len = 0u64;
+    transition occ_len <= TO_MAX_OCCURRENCES {
+        true -> to_filter_loop(requested, occurrences, 0u64, occ_len, out),
+        _ -> TO_ERR_OVERFLOW
+    }
+}

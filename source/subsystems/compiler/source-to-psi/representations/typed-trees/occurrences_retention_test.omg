@@ -1,0 +1,342 @@
+// Unit & parity tests for `type_occurrences.omg` and `live_application_retention.omg`.
+
+use type_occurrences.omg as to;
+use live_application_retention.omg as lr;
+
+public data OccurrencesRetentionTestBufs {
+    occ_graph: |to|::OccurrenceGraph;
+    owners: [u32; 64];
+    occ_plan: |to|::OccurrencePlan;
+    occurrences: [|to|::TypeOccurrenceRow; 64];
+    filtered: |to|::FilteredOccurrences;
+    ret_in: |lr|::RetentionInput;
+    ret_out: |lr|::RetentionResult;
+}
+
+public trait OccurrencesRetentionTests {
+    machine run(
+        bufs: @mutable OccurrencesRetentionTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data OccurrencesRetentionTestFn = machine(bufs: @mutable OccurrencesRetentionTestBufs) crashes? Trap terminates?;
+
+public machine with_occurrences_retention_bufs<const Test: OccurrencesRetentionTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: OccurrencesRetentionTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_check(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_type_occurrences_ancestors_dedup_and_filter(
+    bufs: @mutable OccurrencesRetentionTestBufs
+)
+    satisfies OccurrencesRetentionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Symbol tree:
+    //   10 (Machine, parent=INVALID): current copy desc=1001
+    //   11 (Other, parent=10): child scope inside machine 10
+    //   12 (Other, parent=10): sibling scope inside machine 10 (dedups description 1001)
+    //   20 (Data, parent=INVALID): two agreeing non-current copies (sig=777, desc=2001)
+    //   30 (Const, parent=INVALID): two disagreeing non-current copies -> ambiguous (skipped!)
+    //   31 (Other, parent=30): child under ambiguous 30 -> also skipped!
+    bufs.occ_graph.symbols[0u64] = |to|::SymbolRow {
+        symbol: 10u32,
+        parent: |to|::TO_INVALID_SYM,
+        kind: |to|::TO_KIND_MACHINE
+    };
+    bufs.occ_graph.symbols[1u64] = |to|::SymbolRow { symbol: 11u32, parent: 10u32, kind: |to|::TO_KIND_OTHER };
+    bufs.occ_graph.symbols[2u64] = |to|::SymbolRow { symbol: 12u32, parent: 10u32, kind: |to|::TO_KIND_OTHER };
+    bufs.occ_graph.symbols[3u64] = |to|::SymbolRow {
+        symbol: 20u32,
+        parent: |to|::TO_INVALID_SYM,
+        kind: |to|::TO_KIND_DATA
+    };
+    bufs.occ_graph.symbols[4u64] = |to|::SymbolRow {
+        symbol: 30u32,
+        parent: |to|::TO_INVALID_SYM,
+        kind: |to|::TO_KIND_CONST
+    };
+    bufs.occ_graph.symbols[5u64] = |to|::SymbolRow { symbol: 31u32, parent: 30u32, kind: |to|::TO_KIND_OTHER };
+    bufs.occ_graph.symbols_len = 6u64;
+
+    bufs.occ_graph.copies[0u64] = |to|::DeclarationCopyRow {
+        symbol: 10u32,
+        kind: |to|::TO_KIND_MACHINE,
+        is_current: true,
+        header_sig: 111u64,
+        desc_id: 1001u32
+    };
+    bufs.occ_graph.copies[1u64] = |to|::DeclarationCopyRow {
+        symbol: 20u32,
+        kind: |to|::TO_KIND_DATA,
+        is_current: false,
+        header_sig: 777u64,
+        desc_id: 2001u32
+    };
+    bufs.occ_graph.copies[2u64] = |to|::DeclarationCopyRow {
+        symbol: 20u32,
+        kind: |to|::TO_KIND_DATA,
+        is_current: false,
+        header_sig: 777u64,
+        desc_id: 2002u32
+    };
+    bufs.occ_graph.copies[3u64] = |to|::DeclarationCopyRow {
+        symbol: 30u32,
+        kind: |to|::TO_KIND_CONST,
+        is_current: false,
+        header_sig: 500u64,
+        desc_id: 3001u32
+    };
+    bufs.occ_graph.copies[4u64] = |to|::DeclarationCopyRow {
+        symbol: 30u32,
+        kind: |to|::TO_KIND_CONST,
+        is_current: false,
+        header_sig: 501u64,
+        desc_id: 3002u32
+    };
+    bufs.occ_graph.copies_len = 5u64;
+
+    // Request owners: [11, 12, 11 (dup), INVALID, 20, 31 (ambiguous ancestor)]
+    bufs.owners[0u64] = 11u32;
+    bufs.owners[1u64] = 12u32;
+    bufs.owners[2u64] = 11u32;
+    bufs.owners[3u64] = |to|::TO_INVALID_SYM;
+    bufs.owners[4u64] = 20u32;
+    bufs.owners[5u64] = 31u32;
+
+    let rc: u8 = |to|::to_plan_authored_occurrences(@bufs.occ_graph, @bufs.owners, 6u64, @mutable bufs.occ_plan);
+    assert_check(rc == |to|::TO_OK);
+
+    // Requested: {11, 12, 20} (31 skipped because ancestor 30 is ambiguous).
+    assert_check(bufs.occ_plan.requested.len == 3u64);
+    assert_check(|to|::to_set_contains(@bufs.occ_plan.requested, 11u32));
+    assert_check(|to|::to_set_contains(@bufs.occ_plan.requested, 12u32));
+    assert_check(|to|::to_set_contains(@bufs.occ_plan.requested, 20u32));
+    assert_check(!|to|::to_set_contains(@bufs.occ_plan.requested, 31u32));
+    assert_check(!|to|::to_set_contains(@bufs.occ_plan.requested, 10u32));
+
+    // Ancestors: {10, 11, 12, 20} (10 included as ancestor of 11/12; 30/31 absent).
+    assert_check(bufs.occ_plan.ancestors.len == 4u64);
+    assert_check(|to|::to_set_contains(@bufs.occ_plan.ancestors, 10u32));
+    assert_check(!|to|::to_set_contains(@bufs.occ_plan.ancestors, 30u32));
+
+    // Descriptions: [1001, 2001] (deduplicated across siblings 11 & 12).
+    assert_check(bufs.occ_plan.descriptions_len == 2u64);
+    assert_check(bufs.occ_plan.descriptions[0u64] == 1001u32);
+    assert_check(bufs.occ_plan.descriptions[1u64] == 2001u32);
+
+    // Filter occurrences: only requested lexical owners pass.
+    bufs.occurrences[0u64] = |to|::TypeOccurrenceRow { lexical_owner: 10u32, occurrence_id: 1u32 };
+    bufs.occurrences[1u64] = |to|::TypeOccurrenceRow { lexical_owner: 11u32, occurrence_id: 2u32 };
+    bufs.occurrences[2u64] = |to|::TypeOccurrenceRow { lexical_owner: 31u32, occurrence_id: 3u32 };
+    bufs.occurrences[3u64] = |to|::TypeOccurrenceRow { lexical_owner: 20u32, occurrence_id: 4u32 };
+    let frc: u8 = |to|::to_filter_occurrences_for_requested(@bufs.occ_plan.requested, @bufs.occurrences, 4u64, @mutable bufs.filtered);
+    assert_check(frc == |to|::TO_OK);
+    assert_check(bufs.filtered.len == 2u64);
+    assert_check(bufs.filtered.occurrence_ids[0u64] == 2u32);
+    assert_check(bufs.filtered.occurrence_ids[1u64] == 4u32);
+}
+
+public machine test_type_occurrences_cyclic_parent_terminates(
+    bufs: @mutable OccurrencesRetentionTestBufs
+)
+    satisfies OccurrencesRetentionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Cyclic parents 40 <-> 41 must terminate without infinite recursion.
+    bufs.occ_graph.symbols[0u64] = |to|::SymbolRow { symbol: 40u32, parent: 41u32, kind: |to|::TO_KIND_OTHER };
+    bufs.occ_graph.symbols[1u64] = |to|::SymbolRow { symbol: 41u32, parent: 40u32, kind: |to|::TO_KIND_OTHER };
+    bufs.occ_graph.symbols_len = 2u64;
+    bufs.occ_graph.copies_len = 0u64;
+
+    bufs.owners[0u64] = 40u32;
+    let rc: u8 = |to|::to_plan_authored_occurrences(@bufs.occ_graph, @bufs.owners, 1u64, @mutable bufs.occ_plan);
+    assert_check(rc == |to|::TO_OK);
+    assert_check(bufs.occ_plan.requested.len == 1u64);
+    assert_check(bufs.occ_plan.ancestors.len == 2u64);
+    assert_check(bufs.occ_plan.descriptions_len == 0u64);
+}
+
+public machine test_live_application_retention_captured_and_removed(
+    bufs: @mutable OccurrencesRetentionTestBufs
+)
+    satisfies OccurrencesRetentionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Hierarchy: 100 (removed) -> child 101; 200 (live) -> child 201.
+    bufs.ret_in.parents[0u64] = |lr|::ParentRow { symbol: 101u32, parent: 100u32 };
+    bufs.ret_in.parents[1u64] = |lr|::ParentRow { symbol: 201u32, parent: 200u32 };
+    bufs.ret_in.parents_len = 2u64;
+
+    bufs.ret_in.removed_symbols[0u64] = 100u32;
+    bufs.ret_in.removed_len = 1u64;
+
+    // Live machine instances: {900}.
+    bufs.ret_in.live_machines[0u64] = 900u32;
+    bufs.ret_in.live_machines_len = 1u64;
+
+    // Capture instances pool: [900 (live), 901 (dead)].
+    bufs.ret_in.capture_instances[0u64] = 900u32;
+    bufs.ret_in.capture_instances[1u64] = 901u32;
+    bufs.ret_in.capture_instances_len = 2u64;
+
+    // Captures (intentionally unsorted supplying_application to test flat sort + binary search):
+    //   cap0: supply=50, sig=5000, instances=[900] -> LIVE
+    //   cap1: supply=10, sig=1000, instances=[901] -> DEAD (ignored!)
+    //   cap2: supply=10, sig=1001, instances=[900] -> LIVE
+    bufs.ret_in.captures[0u64] = |lr|::CapturedSupplyRow {
+        supplying_application: 50u32,
+        conformance_app_sig: 5000u64,
+        decls_start: 0u32,
+        decls_len: 1u32
+    };
+    bufs.ret_in.captures[1u64] = |lr|::CapturedSupplyRow {
+        supplying_application: 10u32,
+        conformance_app_sig: 1000u64,
+        decls_start: 1u32,
+        decls_len: 1u32
+    };
+    bufs.ret_in.captures[2u64] = |lr|::CapturedSupplyRow {
+        supplying_application: 10u32,
+        conformance_app_sig: 1001u64,
+        decls_start: 0u32,
+        decls_len: 1u32
+    };
+    bufs.ret_in.captures_len = 3u64;
+
+    // Data apps:
+    //   id=1: owner=201 (live) -> KEEP
+    //   id=2: owner=101 (removed via parent 100), supply=10, sig=1001 (captured live!) -> KEEP
+    //   id=3: owner=101 (removed), supply=10, sig=1000 (captured dead!) -> DROP
+    //   id=4: owner=101 (removed), supply=99, sig=9999 (uncaptured) -> DROP
+    bufs.ret_in.data_apps[0u64] = |lr|::DataImplAppRow {
+        id: 1u32,
+        lexical_owner: 201u32,
+        supplying_application: 99u32,
+        conformance_app_sig: 0u64
+    };
+    bufs.ret_in.data_apps[1u64] = |lr|::DataImplAppRow {
+        id: 2u32,
+        lexical_owner: 101u32,
+        supplying_application: 10u32,
+        conformance_app_sig: 1001u64
+    };
+    bufs.ret_in.data_apps[2u64] = |lr|::DataImplAppRow {
+        id: 3u32,
+        lexical_owner: 101u32,
+        supplying_application: 10u32,
+        conformance_app_sig: 1000u64
+    };
+    bufs.ret_in.data_apps[3u64] = |lr|::DataImplAppRow {
+        id: 4u32,
+        lexical_owner: 101u32,
+        supplying_application: 99u32,
+        conformance_app_sig: 9999u64
+    };
+    bufs.ret_in.data_apps_len = 4u64;
+
+    // Applied roots: (arg_owner=7, sig=700).
+    bufs.ret_in.applied_roots[0u64] = |lr|::AppliedRootRow { argument_owner: 7u32, app_sig: 700u64 };
+    bufs.ret_in.applied_roots_len = 1u64;
+
+    // Trait apps:
+    //   id=10: src=101 (rem), sup=100 (rem) -> DROP (both removed)
+    //   id=11: src=101 (rem), sup=201 (live), has_scope=false -> KEEP
+    //   id=12: src=201 (live), sup=200 (live), has_scope=true, (7, 700) matches root -> KEEP
+    //   id=13: src=201 (live), sup=200 (live), has_scope=true, (7, 701) misses root -> DROP
+    bufs.ret_in.trait_apps[0u64] = |lr|::TraitImplAppRow {
+        id: 10u32,
+        source_owner: 101u32,
+        supplying_owner: 100u32,
+        has_scope: false,
+        scope_arg_owner: 0u32,
+        scope_app_sig: 0u64
+    };
+    bufs.ret_in.trait_apps[1u64] = |lr|::TraitImplAppRow {
+        id: 11u32,
+        source_owner: 101u32,
+        supplying_owner: 201u32,
+        has_scope: false,
+        scope_arg_owner: 0u32,
+        scope_app_sig: 0u64
+    };
+    bufs.ret_in.trait_apps[2u64] = |lr|::TraitImplAppRow {
+        id: 12u32,
+        source_owner: 201u32,
+        supplying_owner: 200u32,
+        has_scope: true,
+        scope_arg_owner: 7u32,
+        scope_app_sig: 700u64
+    };
+    bufs.ret_in.trait_apps[3u64] = |lr|::TraitImplAppRow {
+        id: 13u32,
+        source_owner: 201u32,
+        supplying_owner: 200u32,
+        has_scope: true,
+        scope_arg_owner: 7u32,
+        scope_app_sig: 701u64
+    };
+    bufs.ret_in.trait_apps_len = 4u64;
+
+    let rc: u8 = |lr|::lr_retain_live_applications(@bufs.ret_in, @mutable bufs.ret_out);
+    assert_check(rc == |lr|::LR_OK);
+
+    // Sorted captured supplies: [(10, 1001), (50, 5000)].
+    assert_check(bufs.ret_out.captured_supplies_len == 2u64);
+    assert_check(bufs.ret_out.captured_supplies[0u64].supplying_application == 10u32);
+    assert_check(bufs.ret_out.captured_supplies[0u64].conformance_app_sig == 1001u64);
+    assert_check(bufs.ret_out.captured_supplies[1u64].supplying_application == 50u32);
+
+    // Retained data apps: [1, 2].
+    assert_check(bufs.ret_out.retained_data_len == 2u64);
+    assert_check(bufs.ret_out.retained_data_ids[0u64] == 1u32);
+    assert_check(bufs.ret_out.retained_data_ids[1u64] == 2u32);
+
+    // Retained trait apps: [11, 12].
+    assert_check(bufs.ret_out.retained_trait_len == 2u64);
+    assert_check(bufs.ret_out.retained_trait_ids[0u64] == 11u32);
+    assert_check(bufs.ret_out.retained_trait_ids[1u64] == 12u32);
+}
+
+public machine test_live_application_retention_overflow_rejected(
+    bufs: @mutable OccurrencesRetentionTestBufs
+)
+    satisfies OccurrencesRetentionTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.ret_in.parents_len = 0u64;
+    bufs.ret_in.removed_len = 0u64;
+    bufs.ret_in.live_machines_len = 0u64;
+    bufs.ret_in.capture_instances_len = 0u64;
+    bufs.ret_in.captures_len = 65u64;
+    bufs.ret_in.data_apps_len = 0u64;
+    bufs.ret_in.trait_apps_len = 0u64;
+    bufs.ret_in.applied_roots_len = 0u64;
+
+    let rc: u8 = |lr|::lr_retain_live_applications(@bufs.ret_in, @mutable bufs.ret_out);
+    assert_check(rc == |lr|::LR_ERR_OVERFLOW);
+}

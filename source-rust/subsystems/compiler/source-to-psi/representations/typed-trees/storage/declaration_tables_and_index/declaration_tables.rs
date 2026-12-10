@@ -312,25 +312,23 @@ impl TypedTrees {
         &mut self,
         removed: impl Fn(symbols::SymbolHandle) -> bool,
     ) {
-        let mut captured_supplies: Vec<((u32, u32), Vec<&_>)> = Vec::new();
+        let supply_key =
+            |handle: StaticMachineApplicationHandle| (handle.arena_index(), handle.generation());
+        let mut captured_supplies = Vec::new();
         for (_, capture) in self.captured_machine_applications.iter() {
             if capture
                 .declarations
                 .iter()
                 .any(|declaration| self.machine_by_symbol(declaration.instance).is_some())
             {
-                let key = (
-                    capture.supplying_application.arena_index(),
-                    capture.supplying_application.generation(),
-                );
-                match captured_supplies.binary_search_by_key(&key, |&(existing, _)| existing) {
-                    Ok(slot) => captured_supplies[slot]
-                        .1
-                        .push(&capture.conformance_application),
-                    Err(slot) => captured_supplies
-                        .insert(slot, (key, vec![&capture.conformance_application])),
-                }
+                captured_supplies.push((
+                    capture.supplying_application,
+                    &capture.conformance_application,
+                ));
             }
+        }
+        if captured_supplies.len() > 1 {
+            captured_supplies.sort_unstable_by_key(|(supply, _)| supply_key(*supply));
         }
         let owner_removed = |mut owner: symbols::SymbolHandle| {
             while owner.is_valid() {
@@ -345,20 +343,15 @@ impl TypedTrees {
             .data_implementation_applications
             .iter()
             .filter(|(_, selected)| {
-                let key = (
-                    selected.supplying_application.arena_index(),
-                    selected.supplying_application.generation(),
-                );
-                !owner_removed(selected.lexical_owner)
-                    || captured_supplies
-                        .binary_search_by_key(&key, |&(existing, _)| existing)
-                        .ok()
-                        .is_some_and(|slot| {
-                            captured_supplies[slot]
-                                .1
-                                .iter()
-                                .any(|application| **application == selected.application)
-                        })
+                !owner_removed(selected.lexical_owner) || {
+                    let target = supply_key(selected.supplying_application);
+                    let start = captured_supplies
+                        .partition_point(|(supply, _)| supply_key(*supply) < target);
+                    captured_supplies[start..]
+                        .iter()
+                        .take_while(|(supply, _)| *supply == selected.supplying_application)
+                        .any(|(_, application)| **application == selected.application)
+                }
             })
             .map(|(_, selected)| selected.clone())
             .collect::<Vec<_>>();
