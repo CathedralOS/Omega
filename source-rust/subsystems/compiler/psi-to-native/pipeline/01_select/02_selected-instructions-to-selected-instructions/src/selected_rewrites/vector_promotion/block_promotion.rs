@@ -760,6 +760,7 @@ impl<'a> BlockCtx<'a> {
                         inst.kind,
                         SelectedInstructionKind::Load64 { .. }
                             | SelectedInstructionKind::Load32 { .. }
+                            | SelectedInstructionKind::Load16 { .. }
                     ) && inst.operands.len() == 2
                         && is_pure_provenance(&inst.provenance)
                         && let Some(PtrOrigin::External { base, offset }) =
@@ -781,8 +782,10 @@ impl<'a> BlockCtx<'a> {
                             };
                             if matches!(inst.kind, SelectedInstructionKind::Load64 { .. }) {
                                 self.ext_load8_origin.insert(dst, orig);
-                            } else {
+                            } else if matches!(inst.kind, SelectedInstructionKind::Load32 { .. }) {
                                 self.ext_load4_origin.insert(dst, orig);
+                            } else {
+                                self.ext_load2_origin.insert(dst, orig);
                             }
                         }
                     }

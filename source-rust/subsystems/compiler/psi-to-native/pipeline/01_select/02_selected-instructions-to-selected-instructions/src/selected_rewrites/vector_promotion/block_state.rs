@@ -77,6 +77,7 @@ pub(super) struct BlockCtx<'a> {
     pub(super) ext_store_info: HashMap<SelectedInstructionId, ExtStoreInfo>,
     pub(super) ext_load8_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
     pub(super) ext_load4_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
+    pub(super) ext_load2_origin: VregMap<ExtLoad8Origin>,
     pub(super) ext_load_pair_vec:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     pub(super) ext_load_single_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
@@ -174,6 +175,7 @@ pub(super) struct SavedBlockCtxState {
     pub(super) ext_store_info: HashMap<SelectedInstructionId, ExtStoreInfo>,
     pub(super) ext_load8_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
     pub(super) ext_load4_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
+    pub(super) ext_load2_origin: VregMap<ExtLoad8Origin>,
     pub(super) ext_load_pair_vec:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     pub(super) ext_load_single_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
@@ -262,6 +264,7 @@ impl<'a> BlockCtx<'a> {
             ext_store_info: HashMap::new(),
             ext_load8_origin: HashMap::new(),
             ext_load4_origin: HashMap::new(),
+            ext_load2_origin: VregMap::new(),
             ext_load_pair_vec: HashMap::new(),
             ext_load_single_vec: HashMap::new(),
             ext_load16_vec: HashMap::new(),
@@ -301,6 +304,7 @@ impl<'a> BlockCtx<'a> {
             ext_store_info: self.ext_store_info.clone(),
             ext_load8_origin: self.ext_load8_origin.clone(),
             ext_load4_origin: self.ext_load4_origin.clone(),
+            ext_load2_origin: self.ext_load2_origin.clone(),
             ext_load_pair_vec: self.ext_load_pair_vec.clone(),
             ext_load_single_vec: self.ext_load_single_vec.clone(),
             ext_load16_vec: self.ext_load16_vec.clone(),
@@ -335,6 +339,7 @@ impl<'a> BlockCtx<'a> {
         self.ext_store_info = state.ext_store_info;
         self.ext_load8_origin = state.ext_load8_origin;
         self.ext_load4_origin = state.ext_load4_origin;
+        self.ext_load2_origin = state.ext_load2_origin;
         self.ext_load_pair_vec = state.ext_load_pair_vec;
         self.ext_load_single_vec = state.ext_load_single_vec;
         self.ext_load16_vec = state.ext_load16_vec;
@@ -388,6 +393,7 @@ impl<'a> BlockCtx<'a> {
     pub(super) fn invalidate_ext_loads(&mut self) {
         self.ext_load8_origin.clear();
         self.ext_load4_origin.clear();
+        self.ext_load2_origin.clear();
         self.ext_load_pair_vec.clear();
         self.ext_load_single_vec.clear();
         self.ext_load16_vec.clear();
@@ -1391,6 +1397,79 @@ impl<'a> BlockCtx<'a> {
                 prov_for_only_op.unwrap_or_default(),
             )?;
             self.vec_high8_zero.insert(v, false);
+            return Ok((Some(id), v));
+        }
+
+        // 3c. Four contiguous external 16-bit loads in the low 8 bytes + 8 zero bytes
+        //     (e.g. `u16x8::load_low4` / `[src[0], src[1], src[2], src[3], 0, 0, 0, 0]`):
+        //     coalesce directly into a single 8-byte `PackedLoad64ZeroExtend` (`ldr d` / `vmovq`)
+        //     with zero stack stores.
+        let match_gpr16_reg = |bytes: &[SymByte]| -> Option<VirtualRegisterId> {
+            if let [
+                SymByte::GprByte {
+                    vreg: g0,
+                    byte_index: 0,
+                },
+                SymByte::GprByte {
+                    vreg: g1,
+                    byte_index: 1,
+                },
+            ] = bytes
+                && g0 == g1
+            {
+                Some(*g0)
+            } else {
+                None
+            }
+        };
+        if width == 16
+            && slice[8..16].iter().all(|b| matches!(b, SymByte::Const(0)))
+            && let (Some(g0), Some(g1), Some(g2), Some(g3)) = (
+                match_gpr16_reg(&slice[0..2]),
+                match_gpr16_reg(&slice[2..4]),
+                match_gpr16_reg(&slice[4..6]),
+                match_gpr16_reg(&slice[6..8]),
+            )
+            && let (Some(&o0), Some(&o1), Some(&o2), Some(&o3)) = (
+                self.ext_load2_origin.get(&g0),
+                self.ext_load2_origin.get(&g1),
+                self.ext_load2_origin.get(&g2),
+                self.ext_load2_origin.get(&g3),
+            )
+            && o0.base == o1.base
+            && o0.base == o2.base
+            && o0.base == o3.base
+            && o0.offset.checked_add(2) == Some(o1.offset)
+            && o0.offset.checked_add(4) == Some(o2.offset)
+            && o0.offset.checked_add(6) == Some(o3.offset)
+            && packed_mem_offset_supported(
+                self.environment.physical().model().architecture,
+                o0.offset,
+                8,
+            )
+        {
+            if p_pure && let Some(&v) = self.ext_load4_quad_vec.get(&(g0, g1, g2, g3)) {
+                return Ok((None, v));
+            }
+            let (id, v) = self.emit_def_inst(
+                out,
+                SelectedInstructionKind::PackedLoad64ZeroExtend {
+                    byte_offset: o0.offset,
+                },
+                self.packed_keys.load_64,
+                &[o0.base],
+                true,
+                prov_for_only_op.unwrap_or_default(),
+            )?;
+            self.vec_high8_zero.insert(v, true);
+            if p_pure {
+                self.ext_load4_quad_vec.insert((g0, g1, g2, g3), v);
+            }
+            self.folded_ext_load_groups
+                .push(FoldedExtLoadGroup::from_quad(
+                    [o0.inst_id, o1.inst_id, o2.inst_id, o3.inst_id],
+                    id,
+                ));
             return Ok((Some(id), v));
         }
 

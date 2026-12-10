@@ -4450,3 +4450,214 @@ fn signed_narrow_load_promotion_rehomes_result_origin_to_sign_extend() {
         }
     }
 }
+
+#[test]
+fn coalesces_quad_external_load16_and_zeros_to_packed_load64_zero_extend() {
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let load16_key = keys.load16.unwrap();
+        let load16_row = env.constraint(load16_key).unwrap();
+        let store_key = keys.store.unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let mat_key = keys.materialize_i64;
+        let mat_row = env.constraint(mat_key).unwrap();
+        let fa_key = keys.frame_address.unwrap();
+        let fa_row = env.constraint(fa_key).unwrap();
+        let add_key = keys.packed_add_i16x8.unwrap();
+        let add_row = env.constraint(add_key).unwrap();
+        let ret_key = keys.return_unit;
+        let gpr_class = load16_row.operands[0].class;
+        let i64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+
+        let op_from =
+            |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
+                SelectedOperand {
+                    operand: row.operands[idx].operand,
+                    virtual_register: vreg,
+                    access: row.operands[idx].access,
+                    class: row.operands[idx].class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                }
+            };
+
+        let p_src = VirtualRegisterId(0);
+        let p_dst = VirtualRegisterId(1);
+        let r0 = VirtualRegisterId(2);
+        let r1 = VirtualRegisterId(3);
+        let r2 = VirtualRegisterId(4);
+        let r3 = VirtualRegisterId(5);
+        let r_zero = VirtualRegisterId(6);
+        let p_slot = VirtualRegisterId(7);
+        let local_slot = LocalStorageSlotId::Inlined {
+            call_site: 1,
+            slot_index: 1,
+        };
+
+        let vregs: Vec<VirtualRegister> = (0..8u32)
+            .map(|id| VirtualRegister {
+                id: VirtualRegisterId(id),
+                class: gpr_class,
+                scalar_type: i64_ty(),
+                origin: if id < 2 {
+                    VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: id as usize,
+                        source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                    }
+                } else {
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(id),
+                        source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                    }
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            })
+            .collect();
+
+        let mut insts = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::Load16 { byte_offset: 0 },
+                constraint: load16_key,
+                operands: vec![op_from(load16_row, 0, p_src), op_from(load16_row, 1, r0)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: SelectedInstructionKind::Load16 { byte_offset: 2 },
+                constraint: load16_key,
+                operands: vec![op_from(load16_row, 0, p_src), op_from(load16_row, 1, r1)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(4),
+                kind: SelectedInstructionKind::Load16 { byte_offset: 4 },
+                constraint: load16_key,
+                operands: vec![op_from(load16_row, 0, p_src), op_from(load16_row, 1, r2)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(5),
+                kind: SelectedInstructionKind::Load16 { byte_offset: 6 },
+                constraint: load16_key,
+                operands: vec![op_from(load16_row, 0, p_src), op_from(load16_row, 1, r3)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(6),
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0),
+                },
+                constraint: mat_key,
+                operands: vec![op_from(mat_row, 0, r_zero)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(7),
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(local_slot),
+                    byte_offset: 0,
+                },
+                constraint: fa_key,
+                operands: vec![op_from(fa_row, 0, p_slot)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+        for (idx, &(off, reg)) in [
+            (0u32, r0),
+            (2, r1),
+            (4, r2),
+            (6, r3),
+            (8, r_zero),
+            (10, r_zero),
+            (12, r_zero),
+            (14, r_zero),
+        ]
+        .iter()
+        .enumerate()
+        {
+            insts.push(SelectedInstruction {
+                id: SelectedInstructionId(10 + idx as u32),
+                kind: SelectedInstructionKind::Store {
+                    byte_offset: off,
+                    byte_size: 2,
+                },
+                constraint: store_key,
+                operands: vec![op_from(store_row, 0, p_slot), op_from(store_row, 1, reg)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            });
+        }
+        insts.push(SelectedInstruction {
+            id: SelectedInstructionId(20),
+            kind: SelectedInstructionKind::PackedAddI16x8,
+            constraint: add_key,
+            operands: vec![
+                op_from(add_row, 0, p_slot),
+                op_from(add_row, 1, p_slot),
+                op_from(add_row, 2, p_dst),
+            ],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        });
+
+        let mut func = base_function(
+            vec![SelectedLocalStorageSlot {
+                id: local_slot,
+                byte_size: 16,
+                alignment: 8,
+            }],
+            vregs,
+            insts,
+            SelectedInstructionId(30),
+            ret_key,
+        );
+        promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+        let kinds: Vec<&SelectedInstructionKind> =
+            func.blocks[0].instructions.iter().map(|i| &i.kind).collect();
+        assert!(
+            kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset: 0 })),
+            "{target:?}: expected 4x Load16 + zeros to coalesce to PackedLoad64ZeroExtend(0), got {kinds:?}"
+        );
+        assert!(
+            !kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::Load16 { .. })),
+            "{target:?}: expected dead Load16s to be eliminated after coalescing, got {kinds:?}"
+        );
+        assert!(
+            !kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::Store { .. })),
+            "{target:?}: expected zero local stack stores after coalescing, got {kinds:?}"
+        );
+    }
+}

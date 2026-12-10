@@ -1494,14 +1494,17 @@ pub(super) fn hoist_loop_invariants(
                 let mut header_prefix_non_trapping = b == header;
 
                 for mut inst in std::mem::take(&mut function.blocks[b].instructions) {
-                    let prov_ok = is_pure_provenance(&inst.provenance)
-                        || (can_transfer_to_term
-                            && inst.provenance.edges.is_empty()
-                            && inst.provenance.obligations.is_empty());
+                    let pure_alu_hoistable = is_licm_hoistable_kind(&inst.kind);
+                    // Non-trapping pure register-only ops (including Exact* ALU ops whose
+                    // discharged obligations remain accounted for on the source block's
+                    // terminator) can transfer obligations along with work; memory loads
+                    // must still have empty obligations so bounds-guarded loads never hoist.
+                    let prov_ok_for_pure = is_pure_provenance(&inst.provenance)
+                        || (can_transfer_to_term && inst.provenance.edges.is_empty());
+                    let prov_ok = prov_ok_for_pure && inst.provenance.obligations.is_empty();
                     let implicit_uses_ok = inst.implicit_uses.is_empty()
                         || matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. });
-                    let def_and_meta_ok = prov_ok
-                        && implicit_uses_ok
+                    let meta_without_prov_ok = implicit_uses_ok
                         && inst.implicit_defs.is_empty()
                         && inst.clobbers.is_empty()
                         && inst
@@ -1521,14 +1524,17 @@ pub(super) fn hoist_loop_invariants(
                             RegisterOperandAccess::Use => true,
                             RegisterOperandAccess::UseDef => false,
                         });
-                    let common_ok = def_and_meta_ok
-                        && inst.operands.iter().all(|o| match o.access {
-                            RegisterOperandAccess::Use => {
-                                !loop_defs.contains(&o.virtual_register)
-                                    || invariant_header_params.contains_key(&o.virtual_register)
-                            }
-                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef => true,
-                        });
+                    let def_and_meta_ok = prov_ok && meta_without_prov_ok;
+                    let uses_invariant = inst.operands.iter().all(|o| match o.access {
+                        RegisterOperandAccess::Use => {
+                            !loop_defs.contains(&o.virtual_register)
+                                || invariant_header_params.contains_key(&o.virtual_register)
+                        }
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef => true,
+                    });
+                    let common_ok = def_and_meta_ok && uses_invariant;
+                    let pure_common_ok =
+                        pure_alu_hoistable && prov_ok_for_pure && meta_without_prov_ok && uses_invariant;
 
                     let def_vreg = inst
                         .operands
@@ -1567,8 +1573,17 @@ pub(super) fn hoist_loop_invariants(
                         inst.kind,
                         SelectedInstructionKind::AddressOffset { byte_offset }
                             if byte_offset < 4096
+                    ) || matches!(
+                        inst.kind,
+                        SelectedInstructionKind::ExactAddI64Immediate { .. }
+                            | SelectedInstructionKind::WrappingAddI64Immediate { .. }
+                            | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+                            | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
+                            | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                            | SelectedInstructionKind::ShiftRightU64Immediate { .. }
+                            | SelectedInstructionKind::ShiftRightI64Immediate { .. }
                     ) {
-                        // A 1-cycle `add x, base, #imm12` cannot be rematerialized if spilled;
+                        // A 1-cycle immediate op cannot be rematerialized if spilled;
                         // only hoist it when comfortable GPR headroom remains.
                         hoisted_gpr_count + CHEAP_ADDRESS_OFFSET_EXTRA_RESERVE < gpr_pressure_budget
                     } else {
@@ -1603,11 +1618,10 @@ pub(super) fn hoist_loop_invariants(
                         }
                     }
 
-                    if common_ok
+                    if pure_common_ok
                         && (is_ephemeral_vec_gpr || hoisted_scalar_count < MAX_HOISTED_PER_LOOP)
                         && gpr_hoist_allowed
                         && vec_hoist_allowed
-                        && is_licm_hoistable_kind(&inst.kind)
                     {
                         for op in &mut inst.operands {
                             if op.access == RegisterOperandAccess::Use

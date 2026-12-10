@@ -23,8 +23,18 @@ public machine load(source: @[u16; 8]) -> |simd|::Lanes<u16, 8> {
     |simd|::Lanes { values: $source }
 }
 
+public machine load_low4(source: @[u16; 4]) -> |simd|::Lanes<u16, 8> {
+    |simd|::Lanes {
+        values: [source[0], source[1], source[2], source[3], 0u16, 0u16, 0u16, 0u16]
+    }
+}
+
 public machine store(destination: @mutable [u16; 8], value: @|simd|::Lanes<u16, 8>) {
     $destination = value.values;
+}
+
+public machine store_low4(destination: @mutable [u16; 4], value: @|simd|::Lanes<u16, 8>) {
+    $destination = [value.values[0], value.values[1], value.values[2], value.values[3]];
 }
 
 public machine splat(value: u16) -> |simd|::Lanes<u16, 8> {

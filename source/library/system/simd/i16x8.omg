@@ -20,6 +20,10 @@ public machine store(destination: @mutable [i16; 8], value: @|simd|::Lanes<i16, 
     $destination = value.values;
 }
 
+public machine store_low4(destination: @mutable [i16; 4], value: @|simd|::Lanes<i16, 8>) {
+    $destination = [value.values[0], value.values[1], value.values[2], value.values[3]];
+}
+
 public machine wrapping_add(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
     asm { vpaddw values, left.values, right.values }
