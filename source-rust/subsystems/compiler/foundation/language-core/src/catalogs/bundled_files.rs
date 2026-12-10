@@ -189,6 +189,25 @@ impl BuildCompanionFile {
 
     /// Match a package directory name and package-relative path.
     pub fn from_package_path(directory: &std::ffi::OsStr, path: &std::path::Path) -> Option<Self> {
+        if let (Some(dir), Some(rel)) = (directory.to_str(), path.to_str()) {
+            match (dir, rel) {
+                ("core", "sandbox/streams.omg") => return Some(Self::SandboxStreams),
+                ("build", "program.omg") => return Some(Self::BuildProgram),
+                ("build", "filesystem.omg") => return Some(Self::BuildFilesystem),
+                ("core", "sandbox/datagram.omg") => return Some(Self::SandboxDatagram),
+                ("system", "filesystem.omg") => return Some(Self::SystemFilesystem),
+                _ => {
+                    if !rel.contains('\\')
+                        && !rel.contains("//")
+                        && !rel.starts_with("./")
+                        && !rel.contains("/.")
+                        && !rel.ends_with('/')
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
         Self::ALL.into_iter().find(|file| {
             directory == file.package_directory()
                 && path == std::path::Path::new(file.package_relative_path())

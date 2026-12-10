@@ -1153,10 +1153,8 @@ impl CoreVocabularyCatalog {
         matches_source: impl Fn(BundledFile) -> bool,
     ) -> Option<CoreVocabulary> {
         let bundled = BundledFile::from_core_relative_path(file)?;
-        if !matches_source(bundled) {
-            return None;
-        }
-        Self::classify_bundled(bundled, declaration)
+        let vocabulary = Self::classify_bundled(bundled, declaration)?;
+        matches_source(bundled).then_some(vocabulary)
     }
 
     /// Classifies a declaration in a bundled core file already verified by source checks.

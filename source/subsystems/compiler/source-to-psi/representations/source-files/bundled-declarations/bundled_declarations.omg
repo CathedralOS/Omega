@@ -1,0 +1,289 @@
+// Exact library byte & digest recognition for bundled core declarations
+// after source admission establishes toolchain ownership.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations/src/{lib,core_vocabulary,sealed_intrinsics}.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/language-core/bundled_files.omg as bf;
+use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
+use {compiler_foundation}/language-core/sealed_intrinsics.omg as si;
+use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+machine digest_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    reaches none
+{
+    cmp(a, b, 0u64)
+
+    machine cmp(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        reaches none
+        terminates by 32u64 - i
+    {
+        transition {
+            i >= 32u64 -> true,
+            a[i] != b[i] -> false,
+            _ -> cmp(a, b, i + 1u64)
+        }
+    }
+}
+
+// Recognize an admitted core source by its package-relative path and exact bundled bytes.
+// Callers must first verify toolchain origin and that the file belongs to no admitted package graph.
+public machine recognize_core_file(
+    relative_path: @[u8],
+    source: @[u8],
+    expected_bytes: @[u8]
+) -> |bf|::BundledFileResult
+    reaches none
+{
+    let matched: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(relative_path);
+    match matched.found && bytes_eq(source, expected_bytes) {
+        true -> matched,
+        _ -> |bf|::BundledFileResult { found: false, file: 0u8 }
+    }
+}
+
+// Recognize an admitted core source by its package-relative path, byte length,
+// and exact BLAKE3 `source_content_digest`.
+public machine recognize_core_file_by_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    relative_path: @[u8],
+    source: @[u8],
+    expected_len: u64,
+    expected_digest: [u8; 32]
+) -> |bf|::BundledFileResult
+    terminates?
+{
+    let matched: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(relative_path);
+    match matched.found && source.length == expected_len {
+        true ->
+            match digest_eq(|sp|::source_content_digest(enc, source), expected_digest) {
+                true -> matched,
+                _ -> |bf|::BundledFileResult { found: false, file: 0u8 }
+            },
+        _ -> |bf|::BundledFileResult { found: false, file: 0u8 }
+    }
+}
+
+// --- CoreVocabularyCatalog --------------------------------------------------
+
+// Classifies a declaration site against the core vocabulary catalog, checking the
+// catalog BEFORE comparing full source bytes so ordinary declarations skip byte comparison.
+public machine classify_core_vocabulary(
+    file: @[u8],
+    declaration: @[u8],
+    source: @[u8],
+    expected_bytes: @[u8]
+) -> |cv|::CoreVocabularyResult
+    reaches none
+{
+    let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
+    match bf_res.found {
+        true -> {
+            let cv_res: |cv|::CoreVocabularyResult = |cv|::core_vocabulary_classify_bundled(bf_res.file, declaration);
+            match cv_res.found && bytes_eq(source, expected_bytes) {
+                true -> cv_res,
+                _ -> |cv|::CoreVocabularyResult { found: false, vocab: |cv|::core_vocabulary_new(0u8, 0u8) }
+            }
+        },
+        _ -> |cv|::CoreVocabularyResult { found: false, vocab: |cv|::core_vocabulary_new(0u8, 0u8) }
+    }
+}
+
+public machine classify_core_vocabulary_by_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    file: @[u8],
+    declaration: @[u8],
+    source: @[u8],
+    expected_len: u64,
+    expected_digest: [u8; 32]
+) -> |cv|::CoreVocabularyResult
+    terminates?
+{
+    let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
+    match bf_res.found {
+        true -> {
+            let cv_res: |cv|::CoreVocabularyResult = |cv|::core_vocabulary_classify_bundled(bf_res.file, declaration);
+            match cv_res.found && source.length == expected_len {
+                true ->
+                    match digest_eq(|sp|::source_content_digest(enc, source), expected_digest) {
+                        true -> cv_res,
+                        _ -> |cv|::CoreVocabularyResult { found: false, vocab: |cv|::core_vocabulary_new(0u8, 0u8) }
+                    },
+                _ -> |cv|::CoreVocabularyResult { found: false, vocab: |cv|::core_vocabulary_new(0u8, 0u8) }
+            }
+        },
+        _ -> |cv|::CoreVocabularyResult { found: false, vocab: |cv|::core_vocabulary_new(0u8, 0u8) }
+    }
+}
+
+public machine classify_core_source(
+    file: @[u8],
+    source: @[u8],
+    expected_bytes: @[u8]
+) -> |cv|::CoreSourceResult
+    reaches none
+{
+    let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
+    match bf_res.found {
+        true -> {
+            let cs_res: |cv|::CoreSourceResult = |cv|::core_source_bundled(bf_res.file);
+            match cs_res.found && bytes_eq(source, expected_bytes) {
+                true -> cs_res,
+                _ -> |cv|::CoreSourceResult { found: false, source: 0u8 }
+            }
+        },
+        _ -> |cv|::CoreSourceResult { found: false, source: 0u8 }
+    }
+}
+
+// --- SealedIntrinsicCatalog -------------------------------------------------
+
+// Classifies a declaration site against the sealed intrinsic catalog, checking the
+// catalog BEFORE comparing full source bytes.
+public machine classify_sealed_intrinsic(
+    file: @[u8],
+    declaration: @[u8],
+    source: @[u8],
+    expected_bytes: @[u8]
+) -> |si|::SealedIntrinsicResult
+    reaches none
+{
+    let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
+    match bf_res.found {
+        true -> {
+            let si_res: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(bf_res.file, declaration);
+            match si_res.found && bytes_eq(source, expected_bytes) {
+                true -> si_res,
+                _ -> |si|::SealedIntrinsicResult {
+                        found: false,
+                        intrinsic: |si|::sealed_intrinsic_new(0u8, 0u8, 0u8)
+                    }
+            }
+        },
+        _ -> |si|::SealedIntrinsicResult {
+                found: false,
+                intrinsic: |si|::sealed_intrinsic_new(0u8, 0u8, 0u8)
+            }
+    }
+}
+
+public machine classify_sealed_intrinsic_by_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    file: @[u8],
+    declaration: @[u8],
+    source: @[u8],
+    expected_len: u64,
+    expected_digest: [u8; 32]
+) -> |si|::SealedIntrinsicResult
+    terminates?
+{
+    let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
+    match bf_res.found {
+        true -> {
+            let si_res: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(bf_res.file, declaration);
+            match si_res.found && source.length == expected_len {
+                true ->
+                    match digest_eq(|sp|::source_content_digest(enc, source), expected_digest) {
+                        true -> si_res,
+                        _ -> |si|::SealedIntrinsicResult {
+                                found: false,
+                                intrinsic: |si|::sealed_intrinsic_new(0u8, 0u8, 0u8)
+                            }
+                    },
+                _ -> |si|::SealedIntrinsicResult {
+                        found: false,
+                        intrinsic: |si|::sealed_intrinsic_new(0u8, 0u8, 0u8)
+                    }
+            }
+        },
+        _ -> |si|::SealedIntrinsicResult {
+                found: false,
+                intrinsic: |si|::sealed_intrinsic_new(0u8, 0u8, 0u8)
+            }
+    }
+}
+
+// --- Named source coordinates -----------------------------------------------
+
+public machine float_operations_path(
+) -> @[u8]
+    reaches none
+{
+    "float/float_operations.omg"
+}
+
+public const HOSTED_EXIT_COORD_COUNT: u64 = 3u64;
+
+public machine hosted_process_exit_file(
+    index: u64
+) -> @[u8]
+    reaches none
+{
+    match index {
+        0u64 -> "process/process_exit_native.omg",
+        1u64 -> "process/process_exit.omg",
+        2u64 -> "types/never.omg",
+        _ -> ""
+    }
+}
+
+public machine hosted_process_exit_declaration(
+    index: u64
+) -> @[u8]
+    reaches none
+{
+    match index {
+        0u64 -> "ProcessExitPrimitive",
+        1u64 -> "ProcessExit",
+        2u64 -> "Never",
+        _ -> ""
+    }
+}
+
+public machine hosted_process_exit_bundled_file(
+    index: u64
+) -> |bf|::BundledFileResult
+    reaches none
+{
+    match index {
+        0u64 -> |bf|::BundledFileResult { found: true, file: |bf|::BF_CORE_PROCESS_EXIT_NATIVE },
+        1u64 -> |bf|::BundledFileResult { found: true, file: |bf|::BF_CORE_PROCESS_EXIT },
+        2u64 -> |bf|::BundledFileResult { found: true, file: |bf|::BF_CORE_NEVER },
+        _ -> |bf|::BundledFileResult { found: false, file: 0u8 }
+    }
+}

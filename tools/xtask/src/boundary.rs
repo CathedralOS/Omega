@@ -1608,6 +1608,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "source_admission",
     ),
     (
+        "source/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations",
+        "bundled_declarations",
+    ),
+    (
         "source/subsystems/compiler/psi-to-native",
         "compiler_psi_to_native",
     ),

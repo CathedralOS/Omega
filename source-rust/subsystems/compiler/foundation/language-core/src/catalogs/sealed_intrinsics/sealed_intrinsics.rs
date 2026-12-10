@@ -1241,10 +1241,8 @@ impl SealedIntrinsicCatalog {
         matches_source: impl Fn(BundledFile) -> bool,
     ) -> Option<SealedIntrinsic> {
         let bundled = BundledFile::from_core_relative_path(file)?;
-        if !matches_source(bundled) {
-            return None;
-        }
-        Self::classify_bundled(bundled, declaration)
+        let intrinsic = Self::classify_bundled(bundled, declaration)?;
+        matches_source(bundled).then_some(intrinsic)
     }
 
     /// Returns the intrinsic for an already verified bundled core file and declaration.

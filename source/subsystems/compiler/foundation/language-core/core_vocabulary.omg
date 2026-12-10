@@ -1,0 +1,938 @@
+// 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/core_vocabulary/core_vocabulary.rs`.
+// Bundled core declarations that checking recognizes by identity (services, tokens, domains, primitives).
+
+use language-core/bundled_files.omg as bf;
+
+// --- CoreVocabulary primary tags --------------------------------------------
+
+public const CV_CONTENT: u8 = 0u8;
+public const CV_INTERVAL_SET: u8 = 1u8;
+public const CV_COUNTED_QUANTITY: u8 = 2u8;
+public const CV_PROOF_NATURAL: u8 = 3u8;
+public const CV_NATURAL_FUEL_BOUND: u8 = 4u8;
+public const CV_NATURAL_FUEL_GUARD: u8 = 5u8;
+public const CV_NATURAL_FUEL_EXHAUSTED: u8 = 6u8;
+public const CV_NATURAL_FUEL_STEP: u8 = 7u8;
+public const CV_NATURAL_SUB_SELF: u8 = 8u8;
+public const CV_NATURAL_FUEL_INDUCTION_EXHAUSTED: u8 = 9u8;
+public const CV_NATURAL_FUEL_INDUCTION_STEP: u8 = 10u8;
+public const CV_NEVER: u8 = 11u8;
+public const CV_WRAPPING_POLICY: u8 = 12u8;
+public const CV_SATURATING_POLICY: u8 = 13u8;
+public const CV_TRAPPING_POLICY: u8 = 14u8;
+public const CV_FLOAT_MEANING: u8 = 15u8;
+public const CV_FLOAT_FORMAT: u8 = 16u8;
+public const CV_FLOAT_CLASS: u8 = 17u8;
+public const CV_FLOAT_BINARY32: u8 = 18u8;
+public const CV_FLOAT_BINARY64: u8 = 19u8;
+public const CV_OPAQUE_REPRESENTATION: u8 = 20u8;
+public const CV_PRIVATE_CALLBACK_SLOT: u8 = 21u8;
+public const CV_ACCESS_CUSTODY: u8 = 22u8;
+public const CV_FIXED_LAYOUT_PLAN: u8 = 23u8;
+public const CV_MACHINE_CONTROL_SERVICE: u8 = 24u8;
+public const CV_PORT_IO_SERVICE: u8 = 25u8;
+public const CV_INTERRUPT_CONTROL_SERVICE: u8 = 26u8;
+public const CV_INTERRUPT_ENTRY_SERVICE: u8 = 27u8;
+public const CV_ROOT_MEMORY_ACCESS_SERVICE: u8 = 28u8;
+public const CV_STANDARD_INPUT_SERVICE: u8 = 29u8;
+public const CV_STANDARD_OUTPUT_SERVICE: u8 = 30u8;
+public const CV_STANDARD_ERROR_SERVICE: u8 = 31u8;
+public const CV_PROCESS_ARGUMENTS_SERVICE: u8 = 32u8;
+public const CV_PROCESS_EXIT_SERVICE: u8 = 33u8;
+public const CV_WAIT_WAKE_SERVICE: u8 = 34u8;
+public const CV_NETWORK_SERVICE: u8 = 35u8;
+public const CV_UNSAFE_SERVICE: u8 = 36u8;
+public const CV_UNSAFE_ATOM: u8 = 37u8;
+public const CV_NATIVE_IMAGE_LOAD_SERVICE: u8 = 38u8;
+public const CV_FILESYSTEM_SERVICE: u8 = 39u8;
+public const CV_SEGMENT_SELECTOR: u8 = 40u8;
+public const CV_TASK_REGISTER: u8 = 41u8;
+public const CV_INTERRUPT_ACK: u8 = 42u8;
+public const CV_INTERRUPT_ACK_PENDING: u8 = 43u8;
+public const CV_INTERRUPT_ACK_COMPLETION: u8 = 44u8;
+public const CV_INTERRUPT_ACK_COMPLETION_COMPLETE: u8 = 45u8;
+public const CV_STATIC_INTERRUPT_COMPLETION_PERMIT: u8 = 46u8;
+public const CV_REFLECTION: u8 = 47u8;
+public const CV_ACCESS_POLICY: u8 = 48u8;
+public const CV_ACCESS_POLICY_PLAN: u8 = 49u8;
+public const CV_ACCESS_PLAN: u8 = 50u8;
+public const CV_EXTENT: u8 = 51u8;
+public const CV_EXTENT_DOMAIN: u8 = 52u8;
+public const CV_PROGRAM_STORAGE_ENTRY: u8 = 53u8;
+public const CV_RUN: u8 = 54u8;
+public const CV_FIXED_VEC: u8 = 55u8;
+public const CV_ASSEMBLY_EFFECT: u8 = 56u8;
+public const CV_EXTERNAL_BINDING: u8 = 57u8;
+public const CV_INTEGER_CARRIER: u8 = 58u8;
+public const CV_INTEGER_MATH: u8 = 59u8;
+
+// --- Sub-variant codes ------------------------------------------------------
+
+public const UNSAFE_RAW_MEMORY_READ: u8 = 0u8;
+public const UNSAFE_RAW_MEMORY_WRITE: u8 = 1u8;
+public const UNSAFE_BORROW_MUTABILITY_UPGRADE: u8 = 2u8;
+public const UNSAFE_FOREIGN_CODE_EXECUTION: u8 = 3u8;
+
+public const NET_SVC_NETWORK: u8 = 0u8;
+public const NET_SVC_RESOLVE_NAME: u8 = 1u8;
+public const NET_SVC_INITIATE_CONTACT: u8 = 2u8;
+public const NET_SVC_SERVE: u8 = 3u8;
+public const NET_SVC_SEND: u8 = 4u8;
+public const NET_SVC_RECEIVE: u8 = 5u8;
+public const NET_SVC_COUNT: u64 = 6u64;
+
+public const FS_SVC_CONTENT_READ: u8 = 0u8;
+public const FS_SVC_CONTENT_WRITE: u8 = 1u8;
+public const FS_SVC_METADATA_QUERY: u8 = 2u8;
+public const FS_SVC_METADATA_MUTATION: u8 = 3u8;
+public const FS_SVC_DIRECTORY_ENUMERATION: u8 = 4u8;
+public const FS_SVC_NAMESPACE_MUTATION: u8 = 5u8;
+public const FS_SVC_COUNT: u64 = 6u64;
+
+public const INT_CARRIER_QUERY: u8 = 0u8;
+public const INT_CARRIER_CARRIER: u8 = 1u8;
+public const INT_CARRIER_BOUNDS_QUERY: u8 = 2u8;
+public const INT_CARRIER_BOUNDS: u8 = 3u8;
+
+public const INT_MATH_QUOTIENT: u8 = 0u8;
+public const INT_MATH_REMAINDER: u8 = 1u8;
+
+public const ASM_EFF_PORT_WRITTEN: u8 = 0u8;
+public const ASM_EFF_MODEL_SPECIFIC_WRITTEN: u8 = 1u8;
+public const ASM_EFF_ATOMIC_RELEASE_WRITTEN: u8 = 2u8;
+
+public const EXT_BIND_FUNCTION_FIELD: u8 = 0u8;
+public const EXT_BIND_FOREIGN: u8 = 1u8;
+public const EXT_BIND_DLL_IMPORT: u8 = 2u8;
+public const EXT_BIND_FOREIGN_EXPORT: u8 = 3u8;
+
+public const EXTENT_DOM_VACANT: u8 = 0u8;
+public const EXTENT_DOM_RESIDENT: u8 = 1u8;
+public const EXTENT_DOM_GRANTED: u8 = 2u8;
+
+public const REFL_SCHEMA: u8 = 0u8;
+public const REFL_FIELDS: u8 = 1u8;
+public const REFL_FIELD_COLLECTION: u8 = 2u8;
+public const REFL_CALLABLE: u8 = 3u8;
+public const REFL_FIELD: u8 = 4u8;
+public const REFL_CASE_OF: u8 = 5u8;
+public const REFL_PARAMETER: u8 = 6u8;
+public const REFL_CALLABLE_INFO: u8 = 7u8;
+public const REFL_TYPE_SCHEMA: u8 = 8u8;
+public const REFL_CASE_INFO: u8 = 9u8;
+public const REFL_FIELD_INFO: u8 = 10u8;
+public const REFL_PARAMETER_INFO: u8 = 11u8;
+public const REFL_VISIT_RUNTIME_FIELDS: u8 = 12u8;
+public const REFL_VISIT_RUNTIME_FIELDS_MUT: u8 = 13u8;
+public const REFL_INSPECT_RECORD_FIELDS: u8 = 14u8;
+public const REFL_VISIT_ACTIVE_FIELDS: u8 = 15u8;
+public const REFL_VISIT_ACTIVE_FIELDS_MUT: u8 = 16u8;
+
+public const SEG_SEL_RELOAD_CODE: u8 = 0u8;
+public const SEG_SEL_READ_CODE: u8 = 1u8;
+public const SEG_SEL_RELOAD_DATA: u8 = 2u8;
+public const SEG_SEL_READ_DATA: u8 = 3u8;
+public const SEG_SEL_READ_EXTRA: u8 = 4u8;
+public const SEG_SEL_READ_STACK: u8 = 5u8;
+public const SEG_SEL_READ_FS: u8 = 6u8;
+public const SEG_SEL_READ_GS: u8 = 7u8;
+
+public const TASK_REG_ACTIVATE: u8 = 0u8;
+public const TASK_REG_READ: u8 = 1u8;
+
+// --- CoreSource -------------------------------------------------------------
+
+public const CS_ACTIVATION: u8 = 0u8;
+public const CS_CONTENT: u8 = 1u8;
+public const CS_ATOMIC: u8 = 2u8;
+public const CS_RELATION: u8 = 3u8;
+public const CS_FLOAT_OPERATIONS: u8 = 4u8;
+public const CS_FLOAT_FORMAT: u8 = 5u8;
+public const CS_FLOAT_MEANING: u8 = 6u8;
+public const CS_LAYOUT: u8 = 7u8;
+public const CS_RUN: u8 = 8u8;
+public const CS_CODE_LAYOUT: u8 = 9u8;
+public const CS_FOUNDATION: u8 = 10u8;
+
+// --- Records ----------------------------------------------------------------
+
+public data CoreVocabulary [copy] {
+    tag: u8;
+    sub: u8;
+}
+
+public data CoreVocabularyResult [copy] {
+    found: bool;
+    vocab: CoreVocabulary;
+}
+
+public data CoreSourceResult [copy] {
+    found: bool;
+    source: u8;
+}
+
+public data BundledDeclarationCoord [copy] {
+    found: bool;
+    bundled_file: u8;
+}
+
+// --- Helpers ----------------------------------------------------------------
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+public machine core_vocabulary_new(
+    tag: u8,
+    sub: u8
+) -> CoreVocabulary
+    reaches none
+{
+    CoreVocabulary { tag: tag, sub: sub }
+}
+
+public machine core_vocabulary_eq(
+    a: CoreVocabulary,
+    b: CoreVocabulary
+) -> bool
+    reaches none
+{
+    a.tag == b.tag && a.sub == b.sub
+}
+
+public machine core_vocabulary_is_natural_fuel_lemma(
+    v: CoreVocabulary
+) -> bool
+    reaches none
+{
+    v.tag == CV_NATURAL_FUEL_BOUND || v.tag == CV_NATURAL_FUEL_GUARD || v.tag == CV_NATURAL_FUEL_EXHAUSTED || v.tag == CV_NATURAL_FUEL_STEP || v.tag == CV_NATURAL_SUB_SELF
+        || v.tag == CV_NATURAL_FUEL_INDUCTION_EXHAUSTED || v.tag == CV_NATURAL_FUEL_INDUCTION_STEP
+}
+
+public machine extent_domain_name(
+    dom: u8
+) -> @[u8]
+    reaches none
+{
+    match dom {
+        0u8 -> "Vacant",
+        1u8 -> "Resident",
+        2u8 -> "Granted",
+        _ -> ""
+    }
+}
+
+public machine core_vocabulary_is_extent_domain_named(
+    v: CoreVocabulary,
+    name: @[u8]
+) -> bool
+    reaches none
+{
+    match v.tag == CV_EXTENT_DOMAIN {
+        true -> v.sub <= EXTENT_DOM_GRANTED && bytes_eq(extent_domain_name(v.sub), name),
+        _ -> false
+    }
+}
+
+public machine reflection_is_declaration_query(
+    decl: u8
+) -> bool
+    reaches none
+{
+    decl == REFL_SCHEMA || decl == REFL_FIELDS || decl == REFL_CALLABLE || decl == REFL_FIELD || decl == REFL_CASE_OF || decl == REFL_PARAMETER
+}
+
+public machine unsafe_atom_name(
+    atom: u8
+) -> @[u8]
+    reaches none
+{
+    match atom {
+        0u8 -> "RawMemoryRead",
+        1u8 -> "RawMemoryWrite",
+        2u8 -> "BorrowMutabilityUpgrade",
+        3u8 -> "ForeignCodeExecution",
+        _ -> ""
+    }
+}
+
+// --- CoreSource lookups -----------------------------------------------------
+
+public machine core_source_file(
+    src: u8
+) -> @[u8]
+    reaches none
+{
+    match src {
+        0u8 -> "concurrency/activation.omg",
+        1u8 -> "memory/content.omg",
+        2u8 -> "concurrency/atomic.omg",
+        3u8 -> "proof/relation.omg",
+        4u8 -> "float/float_operations.omg",
+        5u8 -> "float/float_format.omg",
+        6u8 -> "float/float_meaning.omg",
+        7u8 -> "memory/layout.omg",
+        8u8 -> "memory/run.omg",
+        9u8 -> "hardware/code_layout.omg",
+        10u8 -> "proof/foundation.omg",
+        _ -> ""
+    }
+}
+
+public machine core_source_from_file(
+    file: @[u8]
+) -> CoreSourceResult
+    reaches none
+{
+    transition {
+        bytes_eq(file, "concurrency/activation.omg") -> CoreSourceResult { found: true, source: CS_ACTIVATION },
+        bytes_eq(file, "concurrency/atomic.omg") -> CoreSourceResult { found: true, source: CS_ATOMIC },
+        bytes_eq(file, "memory/content.omg") -> CoreSourceResult { found: true, source: CS_CONTENT },
+        bytes_eq(file, "proof/relation.omg") -> CoreSourceResult { found: true, source: CS_RELATION },
+        bytes_eq(file, "float/float_operations.omg") -> CoreSourceResult { found: true, source: CS_FLOAT_OPERATIONS },
+        bytes_eq(file, "float/float_format.omg") -> CoreSourceResult { found: true, source: CS_FLOAT_FORMAT },
+        bytes_eq(file, "float/float_meaning.omg") -> CoreSourceResult { found: true, source: CS_FLOAT_MEANING },
+        bytes_eq(file, "proof/foundation.omg") -> CoreSourceResult { found: true, source: CS_FOUNDATION },
+        bytes_eq(file, "memory/layout.omg") -> CoreSourceResult { found: true, source: CS_LAYOUT },
+        bytes_eq(file, "memory/run.omg") -> CoreSourceResult { found: true, source: CS_RUN },
+        bytes_eq(file, "hardware/code_layout.omg") -> CoreSourceResult { found: true, source: CS_CODE_LAYOUT },
+        _ -> CoreSourceResult { found: false, source: 0u8 }
+    }
+}
+
+public machine core_source_bundled(
+    bundled_file: u8
+) -> CoreSourceResult
+    reaches none
+{
+    match bundled_file {
+        1u8 -> CoreSourceResult { found: true, source: CS_ACTIVATION },
+        5u8 -> CoreSourceResult { found: true, source: CS_ATOMIC },
+        9u8 -> CoreSourceResult { found: true, source: CS_CONTENT },
+        36u8 -> CoreSourceResult { found: true, source: CS_RELATION },
+        18u8 -> CoreSourceResult { found: true, source: CS_FLOAT_OPERATIONS },
+        16u8 -> CoreSourceResult { found: true, source: CS_FLOAT_FORMAT },
+        17u8 -> CoreSourceResult { found: true, source: CS_FLOAT_MEANING },
+        19u8 -> CoreSourceResult { found: true, source: CS_FOUNDATION },
+        23u8 -> CoreSourceResult { found: true, source: CS_LAYOUT },
+        39u8 -> CoreSourceResult { found: true, source: CS_RUN },
+        7u8 -> CoreSourceResult { found: true, source: CS_CODE_LAYOUT },
+        _ -> CoreSourceResult { found: false, source: 0u8 }
+    }
+}
+
+// --- CoreVocabularyCatalog::classify_bundled (O(1) file-indexed dispatch) ---
+
+machine found_cv(
+    tag: u8,
+    sub: u8
+) -> CoreVocabularyResult
+    reaches none
+{
+    CoreVocabularyResult { found: true, vocab: CoreVocabulary { tag: tag, sub: sub } }
+}
+
+machine none_cv(
+) -> CoreVocabularyResult
+    reaches none
+{
+    CoreVocabularyResult { found: false, vocab: CoreVocabulary { tag: 0u8, sub: 0u8 } }
+}
+
+public machine core_vocabulary_classify_bundled(
+    bundled_file: u8,
+    declaration: @[u8]
+) -> CoreVocabularyResult
+    reaches none
+{
+    transition bundled_file {
+        // BF_CORE_ASSEMBLY (2)
+        2u8 -> {
+            transition {
+                bytes_eq(declaration, "InterruptControl") -> found_cv(CV_INTERRUPT_CONTROL_SERVICE, 0u8),
+                bytes_eq(declaration, "RootMemoryAccess") -> found_cv(CV_ROOT_MEMORY_ACCESS_SERVICE, 0u8),
+                bytes_eq(declaration, "MachineControl") -> found_cv(CV_MACHINE_CONTROL_SERVICE, 0u8),
+                bytes_eq(declaration, "PortIo") -> found_cv(CV_PORT_IO_SERVICE, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_ASSEMBLY_MODEL (3)
+        3u8 -> {
+            transition {
+                bytes_eq(declaration, "port_written") -> found_cv(CV_ASSEMBLY_EFFECT, ASM_EFF_PORT_WRITTEN),
+                bytes_eq(declaration, "model_specific_written") -> found_cv(CV_ASSEMBLY_EFFECT, ASM_EFF_MODEL_SPECIFIC_WRITTEN),
+                bytes_eq(declaration, "atomic_release_written") -> found_cv(CV_ASSEMBLY_EFFECT, ASM_EFF_ATOMIC_RELEASE_WRITTEN),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_CODE_SEGMENT (8)
+        8u8 -> {
+            transition {
+                bytes_eq(declaration, "reload_code_segment") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_RELOAD_CODE),
+                bytes_eq(declaration, "read_code_selector") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_READ_CODE),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_CONTENT (9)
+        9u8 -> {
+            transition {
+                bytes_eq(declaration, "Content") -> found_cv(CV_CONTENT, 0u8),
+                bytes_eq(declaration, "IntervalSet") -> found_cv(CV_INTERVAL_SET, 0u8),
+                bytes_eq(declaration, "CountedQuantity") -> found_cv(CV_COUNTED_QUANTITY, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_DATA_SEGMENT (10)
+        10u8 -> {
+            transition {
+                bytes_eq(declaration, "reload_data_segments") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_RELOAD_DATA),
+                bytes_eq(declaration, "read_data_selector") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_READ_DATA),
+                bytes_eq(declaration, "read_extra_selector") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_READ_EXTRA),
+                bytes_eq(declaration, "read_stack_selector") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_READ_STACK),
+                bytes_eq(declaration, "read_fs_selector") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_READ_FS),
+                bytes_eq(declaration, "read_gs_selector") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_READ_GS),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_EXTENT (12)
+        12u8 -> {
+            transition {
+                bytes_eq(declaration, "Extent") -> found_cv(CV_EXTENT, 0u8),
+                bytes_eq(declaration, "Extent::Vacant") -> found_cv(CV_EXTENT_DOMAIN, EXTENT_DOM_VACANT),
+                bytes_eq(declaration, "Extent::Resident") -> found_cv(CV_EXTENT_DOMAIN, EXTENT_DOM_RESIDENT),
+                bytes_eq(declaration, "Extent::Granted") -> found_cv(CV_EXTENT_DOMAIN, EXTENT_DOM_GRANTED),
+                bytes_eq(declaration, "ProgramStorageEntry") -> found_cv(CV_PROGRAM_STORAGE_ENTRY, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_EXTERNAL_BINDING (13)
+        13u8 -> {
+            transition {
+                bytes_eq(declaration, "FunctionFieldBinding") -> found_cv(CV_EXTERNAL_BINDING, EXT_BIND_FUNCTION_FIELD),
+                bytes_eq(declaration, "ForeignBinding") -> found_cv(CV_EXTERNAL_BINDING, EXT_BIND_FOREIGN),
+                bytes_eq(declaration, "DllImport") -> found_cv(CV_EXTERNAL_BINDING, EXT_BIND_DLL_IMPORT),
+                bytes_eq(declaration, "ForeignExport") -> found_cv(CV_EXTERNAL_BINDING, EXT_BIND_FOREIGN_EXPORT),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_FILESYSTEM_AUTHORITY (14)
+        14u8 -> {
+            transition {
+                bytes_eq(declaration, "FilesystemContentRead") -> found_cv(CV_FILESYSTEM_SERVICE, FS_SVC_CONTENT_READ),
+                bytes_eq(declaration, "FilesystemContentWrite") -> found_cv(CV_FILESYSTEM_SERVICE, FS_SVC_CONTENT_WRITE),
+                bytes_eq(declaration, "FilesystemMetadataQuery") -> found_cv(CV_FILESYSTEM_SERVICE, FS_SVC_METADATA_QUERY),
+                bytes_eq(declaration, "FilesystemMetadataMutation") -> found_cv(CV_FILESYSTEM_SERVICE, FS_SVC_METADATA_MUTATION),
+                bytes_eq(declaration, "DirectoryEnumeration") -> found_cv(CV_FILESYSTEM_SERVICE, FS_SVC_DIRECTORY_ENUMERATION),
+                bytes_eq(declaration, "FilesystemNamespaceMutation") -> found_cv(CV_FILESYSTEM_SERVICE, FS_SVC_NAMESPACE_MUTATION),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_FIXED_VEC (15)
+        15u8 -> {
+            transition {
+                bytes_eq(declaration, "FixedVec") -> found_cv(CV_FIXED_VEC, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_FLOAT_FORMAT (16)
+        16u8 -> {
+            transition {
+                bytes_eq(declaration, "FloatFormat") -> found_cv(CV_FLOAT_FORMAT, 0u8),
+                bytes_eq(declaration, "FloatFormat::BINARY32") -> found_cv(CV_FLOAT_BINARY32, 0u8),
+                bytes_eq(declaration, "FloatFormat::BINARY64") -> found_cv(CV_FLOAT_BINARY64, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_FLOAT_MEANING (17)
+        17u8 -> {
+            transition {
+                bytes_eq(declaration, "FloatMeaning") -> found_cv(CV_FLOAT_MEANING, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_FLOAT_OPERATIONS (18)
+        18u8 -> {
+            transition {
+                bytes_eq(declaration, "FloatClass") -> found_cv(CV_FLOAT_CLASS, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_INTEGER (21)
+        21u8 -> {
+            transition {
+                bytes_eq(declaration, "carrier") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_QUERY),
+                bytes_eq(declaration, "Carrier") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_CARRIER),
+                bytes_eq(declaration, "bounds") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_BOUNDS_QUERY),
+                bytes_eq(declaration, "Bounds") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_BOUNDS),
+                bytes_eq(declaration, "quotient") -> found_cv(CV_INTEGER_MATH, INT_MATH_QUOTIENT),
+                bytes_eq(declaration, "remainder") -> found_cv(CV_INTEGER_MATH, INT_MATH_REMAINDER),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_INTERRUPT (22)
+        22u8 -> {
+            transition {
+                bytes_eq(declaration, "InterruptEntry") -> found_cv(CV_INTERRUPT_ENTRY_SERVICE, 0u8),
+                bytes_eq(declaration, "InterruptAcknowledgement") -> found_cv(CV_INTERRUPT_ACK, 0u8),
+                bytes_eq(declaration, "InterruptAcknowledgement::Pending") -> found_cv(CV_INTERRUPT_ACK_PENDING, 0u8),
+                bytes_eq(declaration, "InterruptAcknowledgementCompletion") -> found_cv(CV_INTERRUPT_ACK_COMPLETION, 0u8),
+                bytes_eq(declaration, "InterruptAcknowledgementCompletion::complete") -> found_cv(CV_INTERRUPT_ACK_COMPLETION_COMPLETE, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_LAYOUT (23)
+        23u8 -> {
+            transition {
+                bytes_eq(declaration, "PrivateCallbackSlot") -> found_cv(CV_PRIVATE_CALLBACK_SLOT, 0u8),
+                bytes_eq(declaration, "AccessCustody") -> found_cv(CV_ACCESS_CUSTODY, 0u8),
+                bytes_eq(declaration, "FixedLayout::plan") -> found_cv(CV_FIXED_LAYOUT_PLAN, 0u8),
+                bytes_eq(declaration, "AccessPolicy") -> found_cv(CV_ACCESS_POLICY, 0u8),
+                bytes_eq(declaration, "AccessPolicy::plan") -> found_cv(CV_ACCESS_POLICY_PLAN, 0u8),
+                bytes_eq(declaration, "AccessPlan") -> found_cv(CV_ACCESS_PLAN, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_NAT (24)
+        24u8 -> {
+            transition {
+                bytes_eq(declaration, "Nat") -> found_cv(CV_PROOF_NATURAL, 0u8),
+                bytes_eq(declaration, "succ_of_sub_between") -> found_cv(CV_NATURAL_FUEL_BOUND, 0u8),
+                bytes_eq(declaration, "not_succ_le_self") -> found_cv(CV_NATURAL_FUEL_GUARD, 0u8),
+                bytes_eq(declaration, "not_succ_le_zero") -> found_cv(CV_NATURAL_FUEL_EXHAUSTED, 0u8),
+                bytes_eq(declaration, "le_of_succ_le_succ") -> found_cv(CV_NATURAL_FUEL_STEP, 0u8),
+                bytes_eq(declaration, "sub_self") -> found_cv(CV_NATURAL_SUB_SELF, 0u8),
+                bytes_eq(declaration, "not_lt_of_le_zero") -> found_cv(CV_NATURAL_FUEL_INDUCTION_EXHAUSTED, 0u8),
+                bytes_eq(declaration, "le_of_lt_of_sub_between") -> found_cv(CV_NATURAL_FUEL_INDUCTION_STEP, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_NATIVE_EXECUTION_AUTHORITY (25)
+        25u8 -> {
+            transition {
+                bytes_eq(declaration, "NativeImageLoad") -> found_cv(CV_NATIVE_IMAGE_LOAD_SERVICE, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_NETWORK_AUTHORITY (26)
+        26u8 -> {
+            transition {
+                bytes_eq(declaration, "Network") -> found_cv(CV_NETWORK_SERVICE, NET_SVC_NETWORK),
+                bytes_eq(declaration, "NetworkResolveName") -> found_cv(CV_NETWORK_SERVICE, NET_SVC_RESOLVE_NAME),
+                bytes_eq(declaration, "NetworkInitiateContact") -> found_cv(CV_NETWORK_SERVICE, NET_SVC_INITIATE_CONTACT),
+                bytes_eq(declaration, "NetworkServe") -> found_cv(CV_NETWORK_SERVICE, NET_SVC_SERVE),
+                bytes_eq(declaration, "NetworkSend") -> found_cv(CV_NETWORK_SERVICE, NET_SVC_SEND),
+                bytes_eq(declaration, "NetworkReceive") -> found_cv(CV_NETWORK_SERVICE, NET_SVC_RECEIVE),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_NEVER (27)
+        27u8 -> {
+            transition {
+                bytes_eq(declaration, "Never") -> found_cv(CV_NEVER, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_NUMERIC_POLICY (28)
+        28u8 -> {
+            transition {
+                bytes_eq(declaration, "Wrapping") -> found_cv(CV_WRAPPING_POLICY, 0u8),
+                bytes_eq(declaration, "Saturating") -> found_cv(CV_SATURATING_POLICY, 0u8),
+                bytes_eq(declaration, "Trapping") -> found_cv(CV_TRAPPING_POLICY, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_PROCESS_AUTHORITY (29)
+        29u8 -> {
+            transition {
+                bytes_eq(declaration, "StandardInput") -> found_cv(CV_STANDARD_INPUT_SERVICE, 0u8),
+                bytes_eq(declaration, "StandardOutput") -> found_cv(CV_STANDARD_OUTPUT_SERVICE, 0u8),
+                bytes_eq(declaration, "StandardError") -> found_cv(CV_STANDARD_ERROR_SERVICE, 0u8),
+                bytes_eq(declaration, "ProcessArguments") -> found_cv(CV_PROCESS_ARGUMENTS_SERVICE, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_PROCESS_EXIT (30)
+        30u8 -> {
+            transition {
+                bytes_eq(declaration, "ProcessExit") -> found_cv(CV_PROCESS_EXIT_SERVICE, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_REFLECT (35)
+        35u8 -> {
+            transition {
+                bytes_eq(declaration, "schema") -> found_cv(CV_REFLECTION, REFL_SCHEMA),
+                bytes_eq(declaration, "fields") -> found_cv(CV_REFLECTION, REFL_FIELDS),
+                bytes_eq(declaration, "FieldCollection") -> found_cv(CV_REFLECTION, REFL_FIELD_COLLECTION),
+                bytes_eq(declaration, "TypeSchema") -> found_cv(CV_REFLECTION, REFL_TYPE_SCHEMA),
+                bytes_eq(declaration, "callable") -> found_cv(CV_REFLECTION, REFL_CALLABLE),
+                bytes_eq(declaration, "case_of") -> found_cv(CV_REFLECTION, REFL_CASE_OF),
+                bytes_eq(declaration, "field") -> found_cv(CV_REFLECTION, REFL_FIELD),
+                bytes_eq(declaration, "parameter") -> found_cv(CV_REFLECTION, REFL_PARAMETER),
+                bytes_eq(declaration, "ParameterInfo") -> found_cv(CV_REFLECTION, REFL_PARAMETER_INFO),
+                bytes_eq(declaration, "CallableInfo") -> found_cv(CV_REFLECTION, REFL_CALLABLE_INFO),
+                bytes_eq(declaration, "CaseInfo") -> found_cv(CV_REFLECTION, REFL_CASE_INFO),
+                bytes_eq(declaration, "FieldInfo") -> found_cv(CV_REFLECTION, REFL_FIELD_INFO),
+                bytes_eq(declaration, "visit_runtime_fields") -> found_cv(CV_REFLECTION, REFL_VISIT_RUNTIME_FIELDS),
+                bytes_eq(declaration, "visit_runtime_fields_mut") -> found_cv(CV_REFLECTION, REFL_VISIT_RUNTIME_FIELDS_MUT),
+                bytes_eq(declaration, "inspect_record_fields") -> found_cv(CV_REFLECTION, REFL_INSPECT_RECORD_FIELDS),
+                bytes_eq(declaration, "visit_active_fields") -> found_cv(CV_REFLECTION, REFL_VISIT_ACTIVE_FIELDS),
+                bytes_eq(declaration, "visit_active_fields_mut") -> found_cv(CV_REFLECTION, REFL_VISIT_ACTIVE_FIELDS_MUT),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_REPRESENTATION (38)
+        38u8 -> {
+            transition {
+                bytes_eq(declaration, "OpaqueRepresentation") -> found_cv(CV_OPAQUE_REPRESENTATION, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_RUN (39)
+        39u8 -> {
+            transition {
+                bytes_eq(declaration, "Run") -> found_cv(CV_RUN, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_STATIC_INTERRUPT (40)
+        40u8 -> {
+            transition {
+                bytes_eq(declaration, "StaticInterruptCompletionPermit") -> found_cv(CV_STATIC_INTERRUPT_COMPLETION_PERMIT, 0u8),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_TASK_REGISTER (42)
+        42u8 -> {
+            transition {
+                bytes_eq(declaration, "activate_task_register") -> found_cv(CV_TASK_REGISTER, TASK_REG_ACTIVATE),
+                bytes_eq(declaration, "read_task_register") -> found_cv(CV_TASK_REGISTER, TASK_REG_READ),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_UNSAFE (44)
+        44u8 -> {
+            transition {
+                bytes_eq(declaration, "Unsafe") -> found_cv(CV_UNSAFE_SERVICE, 0u8),
+                bytes_eq(declaration, "RawMemoryRead") -> found_cv(CV_UNSAFE_ATOM, UNSAFE_RAW_MEMORY_READ),
+                bytes_eq(declaration, "RawMemoryWrite") -> found_cv(CV_UNSAFE_ATOM, UNSAFE_RAW_MEMORY_WRITE),
+                bytes_eq(declaration, "BorrowMutabilityUpgrade") -> found_cv(CV_UNSAFE_ATOM, UNSAFE_BORROW_MUTABILITY_UPGRADE),
+                bytes_eq(declaration, "ForeignCodeExecution") -> found_cv(CV_UNSAFE_ATOM, UNSAFE_FOREIGN_CODE_EXECUTION),
+                _ -> none_cv()
+            }
+        },
+        // BF_CORE_WAIT_WAKE (45)
+        45u8 -> {
+            transition {
+                bytes_eq(declaration, "WaitWake") -> found_cv(CV_WAIT_WAKE_SERVICE, 0u8),
+                _ -> none_cv()
+            }
+        },
+        _ -> none_cv()
+    }
+}
+
+// Returns the bundled file owning `vocab`, or `found: false` if invalid.
+public machine core_vocabulary_bundled_file(
+    vocab: CoreVocabulary
+) -> BundledDeclarationCoord
+    reaches none
+{
+    match vocab.tag {
+        0u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_CONTENT },
+        1u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_CONTENT },
+        2u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_CONTENT },
+        3u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
+        4u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
+        5u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
+        6u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
+        7u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
+        8u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
+        9u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
+        10u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
+        11u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NEVER },
+        12u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NUMERIC_POLICY },
+        13u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NUMERIC_POLICY },
+        14u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NUMERIC_POLICY },
+        15u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_FLOAT_MEANING },
+        16u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_FLOAT_FORMAT },
+        17u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_FLOAT_OPERATIONS },
+        18u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_FLOAT_FORMAT },
+        19u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_FLOAT_FORMAT },
+        20u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_REPRESENTATION },
+        21u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
+        22u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
+        23u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
+        24u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY },
+        25u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY },
+        26u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY },
+        27u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTERRUPT },
+        28u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY },
+        29u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_PROCESS_AUTHORITY },
+        30u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_PROCESS_AUTHORITY },
+        31u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_PROCESS_AUTHORITY },
+        32u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_PROCESS_AUTHORITY },
+        33u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_PROCESS_EXIT },
+        34u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_WAIT_WAKE },
+        35u8 ->
+            match vocab.sub <= NET_SVC_RECEIVE {
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NETWORK_AUTHORITY },
+                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+            },
+        36u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_UNSAFE },
+        37u8 ->
+            match vocab.sub <= UNSAFE_FOREIGN_CODE_EXECUTION {
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_UNSAFE },
+                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+            },
+        38u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bf|::BF_CORE_NATIVE_EXECUTION_AUTHORITY
+            },
+        39u8 ->
+            match vocab.sub <= FS_SVC_NAMESPACE_MUTATION {
+                true -> BundledDeclarationCoord {
+                        found: true,
+                        bundled_file: |bf|::BF_CORE_FILESYSTEM_AUTHORITY
+                    },
+                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+            },
+        40u8 ->
+            match vocab.sub <= SEG_SEL_READ_CODE {
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_CODE_SEGMENT },
+                _ ->
+                    match vocab.sub <= SEG_SEL_READ_GS {
+                        true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_DATA_SEGMENT },
+                        _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+                    }
+            },
+        41u8 ->
+            match vocab.sub <= TASK_REG_READ {
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_TASK_REGISTER },
+                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+            },
+        42u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTERRUPT },
+        43u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTERRUPT },
+        44u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTERRUPT },
+        45u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTERRUPT },
+        46u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_STATIC_INTERRUPT },
+        47u8 ->
+            match vocab.sub <= REFL_VISIT_ACTIVE_FIELDS_MUT {
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_REFLECT },
+                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+            },
+        48u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
+        49u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
+        50u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
+        51u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_EXTENT },
+        52u8 ->
+            match vocab.sub <= EXTENT_DOM_GRANTED {
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_EXTENT },
+                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+            },
+        53u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_EXTENT },
+        54u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_RUN },
+        55u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_FIXED_VEC },
+        56u8 ->
+            match vocab.sub <= ASM_EFF_ATOMIC_RELEASE_WRITTEN {
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY_MODEL },
+                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+            },
+        57u8 ->
+            match vocab.sub <= EXT_BIND_FOREIGN_EXPORT {
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_EXTERNAL_BINDING },
+                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+            },
+        58u8 ->
+            match vocab.sub <= INT_CARRIER_BOUNDS {
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTEGER },
+                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+            },
+        59u8 ->
+            match vocab.sub <= INT_MATH_REMAINDER {
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTEGER },
+                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+            },
+        _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+    }
+}
+
+// Returns the exact declaration path string for `vocab`, or `""` if unknown.
+public machine core_vocabulary_declaration_name(
+    vocab: CoreVocabulary
+) -> @[u8]
+    reaches none
+{
+    match vocab.tag {
+        0u8 -> "Content",
+        1u8 -> "IntervalSet",
+        2u8 -> "CountedQuantity",
+        3u8 -> "Nat",
+        4u8 -> "succ_of_sub_between",
+        5u8 -> "not_succ_le_self",
+        6u8 -> "not_succ_le_zero",
+        7u8 -> "le_of_succ_le_succ",
+        8u8 -> "sub_self",
+        9u8 -> "not_lt_of_le_zero",
+        10u8 -> "le_of_lt_of_sub_between",
+        11u8 -> "Never",
+        12u8 -> "Wrapping",
+        13u8 -> "Saturating",
+        14u8 -> "Trapping",
+        15u8 -> "FloatMeaning",
+        16u8 -> "FloatFormat",
+        17u8 -> "FloatClass",
+        18u8 -> "FloatFormat::BINARY32",
+        19u8 -> "FloatFormat::BINARY64",
+        20u8 -> "OpaqueRepresentation",
+        21u8 -> "PrivateCallbackSlot",
+        22u8 -> "AccessCustody",
+        23u8 -> "FixedLayout::plan",
+        24u8 -> "MachineControl",
+        25u8 -> "PortIo",
+        26u8 -> "InterruptControl",
+        27u8 -> "InterruptEntry",
+        28u8 -> "RootMemoryAccess",
+        29u8 -> "StandardInput",
+        30u8 -> "StandardOutput",
+        31u8 -> "StandardError",
+        32u8 -> "ProcessArguments",
+        33u8 -> "ProcessExit",
+        34u8 -> "WaitWake",
+        35u8 ->
+            match vocab.sub {
+                0u8 -> "Network",
+                1u8 -> "NetworkResolveName",
+                2u8 -> "NetworkInitiateContact",
+                3u8 -> "NetworkServe",
+                4u8 -> "NetworkSend",
+                5u8 -> "NetworkReceive",
+                _ -> ""
+            },
+        36u8 -> "Unsafe",
+        37u8 -> unsafe_atom_name(vocab.sub),
+        38u8 -> "NativeImageLoad",
+        39u8 ->
+            match vocab.sub {
+                0u8 -> "FilesystemContentRead",
+                1u8 -> "FilesystemContentWrite",
+                2u8 -> "FilesystemMetadataQuery",
+                3u8 -> "FilesystemMetadataMutation",
+                4u8 -> "DirectoryEnumeration",
+                5u8 -> "FilesystemNamespaceMutation",
+                _ -> ""
+            },
+        40u8 ->
+            match vocab.sub {
+                0u8 -> "reload_code_segment",
+                1u8 -> "read_code_selector",
+                2u8 -> "reload_data_segments",
+                3u8 -> "read_data_selector",
+                4u8 -> "read_extra_selector",
+                5u8 -> "read_stack_selector",
+                6u8 -> "read_fs_selector",
+                7u8 -> "read_gs_selector",
+                _ -> ""
+            },
+        41u8 ->
+            match vocab.sub {
+                0u8 -> "activate_task_register",
+                1u8 -> "read_task_register",
+                _ -> ""
+            },
+        42u8 -> "InterruptAcknowledgement",
+        43u8 -> "InterruptAcknowledgement::Pending",
+        44u8 -> "InterruptAcknowledgementCompletion",
+        45u8 -> "InterruptAcknowledgementCompletion::complete",
+        46u8 -> "StaticInterruptCompletionPermit",
+        47u8 ->
+            match vocab.sub {
+                0u8 -> "schema",
+                1u8 -> "fields",
+                2u8 -> "FieldCollection",
+                3u8 -> "callable",
+                4u8 -> "field",
+                5u8 -> "case_of",
+                6u8 -> "parameter",
+                7u8 -> "CallableInfo",
+                8u8 -> "TypeSchema",
+                9u8 -> "CaseInfo",
+                10u8 -> "FieldInfo",
+                11u8 -> "ParameterInfo",
+                12u8 -> "visit_runtime_fields",
+                13u8 -> "visit_runtime_fields_mut",
+                14u8 -> "inspect_record_fields",
+                15u8 -> "visit_active_fields",
+                16u8 -> "visit_active_fields_mut",
+                _ -> ""
+            },
+        48u8 -> "AccessPolicy",
+        49u8 -> "AccessPolicy::plan",
+        50u8 -> "AccessPlan",
+        51u8 -> "Extent",
+        52u8 ->
+            match vocab.sub {
+                0u8 -> "Extent::Vacant",
+                1u8 -> "Extent::Resident",
+                2u8 -> "Extent::Granted",
+                _ -> ""
+            },
+        53u8 -> "ProgramStorageEntry",
+        54u8 -> "Run",
+        55u8 -> "FixedVec",
+        56u8 ->
+            match vocab.sub {
+                0u8 -> "port_written",
+                1u8 -> "model_specific_written",
+                2u8 -> "atomic_release_written",
+                _ -> ""
+            },
+        57u8 ->
+            match vocab.sub {
+                0u8 -> "FunctionFieldBinding",
+                1u8 -> "ForeignBinding",
+                2u8 -> "DllImport",
+                3u8 -> "ForeignExport",
+                _ -> ""
+            },
+        58u8 ->
+            match vocab.sub {
+                0u8 -> "carrier",
+                1u8 -> "Carrier",
+                2u8 -> "bounds",
+                3u8 -> "Bounds",
+                _ -> ""
+            },
+        59u8 ->
+            match vocab.sub {
+                0u8 -> "quotient",
+                1u8 -> "remainder",
+                _ -> ""
+            },
+        _ -> ""
+    }
+}
