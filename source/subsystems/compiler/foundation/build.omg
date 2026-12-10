@@ -1,8 +1,12 @@
+use {omega}/build/dependency.omg;
 use graphs/reach_test.omg as rtest;
+use optimization-selections/selections_test.omg as ostest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_foundation" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = builder.tests.group::<|rtest|::ReachTests::run, |rtest|::with_reach_workspace>();
+    _ = builder.tests.group::<|ostest|::OptSelTests::run, |ostest|::with_opt_sel_bufs>();
 }

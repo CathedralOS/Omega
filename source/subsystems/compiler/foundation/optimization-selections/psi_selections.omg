@@ -1,0 +1,457 @@
+// Canonical target-neutral Psi optimization request records, wire codec, and identity.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/optimization-selections/src/lib.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+
+public const PSI_OPT_COUNT: u64 = 9u64;
+public const PSI_OPT_NONE: u8 = 0u8;
+
+public const PSI_OPT_CONTROL_FLOW_CLEANUP: u8 = 1u8;
+public const PSI_OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION: u8 = 2u8;
+public const PSI_OPT_COPY_PROPAGATION: u8 = 3u8;
+public const PSI_OPT_GLOBAL_VALUE_NUMBERING: u8 = 4u8;
+public const PSI_OPT_DEAD_PURE_SCALAR_ELIMINATION: u8 = 5u8;
+public const PSI_OPT_PROOF_CHECK_ELISION: u8 = 6u8;
+public const PSI_OPT_STATE_SPECIALIZATION: u8 = 7u8;
+public const PSI_OPT_REPRESENTATION_SPECIALIZATION: u8 = 8u8;
+public const PSI_OPT_LOOP_INVARIANT_SCALAR_MOTION: u8 = 9u8;
+
+public const PSI_SEL_OK: u8 = 0u8;
+public const PSI_SEL_ERR_UNKNOWN_TAG: u8 = 1u8;
+public const PSI_SEL_ERR_DUPLICATE: u8 = 2u8;
+
+public const PSI_DEC_OK: u8 = 0u8;
+public const PSI_DEC_TRUNCATED: u8 = 1u8;
+public const PSI_DEC_WRONG_MAGIC: u8 = 2u8;
+public const PSI_DEC_UNSUPPORTED_VERSION: u8 = 3u8;
+public const PSI_DEC_UNKNOWN_TAG: u8 = 4u8;
+public const PSI_DEC_DUPLICATE: u8 = 5u8;
+public const PSI_DEC_NON_CANONICAL_ORDER: u8 = 6u8;
+public const PSI_DEC_TRAILING_BYTES: u8 = 7u8;
+
+const PSI_ENCODING_MAGIC: [u8; 8] = "PSIOPT\0\0";
+const PSI_ENCODING_VERSION: u32 = 1u32;
+const PSI_IDENTITY_DOMAIN: [u8; 31] = "psi.optimization-selections.v1\0";
+
+public data PsiOptimizationSelections [copy] {
+    mask: u16;
+}
+
+public data PsiSelectionsBuildResult [copy] {
+    status: u8;
+    bad_tag: u8;
+    selections: PsiOptimizationSelections;
+}
+
+public data PsiEncodeResult [copy] {
+    ok: bool;
+    written: u64;
+}
+
+public data PsiDecodeResult [copy] {
+    status: u8;
+    bad_tag: u8;
+    bad_version: u32;
+    selections: PsiOptimizationSelections;
+}
+
+public machine psi_opt_valid(
+    tag: u8
+) -> bool {
+    tag >= 1u8 && tag <= 9u8
+}
+
+public machine psi_opt_bit(
+    tag: u8
+) -> u16
+    requires tag >= 1u8 && tag <= 9u8
+{
+    1u16 << (tag as u16)
+}
+
+public machine psi_selections_empty(
+) -> PsiOptimizationSelections {
+    PsiOptimizationSelections { mask: 0u16 }
+}
+
+public machine psi_selections_is_empty(
+    sel: PsiOptimizationSelections
+) -> bool {
+    sel.mask == 0u16
+}
+
+public machine psi_selections_eq(
+    a: PsiOptimizationSelections,
+    b: PsiOptimizationSelections
+) -> bool {
+    a.mask == b.mask
+}
+
+public machine psi_selections_contains(
+    sel: PsiOptimizationSelections,
+    tag: u8
+) -> bool {
+    match tag >= 1u8 && tag <= 9u8 {
+        true -> (sel.mask & psi_opt_bit(tag)) != 0u16,
+        _ -> false
+    }
+}
+
+public machine psi_selections_count(
+    sel: PsiOptimizationSelections
+) -> u64
+    ensures result <= 9u64
+    terminates?
+{
+    count_loop(sel.mask, 1u8, 0u64)
+
+    machine count_loop(
+        mask: u16,
+        tag: u8,
+        acc: u64
+    ) -> u64
+        requires tag >= 1u8 && tag <= 10u8
+        requires acc <= (tag - 1u8) as u64
+        ensures result <= 9u64
+        terminates?
+    {
+        transition tag <= 9u8 {
+            true -> {
+                let next_acc: u64 = match (mask & psi_opt_bit(tag)) != 0u16 {
+                    true -> acc + 1u64,
+                    _ -> acc
+                };
+                count_loop(mask, tag + 1u8, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+public machine psi_selections_from_tags(
+    tags: @[u8]
+) -> PsiSelectionsBuildResult
+    terminates?
+{
+    scan(tags, 0u64, 0u16, 0u16)
+
+    machine scan(
+        tags: @[u8],
+        i: u64,
+        mask: u16,
+        dups: u16
+    ) -> PsiSelectionsBuildResult
+        requires i <= tags.length
+        terminates?
+    {
+        transition i < tags.length {
+            true -> {
+                let tag: u8 = tags[i];
+                match tag >= 1u8 && tag <= 9u8 {
+                    true -> {
+                        let bit: u16 = psi_opt_bit(tag);
+                        let next_dups: u16 = match (mask & bit) != 0u16 {
+                            true -> dups | bit,
+                            _ -> dups
+                        };
+                        scan(tags, i + 1u64, mask | bit, next_dups)
+                    },
+                    _ -> PsiSelectionsBuildResult {
+                            status: PSI_SEL_ERR_UNKNOWN_TAG,
+                            bad_tag: tag,
+                            selections: psi_selections_empty()
+                        }
+                }
+            },
+            _ ->
+                match dups != 0u16 {
+                    true ->
+                        PsiSelectionsBuildResult {
+                            status: PSI_SEL_ERR_DUPLICATE,
+                            bad_tag: first_set_psi_tag(dups, 1u8),
+                            selections: psi_selections_empty()
+                        },
+                    _ -> PsiSelectionsBuildResult {
+                            status: PSI_SEL_OK,
+                            bad_tag: 0u8,
+                            selections: PsiOptimizationSelections { mask: mask }
+                        }
+                }
+        }
+    }
+
+    machine first_set_psi_tag(
+        mask: u16,
+        tag: u8
+    ) -> u8
+        requires tag >= 1u8 && tag <= 10u8
+        terminates?
+    {
+        transition tag <= 9u8 {
+            true ->
+                match (mask & psi_opt_bit(tag)) != 0u16 {
+                    true -> tag,
+                    _ -> first_set_psi_tag(mask, tag + 1u8)
+                },
+            _ -> 0u8
+        }
+    }
+}
+
+public machine psi_selections_to_tags(
+    sel: PsiOptimizationSelections,
+    out: @mutable [u8]
+) -> u64
+    requires out.length >= 9u64
+    ensures result <= 9u64
+    terminates?
+{
+    emit(sel.mask, 1u8, out, 0u64)
+
+    machine emit(
+        mask: u16,
+        tag: u8,
+        out: @mutable [u8],
+        pos: u64
+    ) -> u64
+        requires tag >= 1u8 && tag <= 10u8
+        requires pos <= (tag - 1u8) as u64
+        requires out.length >= 9u64
+        ensures result <= 9u64
+        terminates?
+    {
+        transition tag <= 9u8 {
+            true ->
+                match (mask & psi_opt_bit(tag)) != 0u16 {
+                    true -> {
+                        out[pos] = tag;
+                        emit(mask, tag + 1u8, out, pos + 1u64)
+                    },
+                    _ -> emit(mask, tag + 1u8, out, pos)
+                },
+            _ -> pos
+        }
+    }
+}
+
+public machine psi_selections_encode(
+    sel: PsiOptimizationSelections,
+    out: @mutable [u8]
+) -> PsiEncodeResult
+    terminates?
+{
+    let count: u64 = psi_selections_count(sel);
+    let total: u64 = 16u64 + count;
+    match out.length >= total {
+        true -> {
+            copy_magic(out, 0u64);
+            let ver_bytes: [u8; 4] = |cb|::u32_to_le_bytes(PSI_ENCODING_VERSION);
+            out[8u64] = ver_bytes[0u64];
+            out[9u64] = ver_bytes[1u64];
+            out[10u64] = ver_bytes[2u64];
+            out[11u64] = ver_bytes[3u64];
+            let cnt_bytes: [u8; 4] = |cb|::u32_to_le_bytes(count as u32);
+            out[12u64] = cnt_bytes[0u64];
+            out[13u64] = cnt_bytes[1u64];
+            out[14u64] = cnt_bytes[2u64];
+            out[15u64] = cnt_bytes[3u64];
+            let written: u64 = emit_tags(sel.mask, 1u8, out, 16u64, total);
+            PsiEncodeResult { ok: true, written: written }
+        },
+        _ -> PsiEncodeResult { ok: false, written: 0u64 }
+    }
+
+    machine copy_magic(
+        out: @mutable [u8],
+        i: u64
+    )
+        requires i <= 8u64 && out.length >= 16u64
+        terminates?
+    {
+        transition i < 8u64 {
+            true -> {
+                out[i] = PSI_ENCODING_MAGIC[i];
+                copy_magic(out, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine emit_tags(
+        mask: u16,
+        tag: u8,
+        out: @mutable [u8],
+        pos: u64,
+        limit: u64
+    ) -> u64
+        requires tag >= 1u8 && tag <= 10u8
+        requires pos <= limit && limit <= out.length
+        terminates?
+    {
+        transition tag <= 9u8 {
+            true ->
+                match (mask & psi_opt_bit(tag)) != 0u16 {
+                    true ->
+                        match pos < limit {
+                            true -> {
+                                out[pos] = tag;
+                                emit_tags(mask, tag + 1u8, out, pos + 1u64, limit)
+                            },
+                            _ -> pos
+                        },
+                    _ -> emit_tags(mask, tag + 1u8, out, pos, limit)
+                },
+            _ -> pos
+        }
+    }
+}
+
+public machine psi_selections_decode(
+    encoded: @[u8]
+) -> PsiDecodeResult
+    terminates?
+{
+    match encoded.length < 16u64 {
+        true -> PsiDecodeResult {
+                status: PSI_DEC_TRUNCATED,
+                bad_tag: 0u8,
+                bad_version: 0u32,
+                selections: psi_selections_empty()
+            },
+        _ ->
+            match magic_matches(encoded, 0u64) {
+                false -> PsiDecodeResult {
+                        status: PSI_DEC_WRONG_MAGIC,
+                        bad_tag: 0u8,
+                        bad_version: 0u32,
+                        selections: psi_selections_empty()
+                    },
+                _ -> decode_header(encoded)
+            }
+    }
+
+    machine magic_matches(
+        encoded: @[u8],
+        i: u64
+    ) -> bool
+        requires encoded.length >= 16u64 && i <= 8u64
+        terminates?
+    {
+        transition i < 8u64 {
+            true ->
+                match encoded[i] == PSI_ENCODING_MAGIC[i] {
+                    true -> magic_matches(encoded, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine decode_header(
+        encoded: @[u8]
+    ) -> PsiDecodeResult
+        requires encoded.length >= 16u64
+        terminates?
+    {
+        let version: u32 = |cb|::u32_from_le_bytes(encoded[8u64], encoded[9u64], encoded[10u64], encoded[11u64]);
+        match version != PSI_ENCODING_VERSION {
+            true -> PsiDecodeResult {
+                    status: PSI_DEC_UNSUPPORTED_VERSION,
+                    bad_tag: 0u8,
+                    bad_version: version,
+                    selections: psi_selections_empty()
+                },
+            _ -> {
+                let count: u64 = |cb|::u32_from_le_bytes(encoded[12u64], encoded[13u64], encoded[14u64], encoded[15u64]) as u64;
+                let expected: u64 = 16u64 + count;
+                match encoded.length < expected {
+                    true -> PsiDecodeResult {
+                            status: PSI_DEC_TRUNCATED,
+                            bad_tag: 0u8,
+                            bad_version: 0u32,
+                            selections: psi_selections_empty()
+                        },
+                    _ ->
+                        match encoded.length > expected {
+                            true -> PsiDecodeResult {
+                                    status: PSI_DEC_TRAILING_BYTES,
+                                    bad_tag: 0u8,
+                                    bad_version: 0u32,
+                                    selections: psi_selections_empty()
+                                },
+                            _ -> decode_tags(encoded, 16u64, 0u8, 0u16)
+                        }
+                }
+            }
+        }
+    }
+
+    machine decode_tags(
+        encoded: @[u8],
+        i: u64,
+        prev_tag: u8,
+        mask: u16
+    ) -> PsiDecodeResult
+        requires i <= encoded.length
+        terminates?
+    {
+        transition i < encoded.length {
+            true -> {
+                let tag: u8 = encoded[i];
+                match tag >= 1u8 && tag <= 9u8 {
+                    false -> PsiDecodeResult {
+                            status: PSI_DEC_UNKNOWN_TAG,
+                            bad_tag: tag,
+                            bad_version: 0u32,
+                            selections: psi_selections_empty()
+                        },
+                    _ ->
+                        match prev_tag != 0u8 && tag == prev_tag {
+                            true -> PsiDecodeResult {
+                                    status: PSI_DEC_DUPLICATE,
+                                    bad_tag: tag,
+                                    bad_version: 0u32,
+                                    selections: psi_selections_empty()
+                                },
+                            _ ->
+                                match prev_tag != 0u8 && tag < prev_tag {
+                                    true ->
+                                        PsiDecodeResult {
+                                            status: PSI_DEC_NON_CANONICAL_ORDER,
+                                            bad_tag: tag,
+                                            bad_version: 0u32,
+                                            selections: psi_selections_empty()
+                                        },
+                                    _ -> decode_tags(encoded, i + 1u64, tag, mask | psi_opt_bit(tag))
+                                }
+                        }
+                }
+            },
+            _ -> PsiDecodeResult {
+                    status: PSI_DEC_OK,
+                    bad_tag: 0u8,
+                    bad_version: 0u32,
+                    selections: PsiOptimizationSelections { mask: mask }
+                }
+        }
+    }
+}
+
+public machine psi_selections_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    sel: PsiOptimizationSelections
+) -> [u8; 32]
+    terminates?
+{
+    mutable buf: [u8; 25];
+    let res: PsiEncodeResult = psi_selections_encode(sel, @mutable buf[..]);
+    let len: u64 = match res.written <= 25u64 {
+        true -> res.written,
+        _ -> 25u64
+    };
+    |dde|::dde_init(enc, @PSI_IDENTITY_DOMAIN[..]);
+    |dde|::dde_bytes(enc, @buf[..len]);
+    |dde|::dde_finish(enc)
+}
