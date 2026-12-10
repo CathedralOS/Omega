@@ -158,8 +158,8 @@ python3 tests/bootstrap/independent/process_domain.py "$work/hosted-stage-produc
 The second command executes the same checked-in preparing Build followed by
 a small authored final Build. The resulting Alpha program calls a function
 from the registered supplier and exits 42. This construction path supports
-default path and bundled registrations for a supplier independently present
-in the final dependency graph. Each stage receives a fresh set of Build
+default path and bundled registrations with an empty service ceiling for
+a supplier independently present in the final dependency graph. Each stage receives a fresh set of Build
 registrations. The final Product's edges still require final registrations.
 The ordinary hosted `product.omg` uses additional helpers, permissions,
 providers and optimization selections.
