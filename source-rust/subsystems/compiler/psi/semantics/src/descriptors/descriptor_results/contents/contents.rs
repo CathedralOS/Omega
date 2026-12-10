@@ -27,34 +27,11 @@ impl DescriptorFlowStep {
         kind: DescriptorSlotKind,
         position: DescriptorPosition,
         queries: &mut DescriptorReadQueries,
-        (source, source_type): (Option<DescriptorContentsQuery>, StructuralTypeId),
-        (destination, ty): (PlaceId, StructuralTypeId),
+        source: (Option<DescriptorContentsQuery>, StructuralTypeId),
+        destination: (PlaceId, StructuralTypeId),
     ) {
-        let known = source.and_then(|query| {
-            if query.selected_type(types, source_type)? != Some(ty) {
-                return None;
-            }
-            Some((query, kind.owned_inventory(types, destination, ty)?))
-        });
-        let Some((source, inventory)) = known else {
-            self.may_escape = true;
-            return;
-        };
-        let from = source.observation();
-        for slot in inventory.into_observations() {
-            // A copied value can outlive the selection only with the
-            // authorities carried by its own concrete or opaque fields.
-            self.may_escape = true;
-            let mut query = source.clone();
-            query.steps.extend(
-                slot.path
-                    .iter()
-                    .copied()
-                    .map(DescriptorContentsStep::Address),
-            );
-            self.derivations.push((from.clone(), slot.clone()));
-            queries.insert((position, from.clone(), slot), query);
-        }
+        let index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+        self.record_selected_copy_indexed(&index, kind, position, queries, source, destination);
     }
 
     pub(crate) fn record_selected_copy_indexed(
@@ -108,72 +85,16 @@ pub fn descriptor_contents_transfers(
     removes_source: bool,
     select: impl Fn(ValueId) -> Option<semantic_vocabulary::ScalarTerm>,
 ) -> Option<Vec<DescriptorContentsTransfer>> {
-    let mut inventory = slot_kind.owned_inventory(types, source.root, value_type)?;
-    if inventory.slots.is_empty() && inventory.unknown_contents.is_empty() {
-        return Some(Vec::new());
-    }
-    let source_type = source.root_type;
-    let destination_type = destination.root_type;
-    let source = descriptor_contents_query_with(
-        types,
-        source.root,
-        source.root_type,
-        source.path,
-        source.field,
-        &select,
-    )?;
-    let destination = descriptor_contents_query_with(
-        types,
-        destination.root,
-        destination.root_type,
-        destination.path,
-        destination.field,
+    let index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    descriptor_contents_transfers_indexed(
+        &index,
+        slot_kind,
+        source,
+        destination,
+        value_type,
+        removes_source,
         select,
-    )?;
-    if !inventory.unknown_contents.is_empty() {
-        // An opaque value can carry loans. Its source and destination must
-        // agree on the binder that owns those loans before we transfer them.
-        if source.selected_type(types, source_type)? != Some(value_type)
-            || destination.selected_type(types, destination_type)? != Some(value_type)
-            || inventory.unknown_contents.iter().any(|packet| {
-                packet.kind != super::UnknownContentsKind::Value
-                    || packet.location.path.last() != Some(&DescriptorPathSegment::UnknownContents)
-            })
-        {
-            return None;
-        }
-        // An ordinary whole-value copy already carries its descendants.
-        // For an indexed copy, transfer each packet through its actual
-        // selector. Moving a value still needs an exact source to vacate.
-        if source.exact_location().is_none() || destination.exact_location().is_none() {
-            if removes_source
-                || !source.can_identify_packet_storage(types, source_type)
-                || !destination.can_identify_packet_storage(types, destination_type)
-            {
-                return None;
-            }
-            inventory.slots.extend(
-                inventory
-                    .unknown_contents
-                    .into_iter()
-                    .map(|packet| packet.location),
-            );
-        }
-    }
-    let mut transfers = Vec::new();
-    for slot in inventory.slots {
-        let mut source = source.clone();
-        let mut destination = destination.clone();
-        let suffix = slot.path.into_iter().map(DescriptorContentsStep::Address);
-        source.steps.extend(suffix.clone());
-        destination.steps.extend(suffix);
-        transfers.push(DescriptorContentsTransfer {
-            source,
-            destination,
-            removes_source,
-        });
-    }
-    Some(transfers)
+    )
 }
 
 pub(crate) fn descriptor_contents_transfers_indexed(
@@ -232,7 +153,7 @@ pub(crate) fn descriptor_contents_transfers_indexed(
             );
         }
     }
-    let mut transfers = Vec::new();
+    let mut transfers = Vec::with_capacity(inventory.slots.len());
     for slot in inventory.slots {
         let mut source = source.clone();
         let mut destination = destination.clone();
@@ -367,8 +288,8 @@ fn unknown_payload_transfers_require_the_same_exact_carrier() {
 impl DescriptorContentsQuery {
     pub(crate) fn selects_inline_slot(&self, location: &DescriptorLocation) -> bool {
         self.root == location.root
-            && self.is_symbolic_location()
             && self.steps.len() == location.path.len()
+            && self.is_symbolic_location()
             && self
                 .steps
                 .iter()
@@ -441,11 +362,17 @@ impl DescriptorContentsQuery {
     }
 
     pub(crate) fn is_symbolic_location(&self) -> bool {
-        self.retains_selector()
-            && self
-                .steps
-                .iter()
-                .all(|step| !matches!(step, DescriptorContentsStep::Element { selector: None, .. }))
+        let mut saw_selector = false;
+        for step in &self.steps {
+            match step {
+                DescriptorContentsStep::Element {
+                    selector: Some(_), ..
+                } => saw_selector = true,
+                DescriptorContentsStep::Element { selector: None, .. } => return false,
+                _ => {}
+            }
+        }
+        saw_selector
     }
 
     /// Whether each step stays inside the selected value's own
