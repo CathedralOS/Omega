@@ -1,0 +1,1163 @@
+// 1:1 Omega port of `invocations/callable_values/solver.rs` and
+// `validation::callable_storage_contract`:
+// - `resolve_callable_value`: discovery-order query table with sorted `lookup`
+//   roster, storage-path prefix widening, fixed-point evaluation, and bottom-to-ceiling
+//   escalation
+// - `resolve_reached_value`: fixed-point evaluation against supplied reached formal inputs
+// - `callable_storage_contract`: path-driven storage type walk to exact callable contract
+
+public const QUERY_SCALAR: u8 = 0u8;
+public const QUERY_STORAGE: u8 = 1u8;
+
+public const SRC_VALUE: u8 = 0u8;
+public const SRC_CONSTRUCTED: u8 = 1u8;
+public const SRC_INPUT: u8 = 2u8;
+public const SRC_CEILING: u8 = 3u8;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_ANY_ELEMENT: u8 = 3u8;
+public const SEG_REFERENT: u8 = 4u8;
+
+public const SHAPE_PRIMITIVE_CALLABLE: u8 = 0u8;
+public const SHAPE_PRIMITIVE_OTHER: u8 = 1u8;
+public const SHAPE_RECORD: u8 = 2u8;
+public const SHAPE_SUM: u8 = 3u8;
+public const SHAPE_FIXED_ARRAY: u8 = 4u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 5u8;
+public const SHAPE_REFERENCE: u8 = 6u8;
+
+public const FIELD_STRUCTURAL: u8 = 0u8;
+public const FIELD_CALLABLE: u8 = 1u8;
+public const FIELD_OTHER_SCALAR: u8 = 2u8;
+
+public const SOLVE_OK: u8 = 0u8;
+public const SOLVE_CONTRACT_MISMATCH: u8 = 1u8;
+public const SOLVE_CAPACITY_OR_INVALID: u8 = 2u8;
+
+public data PathSeg [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data QueryKey [copy] {
+    kind: u8;
+    machine: u64;
+    node_id: u64;
+    root: u64;
+    path_start: u64;
+    path_len: u64;
+    contract: u64;
+}
+
+public data Possibilities [copy] {
+    descriptors_mask: u64;
+    inputs_mask: u64;
+    ceilings_mask: u64;
+}
+
+public data SourceRow [copy] {
+    kind: u8;
+    target_query_idx: u64;
+    descriptor_bit: u64;
+    descriptor_contract: u64;
+    input_bit: u64;
+}
+
+public data QueryDef [copy] {
+    key: QueryKey;
+    sources_start: u64;
+    sources_len: u64;
+}
+
+public data QuerySlot [copy] {
+    def_idx: u64;
+    value: Possibilities;
+}
+
+public data SolveResult [copy] {
+    status: u8;
+    value: Possibilities;
+    requested_inputs_mask: u64;
+}
+
+public data ContractTypeRow [copy] {
+    id: u64;
+    shape_kind: u8;
+    callable_contract: u64;
+    elem_or_ref_type: u64;
+    array_len: u64;
+    has_literal_len: bool;
+    items_start: u64;
+    items_len: u64;
+}
+
+public data ContractFieldRow [copy] {
+    id: u64;
+    is_erased: bool;
+    kind: u8;
+    payload_id: u64;
+}
+
+public data ContractCaseRow [copy] {
+    id: u64;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data ContractLookup [copy] {
+    found: bool;
+    contract: u64;
+}
+
+data LookupPos [copy] {
+    found: bool;
+    pos: u64;
+}
+
+data ReadResult [copy] {
+    status: u8;
+    value: Possibilities;
+    queries_len: u64;
+}
+
+data EvalResult [copy] {
+    status: u8;
+    value: Possibilities;
+    queries_len: u64;
+    requested_mask: u64;
+}
+
+data PassResult [copy] {
+    status: u8;
+    changed: bool;
+    queries_len: u64;
+    requested_mask: u64;
+}
+
+public machine empty_possibilities(
+) -> Possibilities {
+    Possibilities {
+        descriptors_mask: 0u64,
+        inputs_mask: 0u64,
+        ceilings_mask: 0u64
+    }
+}
+
+machine bit_for(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        false -> 0u64
+    }
+}
+
+machine ceiling_possibilities(
+    contract: u64
+) -> Possibilities {
+    Possibilities {
+        descriptors_mask: 0u64,
+        inputs_mask: 0u64,
+        ceilings_mask: bit_for(contract)
+    }
+}
+
+machine possibilities_is_bottom(
+    p: Possibilities
+) -> bool {
+    p.descriptors_mask == 0u64 && p.inputs_mask == 0u64 && p.ceilings_mask == 0u64
+}
+
+machine possibilities_join(
+    a: Possibilities,
+    b: Possibilities
+) -> Possibilities {
+    Possibilities {
+        descriptors_mask: a.descriptors_mask | b.descriptors_mask,
+        inputs_mask: a.inputs_mask | b.inputs_mask,
+        ceilings_mask: a.ceilings_mask | b.ceilings_mask
+    }
+}
+
+machine possibilities_eq(
+    a: Possibilities,
+    b: Possibilities
+) -> bool {
+    a.descriptors_mask == b.descriptors_mask && a.inputs_mask == b.inputs_mask && a.ceilings_mask == b.ceilings_mask
+}
+
+machine path_starts_with_loop(
+    segs: @[PathSeg],
+    full_start: u64,
+    prefix_start: u64,
+    prefix_len: u64,
+    off: u64
+) -> bool
+    requires off <= prefix_len
+    terminates by prefix_len - off
+{
+    match off < prefix_len {
+        false -> true,
+        true -> {
+            let fi: u64 = full_start +% off;
+            let pi: u64 = prefix_start +% off;
+            match fi < segs.length && pi < segs.length {
+                false -> false,
+                true ->
+                    match segs[fi].kind == segs[pi].kind && segs[fi].id == segs[pi].id {
+                        false -> false,
+                        true -> path_starts_with_loop(segs, full_start, prefix_start, prefix_len, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine has_strict_storage_prefix_loop(
+    defs: @[QueryDef],
+    segs: @[PathSeg],
+    slots: @[QuerySlot],
+    queries_len: u64,
+    target: QueryKey,
+    idx: u64
+) -> bool
+    requires idx <= queries_len
+    terminates by queries_len - idx
+{
+    match idx < queries_len && idx < slots.length {
+        false -> false,
+        true -> {
+            let d_idx: u64 = slots[idx].def_idx;
+            match d_idx < defs.length {
+                false -> has_strict_storage_prefix_loop(defs, segs, slots, queries_len, target, idx + 1u64),
+                true -> {
+                    let prev: QueryKey = defs[d_idx].key;
+                    let is_strict_prefix: bool = prev.kind == QUERY_STORAGE && prev.
+                    machine == target.machine && prev.node_id == target.node_id && prev.contract == target.contract && prev.root == target.root && prev.path_len < target.path_len && path_starts_with_loop(
+                        segs,
+                        target.path_start,
+                        prev.path_start,
+                        prev.path_len,
+                        0u64
+                    );
+                    match is_strict_prefix {
+                        true -> true,
+                        false -> has_strict_storage_prefix_loop(defs, segs, slots, queries_len, target, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Binary search in sorted `lookup` roster keyed by `def_idx`.
+machine bsearch_lookup(
+    slots: @[QuerySlot],
+    lookup: @[u64],
+    target_def_idx: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> LookupPos
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> LookupPos { found: false, pos: lo },
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            match mid < lookup.length {
+                false -> LookupPos { found: false, pos: lo },
+                true -> {
+                    let slot_idx: u64 = lookup[mid];
+                    match slot_idx < slots.length {
+                        false -> LookupPos { found: false, pos: lo },
+                        true -> {
+                            let cur_def: u64 = slots[slot_idx].def_idx;
+                            match cur_def == target_def_idx {
+                                true -> LookupPos { found: true, pos: slot_idx },
+                                false ->
+                                    match cur_def < target_def_idx {
+                                        true -> bsearch_lookup(slots, lookup, target_def_idx, mid +% 1u64, hi, fuel - 1u64),
+                                        false -> bsearch_lookup(slots, lookup, target_def_idx, lo, mid, fuel - 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_lookup_right(
+    lookup: @mutable [u64],
+    insert_at: u64,
+    cur: u64
+)
+    requires cur >= insert_at
+    terminates by cur - insert_at
+{
+    match cur == insert_at {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = cur - 1u64;
+            match cur < lookup.length && prev < lookup.length {
+                true -> {
+                    lookup[cur] = lookup[prev];
+                    shift_lookup_right(lookup, insert_at, prev)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine read_query(
+    defs: @[QueryDef],
+    segs: @[PathSeg],
+    slots: @mutable [QuerySlot],
+    lookup: @mutable [u64],
+    queries_len: u64,
+    target_def_idx: u64
+) -> ReadResult {
+    match target_def_idx < defs.length {
+        false -> ReadResult {
+                status: SOLVE_CAPACITY_OR_INVALID,
+                value: empty_possibilities(),
+                queries_len: queries_len
+            },
+        true -> {
+            let hit: LookupPos = bsearch_lookup(slots, lookup, target_def_idx, 0u64, queries_len, 64u64);
+            match hit.found && hit.pos < slots.length {
+                true -> ReadResult {
+                        status: SOLVE_OK,
+                        value: slots[hit.pos].value,
+                        queries_len: queries_len
+                    },
+                false -> {
+                    let target_key: QueryKey = defs[target_def_idx].key;
+                    let widen: bool = target_key.kind == QUERY_STORAGE && has_strict_storage_prefix_loop(defs, segs, slots, queries_len, target_key, 0u64);
+                    match widen {
+                        true -> ReadResult {
+                                status: SOLVE_OK,
+                                value: ceiling_possibilities(target_key.contract),
+                                queries_len: queries_len
+                            },
+                        false ->
+                            match queries_len < slots.length && queries_len < lookup.length && hit.pos <= queries_len {
+                                false -> ReadResult {
+                                        status: SOLVE_CAPACITY_OR_INVALID,
+                                        value: empty_possibilities(),
+                                        queries_len: queries_len
+                                    },
+                                true -> {
+                                    slots[queries_len] = QuerySlot { def_idx: target_def_idx, value: empty_possibilities() };
+                                    shift_lookup_right(lookup, hit.pos, queries_len);
+                                    lookup[hit.pos] = queries_len;
+                                    ReadResult {
+                                        status: SOLVE_OK,
+                                        value: empty_possibilities(),
+                                        queries_len: queries_len + 1u64
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_sources_loop(
+    defs: @[QueryDef],
+    sources: @[SourceRow],
+    segs: @[PathSeg],
+    use_reached_inputs: bool,
+    reached_inputs: @[Possibilities],
+    query_contract: u64,
+    src_start: u64,
+    src_len: u64,
+    off: u64,
+    acc: Possibilities,
+    slots: @mutable [QuerySlot],
+    lookup: @mutable [u64],
+    queries_len: u64,
+    requested_mask: u64
+) -> EvalResult
+    requires off <= src_len
+    terminates by src_len - off
+{
+    match off < src_len {
+        false -> EvalResult {
+                status: SOLVE_OK,
+                value: acc,
+                queries_len: queries_len,
+                requested_mask: requested_mask
+            },
+        true -> {
+            let si: u64 = src_start +% off;
+            match si < sources.length {
+                false -> EvalResult {
+                        status: SOLVE_CAPACITY_OR_INVALID,
+                        value: acc,
+                        queries_len: queries_len,
+                        requested_mask: requested_mask
+                    },
+                true -> {
+                    let src: SourceRow = sources[si];
+                    match src.kind == SRC_VALUE {
+                        true -> {
+                            let rd: ReadResult = read_query(defs, segs, slots, lookup, queries_len, src.target_query_idx);
+                            match rd.status == SOLVE_OK {
+                                false -> EvalResult {
+                                        status: rd.status,
+                                        value: acc,
+                                        queries_len: rd.queries_len,
+                                        requested_mask: requested_mask
+                                    },
+                                true ->
+                                    eval_sources_loop(
+                                        defs,
+                                        sources,
+                                        segs,
+                                        use_reached_inputs,
+                                        reached_inputs,
+                                        query_contract,
+                                        src_start,
+                                        src_len,
+                                        off + 1u64,
+                                        possibilities_join(acc, rd.value),
+                                        slots,
+                                        lookup,
+                                        rd.queries_len,
+                                        requested_mask
+                                    )
+                            }
+                        },
+                        false ->
+                            match src.kind == SRC_CONSTRUCTED {
+                                true ->
+                                    match src.descriptor_contract == query_contract {
+                                        false ->
+                                            EvalResult {
+                                                status: SOLVE_CONTRACT_MISMATCH,
+                                                value: acc,
+                                                queries_len: queries_len,
+                                                requested_mask: requested_mask
+                                            },
+                                        true -> {
+                                            let added: Possibilities = Possibilities {
+                                                descriptors_mask: bit_for(src.descriptor_bit),
+                                                inputs_mask: 0u64,
+                                                ceilings_mask: 0u64
+                                            };
+                                            eval_sources_loop(
+                                                defs,
+                                                sources,
+                                                segs,
+                                                use_reached_inputs,
+                                                reached_inputs,
+                                                query_contract,
+                                                src_start,
+                                                src_len,
+                                                off + 1u64,
+                                                possibilities_join(acc, added),
+                                                slots,
+                                                lookup,
+                                                queries_len,
+                                                requested_mask
+                                            )
+                                        }
+                                    },
+                                false ->
+                                    match src.kind == SRC_INPUT {
+                                        true ->
+                                            match use_reached_inputs {
+                                                true -> {
+                                                    let next_req: u64 = requested_mask | bit_for(src.input_bit);
+                                                    let supplied: Possibilities = match src.input_bit < reached_inputs.length {
+                                                        true -> reached_inputs[src.input_bit],
+                                                        false -> empty_possibilities()
+                                                    };
+                                                    eval_sources_loop(
+                                                        defs,
+                                                        sources,
+                                                        segs,
+                                                        use_reached_inputs,
+                                                        reached_inputs,
+                                                        query_contract,
+                                                        src_start,
+                                                        src_len,
+                                                        off + 1u64,
+                                                        possibilities_join(acc, supplied),
+                                                        slots,
+                                                        lookup,
+                                                        queries_len,
+                                                        next_req
+                                                    )
+                                                },
+                                                false -> {
+                                                    let added: Possibilities = Possibilities {
+                                                        descriptors_mask: 0u64,
+                                                        inputs_mask: bit_for(src.input_bit),
+                                                        ceilings_mask: 0u64
+                                                    };
+                                                    eval_sources_loop(
+                                                        defs,
+                                                        sources,
+                                                        segs,
+                                                        use_reached_inputs,
+                                                        reached_inputs,
+                                                        query_contract,
+                                                        src_start,
+                                                        src_len,
+                                                        off + 1u64,
+                                                        possibilities_join(acc, added),
+                                                        slots,
+                                                        lookup,
+                                                        queries_len,
+                                                        requested_mask
+                                                    )
+                                                }
+                                            },
+                                        false ->
+                                            eval_sources_loop(
+                                                defs,
+                                                sources,
+                                                segs,
+                                                use_reached_inputs,
+                                                reached_inputs,
+                                                query_contract,
+                                                src_start,
+                                                src_len,
+                                                off + 1u64,
+                                                possibilities_join(acc, ceiling_possibilities(query_contract)),
+                                                slots,
+                                                lookup,
+                                                queries_len,
+                                                requested_mask
+                                            )
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_pass_loop(
+    defs: @[QueryDef],
+    sources: @[SourceRow],
+    segs: @[PathSeg],
+    use_reached_inputs: bool,
+    reached_inputs: @[Possibilities],
+    slots: @mutable [QuerySlot],
+    lookup: @mutable [u64],
+    count: u64,
+    idx: u64,
+    queries_len: u64,
+    changed: bool,
+    requested_mask: u64
+) -> PassResult
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count && idx < slots.length {
+        false -> PassResult {
+                status: SOLVE_OK,
+                changed: changed,
+                queries_len: queries_len,
+                requested_mask: requested_mask
+            },
+        true -> {
+            let def_idx: u64 = slots[idx].def_idx;
+            match def_idx < defs.length {
+                false -> PassResult {
+                        status: SOLVE_CAPACITY_OR_INVALID,
+                        changed: changed,
+                        queries_len: queries_len,
+                        requested_mask: requested_mask
+                    },
+                true -> {
+                    let qdef: QueryDef = defs[def_idx];
+                    let ev: EvalResult = eval_sources_loop(
+                        defs,
+                        sources,
+                        segs,
+                        use_reached_inputs,
+                        reached_inputs,
+                        qdef.key.contract,
+                        qdef.sources_start,
+                        qdef.sources_len,
+                        0u64,
+                        empty_possibilities(),
+                        slots,
+                        lookup,
+                        queries_len,
+                        requested_mask
+                    );
+                    match ev.status == SOLVE_OK {
+                        false -> PassResult {
+                                status: ev.status,
+                                changed: changed,
+                                queries_len: ev.queries_len,
+                                requested_mask: ev.requested_mask
+                            },
+                        true -> {
+                            let old_val: Possibilities = slots[idx].value;
+                            let joined: Possibilities = possibilities_join(old_val, ev.value);
+                            slots[idx] = QuerySlot { def_idx: def_idx, value: joined };
+                            let step_changed: bool = changed || !possibilities_eq(old_val, joined);
+                            eval_pass_loop(
+                                defs,
+                                sources,
+                                segs,
+                                use_reached_inputs,
+                                reached_inputs,
+                                slots,
+                                lookup,
+                                count,
+                                idx + 1u64,
+                                ev.queries_len,
+                                step_changed,
+                                ev.requested_mask
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine escalate_bottoms_loop(
+    defs: @[QueryDef],
+    slots: @mutable [QuerySlot],
+    queries_len: u64,
+    idx: u64,
+    any_bottom: bool
+) -> bool
+    requires idx <= queries_len
+    terminates by queries_len - idx
+{
+    match idx < queries_len && idx < slots.length {
+        false -> any_bottom,
+        true -> {
+            let slot: QuerySlot = slots[idx];
+            match possibilities_is_bottom(slot.value) && slot.def_idx < defs.length {
+                true -> {
+                    let c: u64 = defs[slot.def_idx].key.contract;
+                    slots[idx] = QuerySlot { def_idx: slot.def_idx, value: ceiling_possibilities(c) };
+                    escalate_bottoms_loop(defs, slots, queries_len, idx + 1u64, true)
+                },
+                false -> escalate_bottoms_loop(defs, slots, queries_len, idx + 1u64, any_bottom)
+            }
+        }
+    }
+}
+
+machine solve_fixed_point(
+    defs: @[QueryDef],
+    sources: @[SourceRow],
+    segs: @[PathSeg],
+    use_reached_inputs: bool,
+    reached_inputs: @[Possibilities],
+    slots: @mutable [QuerySlot],
+    lookup: @mutable [u64],
+    queries_len: u64,
+    requested_mask: u64,
+    fuel: u64
+) -> SolveResult
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> SolveResult {
+                status: SOLVE_CAPACITY_OR_INVALID,
+                value: empty_possibilities(),
+                requested_inputs_mask: requested_mask
+            },
+        false -> {
+            let pass: PassResult = eval_pass_loop(
+                defs,
+                sources,
+                segs,
+                use_reached_inputs,
+                reached_inputs,
+                slots,
+                lookup,
+                queries_len,
+                0u64,
+                queries_len,
+                false,
+                requested_mask
+            );
+            match pass.status == SOLVE_OK {
+                false -> SolveResult {
+                        status: pass.status,
+                        value: empty_possibilities(),
+                        requested_inputs_mask: pass.requested_mask
+                    },
+                true ->
+                    match pass.changed || pass.queries_len != queries_len {
+                        true ->
+                            solve_fixed_point(
+                                defs,
+                                sources,
+                                segs,
+                                use_reached_inputs,
+                                reached_inputs,
+                                slots,
+                                lookup,
+                                pass.queries_len,
+                                pass.requested_mask,
+                                fuel - 1u64
+                            ),
+                        false ->
+                            match use_reached_inputs {
+                                true ->
+                                    match slots.length > 0u64 {
+                                        true -> SolveResult {
+                                                status: SOLVE_OK,
+                                                value: slots[0u64].value,
+                                                requested_inputs_mask: pass.requested_mask
+                                            },
+                                        false ->
+                                            SolveResult {
+                                                status: SOLVE_CAPACITY_OR_INVALID,
+                                                value: empty_possibilities(),
+                                                requested_inputs_mask: pass.requested_mask
+                                            }
+                                    },
+                                false -> {
+                                    let bottoms: bool = escalate_bottoms_loop(defs, slots, pass.queries_len, 0u64, false);
+                                    match bottoms {
+                                        true ->
+                                            solve_fixed_point(
+                                                defs,
+                                                sources,
+                                                segs,
+                                                use_reached_inputs,
+                                                reached_inputs,
+                                                slots,
+                                                lookup,
+                                                pass.queries_len,
+                                                pass.requested_mask,
+                                                fuel - 1u64
+                                            ),
+                                        false ->
+                                            match slots.length > 0u64 {
+                                                true -> SolveResult {
+                                                        status: SOLVE_OK,
+                                                        value: slots[0u64].value,
+                                                        requested_inputs_mask: pass.requested_mask
+                                                    },
+                                                false ->
+                                                    SolveResult {
+                                                        status: SOLVE_CAPACITY_OR_INVALID,
+                                                        value: empty_possibilities(),
+                                                        requested_inputs_mask: pass.requested_mask
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_callable_value(
+    defs: @[QueryDef],
+    sources: @[SourceRow],
+    segs: @[PathSeg],
+    root_def_idx: u64,
+    slots: @mutable [QuerySlot],
+    lookup: @mutable [u64]
+) -> SolveResult {
+    let empty_inputs: [Possibilities; 1] = [empty_possibilities()];
+    let init: ReadResult = read_query(defs, segs, slots, lookup, 0u64, root_def_idx);
+    match init.status == SOLVE_OK {
+        false -> SolveResult {
+                status: init.status,
+                value: empty_possibilities(),
+                requested_inputs_mask: 0u64
+            },
+        true -> solve_fixed_point(defs, sources, segs, false, @empty_inputs[..], slots, lookup, init.queries_len, 0u64, 64u64)
+    }
+}
+
+public machine resolve_reached_value(
+    defs: @[QueryDef],
+    sources: @[SourceRow],
+    segs: @[PathSeg],
+    reached_inputs: @[Possibilities],
+    root_def_idx: u64,
+    slots: @mutable [QuerySlot],
+    lookup: @mutable [u64]
+) -> SolveResult {
+    let init: ReadResult = read_query(defs, segs, slots, lookup, 0u64, root_def_idx);
+    match init.status == SOLVE_OK {
+        false -> SolveResult {
+                status: init.status,
+                value: empty_possibilities(),
+                requested_inputs_mask: 0u64
+            },
+        true -> solve_fixed_point(defs, sources, segs, true, reached_inputs, slots, lookup, init.queries_len, 0u64, 64u64)
+    }
+}
+
+machine find_contract_type_unique(
+    types: @[ContractTypeRow],
+    target: u64,
+    idx: u64,
+    found_any: bool,
+    found_idx: u64
+) -> LookupPos
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx < types.length {
+        false -> LookupPos { found: found_any, pos: found_idx },
+        true ->
+            match types[idx].id == target {
+                true ->
+                    match found_any {
+                        true -> LookupPos { found: false, pos: 0u64 },
+                        false -> find_contract_type_unique(types, target, idx + 1u64, true, idx)
+                    },
+                false -> find_contract_type_unique(types, target, idx + 1u64, found_any, found_idx)
+            }
+    }
+}
+
+machine find_field_unique(
+    fields: @[ContractFieldRow],
+    start: u64,
+    len: u64,
+    target_id: u64,
+    off: u64,
+    found_any: bool,
+    found_idx: u64
+) -> LookupPos
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> LookupPos { found: found_any, pos: found_idx },
+        true -> {
+            let fi: u64 = start +% off;
+            match fi < fields.length {
+                false -> LookupPos { found: false, pos: 0u64 },
+                true ->
+                    match fields[fi].id == target_id && !fields[fi].is_erased {
+                        true ->
+                            match found_any {
+                                true -> LookupPos { found: false, pos: 0u64 },
+                                false -> find_field_unique(fields, start, len, target_id, off + 1u64, true, fi)
+                            },
+                        false -> find_field_unique(fields, start, len, target_id, off + 1u64, found_any, found_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine find_case_unique(
+    cases: @[ContractCaseRow],
+    start: u64,
+    len: u64,
+    target_id: u64,
+    off: u64,
+    found_any: bool,
+    found_idx: u64
+) -> LookupPos
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> LookupPos { found: found_any, pos: found_idx },
+        true -> {
+            let ci: u64 = start +% off;
+            match ci < cases.length {
+                false -> LookupPos { found: false, pos: 0u64 },
+                true ->
+                    match cases[ci].id == target_id {
+                        true ->
+                            match found_any {
+                                true -> LookupPos { found: false, pos: 0u64 },
+                                false -> find_case_unique(cases, start, len, target_id, off + 1u64, true, ci)
+                            },
+                        false -> find_case_unique(cases, start, len, target_id, off + 1u64, found_any, found_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine walk_storage_contract_loop(
+    types: @[ContractTypeRow],
+    fields: @[ContractFieldRow],
+    cases: @[ContractCaseRow],
+    path: @[PathSeg],
+    path_start: u64,
+    path_len: u64,
+    off: u64,
+    has_current: bool,
+    current_type: u64,
+    has_case: bool,
+    case_start: u64,
+    case_len: u64,
+    has_leaf: bool,
+    leaf_is_callable: bool,
+    leaf_contract: u64
+) -> ContractLookup
+    requires off <= path_len
+    terminates by path_len - off
+{
+    match off < path_len {
+        false ->
+            match has_case {
+                true -> ContractLookup { found: false, contract: 0u64 },
+                false ->
+                    match has_leaf {
+                        true -> ContractLookup { found: leaf_is_callable, contract: leaf_contract },
+                        false ->
+                            match has_current {
+                                false -> ContractLookup { found: false, contract: 0u64 },
+                                true -> {
+                                    let t_hit: LookupPos = find_contract_type_unique(types, current_type, 0u64, false, 0u64);
+                                    match t_hit.found && t_hit.pos < types.length {
+                                        false -> ContractLookup { found: false, contract: 0u64 },
+                                        true ->
+                                            match types[t_hit.pos].shape_kind == SHAPE_PRIMITIVE_CALLABLE {
+                                                true -> ContractLookup { found: true, contract: types[t_hit.pos].callable_contract },
+                                                false -> ContractLookup { found: false, contract: 0u64 }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            },
+        true ->
+            match has_leaf || !has_current {
+                true -> ContractLookup { found: false, contract: 0u64 },
+                false -> {
+                    let pi: u64 = path_start +% off;
+                    let t_hit: LookupPos = find_contract_type_unique(types, current_type, 0u64, false, 0u64);
+                    match pi < path.length && t_hit.found && t_hit.pos < types.length {
+                        false -> ContractLookup { found: false, contract: 0u64 },
+                        true -> {
+                            let seg: PathSeg = path[pi];
+                            let owner: ContractTypeRow = types[t_hit.pos];
+                            match seg.kind == SEG_FIELD {
+                                true -> {
+                                    let ok_fields: bool = has_case || owner.shape_kind == SHAPE_RECORD;
+                                    let f_start: u64 = match has_case {
+                                        true -> case_start,
+                                        false -> owner.items_start
+                                    };
+                                    let f_len: u64 = match has_case {
+                                        true -> case_len,
+                                        false -> owner.items_len
+                                    };
+                                    match ok_fields {
+                                        false -> ContractLookup { found: false, contract: 0u64 },
+                                        true -> {
+                                            let f_hit: LookupPos = find_field_unique(fields, f_start, f_len, seg.id, 0u64, false, 0u64);
+                                            match f_hit.found && f_hit.pos < fields.length {
+                                                false -> ContractLookup { found: false, contract: 0u64 },
+                                                true -> {
+                                                    let fld: ContractFieldRow = fields[f_hit.pos];
+                                                    match fld.kind == FIELD_STRUCTURAL {
+                                                        true ->
+                                                            walk_storage_contract_loop(
+                                                                types,
+                                                                fields,
+                                                                cases,
+                                                                path,
+                                                                path_start,
+                                                                path_len,
+                                                                off + 1u64,
+                                                                true,
+                                                                fld.payload_id,
+                                                                false,
+                                                                0u64,
+                                                                0u64,
+                                                                false,
+                                                                false,
+                                                                0u64
+                                                            ),
+                                                        false ->
+                                                            match fld.kind == FIELD_CALLABLE {
+                                                                true ->
+                                                                    walk_storage_contract_loop(
+                                                                        types,
+                                                                        fields,
+                                                                        cases,
+                                                                        path,
+                                                                        path_start,
+                                                                        path_len,
+                                                                        off + 1u64,
+                                                                        false,
+                                                                        0u64,
+                                                                        false,
+                                                                        0u64,
+                                                                        0u64,
+                                                                        true,
+                                                                        true,
+                                                                        fld.payload_id
+                                                                    ),
+                                                                false ->
+                                                                    walk_storage_contract_loop(
+                                                                        types,
+                                                                        fields,
+                                                                        cases,
+                                                                        path,
+                                                                        path_start,
+                                                                        path_len,
+                                                                        off + 1u64,
+                                                                        false,
+                                                                        0u64,
+                                                                        false,
+                                                                        0u64,
+                                                                        0u64,
+                                                                        true,
+                                                                        false,
+                                                                        0u64
+                                                                    )
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match has_case {
+                                        true -> ContractLookup { found: false, contract: 0u64 },
+                                        false ->
+                                            match seg.kind == SEG_CASE && owner.shape_kind == SHAPE_SUM {
+                                                true -> {
+                                                    let c_hit: LookupPos = find_case_unique(
+                                                        cases,
+                                                        owner.items_start,
+                                                        owner.items_len,
+                                                        seg.id,
+                                                        0u64,
+                                                        false,
+                                                        0u64
+                                                    );
+                                                    match c_hit.found && c_hit.pos < cases.length {
+                                                        false -> ContractLookup { found: false, contract: 0u64 },
+                                                        true ->
+                                                            walk_storage_contract_loop(
+                                                                types,
+                                                                fields,
+                                                                cases,
+                                                                path,
+                                                                path_start,
+                                                                path_len,
+                                                                off + 1u64,
+                                                                true,
+                                                                current_type,
+                                                                true,
+                                                                cases[c_hit.pos].fields_start,
+                                                                cases[c_hit.pos].fields_len,
+                                                                false,
+                                                                false,
+                                                                0u64
+                                                            )
+                                                    }
+                                                },
+                                                false ->
+                                                    match seg.kind == SEG_FIXED_INDEX && owner.shape_kind == SHAPE_FIXED_ARRAY && owner.has_literal_len
+                                                            && seg.id < owner.array_len {
+                                                        true ->
+                                                            walk_storage_contract_loop(
+                                                                types,
+                                                                fields,
+                                                                cases,
+                                                                path,
+                                                                path_start,
+                                                                path_len,
+                                                                off + 1u64,
+                                                                true,
+                                                                owner.elem_or_ref_type,
+                                                                false,
+                                                                0u64,
+                                                                0u64,
+                                                                false,
+                                                                false,
+                                                                0u64
+                                                            ),
+                                                        false ->
+                                                            match seg.kind == SEG_ANY_ELEMENT && (owner.shape_kind == SHAPE_FIXED_ARRAY || owner.shape_kind == SHAPE_ELEMENT_VIEW) {
+                                                                true ->
+                                                                    walk_storage_contract_loop(
+                                                                        types,
+                                                                        fields,
+                                                                        cases,
+                                                                        path,
+                                                                        path_start,
+                                                                        path_len,
+                                                                        off + 1u64,
+                                                                        true,
+                                                                        owner.elem_or_ref_type,
+                                                                        false,
+                                                                        0u64,
+                                                                        0u64,
+                                                                        false,
+                                                                        false,
+                                                                        0u64
+                                                                    ),
+                                                                false ->
+                                                                    match seg.kind == SEG_REFERENT && owner.shape_kind == SHAPE_REFERENCE {
+                                                                        true ->
+                                                                            walk_storage_contract_loop(
+                                                                                types,
+                                                                                fields,
+                                                                                cases,
+                                                                                path,
+                                                                                path_start,
+                                                                                path_len,
+                                                                                off + 1u64,
+                                                                                true,
+                                                                                owner.elem_or_ref_type,
+                                                                                false,
+                                                                                0u64,
+                                                                                0u64,
+                                                                                false,
+                                                                                false,
+                                                                                0u64
+                                                                            ),
+                                                                        false -> ContractLookup { found: false, contract: 0u64 }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine callable_storage_contract(
+    types: @[ContractTypeRow],
+    fields: @[ContractFieldRow],
+    cases: @[ContractCaseRow],
+    root_type: u64,
+    path: @[PathSeg],
+    path_start: u64,
+    path_len: u64
+) -> ContractLookup {
+    walk_storage_contract_loop(types, fields, cases, path, path_start, path_len, 0u64, true, root_type, false, 0u64, 0u64, false, false, 0u64)
+}

@@ -188,6 +188,8 @@ impl<'p> CallableValueView<'p> {
                 return Err("callable cleanup action ordinal is stale");
             }
             let flow = self.flow(caller)?;
+            let mut analysis =
+                DescriptorAnalysis::with_reference_slots(self.structural_types, self.graph);
             for action in &actions[..ordinal] {
                 let prior = crate::descriptor_lifetimes::descriptor_location(
                     self.structural_types,
@@ -215,8 +217,6 @@ impl<'p> CallableValueView<'p> {
                                 )
                         })
                 };
-                let mut analysis =
-                    DescriptorAnalysis::with_reference_slots(self.structural_types, self.graph);
                 let left = analysis
                     .location(caller, invocation.position, location)
                     .or_else(|| direct(location).then(|| location.clone()));
@@ -247,7 +247,8 @@ impl<'p> CallableValueView<'p> {
         invocation: &CallableInvocation,
     ) -> CallableValueResult<()> {
         let body = self.body(callee)?;
-        let package = &self.body(caller)?.package_sites;
+        let caller_body = self.body(caller)?;
+        let package = &caller_body.package_sites;
         if invocation.scalar_arguments.len() != body.scalar_parameters.len()
             || invocation.structural_arguments.len() != body.structural_parameters.len()
             || invocation.structural_actual_types.len() != body.structural_parameters.len()
@@ -269,7 +270,7 @@ impl<'p> CallableValueView<'p> {
             .iter()
             .zip(&invocation.scalar_arguments)
         {
-            if self.body(caller)?.scalar_type(*actual) != Some(*expected) {
+            if caller_body.scalar_type(*actual) != Some(*expected) {
                 return Err("callable invocation scalar actual has the wrong selected formal type");
             }
         }
@@ -278,9 +279,14 @@ impl<'p> CallableValueView<'p> {
 
     pub(super) fn callable_storage_contract(
         types: &[StructuralTypeDeclaration],
+        type_index: Option<&crate::descriptor_lifetimes::StructuralTypeIndex<'_>>,
         root: StructuralTypeId,
         path: &[DescriptorPathSegment],
     ) -> Option<CallableContractId> {
+        let lookup_type = |id: StructuralTypeId| match type_index {
+            Some(index) => index.unique(id),
+            None => crate::exactly_one::exactly_one(types.iter(), |decl| decl.id == id),
+        };
         let mut current = Some(root);
         let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
         let mut leaf_scalar: Option<ScalarType> = None;
@@ -304,8 +310,7 @@ impl<'p> CallableValueView<'p> {
                 current = Some(view.id);
                 continue;
             }
-            let owner =
-                crate::exactly_one::exactly_one(types.iter(), |decl| Some(decl.id) == current)?;
+            let owner = lookup_type(current?)?;
             match segment {
                 DescriptorPathSegment::Field(id) => {
                     let fields = match case_fields.take() {
@@ -366,8 +371,7 @@ impl<'p> CallableValueView<'p> {
             return None;
         }
         let scalar = leaf_scalar.or_else(|| {
-            let owner =
-                crate::exactly_one::exactly_one(types.iter(), |decl| Some(decl.id) == current)?;
+            let owner = lookup_type(current?)?;
             match owner.shape {
                 terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
                 _ => None,
@@ -413,8 +417,13 @@ impl<'p> CallableValueView<'p> {
                     )
                 });
                 let scalar = if has_element_wildcard {
-                    Self::callable_storage_contract(self.structural_types, root, &location.path)
-                        .map(ScalarType::Callable)
+                    Self::callable_storage_contract(
+                        self.structural_types,
+                        self.type_index,
+                        root,
+                        &location.path,
+                    )
+                    .map(ScalarType::Callable)
                 } else {
                     let path = match self.type_index {
                         Some(index) => index.descriptor_path(root, &location.path),

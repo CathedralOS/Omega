@@ -5,7 +5,7 @@ use super::*;
 struct CallableQueryState {
     query: CallableValueQuery,
     value: CallableValuePossibilities,
-    sources: Option<Vec<Source>>,
+    sources: Option<std::rc::Rc<[Source]>>,
 }
 
 struct Solver<'a, 'program> {
@@ -32,6 +32,17 @@ impl Solver<'_, '_> {
             .map(|position| self.lookup[position])
     }
 
+    fn read_ref(
+        &mut self,
+        query: &CallableValueQuery,
+    ) -> CallableValueResult<CallableValuePossibilities> {
+        let position = match self.query_index(query) {
+            Ok(index) => return Ok(self.queries[index].value.clone()),
+            Err(position) => position,
+        };
+        self.insert_missing(position, query.clone())
+    }
+
     fn read(
         &mut self,
         query: CallableValueQuery,
@@ -40,6 +51,14 @@ impl Solver<'_, '_> {
             Ok(index) => return Ok(self.queries[index].value.clone()),
             Err(position) => position,
         };
+        self.insert_missing(position, query)
+    }
+
+    fn insert_missing(
+        &mut self,
+        position: usize,
+        query: CallableValueQuery,
+    ) -> CallableValueResult<CallableValuePossibilities> {
         self.program.validate_query(&query)?;
         if let CallableValueQuery::Storage {
             machine,
@@ -160,60 +179,57 @@ impl Solver<'_, '_> {
         Ok(result)
     }
 
-    fn evaluate(
-        &mut self,
-        query: &CallableValueQuery,
-    ) -> CallableValueResult<CallableValuePossibilities> {
+    fn evaluate(&mut self, index: usize) -> CallableValueResult<CallableValuePossibilities> {
         let mut result = CallableValuePossibilities::default();
-        let index = self
-            .query_index(query)
-            .map_err(|_| "callable query lost its source row")?;
+        let query_machine = self.queries[index].query.machine();
+        let query_contract = self.queries[index].query.contract();
         let sources = match &self.queries[index].sources {
-            Some(sources) => sources.clone(),
+            Some(sources) => std::rc::Rc::clone(sources),
             None => {
-                let sources = self.program.sources(query)?;
-                self.queries[index].sources = Some(sources.clone());
+                let sources: std::rc::Rc<[Source]> =
+                    self.program.sources(&self.queries[index].query)?.into();
+                self.queries[index].sources = Some(std::rc::Rc::clone(&sources));
                 sources
             }
         };
-        for source in sources {
+        for source in sources.iter() {
             match source {
-                Source::Value(query) => {
-                    result.join(self.read(query)?);
+                Source::Value(target) => {
+                    result.join(self.read_ref(target)?);
                 }
                 Source::Constructed(id) => {
                     let descriptor = self
                         .program
                         .catalog
-                        .descriptor(id)
+                        .descriptor(*id)
                         .ok_or("constructed callable descriptor is absent or stale")?;
-                    if descriptor.contract != query.contract() {
+                    if descriptor.contract != query_contract {
                         return Err("constructed callable descriptor has the wrong exact contract");
                     }
                     self.program.body(descriptor.machine)?;
-                    insert_ordered(&mut result.descriptors, id);
+                    insert_ordered(&mut result.descriptors, *id);
                 }
                 Source::Input(input) => match self.reached_inputs {
                     Some(inputs) => {
                         insert_ordered(&mut self.requested_inputs, input.clone());
-                        if let Ok(position) = input_position(inputs, &input) {
+                        if let Ok(position) = input_position(inputs, input) {
                             result.join(inputs[position].1.clone());
                         }
                     }
                     None => {
-                        insert_ordered(&mut result.inputs, input);
+                        insert_ordered(&mut result.inputs, input.clone());
                     }
                 },
                 Source::Invocation(invocation, projection) => {
                     result.join(self.invocation(
-                        query.machine(),
-                        &invocation,
-                        &projection,
-                        query.contract(),
+                        query_machine,
+                        invocation,
+                        projection,
+                        query_contract,
                     )?);
                 }
                 Source::Ceiling => {
-                    result.join(CallableValuePossibilities::ceiling(query.contract()));
+                    result.join(CallableValuePossibilities::ceiling(query_contract));
                 }
             }
         }
@@ -232,13 +248,12 @@ pub fn resolve_callable_value<'p>(
         reached_inputs: None,
         requested_inputs: Vec::new(),
     };
-    solver.read(query.clone())?;
+    solver.read(query)?;
     loop {
         let count = solver.queries.len();
         let mut changed = false;
         for index in 0..count {
-            let key = solver.queries[index].query.clone();
-            let result = solver.evaluate(&key)?;
+            let result = solver.evaluate(index)?;
             changed |= solver.queries[index].value.join(result);
         }
         if changed || solver.queries.len() != count {
@@ -256,10 +271,7 @@ pub fn resolve_callable_value<'p>(
             break;
         }
     }
-    let index = solver
-        .query_index(&query)
-        .map_err(|_| "callable query lost its result")?;
-    Ok(std::mem::take(&mut solver.queries[index].value))
+    Ok(std::mem::take(&mut solver.queries[0].value))
 }
 
 // The outer reachability fixed point supplies only actual reached inputs.
@@ -275,24 +287,20 @@ pub(super) fn resolve_reached_value(
         reached_inputs: Some(inputs),
         requested_inputs: Vec::new(),
     };
-    solver.read(query.clone())?;
+    solver.read(query)?;
     loop {
         let count = solver.queries.len();
         let mut changed = false;
         for index in 0..count {
-            let key = solver.queries[index].query.clone();
-            let result = solver.evaluate(&key)?;
+            let result = solver.evaluate(index)?;
             changed |= solver.queries[index].value.join(result);
         }
         if !changed && count == solver.queries.len() {
             break;
         }
     }
-    let index = solver
-        .query_index(&query)
-        .map_err(|_| "reached callable query lost its result")?;
     Ok((
-        std::mem::take(&mut solver.queries[index].value),
+        std::mem::take(&mut solver.queries[0].value),
         solver.requested_inputs,
     ))
 }
