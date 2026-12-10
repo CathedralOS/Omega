@@ -1,0 +1,119 @@
+use {wire}/codec_bytes.omg as cb;
+use ipc_codec.omg as ipc;
+
+public trait ProgramLaunchTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+// Mirrors `request_and_status_round_trip_through_wire_codec`.
+public machine test_ipc_request_and_status_round_trip()
+    satisfies ProgramLaunchTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pool: "--flag" (6) + "value" (5) + "in/a.txt" (8) + "in/b.bin" (8) + "out/result" (10) = 37 bytes.
+    let pool: [u8; 37] = "--flagvaluein/a.txtin/b.binout/result";
+    let args: [|ipc|::ByteSpan; 2] = [
+        |ipc|::ByteSpan { start: 0u64, len: 6u64 },
+        |ipc|::ByteSpan { start: 6u64, len: 5u64 }
+    ];
+    let inputs: [|ipc|::ByteSpan; 2] = [
+        |ipc|::ByteSpan { start: 11u64, len: 8u64 },
+        |ipc|::ByteSpan { start: 19u64, len: 8u64 }
+    ];
+    let outputs: [|ipc|::ByteSpan; 1] = [|ipc|::ByteSpan { start: 27u64, len: 10u64 }];
+
+    mutable wire_buf: [u8; 128];
+    let enc: |cb|::WriteResult = |ipc|::encode_request(@args[..], @inputs[..], @outputs[..], @pool[..], 7u32, true, @mutable wire_buf[..]);
+    require_true(enc.ok && enc.next_pos > 12u64 && enc.next_pos <= 128u64);
+
+    mutable dec_args: [|ipc|::ByteSpan; 4];
+    mutable dec_inputs: [|ipc|::ByteSpan; 4];
+    mutable dec_outputs: [|ipc|::ByteSpan; 4];
+    match enc.next_pos > 12u64 && enc.next_pos <= 128u64 {
+        true -> {
+            let dec: |ipc|::DecodeRequestResult = |ipc|::decode_request(
+                @wire_buf[0u64..enc.next_pos],
+                @mutable dec_args[..],
+                @mutable dec_inputs[..],
+                @mutable dec_outputs[..]
+            );
+            require_true(dec.err == |ipc|::IPC_OK && dec.arg_count == 2u64 && dec.input_count == 2u64 && dec.output_count == 1u64 && dec.observation_socket_bits == 7u32
+                && dec.admission_probe);
+            require_true(dec_args[0u64].len == 6u64 && dec_inputs[1u64].len == 8u64 && dec_outputs[0u64].len == 10u64);
+
+            // Truncated request is refused.
+            let dec_trunc: |ipc|::DecodeRequestResult = |ipc|::decode_request(
+                @wire_buf[0u64..enc.next_pos - 1u64],
+                @mutable dec_args[..],
+                @mutable dec_inputs[..],
+                @mutable dec_outputs[..]
+            );
+            require_true(dec_trunc.err == |ipc|::IPC_ERR_TRUNCATED);
+        },
+        _ -> {
+        }
+    };
+
+    // Trailing byte is refused.
+    match enc.next_pos < 128u64 {
+        true -> {
+            wire_buf[enc.next_pos] = 0u8;
+            let dec_trail: |ipc|::DecodeRequestResult = |ipc|::decode_request(
+                @wire_buf[0u64..enc.next_pos + 1u64],
+                @mutable dec_args[..],
+                @mutable dec_inputs[..],
+                @mutable dec_outputs[..]
+            );
+            require_true(dec_trail.err == |ipc|::IPC_ERR_TRAILING);
+        },
+        _ -> {
+        }
+    };
+
+    // Round-trip Exited(42) and TimedOut statuses + truncation checks.
+    mutable st_buf: [u8; 32];
+    let s1: |ipc|::RunStatus = |ipc|::RunStatus { tag: |ipc|::STATUS_EXITED, exit_code: 42u32 };
+    let w1: |cb|::WriteResult = |ipc|::encode_status(s1, @mutable st_buf[..]);
+    require_true(w1.ok && w1.next_pos == 17u64);
+    let d1: |ipc|::DecodeStatusResult = |ipc|::decode_status(@st_buf[0u64..17u64]);
+    require_true(d1.err == |ipc|::IPC_OK && d1.status.tag == |ipc|::STATUS_EXITED && d1.status.exit_code == 42u32);
+    require_true(|ipc|::decode_status(@st_buf[0u64..16u64]).err == |ipc|::IPC_ERR_TRUNCATED);
+
+    let s2: |ipc|::RunStatus = |ipc|::RunStatus { tag: |ipc|::STATUS_TIMED_OUT, exit_code: 0u32 };
+    let w2: |cb|::WriteResult = |ipc|::encode_status(s2, @mutable st_buf[..]);
+    require_true(w2.ok && w2.next_pos == 13u64);
+    let d2: |ipc|::DecodeStatusResult = |ipc|::decode_status(@st_buf[0u64..13u64]);
+    require_true(d2.err == |ipc|::IPC_OK && d2.status.tag == |ipc|::STATUS_TIMED_OUT);
+    require_true(|ipc|::decode_status(@st_buf[0u64..12u64]).err == |ipc|::IPC_ERR_TRUNCATED);
+
+    // Argument validation: rejects NUL byte and invalid UTF-8; accepts clean UTF-8.
+    let good_arg: [u8; 6] = "--flag";
+    let nul_arg: [u8; 4] = [97u8, 0u8, 98u8, 99u8];
+    let bad_utf8: [u8; 2] = [255u8, 128u8];
+    require_true(|ipc|::validate_launch_argument(@good_arg[..]));
+    require_true(!|ipc|::validate_launch_argument(@nul_arg[..]));
+    require_true(!|ipc|::validate_launch_argument(@bad_utf8[..]));
+    require_true(|ipc|::image_budget_valid(|ipc|::PRIVATE_IMAGE_BUDGET_BYTES));
+    require_true(!|ipc|::image_budget_valid(|ipc|::PRIVATE_IMAGE_BUDGET_BYTES + 1u64));
+}
