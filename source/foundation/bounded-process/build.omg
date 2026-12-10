@@ -1,0 +1,8 @@
+use bounded_process_test.omg as bptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_process" };
+    _ = builder.tests.group::<|bptest|::BoundedProcessTests::run>();
+}

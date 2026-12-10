@@ -1,0 +1,700 @@
+// Portable bounded-process invariants ported from `source-rust/foundation/bounded-process`:
+// - `BoundedCaptureBudget` (`bounded_process/budget.rs`): fail-closed byte ceiling accounting
+// - `intersect_rlimit` (`process_child/limits.rs`): never-loosening parent/child limit intersection
+// - `BoundedProcessExitStatus` (`process_child/completion.rs`): platform-neutral Unix wait decoding
+// - `rusage_timeval_to_ns` / `rusage_maxrss_bytes` (`process_child/resource_usage.rs`)
+// - `validate_private_relative_path` & `validate_private_root_contents`
+//   (`private_root/observations.rs`): single-pass canonical byte path validation, 64 MiB capacity,
+//   parent-directory conflict detection, and read-only input vs writable output classification.
+
+public const PRIVATE_ROOT_MAX_BYTES: u64 = 67108864u64;
+public const PRIVATE_PATH_MAX_LEN: u64 = 4095u64;
+public const PRIVATE_SEGMENT_MAX_LEN: u64 = 255u64;
+
+public const ROOT_OK: u8 = 0u8;
+public const ROOT_ERR_INVALID_PATH: u8 = 1u8;
+public const ROOT_ERR_CAPACITY: u8 = 2u8;
+public const ROOT_ERR_FILE_IS_PARENT: u8 = 3u8;
+public const ROOT_ERR_UNSORTED: u8 = 4u8;
+
+// --- Bounded capture budget ---
+
+public data BoundedCaptureBudget [copy] {
+    ceiling: u64;
+    observed: u64;
+}
+
+public data BoundedCaptureChargeResult [copy] {
+    ok: bool;
+    ceiling: u64;
+    attempted: u64;
+}
+
+public machine budget_init(
+    ceiling: u64
+) -> BoundedCaptureBudget
+    reaches none
+{
+    BoundedCaptureBudget { ceiling: ceiling, observed: 0u64 }
+}
+
+public machine budget_charge(
+    budget: @mutable BoundedCaptureBudget,
+    count: u64
+) -> BoundedCaptureChargeResult
+    reaches none
+{
+    let cur: u64 = budget.observed;
+    let ceil: u64 = budget.ceiling;
+    match count > 18446744073709551615u64 - cur {
+        true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: 18446744073709551615u64 },
+        false -> {
+            let attempted: u64 = cur + count;
+            match attempted > ceil {
+                true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: attempted },
+                false -> {
+                    budget.observed = attempted;
+                    BoundedCaptureChargeResult { ok: true, ceiling: ceil, attempted: attempted }
+                }
+            }
+        }
+    }
+}
+
+// --- Process resource limits ---
+
+public data RlimitPair [copy] {
+    has_current: bool;
+    current: u64;
+    has_maximum: bool;
+    maximum: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    reaches none
+{
+    match a < b {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine intersect_rlimit(
+    inherited: RlimitPair,
+    ceiling: u64
+) -> RlimitPair
+    reaches none
+{
+    let maximum: u64 = match inherited.has_maximum {
+        true -> min_u64(inherited.maximum, ceiling),
+        false -> ceiling
+    };
+    let current: u64 = match inherited.has_current {
+        true -> min_u64(inherited.current, maximum),
+        false -> maximum
+    };
+    RlimitPair {
+        has_current: true,
+        current: current,
+        has_maximum: true,
+        maximum: maximum
+    }
+}
+
+// --- Platform-neutral exit status ---
+
+public data BoundedProcessExitStatus [copy] {
+    success: bool;
+    has_code: bool;
+    code: i32;
+    has_unix_signal: bool;
+    unix_signal: i32;
+    abnormal_termination: bool;
+}
+
+public machine exit_status_from_unix_wait(
+    raw_status: u32,
+    observed_abnormal: bool
+) -> BoundedProcessExitStatus
+    reaches none
+{
+    let sig: u32 = raw_status & 127u32;
+    let exited_normally: bool = sig == 0u32;
+    let exit_code_u32: u32 = (raw_status >> 8u32) & 255u32;
+    let has_signal: bool = !exited_normally;
+    let abnormal: bool = has_signal || observed_abnormal;
+    let success: bool = !abnormal && exited_normally && exit_code_u32 == 0u32;
+    let code_i32: i32 = match exited_normally {
+        true -> exit_code_u32 as i32,
+        false -> 0i32
+    };
+    let sig_i32: i32 = match has_signal {
+        true -> sig as i32,
+        false -> 0i32
+    };
+    BoundedProcessExitStatus {
+        success: success,
+        has_code: exited_normally,
+        code: code_i32,
+        has_unix_signal: has_signal,
+        unix_signal: sig_i32,
+        abnormal_termination: abnormal
+    }
+}
+
+// --- Kernel resource-usage conversions ---
+
+public data OptionU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+machine none_u64(
+) -> OptionU64
+    reaches none
+{
+    OptionU64 { some: false, value: 0u64 }
+}
+
+machine some_u64(
+    v: u64
+) -> OptionU64
+    reaches none
+{
+    OptionU64 { some: true, value: v }
+}
+
+// Exact checked u64 multiplication (avoids overflow without unchecked casts).
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> OptionU64
+    reaches none
+{
+    step(a, b, 0u64, 64u64)
+
+    machine step(
+        x: u64,
+        y: u64,
+        acc: u64,
+        rem_bits: u64
+    ) -> OptionU64
+        terminates by rem_bits
+    {
+        match y == 0u64 || rem_bits == 0u64 {
+            true -> some_u64(acc),
+            false -> {
+                let odd: bool = (y & 1u64) != 0u64;
+                let overflow_add: bool = odd && x > 18446744073709551615u64 - acc;
+                match overflow_add {
+                    true -> none_u64(),
+                    false -> {
+                        let next_acc: u64 = match odd {
+                            true -> acc + x,
+                            false -> acc
+                        };
+                        let next_y: u64 = y >> 1u64;
+                        match next_y == 0u64 {
+                            true -> some_u64(next_acc),
+                            false ->
+                                match x > 9223372036854775807u64 {
+                                    true -> none_u64(),
+                                    false -> step(x << 1u64, next_y, next_acc, rem_bits - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rusage_timeval_to_ns(
+    tv_sec: i64,
+    tv_usec: i64
+) -> OptionU64
+    reaches none
+{
+    match tv_sec < 0i64 || tv_usec < 0i64 {
+        true -> none_u64(),
+        false -> {
+            let sec_u: u64 = tv_sec as u64;
+            let usec_u: u64 = tv_usec as u64;
+            let sec_ns: OptionU64 = checked_mul_u64(sec_u, 1000000000u64);
+            match sec_ns.some {
+                false -> none_u64(),
+                true -> {
+                    let usec_ns: OptionU64 = checked_mul_u64(usec_u, 1000u64);
+                    match usec_ns.some {
+                        false -> none_u64(),
+                        true ->
+                            match usec_ns.value > 18446744073709551615u64 - sec_ns.value {
+                                true -> none_u64(),
+                                false -> some_u64(sec_ns.value + usec_ns.value)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rusage_maxrss_bytes(
+    ru_maxrss: i64,
+    is_macos: bool
+) -> OptionU64
+    reaches none
+{
+    match ru_maxrss < 0i64 {
+        true -> none_u64(),
+        false -> {
+            let rss_u: u64 = ru_maxrss as u64;
+            match is_macos {
+                true -> some_u64(rss_u),
+                false -> checked_mul_u64(rss_u, 1024u64)
+            }
+        }
+    }
+}
+
+// --- Single-pass private relative byte path validation ---
+
+machine is_dot_or_dotdot(
+    seg: @[u8]
+) -> bool
+    reaches none
+{
+    match seg.length == 1u64 {
+        true -> seg[0u64] == 46u8,
+        false ->
+            match seg.length == 2u64 {
+                true -> seg[0u64] == 46u8 && seg[1u64] == 46u8,
+                false -> false
+            }
+    }
+}
+
+machine is_valid_segment(
+    seg: @[u8]
+) -> bool
+    reaches none
+{
+    match seg.length == 0u64 || seg.length > PRIVATE_SEGMENT_MAX_LEN {
+        true -> false,
+        false -> !is_dot_or_dotdot(seg)
+    }
+}
+
+public machine validate_private_relative_path(
+    path: @[u8]
+) -> bool
+    reaches none
+{
+    match path.length == 0u64 || path.length > PRIVATE_PATH_MAX_LEN {
+        true -> false,
+        false -> scan(path, 0u64, 0u64)
+    }
+
+    machine scan(
+        p: @[u8],
+        idx: u64,
+        seg_start: u64
+    ) -> bool
+        requires idx <= p.length && seg_start <= idx
+        terminates by p.length - idx
+    {
+        match idx == p.length {
+            true -> is_valid_segment(@p[seg_start..p.length]),
+            false -> {
+                let b: u8 = p[idx];
+                match b == 0u8 {
+                    true -> false,
+                    false ->
+                        match b == 47u8 {
+                            true ->
+                                match is_valid_segment(@p[seg_start..idx]) {
+                                    false -> false,
+                                    true -> scan(p, idx + 1u64, idx + 1u64)
+                                },
+                            false -> scan(p, idx + 1u64, seg_start)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// --- Private root contents validation & read-only classification ---
+
+// Flat slice descriptor into a shared byte pool (mark3 style, zero per-path heap allocs).
+public data PathSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data InitialFileSpec [copy] {
+    path: PathSpan;
+    byte_len: u64;
+}
+
+public data PrivateRootSummary [copy] {
+    status: u8;
+    total_bytes: u64;
+    read_only_count: u64;
+    writable_count: u64;
+}
+
+machine bytes_cmp(
+    a: @[u8],
+    b: @[u8]
+) -> i8
+    reaches none
+{
+    step(a, b, 0u64)
+
+    machine step(
+        x: @[u8],
+        y: @[u8],
+        i: u64
+    ) -> i8
+        requires i <= x.length && i <= y.length
+        terminates by x.length - i
+    {
+        match i == x.length || i == y.length {
+            true ->
+                match x.length < y.length {
+                    true -> -1i8,
+                    false ->
+                        match x.length > y.length {
+                            true -> 1i8,
+                            false -> 0i8
+                        }
+                },
+            false -> {
+                let bx: u8 = x[i];
+                let by: u8 = y[i];
+                match bx < by {
+                    true -> -1i8,
+                    false ->
+                        match bx > by {
+                            true -> 1i8,
+                            false -> step(x, y, i + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine binary_search_initial(
+    pool: @[u8],
+    files: @[InitialFileSpec],
+    needle: @[u8]
+) -> bool
+    reaches none
+{
+    bsearch(pool, files, needle, 0u64, files.length, 64u64)
+
+    machine bsearch(
+        p: @[u8],
+        fs: @[InitialFileSpec],
+        n: @[u8],
+        lo: u64,
+        hi: u64,
+        fuel: u64
+    ) -> bool
+        requires lo <= hi && hi <= fs.length
+        terminates by fuel
+    {
+        match lo == hi || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let sp: PathSpan = fs[mid].path;
+                let st: u64 = sp.start;
+                let ln: u64 = sp.len;
+                match st <= p.length && ln <= p.length - st {
+                    false -> false,
+                    true -> {
+                        let cand: @[u8] = @p[st..st + ln];
+                        let cmp: i8 = bytes_cmp(cand, n);
+                        match cmp == 0i8 {
+                            true -> true,
+                            false ->
+                                match cmp < 0i8 {
+                                    true -> bsearch(p, fs, n, mid + 1u64, hi, fuel - 1u64),
+                                    false -> bsearch(p, fs, n, lo, mid, fuel - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine binary_search_outputs(
+    pool: @[u8],
+    outputs: @[PathSpan],
+    needle: @[u8]
+) -> bool
+    reaches none
+{
+    bsearch(pool, outputs, needle, 0u64, outputs.length, 64u64)
+
+    machine bsearch(
+        p: @[u8],
+        outs: @[PathSpan],
+        n: @[u8],
+        lo: u64,
+        hi: u64,
+        fuel: u64
+    ) -> bool
+        requires lo <= hi && hi <= outs.length
+        terminates by fuel
+    {
+        match lo == hi || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let sp: PathSpan = outs[mid];
+                let st: u64 = sp.start;
+                let ln: u64 = sp.len;
+                match st <= p.length && ln <= p.length - st {
+                    false -> false,
+                    true -> {
+                        let cand: @[u8] = @p[st..st + ln];
+                        let cmp: i8 = bytes_cmp(cand, n);
+                        match cmp == 0i8 {
+                            true -> true,
+                            false ->
+                                match cmp < 0i8 {
+                                    true -> bsearch(p, outs, n, mid + 1u64, hi, fuel - 1u64),
+                                    false -> bsearch(p, outs, n, lo, mid, fuel - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Checks whether any ancestor prefix of `path` exists as an entry in sorted `files`.
+machine has_parent_in_initial(
+    pool: @[u8],
+    files: @[InitialFileSpec],
+    path: @[u8]
+) -> bool
+    reaches none
+{
+    scan(pool, files, path, 0u64)
+
+    machine scan(
+        p: @[u8],
+        fs: @[InitialFileSpec],
+        s: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= s.length
+        terminates by s.length - idx
+    {
+        match idx == s.length {
+            true -> false,
+            false ->
+                match s[idx] == 47u8 {
+                    true ->
+                        match binary_search_initial(p, fs, @s[0u64..idx]) {
+                            true -> true,
+                            false -> scan(p, fs, s, idx + 1u64)
+                        },
+                    false -> scan(p, fs, s, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine verify_outputs_sorted_and_valid(
+    pool: @[u8],
+    outputs: @[PathSpan]
+) -> u8
+    reaches none
+{
+    step(pool, outputs, 0u64)
+
+    machine step(
+        p: @[u8],
+        outs: @[PathSpan],
+        idx: u64
+    ) -> u8
+        requires idx <= outs.length
+        terminates by outs.length - idx
+    {
+        match idx == outs.length {
+            true -> ROOT_OK,
+            false -> {
+                let sp: PathSpan = outs[idx];
+                let st: u64 = sp.start;
+                let ln: u64 = sp.len;
+                match st <= p.length && ln <= p.length - st {
+                    false -> ROOT_ERR_INVALID_PATH,
+                    true -> {
+                        let cur: @[u8] = @p[st..st + ln];
+                        match validate_private_relative_path(cur) {
+                            false -> ROOT_ERR_INVALID_PATH,
+                            true ->
+                                match idx > 0u64 {
+                                    false -> step(p, outs, idx + 1u64),
+                                    true -> {
+                                        let prev_sp: PathSpan = outs[idx - 1u64];
+                                        let pst: u64 = prev_sp.start;
+                                        let pln: u64 = prev_sp.len;
+                                        match pst <= p.length && pln <= p.length - pst {
+                                            false -> ROOT_ERR_INVALID_PATH,
+                                            true -> {
+                                                let prev: @[u8] = @p[pst..pst + pln];
+                                                match bytes_cmp(prev, cur) <= 0i8 {
+                                                    false -> ROOT_ERR_UNSORTED,
+                                                    true -> step(p, outs, idx + 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates strictly-sorted initial files and non-decreasing outputs in a flat byte pool,
+// enforces the 64 MiB capacity ceiling and no-file-as-parent invariant, and counts read-only
+// vs writable initial files under `protect_inputs`.
+public machine validate_private_root_contents(
+    pool: @[u8],
+    files: @[InitialFileSpec],
+    outputs: @[PathSpan],
+    protect_inputs: bool
+) -> PrivateRootSummary
+    reaches none
+{
+    let out_status: u8 = verify_outputs_sorted_and_valid(pool, outputs);
+    match out_status != ROOT_OK {
+        true -> PrivateRootSummary {
+                status: out_status,
+                total_bytes: 0u64,
+                read_only_count: 0u64,
+                writable_count: 0u64
+            },
+        false -> step(pool, files, outputs, protect_inputs, 0u64, 0u64, 0u64, 0u64)
+    }
+
+    machine step(
+        p: @[u8],
+        fs: @[InitialFileSpec],
+        outs: @[PathSpan],
+        protect: bool,
+        idx: u64,
+        total: u64,
+        ro_count: u64,
+        rw_count: u64
+    ) -> PrivateRootSummary
+        requires idx <= fs.length && ro_count <= idx && rw_count <= idx
+        terminates by fs.length - idx
+    {
+        match idx == fs.length {
+            true -> PrivateRootSummary {
+                    status: ROOT_OK,
+                    total_bytes: total,
+                    read_only_count: ro_count,
+                    writable_count: rw_count
+                },
+            false -> {
+                let entry: InitialFileSpec = fs[idx];
+                let sp: PathSpan = entry.path;
+                let st: u64 = sp.start;
+                let ln: u64 = sp.len;
+                match st <= p.length && ln <= p.length - st {
+                    false -> PrivateRootSummary {
+                            status: ROOT_ERR_INVALID_PATH,
+                            total_bytes: total,
+                            read_only_count: ro_count,
+                            writable_count: rw_count
+                        },
+                    true -> {
+                        let cur: @[u8] = @p[st..st + ln];
+                        match validate_private_relative_path(cur) {
+                            false ->
+                                PrivateRootSummary {
+                                    status: ROOT_ERR_INVALID_PATH,
+                                    total_bytes: total,
+                                    read_only_count: ro_count,
+                                    writable_count: rw_count
+                                },
+                            true -> {
+                                let order_ok: bool = match idx > 0u64 {
+                                    false -> true,
+                                    true -> {
+                                        let prev_sp: PathSpan = fs[idx - 1u64].path;
+                                        let pst: u64 = prev_sp.start;
+                                        let pln: u64 = prev_sp.len;
+                                        match pst <= p.length && pln <= p.length - pst {
+                                            false -> false,
+                                            true -> bytes_cmp(@p[pst..pst + pln], cur) < 0i8
+                                        }
+                                    }
+                                };
+                                match order_ok {
+                                    false ->
+                                        PrivateRootSummary {
+                                            status: ROOT_ERR_UNSORTED,
+                                            total_bytes: total,
+                                            read_only_count: ro_count,
+                                            writable_count: rw_count
+                                        },
+                                    true ->
+                                        match entry.byte_len > PRIVATE_ROOT_MAX_BYTES || total > PRIVATE_ROOT_MAX_BYTES - entry.byte_len {
+                                            true ->
+                                                PrivateRootSummary {
+                                                    status: ROOT_ERR_CAPACITY,
+                                                    total_bytes: total,
+                                                    read_only_count: ro_count,
+                                                    writable_count: rw_count
+                                                },
+                                            false ->
+                                                match has_parent_in_initial(p, fs, cur) {
+                                                    true ->
+                                                        PrivateRootSummary {
+                                                            status: ROOT_ERR_FILE_IS_PARENT,
+                                                            total_bytes: total,
+                                                            read_only_count: ro_count,
+                                                            writable_count: rw_count
+                                                        },
+                                                    false -> {
+                                                        let is_ro: bool = protect && !binary_search_outputs(p, outs, cur);
+                                                        let next_ro: u64 = match is_ro {
+                                                            true -> ro_count + 1u64,
+                                                            false -> ro_count
+                                                        };
+                                                        let next_rw: u64 = match is_ro {
+                                                            true -> rw_count,
+                                                            false -> rw_count + 1u64
+                                                        };
+                                                        step(p, fs, outs, protect, idx + 1u64, total + entry.byte_len, next_ro, next_rw)
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

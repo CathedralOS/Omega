@@ -116,6 +116,27 @@ pub(crate) struct Setup {
     pub(super) contents: linux::Contents,
 }
 
+pub(crate) fn is_valid_private_relative_path(path: &[u8]) -> bool {
+    if path.is_empty() || path.len() >= 4096 {
+        return false;
+    }
+    let mut seg_start = 0usize;
+    for (index, &byte) in path.iter().enumerate() {
+        if byte == 0 {
+            return false;
+        }
+        if byte == b'/' {
+            let segment = &path[seg_start..index];
+            if segment.is_empty() || segment.len() > 255 || segment == b"." || segment == b".." {
+                return false;
+            }
+            seg_start = index + 1;
+        }
+    }
+    let tail = &path[seg_start..];
+    !tail.is_empty() && tail.len() <= 255 && tail != b"." && tail != b".."
+}
+
 impl Setup {
     pub(crate) fn new(
         _scratch: &std::path::Path,
@@ -123,12 +144,7 @@ impl Setup {
         purpose: PrivateFilesystemPurpose,
     ) -> io::Result<(Self, PrivateFilesystemOutputs)> {
         for path in files.initial.keys().chain(&files.outputs) {
-            if path.len() >= 4096
-                || path.contains(&0)
-                || !path.split(|&byte| byte == b'/').all(|part| {
-                    !part.is_empty() && part.len() <= 255 && part != b"." && part != b".."
-                })
-            {
+            if !is_valid_private_relative_path(path) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "private file needs a canonical relative byte path",
@@ -192,7 +208,7 @@ pub(super) mod linux {
             outputs: &[Vec<u8>],
             protect_inputs: bool,
         ) -> io::Result<(Self, Option<UnixDatagram>)> {
-            let mut parents = BTreeSet::new();
+            let mut parents: BTreeSet<&[u8]> = BTreeSet::new();
             let mut total = 0usize;
             for (path, bytes) in &files {
                 total = total
@@ -213,7 +229,7 @@ pub(super) mod linux {
                                 "an initial file is also a parent directory",
                             ));
                         }
-                        parents.insert(parent.to_owned());
+                        parents.insert(parent);
                     }
                 }
             }
@@ -221,7 +237,7 @@ pub(super) mod linux {
                 for path in outputs {
                     for (index, &byte) in path.iter().enumerate() {
                         if byte == b'/' {
-                            parents.insert(path[..index].to_owned());
+                            parents.insert(&path[..index]);
                         }
                     }
                 }
@@ -230,10 +246,18 @@ pub(super) mod linux {
                 .into_iter()
                 .map(CString::new)
                 .collect::<Result<_, _>>()?;
+            let sorted_outputs: Vec<&[u8]> = if protect_inputs && !outputs.is_empty() {
+                let mut sorted: Vec<&[u8]> = outputs.iter().map(Vec::as_slice).collect();
+                sorted.sort_unstable();
+                sorted
+            } else {
+                Vec::new()
+            };
             let files = files
                 .into_iter()
                 .map(|(path, bytes)| {
-                    let read_only = protect_inputs && !outputs.contains(&path);
+                    let read_only =
+                        protect_inputs && sorted_outputs.binary_search(&path.as_slice()).is_err();
                     Ok((CString::new(path)?, bytes, read_only))
                 })
                 .collect::<io::Result<_>>()?;
@@ -336,6 +360,58 @@ mod tests {
         };
         assert!(
             matches!(Setup::new(Path::new("."), fixture, PrivateFilesystemPurpose::NativeTest), Err(e) if e.kind() == io::ErrorKind::InvalidInput)
+        );
+    }
+
+    #[test]
+    fn single_pass_path_validator_checks_nul_and_length_boundaries() {
+        use super::is_valid_private_relative_path;
+
+        assert!(is_valid_private_relative_path(b"a/b/c"));
+        assert!(is_valid_private_relative_path(b"..."));
+        assert!(!is_valid_private_relative_path(b"a\0b"));
+        assert!(!is_valid_private_relative_path(b"a/"));
+        assert!(is_valid_private_relative_path(&vec![b'a'; 255]));
+        assert!(!is_valid_private_relative_path(&vec![b'a'; 256]));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn protected_inputs_marks_non_outputs_read_only_and_deduplicates_parents() {
+        let fixture = PrivateFilesystemFiles {
+            initial: [
+                (b"dir/in.txt".to_vec(), std::sync::Arc::from(&b"in"[..])),
+                (b"dir/out.txt".to_vec(), std::sync::Arc::from(&b"seed"[..])),
+            ]
+            .into_iter()
+            .collect(),
+            outputs: vec![b"dir/out.txt".to_vec(), b"dir/sub/extra.txt".to_vec()],
+        };
+        let (setup, _outputs) = Setup::new(
+            Path::new("."),
+            fixture,
+            PrivateFilesystemPurpose::ReviewedProgram,
+        )
+        .expect("valid protected fixture");
+        let dirs: Vec<&[u8]> = setup
+            .contents
+            .directories
+            .iter()
+            .map(|c| c.as_bytes())
+            .collect();
+        assert_eq!(dirs, vec![b"dir".as_slice(), b"dir/sub".as_slice()]);
+        let flags: Vec<(&[u8], bool)> = setup
+            .contents
+            .files
+            .iter()
+            .map(|(name, _, ro)| (name.as_bytes(), *ro))
+            .collect();
+        assert_eq!(
+            flags,
+            vec![
+                (b"dir/in.txt".as_slice(), true),
+                (b"dir/out.txt".as_slice(), false),
+            ]
         );
     }
 }

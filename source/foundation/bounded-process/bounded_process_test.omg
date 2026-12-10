@@ -1,0 +1,189 @@
+// Unit tests for `bounded_process` mirroring `source-rust/foundation/bounded-process`.
+
+use bounded_process.omg as bp;
+
+public trait BoundedProcessTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_a(
+    dst: @mutable [u8],
+    idx: u64
+)
+    requires idx <= dst.length
+    terminates by dst.length - idx
+{
+    match idx == dst.length {
+        true -> {
+        },
+        false -> {
+            dst[idx] = 97u8;
+            fill_a(dst, idx + 1u64)
+        }
+    }
+}
+
+public machine test_capture_budget_and_limits()
+    satisfies BoundedProcessTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable b: |bp|::BoundedCaptureBudget = |bp|::budget_init(100u64);
+    let r1: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable b, 40u64);
+    require_true(r1.ok && r1.attempted == 40u64 && b.observed == 40u64);
+
+    let r2: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable b, 60u64);
+    require_true(r2.ok && r2.attempted == 100u64 && b.observed == 100u64);
+
+    // Over ceiling fails closed without modifying `observed`.
+    let r3: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable b, 1u64);
+    require_true(!r3.ok && r3.ceiling == 100u64 && r3.attempted == 101u64 && b.observed == 100u64);
+
+    // Overflow fails closed with attempted == u64::MAX.
+    let r4: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable b, 18446744073709551615u64);
+    require_true(!r4.ok && r4.attempted == 18446744073709551615u64 && b.observed == 100u64);
+
+    // Parent stricter than requested ceiling -> child keeps parent's stricter ceiling.
+    let strict_parent: |bp|::RlimitPair = |bp|::RlimitPair {
+        has_current: true,
+        current: 50u64,
+        has_maximum: true,
+        maximum: 80u64
+    };
+    let l1: |bp|::RlimitPair = |bp|::intersect_rlimit(strict_parent, 200u64);
+    require_true(l1.has_current && l1.current == 50u64 && l1.has_maximum && l1.maximum == 80u64);
+
+    // Requested ceiling tighter than parent soft/hard -> clamps both.
+    let l2: |bp|::RlimitPair = |bp|::intersect_rlimit(strict_parent, 30u64);
+    require_true(l2.current == 30u64 && l2.maximum == 30u64);
+
+    // Unlimited parent -> adopts requested ceiling for both.
+    let unlim: |bp|::RlimitPair = |bp|::RlimitPair {
+        has_current: false,
+        current: 0u64,
+        has_maximum: false,
+        maximum: 0u64
+    };
+    let l3: |bp|::RlimitPair = |bp|::intersect_rlimit(unlim, 64u64);
+    require_true(l3.current == 64u64 && l3.maximum == 64u64);
+}
+
+public machine test_exit_status_rusage_and_private_root()
+    satisfies BoundedProcessTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exit code 0 (raw = 0).
+    let ok: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(0u32, false);
+    require_true(ok.success && ok.has_code && ok.code == 0i32 && !ok.has_unix_signal && !ok.abnormal_termination);
+
+    // Exit code 0 with observed abnormal limit -> not success.
+    let abn: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(0u32, true);
+    require_true(!abn.success && abn.has_code && abn.code == 0i32 && abn.abnormal_termination);
+
+    // Exit code 42 (raw = 42 << 8 = 10752).
+    let nz: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(10752u32, false);
+    require_true(!nz.success && nz.has_code && nz.code == 42i32 && !nz.abnormal_termination);
+
+    // Killed by SIGKILL (9).
+    let sig: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(9u32, false);
+    require_true(!sig.success && !sig.has_code && sig.has_unix_signal && sig.unix_signal == 9i32 && sig.abnormal_termination);
+
+    // rusage timeval -> ns.
+    let t1: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(2i64, 500i64);
+    require_true(t1.some && t1.value == 2000500000u64);
+    let t_neg: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(-1i64, 0i64);
+    require_true(!t_neg.some);
+
+    // rusage maxrss: Linux (KiB * 1024) vs macOS (bytes * 1).
+    let m_linux: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(512i64, false);
+    require_true(m_linux.some && m_linux.value == 524288u64);
+    let m_macos: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(512i64, true);
+    require_true(m_macos.some && m_macos.value == 512u64);
+    let m_neg: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(-5i64, false);
+    require_true(!m_neg.some);
+
+    // Single-pass private relative path validation.
+    require_true(|bp|::validate_private_relative_path("result"));
+    require_true(|bp|::validate_private_relative_path("a/b/c"));
+    require_true(|bp|::validate_private_relative_path("..."));
+    require_true(!|bp|::validate_private_relative_path(""));
+    require_true(!|bp|::validate_private_relative_path("/result"));
+    require_true(!|bp|::validate_private_relative_path("a/"));
+    require_true(!|bp|::validate_private_relative_path("a//b"));
+    require_true(!|bp|::validate_private_relative_path("."));
+    require_true(!|bp|::validate_private_relative_path("../result"));
+
+    let nul: [u8; 3] = [97u8, 0u8, 98u8];
+    require_true(!|bp|::validate_private_relative_path(@nul[0u64..3u64]));
+
+    // Segment length boundary: 255 ok, 256 rejected.
+    mutable long_seg: [u8; 256];
+    fill_a(@mutable long_seg[0u64..256u64], 0u64);
+    require_true(|bp|::validate_private_relative_path(@long_seg[0u64..255u64]));
+    require_true(!|bp|::validate_private_relative_path(@long_seg[0u64..256u64]));
+
+    // Private root contents: "a/in" (0..4), "a/out" (4..9), "a" (9..10), "a/b" (10..13)
+    let pool: @[u8] = "a/ina/outaa/b";
+    let good_files: [|bp|::InitialFileSpec; 2] = [
+        |bp|::InitialFileSpec {
+            path: |bp|::PathSpan { start: 0u64, len: 4u64 },
+            byte_len: 1024u64
+        },
+        |bp|::InitialFileSpec {
+            path: |bp|::PathSpan { start: 4u64, len: 5u64 },
+            byte_len: 2048u64
+        }
+    ];
+    let outs: [|bp|::PathSpan; 1] = [|bp|::PathSpan { start: 4u64, len: 5u64 }];
+
+    let s1: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @good_files[0u64..2u64], @outs[0u64..1u64], true);
+    require_true(s1.status == |bp|::ROOT_OK && s1.total_bytes == 3072u64 && s1.read_only_count == 1u64 && s1.writable_count == 1u64);
+
+    let s2: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @good_files[0u64..2u64], @outs[0u64..1u64], false);
+    require_true(s2.status == |bp|::ROOT_OK && s2.read_only_count == 0u64 && s2.writable_count == 2u64);
+
+    // Seed file "a" cannot also be a parent directory of "a/b".
+    let conflict_files: [|bp|::InitialFileSpec; 2] = [
+        |bp|::InitialFileSpec {
+            path: |bp|::PathSpan { start: 9u64, len: 1u64 },
+            byte_len: 0u64
+        },
+        |bp|::InitialFileSpec {
+            path: |bp|::PathSpan { start: 10u64, len: 3u64 },
+            byte_len: 0u64
+        }
+    ];
+    let s3: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @conflict_files[0u64..2u64], @outs[0u64..0u64], true);
+    require_true(s3.status == |bp|::ROOT_ERR_FILE_IS_PARENT);
+
+    // Aggregate size exceeding 64 MiB fails closed.
+    let huge_files: [|bp|::InitialFileSpec; 2] = [
+        |bp|::InitialFileSpec {
+            path: |bp|::PathSpan { start: 0u64, len: 4u64 },
+            byte_len: 67108864u64
+        },
+        |bp|::InitialFileSpec {
+            path: |bp|::PathSpan { start: 4u64, len: 5u64 },
+            byte_len: 1u64
+        }
+    ];
+    let s4: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @huge_files[0u64..2u64], @outs[0u64..0u64], true);
+    require_true(s4.status == |bp|::ROOT_ERR_CAPACITY);
+}
