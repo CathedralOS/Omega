@@ -1528,7 +1528,17 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
     ),
     (
         "source/subsystems/compiler/psi-to-native",
-        &["omega", "compiler_foundation", "compiler_psi"],
+        &[
+            "omega",
+            "wire",
+            "omega_arena",
+            "omega_bignum",
+            "omega_source_text",
+            "omega_record_storage",
+            "omega_diagnostics",
+            "compiler_foundation",
+            "compiler_psi",
+        ],
         "compiler_psi_to_native must not depend on omega_source, compiler_source_to_psi, or interpreter",
     ),
     (
@@ -1574,6 +1584,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi-to-native",
         "compiler_psi_to_native",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/targets/target",
+        "backend_target",
     ),
     ("source/subsystems/interpreter", "omega_interpreter"),
     ("source/subsystems/package-manager", "omega_package_manager"),

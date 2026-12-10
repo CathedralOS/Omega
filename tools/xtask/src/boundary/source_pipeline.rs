@@ -54,6 +54,7 @@ struct CompilerHalfSpec {
     package_name: &'static str,
     stages: &'static [(&'static str, &'static str)],
     source_free_phase: Option<&'static str>,
+    allowed_subdirs: &'static [&'static str],
 }
 
 const COMPILER_HALVES: &[CompilerHalfSpec] = &[
@@ -62,12 +63,20 @@ const COMPILER_HALVES: &[CompilerHalfSpec] = &[
         package_name: "compiler_source_to_psi",
         stages: SOURCE_TO_PSI_STAGES,
         source_free_phase: Some("03_check"),
+        allowed_subdirs: &["driver", "pipeline", "representations"],
     },
     CompilerHalfSpec {
         root: PSI_TO_NATIVE_ROOT,
         package_name: "compiler_psi_to_native",
         stages: PSI_TO_NATIVE_STAGES,
         source_free_phase: None,
+        allowed_subdirs: &[
+            "driver",
+            "pipeline",
+            "representations",
+            "targets",
+            "verification",
+        ],
     },
 ];
 
@@ -111,10 +120,12 @@ fn check_half_layout(root: &Path, spec: &CompilerHalfSpec, violations: &mut Vec<
         };
         let name = entry.file_name().to_string_lossy().into_owned();
         if kind.is_dir() {
-            if !matches!(name.as_str(), "driver" | "pipeline" | "representations") {
+            if !spec.allowed_subdirs.contains(&name.as_str()) {
                 violations.push(format!(
-                    "{}/{}: unexpected directory in Omega compiler half (expected driver, pipeline, or representations)",
-                    spec.root, name
+                    "{}/{}: unexpected directory in Omega compiler half (expected one of: {})",
+                    spec.root,
+                    name,
+                    spec.allowed_subdirs.join(", ")
                 ));
             }
             continue;

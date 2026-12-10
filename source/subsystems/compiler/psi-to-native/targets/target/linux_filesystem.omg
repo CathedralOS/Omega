@@ -1,0 +1,93 @@
+// Linux filesystem syscall resolution across x86-64 and ARM64.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/linux_filesystem.rs` 1:1.
+
+public const LINUX_FS_NONE: u8 = 0u8;
+public const LINUX_FS_OPENAT: u8 = 1u8;
+public const LINUX_FS_CLOSE: u8 = 2u8;
+public const LINUX_FS_DUP: u8 = 3u8;
+public const LINUX_FS_LSEEK: u8 = 4u8;
+public const LINUX_FS_MKDIRAT: u8 = 5u8;
+public const LINUX_FS_UNLINKAT: u8 = 6u8;
+public const LINUX_FS_NEWFSTATAT: u8 = 7u8;
+public const LINUX_FS_FSTAT: u8 = 8u8;
+public const LINUX_FS_GETDENTS64: u8 = 9u8;
+public const LINUX_FS_PREAD64: u8 = 10u8;
+public const LINUX_FS_PWRITE64: u8 = 11u8;
+public const LINUX_FS_READLINKAT: u8 = 12u8;
+public const LINUX_FS_FCHMODAT: u8 = 13u8;
+public const LINUX_FS_FCHMOD: u8 = 14u8;
+public const LINUX_FS_RENAMEAT: u8 = 15u8;
+public const LINUX_FS_LINKAT: u8 = 16u8;
+public const LINUX_FS_SYMLINKAT: u8 = 17u8;
+public const LINUX_FS_FTRUNCATE: u8 = 18u8;
+public const LINUX_FS_UTIMENSAT: u8 = 19u8;
+public const LINUX_FS_FSYNC: u8 = 20u8;
+public const LINUX_FS_FDATASYNC: u8 = 21u8;
+public const LINUX_FS_FLOCK: u8 = 22u8;
+public const LINUX_FS_FCHOWNAT: u8 = 23u8;
+public const LINUX_FS_FCHOWN: u8 = 24u8;
+
+public machine linux_fs_op_from_syscall(
+    profile: u8,
+    number: i64
+) -> u8 {
+    match profile {
+        2u8 ->
+            match number {
+                257i64 -> LINUX_FS_OPENAT,
+                3i64 -> LINUX_FS_CLOSE,
+                32i64 -> LINUX_FS_DUP,
+                8i64 -> LINUX_FS_LSEEK,
+                258i64 -> LINUX_FS_MKDIRAT,
+                263i64 -> LINUX_FS_UNLINKAT,
+                262i64 -> LINUX_FS_NEWFSTATAT,
+                5i64 -> LINUX_FS_FSTAT,
+                217i64 -> LINUX_FS_GETDENTS64,
+                17i64 -> LINUX_FS_PREAD64,
+                18i64 -> LINUX_FS_PWRITE64,
+                267i64 -> LINUX_FS_READLINKAT,
+                268i64 -> LINUX_FS_FCHMODAT,
+                91i64 -> LINUX_FS_FCHMOD,
+                264i64 -> LINUX_FS_RENAMEAT,
+                265i64 -> LINUX_FS_LINKAT,
+                266i64 -> LINUX_FS_SYMLINKAT,
+                77i64 -> LINUX_FS_FTRUNCATE,
+                280i64 -> LINUX_FS_UTIMENSAT,
+                74i64 -> LINUX_FS_FSYNC,
+                75i64 -> LINUX_FS_FDATASYNC,
+                73i64 -> LINUX_FS_FLOCK,
+                260i64 -> LINUX_FS_FCHOWNAT,
+                93i64 -> LINUX_FS_FCHOWN,
+                _ -> LINUX_FS_NONE
+            },
+        1u8 ->
+            match number {
+                56i64 -> LINUX_FS_OPENAT,
+                57i64 -> LINUX_FS_CLOSE,
+                23i64 -> LINUX_FS_DUP,
+                62i64 -> LINUX_FS_LSEEK,
+                34i64 -> LINUX_FS_MKDIRAT,
+                35i64 -> LINUX_FS_UNLINKAT,
+                79i64 -> LINUX_FS_NEWFSTATAT,
+                80i64 -> LINUX_FS_FSTAT,
+                61i64 -> LINUX_FS_GETDENTS64,
+                67i64 -> LINUX_FS_PREAD64,
+                68i64 -> LINUX_FS_PWRITE64,
+                78i64 -> LINUX_FS_READLINKAT,
+                53i64 -> LINUX_FS_FCHMODAT,
+                52i64 -> LINUX_FS_FCHMOD,
+                38i64 -> LINUX_FS_RENAMEAT,
+                37i64 -> LINUX_FS_LINKAT,
+                36i64 -> LINUX_FS_SYMLINKAT,
+                46i64 -> LINUX_FS_FTRUNCATE,
+                88i64 -> LINUX_FS_UTIMENSAT,
+                82i64 -> LINUX_FS_FSYNC,
+                83i64 -> LINUX_FS_FDATASYNC,
+                32i64 -> LINUX_FS_FLOCK,
+                54i64 -> LINUX_FS_FCHOWNAT,
+                55i64 -> LINUX_FS_FCHOWN,
+                _ -> LINUX_FS_NONE
+            },
+        _ -> LINUX_FS_NONE
+    }
+}

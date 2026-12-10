@@ -1,0 +1,655 @@
+// Closed x86-64 CPU target-feature sets, profile-bound feature requirements,
+// explicit deployment feature claims, and differential cancellation receipts
+// for x86-64 scalar FMA (`Avx` and `Fma3`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/x86_features.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use target_profile.omg as tp;
+use aarch64_features.omg as af;
+
+// Legacy scalar-FMA digest tags preserved (`Avx = 1`, `Fma3 = 2`).
+public const X86_FEAT_AVX: u8 = 1u8;
+public const X86_FEAT_FMA3: u8 = 2u8;
+public const X86_FEAT_SSE2: u8 = 3u8;
+public const X86_FEAT_SSE3: u8 = 4u8;
+public const X86_FEAT_SSSE3: u8 = 5u8;
+public const X86_FEAT_SSE4_1: u8 = 6u8;
+public const X86_FEAT_SSE4_2: u8 = 7u8;
+public const X86_FEAT_AVX2: u8 = 8u8;
+public const X86_FEAT_PCLMULQDQ: u8 = 9u8;
+public const X86_FEAT_AVX512F: u8 = 10u8;
+public const X86_FEAT_AVX512BW: u8 = 11u8;
+public const X86_FEAT_AVX512DQ: u8 = 12u8;
+public const X86_FEAT_AVX512VL: u8 = 13u8;
+
+// Canonical iteration order matching `X86TargetFeature::ALL`.
+public const X86_ALL_FEATURES: [u8; 13] = [
+    3u8,
+    4u8,
+    5u8,
+    6u8,
+    7u8,
+    1u8,
+    8u8,
+    2u8,
+    9u8,
+    10u8,
+    11u8,
+    12u8,
+    13u8
+];
+
+public const X86_SET_EMPTY_BITS: u32 = 0u32;
+public const X86_SET_BASELINE_BITS: u32 = 4u32; // 1 << (3 - 1) = SSE2
+
+// X86ScalarFmaSlot tags.
+public const X86_SLOT_BINARY32: u8 = 1u8;
+public const X86_SLOT_BINARY64: u8 = 2u8;
+
+// X86ScalarFmaAdmissionError codes.
+public const X86_FMA_OK: u8 = 0u8;
+public const X86_FMA_ERR_UNSUPPORTED_PROFILE: u8 = 1u8;
+public const X86_FMA_ERR_MISSING_EXACT_FEATURES: u8 = 2u8;
+public const X86_FMA_ERR_PROFILE_MISMATCH: u8 = 3u8;
+public const X86_FMA_ERR_INVALID_DIFF_RECEIPT: u8 = 4u8;
+public const X86_FMA_ERR_NON_CANONICAL_IDENTITY: u8 = 5u8;
+
+public data X86FeatureSet [copy] {
+    bits: u32;
+}
+
+public data X86FeatureRequirement [copy] {
+    valid: bool;
+    profile: u8;
+    features: [u8; 2];
+    identity: [u8; 32];
+}
+
+public data X86DeploymentFeatures [copy] {
+    error: u8;
+    profile: u8;
+    features: [u8; 2];
+    identity: [u8; 32];
+}
+
+public data X86ScalarFmaDifferentialReceipt [copy] {
+    error: u8;
+    slot: u8;
+    operand_bits: [u64; 3];
+    fused_result_bits: u64;
+    multiply_then_add_result_bits: u64;
+    identity: [u8; 32];
+}
+
+public data AdmittedX86ScalarFmaProvider [copy] {
+    error: u8;
+    error_slot: u8;
+    requirement: X86FeatureRequirement;
+    deployment: X86DeploymentFeatures;
+    receipt_f32: X86ScalarFmaDifferentialReceipt;
+    receipt_f64: X86ScalarFmaDifferentialReceipt;
+    identity: [u8; 32];
+}
+
+public machine x86_feature_name(
+    tag: u8
+) -> @[u8] {
+    match tag {
+        3u8 -> "sse2",
+        4u8 -> "sse3",
+        5u8 -> "ssse3",
+        6u8 -> "sse4_1",
+        7u8 -> "sse4_2",
+        1u8 -> "avx",
+        8u8 -> "avx2",
+        2u8 -> "fma3",
+        9u8 -> "pclmulqdq",
+        10u8 -> "avx512f",
+        11u8 -> "avx512bw",
+        12u8 -> "avx512dq",
+        13u8 -> "avx512vl",
+        _ -> ""
+    }
+}
+
+public machine x86_feature_bit(
+    tag: u8
+) -> u32 {
+    match tag >= 1u8 && tag <= 13u8 {
+        true -> 1u32 << ((tag - 1u8) as u32),
+        _ -> 0u32
+    }
+}
+
+public machine x86_set_empty(
+) -> X86FeatureSet {
+    X86FeatureSet { bits: X86_SET_EMPTY_BITS }
+}
+
+public machine x86_set_baseline(
+) -> X86FeatureSet {
+    X86FeatureSet { bits: X86_SET_BASELINE_BITS }
+}
+
+public machine x86_set_from_feature(
+    feature: u8
+) -> X86FeatureSet {
+    X86FeatureSet { bits: x86_feature_bit(feature) }
+}
+
+public machine x86_set_from_slice(
+    features: @[u8]
+) -> X86FeatureSet
+    terminates?
+{
+    walk(features, 0u64, 0u32)
+
+    machine walk(
+        features: @[u8],
+        i: u64,
+        bits: u32
+    ) -> X86FeatureSet
+        requires i <= features.length
+        terminates?
+    {
+        transition i < features.length {
+            true -> walk(features, i + 1u64, bits | x86_feature_bit(features[i])),
+            _ -> X86FeatureSet { bits: bits }
+        }
+    }
+}
+
+public machine x86_set_is_empty(
+    set: X86FeatureSet
+) -> bool {
+    set.bits == 0u32
+}
+
+public machine x86_set_with(
+    set: X86FeatureSet,
+    feature: u8
+) -> X86FeatureSet {
+    X86FeatureSet { bits: set.bits | x86_feature_bit(feature) }
+}
+
+public machine x86_set_union(
+    a: X86FeatureSet,
+    b: X86FeatureSet
+) -> X86FeatureSet {
+    X86FeatureSet { bits: a.bits | b.bits }
+}
+
+public machine x86_set_contains(
+    set: X86FeatureSet,
+    feature: u8
+) -> bool {
+    let bit: u32 = x86_feature_bit(feature);
+    bit != 0u32 && (set.bits & bit) != 0u32
+}
+
+public machine x86_set_with_implied(
+    set: X86FeatureSet
+) -> X86FeatureSet {
+    let b_avx512_sub: u32 = x86_feature_bit(X86_FEAT_AVX512BW) | x86_feature_bit(X86_FEAT_AVX512DQ) | x86_feature_bit(X86_FEAT_AVX512VL);
+    let b_avx512f: u32 = x86_feature_bit(X86_FEAT_AVX512F);
+    let b_avx2: u32 = x86_feature_bit(X86_FEAT_AVX2);
+    let b_fma3: u32 = x86_feature_bit(X86_FEAT_FMA3);
+    let b_avx: u32 = x86_feature_bit(X86_FEAT_AVX);
+    let b_sse42: u32 = x86_feature_bit(X86_FEAT_SSE4_2);
+    let b_sse41: u32 = x86_feature_bit(X86_FEAT_SSE4_1);
+    let b_ssse3: u32 = x86_feature_bit(X86_FEAT_SSSE3);
+    let b_sse3: u32 = x86_feature_bit(X86_FEAT_SSE3);
+    let b_pclmul: u32 = x86_feature_bit(X86_FEAT_PCLMULQDQ);
+    let b_sse2: u32 = x86_feature_bit(X86_FEAT_SSE2);
+
+    let s1: u32 = match (set.bits & b_avx512_sub) != 0u32 {
+        true -> set.bits | b_avx512f,
+        _ -> set.bits
+    };
+    let s2: u32 = match (s1 & b_avx512f) != 0u32 {
+        true -> s1 | b_avx2 | b_fma3,
+        _ -> s1
+    };
+    let s3: u32 = match (s2 & (b_avx2 | b_fma3)) != 0u32 {
+        true -> s2 | b_avx,
+        _ -> s2
+    };
+    let s4: u32 = match (s3 & b_avx) != 0u32 {
+        true -> s3 | b_sse42,
+        _ -> s3
+    };
+    let s5: u32 = match (s4 & b_sse42) != 0u32 {
+        true -> s4 | b_sse41,
+        _ -> s4
+    };
+    let s6: u32 = match (s5 & b_sse41) != 0u32 {
+        true -> s5 | b_ssse3,
+        _ -> s5
+    };
+    let s7: u32 = match (s6 & b_ssse3) != 0u32 {
+        true -> s6 | b_sse3,
+        _ -> s6
+    };
+    let s8: u32 = match (s7 & (b_sse3 | b_pclmul)) != 0u32 {
+        true -> s7 | b_sse2,
+        _ -> s7
+    };
+    X86FeatureSet { bits: s8 }
+}
+
+public machine x86_set_satisfies(
+    have: X86FeatureSet,
+    required: X86FeatureSet
+) -> bool {
+    let h: u32 = x86_set_with_implied(have).bits;
+    let n: u32 = x86_set_with_implied(required).bits;
+    (n & (~h)) == 0u32
+}
+
+public machine x86_set_missing_for(
+    have: X86FeatureSet,
+    required: X86FeatureSet
+) -> X86FeatureSet {
+    let h: u32 = x86_set_with_implied(have).bits;
+    let n: u32 = x86_set_with_implied(required).bits;
+    X86FeatureSet { bits: n & (~h) }
+}
+
+public machine x86_fma_slot_requirement_identity(
+    slot: u8
+) -> @[u8] {
+    match slot {
+        1u8 -> "F32::fused_multiply_add",
+        2u8 -> "F64::fused_multiply_add",
+        _ -> ""
+    }
+}
+
+public machine x86_fma_slot_realization_identity(
+    slot: u8
+) -> @[u8] {
+    match slot {
+        1u8 -> "x86_64::VFMADD132SS",
+        2u8 -> "x86_64::VFMADD132SD",
+        _ -> ""
+    }
+}
+
+machine profile_is_x86_64(
+    profile: u8
+) -> bool {
+    profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_MACOS_X64 || profile == |tp|::PROFILE_WINDOWS_X64 || profile == |tp|::PROFILE_UEFI_X64
+}
+
+machine hash_profile_and_two_features(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    schema: @[u8],
+    profile: u8,
+    f0: u8,
+    f1: u8
+) -> [u8; 32]
+    terminates?
+{
+    |dde|::dde_init(enc, schema);
+    |dde|::dde_bytes(enc, |tp|::profile_identity(profile));
+    |dde|::dde_u64(enc, 2u64);
+    |dde|::dde_byte(enc, f0);
+    |dde|::dde_byte(enc, f1);
+    |dde|::dde_finish(enc)
+}
+
+public machine x86_requirement_scalar_fma(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    profile: u8
+) -> X86FeatureRequirement
+    terminates?
+{
+    transition profile_is_x86_64(profile) {
+        true -> {
+            let id: [u8; 32] = hash_profile_and_two_features(enc, "omega.x86-feature-requirement.v1", profile, X86_FEAT_AVX, X86_FEAT_FMA3);
+            X86FeatureRequirement {
+                valid: true,
+                profile: profile,
+                features: [X86_FEAT_AVX, X86_FEAT_FMA3],
+                identity: id
+            }
+        },
+        _ -> X86FeatureRequirement {
+                valid: false,
+                profile: profile,
+                features: [0u8, 0u8],
+                identity: |af|::digest32_zero()
+            }
+    }
+}
+
+public machine x86_requirement_has_canonical_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    req: @X86FeatureRequirement
+) -> bool
+    terminates?
+{
+    transition req.valid && req.features[0u64] == X86_FEAT_AVX && req.features[1u64] == X86_FEAT_FMA3 {
+        true -> {
+            let expected: [u8; 32] = hash_profile_and_two_features(enc, "omega.x86-feature-requirement.v1", req.profile, req.features[0u64], req.features[1u64]);
+            |af|::digest32_eq(@req.identity, @expected)
+        },
+        _ -> false
+    }
+}
+
+public machine x86_deployment_scalar_fma(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    profile: u8,
+    features: @[u8]
+) -> X86DeploymentFeatures
+    terminates?
+{
+    transition !profile_is_x86_64(profile) {
+        true -> X86DeploymentFeatures {
+                error: X86_FMA_ERR_UNSUPPORTED_PROFILE,
+                profile: profile,
+                features: [0u8, 0u8],
+                identity: |af|::digest32_zero()
+            },
+        _ -> {
+            transition features.length == 2u64 && features[0u64] == X86_FEAT_AVX && features[1u64] == X86_FEAT_FMA3 {
+                true -> {
+                    let id: [u8; 32] = hash_profile_and_two_features(enc, "omega.x86-deployment-features.v1", profile, X86_FEAT_AVX, X86_FEAT_FMA3);
+                    X86DeploymentFeatures {
+                        error: X86_FMA_OK,
+                        profile: profile,
+                        features: [X86_FEAT_AVX, X86_FEAT_FMA3],
+                        identity: id
+                    }
+                },
+                _ ->
+                    X86DeploymentFeatures {
+                        error: X86_FMA_ERR_MISSING_EXACT_FEATURES,
+                        profile: profile,
+                        features: [0u8, 0u8],
+                        identity: |af|::digest32_zero()
+                    }
+            }
+        }
+    }
+}
+
+public machine x86_deployment_has_canonical_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    dep: @X86DeploymentFeatures
+) -> bool
+    terminates?
+{
+    transition dep.error == X86_FMA_OK && dep.features[0u64] == X86_FEAT_AVX && dep.features[1u64] == X86_FEAT_FMA3 {
+        true -> {
+            let expected: [u8; 32] = hash_profile_and_two_features(enc, "omega.x86-deployment-features.v1", dep.profile, dep.features[0u64], dep.features[1u64]);
+            |af|::digest32_eq(@dep.identity, @expected)
+        },
+        _ -> false
+    }
+}
+
+machine differential_vector_matches(
+    slot: u8,
+    op0: u64,
+    op1: u64,
+    op2: u64,
+    fused: u64,
+    unfused: u64
+) -> bool {
+    match slot {
+        1u8 -> op0 == 0x3f800001u64 && op1 == 0x3f7ffffeu64 && op2 == 0xbf800000u64 && fused == 0xa8800000u64 && unfused == 0u64 && fused != unfused,
+        2u8 ->
+            op0 == 0x3ff0000000000001u64 && op1 == 0x3feffffffffffffeu64 && op2 == 0xbff0000000000000u64 && fused == 0xb970000000000000u64 && unfused == 0u64
+                && fused != unfused,
+        _ -> false
+    }
+}
+
+machine differential_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    slot: u8,
+    op0: u64,
+    op1: u64,
+    op2: u64,
+    fused: u64,
+    unfused: u64
+) -> [u8; 32]
+    terminates?
+{
+    |dde|::dde_init(enc, "omega.x86-scalar-fma-differential.v1");
+    |dde|::dde_byte(enc, slot);
+    |dde|::dde_u64(enc, op0);
+    |dde|::dde_u64(enc, op1);
+    |dde|::dde_u64(enc, op2);
+    |dde|::dde_u64(enc, fused);
+    |dde|::dde_u64(enc, unfused);
+    |dde|::dde_finish(enc)
+}
+
+public machine x86_differential_receipt_admit(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    slot: u8,
+    op0: u64,
+    op1: u64,
+    op2: u64,
+    fused: u64,
+    unfused: u64
+) -> X86ScalarFmaDifferentialReceipt
+    terminates?
+{
+    transition differential_vector_matches(slot, op0, op1, op2, fused, unfused) {
+        true -> {
+            let id: [u8; 32] = differential_identity(enc, slot, op0, op1, op2, fused, unfused);
+            X86ScalarFmaDifferentialReceipt {
+                error: X86_FMA_OK,
+                slot: slot,
+                operand_bits: [op0, op1, op2],
+                fused_result_bits: fused,
+                multiply_then_add_result_bits: unfused,
+                identity: id
+            }
+        },
+        _ ->
+            X86ScalarFmaDifferentialReceipt {
+                error: X86_FMA_ERR_INVALID_DIFF_RECEIPT,
+                slot: slot,
+                operand_bits: [op0, op1, op2],
+                fused_result_bits: fused,
+                multiply_then_add_result_bits: unfused,
+                identity: |af|::digest32_zero()
+            }
+    }
+}
+
+public machine x86_differential_receipt_has_canonical_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    receipt: @X86ScalarFmaDifferentialReceipt
+) -> bool
+    terminates?
+{
+    transition receipt.error == X86_FMA_OK {
+        true -> {
+            let expected: X86ScalarFmaDifferentialReceipt = x86_differential_receipt_admit(
+                enc,
+                receipt.slot,
+                receipt.operand_bits[0u64],
+                receipt.operand_bits[1u64],
+                receipt.operand_bits[2u64],
+                receipt.fused_result_bits,
+                receipt.multiply_then_add_result_bits
+            );
+            expected.error == X86_FMA_OK && |af|::digest32_eq(@receipt.identity, @expected.identity)
+        },
+        _ -> false
+    }
+}
+
+machine provider_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    req: @X86FeatureRequirement,
+    dep: @X86DeploymentFeatures,
+    r32: @X86ScalarFmaDifferentialReceipt,
+    r64: @X86ScalarFmaDifferentialReceipt
+) -> [u8; 32]
+    terminates?
+{
+    |dde|::dde_init(enc, "omega.x86-scalar-fma-provider.v1");
+    |dde|::dde_raw(enc, @req.identity[..]);
+    |dde|::dde_raw(enc, @dep.identity[..]);
+    |dde|::dde_byte(enc, X86_SLOT_BINARY32);
+    |dde|::dde_raw(enc, x86_fma_slot_requirement_identity(X86_SLOT_BINARY32));
+    |dde|::dde_raw(enc, x86_fma_slot_realization_identity(X86_SLOT_BINARY32));
+    |dde|::dde_raw(enc, @r32.identity[..]);
+    |dde|::dde_byte(enc, X86_SLOT_BINARY64);
+    |dde|::dde_raw(enc, x86_fma_slot_requirement_identity(X86_SLOT_BINARY64));
+    |dde|::dde_raw(enc, x86_fma_slot_realization_identity(X86_SLOT_BINARY64));
+    |dde|::dde_raw(enc, @r64.identity[..]);
+    |dde|::dde_finish(enc)
+}
+
+machine invalid_provider(
+    err: u8,
+    err_slot: u8,
+    req: X86FeatureRequirement,
+    dep: X86DeploymentFeatures,
+    r32: X86ScalarFmaDifferentialReceipt,
+    r64: X86ScalarFmaDifferentialReceipt
+) -> AdmittedX86ScalarFmaProvider {
+    AdmittedX86ScalarFmaProvider {
+        error: err,
+        error_slot: err_slot,
+        requirement: req,
+        deployment: dep,
+        receipt_f32: r32,
+        receipt_f64: r64,
+        identity: |af|::digest32_zero()
+    }
+}
+
+public machine x86_fma_provider_admit(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    req: X86FeatureRequirement,
+    dep: X86DeploymentFeatures,
+    r32: X86ScalarFmaDifferentialReceipt,
+    r64: X86ScalarFmaDifferentialReceipt
+) -> AdmittedX86ScalarFmaProvider
+    terminates?
+{
+    let req_ok: bool = x86_requirement_has_canonical_identity(enc, @req);
+    let dep_ok: bool = x86_deployment_has_canonical_identity(enc, @dep);
+    transition !req_ok || !dep_ok {
+        true -> invalid_provider(X86_FMA_ERR_NON_CANONICAL_IDENTITY, 0u8, req, dep, r32, r64),
+        _ -> {
+            transition req.profile != dep.profile {
+                true -> invalid_provider(X86_FMA_ERR_PROFILE_MISMATCH, 0u8, req, dep, r32, r64),
+                _ -> {
+                    let r32_ok: bool = r32.slot == X86_SLOT_BINARY32 && x86_differential_receipt_has_canonical_identity(enc, @r32);
+                    transition !r32_ok {
+                        true -> invalid_provider(X86_FMA_ERR_INVALID_DIFF_RECEIPT, X86_SLOT_BINARY32, req, dep, r32, r64),
+                        _ -> {
+                            let r64_ok: bool = r64.slot == X86_SLOT_BINARY64 && x86_differential_receipt_has_canonical_identity(enc, @r64);
+                            transition !r64_ok {
+                                true -> invalid_provider(X86_FMA_ERR_INVALID_DIFF_RECEIPT, X86_SLOT_BINARY64, req, dep, r32, r64),
+                                _ -> {
+                                    let id: [u8; 32] = provider_identity(enc, @req, @dep, @r32, @r64);
+                                    AdmittedX86ScalarFmaProvider {
+                                        error: X86_FMA_OK,
+                                        error_slot: 0u8,
+                                        requirement: req,
+                                        deployment: dep,
+                                        receipt_f32: r32,
+                                        receipt_f64: r64,
+                                        identity: id
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine x86_fma_provider_from_deployment_claim(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    profile: u8,
+    features: @[u8]
+) -> AdmittedX86ScalarFmaProvider
+    terminates?
+{
+    let req: X86FeatureRequirement = x86_requirement_scalar_fma(enc, profile);
+    let dep: X86DeploymentFeatures = x86_deployment_scalar_fma(enc, profile, features);
+    let r32: X86ScalarFmaDifferentialReceipt = x86_differential_receipt_admit(
+        enc,
+        X86_SLOT_BINARY32,
+        0x3f800001u64,
+        0x3f7ffffeu64,
+        0xbf800000u64,
+        0xa8800000u64,
+        0u64
+    );
+    let r64: X86ScalarFmaDifferentialReceipt = x86_differential_receipt_admit(
+        enc,
+        X86_SLOT_BINARY64,
+        0x3ff0000000000001u64,
+        0x3feffffffffffffeu64,
+        0xbff0000000000000u64,
+        0xb970000000000000u64,
+        0u64
+    );
+    transition !req.valid {
+        true -> invalid_provider(X86_FMA_ERR_UNSUPPORTED_PROFILE, 0u8, req, dep, r32, r64),
+        _ -> {
+            transition dep.error != X86_FMA_OK {
+                true -> invalid_provider(dep.error, 0u8, req, dep, r32, r64),
+                _ -> x86_fma_provider_admit(enc, req, dep, r32, r64)
+            }
+        }
+    }
+}
+
+public machine x86_fma_provider_has_canonical_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    provider: @AdmittedX86ScalarFmaProvider
+) -> bool
+    terminates?
+{
+    transition provider.error == X86_FMA_OK {
+        true -> {
+            let expected: AdmittedX86ScalarFmaProvider = x86_fma_provider_admit(
+                enc,
+                provider.requirement,
+                provider.deployment,
+                provider.receipt_f32,
+                provider.receipt_f64
+            );
+            expected.error == X86_FMA_OK && |af|::digest32_eq(@provider.identity, @expected.identity)
+        },
+        _ -> false
+    }
+}
+
+public machine x86_fma_provider_admits(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    provider: @AdmittedX86ScalarFmaProvider,
+    req: @X86FeatureRequirement,
+    slot: u8
+) -> bool
+    terminates?
+{
+    transition slot == X86_SLOT_BINARY32 || slot == X86_SLOT_BINARY64 {
+        true -> {
+            transition x86_fma_provider_has_canonical_identity(enc, provider) {
+                true -> {
+                    req.valid && req.profile == provider.requirement.profile && req.features[0u64] == provider.requirement.features[0u64] && req.features[1u64] == provider.requirement.features[1u64]
+                        && |af|::digest32_eq(@req.identity, @provider.requirement.identity)
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}

@@ -1,0 +1,1031 @@
+// Canonical deployment-profile catalog (`TargetProfile`), realized native
+// target triples (`NativeTarget`), hosted intrinsic bundles, entry slot
+// declarations, and application identifier validation.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/target_profile.rs`
+// and `src/lib.rs` (`ApplicationIdentifier`, `HostedApplicationIntent`) 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const CASE_TAG_BYTE_SIZE: u64 = 4u64;
+public const CASE_TAG_BYTE_ALIGNMENT: u64 = 4u64;
+
+public const WINDOWS_LOADER_STACK_RESERVE_BYTES: u64 = 1048576u64; // 0x10_0000
+public const WASM_SHADOW_STACK_RESERVE_BYTES: u64 = 1048576u64; // 0x10_0000
+public const POSIX_LOADER_STACK_LIMIT_BYTES: u64 = 8388608u64; // 8 * 0x10_0000
+public const LOADER_STACK_HEADROOM_BYTES: u64 = 65536u64; // 64 * 1024
+
+// Architecture tags (internal 0..=3; wire 1..=4).
+public const ARCH_AARCH64: u8 = 0u8;
+public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_WASM32: u8 = 2u8;
+public const ARCH_WASM64: u8 = 3u8;
+
+// ObjectFormat tags (internal 0..=4; wire 1..=5).
+public const FMT_ELF: u8 = 0u8;
+public const FMT_MACHO: u8 = 1u8;
+public const FMT_COFF: u8 = 2u8;
+public const FMT_WASM_MODULE: u8 = 3u8;
+public const FMT_WASM_COMPONENT: u8 = 4u8;
+
+// TargetPlatformFamily tags.
+public const FAMILY_LINUX: u8 = 0u8;
+public const FAMILY_MACOS: u8 = 1u8;
+public const FAMILY_WINDOWS: u8 = 2u8;
+public const FAMILY_UEFI: u8 = 3u8;
+public const FAMILY_WASM: u8 = 4u8;
+public const FAMILY_COMPILER_ABSTRACT: u8 = 5u8;
+
+// TargetProfile canonical values (equal to `TargetProfile::identity_tag()` 1..=15; 0 = invalid).
+public const PROFILE_NONE: u8 = 0u8;
+public const PROFILE_LINUX_ARM64: u8 = 1u8;
+public const PROFILE_LINUX_X64: u8 = 2u8;
+public const PROFILE_MACOS_ARM64: u8 = 3u8;
+public const PROFILE_WINDOWS_X64: u8 = 4u8;
+public const PROFILE_UEFI_X64: u8 = 5u8;
+public const PROFILE_CROSS_PLATFORM_CLI: u8 = 6u8;
+public const PROFILE_LOCAL_UNCHECKED: u8 = 7u8;
+public const PROFILE_ALPHA_BOOTSTRAP: u8 = 8u8;
+public const PROFILE_MACOS_X64: u8 = 9u8;
+public const PROFILE_WINDOWS_ARM64: u8 = 10u8;
+public const PROFILE_WASM32_WASI: u8 = 11u8;
+public const PROFILE_WASM32_FREESTANDING: u8 = 12u8;
+public const PROFILE_WASM32_WASI_P2: u8 = 13u8;
+public const PROFILE_WASM64_WASI: u8 = 14u8;
+public const PROFILE_WASM64_FREESTANDING: u8 = 15u8;
+
+// Canonical catalog order matching `TargetProfile::ALL`.
+public const PROFILE_ALL_ORDER: [u8; 15] = [
+    1u8,
+    2u8,
+    3u8,
+    9u8,
+    4u8,
+    10u8,
+    5u8,
+    6u8,
+    7u8,
+    8u8,
+    11u8,
+    12u8,
+    13u8,
+    14u8,
+    15u8
+];
+
+// HostedIntrinsicBundle tags (0 = none).
+public const BUNDLE_NONE: u8 = 0u8;
+public const BUNDLE_LINUX_ARM64: u8 = 1u8;
+public const BUNDLE_LINUX_X64: u8 = 2u8;
+public const BUNDLE_MACOS_ARM64: u8 = 3u8;
+public const BUNDLE_MACOS_X64: u8 = 4u8;
+
+// ProgramEntryCallingConvention tags (0 = none).
+public const CC_NONE: u8 = 0u8;
+public const CC_MICROSOFT_X64: u8 = 1u8;
+public const CC_AAPCS64: u8 = 2u8;
+public const CC_SYSTEMV_AMD64: u8 = 3u8;
+public const CC_WASM_CORE: u8 = 4u8;
+public const CC_WASM_CANONICAL_ABI: u8 = 5u8;
+
+// ProgramEntrySchema tags.
+public const ENTRY_SCHEMA_HOSTED_APP: u8 = 0u8;
+public const ENTRY_SCHEMA_PROGRAM_STORAGE_APP: u8 = 1u8;
+public const ENTRY_SCHEMA_LINUX_CLI_APP: u8 = 2u8;
+public const ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE: u8 = 3u8;
+
+// TargetWireIdentityError codes.
+public const WIRE_ERR_NONE: u8 = 0u8;
+public const WIRE_ERR_UNKNOWN_ARCH: u8 = 1u8;
+public const WIRE_ERR_UNKNOWN_FORMAT: u8 = 2u8;
+public const WIRE_ERR_LAYOUT_OVERFLOW: u8 = 3u8;
+
+// HostedApplicationIntent tags.
+public const INTENT_NONE: u8 = 0u8;
+public const INTENT_CONSOLE: u8 = 1u8;
+public const INTENT_GUI: u8 = 2u8;
+
+// ApplicationIdentifier validation errors.
+public const APP_ID_OK: u8 = 0u8;
+public const APP_ID_EMPTY: u8 = 1u8;
+public const APP_ID_NON_ASCII: u8 = 2u8;
+public const APP_ID_INVALID_BYTE: u8 = 3u8;
+public const APP_ID_EMPTY_SEGMENT: u8 = 4u8;
+
+public data NativeTarget [copy] {
+    architecture: u8;
+    object_format: u8;
+    pointer_size: u64;
+    pointer_alignment: u64;
+}
+
+public data OptU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+public data OptU32 [copy] {
+    some: bool;
+    value: u32;
+}
+
+public data WireTargetResult [copy] {
+    error: u8;
+    bad_tag: u8;
+    target: NativeTarget;
+}
+
+public data StandaloneAppMeta [copy] {
+    intent: u8;
+    subsystem: u16;
+}
+
+public data EntrySlotInfo [copy] {
+    exists: bool;
+    owner: u8;
+    schema: u8;
+    physical_cc: u8;
+    semantic_cc: u8;
+    visible_param_count: u8;
+}
+
+public machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    transition a.length == b.length {
+        true -> walk(a, b, 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length, i <= a.length
+        terminates?
+    {
+        transition i < a.length {
+            true -> {
+                transition a[i] == b[i] {
+                    true -> walk(a, b, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine profile_is_valid(
+    profile: u8
+) -> bool {
+    profile >= 1u8 && profile <= 15u8
+}
+
+public machine profile_identity_tag(
+    profile: u8
+) -> u8 {
+    profile
+}
+
+public machine profile_platform_family(
+    profile: u8
+) -> u8 {
+    match profile {
+        1u8 -> FAMILY_LINUX,
+        2u8 -> FAMILY_LINUX,
+        3u8 -> FAMILY_MACOS,
+        9u8 -> FAMILY_MACOS,
+        4u8 -> FAMILY_WINDOWS,
+        10u8 -> FAMILY_WINDOWS,
+        5u8 -> FAMILY_UEFI,
+        11u8 -> FAMILY_WASM,
+        12u8 -> FAMILY_WASM,
+        13u8 -> FAMILY_WASM,
+        14u8 -> FAMILY_WASM,
+        15u8 -> FAMILY_WASM,
+        _ -> FAMILY_COMPILER_ABSTRACT
+    }
+}
+
+public machine profile_is_wasm(
+    profile: u8
+) -> bool {
+    profile_platform_family(profile) == FAMILY_WASM
+}
+
+public machine profile_is_64bit_wasm(
+    profile: u8
+) -> bool {
+    profile == PROFILE_WASM64_WASI || profile == PROFILE_WASM64_FREESTANDING
+}
+
+public machine profile_imports_through_pe(
+    profile: u8
+) -> bool {
+    profile == PROFILE_WINDOWS_X64 || profile == PROFILE_WINDOWS_ARM64
+}
+
+public machine profile_address_bits(
+    profile: u8
+) -> OptU32 {
+    match profile {
+        11u8 -> OptU32 { some: true, value: 32u32 },
+        12u8 -> OptU32 { some: true, value: 32u32 },
+        13u8 -> OptU32 { some: true, value: 32u32 },
+        6u8 -> OptU32 { some: false, value: 0u32 },
+        7u8 -> OptU32 { some: false, value: 0u32 },
+        0u8 -> OptU32 { some: false, value: 0u32 },
+        _ ->
+            match profile <= 15u8 {
+                true -> OptU32 { some: true, value: 64u32 },
+                _ -> OptU32 { some: false, value: 0u32 }
+            }
+    }
+}
+
+public machine profile_identity(
+    profile: u8
+) -> @[u8] {
+    match profile {
+        1u8 -> "omega.target-profile.v1:linux_arm64",
+        2u8 -> "omega.target-profile.v1:linux_x86_64",
+        3u8 -> "omega.target-profile.v1:macos_arm64",
+        9u8 -> "omega.target-profile.v1:macos_x86_64",
+        4u8 -> "omega.target-profile.v1:windows_x86_64",
+        10u8 -> "omega.target-profile.v1:windows_arm64",
+        5u8 -> "omega.target-profile.v1:uefi_x86_64",
+        6u8 -> "omega.target-profile.v1:cross_platform_cli",
+        7u8 -> "omega.target-profile.v1:local_unchecked",
+        8u8 -> "omega.target-profile.v1:alpha_bootstrap",
+        11u8 -> "omega.target-profile.v1:wasm32_wasi",
+        12u8 -> "omega.target-profile.v1:wasm32_freestanding",
+        13u8 -> "omega.target-profile.v1:wasm32_wasi_p2",
+        14u8 -> "omega.target-profile.v1:wasm64_wasi",
+        15u8 -> "omega.target-profile.v1:wasm64_freestanding",
+        _ -> ""
+    }
+}
+
+public machine profile_target_name(
+    profile: u8
+) -> @[u8] {
+    match profile {
+        1u8 -> "linux_arm64",
+        2u8 -> "linux_x86_64",
+        3u8 -> "macos_arm64",
+        9u8 -> "macos_x86_64",
+        4u8 -> "windows_x86_64",
+        10u8 -> "windows_arm64",
+        5u8 -> "uefi_x86_64",
+        6u8 -> "cross_platform_cli",
+        7u8 -> "local_unchecked",
+        8u8 -> "alpha_bootstrap",
+        11u8 -> "wasm32_wasi",
+        12u8 -> "wasm32_freestanding",
+        13u8 -> "wasm32_wasi_p2",
+        14u8 -> "wasm64_wasi",
+        15u8 -> "wasm64_freestanding",
+        _ -> ""
+    }
+}
+
+public machine profile_build_case_name(
+    profile: u8
+) -> @[u8] {
+    match profile {
+        1u8 -> "LinuxArm64",
+        2u8 -> "LinuxX86_64",
+        3u8 -> "MacosArm64",
+        9u8 -> "MacosX86_64",
+        4u8 -> "WindowsX86_64",
+        10u8 -> "WindowsArm64",
+        5u8 -> "UefiX86_64",
+        6u8 -> "CrossPlatformCli",
+        7u8 -> "LocalUnchecked",
+        8u8 -> "AlphaBootstrap",
+        11u8 -> "Wasm32Wasi",
+        12u8 -> "Wasm32Freestanding",
+        13u8 -> "Wasm32WasiP2",
+        14u8 -> "Wasm64Wasi",
+        15u8 -> "Wasm64Freestanding",
+        _ -> ""
+    }
+}
+
+public machine profile_from_target_name(
+    name: @[u8]
+) -> u8
+    terminates?
+{
+    match name.length {
+        11u64 ->
+            match bytes_eq(name, "linux_arm64") {
+                true -> PROFILE_LINUX_ARM64,
+                _ ->
+                    match bytes_eq(name, "macos_arm64") {
+                        true -> PROFILE_MACOS_ARM64,
+                        _ ->
+                            match bytes_eq(name, "uefi_x86_64") {
+                                true -> PROFILE_UEFI_X64,
+                                _ ->
+                                    match bytes_eq(name, "wasm32_wasi") {
+                                        true -> PROFILE_WASM32_WASI,
+                                        _ ->
+                                            match bytes_eq(name, "wasm64_wasi") {
+                                                true -> PROFILE_WASM64_WASI,
+                                                _ -> PROFILE_NONE
+                                            }
+                                    }
+                            }
+                    }
+            },
+        12u64 ->
+            match bytes_eq(name, "linux_x86_64") {
+                true -> PROFILE_LINUX_X64,
+                _ ->
+                    match bytes_eq(name, "macos_x86_64") {
+                        true -> PROFILE_MACOS_X64,
+                        _ -> PROFILE_NONE
+                    }
+            },
+        13u64 ->
+            match bytes_eq(name, "windows_arm64") {
+                true -> PROFILE_WINDOWS_ARM64,
+                _ -> PROFILE_NONE
+            },
+        14u64 ->
+            match bytes_eq(name, "windows_x86_64") {
+                true -> PROFILE_WINDOWS_X64,
+                _ ->
+                    match bytes_eq(name, "wasm32_wasi_p2") {
+                        true -> PROFILE_WASM32_WASI_P2,
+                        _ -> PROFILE_NONE
+                    }
+            },
+        15u64 ->
+            match bytes_eq(name, "local_unchecked") {
+                true -> PROFILE_LOCAL_UNCHECKED,
+                _ ->
+                    match bytes_eq(name, "alpha_bootstrap") {
+                        true -> PROFILE_ALPHA_BOOTSTRAP,
+                        _ -> PROFILE_NONE
+                    }
+            },
+        18u64 ->
+            match bytes_eq(name, "cross_platform_cli") {
+                true -> PROFILE_CROSS_PLATFORM_CLI,
+                _ -> PROFILE_NONE
+            },
+        19u64 ->
+            match bytes_eq(name, "wasm32_freestanding") {
+                true -> PROFILE_WASM32_FREESTANDING,
+                _ ->
+                    match bytes_eq(name, "wasm64_freestanding") {
+                        true -> PROFILE_WASM64_FREESTANDING,
+                        _ -> PROFILE_NONE
+                    }
+            },
+        _ -> PROFILE_NONE
+    }
+}
+
+public machine profile_from_build_case_name(
+    name: @[u8]
+) -> u8
+    terminates?
+{
+    match name.length {
+        10u64 ->
+            match bytes_eq(name, "LinuxArm64") {
+                true -> PROFILE_LINUX_ARM64,
+                _ ->
+                    match bytes_eq(name, "MacosArm64") {
+                        true -> PROFILE_MACOS_ARM64,
+                        _ ->
+                            match bytes_eq(name, "UefiX86_64") {
+                                true -> PROFILE_UEFI_X64,
+                                _ ->
+                                    match bytes_eq(name, "Wasm32Wasi") {
+                                        true -> PROFILE_WASM32_WASI,
+                                        _ ->
+                                            match bytes_eq(name, "Wasm64Wasi") {
+                                                true -> PROFILE_WASM64_WASI,
+                                                _ -> PROFILE_NONE
+                                            }
+                                    }
+                            }
+                    }
+            },
+        11u64 ->
+            match bytes_eq(name, "LinuxX86_64") {
+                true -> PROFILE_LINUX_X64,
+                _ ->
+                    match bytes_eq(name, "MacosX86_64") {
+                        true -> PROFILE_MACOS_X64,
+                        _ -> PROFILE_NONE
+                    }
+            },
+        12u64 ->
+            match bytes_eq(name, "WindowsArm64") {
+                true -> PROFILE_WINDOWS_ARM64,
+                _ ->
+                    match bytes_eq(name, "Wasm32WasiP2") {
+                        true -> PROFILE_WASM32_WASI_P2,
+                        _ -> PROFILE_NONE
+                    }
+            },
+        13u64 ->
+            match bytes_eq(name, "WindowsX86_64") {
+                true -> PROFILE_WINDOWS_X64,
+                _ -> PROFILE_NONE
+            },
+        14u64 ->
+            match bytes_eq(name, "LocalUnchecked") {
+                true -> PROFILE_LOCAL_UNCHECKED,
+                _ ->
+                    match bytes_eq(name, "AlphaBootstrap") {
+                        true -> PROFILE_ALPHA_BOOTSTRAP,
+                        _ -> PROFILE_NONE
+                    }
+            },
+        16u64 ->
+            match bytes_eq(name, "CrossPlatformCli") {
+                true -> PROFILE_CROSS_PLATFORM_CLI,
+                _ -> PROFILE_NONE
+            },
+        18u64 ->
+            match bytes_eq(name, "Wasm32Freestanding") {
+                true -> PROFILE_WASM32_FREESTANDING,
+                _ ->
+                    match bytes_eq(name, "Wasm64Freestanding") {
+                        true -> PROFILE_WASM64_FREESTANDING,
+                        _ -> PROFILE_NONE
+                    }
+            },
+        _ -> PROFILE_NONE
+    }
+}
+
+public machine native_target(
+    arch: u8,
+    fmt: u8,
+    ptr_size: u64,
+    ptr_align: u64
+) -> NativeTarget {
+    NativeTarget {
+        architecture: arch,
+        object_format: fmt,
+        pointer_size: ptr_size,
+        pointer_alignment: ptr_align
+    }
+}
+
+public machine native_target_eq(
+    a: NativeTarget,
+    b: NativeTarget
+) -> bool {
+    a.architecture == b.architecture && a.object_format == b.object_format && a.pointer_size == b.pointer_size && a.pointer_alignment == b.pointer_alignment
+}
+
+public machine target_linux_arm64(
+) -> NativeTarget {
+    native_target(ARCH_AARCH64, FMT_ELF, 8u64, 8u64)
+}
+
+public machine target_linux_x64(
+) -> NativeTarget {
+    native_target(ARCH_X86_64, FMT_ELF, 8u64, 8u64)
+}
+
+public machine target_macos_arm64(
+) -> NativeTarget {
+    native_target(ARCH_AARCH64, FMT_MACHO, 8u64, 8u64)
+}
+
+public machine target_macos_x64(
+) -> NativeTarget {
+    native_target(ARCH_X86_64, FMT_MACHO, 8u64, 8u64)
+}
+
+public machine target_windows_x64(
+) -> NativeTarget {
+    native_target(ARCH_X86_64, FMT_COFF, 8u64, 8u64)
+}
+
+public machine target_windows_arm64(
+) -> NativeTarget {
+    native_target(ARCH_AARCH64, FMT_COFF, 8u64, 8u64)
+}
+
+public machine target_uefi_x64(
+) -> NativeTarget {
+    native_target(ARCH_X86_64, FMT_COFF, 8u64, 8u64)
+}
+
+public machine target_wasm32_wasi(
+) -> NativeTarget {
+    native_target(ARCH_WASM32, FMT_WASM_MODULE, 4u64, 4u64)
+}
+
+public machine target_wasm32_freestanding(
+) -> NativeTarget {
+    native_target(ARCH_WASM32, FMT_WASM_MODULE, 4u64, 4u64)
+}
+
+public machine target_wasm32_wasi_p2(
+) -> NativeTarget {
+    native_target(ARCH_WASM32, FMT_WASM_COMPONENT, 4u64, 4u64)
+}
+
+public machine target_wasm64_wasi(
+) -> NativeTarget {
+    native_target(ARCH_WASM64, FMT_WASM_MODULE, 8u64, 8u64)
+}
+
+public machine target_wasm64_freestanding(
+) -> NativeTarget {
+    native_target(ARCH_WASM64, FMT_WASM_MODULE, 8u64, 8u64)
+}
+
+public machine profile_has_native_realization(
+    profile: u8
+) -> bool {
+    profile_is_valid(profile) && profile != PROFILE_ALPHA_BOOTSTRAP
+}
+
+public machine profile_native_target(
+    profile: u8,
+    host_fallback: NativeTarget
+) -> NativeTarget {
+    match profile {
+        1u8 -> target_linux_arm64(),
+        2u8 -> target_linux_x64(),
+        3u8 -> target_macos_arm64(),
+        9u8 -> target_macos_x64(),
+        4u8 -> target_windows_x64(),
+        10u8 -> target_windows_arm64(),
+        5u8 -> target_uefi_x64(),
+        11u8 -> target_wasm32_wasi(),
+        12u8 -> target_wasm32_freestanding(),
+        13u8 -> target_wasm32_wasi_p2(),
+        14u8 -> target_wasm64_wasi(),
+        15u8 -> target_wasm64_freestanding(),
+        _ -> host_fallback
+    }
+}
+
+public machine hosted_intrinsic_bundle_from_target_name(
+    name: @[u8]
+) -> u8
+    terminates?
+{
+    match profile_from_target_name(name) {
+        1u8 -> BUNDLE_LINUX_ARM64,
+        2u8 -> BUNDLE_LINUX_X64,
+        3u8 -> BUNDLE_MACOS_ARM64,
+        9u8 -> BUNDLE_MACOS_X64,
+        _ -> BUNDLE_NONE
+    }
+}
+
+public machine hosted_intrinsic_bundle_from_native_target(
+    target: NativeTarget
+) -> u8 {
+    match native_target_eq(target, target_linux_arm64()) {
+        true -> BUNDLE_LINUX_ARM64,
+        _ ->
+            match native_target_eq(target, target_linux_x64()) {
+                true -> BUNDLE_LINUX_X64,
+                _ ->
+                    match native_target_eq(target, target_macos_arm64()) {
+                        true -> BUNDLE_MACOS_ARM64,
+                        _ ->
+                            match native_target_eq(target, target_macos_x64()) {
+                                true -> BUNDLE_MACOS_X64,
+                                _ -> BUNDLE_NONE
+                            }
+                    }
+            }
+    }
+}
+
+public machine stack_commit_granule_bytes(
+    target: NativeTarget
+) -> OptU64 {
+    match target.architecture {
+        1u8 ->
+            match target.object_format == FMT_ELF || target.object_format == FMT_MACHO || target.object_format == FMT_COFF {
+                true -> OptU64 { some: true, value: 4096u64 },
+                _ -> OptU64 { some: false, value: 0u64 }
+            },
+        0u8 ->
+            match target.object_format {
+                0u8 -> OptU64 { some: true, value: 4096u64 },
+                2u8 -> OptU64 { some: true, value: 4096u64 },
+                1u8 -> OptU64 { some: true, value: 16384u64 },
+                _ -> OptU64 { some: false, value: 0u64 }
+            },
+        _ -> OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine call_entry_stack_residue_bytes(
+    target: NativeTarget
+) -> OptU32 {
+    let is_native_fmt: bool = target.object_format == FMT_ELF || target.object_format == FMT_MACHO || target.object_format == FMT_COFF;
+    match is_native_fmt {
+        true ->
+            match target.architecture {
+                1u8 -> OptU32 { some: true, value: 8u32 },
+                0u8 -> OptU32 { some: true, value: 0u32 },
+                _ -> OptU32 { some: false, value: 0u32 }
+            },
+        _ -> OptU32 { some: false, value: 0u32 }
+    }
+}
+
+public machine loader_stack_supply_bytes(
+    target: NativeTarget,
+    frame_bytes: u64
+) -> OptU64 {
+    transition target.object_format == FMT_ELF || target.object_format == FMT_MACHO {
+        true -> OptU64 { some: true, value: POSIX_LOADER_STACK_LIMIT_BYTES },
+        _ -> {
+            let min_reserve: u64 = match target.object_format == FMT_COFF {
+                true -> WINDOWS_LOADER_STACK_RESERVE_BYTES,
+                _ -> WASM_SHADOW_STACK_RESERVE_BYTES
+            };
+            let max_u64: u64 = 18446744073709551615u64;
+            transition frame_bytes <= max_u64 - LOADER_STACK_HEADROOM_BYTES {
+                true -> {
+                    let with_headroom: u64 = frame_bytes + LOADER_STACK_HEADROOM_BYTES;
+                    let mask: u64 = LOADER_STACK_HEADROOM_BYTES - 1u64;
+                    transition with_headroom <= max_u64 - mask {
+                        true -> {
+                            let rounded: u64 = (with_headroom + mask) & (~mask);
+                            let final_val: u64 = match rounded >= min_reserve {
+                                true -> rounded,
+                                _ -> min_reserve
+                            };
+                            OptU64 { some: true, value: final_val }
+                        },
+                        _ -> OptU64 { some: false, value: 0u64 }
+                    }
+                },
+                _ -> OptU64 { some: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+public machine native_target_identity_bytes(
+    target: NativeTarget
+) -> [u8; 18] {
+    let ps: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_size);
+    let pa: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_alignment);
+    [
+        target.architecture,
+        target.object_format,
+        ps[0u64],
+        ps[1u64],
+        ps[2u64],
+        ps[3u64],
+        ps[4u64],
+        ps[5u64],
+        ps[6u64],
+        ps[7u64],
+        pa[0u64],
+        pa[1u64],
+        pa[2u64],
+        pa[3u64],
+        pa[4u64],
+        pa[5u64],
+        pa[6u64],
+        pa[7u64]
+    ]
+}
+
+public machine native_target_wire_identity_bytes(
+    target: NativeTarget
+) -> [u8; 18] {
+    let ps: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_size);
+    let pa: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_alignment);
+    let arch_tag: u8 = match target.architecture {
+        0u8 -> 1u8,
+        1u8 -> 2u8,
+        2u8 -> 3u8,
+        _ -> 4u8
+    };
+    let fmt_tag: u8 = match target.object_format {
+        0u8 -> 1u8,
+        1u8 -> 2u8,
+        2u8 -> 3u8,
+        3u8 -> 4u8,
+        _ -> 5u8
+    };
+    [
+        arch_tag,
+        fmt_tag,
+        ps[0u64],
+        ps[1u64],
+        ps[2u64],
+        ps[3u64],
+        ps[4u64],
+        ps[5u64],
+        ps[6u64],
+        ps[7u64],
+        pa[0u64],
+        pa[1u64],
+        pa[2u64],
+        pa[3u64],
+        pa[4u64],
+        pa[5u64],
+        pa[6u64],
+        pa[7u64]
+    ]
+}
+
+public machine native_target_from_wire_identity_bytes(
+    encoded: @[u8; 18]
+) -> WireTargetResult {
+    let arch_tag: u8 = encoded[0u64];
+    transition arch_tag >= 1u8 && arch_tag <= 4u8 {
+        true -> {
+            let fmt_tag: u8 = encoded[1u64];
+            transition fmt_tag >= 1u8 && fmt_tag <= 5u8 {
+                true -> {
+                    let ps: u64 = |cb|::u64_from_le_bytes(
+                        encoded[2u64],
+                        encoded[3u64],
+                        encoded[4u64],
+                        encoded[5u64],
+                        encoded[6u64],
+                        encoded[7u64],
+                        encoded[8u64],
+                        encoded[9u64]
+                    );
+                    let pa: u64 = |cb|::u64_from_le_bytes(
+                        encoded[10u64],
+                        encoded[11u64],
+                        encoded[12u64],
+                        encoded[13u64],
+                        encoded[14u64],
+                        encoded[15u64],
+                        encoded[16u64],
+                        encoded[17u64]
+                    );
+                    WireTargetResult {
+                        error: WIRE_ERR_NONE,
+                        bad_tag: 0u8,
+                        target: native_target(arch_tag - 1u8, fmt_tag - 1u8, ps, pa)
+                    }
+                },
+                _ -> WireTargetResult {
+                        error: WIRE_ERR_UNKNOWN_FORMAT,
+                        bad_tag: fmt_tag,
+                        target: target_linux_x64()
+                    }
+            }
+        },
+        _ -> WireTargetResult {
+                error: WIRE_ERR_UNKNOWN_ARCH,
+                bad_tag: arch_tag,
+                target: target_linux_x64()
+            }
+    }
+}
+
+public machine profile_program_entry_slot(
+    profile: u8
+) -> EntrySlotInfo {
+    match profile {
+        5u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_PROGRAM_STORAGE_APP,
+                physical_cc: CC_MICROSOFT_X64,
+                semantic_cc: CC_MICROSOFT_X64,
+                visible_param_count: 2u8
+            },
+        3u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_cc: CC_AAPCS64,
+                semantic_cc: CC_AAPCS64,
+                visible_param_count: 0u8
+            },
+        2u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_cc: CC_SYSTEMV_AMD64,
+                semantic_cc: CC_SYSTEMV_AMD64,
+                visible_param_count: 0u8
+            },
+        1u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_cc: CC_AAPCS64,
+                semantic_cc: CC_AAPCS64,
+                visible_param_count: 0u8
+            },
+        9u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_cc: CC_SYSTEMV_AMD64,
+                semantic_cc: CC_SYSTEMV_AMD64,
+                visible_param_count: 0u8
+            },
+        4u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_cc: CC_MICROSOFT_X64,
+                semantic_cc: CC_MICROSOFT_X64,
+                visible_param_count: 0u8
+            },
+        10u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_cc: CC_AAPCS64,
+                semantic_cc: CC_AAPCS64,
+                visible_param_count: 0u8
+            },
+        11u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_cc: CC_WASM_CORE,
+                semantic_cc: CC_WASM_CORE,
+                visible_param_count: 0u8
+            },
+        12u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_cc: CC_WASM_CORE,
+                semantic_cc: CC_WASM_CORE,
+                visible_param_count: 0u8
+            },
+        13u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_cc: CC_WASM_CANONICAL_ABI,
+                semantic_cc: CC_WASM_CANONICAL_ABI,
+                visible_param_count: 0u8
+            },
+        14u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_cc: CC_WASM_CORE,
+                semantic_cc: CC_WASM_CORE,
+                visible_param_count: 0u8
+            },
+        15u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_cc: CC_WASM_CORE,
+                semantic_cc: CC_WASM_CORE,
+                visible_param_count: 0u8
+            },
+        _ ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_cc: CC_NONE,
+                semantic_cc: CC_NONE,
+                visible_param_count: 0u8
+            }
+    }
+}
+
+public machine profile_alternate_entry_slot(
+    profile: u8
+) -> EntrySlotInfo {
+    match profile {
+        2u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_LINUX_CLI_APP,
+                physical_cc: CC_SYSTEMV_AMD64,
+                semantic_cc: CC_SYSTEMV_AMD64,
+                visible_param_count: 1u8
+            },
+        1u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_LINUX_CLI_APP,
+                physical_cc: CC_AAPCS64,
+                semantic_cc: CC_AAPCS64,
+                visible_param_count: 1u8
+            },
+        5u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                schema: ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE,
+                physical_cc: CC_MICROSOFT_X64,
+                semantic_cc: CC_MICROSOFT_X64,
+                visible_param_count: 2u8
+            },
+        _ -> EntrySlotInfo {
+                exists: false,
+                owner: PROFILE_NONE,
+                schema: 0u8,
+                physical_cc: CC_NONE,
+                semantic_cc: CC_NONE,
+                visible_param_count: 0u8
+            }
+    }
+}
+
+public machine profile_standalone_app_meta(
+    profile: u8
+) -> StandaloneAppMeta {
+    match profile == PROFILE_UEFI_X64 {
+        true -> StandaloneAppMeta { intent: INTENT_NONE, subsystem: 10u16 },
+        _ -> StandaloneAppMeta { intent: INTENT_CONSOLE, subsystem: 3u16 }
+    }
+}
+
+public machine validate_application_identifier(
+    bytes: @[u8]
+) -> u8
+    terminates?
+{
+    transition bytes.length == 0u64 {
+        true -> APP_ID_EMPTY,
+        _ -> check_bytes(bytes, 0u64, true)
+    }
+
+    machine is_allowed(
+        b: u8
+    ) -> bool {
+        (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 46u8 || b == 45u8
+    }
+
+    machine check_bytes(
+        bytes: @[u8],
+        i: u64,
+        at_segment_start: bool
+    ) -> u8
+        requires i <= bytes.length
+        terminates?
+    {
+        transition i < bytes.length {
+            true -> {
+                let b: u8 = bytes[i];
+                transition b >= 128u8 {
+                    true -> APP_ID_NON_ASCII,
+                    _ -> {
+                        transition !is_allowed(b) {
+                            true -> APP_ID_INVALID_BYTE,
+                            _ -> {
+                                transition b == 46u8 {
+                                    true -> {
+                                        transition at_segment_start {
+                                            true -> APP_ID_EMPTY_SEGMENT,
+                                            _ -> check_bytes(bytes, i + 1u64, true)
+                                        }
+                                    },
+                                    _ -> check_bytes(bytes, i + 1u64, false)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ ->
+                match at_segment_start {
+                    true -> APP_ID_EMPTY_SEGMENT,
+                    _ -> APP_ID_OK
+                }
+        }
+    }
+}

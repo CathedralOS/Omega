@@ -1,0 +1,197 @@
+// Normalize caller-supplied target profile sets at the request boundary.
+// Rejects empty requests, wildcard expansion spellings (`all`, `*`), and
+// retired aliases while deduplicating and ordering valid profiles by
+// `PROFILE_ALL_ORDER` via a single-pass bitmask.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/explicit_target_set.rs` 1:1.
+
+use target_profile.omg as tp;
+
+public const TSET_ERR_NONE: u8 = 0u8;
+public const TSET_ERR_EMPTY: u8 = 1u8;
+public const TSET_ERR_WILDCARD: u8 = 2u8;
+public const TSET_ERR_UNKNOWN_PROFILE: u8 = 3u8;
+
+public data NameRange [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ExplicitTargetSetResult [copy] {
+    ok: bool;
+    error_count: u64;
+    first_error: u8;
+    mask: u32;
+    count: u64;
+    profiles: [u8; 15];
+}
+
+public machine name_range(
+    start: u64,
+    len: u64
+) -> NameRange {
+    NameRange { start: start, len: len }
+}
+
+public machine explicit_target_set_from_names(
+    names: @[NameRange],
+    name_pool: @[u8]
+) -> ExplicitTargetSetResult
+    terminates?
+{
+    let empty_arr: [u8; 15] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    transition names.length == 0u64 {
+        true -> ExplicitTargetSetResult {
+                ok: false,
+                error_count: 1u64,
+                first_error: TSET_ERR_EMPTY,
+                mask: 0u32,
+                count: 0u64,
+                profiles: empty_arr
+            },
+        _ -> scan_names(names, name_pool, 0u64, 0u32, 0u64, TSET_ERR_NONE)
+    }
+
+    machine scan_names(
+        names: @[NameRange],
+        name_pool: @[u8],
+        i: u64,
+        mask: u32,
+        err_count: u64,
+        first_err: u8
+    ) -> ExplicitTargetSetResult
+        requires i <= names.length, err_count <= i
+        terminates?
+    {
+        transition i < names.length {
+            true -> {
+                let nr: NameRange = names[i];
+                transition nr.start <= name_pool.length && nr.len <= name_pool.length - nr.start {
+                    true -> {
+                        let slice: @[u8] = name_pool[nr.start..nr.start + nr.len];
+                        let is_wild: bool = |tp|::bytes_eq(slice, "all") || |tp|::bytes_eq(slice, "*");
+                        transition is_wild {
+                            true -> {
+                                let next_first: u8 = match first_err == TSET_ERR_NONE {
+                                    true -> TSET_ERR_WILDCARD,
+                                    _ -> first_err
+                                };
+                                scan_names(names, name_pool, i + 1u64, mask, err_count + 1u64, next_first)
+                            },
+                            _ -> {
+                                let p: u8 = |tp|::profile_from_target_name(slice);
+                                transition p != |tp|::PROFILE_NONE && p <= 15u8 {
+                                    true -> {
+                                        let bit: u32 = 1u32 << (p as u32);
+                                        scan_names(names, name_pool, i + 1u64, mask | bit, err_count, first_err)
+                                    },
+                                    _ -> {
+                                        let next_first: u8 = match first_err == TSET_ERR_NONE {
+                                            true -> TSET_ERR_UNKNOWN_PROFILE,
+                                            _ -> first_err
+                                        };
+                                        scan_names(names, name_pool, i + 1u64, mask, err_count + 1u64, next_first)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> {
+                        let next_first: u8 = match first_err == TSET_ERR_NONE {
+                            true -> TSET_ERR_UNKNOWN_PROFILE,
+                            _ -> first_err
+                        };
+                        scan_names(names, name_pool, i + 1u64, mask, err_count + 1u64, next_first)
+                    }
+                }
+            },
+            _ -> finish(mask, err_count, first_err)
+        }
+    }
+
+    machine finish(
+        mask: u32,
+        err_count: u64,
+        first_err: u8
+    ) -> ExplicitTargetSetResult
+        terminates?
+    {
+        mutable out: [u8; 15] = [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ];
+        transition err_count > 0u64 {
+            true -> ExplicitTargetSetResult {
+                    ok: false,
+                    error_count: err_count,
+                    first_error: first_err,
+                    mask: 0u32,
+                    count: 0u64,
+                    profiles: out
+                },
+            _ -> {
+                let count: u64 = emit_ordered(mask, @mutable out[..], 0u64, 0u64);
+                ExplicitTargetSetResult {
+                    ok: true,
+                    error_count: 0u64,
+                    first_error: TSET_ERR_NONE,
+                    mask: mask,
+                    count: count,
+                    profiles: out
+                }
+            }
+        }
+    }
+
+    machine emit_ordered(
+        mask: u32,
+        out: @mutable [u8],
+        i: u64,
+        written: u64
+    ) -> u64
+        requires out.length == 15u64, i <= 15u64, written <= i
+        terminates?
+    {
+        transition i < 15u64 {
+            true -> {
+                let p: u8 = |tp|::PROFILE_ALL_ORDER[i];
+                transition p <= 15u8 && (mask & (1u32 << (p as u32))) != 0u32 {
+                    true -> {
+                        out[written] = p;
+                        emit_ordered(mask, out, i + 1u64, written + 1u64)
+                    },
+                    _ -> emit_ordered(mask, out, i + 1u64, written)
+                }
+            },
+            _ -> written
+        }
+    }
+}
