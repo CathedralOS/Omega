@@ -7,6 +7,7 @@ use {wire}/digest_encoder.omg as dde;
 use acceptance.omg as acc;
 use evaluated_bindings.omg as eb;
 use service_schemas.omg as ss;
+use selections.omg as sel;
 
 const DECL_CONSOLE: [u8; 7] = "Console";
 const DECL_FS: [u8; 10] = "Filesystem";
@@ -344,4 +345,205 @@ public machine test_service_schema_calling_applications_and_binding_digests(
     |ss|::encode_provider_binding_summary(@mutable bufs.enc, @b1);
     let d_sys61: [u8; 32] = |dde|::dde_finish(@bufs.enc);
     require_true(!|acc|::digest32_eq(@d_sys60[..], @d_sys61[..]));
+}
+
+public machine test_provider_plan_schema_and_selection_validation(
+    _bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    // Valid plan: 2 concrete methods + 1 template method, 2 covering rows (Import + CheckedAdapter).
+    let methods: [|sel|::SchemaMethodSummary; 3] = [
+        |sel|::SchemaMethodSummary {
+            requirement_id: 100u64,
+            is_template: false,
+            has_calling_commitment: true
+        },
+        |sel|::SchemaMethodSummary {
+            requirement_id: 200u64,
+            is_template: false,
+            has_calling_commitment: true
+        },
+        |sel|::SchemaMethodSummary {
+            requirement_id: 300u64,
+            is_template: true,
+            has_calling_commitment: true
+        }
+    ];
+    let rows: [|sel|::PlanRowSummary; 2] = [
+        |sel|::PlanRowSummary {
+            requirement_id: 100u64,
+            declared_requirement_id: 100u64,
+            binding_kind: |sel|::BINDING_IMPORT,
+            has_calling_signature: true,
+            numeric_arg: 0i64,
+            machine_id: 0u64,
+            machine_pkg_id: 0u64
+        },
+        |sel|::PlanRowSummary {
+            requirement_id: 200u64,
+            declared_requirement_id: 200u64,
+            binding_kind: |sel|::BINDING_CHECKED_ADAPTER,
+            has_calling_signature: false,
+            numeric_arg: 0i64,
+            machine_id: 99u64,
+            machine_pkg_id: 7u64
+        }
+    ];
+    require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, @methods[..], @rows[..]) == |sel|::PLAN_OK);
+
+    // Checked adapter from another package is refused.
+    require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 8u64, true, @methods[..], @rows[..]) == |sel|::PLAN_ERR_ADAPTER_PKG_MISMATCH);
+
+    // Negative syscall number is refused.
+    let bad_sys_rows: [|sel|::PlanRowSummary; 2] = [
+        |sel|::PlanRowSummary {
+            requirement_id: 100u64,
+            declared_requirement_id: 100u64,
+            binding_kind: |sel|::BINDING_SYSCALL,
+            has_calling_signature: true,
+            numeric_arg: -1i64,
+            machine_id: 0u64,
+            machine_pkg_id: 0u64
+        },
+        rows[1]
+    ];
+    require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, @methods[..], @bad_sys_rows[..]) == |sel|::PLAN_ERR_INVALID_BINDING);
+
+    // Missing non-template method row is refused (`PLAN_ERR_UNBOUND_METHOD`).
+    require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, @methods[..], @rows[0..1]) == |sel|::PLAN_ERR_UNBOUND_METHOD);
+
+    // Selected provider closure uniqueness & competing inherited receiver checks.
+    let ok_plans: [|sel|::SelectedPlanSummary; 2] = [
+        |sel|::SelectedPlanSummary {
+            report_fingerprint: 11u64,
+            slot_id: 1u64,
+            target_id: 1u64,
+            provider_id: 10u64,
+            receiver_mask: 1u64,
+            origin_pkg_id: 7u64
+        },
+        |sel|::SelectedPlanSummary {
+            report_fingerprint: 22u64,
+            slot_id: 2u64,
+            target_id: 1u64,
+            provider_id: 20u64,
+            receiver_mask: 2u64,
+            origin_pkg_id: 8u64
+        }
+    ];
+    require_true(|sel|::validate_selected_provider_plans(@ok_plans[..]) == |sel|::SEL_OK);
+
+    let competing_plans: [|sel|::SelectedPlanSummary; 2] = [
+        ok_plans[0],
+        |sel|::SelectedPlanSummary {
+            report_fingerprint: 22u64,
+            slot_id: 2u64,
+            target_id: 1u64,
+            provider_id: 20u64,
+            receiver_mask: 3u64,
+            origin_pkg_id: 8u64
+        }
+    ];
+    require_true(|sel|::validate_selected_provider_plans(@competing_plans[..]) == |sel|::SEL_ERR_COMPETING_RECEIVER);
+
+    let dup_slot_plans: [|sel|::SelectedPlanSummary; 2] = [
+        ok_plans[0],
+        |sel|::SelectedPlanSummary {
+            report_fingerprint: 22u64,
+            slot_id: 1u64,
+            target_id: 1u64,
+            provider_id: 20u64,
+            receiver_mask: 2u64,
+            origin_pkg_id: 8u64
+        }
+    ];
+    require_true(|sel|::validate_selected_provider_plans(@dup_slot_plans[..]) == |sel|::SEL_ERR_DUPLICATE_SLOT);
+}
+
+public machine test_installation_reach_and_requirement_resolution(
+    _bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let plans: [|sel|::SelectedPlanSummary; 2] = [
+        |sel|::SelectedPlanSummary {
+            report_fingerprint: 11u64,
+            slot_id: 1u64,
+            target_id: 1u64,
+            provider_id: 10u64,
+            receiver_mask: 1u64,
+            origin_pkg_id: 7u64
+        },
+        |sel|::SelectedPlanSummary {
+            report_fingerprint: 22u64,
+            slot_id: 2u64,
+            target_id: 1u64,
+            provider_id: 20u64,
+            receiver_mask: 2u64,
+            origin_pkg_id: 8u64
+        }
+    ];
+
+    // Sorted service pool: upper=[10, 20, 30] at [0..3], resolved=[10, 30] at [3..5], bad_resolved=[10, 99] at [5..7].
+    let pool: [u64; 7] = [10u64, 20u64, 30u64, 10u64, 30u64, 10u64, 99u64];
+    let reaches: [|sel|::ReachResolutionRow; 3] = [
+        |sel|::ReachResolutionRow {
+            requirement_id: 100u64,
+            plan_fingerprint: 11u64,
+            upper_start: 0u64,
+            upper_end: 3u64,
+            resolved_start: 3u64,
+            resolved_end: 5u64
+        },
+        |sel|::ReachResolutionRow {
+            requirement_id: 200u64,
+            plan_fingerprint: 11u64,
+            upper_start: 0u64,
+            upper_end: 3u64,
+            resolved_start: 3u64,
+            resolved_end: 5u64
+        },
+        |sel|::ReachResolutionRow {
+            requirement_id: 200u64,
+            plan_fingerprint: 22u64,
+            upper_start: 0u64,
+            upper_end: 3u64,
+            resolved_start: 3u64,
+            resolved_end: 5u64
+        }
+    ];
+    require_true(|sel|::validate_installation_reach_resolutions(@plans[..], @reaches [..], @pool[..]) == |sel|::SEL_OK);
+
+    // Exceeding upper bound (`99` not in `[10, 20, 30]`) is refused.
+    let bad_reaches: [|sel|::ReachResolutionRow; 1] = [|sel|::ReachResolutionRow { requirement_id: 100u64, plan_fingerprint: 11u64, upper_start: 0u64, upper_end: 3u64, resolved_start: 5u64, resolved_end: 7u64 }];
+    require_true(|sel|::validate_installation_reach_resolutions(@plans[..], @bad_reaches[..], @pool[..]) == |sel|::SEL_ERR_REACH_EXCEEDS_BOUND);
+
+    // Specialized + external requirement validation and O(log N) resolution.
+    let specs: [|sel|::SpecializedRequirementRow; 1] = [|sel|::SpecializedRequirementRow { requirement_id: 500u64, selected_requirement_id: 100u64, plan_fingerprint: 11u64, machine_id: 99u64 }];
+    let exts: [|sel|::ExternalRequirementRow; 1] = [|sel|::ExternalRequirementRow { requirement_id: 600u64, selected_requirement_id: 200u64, plan_fingerprint: 22u64, selected_is_import: true }];
+    require_true(|sel|::validate_external_requirement_applications(@plans[..], @specs[..], @exts[..]) == |sel|::SEL_OK);
+
+    // External shadowing a specialization (req 500) is refused.
+    let shadow_exts: [|sel|::ExternalRequirementRow; 1] = [|sel|::ExternalRequirementRow { requirement_id: 500u64, selected_requirement_id: 100u64, plan_fingerprint: 11u64, selected_is_import: true }];
+    require_true(|sel|::validate_external_requirement_applications(@plans[..], @specs[..], @shadow_exts[..]) == |sel|::SEL_ERR_SHADOW_CONFLICT);
+
+    // Specialized req 500 -> selected req 100 -> unique fallback resolves row 0 even with different plan hint.
+    let r500: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reaches [..], @specs[..], @exts[..], 500u64, 999u64);
+    require_true(r500.status == |sel|::REACH_RESOLVED && r500.row_index == 0u64);
+
+    // External req 600 -> selected req 200 (provided by plans 11 & 22): exact plan 22 resolves row 2; unknown plan 999 is ambiguous.
+    let r600_ok: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reaches [..], @specs[..], @exts[..], 600u64, 22u64);
+    require_true(r600_ok.status == |sel|::REACH_RESOLVED && r600_ok.row_index == 2u64);
+
+    let r600_amb: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reaches [..], @specs[..], @exts[..], 600u64, 999u64);
+    require_true(r600_amb.status == |sel|::REACH_ERR_AMBIGUOUS);
+
+    // Unknown req 777 is unresolved.
+    let r777: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reaches [..], @specs[..], @exts[..], 777u64, 11u64);
+    require_true(r777.status == |sel|::REACH_ERR_UNRESOLVED);
 }

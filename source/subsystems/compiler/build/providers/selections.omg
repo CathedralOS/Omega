@@ -1,0 +1,894 @@
+// Provider plan schema validation and selected provider closure admission/lookup.
+// Mirrors `source-rust/subsystems/compiler/build/providers/{plans/validation.rs,selections.rs}` 1:1.
+// Provider binding kinds (`ProviderBinding`).
+public const BINDING_FUNCTION_FIELD: u8 = 0u8;
+public const BINDING_IMPORT: u8 = 1u8;
+public const BINDING_SYSCALL: u8 = 2u8;
+public const BINDING_COMPILER_INTRINSIC: u8 = 3u8;
+public const BINDING_VTABLE_SLOT: u8 = 4u8;
+public const BINDING_TABLE_FIELD: u8 = 5u8;
+public const BINDING_CHECKED_ADAPTER: u8 = 6u8;
+
+// Plan validation statuses (`plans/validation.rs`).
+public const PLAN_OK: u8 = 0u8;
+public const PLAN_ERR_EMPTY_IDENTITY: u8 = 1u8;
+public const PLAN_ERR_DUPLICATE_METHOD_REQ: u8 = 2u8;
+public const PLAN_ERR_DUPLICATE_ROW_REQ: u8 = 3u8;
+public const PLAN_ERR_MISSING_NATIVE_ABI: u8 = 4u8;
+public const PLAN_ERR_INVALID_BINDING: u8 = 5u8;
+public const PLAN_ERR_ADAPTER_PKG_MISMATCH: u8 = 6u8;
+public const PLAN_ERR_UNKNOWN_METHOD: u8 = 7u8;
+public const PLAN_ERR_UNBOUND_METHOD: u8 = 8u8;
+
+// Selected provider closure statuses (`selections.rs`).
+public const SEL_OK: u8 = 0u8;
+public const SEL_ERR_ZERO_IDENTITY: u8 = 1u8;
+public const SEL_ERR_DUPLICATE_IDENTITY: u8 = 2u8;
+public const SEL_ERR_DUPLICATE_SLOT: u8 = 3u8;
+public const SEL_ERR_COMPETING_RECEIVER: u8 = 4u8;
+public const SEL_ERR_NONCANONICAL_ORDER: u8 = 5u8;
+public const SEL_ERR_REACH_EXCEEDS_BOUND: u8 = 6u8;
+public const SEL_ERR_UNSELECTED_PLAN: u8 = 7u8;
+public const SEL_ERR_INVALID_EXTERNAL: u8 = 8u8;
+public const SEL_ERR_SHADOW_CONFLICT: u8 = 9u8;
+
+// Installation requirement resolution outcomes (`resolve_installation_requirement`).
+public const REACH_RESOLVED: u8 = 0u8;
+public const REACH_ERR_AMBIGUOUS: u8 = 1u8;
+public const REACH_ERR_UNRESOLVED: u8 = 2u8;
+
+public data SchemaMethodSummary [copy] {
+    requirement_id: u64;
+    is_template: bool;
+    has_calling_commitment: bool;
+}
+
+public data PlanRowSummary [copy] {
+    requirement_id: u64;
+    declared_requirement_id: u64;
+    binding_kind: u8;
+    has_calling_signature: bool;
+    numeric_arg: i64;
+    machine_id: u64;
+    machine_pkg_id: u64;
+}
+
+public data SelectedPlanSummary [copy] {
+    report_fingerprint: u64;
+    slot_id: u64;
+    target_id: u64;
+    provider_id: u64;
+    receiver_mask: u64;
+    origin_pkg_id: u64;
+}
+
+public data ReachResolutionRow [copy] {
+    requirement_id: u64;
+    plan_fingerprint: u64;
+    upper_start: u64;
+    upper_end: u64;
+    resolved_start: u64;
+    resolved_end: u64;
+}
+
+public data SpecializedRequirementRow [copy] {
+    requirement_id: u64;
+    selected_requirement_id: u64;
+    plan_fingerprint: u64;
+    machine_id: u64;
+}
+
+public data ExternalRequirementRow [copy] {
+    requirement_id: u64;
+    selected_requirement_id: u64;
+    plan_fingerprint: u64;
+    selected_is_import: bool;
+}
+
+public data ReachLookupResult [copy] {
+    status: u8;
+    row_index: u64;
+}
+
+public data TargetRequirementResult [copy] {
+    selected_requirement_id: u64;
+    has_plan: bool;
+    plan_fingerprint: u64;
+}
+
+// Mirrors `plans/validation.rs::validate_against_schema`: validates method and
+// selected row uniqueness, binding-kind invariants, declared-coordinate ABI
+// rules, and full non-template coverage.
+public machine validate_provider_plan_rows(
+    plan_id: u64,
+    slot_id: u64,
+    origin_pkg_id: u64,
+    has_provider_type: bool,
+    methods: @[SchemaMethodSummary],
+    rows: @[PlanRowSummary]
+) -> u8
+    reaches none
+{
+    match plan_id == 0u64 || slot_id == 0u64 {
+        true -> PLAN_ERR_EMPTY_IDENTITY,
+        false -> {
+            let m_st: u8 = check_methods(methods, 0u64);
+            match m_st != PLAN_OK {
+                true -> m_st,
+                false -> {
+                    let r_dup: u8 = check_row_dups(rows, 0u64);
+                    match r_dup != PLAN_OK {
+                        true -> r_dup,
+                        false -> {
+                            let r_st: u8 = check_rows(origin_pkg_id, has_provider_type, methods, rows, 0u64);
+                            match r_st != PLAN_OK {
+                                true -> r_st,
+                                false -> check_coverage(methods, rows, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_methods(
+        ms: @[SchemaMethodSummary],
+        i: u64
+    ) -> u8
+        requires i <= ms.length
+        terminates by ms.length - i
+    {
+        transition i < ms.length {
+            false -> PLAN_OK,
+            true ->
+                match ms[i].requirement_id == 0u64 || !ms[i].has_calling_commitment {
+                    true -> PLAN_ERR_EMPTY_IDENTITY,
+                    false ->
+                        match has_dup_method(ms, ms[i].requirement_id, i + 1u64) {
+                            true -> PLAN_ERR_DUPLICATE_METHOD_REQ,
+                            false -> check_methods(ms, i + 1u64)
+                        }
+                }
+        }
+    }
+
+    machine has_dup_method(
+        ms: @[SchemaMethodSummary],
+        req: u64,
+        j: u64
+    ) -> bool
+        requires j <= ms.length
+        terminates by ms.length - j
+    {
+        transition j < ms.length {
+            false -> false,
+            true ->
+                match ms[j].requirement_id == req {
+                    true -> true,
+                    false -> has_dup_method(ms, req, j + 1u64)
+                }
+        }
+    }
+
+    machine check_row_dups(
+        rs: @[PlanRowSummary],
+        i: u64
+    ) -> u8
+        requires i <= rs.length
+        terminates by rs.length - i
+    {
+        transition i < rs.length {
+            false -> PLAN_OK,
+            true ->
+                match has_dup_row(rs, rs[i].requirement_id, i + 1u64) {
+                    true -> PLAN_ERR_DUPLICATE_ROW_REQ,
+                    false -> check_row_dups(rs, i + 1u64)
+                }
+        }
+    }
+
+    machine has_dup_row(
+        rs: @[PlanRowSummary],
+        req: u64,
+        j: u64
+    ) -> bool
+        requires j <= rs.length
+        terminates by rs.length - j
+    {
+        transition j < rs.length {
+            false -> false,
+            true ->
+                match rs[j].requirement_id == req {
+                    true -> true,
+                    false -> has_dup_row(rs, req, j + 1u64)
+                }
+        }
+    }
+
+    machine method_exists(
+        ms: @[SchemaMethodSummary],
+        declared_req: u64,
+        j: u64
+    ) -> bool
+        requires j <= ms.length
+        terminates by ms.length - j
+    {
+        transition j < ms.length {
+            false -> false,
+            true ->
+                match ms[j].requirement_id == declared_req {
+                    true -> true,
+                    false -> method_exists(ms, declared_req, j + 1u64)
+                }
+        }
+    }
+
+    machine check_rows(
+        origin_pkg: u64,
+        has_ptype: bool,
+        ms: @[SchemaMethodSummary],
+        rs: @[PlanRowSummary],
+        i: u64
+    ) -> u8
+        requires i <= rs.length
+        terminates by rs.length - i
+    {
+        transition i < rs.length {
+            false -> PLAN_OK,
+            true -> {
+                let row: PlanRowSummary = rs[i];
+                match row.requirement_id == 0u64 || row.declared_requirement_id == 0u64 {
+                    true -> PLAN_ERR_EMPTY_IDENTITY,
+                    false -> {
+                        let is_import_or_syscall: bool = row.binding_kind == BINDING_IMPORT || row.binding_kind == BINDING_SYSCALL;
+                        match row.requirement_id != row.declared_requirement_id && (!row.has_calling_signature || !is_import_or_syscall) {
+                            true -> PLAN_ERR_MISSING_NATIVE_ABI,
+                            false -> {
+                                let b_st: u8 = check_binding(origin_pkg, has_ptype, row);
+                                match b_st != PLAN_OK {
+                                    true -> b_st,
+                                    false ->
+                                        match method_exists(ms, row.declared_requirement_id, 0u64) {
+                                            false -> PLAN_ERR_UNKNOWN_METHOD,
+                                            true -> check_rows(origin_pkg, has_ptype, ms, rs, i + 1u64)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_binding(
+        origin_pkg: u64,
+        has_ptype: bool,
+        row: PlanRowSummary
+    ) -> u8 {
+        match row.binding_kind == BINDING_SYSCALL {
+            true ->
+                match row.numeric_arg < 0i64 || row.numeric_arg > 4294967295i64 {
+                    true -> PLAN_ERR_INVALID_BINDING,
+                    false -> PLAN_OK
+                },
+            false ->
+                match row.binding_kind == BINDING_VTABLE_SLOT {
+                    true ->
+                        match row.numeric_arg < 0i64 {
+                            true -> PLAN_ERR_INVALID_BINDING,
+                            false -> PLAN_OK
+                        },
+                    false ->
+                        match row.binding_kind == BINDING_COMPILER_INTRINSIC {
+                            true ->
+                                match row.machine_id == 0u64 {
+                                    true -> PLAN_ERR_INVALID_BINDING,
+                                    false -> PLAN_OK
+                                },
+                            false ->
+                                match row.binding_kind == BINDING_CHECKED_ADAPTER {
+                                    true ->
+                                        match row.machine_id == 0u64 || !has_ptype {
+                                            true -> PLAN_ERR_INVALID_BINDING,
+                                            false ->
+                                                match row.machine_pkg_id != origin_pkg {
+                                                    true -> PLAN_ERR_ADAPTER_PKG_MISMATCH,
+                                                    false -> PLAN_OK
+                                                }
+                                        },
+                                    false -> PLAN_OK
+                                }
+                        }
+                }
+        }
+    }
+
+    machine check_coverage(
+        ms: @[SchemaMethodSummary],
+        rs: @[PlanRowSummary],
+        i: u64
+    ) -> u8
+        requires i <= ms.length
+        terminates by ms.length - i
+    {
+        transition i < ms.length {
+            false -> PLAN_OK,
+            true ->
+                match ms[i].is_template || has_bound_row(rs, ms[i].requirement_id, 0u64) {
+                    false -> PLAN_ERR_UNBOUND_METHOD,
+                    true -> check_coverage(ms, rs, i + 1u64)
+                }
+        }
+    }
+
+    machine has_bound_row(
+        rs: @[PlanRowSummary],
+        req: u64,
+        j: u64
+    ) -> bool
+        requires j <= rs.length
+        terminates by rs.length - j
+    {
+        transition j < rs.length {
+            false -> false,
+            true ->
+                match rs[j].declared_requirement_id == req {
+                    true -> true,
+                    false -> has_bound_row(rs, req, j + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `selections.rs::from_selected_plans`: validates non-zero unique
+// report fingerprints, unique boundary selection slots, and non-competing
+// inherited receiver masks on the same target across distinct providers.
+public machine validate_selected_provider_plans(
+    plans: @[SelectedPlanSummary]
+) -> u8
+    reaches none
+{
+    check_outer(plans, 0u64)
+
+    machine check_outer(
+        ps: @[SelectedPlanSummary],
+        i: u64
+    ) -> u8
+        requires i <= ps.length
+        terminates by ps.length - i
+    {
+        transition i < ps.length {
+            false -> SEL_OK,
+            true ->
+                match ps[i].report_fingerprint == 0u64 {
+                    true -> SEL_ERR_ZERO_IDENTITY,
+                    false -> {
+                        let st: u8 = check_pairs(ps, i, i + 1u64);
+                        match st != SEL_OK {
+                            true -> st,
+                            false -> check_outer(ps, i + 1u64)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine check_pairs(
+        ps: @[SelectedPlanSummary],
+        i: u64,
+        j: u64
+    ) -> u8
+        requires i < ps.length && j <= ps.length
+        terminates by ps.length - j
+    {
+        transition j < ps.length {
+            false -> SEL_OK,
+            true -> {
+                let a: SelectedPlanSummary = ps[i];
+                let b: SelectedPlanSummary = ps[j];
+                match a.report_fingerprint == b.report_fingerprint {
+                    true -> SEL_ERR_DUPLICATE_IDENTITY,
+                    false ->
+                        match a.slot_id == b.slot_id {
+                            true -> SEL_ERR_DUPLICATE_SLOT,
+                            false ->
+                                match a.target_id == b.target_id && a.provider_id != b.provider_id && (a.receiver_mask & b.receiver_mask) != 0u64 {
+                                    true -> SEL_ERR_COMPETING_RECEIVER,
+                                    false -> check_pairs(ps, i, j + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// `O(log N)` binary search in a sorted `u64` slice.
+machine contains_sorted_u64(
+    arr: @[u64],
+    lo: u64,
+    span: u64,
+    target: u64
+) -> bool
+    terminates by span
+    reaches none
+{
+    transition span == 0u64 {
+        true -> false,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half <= 18446744073709551615u64 - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    match mid < arr.length {
+                        false -> false,
+                        true -> {
+                            let v: u64 = arr[mid];
+                            match v == target {
+                                true -> true,
+                                false ->
+                                    match v < target {
+                                        true ->
+                                            match rem >= 1u64 {
+                                                true -> contains_sorted_u64(arr, mid + 1u64, rem - 1u64, target),
+                                                false -> false
+                                            },
+                                        false -> contains_sorted_u64(arr, lo, half, target)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `selections.rs::with_installation_reach_resolutions`: verifies strict
+// ascending `(requirement_id, plan_fingerprint)` ordering, sorted subset
+// `resolved_row ⊆ upper_bound` via `O(log U)` binary search, and plan presence.
+public machine validate_installation_reach_resolutions(
+    plans: @[SelectedPlanSummary],
+    resolutions: @[ReachResolutionRow],
+    service_pool: @[u64]
+) -> u8
+    reaches none
+{
+    let ord_st: u8 = match resolutions.length <= 1u64 {
+        true -> SEL_OK,
+        false -> check_order(resolutions, 1u64)
+    };
+    match ord_st != SEL_OK {
+        true -> ord_st,
+        false -> check_entries(plans, resolutions, service_pool, 0u64)
+    }
+
+    machine check_order(
+        rs: @[ReachResolutionRow],
+        i: u64
+    ) -> u8
+        requires i >= 1u64 && i <= rs.length
+        terminates by rs.length - i
+    {
+        transition i < rs.length {
+            false -> SEL_OK,
+            true -> {
+                let prev: ReachResolutionRow = rs[i - 1u64];
+                let cur: ReachResolutionRow = rs[i];
+                let strictly_less: bool = prev.requirement_id < cur.requirement_id || (prev.requirement_id == cur.requirement_id && prev.plan_fingerprint < cur.plan_fingerprint);
+                match strictly_less {
+                    false -> SEL_ERR_NONCANONICAL_ORDER,
+                    true -> check_order(rs, i + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_plan(
+        ps: @[SelectedPlanSummary],
+        fp: u64,
+        i: u64
+    ) -> bool
+        requires i <= ps.length
+        terminates by ps.length - i
+    {
+        transition i < ps.length {
+            false -> false,
+            true ->
+                match ps[i].report_fingerprint == fp {
+                    true -> true,
+                    false -> has_plan(ps, fp, i + 1u64)
+                }
+        }
+    }
+
+    machine check_subset(
+        pool: @[u64],
+        u_start: u64,
+        u_span: u64,
+        r_idx: u64,
+        r_end: u64
+    ) -> bool
+        requires r_idx <= r_end && r_end <= pool.length
+        terminates by r_end - r_idx
+    {
+        transition r_idx < r_end {
+            false -> true,
+            true ->
+                match contains_sorted_u64(pool, u_start, u_span, pool[r_idx]) {
+                    false -> false,
+                    true -> check_subset(pool, u_start, u_span, r_idx + 1u64, r_end)
+                }
+        }
+    }
+
+    machine check_entries(
+        ps: @[SelectedPlanSummary],
+        rs: @[ReachResolutionRow],
+        pool: @[u64],
+        i: u64
+    ) -> u8
+        requires i <= rs.length
+        terminates by rs.length - i
+    {
+        transition i < rs.length {
+            false -> SEL_OK,
+            true -> {
+                let row: ReachResolutionRow = rs[i];
+                match row.requirement_id == 0u64 {
+                    true -> SEL_ERR_ZERO_IDENTITY,
+                    false ->
+                        match row.upper_start <= row.upper_end && row.upper_end <= pool.length && row.resolved_start <= row.resolved_end && row.resolved_end <= pool.length {
+                            false -> SEL_ERR_REACH_EXCEEDS_BOUND,
+                            true ->
+                                match check_subset(pool, row.upper_start, row.upper_end - row.upper_start, row.resolved_start, row.resolved_end) {
+                                    false -> SEL_ERR_REACH_EXCEEDS_BOUND,
+                                    true ->
+                                        match has_plan(ps, row.plan_fingerprint, 0u64) {
+                                            false -> SEL_ERR_UNSELECTED_PLAN,
+                                            true -> check_entries(ps, rs, pool, i + 1u64)
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// `O(log S)` lookup of a specialized requirement row in a `requirement_id`-sorted slice.
+// Returns `rows.length` when absent.
+public machine lookup_specialized_requirement(
+    rows: @[SpecializedRequirementRow],
+    requirement_id: u64
+) -> u64
+    reaches none
+{
+    search(rows, requirement_id, 0u64, rows.length)
+
+    machine search(
+        arr: @[SpecializedRequirementRow],
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> arr.length,
+            false -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < arr.length {
+                            false -> arr.length,
+                            true -> {
+                                let k: u64 = arr[mid].requirement_id;
+                                match k == target {
+                                    true -> mid,
+                                    false ->
+                                        match k < target {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    true -> search(arr, target, mid + 1u64, rem - 1u64),
+                                                    false -> arr.length
+                                                },
+                                            false -> search(arr, target, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// `O(log E)` lookup of an external requirement application in a `requirement_id`-sorted slice.
+// Returns `rows.length` when absent.
+public machine lookup_external_requirement(
+    rows: @[ExternalRequirementRow],
+    requirement_id: u64
+) -> u64
+    reaches none
+{
+    search(rows, requirement_id, 0u64, rows.length)
+
+    machine search(
+        arr: @[ExternalRequirementRow],
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> arr.length,
+            false -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < arr.length {
+                            false -> arr.length,
+                            true -> {
+                                let k: u64 = arr[mid].requirement_id;
+                                match k == target {
+                                    true -> mid,
+                                    false ->
+                                        match k < target {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    true -> search(arr, target, mid + 1u64, rem - 1u64),
+                                                    false -> arr.length
+                                                },
+                                            false -> search(arr, target, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `selections.rs::with_external_requirement_applications`: checks
+// strict ordering, distinct non-zero identities, Import binding requirement,
+// selected plan membership, and no shadowing conflict with specializations.
+public machine validate_external_requirement_applications(
+    plans: @[SelectedPlanSummary],
+    specializations: @[SpecializedRequirementRow],
+    externals: @[ExternalRequirementRow]
+) -> u8
+    reaches none
+{
+    let ord_st: u8 = match externals.length <= 1u64 {
+        true -> SEL_OK,
+        false -> check_order(externals, 1u64)
+    };
+    match ord_st != SEL_OK {
+        true -> ord_st,
+        false -> check_rows(plans, specializations, externals, 0u64)
+    }
+
+    machine check_order(
+        es: @[ExternalRequirementRow],
+        i: u64
+    ) -> u8
+        requires i >= 1u64 && i <= es.length
+        terminates by es.length - i
+    {
+        transition i < es.length {
+            false -> SEL_OK,
+            true ->
+                match es[i - 1u64].requirement_id < es[i].requirement_id {
+                    false -> SEL_ERR_NONCANONICAL_ORDER,
+                    true -> check_order(es, i + 1u64)
+                }
+        }
+    }
+
+    machine plan_exists(
+        ps: @[SelectedPlanSummary],
+        fp: u64,
+        i: u64
+    ) -> bool
+        requires i <= ps.length
+        terminates by ps.length - i
+    {
+        transition i < ps.length {
+            false -> false,
+            true ->
+                match ps[i].report_fingerprint == fp {
+                    true -> true,
+                    false -> plan_exists(ps, fp, i + 1u64)
+                }
+        }
+    }
+
+    machine check_rows(
+        ps: @[SelectedPlanSummary],
+        specs: @[SpecializedRequirementRow],
+        es: @[ExternalRequirementRow],
+        i: u64
+    ) -> u8
+        requires i <= es.length
+        terminates by es.length - i
+    {
+        transition i < es.length {
+            false -> SEL_OK,
+            true -> {
+                let row: ExternalRequirementRow = es[i];
+                match row.requirement_id == 0u64 || row.selected_requirement_id == 0u64 || row.requirement_id == row.selected_requirement_id || !row.selected_is_import {
+                    true -> SEL_ERR_INVALID_EXTERNAL,
+                    false ->
+                        match plan_exists(ps, row.plan_fingerprint, 0u64) {
+                            false -> SEL_ERR_UNSELECTED_PLAN,
+                            true ->
+                                match lookup_specialized_requirement(specs, row.requirement_id) < specs.length {
+                                    true -> SEL_ERR_SHADOW_CONFLICT,
+                                    false -> check_rows(ps, specs, es, i + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `selections.rs::selected_requirement_target`: resolves a requirement
+// through specializations and external requirement applications in `O(log S + log E)`.
+public machine resolve_selected_requirement(
+    specializations: @[SpecializedRequirementRow],
+    externals: @[ExternalRequirementRow],
+    requirement_id: u64
+) -> TargetRequirementResult
+    reaches none
+{
+    let spec_idx: u64 = lookup_specialized_requirement(specializations, requirement_id);
+    match spec_idx < specializations.length {
+        true ->
+            TargetRequirementResult {
+                selected_requirement_id: specializations[spec_idx].selected_requirement_id,
+                has_plan: true,
+                plan_fingerprint: specializations[spec_idx].plan_fingerprint
+            },
+        false -> {
+            let ext_idx: u64 = lookup_external_requirement(externals, requirement_id);
+            match ext_idx < externals.length {
+                true ->
+                    TargetRequirementResult {
+                        selected_requirement_id: externals[ext_idx].selected_requirement_id,
+                        has_plan: true,
+                        plan_fingerprint: externals[ext_idx].plan_fingerprint
+                    },
+                false -> TargetRequirementResult {
+                        selected_requirement_id: requirement_id,
+                        has_plan: false,
+                        plan_fingerprint: 0u64
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `selections.rs::resolve_installation_requirement`: resolves an
+// installation requirement against `(requirement_id, plan_fingerprint)`-sorted
+// reach resolutions in `O(log R)` with exact plan-specific -> unique-fallback
+// -> ambiguous vs unresolved error semantics.
+public machine resolve_installation_requirement(
+    resolutions: @[ReachResolutionRow],
+    specializations: @[SpecializedRequirementRow],
+    externals: @[ExternalRequirementRow],
+    requirement_id: u64,
+    plan_fingerprint: u64
+) -> ReachLookupResult
+    reaches none
+{
+    let target: TargetRequirementResult = resolve_selected_requirement(specializations, externals, requirement_id);
+    let sel_req: u64 = target.selected_requirement_id;
+    let exact: u64 = search_exact(resolutions, sel_req, plan_fingerprint, 0u64, resolutions.length);
+    match exact < resolutions.length {
+        true -> ReachLookupResult { status: REACH_RESOLVED, row_index: exact },
+        false -> {
+            let first: u64 = lower_bound_req(resolutions, sel_req, 0u64, resolutions.length);
+            match first < resolutions.length && resolutions[first].requirement_id == sel_req {
+                false -> ReachLookupResult { status: REACH_ERR_UNRESOLVED, row_index: resolutions.length },
+                true ->
+                    match first + 1u64 < resolutions.length && resolutions[first + 1u64].requirement_id == sel_req {
+                        true -> ReachLookupResult { status: REACH_ERR_AMBIGUOUS, row_index: resolutions.length },
+                        false -> ReachLookupResult { status: REACH_RESOLVED, row_index: first }
+                    }
+            }
+        }
+    }
+
+    machine search_exact(
+        arr: @[ReachResolutionRow],
+        req: u64,
+        fp: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> arr.length,
+            false -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < arr.length {
+                            false -> arr.length,
+                            true -> {
+                                let r: ReachResolutionRow = arr[mid];
+                                match r.requirement_id == req && r.plan_fingerprint == fp {
+                                    true -> mid,
+                                    false ->
+                                        match r.requirement_id < req || (r.requirement_id == req && r.plan_fingerprint < fp) {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    true -> search_exact(arr, req, fp, mid + 1u64, rem - 1u64),
+                                                    false -> arr.length
+                                                },
+                                            false -> search_exact(arr, req, fp, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_bound_req(
+        arr: @[ReachResolutionRow],
+        req: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < arr.length {
+                            false -> lo,
+                            true ->
+                                match arr[mid].requirement_id < req {
+                                    true ->
+                                        match rem >= 1u64 {
+                                            true -> lower_bound_req(arr, req, mid + 1u64, rem - 1u64),
+                                            false -> lo
+                                        },
+                                    false -> lower_bound_req(arr, req, lo, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
