@@ -1,0 +1,423 @@
+// Canonical identity byte encoding for selected-instruction encoded machine effects
+// (`MachineEncodedMemoryEffect`, `MachineEncodedStackEffect`, `MachineEncodedTrapBehavior`,
+// `MachineEncodedControlEffect`, and `MachineEncodedEffects`).
+// Mirrors `effects/memory.rs` and `effects/catalog/identity.rs` 1:1.
+
+public const EFFECTS_MAX_LIST: u64 = 16u64;
+public const EFFECTS_MAX_BYTES: u64 = 256u64;
+
+// --- MachineEncodedMemoryEffect tags (0..38, pinned) ---
+public const MEM_NONE: u8 = 0u8;
+public const MEM_READ_ACTIVATION_STACK: u8 = 1u8;
+public const MEM_WRITE_RETURN_ADDRESS_BELOW_SP: u8 = 2u8;
+public const MEM_READ_POINTER: u8 = 3u8;
+public const MEM_WRITE_FRAME_STORAGE: u8 = 4u8;
+public const MEM_READ_INDEXED_POINTER: u8 = 5u8;
+public const MEM_HOSTED_WRITE_BYTE: u8 = 6u8;
+public const MEM_WRITE_POINTER: u8 = 7u8;
+public const MEM_HOSTED_READ_BYTE: u8 = 8u8;
+public const MEM_COPY_BYTES: u8 = 9u8;
+public const MEM_READ_FRAME_STORAGE: u8 = 10u8;
+public const MEM_ATOMIC_POINTER: u8 = 11u8;
+public const MEM_TEMP_STACK_STORAGE: u8 = 12u8;
+public const MEM_SCAN_BYTE_SEQUENCE: u8 = 13u8;
+public const MEM_COMPARE_BYTE_SEQUENCES: u8 = 14u8;
+public const MEM_ZERO_BYTES: u8 = 15u8;
+public const MEM_READ_ENCODED_SCALAR: u8 = 16u8;
+public const MEM_WRITE_ENCODED_SCALAR: u8 = 17u8;
+public const MEM_ATOMIC_FENCE: u8 = 18u8;
+public const MEM_READ_TABLE_FIELD: u8 = 19u8;
+public const MEM_PRIVATE_CALLBACK_MAT: u8 = 20u8;
+public const MEM_WRITE_FIXED_POINTER: u8 = 21u8;
+public const MEM_TASK_REGISTER_ACTIVATE: u8 = 22u8;
+public const MEM_SEGMENT_DESCRIPTOR_RELOAD: u8 = 23u8;
+public const MEM_WRITE_INDEXED_POINTER: u8 = 24u8;
+public const MEM_INSTALLED_INTERRUPT_CPU_CHECK: u8 = 25u8;
+public const MEM_INSTALLED_INTERRUPT_TASK_COMMIT: u8 = 26u8;
+public const MEM_INSTALLED_INTERRUPT_TABLE_PUB: u8 = 27u8;
+public const MEM_CATALOG_FENCE: u8 = 28u8;
+public const MEM_READ_SCALED_INDEX: u8 = 29u8;
+public const MEM_PACKED_BINARY_16: u8 = 30u8;
+public const MEM_PACKED_UNARY_16_TO_16: u8 = 31u8;
+public const MEM_PACKED_UNARY_8_TO_16: u8 = 32u8;
+public const MEM_PACKED_UNARY_16_TO_8: u8 = 33u8;
+public const MEM_PACKED_UNARY_4_TO_16: u8 = 34u8;
+public const MEM_PACKED_UNARY_16_TO_4: u8 = 35u8;
+public const MEM_PACKED_VECTOR_LOAD: u8 = 36u8;
+public const MEM_PACKED_VECTOR_STORE: u8 = 37u8;
+public const MEM_PACKED_TERNARY_16: u8 = 38u8;
+
+// --- MachineEncodedStackEffect tags (0..3, pinned) ---
+public const STACK_UNCHANGED: u8 = 0u8;
+public const STACK_POP_BYTES: u8 = 1u8;
+public const STACK_CALL_RETURN_LIFECYCLE: u8 = 2u8;
+public const STACK_TEMPORARY_BYTES: u8 = 3u8;
+
+// --- MachineEncodedTrapBehavior tags (0..6, pinned) ---
+public const TRAP_NEVER: u8 = 0u8;
+public const TRAP_MAY_ARCHITECTURAL_FAULT: u8 = 1u8;
+public const TRAP_HOSTED_WRITE_FAILURE: u8 = 2u8;
+public const TRAP_HOSTED_EXIT_RETURNED: u8 = 3u8;
+public const TRAP_HOSTED_READ_FAILURE: u8 = 4u8;
+public const TRAP_EXPLICIT_CRASH: u8 = 5u8;
+public const TRAP_TRAPPING_INTEGER: u8 = 6u8;
+
+// --- MachineEncodedControlEffect tags (0..17, pinned) ---
+public const CTRL_FALL_THROUGH: u8 = 0u8;
+public const CTRL_CONDITIONAL_RELATIVE_BRANCH: u8 = 1u8;
+public const CTRL_RETURN_FROM_ACTIVATION_STACK: u8 = 2u8;
+public const CTRL_RETURN_INDIRECT_REGISTER: u8 = 3u8;
+public const CTRL_DIRECT_RELATIVE_CALL: u8 = 4u8;
+public const CTRL_UNCONDITIONAL_RELATIVE_BRANCH: u8 = 5u8;
+public const CTRL_HOSTED_WRITE_RETURN_OR_TRAP: u8 = 6u8;
+public const CTRL_HOSTED_EXIT_OR_TRAP: u8 = 7u8;
+public const CTRL_HOSTED_READ_RETURN_OR_TRAP: u8 = 8u8;
+public const CTRL_CRASH: u8 = 9u8;
+public const CTRL_FALL_THROUGH_OR_TRAP: u8 = 10u8;
+public const CTRL_SUPERVISOR_CALL: u8 = 11u8;
+public const CTRL_ATOMIC_RETRY_UNTIL_COMMIT: u8 = 12u8;
+public const CTRL_INDIRECT_TABLE_CALL_OR_TRAP: u8 = 13u8;
+public const CTRL_INDIRECT_EXTERNAL_CALL: u8 = 14u8;
+public const CTRL_FALL_THROUGH_OR_STOP: u8 = 15u8;
+public const CTRL_PRIVILEGED_STOP: u8 = 16u8;
+public const CTRL_DIRECT_RELATIVE_TAIL_CALL: u8 = 17u8;
+
+public data EncodedMemoryEffect [copy] {
+    tag: u8;
+    u16_0: u16;
+    u16_1: u16;
+    u16_2: u16;
+    u16_3: u16;
+    u16_4: u16;
+    u16_5: u16;
+    u32_0: u32;
+    atomic_ordinal: u8;
+}
+
+public data EncodedStackEffect [copy] {
+    tag: u8;
+    stack_pointer: u16;
+    byte_count: u16;
+}
+
+public data EncodedControlEffect [copy] {
+    tag: u8;
+    target_view: u16;
+}
+
+public data EncodedEffects {
+    read_count: u64;
+    external_operand_reads: [u16; 16];
+    write_count: u64;
+    external_operand_writes: [u16; 16];
+    use_unit_count: u64;
+    implicit_unit_uses: [u16; 16];
+    def_unit_count: u64;
+    implicit_unit_defs: [u16; 16];
+    clobber_unit_count: u64;
+    implicit_unit_clobbers: [u16; 16];
+    memory: EncodedMemoryEffect;
+    stack: EncodedStackEffect;
+    trap: u8;
+    control: EncodedControlEffect;
+}
+
+public data EncodedEffectBytes {
+    len: u64;
+    bytes: [u8; 256];
+}
+
+machine push_u8(
+    out: @mutable EncodedEffectBytes,
+    b: u8
+) {
+    let n: u64 = out.len;
+    match n < EFFECTS_MAX_BYTES {
+        true -> {
+            out.bytes[n] = b;
+            out.len = n + 1u64;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine push_u16_le(
+    out: @mutable EncodedEffectBytes,
+    v: u16
+) {
+    push_u8(out, (v & 255u16) as u8);
+    push_u8(out, ((v >> 8u16) & 255u16) as u8);
+}
+
+machine push_u32_le(
+    out: @mutable EncodedEffectBytes,
+    v: u32
+) {
+    push_u8(out, (v & 255u32) as u8);
+    push_u8(out, ((v >> 8u32) & 255u32) as u8);
+    push_u8(out, ((v >> 16u32) & 255u32) as u8);
+    push_u8(out, ((v >> 24u32) & 255u32) as u8);
+}
+
+machine push_u64_le(
+    out: @mutable EncodedEffectBytes,
+    v: u64
+) {
+    push_u8(out, (v & 255u64) as u8);
+    push_u8(out, ((v >> 8u64) & 255u64) as u8);
+    push_u8(out, ((v >> 16u64) & 255u64) as u8);
+    push_u8(out, ((v >> 24u64) & 255u64) as u8);
+    push_u8(out, ((v >> 32u64) & 255u64) as u8);
+    push_u8(out, ((v >> 40u64) & 255u64) as u8);
+    push_u8(out, ((v >> 48u64) & 255u64) as u8);
+    push_u8(out, ((v >> 56u64) & 255u64) as u8);
+}
+
+machine encode_u16_list(
+    out: @mutable EncodedEffectBytes,
+    buf: @[u16; 16],
+    count: u64
+)
+    terminates?
+{
+    let n: u64 = match count <= EFFECTS_MAX_LIST {
+        true -> count,
+        _ -> EFFECTS_MAX_LIST
+    };
+    push_u64_le(out, n);
+    emit(out, buf, 0u64, n);
+
+    machine emit(
+        out: @mutable EncodedEffectBytes,
+        buf: @[u16; 16],
+        i: u64,
+        n: u64
+    )
+        requires i <= n && n <= EFFECTS_MAX_LIST
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                push_u16_le(out, buf[i]);
+                emit(out, buf, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine encode_memory_effect(
+    out: @mutable EncodedEffectBytes,
+    m: EncodedMemoryEffect
+) {
+    push_u8(out, m.tag);
+    match m.tag {
+        0u8 -> {
+        },
+        18u8 -> {
+        },
+        20u8 -> {
+        },
+        28u8 -> {
+        },
+        6u8 -> push_u16_le(out, m.u16_0),
+        7u8 -> push_u16_le(out, m.u16_0),
+        8u8 -> push_u16_le(out, m.u16_0),
+        11u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u8(out, m.atomic_ordinal);
+        },
+        19u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u32_le(out, m.u32_0);
+        },
+        1u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        2u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        3u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        4u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        10u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        12u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        13u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        15u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        16u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        17u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        21u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        24u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        27u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        31u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        32u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        33u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        34u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        35u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        36u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        37u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+        },
+        5u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+            push_u16_le(out, m.u16_2);
+        },
+        9u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+            push_u16_le(out, m.u16_2);
+        },
+        29u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+            push_u16_le(out, m.u16_2);
+        },
+        30u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+            push_u16_le(out, m.u16_2);
+        },
+        14u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+            push_u16_le(out, m.u16_2);
+            push_u16_le(out, m.u16_3);
+        },
+        25u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+            push_u16_le(out, m.u16_2);
+            push_u16_le(out, m.u16_3);
+        },
+        26u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+            push_u16_le(out, m.u16_2);
+            push_u16_le(out, m.u16_3);
+        },
+        38u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+            push_u16_le(out, m.u16_2);
+            push_u16_le(out, m.u16_3);
+        },
+        23u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+            push_u16_le(out, m.u16_2);
+            push_u16_le(out, m.u16_3);
+            push_u16_le(out, m.u16_4);
+        },
+        22u8 -> {
+            push_u16_le(out, m.u16_0);
+            push_u16_le(out, m.u16_1);
+            push_u16_le(out, m.u16_2);
+            push_u16_le(out, m.u16_3);
+            push_u16_le(out, m.u16_4);
+            push_u16_le(out, m.u16_5);
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine encode_stack_effect(
+    out: @mutable EncodedEffectBytes,
+    s: EncodedStackEffect
+) {
+    push_u8(out, s.tag);
+    match s.tag == STACK_UNCHANGED {
+        true -> {
+        },
+        _ -> {
+            push_u16_le(out, s.stack_pointer);
+            push_u16_le(out, s.byte_count);
+        }
+    }
+}
+
+public machine encode_control_effect(
+    out: @mutable EncodedEffectBytes,
+    c: EncodedControlEffect
+) {
+    push_u8(out, c.tag);
+    match c.tag == CTRL_RETURN_INDIRECT_REGISTER {
+        true -> push_u16_le(out, c.target_view),
+        _ -> {
+        }
+    }
+}
+
+public machine encode_machine_encoded_effects_identity(
+    effects: @EncodedEffects,
+    out: @mutable EncodedEffectBytes
+)
+    terminates?
+{
+    out.len = 0u64;
+    encode_u16_list(out, @effects.external_operand_reads, effects.read_count);
+    encode_u16_list(out, @effects.external_operand_writes, effects.write_count);
+    encode_u16_list(out, @effects.implicit_unit_uses, effects.use_unit_count);
+    encode_u16_list(out, @effects.implicit_unit_defs, effects.def_unit_count);
+    encode_u16_list(out, @effects.implicit_unit_clobbers, effects.clobber_unit_count);
+    encode_memory_effect(out, effects.memory);
+    encode_stack_effect(out, effects.stack);
+    push_u8(out, effects.trap);
+    encode_control_effect(out, effects.control);
+}

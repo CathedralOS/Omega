@@ -1,0 +1,134 @@
+// Pinned byte-level parity tests for `encoded_effects.omg` matching Rust `effects/catalog/identity/tests.rs`.
+
+use encoded_effects.omg as eff;
+
+public data EncodedEffectsTestBufs {
+    effects: |eff|::EncodedEffects;
+    out: |eff|::EncodedEffectBytes;
+}
+
+public trait EncodedEffectsTests {
+    machine run(
+        bufs: @mutable EncodedEffectsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data EncodedEffectsTestFn = machine(bufs: @mutable EncodedEffectsTestBufs) crashes? Trap terminates?;
+
+public machine with_encoded_effects_bufs<const Test: EncodedEffectsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: EncodedEffectsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine clear_effects(
+    e: @mutable |eff|::EncodedEffects
+) {
+    e.read_count = 0u64;
+    e.write_count = 0u64;
+    e.use_unit_count = 0u64;
+    e.def_unit_count = 0u64;
+    e.clobber_unit_count = 0u64;
+    e.memory = |eff|::EncodedMemoryEffect {
+        tag: |eff|::MEM_NONE,
+        u16_0: 0u16,
+        u16_1: 0u16,
+        u16_2: 0u16,
+        u16_3: 0u16,
+        u16_4: 0u16,
+        u16_5: 0u16,
+        u32_0: 0u32,
+        atomic_ordinal: 0u8
+    };
+    e.stack = |eff|::EncodedStackEffect {
+        tag: |eff|::STACK_UNCHANGED,
+        stack_pointer: 0u16,
+        byte_count: 0u16
+    };
+    e.trap = |eff|::TRAP_NEVER;
+    e.control = |eff|::EncodedControlEffect { tag: |eff|::CTRL_FALL_THROUGH, target_view: 0u16 };
+}
+
+public machine test_encoded_effect_identity_bytes_match_rust_pins(
+    bufs: @mutable EncodedEffectsTestBufs
+)
+    satisfies EncodedEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Empty lists (5 * 8 = 40 zero bytes) + None(0), Unchanged(0), Never(0), FallThrough(0) = 44 bytes
+    clear_effects(@mutable bufs.effects);
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.len == 44u64);
+    require_true(bufs.out.bytes[40] == 0u8 && bufs.out.bytes[41] == 0u8 && bufs.out.bytes[42] == 0u8 && bufs.out.bytes[43] == 0u8);
+
+    // Pinned ReadTableFieldV1 { pointer_operand: 0x0102, byte_offset: 0x03040506 } -> [19, 2, 1, 6, 5, 4, 3]
+    bufs.effects.memory = |eff|::EncodedMemoryEffect {
+        tag: |eff|::MEM_READ_TABLE_FIELD,
+        u16_0: 258u16,
+        u16_1: 0u16,
+        u16_2: 0u16,
+        u16_3: 0u16,
+        u16_4: 0u16,
+        u16_5: 0u16,
+        u32_0: 50595078u32,
+        atomic_ordinal: 0u8
+    };
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.len == 50u64);
+    require_true(bufs.out.bytes[40] == 19u8 && bufs.out.bytes[41] == 2u8 && bufs.out.bytes[42] == 1u8 && bufs.out.bytes[43] == 6u8 && bufs.out.bytes[44] == 5u8
+        && bufs.out.bytes[45] == 4u8 && bufs.out.bytes[46] == 3u8);
+
+    // Pinned PopBytesV1 { stack_pointer: 0x0201, byte_count: 0x0403 } -> [1, 1, 2, 3, 4]
+    // + ExplicitCrashV1 (5) + ReturnIndirectRegisterV1 { target: 0x0201 } -> [3, 1, 2]
+    clear_effects(@mutable bufs.effects);
+    bufs.effects.stack = |eff|::EncodedStackEffect {
+        tag: |eff|::STACK_POP_BYTES,
+        stack_pointer: 513u16,
+        byte_count: 1027u16
+    };
+    bufs.effects.trap = |eff|::TRAP_EXPLICIT_CRASH;
+    bufs.effects.control = |eff|::EncodedControlEffect {
+        tag: |eff|::CTRL_RETURN_INDIRECT_REGISTER,
+        target_view: 513u16
+    };
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.len == 50u64);
+    require_true(bufs.out.bytes[40] == 0u8);
+    require_true(bufs.out.bytes[41] == 1u8 && bufs.out.bytes[42] == 1u8 && bufs.out.bytes[43] == 2u8 && bufs.out.bytes[44] == 3u8 && bufs.out.bytes[45] == 4u8);
+    require_true(bufs.out.bytes[46] == 5u8);
+    require_true(bufs.out.bytes[47] == 3u8 && bufs.out.bytes[48] == 1u8 && bufs.out.bytes[49] == 2u8);
+
+    // Length-prefixed operand & unit lists: 1 read (0x0102) and 1 clobber (0x0304)
+    clear_effects(@mutable bufs.effects);
+    bufs.effects.read_count = 1u64;
+    bufs.effects.external_operand_reads[0] = 258u16;
+    bufs.effects.clobber_unit_count = 1u64;
+    bufs.effects.implicit_unit_clobbers[0] = 772u16;
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.len == 48u64);
+    require_true(bufs.out.bytes[0] == 1u8 && bufs.out.bytes[8] == 2u8 && bufs.out.bytes[9] == 1u8);
+    require_true(bufs.out.bytes[34] == 1u8 && bufs.out.bytes[42] == 4u8 && bufs.out.bytes[43] == 3u8);
+}

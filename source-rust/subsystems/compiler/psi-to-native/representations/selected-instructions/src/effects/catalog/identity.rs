@@ -3,9 +3,6 @@
   `MachineEffectCatalog`, alternative keys, and encoded machine effects.
 */
 
-use register_model::encode_constraint_key;
-
-use crate::codec_bytes::push_encoded;
 use crate::{
     MachineAlternativeApplicability, MachineAlternativeFamily, MachineBarrier,
     MachineEffectCatalog, MachineEffectCatalogIdentity, MachineEncodedControlEffect,
@@ -13,7 +10,7 @@ use crate::{
     MachineLatencyKnowledge, MachineSemanticKind, MachineSizeKnowledge, SaturatingCarrier,
     SaturatingOperation,
 };
-use register_model::RegisterUnitId;
+use register_model::{RegisterConstraintKey, RegisterUnitId};
 
 pub trait MachineIdentityBytes {
     fn identity_bytes(&mut self, bytes: &[u8]);
@@ -37,79 +34,106 @@ impl MachineIdentityBytes for ::wire::digest_encoder::DomainDigestEncoder {
     }
 }
 
+#[inline]
+fn encode_constraint_key_into<Sink: MachineIdentityBytes + ?Sized>(
+    bytes: &mut Sink,
+    key: RegisterConstraintKey,
+) {
+    let mut buf = [0u8; 5];
+    buf[0] = key.family.tag();
+    buf[1..5].copy_from_slice(&key.variant.to_le_bytes());
+    bytes.identity_bytes(&buf);
+}
+
 pub fn machine_effect_catalog_identity(
     catalog: &MachineEffectCatalog,
 ) -> MachineEffectCatalogIdentity {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(b"omega.terminal-machine-effect-catalog.v44\0");
-    bytes.extend_from_slice(&catalog.target.identity_bytes());
-    bytes.extend_from_slice(&catalog.register_constraints.bytes());
-    for key in [
-        catalog.selected_keys.port_write,
-        catalog.selected_keys.privileged_crash,
-        catalog.selected_keys.installed_interrupt_cpu_check,
-        catalog.selected_keys.installed_interrupt_task_commit,
-        catalog.selected_keys.installed_interrupt_table_publication,
-        catalog.selected_keys.atomic_fence,
-        catalog.selected_keys.atomic_load,
-        catalog.selected_keys.access_read,
-        catalog.selected_keys.access_write,
-        catalog.selected_keys.atomic_store,
-        catalog.selected_keys.atomic_update,
-        catalog.selected_keys.atomic_compare_exchange,
-        catalog.selected_keys.atomic_compare_exchange_once,
-        catalog.selected_keys.atomic_bitwise_update,
-        catalog.selected_keys.copy_bytes,
-        catalog.selected_keys.hosted_read_byte,
-        catalog.selected_keys.hosted_write_byte_i32,
-        catalog.selected_keys.store,
-        catalog.selected_keys.address_offset,
-        catalog.selected_keys.load64,
-        catalog.selected_keys.load_packed,
-        catalog.selected_keys.store_packed,
-        catalog.selected_keys.load8,
-        catalog.selected_keys.load16,
-        catalog.selected_keys.load32,
-        catalog.selected_keys.load8_indexed,
-        catalog.selected_keys.scaled_indexed_load,
-        catalog.selected_keys.store64,
-        catalog.selected_keys.frame_address,
-        catalog.selected_keys.byte_literal_image_address,
-        catalog.selected_keys.float32_to_bits,
-        catalog.selected_keys.float64_to_bits,
-        catalog.selected_keys.bits_to_float32,
-        catalog.selected_keys.bits_to_float64,
-        catalog.selected_keys.save_floating_control,
-        catalog.selected_keys.restore_floating_control,
-        catalog.selected_keys.float_result_trapping,
-        catalog.selected_keys.float_result_saturating,
-    ] {
-        bytes.push(u8::from(key.is_some()));
-    }
-    encode_len(&mut bytes, catalog.selected_keys.call_unit.len());
-    encode_len(&mut bytes, catalog.selected_keys.call_unit_mixed.len());
-    encode_len(&mut bytes, catalog.selected_keys.call_scalar.len());
-    encode_len(&mut bytes, catalog.selected_keys.call_aggregate.len());
-    encode_len(&mut bytes, catalog.selected_keys.invoke_no_normal.len());
+    let mut hasher = wire::crypto::blake3::Hasher::new();
+    hasher.update(b"omega.terminal-machine-effect-catalog.v44\0");
+    hasher.update(&catalog.target.identity_bytes());
+    hasher.update(&catalog.register_constraints.bytes());
+    let key_presence: [u8; 38] = [
+        u8::from(catalog.selected_keys.port_write.is_some()),
+        u8::from(catalog.selected_keys.privileged_crash.is_some()),
+        u8::from(
+            catalog
+                .selected_keys
+                .installed_interrupt_cpu_check
+                .is_some(),
+        ),
+        u8::from(
+            catalog
+                .selected_keys
+                .installed_interrupt_task_commit
+                .is_some(),
+        ),
+        u8::from(
+            catalog
+                .selected_keys
+                .installed_interrupt_table_publication
+                .is_some(),
+        ),
+        u8::from(catalog.selected_keys.atomic_fence.is_some()),
+        u8::from(catalog.selected_keys.atomic_load.is_some()),
+        u8::from(catalog.selected_keys.access_read.is_some()),
+        u8::from(catalog.selected_keys.access_write.is_some()),
+        u8::from(catalog.selected_keys.atomic_store.is_some()),
+        u8::from(catalog.selected_keys.atomic_update.is_some()),
+        u8::from(catalog.selected_keys.atomic_compare_exchange.is_some()),
+        u8::from(catalog.selected_keys.atomic_compare_exchange_once.is_some()),
+        u8::from(catalog.selected_keys.atomic_bitwise_update.is_some()),
+        u8::from(catalog.selected_keys.copy_bytes.is_some()),
+        u8::from(catalog.selected_keys.hosted_read_byte.is_some()),
+        u8::from(catalog.selected_keys.hosted_write_byte_i32.is_some()),
+        u8::from(catalog.selected_keys.store.is_some()),
+        u8::from(catalog.selected_keys.address_offset.is_some()),
+        u8::from(catalog.selected_keys.load64.is_some()),
+        u8::from(catalog.selected_keys.load_packed.is_some()),
+        u8::from(catalog.selected_keys.store_packed.is_some()),
+        u8::from(catalog.selected_keys.load8.is_some()),
+        u8::from(catalog.selected_keys.load16.is_some()),
+        u8::from(catalog.selected_keys.load32.is_some()),
+        u8::from(catalog.selected_keys.load8_indexed.is_some()),
+        u8::from(catalog.selected_keys.scaled_indexed_load.is_some()),
+        u8::from(catalog.selected_keys.store64.is_some()),
+        u8::from(catalog.selected_keys.frame_address.is_some()),
+        u8::from(catalog.selected_keys.byte_literal_image_address.is_some()),
+        u8::from(catalog.selected_keys.float32_to_bits.is_some()),
+        u8::from(catalog.selected_keys.float64_to_bits.is_some()),
+        u8::from(catalog.selected_keys.bits_to_float32.is_some()),
+        u8::from(catalog.selected_keys.bits_to_float64.is_some()),
+        u8::from(catalog.selected_keys.save_floating_control.is_some()),
+        u8::from(catalog.selected_keys.restore_floating_control.is_some()),
+        u8::from(catalog.selected_keys.float_result_trapping.is_some()),
+        u8::from(catalog.selected_keys.float_result_saturating.is_some()),
+    ];
+    hasher.update(&key_presence);
+    encode_len(&mut hasher, catalog.selected_keys.call_unit.len());
+    encode_len(&mut hasher, catalog.selected_keys.call_unit_mixed.len());
+    encode_len(&mut hasher, catalog.selected_keys.call_scalar.len());
+    encode_len(&mut hasher, catalog.selected_keys.call_aggregate.len());
+    encode_len(&mut hasher, catalog.selected_keys.invoke_no_normal.len());
     for key in &catalog.selected_keys.invoke_no_normal {
-        encode_constraint_key(&mut bytes, *key);
+        encode_constraint_key_into(&mut hasher, *key);
     }
     encode_len(
-        &mut bytes,
+        &mut hasher,
         catalog.selected_keys.call_normalized_foreign.len(),
     );
-    encode_len(&mut bytes, catalog.selected_keys.return_aggregate.len());
+    encode_len(&mut hasher, catalog.selected_keys.return_aggregate.len());
     let selected_keys = catalog.selected_keys.in_identity_order();
-    encode_len(&mut bytes, selected_keys.len());
+    encode_len(&mut hasher, selected_keys.len());
     for key in selected_keys {
-        encode_constraint_key(&mut bytes, key);
+        encode_constraint_key_into(&mut hasher, key);
     }
-    encode_len(&mut bytes, catalog.declarations.len());
+    encode_len(&mut hasher, catalog.declarations.len());
     for declaration in &catalog.declarations {
-        bytes.extend_from_slice(&semantic_kind_tag(declaration.semantic).to_le_bytes());
-        bytes.extend(semantic_kind_payload(declaration.semantic));
-        encode_constraint_key(&mut bytes, declaration.constraint);
-        bytes.push(match declaration.memory {
+        hasher.update(&semantic_kind_tag(declaration.semantic).to_le_bytes());
+        if let Some(payload) = semantic_kind_payload(declaration.semantic) {
+            hasher.update(&[payload]);
+        }
+        encode_constraint_key_into(&mut hasher, declaration.constraint);
+        let mem_tag = match declaration.memory {
             crate::MachineMemoryEffect::PackedBinary16BytesV1 => 23,
             crate::MachineMemoryEffect::PackedUnary16To16BytesV1 => 24,
             crate::MachineMemoryEffect::PackedUnary8To16BytesV1 => 25,
@@ -129,7 +153,6 @@ pub fn machine_effect_catalog_identity(
             crate::MachineMemoryEffect::InstalledInterruptCpuCheckV1 => 20,
             crate::MachineMemoryEffect::InstalledInterruptTaskCommitV1 => 21,
             crate::MachineMemoryEffect::InstalledInterruptTablePublicationV1 => 22,
-
             crate::MachineMemoryEffect::SegmentDescriptorReloadV1 => 19,
             crate::MachineMemoryEffect::NoneV1 => 0,
             crate::MachineMemoryEffect::ReadPointerV1 => 1,
@@ -143,8 +166,8 @@ pub fn machine_effect_catalog_identity(
             crate::MachineMemoryEffect::WriteEncodedScalarV1 => 14,
             crate::MachineMemoryEffect::CompareByteSequencesV1 => 11,
             crate::MachineMemoryEffect::ZeroBytesV1 => 12,
-        });
-        bytes.push(match declaration.trap {
+        };
+        let trap_tag = match declaration.trap {
             crate::MachineTrapBehavior::ExplicitCrashV1 => 5,
             crate::MachineTrapBehavior::TrappingIntegerV1 => 6,
             crate::MachineTrapBehavior::NeverV1 => 0,
@@ -152,44 +175,72 @@ pub fn machine_effect_catalog_identity(
             crate::MachineTrapBehavior::HostedReadFailureV1 => 4,
             crate::MachineTrapBehavior::HostedWriteFailureV1 => 2,
             crate::MachineTrapBehavior::MayArchitecturalFaultV1 => 1,
-        });
-        bytes.push(match declaration.barrier {
+        };
+        let barrier_tag = match declaration.barrier {
             MachineBarrier::None => 0,
             MachineBarrier::ControlFlow => 1,
             MachineBarrier::ExternalEffect => 3,
             MachineBarrier::Call => 2,
-        });
+        };
+        let cleanup_tag = match declaration.cleanup {
+            crate::MachineCleanupEffect::NoneV1 => 0,
+        };
         match declaration.call {
-            crate::MachineCallEffect::InternalNoNormalV1 {
-                pre_call_stack_alignment,
-            } => {
-                bytes.push(4);
-                push_encoded(&mut bytes, pre_call_stack_alignment.to_le_bytes());
+            crate::MachineCallEffect::NoneV1 => {
+                hasher.update(&[mem_tag, trap_tag, barrier_tag, 0, cleanup_tag]);
             }
-            crate::MachineCallEffect::NoneV1 => bytes.push(0),
-            crate::MachineCallEffect::SupervisorNormalReturnV1 => bytes.push(3),
+            crate::MachineCallEffect::SupervisorNormalReturnV1 => {
+                hasher.update(&[mem_tag, trap_tag, barrier_tag, 3, cleanup_tag]);
+            }
             crate::MachineCallEffect::InternalNormalReturnV1 {
                 pre_call_stack_alignment,
             } => {
-                bytes.push(1);
-                push_encoded(&mut bytes, pre_call_stack_alignment.to_le_bytes());
+                let align = pre_call_stack_alignment.to_le_bytes();
+                hasher.update(&[
+                    mem_tag,
+                    trap_tag,
+                    barrier_tag,
+                    1,
+                    align[0],
+                    align[1],
+                    cleanup_tag,
+                ]);
             }
             crate::MachineCallEffect::ExternalNormalReturnV1 {
                 pre_call_stack_alignment,
             } => {
-                bytes.push(2);
-                push_encoded(&mut bytes, pre_call_stack_alignment.to_le_bytes());
+                let align = pre_call_stack_alignment.to_le_bytes();
+                hasher.update(&[
+                    mem_tag,
+                    trap_tag,
+                    barrier_tag,
+                    2,
+                    align[0],
+                    align[1],
+                    cleanup_tag,
+                ]);
+            }
+            crate::MachineCallEffect::InternalNoNormalV1 {
+                pre_call_stack_alignment,
+            } => {
+                let align = pre_call_stack_alignment.to_le_bytes();
+                hasher.update(&[
+                    mem_tag,
+                    trap_tag,
+                    barrier_tag,
+                    4,
+                    align[0],
+                    align[1],
+                    cleanup_tag,
+                ]);
             }
         }
-        bytes.push(match declaration.cleanup {
-            crate::MachineCleanupEffect::NoneV1 => 0,
-        });
-        encode_len(&mut bytes, declaration.alternatives.len());
+        encode_len(&mut hasher, declaration.alternatives.len());
         for alternative in declaration.alternatives.iter() {
-            encode_machine_alternative_identity(&mut bytes, alternative);
+            encode_machine_alternative_identity(&mut hasher, alternative);
         }
     }
-    MachineEffectCatalogIdentity::from_canonical_bytes(&bytes)
+    MachineEffectCatalogIdentity::from_bytes(hasher.finalize().into())
 }
 
 pub fn encode_machine_alternative_identity<Sink: MachineIdentityBytes + ?Sized>(
@@ -200,78 +251,86 @@ pub fn encode_machine_alternative_identity<Sink: MachineIdentityBytes + ?Sized>(
     match alternative.applicability {
         MachineAlternativeApplicability::Always => bytes.identity_bytes(&[0]),
         MachineAlternativeApplicability::ResultAliasesOperand { result, operand } => {
-            bytes.identity_bytes(&[1]);
-            bytes.identity_bytes(&result.to_le_bytes());
-            bytes.identity_bytes(&operand.to_le_bytes());
+            let mut buf = [0u8; 5];
+            buf[0] = 1;
+            buf[1..3].copy_from_slice(&result.to_le_bytes());
+            buf[3..5].copy_from_slice(&operand.to_le_bytes());
+            bytes.identity_bytes(&buf);
         }
         MachineAlternativeApplicability::ResultAliasesOperandAndDistinctFromOperand {
             result,
             aliased_operand,
             distinct_operand,
         } => {
-            bytes.identity_bytes(&[2]);
-            bytes.identity_bytes(&result.to_le_bytes());
-            bytes.identity_bytes(&aliased_operand.to_le_bytes());
-            bytes.identity_bytes(&distinct_operand.to_le_bytes());
+            let mut buf = [0u8; 7];
+            buf[0] = 2;
+            buf[1..3].copy_from_slice(&result.to_le_bytes());
+            buf[3..5].copy_from_slice(&aliased_operand.to_le_bytes());
+            buf[5..7].copy_from_slice(&distinct_operand.to_le_bytes());
+            bytes.identity_bytes(&buf);
         }
         MachineAlternativeApplicability::ResultAliasesOperands {
             result,
             left,
             right,
         } => {
-            bytes.identity_bytes(&[3]);
-            bytes.identity_bytes(&result.to_le_bytes());
-            bytes.identity_bytes(&left.to_le_bytes());
-            bytes.identity_bytes(&right.to_le_bytes());
+            let mut buf = [0u8; 7];
+            buf[0] = 3;
+            buf[1..3].copy_from_slice(&result.to_le_bytes());
+            buf[3..5].copy_from_slice(&left.to_le_bytes());
+            buf[5..7].copy_from_slice(&right.to_le_bytes());
+            bytes.identity_bytes(&buf);
         }
         MachineAlternativeApplicability::ResultDistinctFromOperands {
             result,
             left,
             right,
         } => {
-            bytes.identity_bytes(&[4]);
-            bytes.identity_bytes(&result.to_le_bytes());
-            bytes.identity_bytes(&left.to_le_bytes());
-            bytes.identity_bytes(&right.to_le_bytes());
+            let mut buf = [0u8; 7];
+            buf[0] = 4;
+            buf[1..3].copy_from_slice(&result.to_le_bytes());
+            buf[3..5].copy_from_slice(&left.to_le_bytes());
+            buf[5..7].copy_from_slice(&right.to_le_bytes());
+            bytes.identity_bytes(&buf);
         }
         MachineAlternativeApplicability::AtLeastOneOperandDoesNotAliasView {
             left,
             right,
             excluded_view,
         } => {
-            bytes.identity_bytes(&[5]);
-            bytes.identity_bytes(&left.to_le_bytes());
-            bytes.identity_bytes(&right.to_le_bytes());
-            bytes.identity_bytes(&excluded_view.0.to_le_bytes());
+            let mut buf = [0u8; 7];
+            buf[0] = 5;
+            buf[1..3].copy_from_slice(&left.to_le_bytes());
+            buf[3..5].copy_from_slice(&right.to_le_bytes());
+            buf[5..7].copy_from_slice(&excluded_view.0.to_le_bytes());
+            bytes.identity_bytes(&buf);
         }
         MachineAlternativeApplicability::OptimizationSelected { optimization } => {
-            bytes.identity_bytes(&[6]);
-            bytes.identity_bytes(&[optimization as u8]);
+            bytes.identity_bytes(&[6, optimization as u8]);
         }
     }
+    let latency_tag = match alternative.latency {
+        MachineLatencyKnowledge::StableBaselineUnavailable => 0,
+    };
     match alternative.size {
         MachineSizeKnowledge::ExactBytes(count) => {
-            bytes.identity_bytes(&[0]);
-            bytes.identity_bytes(&count.to_le_bytes());
+            let c = count.to_le_bytes();
+            bytes.identity_bytes(&[0, c[0], c[1], latency_tag]);
         }
         MachineSizeKnowledge::EncoderResolved {
             minimum_bytes,
             maximum_bytes,
         } => {
-            bytes.identity_bytes(&[1]);
-            bytes.identity_bytes(&minimum_bytes.to_le_bytes());
+            let min = minimum_bytes.to_le_bytes();
             match maximum_bytes {
-                None => bytes.identity_bytes(&[0]),
+                None => bytes.identity_bytes(&[1, min[0], min[1], 0, latency_tag]),
                 Some(maximum) => {
-                    bytes.identity_bytes(&[1]);
-                    bytes.identity_bytes(&maximum.to_le_bytes());
+                    let max = maximum.to_le_bytes();
+                    bytes.identity_bytes(&[1, min[0], min[1], 1, max[0], max[1], latency_tag]);
                 }
             }
         }
     }
-    bytes.identity_bytes(&[match alternative.latency {
-        MachineLatencyKnowledge::StableBaselineUnavailable => 0,
-    }]);
     encode_machine_encoded_effects_identity(bytes, &alternative.encoded);
 }
 
@@ -290,29 +349,35 @@ pub fn encode_machine_encoded_effects_identity<Sink: MachineIdentityBytes + ?Siz
             stack_pointer,
             byte_count,
         } => {
-            bytes.identity_bytes(&[3]);
-            bytes.identity_bytes(&stack_pointer.0.to_le_bytes());
-            bytes.identity_bytes(&byte_count.to_le_bytes());
+            let mut buf = [0u8; 5];
+            buf[0] = 3;
+            buf[1..3].copy_from_slice(&stack_pointer.0.to_le_bytes());
+            buf[3..5].copy_from_slice(&byte_count.to_le_bytes());
+            bytes.identity_bytes(&buf);
         }
         MachineEncodedStackEffect::UnchangedV1 => bytes.identity_bytes(&[0]),
         MachineEncodedStackEffect::PopBytesV1 {
             stack_pointer,
             byte_count,
         } => {
-            bytes.identity_bytes(&[1]);
-            bytes.identity_bytes(&stack_pointer.0.to_le_bytes());
-            bytes.identity_bytes(&byte_count.to_le_bytes());
+            let mut buf = [0u8; 5];
+            buf[0] = 1;
+            buf[1..3].copy_from_slice(&stack_pointer.0.to_le_bytes());
+            buf[3..5].copy_from_slice(&byte_count.to_le_bytes());
+            bytes.identity_bytes(&buf);
         }
         MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
             stack_pointer,
             return_address_byte_count,
         } => {
-            bytes.identity_bytes(&[2]);
-            bytes.identity_bytes(&stack_pointer.0.to_le_bytes());
-            bytes.identity_bytes(&return_address_byte_count.to_le_bytes());
+            let mut buf = [0u8; 5];
+            buf[0] = 2;
+            buf[1..3].copy_from_slice(&stack_pointer.0.to_le_bytes());
+            buf[3..5].copy_from_slice(&return_address_byte_count.to_le_bytes());
+            bytes.identity_bytes(&buf);
         }
     }
-    bytes.identity_bytes(&[match effects.trap {
+    let trap_tag = match effects.trap {
         MachineEncodedTrapBehavior::ExplicitCrashV1 => 5,
         MachineEncodedTrapBehavior::TrappingIntegerV1 => 6,
         MachineEncodedTrapBehavior::NeverV1 => 0,
@@ -320,29 +385,35 @@ pub fn encode_machine_encoded_effects_identity<Sink: MachineIdentityBytes + ?Siz
         MachineEncodedTrapBehavior::HostedReadFailureV1 => 4,
         MachineEncodedTrapBehavior::HostedWriteFailureV1 => 2,
         MachineEncodedTrapBehavior::MayArchitecturalFaultV1 => 1,
-    }]);
+    };
     match effects.control {
-        MachineEncodedControlEffect::CrashV1 => bytes.identity_bytes(&[9]),
-        MachineEncodedControlEffect::FallThroughOrTrapV1 => bytes.identity_bytes(&[10]),
-        MachineEncodedControlEffect::FallThroughOrStopV1 => bytes.identity_bytes(&[15]),
-        MachineEncodedControlEffect::PrivilegedStopV1 => bytes.identity_bytes(&[16]),
-        MachineEncodedControlEffect::HostedExitOrTrapV1 => bytes.identity_bytes(&[7]),
-        MachineEncodedControlEffect::HostedReadReturnOrTrapV1 => bytes.identity_bytes(&[8]),
-        MachineEncodedControlEffect::HostedWriteReturnOrTrapV1 => bytes.identity_bytes(&[6]),
-        MachineEncodedControlEffect::FallThroughV1 => bytes.identity_bytes(&[0]),
-        MachineEncodedControlEffect::ConditionalRelativeBranchV1 => bytes.identity_bytes(&[1]),
-        MachineEncodedControlEffect::ReturnFromActivationStackV1 => bytes.identity_bytes(&[2]),
         MachineEncodedControlEffect::ReturnIndirectRegisterV1 { target } => {
-            bytes.identity_bytes(&[3]);
-            bytes.identity_bytes(&target.0.to_le_bytes());
+            let t = target.0.to_le_bytes();
+            bytes.identity_bytes(&[trap_tag, 3, t[0], t[1]]);
         }
-        MachineEncodedControlEffect::DirectRelativeCallV1 => bytes.identity_bytes(&[4]),
-        MachineEncodedControlEffect::DirectRelativeTailCallV1 => bytes.identity_bytes(&[17]),
-        MachineEncodedControlEffect::IndirectExternalCallV1 => bytes.identity_bytes(&[14]),
-        MachineEncodedControlEffect::IndirectTableCallOrTrapV1 => bytes.identity_bytes(&[13]),
-        MachineEncodedControlEffect::SupervisorCallV1 => bytes.identity_bytes(&[11]),
-        MachineEncodedControlEffect::AtomicRetryUntilCommitV1 => bytes.identity_bytes(&[12]),
-        MachineEncodedControlEffect::UnconditionalRelativeBranchV1 => bytes.identity_bytes(&[5]),
+        control => {
+            let control_tag = match control {
+                MachineEncodedControlEffect::CrashV1 => 9,
+                MachineEncodedControlEffect::FallThroughOrTrapV1 => 10,
+                MachineEncodedControlEffect::FallThroughOrStopV1 => 15,
+                MachineEncodedControlEffect::PrivilegedStopV1 => 16,
+                MachineEncodedControlEffect::HostedExitOrTrapV1 => 7,
+                MachineEncodedControlEffect::HostedReadReturnOrTrapV1 => 8,
+                MachineEncodedControlEffect::HostedWriteReturnOrTrapV1 => 6,
+                MachineEncodedControlEffect::FallThroughV1 => 0,
+                MachineEncodedControlEffect::ConditionalRelativeBranchV1 => 1,
+                MachineEncodedControlEffect::ReturnFromActivationStackV1 => 2,
+                MachineEncodedControlEffect::DirectRelativeCallV1 => 4,
+                MachineEncodedControlEffect::DirectRelativeTailCallV1 => 17,
+                MachineEncodedControlEffect::IndirectExternalCallV1 => 14,
+                MachineEncodedControlEffect::IndirectTableCallOrTrapV1 => 13,
+                MachineEncodedControlEffect::SupervisorCallV1 => 11,
+                MachineEncodedControlEffect::AtomicRetryUntilCommitV1 => 12,
+                MachineEncodedControlEffect::UnconditionalRelativeBranchV1 => 5,
+                MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. } => unreachable!(),
+            };
+            bytes.identity_bytes(&[trap_tag, control_tag]);
+        }
     }
 }
 

@@ -1,0 +1,8 @@
+use encoded_effects_test.omg as etest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_instruction_effects" };
+    _ = builder.tests.group::<|etest|::EncodedEffectsTests::run, |etest|::with_encoded_effects_bufs>();
+}
