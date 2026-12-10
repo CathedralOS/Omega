@@ -1,0 +1,354 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/definitions.rs`.
+
+public const PLACE_PARAM: u8 = 0u8;
+public const PLACE_BLOCK_PARAM: u8 = 1u8;
+public const PLACE_BYTE_LITERAL: u8 = 2u8;
+public const PLACE_OP_RESULT: u8 = 3u8;
+public const PLACE_TRIVIAL_AFFINE: u8 = 4u8;
+public const PLACE_RESULT: u8 = 5u8;
+public const PLACE_OTHER: u8 = 6u8;
+
+public const DEF_PARAMETER: u8 = 0u8;
+public const DEF_ARRIVAL: u8 = 1u8;
+public const DEF_LITERAL: u8 = 2u8;
+public const DEF_LOCAL: u8 = 3u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public data DenseInfo [copy] {
+    is_dense: bool;
+    start: u64;
+}
+
+public data MatchRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data PlaceNeeds [copy] {
+    needs_blocks: bool;
+    needs_producer: bool;
+    needs_literal: bool;
+}
+
+public data ResolvedPlaceDef [copy] {
+    ok: bool;
+    def_kind: u8;
+    has_retained: bool;
+    retained: bool;
+    has_type: bool;
+    structural_type: u32;
+}
+
+machine check_dense_step(
+    ids: @[u64],
+    idx: u64,
+    start: u64
+) -> bool
+    requires idx <= ids.length
+    terminates?
+{
+    transition idx == ids.length {
+        true -> true,
+        false -> {
+            let id: u64 = ids[idx];
+            transition id >= start {
+                false -> false,
+                true -> {
+                    transition id - start == idx {
+                        false -> false,
+                        true -> check_dense_step(ids, idx + 1u64, start)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `DefinitionRows::new` dense-run detection.
+public machine detect_dense_start(
+    ids: @[u64]
+) -> DenseInfo
+    terminates?
+{
+    transition ids.length == 0u64 {
+        true -> DenseInfo { is_dense: false, start: 0u64 },
+        false -> {
+            let start: u64 = ids[0u64];
+            transition ids.length == 1u64 {
+                true -> DenseInfo { is_dense: true, start: start },
+                false -> {
+                    transition check_dense_step(ids, 1u64, start) {
+                        true -> DenseInfo { is_dense: true, start: start },
+                        false -> DenseInfo { is_dense: false, start: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_bound_step(
+    ids: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= ids.length
+    ensures result <= ids.length
+    terminates?
+{
+    transition lo == hi {
+        true -> lo,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition ids[mid] < target {
+                        true -> lower_bound_step(ids, mid + 1u64, hi, target),
+                        false -> lower_bound_step(ids, lo, mid, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine upper_bound_step(
+    ids: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= ids.length
+    ensures result <= ids.length
+    terminates?
+{
+    transition lo == hi {
+        true -> lo,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition ids[mid] <= target {
+                        true -> upper_bound_step(ids, mid + 1u64, hi, target),
+                        false -> upper_bound_step(ids, lo, mid, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `DefinitionRows::matches`: O(1) when dense, O(log N) range when sparse/duplicate.
+public machine lookup_row_range(
+    ids: @[u64],
+    dense: DenseInfo,
+    target: u64
+) -> MatchRange
+    terminates?
+{
+    transition ids.length == 0u64 {
+        true -> MatchRange { start: 0u64, end: 0u64 },
+        false -> {
+            transition dense.is_dense {
+                true -> {
+                    transition target >= dense.start {
+                        false -> MatchRange { start: 0u64, end: 0u64 },
+                        true -> {
+                            let off: u64 = target -dense.start;
+                            transition off <= 18446744073709551614u64 {
+                                false -> MatchRange { start: 0u64, end: 0u64 },
+                                true -> {
+                                    transition off < ids.length {
+                                        true -> {
+                                            let end_idx: u64 = off + 1u64;
+                                            MatchRange { start: off, end: end_idx }
+                                        },
+                                        false -> MatchRange { start: 0u64, end: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let lo: u64 = lower_bound_step(ids, 0u64, ids.length, target);
+                    let hi: u64 = upper_bound_step(ids, lo, ids.length, target);
+                    MatchRange { start: lo, end: hi }
+                }
+            }
+        }
+    }
+}
+
+machine scan_place_needs_step(
+    kinds: @[u8],
+    idx: u64,
+    needs_blocks: bool,
+    needs_producer: bool,
+    needs_literal: bool
+) -> PlaceNeeds
+    requires idx <= kinds.length
+    terminates?
+{
+    transition idx == kinds.length {
+        true -> PlaceNeeds {
+                needs_blocks: needs_blocks,
+                needs_producer: needs_producer,
+                needs_literal: needs_literal
+            },
+        false -> {
+            let k: u8 = kinds[idx];
+            scan_place_needs_step(
+                kinds,
+                idx + 1u64,
+                needs_blocks || k == PLACE_BLOCK_PARAM,
+                needs_producer || k == PLACE_OP_RESULT,
+                needs_literal || k == PLACE_BYTE_LITERAL
+            )
+        }
+    }
+}
+
+// Mirrors single-pass place requirement scan in `Definitions::new`.
+public machine scan_place_needs(
+    kinds: @[u8]
+) -> PlaceNeeds
+    terminates?
+{
+    scan_place_needs_step(kinds, 0u64, false, false, false)
+}
+
+// Mirrors `Definitions::resolve` across all `StructuralPlaceKind` variants.
+public machine resolve_place_definition(
+    place_kind: u8,
+    owner_count: u64,
+    owner_matches_unique: bool,
+    owner_ordinal_eq_pos: bool,
+    owner_is_block_param_only: bool,
+    block_is_entry: bool,
+    block_param_matches: bool,
+    literal_match_count: u64,
+    producer_match_count: u64,
+    producer_matches_place_and_type: bool,
+    multiplicity: u8,
+    has_owner_type: bool,
+    owner_type: u32,
+    has_produced_type: bool,
+    produced_type: u32
+) -> ResolvedPlaceDef
+    terminates?
+{
+    let fail: ResolvedPlaceDef = ResolvedPlaceDef {
+        ok: false,
+        def_kind: 0u8,
+        has_retained: false,
+        retained: false,
+        has_type: false,
+        structural_type: 0u32
+    };
+    let has_ty: bool = has_owner_type || has_produced_type;
+    let ty: u32 = choose_type(has_owner_type, owner_type, produced_type);
+    let non_unrestricted: bool = multiplicity != MULT_UNRESTRICTED;
+    transition place_kind {
+        0u8 -> {
+            transition owner_matches_unique {
+                false -> fail,
+                true -> {
+                    let has_ret: bool = owner_count == 1u64 && owner_ordinal_eq_pos;
+                    ResolvedPlaceDef {
+                        ok: true,
+                        def_kind: DEF_PARAMETER,
+                        has_retained: has_ret,
+                        retained: has_ret && non_unrestricted,
+                        has_type: has_ty,
+                        structural_type: ty
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            transition block_param_matches {
+                false -> fail,
+                true -> {
+                    let has_ret: bool = !block_is_entry && owner_ordinal_eq_pos && owner_is_block_param_only;
+                    ResolvedPlaceDef {
+                        ok: true,
+                        def_kind: DEF_ARRIVAL,
+                        has_retained: has_ret,
+                        retained: has_ret && non_unrestricted,
+                        has_type: has_ty,
+                        structural_type: ty
+                    }
+                }
+            }
+        },
+        2u8 -> {
+            transition literal_match_count == 1u64 {
+                false -> fail,
+                true -> ResolvedPlaceDef {
+                        ok: true,
+                        def_kind: DEF_LITERAL,
+                        has_retained: true,
+                        retained: false,
+                        has_type: has_ty,
+                        structural_type: ty
+                    }
+            }
+        },
+        3u8 -> {
+            transition producer_match_count == 1u64 && producer_matches_place_and_type {
+                false -> fail,
+                true ->
+                    ResolvedPlaceDef {
+                        ok: true,
+                        def_kind: DEF_LOCAL,
+                        has_retained: true,
+                        retained: non_unrestricted,
+                        has_type: has_ty,
+                        structural_type: ty
+                    }
+            }
+        },
+        4u8 -> ResolvedPlaceDef {
+                ok: true,
+                def_kind: DEF_LOCAL,
+                has_retained: true,
+                retained: true,
+                has_type: has_ty,
+                structural_type: ty
+            },
+        _ -> ResolvedPlaceDef {
+                ok: true,
+                def_kind: DEF_LOCAL,
+                has_retained: false,
+                retained: false,
+                has_type: has_ty,
+                structural_type: ty
+            }
+    }
+}
+
+machine choose_type(
+    has_owner_type: bool,
+    owner_type: u32,
+    produced_type: u32
+) -> u32
+    terminates?
+{
+    transition has_owner_type {
+        true -> owner_type,
+        false -> produced_type
+    }
+}

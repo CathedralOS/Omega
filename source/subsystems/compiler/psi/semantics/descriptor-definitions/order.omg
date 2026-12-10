@@ -1,0 +1,80 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/entry/order.rs`.
+
+public const PROP_LESS_THAN: u8 = 0u8;
+public const PROP_LESS_OR_EQUAL: u8 = 1u8;
+public const PROP_MATH_LESS_OR_EQUAL: u8 = 2u8;
+public const PROP_OTHER: u8 = 3u8;
+
+public const DERIVE_NONE: u8 = 0u8;
+public const DERIVE_DISCRETENESS: u8 = 1u8;
+public const DERIVE_TRANSLATION: u8 = 2u8;
+
+public data EndpointSubstPlan [copy] {
+    needs_subst: bool;
+    eq_left: u64;
+    eq_right: u64;
+}
+
+// Mirrors discreteness eligibility in `order::derive`.
+public machine can_apply_discreteness(
+    premise_kind: u8,
+    goal_kind: u8
+) -> bool
+    terminates?
+{
+    (premise_kind == PROP_LESS_OR_EQUAL && goal_kind == PROP_LESS_THAN) || (premise_kind == PROP_LESS_THAN && goal_kind == PROP_LESS_OR_EQUAL)
+}
+
+// Mirrors `replace_endpoint`: skips equality primitive when original == replacement, otherwise orders operands.
+public machine plan_endpoint_substitution(
+    original_key: u64,
+    replacement_key: u64
+) -> EndpointSubstPlan
+    terminates?
+{
+    transition original_key == replacement_key {
+        true -> EndpointSubstPlan { needs_subst: false, eq_left: 0u64, eq_right: 0u64 },
+        false -> {
+            transition original_key <= replacement_key {
+                true -> EndpointSubstPlan {
+                        needs_subst: true,
+                        eq_left: original_key,
+                        eq_right: replacement_key
+                    },
+                false -> EndpointSubstPlan {
+                        needs_subst: true,
+                        eq_left: replacement_key,
+                        eq_right: original_key
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `order::derive` top-level strategy selection.
+public machine classify_order_derivation(
+    premise_kind: u8,
+    goal_kind: u8,
+    discreteness_cert_ok: bool,
+    size_ok: bool,
+    fixed_lift_ok: bool,
+    upper_primitive_ok: bool
+) -> u8
+    terminates?
+{
+    transition can_apply_discreteness(premise_kind, goal_kind) && discreteness_cert_ok {
+        true -> DERIVE_DISCRETENESS,
+        false -> {
+            transition goal_kind == PROP_MATH_LESS_OR_EQUAL && size_ok {
+                false -> DERIVE_NONE,
+                true -> {
+                    let premise_lifted: bool = premise_kind == PROP_MATH_LESS_OR_EQUAL || (premise_kind == PROP_LESS_OR_EQUAL && fixed_lift_ok);
+                    transition premise_lifted && upper_primitive_ok {
+                        true -> DERIVE_TRANSLATION,
+                        false -> DERIVE_NONE
+                    }
+                }
+            }
+        }
+    }
+}
