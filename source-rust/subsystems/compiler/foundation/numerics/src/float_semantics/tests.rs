@@ -1220,3 +1220,119 @@ fn malformed_applications_do_not_discharge() {
         .is_err()
     );
 }
+
+#[test]
+fn direct_meaning_comparisons_and_zero_alloc_contract_identities_agree_with_reference() {
+    use super::FloatSemanticOperationIdentity;
+    let neg_inf = FloatMeaning::Infinity { negative: true };
+    let neg_one = FloatMeaning::from_f64(-1.0);
+    let neg_zero = FloatMeaning::Zero { negative: true };
+    let pos_zero = FloatMeaning::Zero { negative: false };
+    let pos_one = FloatMeaning::from_f64(1.0);
+    let pos_inf = FloatMeaning::Infinity { negative: false };
+    let nan = FloatMeaning::NaN;
+
+    let samples = [
+        &neg_inf, &neg_one, &neg_zero, &pos_zero, &pos_one, &pos_inf, &nan,
+    ];
+    for left in samples {
+        for right in samples {
+            let left_exact = left.to_exact();
+            let right_exact = right.to_exact();
+            assert_eq!(
+                FloatSemantics::equal(left, right),
+                left_exact.equal_value(&right_exact)
+            );
+            assert_eq!(
+                FloatSemantics::not_equal(left, right),
+                !left_exact.equal_value(&right_exact)
+            );
+            assert_eq!(
+                FloatSemantics::less(left, right),
+                left_exact.partial_cmp_value(&right_exact) == Some(std::cmp::Ordering::Less)
+            );
+            assert_eq!(
+                FloatSemantics::less_or_equal(left, right),
+                matches!(
+                    left_exact.partial_cmp_value(&right_exact),
+                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                )
+            );
+            assert_eq!(
+                FloatSemantics::greater(left, right),
+                left_exact.partial_cmp_value(&right_exact) == Some(std::cmp::Ordering::Greater)
+            );
+            assert_eq!(
+                FloatSemantics::greater_or_equal(left, right),
+                matches!(
+                    left_exact.partial_cmp_value(&right_exact),
+                    Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
+                )
+            );
+        }
+    }
+
+    // Special-value negation flips sign bit without changing kind.
+    assert_eq!(
+        FloatSemantics::negate(FloatFormat::BINARY64, &pos_zero),
+        neg_zero
+    );
+    assert_eq!(
+        FloatSemantics::negate(FloatFormat::BINARY64, &neg_zero),
+        pos_zero
+    );
+    assert_eq!(
+        FloatSemantics::negate(FloatFormat::BINARY64, &pos_inf),
+        neg_inf
+    );
+    assert_eq!(FloatSemantics::negate(FloatFormat::BINARY64, &nan), nan);
+
+    // Zero-allocation contract_identity matches reference format! hashing byte-for-byte.
+    let mut ops: Vec<FloatSemanticOperation> = FLOAT_SEMANTIC_OPERATIONS.to_vec();
+    for carrier in [
+        FixedInteger::signed(1),
+        FixedInteger::unsigned(13),
+        FixedInteger::signed(64),
+        FixedInteger::unsigned(u64::MAX),
+    ] {
+        ops.push(
+            FloatSemanticOperation::from_operation_identity(
+                FloatSemanticOperationIdentity::FromInteger(carrier),
+            )
+            .unwrap(),
+        );
+        ops.push(
+            FloatSemanticOperation::from_operation_identity(
+                FloatSemanticOperationIdentity::ToIntegerExact(carrier),
+            )
+            .unwrap(),
+        );
+        ops.push(
+            FloatSemanticOperation::from_operation_identity(
+                FloatSemanticOperationIdentity::ToIntegerSaturating(carrier),
+            )
+            .unwrap(),
+        );
+    }
+    for op in ops {
+        let mut ref_hasher =
+            crate::digest_encoder::DomainDigestEncoder::new(super::FLOAT_SEMANTICS_CONTRACT_DOMAIN);
+        ref_hasher.raw(&super::FLOAT_SEMANTICS_CATALOG_VERSION.to_le_bytes());
+        ref_hasher.raw(
+            format!(
+                "toolchain::{}::{}",
+                super::FLOAT_SEMANTICS_NAMESPACE,
+                op.name
+            )
+            .as_bytes(),
+        );
+        ref_hasher.byte(0);
+        for parameter in op.parameters() {
+            ref_hasher.raw(parameter.to_string().as_bytes());
+            ref_hasher.byte(0);
+        }
+        ref_hasher.raw(b"->");
+        ref_hasher.raw(op.result.to_string().as_bytes());
+        assert_eq!(op.contract_identity().commitment, ref_hasher.finish());
+    }
+}
