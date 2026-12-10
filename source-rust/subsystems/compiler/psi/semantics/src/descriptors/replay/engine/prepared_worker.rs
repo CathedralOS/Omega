@@ -13,6 +13,42 @@ pub(super) fn prepared_worker_summary(
     else {
         return None;
     };
+    if !body.result.unknown().is_empty() {
+        return None;
+    }
+    let packet_ref = contents
+        .iter()
+        .flat_map(|slot| &slot.origins)
+        .find_map(|origin| {
+            let DescriptorStoredOrigin::ProducedContents(owner) = origin else {
+                return None;
+            };
+            owner.activation_backing.as_ref()
+        })?;
+    let body_slots = || {
+        body.result
+            .slots()
+            .into_iter()
+            .flatten()
+            .chain(body.result.contents())
+    };
+    for slot in body_slots() {
+        if !packet_ref.worker_result.contains_key(&slot.path) {
+            return None;
+        }
+        for origin in &slot.origins {
+            // These denote actual entry values, or independent literal/empty
+            // storage. Other origins can be created or modified while running.
+            if !matches!(
+                origin,
+                DescriptorStoredOrigin::IncomingSlot { position: 0, .. }
+                    | DescriptorStoredOrigin::Literal { .. }
+                    | DescriptorStoredOrigin::Empty
+            ) {
+                return None;
+            }
+        }
+    }
     let mut contents = contents.clone();
     let packet = contents
         .iter_mut()
@@ -23,26 +59,11 @@ pub(super) fn prepared_worker_summary(
             };
             owner.activation_backing.as_mut()
         })?;
-    let slots = body
-        .result
-        .slots()
-        .into_iter()
-        .flatten()
-        .chain(body.result.contents());
-    for slot in slots {
+    for slot in body_slots() {
         let binding = packet.worker_result.get_mut(&slot.path)?;
-        for origin in &slot.origins {
-            // These denote actual entry values, or independent literal/empty
-            // storage. Other origins can be created or modified while running.
-            match origin {
-                DescriptorStoredOrigin::IncomingSlot { position: 0, .. }
-                | DescriptorStoredOrigin::Literal { .. }
-                | DescriptorStoredOrigin::Empty => binding.push(origin.clone()),
-                _ => return None,
-            }
-        }
+        binding.extend(slot.origins.iter().cloned());
     }
-    if packet.worker_result.values().any(Vec::is_empty) || !body.result.unknown().is_empty() {
+    if packet.worker_result.values().any(Vec::is_empty) {
         return None;
     }
     Some(Summary {

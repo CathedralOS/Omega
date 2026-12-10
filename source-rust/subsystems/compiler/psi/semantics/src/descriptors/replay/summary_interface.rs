@@ -32,13 +32,57 @@ impl Replay<'_> {
                 return None;
             }
         }
-        let mut pending = vec![machine.id];
-        let mut visited = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
-        while let Some(identity) = pending.pop() {
-            if !visited.insert(identity) {
-                continue;
+        let mut pending = Vec::new();
+        let root_body = self.machine(machine.id)?;
+        if !root_body.unresolved_contents_writes.is_empty() {
+            return None;
+        }
+        self.validate_graph_cached(root_body)?;
+        for (_, call) in root_body.known_invocations() {
+            if call.argument_contents.iter().any(Option::is_none) {
+                return None;
             }
-            if identity != machine.id {
+            match &call.target {
+                DescriptorInvocationTarget::Machine(callee) => {
+                    if *callee != machine.id {
+                        pending.push(*callee);
+                    }
+                }
+                DescriptorInvocationTarget::PrepareWorker { .. } => {}
+                DescriptorInvocationTarget::Provider {
+                    invalidates_contents: effect,
+                    ..
+                } => {
+                    if *effect {
+                        return None;
+                    }
+                }
+                DescriptorInvocationTarget::Public {
+                    effects_machine,
+                    realizations,
+                    invalidates_contents: effect,
+                    ..
+                } => {
+                    if *effect {
+                        return None;
+                    }
+                    pending.extend(
+                        effects_machine
+                            .iter()
+                            .copied()
+                            .filter(|id| *id != machine.id),
+                    );
+                    pending.extend(realizations.iter().copied().filter(|id| *id != machine.id));
+                }
+            }
+        }
+        if !pending.is_empty() {
+            let mut visited = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
+            visited.insert(machine.id);
+            while let Some(identity) = pending.pop() {
+                if !visited.insert(identity) {
+                    continue;
+                }
                 let known = self
                     .precomputed
                     .and_then(|table| table.get(identity.get() as usize))
@@ -55,38 +99,38 @@ impl Replay<'_> {
                     }
                     continue;
                 }
-            }
-            let body = self.machine(identity)?;
-            if !body.unresolved_contents_writes.is_empty() {
-                return None;
-            }
-            self.validate_graph_cached(body)?;
-            for (_, call) in body.known_invocations() {
-                if call.argument_contents.iter().any(Option::is_none) {
+                let body = self.machine(identity)?;
+                if !body.unresolved_contents_writes.is_empty() {
                     return None;
                 }
-                match &call.target {
-                    DescriptorInvocationTarget::Machine(callee) => pending.push(*callee),
-                    DescriptorInvocationTarget::PrepareWorker { .. } => {}
-                    DescriptorInvocationTarget::Provider {
-                        invalidates_contents: effect,
-                        ..
-                    } => {
-                        if *effect {
-                            return None;
-                        }
+                self.validate_graph_cached(body)?;
+                for (_, call) in body.known_invocations() {
+                    if call.argument_contents.iter().any(Option::is_none) {
+                        return None;
                     }
-                    DescriptorInvocationTarget::Public {
-                        effects_machine,
-                        realizations,
-                        invalidates_contents: effect,
-                        ..
-                    } => {
-                        if *effect {
-                            return None;
+                    match &call.target {
+                        DescriptorInvocationTarget::Machine(callee) => pending.push(*callee),
+                        DescriptorInvocationTarget::PrepareWorker { .. } => {}
+                        DescriptorInvocationTarget::Provider {
+                            invalidates_contents: effect,
+                            ..
+                        } => {
+                            if *effect {
+                                return None;
+                            }
                         }
-                        pending.extend(effects_machine);
-                        pending.extend(realizations);
+                        DescriptorInvocationTarget::Public {
+                            effects_machine,
+                            realizations,
+                            invalidates_contents: effect,
+                            ..
+                        } => {
+                            if *effect {
+                                return None;
+                            }
+                            pending.extend(effects_machine);
+                            pending.extend(realizations);
+                        }
                     }
                 }
             }

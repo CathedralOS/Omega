@@ -39,14 +39,31 @@ pub(crate) fn join(mut joined: Summary, summaries: &[Arc<Summary>]) -> Summary {
         .chain(summaries.iter().map(Arc::as_ref))
         .any(|summary| matches!(summary.effects, EffectObservations::Incomplete { .. }));
     if has_unobserved {
+        let any_unlocated = std::iter::once(&joined)
+            .chain(summaries.iter().map(Arc::as_ref))
+            .any(|summary| {
+                matches!(
+                    summary.effects,
+                    EffectObservations::Incomplete {
+                        unobserved: None,
+                        ..
+                    }
+                )
+            });
+        if any_unlocated {
+            joined.effects = EffectObservations::Incomplete {
+                observed: Vec::new(),
+                unobserved: None,
+            };
+            return joined;
+        }
         let mut writes = Vec::new();
-        let mut located = true;
         for summary in std::iter::once(&joined).chain(summaries.iter().map(Arc::as_ref)) {
-            if let EffectObservations::Incomplete { unobserved, .. } = &summary.effects {
-                let Some(unknown) = unobserved else {
-                    located = false;
-                    break;
-                };
+            if let EffectObservations::Incomplete {
+                unobserved: Some(unknown),
+                ..
+            } = &summary.effects
+            {
                 for write in unknown {
                     if !writes.contains(write) {
                         writes.push(write.clone());
@@ -54,19 +71,23 @@ pub(crate) fn join(mut joined: Summary, summaries: &[Arc<Summary>]) -> Summary {
                 }
             }
             for effect in summary.effects.known_writes() {
-                let write = UnobservedWrite {
-                    parameter: effect.parameter,
-                    steps: effect.steps.clone(),
-                };
-                if !writes.contains(&write) {
-                    writes.push(write);
+                if !writes.iter().any(|existing| {
+                    existing.parameter == effect.parameter && existing.steps == effect.steps
+                }) {
+                    writes.push(UnobservedWrite {
+                        parameter: effect.parameter,
+                        steps: effect.steps.clone(),
+                    });
                 }
             }
         }
         joined.effects = EffectObservations::Incomplete {
             observed: Vec::new(),
-            unobserved: located.then_some(writes),
+            unobserved: Some(writes),
         };
+        return joined;
+    }
+    if summaries.is_empty() {
         return joined;
     }
     let EffectObservations::Observed(effects) = &mut joined.effects else {

@@ -1,0 +1,377 @@
+// Replay engine indexing, bounded read depth, prepared-worker validation,
+// dispatch summary join, and empty-interface summary eligibility.
+// Mirrors `descriptors/replay/engine/{engine.rs, prepared_worker.rs}`,
+// `descriptors/replay/dispatch.rs`, and `descriptors/replay/summary_interface.rs`.
+// Sorted `(machine_id, row_index)` slice mirroring `SliceRowsById`.
+public data SliceRowsById [copy] {
+    len: u64;
+    ids: [u64; 8];
+    rows: [u64; 8];
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    value: u64;
+}
+
+machine slice_rows_scan(
+    table: SliceRowsById,
+    identity: u64,
+    idx: u64
+) -> LookupResult
+    requires table.len <= 8u64
+    requires idx <= table.len
+    terminates by table.len - idx
+{
+    transition (idx < table.len) {
+        false -> LookupResult { found: false, value: 0u64 },
+        true -> {
+            let current: u64 = table.ids[idx];
+            transition (current < identity) {
+                true -> slice_rows_scan(table, identity, idx + 1u64),
+                false -> {
+                    transition (current == identity) {
+                        false -> LookupResult { found: false, value: 0u64 },
+                        true -> {
+                            let next_idx: u64 = idx + 1u64;
+                            transition (next_idx < table.len) {
+                                false -> LookupResult { found: true, value: table.rows[idx] },
+                                true -> {
+                                    transition (table.ids[next_idx] == identity) {
+                                        true -> LookupResult { found: false, value: 0u64 },
+                                        false -> LookupResult { found: true, value: table.rows[idx] }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Unique row lookup with O(1) contiguous 1-based probe before scan fallback.
+public machine slice_rows_unique(
+    table: SliceRowsById,
+    identity: u64
+) -> LookupResult
+    requires table.len <= 8u64
+{
+    transition (identity > 0u64) {
+        true -> {
+            let probe: u64 = identity - 1u64;
+            transition (probe < table.len) {
+                true -> {
+                    transition (table.ids[probe] == identity) {
+                        true -> {
+                            let prev_ok: bool = transition_prev_differs(table, identity, probe);
+                            let next_ok: bool = transition_next_differs(table, identity, probe);
+                            transition (prev_ok && next_ok) {
+                                true -> LookupResult { found: true, value: table.rows[probe] },
+                                false -> LookupResult { found: false, value: 0u64 }
+                            }
+                        },
+                        false -> slice_rows_scan(table, identity, 0u64)
+                    }
+                },
+                false -> slice_rows_scan(table, identity, 0u64)
+            }
+        },
+        false -> slice_rows_scan(table, identity, 0u64)
+    }
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    slot: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(slot == 0u64, val, arr[0u64]),
+        pick_u64(slot == 1u64, val, arr[1u64]),
+        pick_u64(slot == 2u64, val, arr[2u64]),
+        pick_u64(slot == 3u64, val, arr[3u64]),
+        pick_u64(slot == 4u64, val, arr[4u64]),
+        pick_u64(slot == 5u64, val, arr[5u64]),
+        pick_u64(slot == 6u64, val, arr[6u64]),
+        pick_u64(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+machine transition_prev_differs(
+    table: SliceRowsById,
+    identity: u64,
+    probe: u64
+) -> bool
+    requires probe < 8u64
+{
+    transition (probe == 0u64) {
+        true -> true,
+        false -> {
+            table.ids[probe - 1u64] != identity
+        }
+    }
+}
+
+machine transition_next_differs(
+    table: SliceRowsById,
+    identity: u64,
+    probe: u64
+) -> bool
+    requires table.len <= 8u64
+    requires probe < table.len
+{
+    let next: u64 = probe + 1u64;
+    transition (next < table.len) {
+        false -> true,
+        true -> {
+            table.ids[next] != identity
+        }
+    }
+}
+
+// Sorted flat machine table mirroring `MachineTable<T>`.
+public data MachineTable [copy] {
+    len: u64;
+    keys: [u64; 8];
+    values: [u64; 8];
+}
+
+public machine machine_table_empty(
+) -> MachineTable
+    ensures result.len == 0u64
+{
+    MachineTable {
+        len: 0u64,
+        keys: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        values: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+machine mt_find_pos(
+    table: MachineTable,
+    key: u64,
+    idx: u64
+) -> u64
+    requires table.len <= 8u64
+    requires idx <= table.len
+    terminates by table.len - idx
+{
+    transition (idx < table.len) {
+        false -> idx,
+        true -> {
+            transition (table.keys[idx] >= key) {
+                true -> idx,
+                false -> mt_find_pos(table, key, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine mt_shift_keys(
+    keys: [u64; 8],
+    values: [u64; 8],
+    pos: u64,
+    key: u64,
+    val: u64,
+    cursor: u64,
+    len: u64
+) -> MachineTable
+    requires len < 8u64
+    requires pos <= len
+    requires cursor <= len
+    ensures result.len == len + 1u64
+    terminates by cursor
+{
+    transition (cursor > pos) {
+        false -> {
+            let next_k: [u64; 8] = set_u64_8(keys, pos, key);
+            let next_v: [u64; 8] = set_u64_8(values, pos, val);
+            MachineTable { len: len + 1u64, keys: next_k, values: next_v }
+        },
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            let next_k: [u64; 8] = set_u64_8(keys, cursor, keys[prev]);
+            let next_v: [u64; 8] = set_u64_8(values, cursor, values[prev]);
+            mt_shift_keys(next_k, next_v, pos, key, val, prev, len)
+        }
+    }
+}
+
+/// Insert or replace by `MachineId`, with O(1) strictly-increasing append fast-path.
+public machine machine_table_insert(
+    table: MachineTable,
+    key: u64,
+    val: u64
+) -> MachineTable
+    requires table.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition (table.len == 0u64) {
+        true -> {
+            let ks: [u64; 8] = set_u64_8(table.keys, 0u64, key);
+            let vs: [u64; 8] = set_u64_8(table.values, 0u64, val);
+            MachineTable { len: 1u64, keys: ks, values: vs }
+        },
+        false -> {
+            let last_idx: u64 = table.len - 1u64;
+            transition (table.keys[last_idx] < key) {
+                true -> {
+                    transition (table.len < 8u64) {
+                        false -> table,
+                        true -> {
+                            let ks: [u64; 8] = set_u64_8(table.keys, table.len, key);
+                            let vs: [u64; 8] = set_u64_8(table.values, table.len, val);
+                            MachineTable { len: table.len + 1u64, keys: ks, values: vs }
+                        }
+                    }
+                },
+                false -> {
+                    let pos: u64 = mt_find_pos(table, key, 0u64);
+                    transition (pos < table.len) {
+                        true -> {
+                            transition (table.keys[pos] == key) {
+                                true -> {
+                                    let vs: [u64; 8] = set_u64_8(table.values, pos, val);
+                                    MachineTable { len: table.len, keys: table.keys, values: vs }
+                                },
+                                false -> {
+                                    transition (table.len < 8u64) {
+                                        false -> table,
+                                        true -> mt_shift_keys(table.keys, table.values, pos, key, val, table.len, table.len)
+                                    }
+                                }
+                            }
+                        },
+                        false -> table
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine machine_table_get(
+    table: MachineTable,
+    key: u64
+) -> LookupResult
+    requires table.len <= 8u64
+{
+    let pos: u64 = mt_find_pos(table, key, 0u64);
+    transition (pos < table.len) {
+        false -> LookupResult { found: false, value: 0u64 },
+        true -> {
+            transition (table.keys[pos] == key) {
+                true -> LookupResult { found: true, value: table.values[pos] },
+                false -> LookupResult { found: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+/// Depth bound matching `STATE_REPLAY_DEPTH_BOUND = 128` in `DescriptorReadDepth::enter`.
+public machine descriptor_read_depth_can_enter(
+    current_depth: u64
+) -> bool {
+    current_depth < 128u64
+}
+
+/// Stored origin kind for `prepared_worker_summary` eligibility:
+/// 0 = IncomingSlot(position == 0), 1 = IncomingSlot(position > 0),
+/// 2 = Literal, 3 = Empty, 4 = Other(Produced/Runtime).
+public machine prepared_worker_origin_allowed(
+    origin_kind: u64
+) -> bool {
+    origin_kind == 0u64 || origin_kind == 2u64 || origin_kind == 3u64
+}
+
+public data PreparedWorkerInput [copy] {
+    is_prepare_worker_target: bool;
+    has_activation_backing: bool;
+    body_unknown_count: u64;
+    all_slot_paths_bound: bool;
+    all_origins_allowed: bool;
+    any_worker_result_empty: bool;
+}
+
+/// Mirrors `prepared_worker_summary` preconditions (failing early before cloning).
+public machine prepared_worker_eligible(
+    input: PreparedWorkerInput
+) -> bool {
+    input.is_prepare_worker_target && input.body_unknown_count == 0u64 && input.has_activation_backing && input.all_slot_paths_bound && input.all_origins_allowed
+        && !input.any_worker_result_empty
+}
+
+/// Summary effect state for `dispatch::join`:
+/// mode: 0 = Observed, 1 = IncompleteLocated, 2 = IncompleteUnlocated.
+public data JoinedEffectState [copy] {
+    mode: u64;
+    write_mask: u64;
+    invalidates_contents: bool;
+    contents_compatible: bool;
+}
+
+/// Mirrors `dispatch::join` effect & invalidation merge across two summaries.
+public machine join_summary_pair(
+    base: JoinedEffectState,
+    other: JoinedEffectState,
+    paths_match: bool
+) -> JoinedEffectState {
+    let invalidates: bool = base.invalidates_contents || other.invalidates_contents;
+    let compatible: bool = base.contents_compatible && other.contents_compatible && paths_match;
+    let combined_mask: u64 = base.write_mask | other.write_mask;
+    transition (base.mode == 2u64 || other.mode == 2u64) {
+        true -> JoinedEffectState {
+                mode: 2u64,
+                write_mask: 0u64,
+                invalidates_contents: invalidates,
+                contents_compatible: compatible
+            },
+        false -> {
+            transition (base.mode == 1u64 || other.mode == 1u64) {
+                true -> JoinedEffectState {
+                        mode: 1u64,
+                        write_mask: combined_mask,
+                        invalidates_contents: invalidates,
+                        contents_compatible: compatible
+                    },
+                false -> JoinedEffectState {
+                        mode: 0u64,
+                        write_mask: combined_mask,
+                        invalidates_contents: invalidates,
+                        contents_compatible: compatible
+                    }
+            }
+        }
+    }
+}
+
+public data EmptyInterfaceInput [copy] {
+    has_return_type: bool;
+    has_writable_param_slots: bool;
+    may_write_indirect_contents: bool;
+    has_unresolved_contents_writes: bool;
+    graph_valid: bool;
+    has_unknown_arg_contents: bool;
+    any_callee_invalidates_contents: bool;
+}
+
+/// Mirrors `Replay::empty_interface_summary` eligibility checks.
+public machine empty_interface_eligible(
+    input: EmptyInterfaceInput
+) -> bool {
+    !input.has_return_type && !input.has_writable_param_slots && !input.may_write_indirect_contents && !input.has_unresolved_contents_writes && input.graph_valid
+        && !input.has_unknown_arg_contents && !input.any_callee_invalidates_contents
+}

@@ -1,0 +1,8 @@
+use replay_engine_test.omg as retest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_replay_engine" };
+    _ = builder.tests.group::<|retest|::PsiSemanticsReplayEngineTests::run>();
+}

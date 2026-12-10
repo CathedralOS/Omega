@@ -65,21 +65,16 @@ impl OriginSet {
             }
             Self::One(existing) => match origin.cmp(existing) {
                 Ordering::Equal => false,
-                Ordering::Less => {
-                    let prev = std::mem::replace(existing, origin);
-                    let first = match std::mem::replace(self, Self::Empty) {
-                        Self::One(item) => item,
-                        _ => unreachable!(),
+                ordering => {
+                    let Self::One(prev) = std::mem::replace(self, Self::Empty) else {
+                        unreachable!();
                     };
-                    *self = Self::Many(vec![first, prev]);
-                    true
-                }
-                Ordering::Greater => {
-                    let first = match std::mem::replace(self, Self::Empty) {
-                        Self::One(item) => item,
-                        _ => unreachable!(),
+                    let pair = if ordering == Ordering::Less {
+                        vec![origin, prev]
+                    } else {
+                        vec![prev, origin]
                     };
-                    *self = Self::Many(vec![first, origin]);
+                    *self = Self::Many(pair);
                     true
                 }
             },
@@ -114,7 +109,10 @@ impl OriginSet {
             return other.contains(&left[0]);
         }
         let mut right_index = 0usize;
-        for item in left {
+        for (left_index, item) in left.iter().enumerate() {
+            if left.len() - left_index > right.len() - right_index {
+                return false;
+            }
             while right_index < right.len() && right[right_index] < *item {
                 right_index += 1;
             }
@@ -141,6 +139,30 @@ impl OriginSet {
                 Ordering::Equal => Self::One(left[0].clone()),
                 Ordering::Less => Self::Many(vec![left[0].clone(), right[0].clone()]),
                 Ordering::Greater => Self::Many(vec![right[0].clone(), left[0].clone()]),
+            };
+        }
+        if left.len() == 1 {
+            return match right.binary_search(&left[0]) {
+                Ok(_) => other.clone(),
+                Err(pos) => {
+                    let mut merged = Vec::with_capacity(right.len() + 1);
+                    merged.extend_from_slice(&right[..pos]);
+                    merged.push(left[0].clone());
+                    merged.extend_from_slice(&right[pos..]);
+                    Self::Many(merged)
+                }
+            };
+        }
+        if right.len() == 1 {
+            return match left.binary_search(&right[0]) {
+                Ok(_) => self.clone(),
+                Err(pos) => {
+                    let mut merged = Vec::with_capacity(left.len() + 1);
+                    merged.extend_from_slice(&left[..pos]);
+                    merged.push(right[0].clone());
+                    merged.extend_from_slice(&left[pos..]);
+                    Self::Many(merged)
+                }
             };
         }
         let mut merged = Vec::with_capacity(left.len() + right.len());
@@ -243,9 +265,33 @@ impl FromIterator<Origin> for OriginSet {
 
 impl Extend<Origin> for OriginSet {
     fn extend<T: IntoIterator<Item = Origin>>(&mut self, iter: T) {
-        for origin in iter {
-            self.insert(origin);
-        }
+        let mut iter = iter.into_iter();
+        let Some(first) = iter.next() else {
+            return;
+        };
+        let Some(second) = iter.next() else {
+            self.insert(first);
+            return;
+        };
+        let (lower, _) = iter.size_hint();
+        let mut origins = match std::mem::take(self) {
+            Self::Empty => Vec::with_capacity(lower.saturating_add(2)),
+            Self::One(existing) => {
+                let mut vec = Vec::with_capacity(lower.saturating_add(3));
+                vec.push(existing);
+                vec
+            }
+            Self::Many(mut vec) => {
+                vec.reserve(lower.saturating_add(2));
+                vec
+            }
+        };
+        origins.push(first);
+        origins.push(second);
+        origins.extend(iter);
+        origins.sort_unstable();
+        origins.dedup();
+        *self = Self::from_sorted_unique(origins);
     }
 }
 
@@ -349,7 +395,10 @@ mod tests {
             BTreeSet::from([origin(5)]).cmp(&BTreeSet::from([origin(1), origin(9)]))
         );
 
-        assert_eq!(OriginSet::singleton(origin(5)).into_first(), Some(origin(5)));
+        assert_eq!(
+            OriginSet::singleton(origin(5)).into_first(),
+            Some(origin(5))
+        );
         assert_eq!(set.into_first(), Some(origin(1)));
     }
 }
