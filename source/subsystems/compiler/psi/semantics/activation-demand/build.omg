@@ -1,0 +1,8 @@
+use activation_demand_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "activation_demand" };
+    _ = builder.tests.group::<|test|::ActivationDemandTests::run>();
+}

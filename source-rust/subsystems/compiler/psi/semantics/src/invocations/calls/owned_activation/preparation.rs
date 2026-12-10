@@ -43,14 +43,21 @@ pub(super) fn result_shape(
     {
         return Err("prepare has a foreign or incomplete result");
     }
-    let case = |identity| {
-        cases
-            .iter()
-            .find(|c| name(c.declaration_identity) == Some(identity))
-            .ok_or("prepare result lacks a declared case")
+    let (mut ready, mut rejected) = (None, None);
+    for case in cases {
+        match name(case.declaration_identity) {
+            Some("toolchain::ActivationPreparation::Ready") if ready.is_none() => {
+                ready = Some(case);
+            }
+            Some("toolchain::ActivationPreparation::Rejected") if rejected.is_none() => {
+                rejected = Some(case);
+            }
+            _ => {}
+        }
+    }
+    let (Some(ready), Some(rejected)) = (ready, rejected) else {
+        return Err("prepare result lacks a declared case");
     };
-    let ready = case("toolchain::ActivationPreparation::Ready")?;
-    let rejected = case("toolchain::ActivationPreparation::Rejected")?;
     let [owner] = ready.fields.as_slice() else {
         return Err("ready must hold one execution owner");
     };
@@ -84,15 +91,23 @@ pub(super) fn result_shape(
     if rejected.fields.len() != 2 {
         return Err("rejection must return both inputs");
     }
-    let field = |identity| {
-        rejected
-            .fields
-            .iter()
-            .find(|f| name(f.declaration_identity) == Some(identity))
-            .ok_or("rejection must return the original arguments and retained loan")
+    let (mut arguments, mut retained) = (None, None);
+    for field in &rejected.fields {
+        match name(field.declaration_identity) {
+            Some("toolchain::ActivationPreparation::Rejected::arguments")
+                if arguments.is_none() =>
+            {
+                arguments = Some(field);
+            }
+            Some("toolchain::ActivationPreparation::Rejected::retained") if retained.is_none() => {
+                retained = Some(field);
+            }
+            _ => {}
+        }
+    }
+    let (Some(arguments), Some(retained)) = (arguments, retained) else {
+        return Err("rejection must return the original arguments and retained loan");
     };
-    let arguments = field("toolchain::ActivationPreparation::Rejected::arguments")?;
-    let retained = field("toolchain::ActivationPreparation::Rejected::retained")?;
     if retained.relevance.is_erased() || retained.storage.is_some() || arguments.storage.is_some() {
         return Err("preparation changed the storage of a rejected input");
     }
@@ -157,6 +172,9 @@ fn retained_backing_carrier(
     field: &terminal_psi::StructuralFieldDeclaration,
 ) -> Option<StructuralTypeId> {
     use terminal_psi::{ByteSequenceCarrier, StructuralAccess};
+    if field.relevance.is_erased() {
+        return None;
+    }
     let output = if field.inline_carrier.is_some() {
         crate::inline_carrier_declaration(module.types.structural_types.iter(), field)?
     } else if let StructuralFieldType::Structural(id) = field.field_type {
@@ -171,7 +189,7 @@ fn retained_backing_carrier(
             ty.multiplicity,
         )
     };
-    if field.relevance.is_erased() || access(output) != Some(StructuralAccess::MutableBorrow) {
+    if access(output) != Some(StructuralAccess::MutableBorrow) {
         return None;
     }
     let declared_access = match (&input.shape, &output.shape) {
