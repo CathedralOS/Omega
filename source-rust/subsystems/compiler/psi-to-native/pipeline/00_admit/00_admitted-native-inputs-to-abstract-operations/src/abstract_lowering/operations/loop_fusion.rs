@@ -25,7 +25,7 @@
 /// Flat sorted table for dense IDs (avoids `FlatMap` node allocations and
 /// satisfies Omega's dense-ID table rule).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct FlatMap<K, V> {
+pub(super) struct FlatMap<K, V> {
     rows: Vec<(K, V)>,
 }
 
@@ -48,7 +48,7 @@ impl<K: Ord, V> FlatMap<K, V> {
         self.rows.len()
     }
 
-    fn get(&self, key: &K) -> Option<&V> {
+    pub(super) fn get(&self, key: &K) -> Option<&V> {
         self.rows
             .binary_search_by(|(k, _)| k.cmp(key))
             .ok()
@@ -350,7 +350,7 @@ fn find_fusable_pair(function: &AbstractFunction) -> Option<FusionPlan> {
     None
 }
 
-fn build_predecessor_map(function: &AbstractFunction) -> FlatMap<BlockId, Vec<BlockId>> {
+pub(super) fn build_predecessor_map(function: &AbstractFunction) -> FlatMap<BlockId, Vec<BlockId>> {
     let mut preds: FlatMap<BlockId, Vec<BlockId>> = FlatMap::from_rows(
         function
             .blocks
@@ -1379,7 +1379,7 @@ fn apply_fusion(function: &mut AbstractFunction, plan: FusionPlan) {
     }
 }
 
-fn is_pure_header_op(op: &AbstractOperation) -> bool {
+pub(super) fn is_pure_header_op(op: &AbstractOperation) -> bool {
     matches!(
         op,
         AbstractOperation::IntegerConstant { .. }
@@ -3373,6 +3373,183 @@ mod tests {
             block_entry_claims: Vec::new(),
             published_service_ceiling: Vec::new(),
             blocks,
+        }
+    }
+
+    fn loop_with_length() -> AbstractFunction {
+        let mut f = build_two_loop_function(false, false, false, false);
+        // The first loop measures its shared input for its termination test.
+        let ops = &mut f.blocks[1].operations;
+        let AbstractOperation::IntegerLessThan { right, .. } = &mut ops[0] else {
+            unreachable!()
+        };
+        *right = val(90);
+        ops.insert(
+            0,
+            AbstractOperation::ByteSequenceLength {
+                psi_operation: op_id(90),
+                source: whole_arg(place(1)),
+                result: AbstractResult {
+                    value: val(90),
+                    scalar_type: u64_ty(),
+                },
+            },
+        );
+        f.blocks[2]
+            .operations
+            .retain(|op| !matches!(op, AbstractOperation::ByteSequenceWrite { .. }));
+        f
+    }
+
+    #[test]
+    fn shared_length_moves_before_the_entry_jump_and_still_feeds_the_loop_test() {
+        let mut f = loop_with_length();
+        let mut expected = f.clone();
+        let load = expected.blocks[1].operations.remove(0);
+        let index = expected.blocks[0].operations.len() - 1;
+        expected.blocks[0].operations.insert(index, load);
+        super::super::loop_lengths::hoist(&mut f);
+        assert_eq!(f, expected);
+    }
+
+    #[test]
+    fn element_view_length_leaves_a_self_loop_body_with_its_result_intact() {
+        let mut f = loop_with_length();
+        // A bottom-tested loop. The counter and measured length feed the
+        // comparison after the increment, and the true edge goes back to B2.
+        let body = f.blocks.remove(2);
+        let ops = &mut f.blocks[1].operations;
+        let AbstractOperation::ByteSequenceLength {
+            psi_operation,
+            result,
+            source,
+        } = ops.remove(0)
+        else {
+            unreachable!()
+        };
+        let length = AbstractOperation::ElementViewLength {
+            psi_operation,
+            result,
+            source,
+        };
+        let AbstractOperation::Conditional { when_true, .. } = &mut ops[1] else {
+            unreachable!()
+        };
+        let AbstractOperation::Jump { bindings, .. } = body.operations.last().unwrap() else {
+            unreachable!()
+        };
+        when_true.target = blk(2);
+        when_true.bindings.clone_from(bindings);
+        let AbstractOperation::IntegerLessThan { left, .. } = &mut ops[0] else {
+            unreachable!()
+        };
+        *left = val(10);
+        let increment = body.operations.into_iter().filter(|op| match op {
+            AbstractOperation::IntegerConstant { result, .. }
+            | AbstractOperation::IntegerArithmetic { result, .. } => {
+                *result == val(9) || *result == val(10)
+            }
+            _ => false,
+        });
+        ops.splice(0..0, std::iter::once(length.clone()).chain(increment));
+        let mut expected = f.clone();
+        expected.blocks[1].operations.remove(0);
+        expected.blocks[0].operations.insert(1, length);
+        super::super::loop_lengths::hoist(&mut f);
+        assert_eq!(f, expected);
+    }
+
+    #[test]
+    fn mutable_or_rebound_inputs_and_loop_stores_keep_the_length_in_the_header() {
+        let base = loop_with_length();
+        let mut mutable = base.clone();
+        mutable.structural_parameters[0].access = StructuralAccess::MutableBorrow;
+        let mut rebound = base.clone();
+        let AbstractOperation::Jump {
+            structural_bindings,
+            ..
+        } = rebound.blocks[2].operations.last_mut().unwrap()
+        else {
+            unreachable!()
+        };
+        structural_bindings.push(AbstractStructuralBinding {
+            parameter: place(91),
+            argument: whole_arg(place(2)),
+        });
+        rebound.blocks[1].structural_parameters.push(param_decl(
+            place(91),
+            0,
+            StructuralAccess::SharedBorrow,
+        ));
+        let AbstractOperation::Jump {
+            structural_bindings,
+            ..
+        } = rebound.blocks[0].operations.last_mut().unwrap()
+        else {
+            unreachable!()
+        };
+        structural_bindings.push(AbstractStructuralBinding {
+            parameter: place(91),
+            argument: whole_arg(place(1)),
+        });
+        let AbstractOperation::ByteSequenceLength { source, .. } =
+            &mut rebound.blocks[1].operations[0]
+        else {
+            unreachable!()
+        };
+        source.place = place(91);
+        let mut store = base;
+        store.blocks[2].operations = build_two_loop_function(false, false, false, false).blocks[2]
+            .operations
+            .clone();
+        for mut function in [mutable, rebound, store] {
+            let expected = function.clone();
+            super::super::loop_lengths::hoist(&mut function);
+            assert_eq!(function, expected);
+        }
+    }
+
+    #[test]
+    fn loop_length_motion_checks_field_stores_and_does_not_speculate_body_reads() {
+        let mut f = loop_with_length();
+        let field = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+        f.blocks[1].operations[0] = AbstractOperation::StructuralByteSequenceFieldLength {
+            psi_operation: op_id(90),
+            result: AbstractResult {
+                value: val(90),
+                scalar_type: u64_ty(),
+            },
+            source: place(1),
+            path: Vec::new(),
+            field,
+        };
+        let mut changed = f.clone();
+        super::super::loop_lengths::hoist(&mut changed);
+        assert_eq!(changed.blocks[0].operations[1], f.blocks[1].operations[0]);
+
+        let mut via_store = f.clone();
+        via_store.blocks[2].operations.insert(
+            0,
+            AbstractOperation::StructuralByteViewFieldStore {
+                psi_operation: op_id(91),
+                destination: place(3),
+                path: Vec::new(),
+                field: Some(field),
+                source: place(2),
+                predicate_obligation: None,
+            },
+        );
+        let length = f.blocks[1].operations.remove(0);
+        let AbstractOperation::IntegerLessThan { right, .. } = &mut f.blocks[1].operations[0]
+        else {
+            unreachable!()
+        };
+        *right = val(1);
+        f.blocks[2].operations.insert(0, length);
+        for mut function in [via_store, f] {
+            let expected = function.clone();
+            super::super::loop_lengths::hoist(&mut function);
+            assert_eq!(function, expected);
         }
     }
 
