@@ -152,19 +152,35 @@ impl StagedOptimizedRelocationFreeObjectContainer {
         &self,
         placed: &PlacedFunctionText,
     ) -> Result<(), RelocationFreeObjectContainerError> {
+        if self.publication.contracts.needs_installed_branch_checks()
+            != placed.placed_body().has_installed_branch_checks()
+        {
+            return Err(RelocationFreeObjectContainerError::PublicationMismatch);
+        }
+        let placed_text = placed.shared_text_section();
+        if !Arc::ptr_eq(&self.publication.text, &placed_text)
+            && self.publication.text != placed_text
+        {
+            return Err(RelocationFreeObjectContainerError::PublicationMismatch);
+        }
+        let placed_activations = placed.shared_fixed_activations();
+        if !Arc::ptr_eq(&self.publication.fixed_activations, &placed_activations)
+            && self.publication.fixed_activations != placed_activations
+        {
+            return Err(RelocationFreeObjectContainerError::PublicationMismatch);
+        }
+        if !Arc::ptr_eq(&self.publication.contracts, &placed.contracts().body)
+            && self.publication.contracts != placed.contracts().body
+        {
+            return Err(RelocationFreeObjectContainerError::PublicationMismatch);
+        }
         let encoded = placed.encoding_subject();
         let bound = self
             .publication
             .contracts
             .encoding_subject(encoded.frame.clone())
             .map_err(|_| RelocationFreeObjectContainerError::PublicationMismatch)?;
-        if bound != encoded
-            || self.publication.contracts.needs_installed_branch_checks()
-                != placed.placed_body().has_installed_branch_checks()
-            || self.publication.contracts != placed.contracts().body
-            || self.publication.text != placed.shared_text_section()
-            || self.publication.fixed_activations != placed.shared_fixed_activations()
-        {
+        if bound != encoded {
             return Err(RelocationFreeObjectContainerError::PublicationMismatch);
         }
         Ok(())
@@ -194,7 +210,7 @@ impl StagedOptimizedRelocationFreeObjectContainer {
 /// The complete current records needed to interpret an object's placed code.
 /// Construction is restricted to the object producer; independent admission
 /// compares these records with the explicitly retained originals.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct ObjectPublication {
     contracts: Arc<physical_program::BoundBodyContracts>,
     object: Arc<RelocationFreeObjectPlan>,
@@ -202,6 +218,23 @@ pub struct ObjectPublication {
     native_layouts: Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError>,
     body: Arc<PlacedBodyEvidence>,
     fixed_activations: Arc<[encoded_body::entries::IssuedFixedActivationCall]>,
+}
+
+impl PartialEq for ObjectPublication {
+    fn eq(&self, other: &Self) -> bool {
+        (Arc::ptr_eq(&self.object, &other.object) || *self.object == *other.object)
+            && (Arc::ptr_eq(&self.text, &other.text) || *self.text == *other.text)
+            && (Arc::ptr_eq(&self.fixed_activations, &other.fixed_activations)
+                || *self.fixed_activations == *other.fixed_activations)
+            && (Arc::ptr_eq(&self.contracts, &other.contracts)
+                || *self.contracts == *other.contracts)
+            && (Arc::ptr_eq(&self.body, &other.body) || *self.body == *other.body)
+            && match (&self.native_layouts, &other.native_layouts) {
+                (Ok(left), Ok(right)) => Arc::ptr_eq(left, right) || *left == *right,
+                (Err(left), Err(right)) => left == right,
+                _ => false,
+            }
+    }
 }
 
 impl ObjectPublication {

@@ -65,10 +65,17 @@ pub fn private_function_symbol_name(identity: MachineFunctionIdentity) -> Option
 }
 
 pub fn normalized_foreign_import_symbol_name(locator: &NormalizedForeignLocator) -> String {
-    format!(
-        "__omega_foreign_import_{:016x}",
-        locator.non_authoritative_compatibility_fingerprint()
-    )
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    const PREFIX: &[u8; 23] = b"__omega_foreign_import_";
+    let mut buf = [0u8; 39];
+    buf[..23].copy_from_slice(PREFIX);
+    let fingerprint = locator.non_authoritative_compatibility_fingerprint();
+    for index in 0..8 {
+        let byte = (fingerprint >> ((7 - index) * 8)) as u8;
+        buf[23 + index * 2] = HEX[(byte >> 4) as usize];
+        buf[23 + index * 2 + 1] = HEX[(byte & 0x0f) as usize];
+    }
+    String::from_utf8(buf.to_vec()).expect("ASCII hex symbol name")
 }
 
 pub fn normalized_import_symbol_name(locator: target::NormalizedImportLocatorRef<'_>) -> String {

@@ -1,5 +1,7 @@
 use sections.omg as sec;
 use foreign_calls.omg as fc;
+use entries.omg as ent;
+use publication.omg as pubmod;
 
 public trait PublishedObjectTests {
     machine run()
@@ -244,4 +246,76 @@ public machine test_foreign_field_resolution_and_residence_collision()
     ];
     require_true(|sec|::can_declare_image_residence_symbol(@ok_names[..], @pool[..]));
     require_true(!|sec|::can_declare_image_residence_symbol(@bad_names[..], @pool[..]));
+}
+
+public machine test_entries_and_publication_placement_checks()
+    satisfies PublishedObjectTests::run
+    crashes? Trap
+    terminates?
+{
+    let reloc: |sec|::BridgeCallRelocation = |sec|::BridgeCallRelocation { offset: 16u64, kind: 5u8 };
+    let bridge: |ent|::NativeBridgeObjectHeader = |ent|::native_bridge_issue(10u64, reloc);
+    let transport: |ent|::CallableEntryTransport = |ent|::callable_entry_transport_issue(20u64, true, bridge);
+    let priv_entry: |ent|::PrivateEntryObject = |ent|::private_entry_issue(true, 99u64, transport);
+    require_true(priv_entry.identity_valid && priv_entry.identity_hash == 99u64 && priv_entry.transport.has_bridge);
+    require_true(|ent|::bridge_call_relocation_eq(priv_entry.transport.bridge.relocation, reloc));
+
+    let hosted_ok: |ent|::HostedProgramObjectHeader = |ent|::HostedProgramObjectHeader {
+        context_handle: 1u64,
+        entry_handle: 2u64,
+        imports_handle: 3u64,
+        fixup_count: 2u64,
+        relocation_count: 2u64
+    };
+    let hosted_bad: |ent|::HostedProgramObjectHeader = |ent|::HostedProgramObjectHeader {
+        context_handle: 1u64,
+        entry_handle: 2u64,
+        imports_handle: 3u64,
+        fixup_count: 2u64,
+        relocation_count: 1u64
+    };
+    require_true(|ent|::hosted_program_relocations_aligned(@hosted_ok));
+    require_true(!|ent|::hosted_program_relocations_aligned(@hosted_bad));
+
+    let pub_a: |pubmod|::ObjectPublicationView = |pubmod|::ObjectPublicationView {
+        contracts_handle: 100u64,
+        object_handle: 200u64,
+        text_handle: 300u64,
+        native_layouts_ok: true,
+        native_layouts_handle: 400u64,
+        body_handle: 500u64,
+        fixed_activations_handle: 600u64,
+        needs_installed_branch_checks: true
+    };
+    mutable pub_b: |pubmod|::ObjectPublicationView = pub_a;
+    require_true(|pubmod|::object_publication_same_issuance(@pub_a, @pub_b));
+    require_true(|pubmod|::object_publication_same_text(@pub_a, @pub_b, false, false));
+    require_true(|pubmod|::object_publication_eq(@pub_a, @pub_b));
+    pub_b.text_handle = 301u64;
+    require_true(!|pubmod|::object_publication_same_text(@pub_a, @pub_b, false, false));
+    require_true(|pubmod|::object_publication_same_text(@pub_a, @pub_b, true, false));
+
+    let container: |pubmod|::StagedObjectContainerView = |pubmod|::StagedObjectContainerView {
+        sections_handle: 700u64,
+        publication: pub_a,
+        source_handle: 800u64,
+        frame_application_handle: 900u64
+    };
+    let issued: |pubmod|::PublishedFunctionObjectView = |pubmod|::staged_container_published_object(@container);
+    require_true(!issued.has_replay && issued.sections_handle == 700u64 && |pubmod|::object_publication_eq(@issued.publication, @pub_a));
+
+    let placed_ok: |pubmod|::PlacedFunctionTextView = |pubmod|::PlacedFunctionTextView {
+        encoding_subject_hash: 777u64,
+        has_installed_branch_checks: true,
+        contracts_handle: 100u64,
+        text_handle: 300u64,
+        fixed_activations_handle: 600u64
+    };
+    require_true(|pubmod|::verify_placement(@container, @placed_ok, true, 777u64, false, false, false) == |pubmod|::CONTAINER_OK);
+    // Subject mismatch, branch-check flag mismatch, and text mismatch must all fail closed.
+    require_true(|pubmod|::verify_placement(@container, @placed_ok, true, 778u64, false, false, false) == |pubmod|::CONTAINER_ERR_PUBLICATION_MISMATCH);
+    require_true(|pubmod|::verify_placement(@container, @placed_ok, false, 777u64, false, false, false) == |pubmod|::CONTAINER_ERR_PUBLICATION_MISMATCH);
+    mutable placed_bad_branch: |pubmod|::PlacedFunctionTextView = placed_ok;
+    placed_bad_branch.has_installed_branch_checks = false;
+    require_true(|pubmod|::verify_placement(@container, @placed_bad_branch, true, 777u64, false, false, false) == |pubmod|::CONTAINER_ERR_PUBLICATION_MISMATCH);
 }
