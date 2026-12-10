@@ -1,0 +1,8 @@
+use boundary_access_permissions_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_boundary_access_permissions" };
+    _ = builder.tests.group::<|tests|::BoundaryAccessPermissionsTests::run>();
+}

@@ -1,0 +1,184 @@
+use boundary_access_rules.omg as bar;
+use operation_permission_checks.omg as opc;
+
+public trait BoundaryAccessPermissionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_non_address_scalar_and_inline_data()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|bar|::non_address_scalar(0u64));
+    assert_true(|bar|::non_address_scalar(1u64));
+    assert_true(|bar|::non_address_scalar(2u64));
+    assert_true(!|bar|::non_address_scalar(3u64));
+    assert_true(!|bar|::non_address_scalar(4u64));
+
+    mutable decls: [|bar|::InlineTypeDecl; 5];
+    // 1 = NonAddressScalar
+    decls[0u64] = |bar|::InlineTypeDecl {
+        type_id: 1u64,
+        has_erased_lifetimes: false,
+        shape_kind: 0u64,
+        scalar_kind: 2u64,
+        has_custom_storage: false,
+        leaf_fields_inline_ok: true,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    // 2 = FixedArray[1]
+    decls[1u64] = |bar|::InlineTypeDecl {
+        type_id: 2u64,
+        has_erased_lifetimes: false,
+        shape_kind: 3u64,
+        scalar_kind: 0u64,
+        has_custom_storage: false,
+        leaf_fields_inline_ok: true,
+        child_a: 1u64,
+        child_b: 0u64
+    };
+    // 3 = PackedRecord { a: 2 }
+    decls[2u64] = |bar|::InlineTypeDecl {
+        type_id: 3u64,
+        has_erased_lifetimes: false,
+        shape_kind: 4u64,
+        scalar_kind: 0u64,
+        has_custom_storage: false,
+        leaf_fields_inline_ok: true,
+        child_a: 2u64,
+        child_b: 0u64
+    };
+    // 4 = PackedRecord with custom storage (rejected)
+    decls[3u64] = |bar|::InlineTypeDecl {
+        type_id: 4u64,
+        has_erased_lifetimes: false,
+        shape_kind: 4u64,
+        scalar_kind: 0u64,
+        has_custom_storage: true,
+        leaf_fields_inline_ok: true,
+        child_a: 1u64,
+        child_b: 0u64
+    };
+    // 5 = Scalar with erased lifetimes (rejected)
+    decls[4u64] = |bar|::InlineTypeDecl {
+        type_id: 5u64,
+        has_erased_lifetimes: true,
+        shape_kind: 0u64,
+        scalar_kind: 2u64,
+        has_custom_storage: false,
+        leaf_fields_inline_ok: true,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+
+    assert_true(|bar|::inline_data_is_pure(@decls[..], 1u64));
+    assert_true(|bar|::inline_data_is_pure(@decls[..], 3u64));
+    assert_true(!|bar|::inline_data_is_pure(@decls[..], 4u64));
+    assert_true(!|bar|::inline_data_is_pure(@decls[..], 5u64));
+}
+
+public machine test_closed_boundary_arg_access_and_witness_root()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // SharedBorrow of read-only borrowed byte sequence => Read (0) + is_borrowed_byte_view.
+    let c1: |bar|::ClassifiedBoundaryAccess = |bar|::classify_closed_boundary_arg_access(2u64, 2u64, false);
+    assert_true(c1.ok && c1.operation == 0u64 && c1.is_borrowed_byte_view);
+
+    // SharedBorrow of AtomicCell => CompoundMutation (2).
+    let c2: |bar|::ClassifiedBoundaryAccess = |bar|::classify_closed_boundary_arg_access(2u64, 0u64, false);
+    assert_true(c2.ok && c2.operation == 2u64 && (!c2.is_borrowed_byte_view));
+
+    // WriteOnlyBorrow => Write (1).
+    let c3: |bar|::ClassifiedBoundaryAccess = |bar|::classify_closed_boundary_arg_access(3u64, 1u64, false);
+    assert_true(c3.ok && c3.operation == 1u64);
+
+    // Routed bodies binary search range.
+    mutable routed: [|bar|::RoutedBodyRow; 4];
+    routed[0u64] = |bar|::RoutedBodyRow { boundary: 1u64, body: 10u64 };
+    routed[1u64] = |bar|::RoutedBodyRow { boundary: 2u64, body: 20u64 };
+    routed[2u64] = |bar|::RoutedBodyRow { boundary: 2u64, body: 21u64 };
+    routed[3u64] = |bar|::RoutedBodyRow { boundary: 5u64, body: 50u64 };
+    let r2: |bar|::SliceRange = |bar|::routed_bodies_range(@routed[..], 2u64);
+    assert_true(r2.start == 1u64 && r2.end == 3u64);
+
+    // Witness root supply check: moved owned formal with single use at forward call succeeds.
+    mutable ops: [|bar|::WitnessOpRow; 2];
+    ops[0u64] = |bar|::WitnessOpRow {
+        op_id: 1u64,
+        is_move_from_formal: true,
+        result_place: 7u64,
+        result_type_matches: true,
+        uses_root_outside_forward: false
+    };
+    ops[1u64] = |bar|::WitnessOpRow {
+        op_id: 2u64,
+        is_move_from_formal: false,
+        result_place: 8u64,
+        result_type_matches: false,
+        uses_root_outside_forward: true
+    };
+    assert_true(|bar|::witness_supplies_root_check(1u64, true, true, 7u64, true, 7u64, 2u64, @ops[..], false));
+
+    // Extra terminator use refuses witness supply.
+    assert_true(!|bar|::witness_supplies_root_check(1u64, true, true, 7u64, true, 7u64, 2u64, @ops[..], true));
+}
+
+public machine test_policy_requirement_matching_and_entry_routing()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pref: [|opc|::PathSeg; 1];
+    pref[0u64] = |opc|::PathSeg { kind: 0u64, id: 10u64 };
+
+    mutable sel_field: [|opc|::PathSeg; 2];
+    sel_field[0u64] = |opc|::PathSeg { kind: 0u64, id: 10u64 };
+    sel_field[1u64] = |opc|::PathSeg { kind: 0u64, id: 20u64 };
+    let m1: |opc|::PolicyPathMatch = |opc|::match_policy_requirement_path(@pref[..], @sel_field[..], false);
+    assert_true(m1.status == 1u64 && m1.relative_len == 1u64);
+
+    // Referent inside relative suffix returns status 2 (unchecked referent).
+    mutable sel_ref: [|opc|::PathSeg; 2];
+    sel_ref[0u64] = |opc|::PathSeg { kind: 0u64, id: 10u64 };
+    sel_ref[1u64] = |opc|::PathSeg { kind: 1u64, id: 0u64 };
+    let m2: |opc|::PolicyPathMatch = |opc|::match_policy_requirement_path(@pref[..], @sel_ref[..], false);
+    assert_true(m2.status == 2u64);
+
+    // Whole observation (`selected` shorter than `prefix`) matches when `include_contents == true`.
+    let m3: |opc|::PolicyPathMatch = |opc|::match_policy_requirement_path(@sel_field[..], @pref[..], true);
+    assert_true(m3.status == 1u64 && m3.relative_len == 0u64);
+
+    mutable incoming: [u64; 2];
+    incoming[0u64] = 5u64;
+    incoming[1u64] = 15u64;
+    mutable routed: [|bar|::RoutedBodyRow; 1];
+    routed[0u64] = |bar|::RoutedBodyRow { boundary: 77u64, body: 10u64 };
+    let b_found: u64 = |opc|::uncalled_routed_boundary_lookup(10u64, false, false, false, false, true, @incoming[..], @routed[..]);
+    assert_true(b_found == 77u64);
+
+    mutable priv_helpers: [u64; 1];
+    priv_helpers[0u64] = 99u64;
+    // Library module (no entry): non-private body with uncalled routed boundary is NOT a direct entry; without one it IS.
+    assert_true(!|opc|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], b_found));
+    assert_true(|opc|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], 0u64));
+}

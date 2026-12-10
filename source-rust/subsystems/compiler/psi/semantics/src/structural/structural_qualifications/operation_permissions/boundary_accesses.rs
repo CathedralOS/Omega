@@ -31,6 +31,25 @@ fn inline_data(
             terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
         )
     };
+    let Some(root_ty) = types.find(root) else {
+        return false;
+    };
+    if root_ty.has_erased_lifetimes {
+        return false;
+    }
+    match &root_ty.shape {
+        StructuralTypeShape::PrimitiveScalar(scalar) => return numeric(*scalar),
+        StructuralTypeShape::AtomicCell(cell) => return numeric(cell.scalar_type()),
+        StructuralTypeShape::ByteSequence(carrier) => return owned_bytes(*carrier),
+        StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Record {
+            storage: terminal_psi::StructuralRecordStorage::Packed,
+            ..
+        }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. } => {}
+        _ => return false,
+    }
     let mut pending = vec![root];
     let mut visited = arena::IdSet::<StructuralTypeId>::new();
     while let Some(id) = pending.pop() {
@@ -298,22 +317,20 @@ impl Permissions<'_, '_> {
             && bounded_core_reach(&header.published_service_ceiling)
             && bounded_core_reach(&header.fixed_service_reach)
             && !header.service_reach_is_installation_bound;
-        let closed_envelope = |may_wait| {
-            self.module
-                .execution
-                .callables
-                .boundary_envelope(header.id)
-                .is_some_and(|ceiling| {
-                    ceiling.invocations.is_empty()
-                        && (ceiling.service_reach.is_empty()
-                            || (bounded_core_service && bounded_core_reach(&ceiling.service_reach)))
-                        && !ceiling.suspends
-                        && (may_wait || !ceiling.blocks)
-                })
-        };
+        let has_closed_envelope = self
+            .module
+            .execution
+            .callables
+            .boundary_envelope(header.id)
+            .is_some_and(|ceiling| {
+                ceiling.invocations.is_empty()
+                    && (ceiling.service_reach.is_empty()
+                        || (bounded_core_service && bounded_core_reach(&ceiling.service_reach)))
+                    && !ceiling.suspends
+            });
         let types = self.analysis.type_index();
         if declaration.execution != terminal_psi::CheckedBoundaryExecution::Provider
-            || (declaration.source.published_may_block && !closed_envelope(true))
+            || (declaration.source.published_may_block && !has_closed_envelope)
             || declaration.source.published_may_suspend
             || header.attachment.is_some()
             || arguments.len() != header.scalar_parameters.len()
@@ -329,7 +346,7 @@ impl Permissions<'_, '_> {
                 && (!header.published_service_ceiling.is_empty()
                     || !header.fixed_service_reach.is_empty()))
             || (bounded_core_service
-                && (!closed_envelope(true)
+                && (!has_closed_envelope
                     || matches!(&header.result,
                 terminal_psi::BoundaryMachineResult::Scalar(v) if !non_address_scalar(v.scalar_type))))
             || header.service_reach_is_installation_bound
@@ -346,7 +363,7 @@ impl Permissions<'_, '_> {
             || !header.program_local_root_introductions.is_empty()
             || matches!(&header.result, terminal_psi::BoundaryMachineResult::Structural(result)
                 if !result.qualifications.is_empty() || !result.projected_qualifications.is_empty()
-                    || !closed_envelope(true) || type_has_governed_scalar(self.module, result.structural_type) || !inline_data(types, result.structural_type))
+                    || !has_closed_envelope || type_has_governed_scalar(self.module, result.structural_type) || !inline_data(types, result.structural_type))
             || header.structural_parameters.len() != structural_arguments.len()
             || structural_arguments.len() != call.argument_contents.len()
         {
@@ -354,7 +371,7 @@ impl Permissions<'_, '_> {
         }
         let read_only_reaches_none_provider = !bounded_core_service
             && *write_effect == ProviderWriteEffect::None
-            && closed_envelope(true);
+            && has_closed_envelope;
         let mut accesses = Vec::with_capacity(structural_arguments.len());
         for ((formal, actual), query) in header
             .structural_parameters
@@ -411,7 +428,7 @@ impl Permissions<'_, '_> {
                     Some(ByteSequenceAccess::Bytes),
                 ),
                 _ if shared_read_only_value => (false, None),
-                _ if inline_data(types, formal.structural_type) && closed_envelope(true) => (
+                _ if inline_data(types, formal.structural_type) && has_closed_envelope => (
                     crate::shared_mutation_indexed(types, formal.structural_type, &[])
                         != crate::SharedMutation::None,
                     None,
@@ -708,7 +725,9 @@ pub(super) fn routed_provider_bodies(
         }
         routed.extend(bodies.into_iter().map(|body| (header.id, body)));
     }
-    routed.sort_unstable();
+    if routed.len() > 1 {
+        routed.sort_unstable();
+    }
     routed
 }
 
@@ -797,11 +816,6 @@ pub(super) fn witness_supplies_root(
         return false;
     }
     let mut from_formal = false;
-    let mut other_use = false;
-    let mut inspect = |place| {
-        other_use |= place == root;
-        place
-    };
     for block in &entry.blocks {
         for operation in &block.operations {
             if matches!(&operation.result, terminal_psi::OperationResult::Structural(result)
@@ -812,14 +826,71 @@ pub(super) fn witness_supplies_root(
                 from_formal = true;
             }
             if forward.site != semantic_vocabulary::InvocationSite::Operation(operation.id) {
-                operation.kind.clone().map_structural_uses(&mut inspect);
+                let mut other_use = false;
+                operation.kind.clone().map_structural_uses(&mut |place| {
+                    other_use |= place == root;
+                    place
+                });
+                if other_use {
+                    return false;
+                }
             }
         }
         if forward.site
             != semantic_vocabulary::InvocationSite::InvokeNoNormal(block.terminator.edge())
+            && terminator_uses_place(&block.terminator, root)
         {
-            block.terminator.clone().map_structural_uses(&mut inspect);
+            return false;
         }
     }
-    from_formal && !other_use
+    from_formal
+}
+
+fn terminator_uses_place(terminator: &terminal_psi::Terminator, target: PlaceId) -> bool {
+    match terminator {
+        terminal_psi::Terminator::Jump {
+            structural_arguments,
+            ..
+        }
+        | terminal_psi::Terminator::InvokeNoNormal {
+            structural_arguments,
+            ..
+        }
+        | terminal_psi::Terminator::ExternalCompletion {
+            structural_arguments,
+            ..
+        } => structural_arguments
+            .iter()
+            .any(|argument| argument.place == target),
+        terminal_psi::Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => [when_true, when_false].into_iter().any(|edge| {
+            edge.structural_arguments
+                .iter()
+                .any(|argument| argument.place == target)
+        }),
+        terminal_psi::Terminator::StructuralCase { source, cases, .. } => {
+            *source == target
+                || cases.iter().any(|case| {
+                    case.structural_arguments
+                        .iter()
+                        .any(|argument| argument.place == target)
+                })
+        }
+        terminal_psi::Terminator::ReturnStructural { source, .. }
+        | terminal_psi::Terminator::EliminateEmpty { source, .. } => *source == target,
+        terminal_psi::Terminator::PrivilegeExit {
+            restored_registers: Some(argument),
+            ..
+        } => argument.place == target,
+        terminal_psi::Terminator::Return { .. }
+        | terminal_psi::Terminator::ReturnUnit { .. }
+        | terminal_psi::Terminator::Crash { .. }
+        | terminal_psi::Terminator::PrivilegeExit {
+            restored_registers: None,
+            ..
+        } => false,
+    }
 }
