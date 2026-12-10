@@ -55,13 +55,14 @@ pub type ValidatedX86_64SelectedNormalizedForeignCallTemplate =
     Template<X86_64NormalizedForeignCallFixup>;
 pub type X86_64NormalizedForeignCallTemplateError = normalized_foreign_call_plan::Error;
 
-pub fn callback_group_bytes(
-    destination: X86_64CallbackMaterializationDestination,
-) -> Option<Vec<u8>> {
+fn append_callback_group_bytes(
+    group: &mut Vec<u8>,
+    destination: &X86_64CallbackMaterializationDestination,
+) -> Option<()> {
     match destination {
         X86_64CallbackMaterializationDestination::Register(reg) => {
-            let idx = x86_64_machine_register_encoding(reg)?;
-            Some(vec![
+            let idx = x86_64_machine_register_encoding(*reg)?;
+            group.extend_from_slice(&[
                 0x48 | (u8::from(idx >= 8) << 2),
                 0x8d,
                 0x05 | ((idx & 7) << 3),
@@ -69,56 +70,84 @@ pub fn callback_group_bytes(
                 0,
                 0,
                 0,
-            ])
+            ]);
+            Some(())
         }
-        X86_64CallbackMaterializationDestination::OutgoingStack { byte_offset } => {
+        &X86_64CallbackMaterializationDestination::OutgoingStack { byte_offset } => {
             if byte_offset > i32::MAX as u32 {
                 return None;
             }
-            let mut group = vec![0x4c, 0x8d, 0x1d, 0, 0, 0, 0, 0x4c, 0x89];
+            group.extend_from_slice(&[0x4c, 0x8d, 0x1d, 0, 0, 0, 0, 0x4c, 0x89]);
             if byte_offset <= i8::MAX as u32 {
                 group.extend_from_slice(&[0x5c, 0x24, byte_offset as u8]);
             } else {
                 group.extend_from_slice(&[0x9c, 0x24]);
                 group.extend_from_slice(&byte_offset.to_le_bytes());
             }
-            Some(group)
+            Some(())
         }
         X86_64CallbackMaterializationDestination::RecordField {
             root_register,
             placements,
         } => {
-            let mut group = vec![0x4c, 0x8d, 0x1d, 0, 0, 0, 0];
+            if placements.as_slice().is_empty() {
+                return None;
+            }
+            group.extend_from_slice(&[0x4c, 0x8d, 0x1d, 0, 0, 0, 0]);
             for &placement in placements.as_slice() {
                 callback_field::append_fragment(
-                    &mut group,
+                    group,
                     calling_conventions::MachineRegister::X86R11,
-                    root_register,
+                    *root_register,
                     calling_conventions::MachineRegister::X86R10,
                     calling_conventions::MachineRegister::X86Rax,
                     placement,
                 )?;
             }
-            (!placements.as_slice().is_empty()).then_some(group)
+            Some(())
         }
     }
 }
 
-fn callback_fixup(
+#[cfg(test)]
+pub fn callback_group_bytes(
+    destination: X86_64CallbackMaterializationDestination,
+) -> Option<Vec<u8>> {
+    let capacity = match &destination {
+        X86_64CallbackMaterializationDestination::Register(_) => 7,
+        X86_64CallbackMaterializationDestination::OutgoingStack { byte_offset } => {
+            if *byte_offset <= i8::MAX as u32 {
+                12
+            } else {
+                15
+            }
+        }
+        X86_64CallbackMaterializationDestination::RecordField { placements, .. } => {
+            7 + placements.as_slice().len() * 24
+        }
+    };
+    let mut group = Vec::with_capacity(capacity);
+    append_callback_group_bytes(&mut group, &destination)?;
+    Some(group)
+}
+
+fn build_bytes_and_fixup(
     boundary: BoundaryMachineId,
     ordinal: u32,
     destinations: &[X86_64CallbackMaterializationDestination],
     fixed: bool,
-) -> Result<X86_64NormalizedForeignCallFixup, X86_64NormalizedForeignCallTemplateError> {
+) -> Result<(Vec<u8>, X86_64NormalizedForeignCallFixup), X86_64NormalizedForeignCallTemplateError> {
     let bad = X86_64NormalizedForeignCallTemplateError::MalformedTemplate;
     if fixed && !destinations.is_empty() {
         return Err(bad);
     }
+    let mut bytes = Vec::with_capacity(destinations.len() * 12 + 5);
     let mut callbacks = Vec::with_capacity(destinations.len());
     let mut offset = 0u16;
     for destination in destinations {
-        let count = u16::try_from(callback_group_bytes(destination.clone()).ok_or(bad)?.len())
-            .map_err(|_| bad)?;
+        let start = bytes.len();
+        append_callback_group_bytes(&mut bytes, destination).ok_or(bad)?;
+        let count = u16::try_from(bytes.len() - start).map_err(|_| bad)?;
         callbacks.push(X86_64CallbackAddressMaterialization {
             destination: destination.clone(),
             materialization_byte_offset: offset,
@@ -127,9 +156,14 @@ fn callback_fixup(
         });
         offset = offset.checked_add(count).ok_or(bad)?;
     }
-    Ok(X86_64NormalizedForeignCallFixup {
+    bytes.extend_from_slice(&[0xe8, 0, 0, 0, 0]);
+    let fixup = X86_64NormalizedForeignCallFixup {
         kind: X86_64NormalizedForeignCallFixupKind::Relative32FromNextInstructionToNormalizedForeignImportV1,
-        state: if fixed { X86_64NormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1 } else { X86_64NormalizedForeignCallFixupState::UnresolvedImportFieldV1 },
+        state: if fixed {
+            X86_64NormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
+        } else {
+            X86_64NormalizedForeignCallFixupState::UnresolvedImportFieldV1
+        },
         boundary,
         ordinal,
         opcode_byte_offset: offset,
@@ -137,21 +171,74 @@ fn callback_fixup(
         reference_byte_offset: offset.checked_add(5).ok_or(bad)?,
         patch_byte_width: PATCH_WIDTH,
         callbacks,
-    })
+    };
+    Ok((bytes, fixup))
 }
 
-fn build_bytes(
-    destinations: &[X86_64CallbackMaterializationDestination],
-) -> Result<Vec<u8>, X86_64NormalizedForeignCallTemplateError> {
-    let mut bytes = Vec::new();
-    for destination in destinations {
-        bytes.extend_from_slice(
-            &callback_group_bytes(destination.clone())
-                .ok_or(X86_64NormalizedForeignCallTemplateError::MalformedTemplate)?,
-        );
+#[allow(clippy::too_many_arguments)]
+fn admit_and_check_destinations(
+    target: NativeTarget,
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: SelectedInstructionKind,
+    alternative: MachineAlternativeKey,
+    operand_views: &[RegisterViewId],
+    operand_accesses: &[RegisterOperandAccess],
+    effects: &MachineEncodedEffects,
+    callback_destinations: &[X86_64CallbackMaterializationDestination],
+    record: &SelectedNormalizedForeignCall,
+) -> Result<(BoundaryMachineId, u32), X86_64NormalizedForeignCallTemplateError> {
+    let (boundary, ordinal) = normalized_foreign_call_plan::admit(
+        target,
+        physical,
+        kind,
+        alternative,
+        operand_views,
+        operand_accesses,
+        effects,
+        record,
+        |native| x86_64_selected_abi(native).is_ok(),
+        crate::canonical_x86_64_physical_register_model_identity,
+        crate::machine_effects::normalized_foreign_constraint,
+        crate::x86_64_normalized_foreign_call_declaration,
+    )?;
+    if record.call.callbacks.len() != callback_destinations.len() {
+        return Err(X86_64NormalizedForeignCallTemplateError::OperandViewMismatch);
     }
-    bytes.extend_from_slice(&[0xe8, 0, 0, 0, 0]);
-    Ok(bytes)
+    for (cb, expected) in record.call.callbacks.iter().zip(callback_destinations) {
+        let matches = match (
+            &cb.destination,
+            cb.application.placement.locations.as_slice(),
+            expected,
+        ) {
+            (
+                calling_conventions::NativePlace::Parameter(_),
+                [calling_conventions::ValueLocation::Register { register, .. }],
+                X86_64CallbackMaterializationDestination::Register(exp_reg),
+            ) => register == exp_reg,
+            (
+                calling_conventions::NativePlace::Parameter(_),
+                [
+                    calling_conventions::ValueLocation::Stack {
+                        stack_byte_offset, ..
+                    },
+                ],
+                X86_64CallbackMaterializationDestination::OutgoingStack { byte_offset },
+            ) => stack_byte_offset == byte_offset,
+            (
+                calling_conventions::NativePlace::Field { .. },
+                [calling_conventions::ValueLocation::Register { register, .. }],
+                X86_64CallbackMaterializationDestination::RecordField {
+                    root_register,
+                    placements,
+                },
+            ) => register == root_register && cb.field_placements.as_ref() == Some(placements),
+            _ => false,
+        };
+        if !matches {
+            return Err(X86_64NormalizedForeignCallTemplateError::OperandViewMismatch);
+        }
+    }
+    Ok((boundary, ordinal))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -172,14 +259,13 @@ pub fn encode_x86_64_selected_normalized_foreign_call_template(
     let SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal } = kind else {
         return Err(X86_64NormalizedForeignCallTemplateError::InstructionKindMismatch);
     };
-    let bytes = build_bytes(callback_destinations)?;
-    let fixup = callback_fixup(
+    let (bytes, fixup) = build_bytes_and_fixup(
         boundary,
         ordinal,
         callback_destinations,
         record.call.binding.fixed_activation().is_some(),
     )?;
-    validate_x86_64_selected_normalized_foreign_call_template(
+    let _ = admit_and_check_destinations(
         target,
         physical,
         kind,
@@ -187,11 +273,17 @@ pub fn encode_x86_64_selected_normalized_foreign_call_template(
         operand_views,
         operand_accesses,
         effects,
-        &bytes,
-        fixup,
         callback_destinations,
         record,
-    )
+    )?;
+    Ok(Template::new(
+        kind,
+        alternative,
+        operand_views,
+        effects,
+        &bytes,
+        fixup,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -211,7 +303,7 @@ pub fn validate_x86_64_selected_normalized_foreign_call_template(
     ValidatedX86_64SelectedNormalizedForeignCallTemplate,
     X86_64NormalizedForeignCallTemplateError,
 > {
-    let (boundary, ordinal) = normalized_foreign_call_plan::admit(
+    let (boundary, ordinal) = admit_and_check_destinations(
         target,
         physical,
         kind,
@@ -219,63 +311,19 @@ pub fn validate_x86_64_selected_normalized_foreign_call_template(
         operand_views,
         operand_accesses,
         effects,
+        callback_destinations,
         record,
-        |native| x86_64_selected_abi(native).is_ok(),
-        crate::canonical_x86_64_physical_register_model_identity,
-        crate::machine_effects::normalized_foreign_constraint,
-        crate::x86_64_normalized_foreign_call_declaration,
     )?;
-    let destinations = record
-        .call
-        .callbacks
-        .iter()
-        .map(|cb| {
-            match (
-                &cb.destination,
-                cb.application.placement.locations.as_slice(),
-            ) {
-                (
-                    calling_conventions::NativePlace::Parameter(_),
-                    [calling_conventions::ValueLocation::Register { register, .. }],
-                ) => Some(X86_64CallbackMaterializationDestination::Register(
-                    *register,
-                )),
-                (
-                    calling_conventions::NativePlace::Parameter(_),
-                    [
-                        calling_conventions::ValueLocation::Stack {
-                            stack_byte_offset, ..
-                        },
-                    ],
-                ) => Some(X86_64CallbackMaterializationDestination::OutgoingStack {
-                    byte_offset: *stack_byte_offset,
-                }),
-                (
-                    calling_conventions::NativePlace::Field { .. },
-                    [calling_conventions::ValueLocation::Register { register, .. }],
-                ) => Some(X86_64CallbackMaterializationDestination::RecordField {
-                    root_register: *register,
-                    placements: cb.field_placements.clone()?,
-                }),
-                _ => None,
-            }
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or(X86_64NormalizedForeignCallTemplateError::OperandViewMismatch)?;
-    if destinations != callback_destinations {
-        return Err(X86_64NormalizedForeignCallTemplateError::OperandViewMismatch);
-    }
-    if bytes != build_bytes(callback_destinations)? {
+    let (expected_bytes, expected_fixup) = build_bytes_and_fixup(
+        boundary,
+        ordinal,
+        callback_destinations,
+        record.call.binding.fixed_activation().is_some(),
+    )?;
+    if bytes != expected_bytes {
         return Err(X86_64NormalizedForeignCallTemplateError::MalformedTemplate);
     }
-    if fixup
-        != callback_fixup(
-            boundary,
-            ordinal,
-            callback_destinations,
-            record.call.binding.fixed_activation().is_some(),
-        )?
-    {
+    if fixup != expected_fixup {
         return Err(X86_64NormalizedForeignCallTemplateError::FixupMismatch);
     }
     Ok(Template::new(

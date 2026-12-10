@@ -58,14 +58,21 @@ pub fn encode_x86_64_selected_hosted_exit_process_form(
     operands: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let (reg, syscall) = request(target, physical, kind, alternative, operands)?;
-    let mut bytes = vec![
+    let [s0, s1, s2, s3] = syscall.to_le_bytes();
+    let bytes = vec![
         0x40 | ((reg >> 3) << 2),
         0x89,
         0xc7 | ((reg & 7) << 3),
         0xb8,
+        s0,
+        s1,
+        s2,
+        s3,
+        0x0f,
+        0x05,
+        0x0f,
+        0x0b,
     ];
-    bytes.extend(syscall.to_le_bytes());
-    bytes.extend([0x0f, 0x05, 0x0f, 0x0b]);
     finish(target, operands, bytes)
 }
 

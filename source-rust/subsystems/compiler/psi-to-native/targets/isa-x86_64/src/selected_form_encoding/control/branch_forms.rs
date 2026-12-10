@@ -75,7 +75,7 @@ fn request(
     spec: BranchSpec,
     width: Width,
     disp: i64,
-) -> Result<Vec<u8>, Error> {
+) -> Result<([u8; 6], usize), Error> {
     super::super::request_validation::guard_canonical(physical)?;
     if alternative.family != spec.family || alternative.variant >= spec.variants {
         return Err(Error::AlternativeMismatch);
@@ -87,12 +87,11 @@ fn request(
     };
     if near {
         let d = i32::try_from(disp).map_err(|_| Error::BranchDisplacementOutsideI32)?;
-        let mut b = vec![0x0f, 0x80 | spec.cc];
-        b.extend(d.to_le_bytes());
-        Ok(b)
+        let [b0, b1, b2, b3] = d.to_le_bytes();
+        Ok(([0x0f, 0x80 | spec.cc, b0, b1, b2, b3], 6))
     } else {
         let d = i8::try_from(disp).map_err(|_| Error::BranchDisplacementOutsideI8)?;
-        Ok(vec![0x70 | spec.cc, d as u8])
+        Ok(([0x70 | spec.cc, d as u8, 0, 0, 0, 0], 2))
     }
 }
 
@@ -103,9 +102,9 @@ fn encode(
     width: Width,
     disp: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let bytes = request(physical, alternative, spec, width, disp)?;
+    let (buf, len) = request(physical, alternative, spec, width, disp)?;
     Ok(ValidatedX86_64SelectedFormEncoding {
-        bytes,
+        bytes: buf[..len].to_vec(),
         footprint: footprint(spec.kind, alternative, &[]),
     })
 }
@@ -118,9 +117,10 @@ fn validate(
     disp: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let expected = request(physical, alternative, spec, width, disp)?;
-    let prefix_len = expected.len() - if expected.len() == 6 { 4 } else { 1 };
-    if bytes.len() != expected.len() || bytes[..prefix_len] != expected[..prefix_len] {
+    let (buf, len) = request(physical, alternative, spec, width, disp)?;
+    let expected = &buf[..len];
+    let prefix_len = len - if len == 6 { 4 } else { 1 };
+    if bytes.len() != len || bytes[..prefix_len] != expected[..prefix_len] {
         return Err(Error::MalformedEncoding);
     }
     if bytes != expected {

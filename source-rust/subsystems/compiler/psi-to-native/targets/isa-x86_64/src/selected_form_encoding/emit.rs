@@ -124,9 +124,9 @@ pub(crate) fn assemble_labeled_stream<L: Copy + Eq, I: Copy>(
     stream: &[(Option<L>, I)],
     emit: impl Fn(&mut Vec<u8>, I, &mut Vec<(usize, L)>),
 ) -> Result<Vec<u8>, Error> {
-    let mut bytes = Vec::new();
-    let mut labels: Vec<(L, usize)> = Vec::new();
-    let mut patches = Vec::new();
+    let mut bytes = Vec::with_capacity(stream.len() * 6);
+    let mut labels: Vec<(L, usize)> = Vec::with_capacity(stream.len().min(8));
+    let mut patches = Vec::with_capacity(stream.len().min(8));
     for &(label, insn) in stream {
         if let Some(label) = label {
             labels.push((label, bytes.len()));

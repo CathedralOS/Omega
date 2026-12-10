@@ -84,24 +84,35 @@ fn validate_registers(form: AtomicForm, regs: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
+fn append_atomic_load(bytes: &mut Vec<u8>, bits: u16, dst: u8, base: u8) {
+    append_prefixes(bytes, bits, false, false, bits != 32, dst, base);
+    if bits <= 16 {
+        bytes.push(0x0f);
+    }
+    bytes.push(match bits {
+        8 => 0xb6,
+        16 => 0xb7,
+        _ => 0x8b,
+    });
+    append_mem_modrm(bytes, dst, base);
+}
+
 pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
     validate_registers(form, regs)?;
     let bits = bits_of(form.width);
     let base = regs[0];
-    let mut bytes = Vec::new();
+    let capacity = match form.operation {
+        Op::Load => 10,
+        Op::Store => 13,
+        Op::CompareExchange | Op::CompareExchangeOnce => 24,
+        Op::Swap => 14,
+        Op::FetchAdd | Op::FetchSub => 20,
+        Op::FetchAnd | Op::FetchOr | Op::FetchXor => 36,
+    };
+    let mut bytes = Vec::with_capacity(capacity);
     match form.operation {
         Op::Load => {
-            let dst = regs[1];
-            append_prefixes(&mut bytes, bits, false, false, bits != 32, dst, base);
-            if bits <= 16 {
-                bytes.push(0x0f);
-            }
-            bytes.push(match bits {
-                8 => 0xb6,
-                16 => 0xb7,
-                _ => 0x8b,
-            });
-            append_mem_modrm(&mut bytes, dst, base);
+            append_atomic_load(&mut bytes, bits, regs[1], base);
         }
         Op::Store => {
             let src = regs[1];
@@ -139,13 +150,7 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
             append_mem_modrm(&mut bytes, dst, base);
         }
         Op::FetchAnd | Op::FetchOr | Op::FetchXor => {
-            bytes.extend(encode(
-                AtomicForm {
-                    width: form.width,
-                    operation: Op::Load,
-                },
-                &[base, 0],
-            )?);
+            append_atomic_load(&mut bytes, bits, 0, base);
             let retry = bytes.len();
             let (mask, observed) = (regs[1], regs[2]);
             rr64(&mut bytes, 0x89, 0, observed);
