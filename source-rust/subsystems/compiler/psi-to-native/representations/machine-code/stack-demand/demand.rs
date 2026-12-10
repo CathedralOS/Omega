@@ -3,7 +3,7 @@
 
 use function_identity::MachineFunctionIdentity;
 use semantic_vocabulary::MachineId;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use target::NativeTarget;
 use target_vocabulary::CallSiteOwner;
 use terminal_psi::TerminalPsiIdentity;
@@ -33,12 +33,26 @@ pub enum StackDemandError {
 
 type Error = StackDemandError;
 
+#[derive(Clone, Copy)]
+enum VisitState {
+    Unvisited,
+    Active,
+    Done {
+        peak: u64,
+        peak_callee: Option<usize>,
+    },
+}
+
+struct DfsFrame {
+    index: usize,
+    next_call: usize,
+    peak: u64,
+    peak_callee: Option<usize>,
+}
+
 struct Composition {
-    active: Vec<bool>,
-    visited: Vec<bool>,
-    peaks: Vec<Option<u64>>,
-    /// The internal callee whose composed demand set each function's peak.
-    peak_callees: Vec<Option<usize>>,
+    states: Vec<VisitState>,
+    visited_count: usize,
     reports: BTreeSet<provider_stack_contribution::AdmittedStackContributionReportId>,
     commitments: BTreeSet<provider_stack_contribution::SameStackContributionCommitment>,
     hosted: BTreeSet<[u8; 32]>,
@@ -86,19 +100,37 @@ fn derive_physical_stack_demand_unchecked_entry(
         .binary_search_by_key(&entry, |function| function.machine)
         .map_err(|_| Error::EntryFunctionMissing(entry))?;
     let mut composition = Composition {
-        active: vec![false; functions.len()],
-        visited: vec![false; functions.len()],
-        peaks: vec![None; functions.len()],
-        peak_callees: vec![None; functions.len()],
+        states: vec![VisitState::Unvisited; functions.len()],
+        visited_count: 0,
         reports: BTreeSet::new(),
         commitments: BTreeSet::new(),
         hosted: BTreeSet::new(),
         compiler_imports: BTreeSet::new(),
     };
-    let ceiling_bytes = visit(root, &functions, &private_demands, &mut composition)?;
+    let private_index: Option<HashMap<MachineFunctionIdentity, usize>> =
+        if private_demands.len() > 8 {
+            let mut map = HashMap::with_capacity(private_demands.len());
+            for (idx, (identity, _)) in private_demands.iter().enumerate() {
+                map.entry(*identity).or_insert(idx);
+            }
+            Some(map)
+        } else {
+            None
+        };
+    let ceiling_bytes = visit_iterative(
+        root,
+        &functions,
+        &private_demands,
+        private_index.as_ref(),
+        &mut composition,
+    )?;
     let mut peak_path = vec![functions[root].machine];
     let mut current = root;
-    while let Some(callee) = composition.peak_callees[current] {
+    while let VisitState::Done {
+        peak_callee: Some(callee),
+        ..
+    } = composition.states[current]
+    {
         if peak_path.len() > functions.len() {
             return Err(Error::TerminalStackCycle(functions[callee].machine));
         }
@@ -112,11 +144,12 @@ fn derive_physical_stack_demand_unchecked_entry(
     {
         return Err(Error::ConflictingTerminalStackEvidence(entry));
     }
-    let contributing_machines = functions
-        .iter()
-        .enumerate()
-        .filter_map(|(index, function)| composition.visited[index].then_some(function.machine))
-        .collect();
+    let mut contributing_machines = Vec::with_capacity(composition.visited_count);
+    for (index, function) in functions.iter().enumerate() {
+        if !matches!(composition.states[index], VisitState::Unvisited) {
+            contributing_machines.push(function.machine);
+        }
+    }
     Ok(StackDemand {
         psi: program.psi,
         target: program.target,
@@ -133,113 +166,168 @@ fn derive_physical_stack_demand_unchecked_entry(
     })
 }
 
-fn visit(
+fn lookup_private_demand<'a>(
+    private_demands: &'a [(MachineFunctionIdentity, StackDemand)],
+    private_index: Option<&HashMap<MachineFunctionIdentity, usize>>,
+    callback: &MachineFunctionIdentity,
+) -> Option<&'a StackDemand> {
+    if let Some(map) = private_index {
+        map.get(callback).map(|&idx| &private_demands[idx].1)
+    } else {
+        private_demands
+            .iter()
+            .find(|(identity, _)| identity == callback)
+            .map(|(_, demand)| demand)
+    }
+}
+
+fn push_unvisited(
     index: usize,
     functions: &[&PhysicalStackFunction],
-    private_demands: &[(MachineFunctionIdentity, StackDemand)],
     composition: &mut Composition,
-) -> Result<u64, Error> {
+    stack: &mut Vec<DfsFrame>,
+) -> Result<(), Error> {
     let function = functions[index];
     let machine = function.machine;
-    composition.visited[index] = true;
-    if let Some(peak) = composition.peaks[index] {
-        return Ok(peak);
-    }
-    if std::mem::replace(&mut composition.active[index], true) {
-        return Err(Error::TerminalStackCycle(machine));
-    }
-    let mut peak = match function.local {
+    composition.states[index] = VisitState::Active;
+    composition.visited_count += 1;
+    let local_peak = match function.local {
         LocalStackExtent::Finite(bytes) => bytes,
         LocalStackExtent::Conflicting => {
             return Err(Error::ConflictingTerminalStackEvidence(machine));
         }
         LocalStackExtent::Unaccounted => return Err(Error::UnaccountedTerminalStack(machine)),
     };
-    for call in &function.calls {
-        let callee = functions
-            .binary_search_by_key(&call.target, |function| function.machine)
-            .map_err(|_| Error::UnknownInternalCallTarget {
-                caller: machine,
-                target: call.target,
-            })?;
-        let callee_peak = visit(callee, functions, private_demands, composition)?;
-        let composed = u64::from(call.caller_live_bytes)
-            .checked_add(callee_peak)
-            .ok_or(Error::TerminalStackCompositionOverflow {
-                caller: machine,
-                owner: call.owner,
-            })?;
-        if composed > peak {
-            peak = composed;
-            composition.peak_callees[index] = Some(callee);
-        }
-    }
-    for call in &function.foreign_calls {
-        let foreign_bytes = match &call.extent {
-            ForeignStackExtent::FixedActivation { caller_bytes } => {
-                caller_bytes.ok_or(Error::UnaccountedTerminalStack(machine))?
-            }
-            ForeignStackExtent::Admitted(contribution) => {
-                composition.reports.insert(contribution.report_identity());
-                composition.commitments.insert(contribution.commitment());
-                composition
-                    .hosted
-                    .extend(contribution.hosted_foreign_frames());
-                contribution.bytes()
-            }
-            ForeignStackExtent::NativeBinding { bytes, commitment } => {
-                composition.commitments.insert(*commitment);
-                bytes.get()
-            }
-            extent => {
-                if let ForeignStackExtent::CompilerImport(import) = extent {
-                    composition.compiler_imports.insert(*import);
+    stack.push(DfsFrame {
+        index,
+        next_call: 0,
+        peak: local_peak,
+        peak_callee: None,
+    });
+    Ok(())
+}
+
+fn visit_iterative(
+    root: usize,
+    functions: &[&PhysicalStackFunction],
+    private_demands: &[(MachineFunctionIdentity, StackDemand)],
+    private_index: Option<&HashMap<MachineFunctionIdentity, usize>>,
+    composition: &mut Composition,
+) -> Result<u64, Error> {
+    let mut stack = Vec::with_capacity(functions.len().min(64));
+    push_unvisited(root, functions, composition, &mut stack)?;
+
+    while let Some(frame) = stack.last_mut() {
+        let index = frame.index;
+        let function = functions[index];
+        let machine = function.machine;
+        if let Some(call) = function.calls.get(frame.next_call) {
+            let callee = functions
+                .binary_search_by_key(&call.target, |function| function.machine)
+                .map_err(|_| Error::UnknownInternalCallTarget {
+                    caller: machine,
+                    target: call.target,
+                })?;
+            match composition.states[callee] {
+                VisitState::Done {
+                    peak: callee_peak, ..
+                } => {
+                    let composed = u64::from(call.caller_live_bytes)
+                        .checked_add(callee_peak)
+                        .ok_or(Error::TerminalStackCompositionOverflow {
+                            caller: machine,
+                            owner: call.owner,
+                        })?;
+                    if composed > frame.peak {
+                        frame.peak = composed;
+                        frame.peak_callee = Some(callee);
+                    }
+                    frame.next_call += 1;
                 }
-                if let ForeignStackExtent::Hosted { receipt } = extent {
+                VisitState::Active => {
+                    return Err(Error::TerminalStackCycle(functions[callee].machine));
+                }
+                VisitState::Unvisited => {
+                    push_unvisited(callee, functions, composition, &mut stack)?;
+                }
+            }
+            continue;
+        }
+
+        let mut frame = stack.pop().expect("active frame");
+        for call in &function.foreign_calls {
+            let foreign_bytes = match &call.extent {
+                ForeignStackExtent::FixedActivation { caller_bytes } => {
+                    caller_bytes.ok_or(Error::UnaccountedTerminalStack(machine))?
+                }
+                ForeignStackExtent::Admitted(contribution) => {
+                    composition.reports.insert(contribution.report_identity());
+                    composition.commitments.insert(contribution.commitment());
                     composition
                         .hosted
-                        .insert(receipt.ok_or(Error::InvalidPrivateFunctionIdentity)?);
+                        .extend(contribution.hosted_foreign_frames());
+                    contribution.bytes()
                 }
-                if u64::from(call.caller_live_bytes) > peak {
-                    peak = u64::from(call.caller_live_bytes);
-                    composition.peak_callees[index] = None;
+                ForeignStackExtent::NativeBinding { bytes, commitment } => {
+                    composition.commitments.insert(*commitment);
+                    bytes.get()
                 }
-                continue;
+                extent => {
+                    if let ForeignStackExtent::CompilerImport(import) = extent {
+                        composition.compiler_imports.insert(*import);
+                    }
+                    if let ForeignStackExtent::Hosted { receipt } = extent {
+                        composition
+                            .hosted
+                            .insert(receipt.ok_or(Error::InvalidPrivateFunctionIdentity)?);
+                    }
+                    if u64::from(call.caller_live_bytes) > frame.peak {
+                        frame.peak = u64::from(call.caller_live_bytes);
+                        frame.peak_callee = None;
+                    }
+                    continue;
+                }
+            };
+            let mut callback_peak = 0;
+            for callback in &call.invoked_callbacks {
+                let demand = lookup_private_demand(private_demands, private_index, callback)
+                    .ok_or(Error::InvalidPrivateFunctionIdentity)?;
+                composition
+                    .reports
+                    .extend(&demand.admitted_contribution_report_identities);
+                composition
+                    .commitments
+                    .extend(&demand.admitted_contribution_commitments);
+                composition.hosted.extend(&demand.hosted_native_bindings);
+                composition
+                    .compiler_imports
+                    .extend(&demand.compiler_imports);
+                callback_peak = callback_peak.max(demand.ceiling_bytes);
             }
-        };
-        let mut callback_peak = 0;
-        for callback in &call.invoked_callbacks {
-            let (_, demand) = private_demands
-                .iter()
-                .find(|(identity, _)| identity == callback)
-                .ok_or(Error::InvalidPrivateFunctionIdentity)?;
-            composition
-                .reports
-                .extend(&demand.admitted_contribution_report_identities);
-            composition
-                .commitments
-                .extend(&demand.admitted_contribution_commitments);
-            composition.hosted.extend(&demand.hosted_native_bindings);
-            composition
-                .compiler_imports
-                .extend(&demand.compiler_imports);
-            callback_peak = callback_peak.max(demand.ceiling_bytes);
+            let composed = u64::from(call.caller_live_bytes)
+                .checked_add(foreign_bytes)
+                .and_then(|bytes| bytes.checked_add(callback_peak))
+                .ok_or(Error::TerminalStackCompositionOverflow {
+                    caller: machine,
+                    owner: call.owner,
+                })?;
+            if composed > frame.peak {
+                frame.peak = composed;
+                frame.peak_callee = None;
+            }
         }
-        let composed = u64::from(call.caller_live_bytes)
-            .checked_add(foreign_bytes)
-            .and_then(|bytes| bytes.checked_add(callback_peak))
-            .ok_or(Error::TerminalStackCompositionOverflow {
-                caller: machine,
-                owner: call.owner,
-            })?;
-        if composed > peak {
-            peak = composed;
-            composition.peak_callees[index] = None;
+        composition.states[index] = VisitState::Done {
+            peak: frame.peak,
+            peak_callee: frame.peak_callee,
+        };
+    }
+
+    match composition.states[root] {
+        VisitState::Done { peak, .. } => Ok(peak),
+        VisitState::Unvisited | VisitState::Active => {
+            unreachable!("root frame completed before DFS exited")
         }
     }
-    composition.active[index] = false;
-    composition.peaks[index] = Some(peak);
-    Ok(peak)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
