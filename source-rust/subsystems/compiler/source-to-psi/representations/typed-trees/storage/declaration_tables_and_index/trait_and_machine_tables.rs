@@ -678,7 +678,7 @@ impl TypedTrees {
         mut scope_parent: impl FnMut(SymbolHandle) -> SymbolHandle,
     ) -> Option<data::MachineParameterContractView<'program>> {
         let mut parameters = self.machine_type_parameters(machine);
-        let mut nearer_names = std::collections::BTreeSet::new();
+        let mut nearer_names: Vec<&'program str> = Vec::new();
         let mut enclosing = machine.symbol;
         let mut visited = Vec::new();
         loop {
@@ -686,7 +686,7 @@ impl TypedTrees {
                 .iter()
                 .find(|parameter| parameter.symbol == symbol)
             {
-                if nearer_names.contains(parameter.name.as_str()) {
+                if nearer_names.contains(&parameter.name.as_str()) {
                     return None;
                 }
                 return match &parameter.kind {

@@ -1019,7 +1019,7 @@ fn prepare_boundary_requirements(
     author: SymbolHandle,
 ) -> Formed<()> {
     let mut pending = vec![root.clone()];
-    let mut visited = std::collections::BTreeSet::new();
+    let mut visited = Vec::new();
     while let Some(environment) = pending.pop() {
         let scope = environment.scope(program).ok_or(unserved(
             "selected service lost its complete trait application",
@@ -1027,8 +1027,9 @@ fn prepare_boundary_requirements(
         let identity = scope.application_identity(program).ok_or(unserved(
             "selected service has no canonical trait application",
         ))?;
-        if !visited.insert(identity) {
-            continue;
+        match visited.binary_search(&identity) {
+            Ok(_) => continue,
+            Err(slot) => visited.insert(slot, identity),
         }
         let requirements = program
             .trait_machine_signatures(scope.declaration)

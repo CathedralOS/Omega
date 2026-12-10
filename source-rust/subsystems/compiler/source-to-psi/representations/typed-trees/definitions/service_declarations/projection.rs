@@ -1321,13 +1321,13 @@ fn service_reach_names<'program>(
     receiver: Option<&AppliedTraitScope<'program>>,
     row: semantic_vocabulary::ServiceReachRowId,
 ) -> Result<Vec<String>, &'static str> {
-    let mut names = std::collections::BTreeSet::new();
+    let mut names = Vec::new();
     for &id in program.service_reach_rows.services(row) {
         program
             .service_effect_scope(id, receiver)?
             .try_visit(program, &mut |parent| {
                 if parent.declaration.is_boundary {
-                    names.insert(
+                    names.push(
                         service_surface_name(program, parent)
                             .ok_or("effect has no exact service identity")?,
                     );
@@ -1335,7 +1335,9 @@ fn service_reach_names<'program>(
                 Ok(())
             })?;
     }
-    Ok(names.into_iter().collect())
+    names.sort_unstable();
+    names.dedup();
+    Ok(names)
 }
 
 fn synchronous_invocations<'program>(

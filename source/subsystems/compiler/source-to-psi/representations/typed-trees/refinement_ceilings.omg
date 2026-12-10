@@ -1,0 +1,221 @@
+/*
+Representations/typed-trees/refinement_ceilings.omg:
+1:1 Omega port of `refinement_service_keys` and `check_refined_service_ceilings` from
+`source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/trait_definition/applications/refinement_views.rs`.
+Collects boundary service `TypeIdentityId`s into a sorted deduped flat set
+(zero BTreeSet<String>) and checks narrowed-subset-of-wider in O(N + M).
+*/
+
+public const RC_OK: u8 = 0u8;
+public const RC_ERR_OUTSIDE_CEILING: u8 = 1u8;
+public const RC_ERR_LOST_IDENTITY: u8 = 2u8;
+public const RC_ERR_OVERFLOW: u8 = 3u8;
+
+public const RC_INVALID_ID: u32 = 4294967295u32;
+public const RC_MAX_KEYS: u64 = 64u64;
+
+public data ServiceKeyEvent [copy] {
+    is_boundary: bool;
+    identity_id: u32;
+}
+
+public data SortedIdentitySet [copy] {
+    keys: [u32; 64];
+    len: u64;
+}
+
+public machine rc_set_reset(
+    set: @mutable SortedIdentitySet
+)
+    reaches none
+    terminates?
+{
+    set.len = 0u64;
+}
+
+machine rc_lower_bound(
+    set: @SortedIdentitySet,
+    lo: u64,
+    hi: u64,
+    target: u32
+) -> u64
+    requires lo <= hi && hi <= RC_MAX_KEYS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition set.keys[mid] < target {
+                true -> rc_lower_bound(set, mid + 1u64, hi, target),
+                _ -> rc_lower_bound(set, lo, mid, target)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine rc_shift_right(
+    set: @mutable SortedIdentitySet,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < RC_MAX_KEYS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            set.keys[cur] = set.keys[cur - 1u64];
+            rc_shift_right(set, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine rc_set_insert(
+    set: @mutable SortedIdentitySet,
+    key: u32
+) -> u8
+    reaches none
+    terminates?
+{
+    let len: u64 = set.len;
+    transition len <= RC_MAX_KEYS {
+        true -> {
+            let pos: u64 = rc_lower_bound(set, 0u64, len, key);
+            transition pos < len {
+                true -> {
+                    transition set.keys[pos] == key {
+                        true -> RC_OK,
+                        _ -> {
+                            transition len < RC_MAX_KEYS {
+                                true -> {
+                                    rc_shift_right(set, pos, len);
+                                    set.keys[pos] = key;
+                                    set.len = len + 1u64;
+                                    RC_OK
+                                },
+                                _ -> RC_ERR_OVERFLOW
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition len < RC_MAX_KEYS && pos <= len {
+                        true -> {
+                            rc_shift_right(set, pos, len);
+                            set.keys[pos] = key;
+                            set.len = len + 1u64;
+                            RC_OK
+                        },
+                        _ -> RC_ERR_OVERFLOW
+                    }
+                }
+            }
+        },
+        _ -> RC_ERR_OVERFLOW
+    }
+}
+
+machine rc_collect_loop(
+    events: @[ServiceKeyEvent],
+    set: @mutable SortedIdentitySet,
+    i: u64
+) -> u8
+    requires i <= events.length
+    reaches none
+    terminates?
+{
+    transition i < events.length {
+        true -> {
+            let ev: ServiceKeyEvent = events[i];
+            transition ev.is_boundary {
+                true -> {
+                    transition ev.identity_id == RC_INVALID_ID {
+                        true -> RC_ERR_LOST_IDENTITY,
+                        _ -> {
+                            let st: u8 = rc_set_insert(set, ev.identity_id);
+                            transition st != RC_OK {
+                                true -> st,
+                                _ -> rc_collect_loop(events, set, i + 1u64)
+                            }
+                        }
+                    }
+                },
+                _ -> rc_collect_loop(events, set, i + 1u64)
+            }
+        },
+        _ -> RC_OK
+    }
+}
+
+public machine rc_collect_service_keys(
+    events: @[ServiceKeyEvent],
+    set: @mutable SortedIdentitySet
+) -> u8
+    reaches none
+    terminates?
+{
+    rc_set_reset(set);
+    rc_collect_loop(events, set, 0u64)
+}
+
+// O(N + M) sorted two-pointer subset check: returns true iff every key in `narrowed`
+// is present in `wider`.
+machine rc_subset_merge(
+    narrowed: @SortedIdentitySet,
+    wider: @SortedIdentitySet,
+    ni: u64,
+    nlen: u64,
+    wi: u64,
+    wlen: u64
+) -> bool
+    requires nlen <= RC_MAX_KEYS && wlen <= RC_MAX_KEYS && ni <= nlen && wi <= wlen
+    reaches none
+    terminates?
+{
+    transition ni == nlen {
+        true -> true,
+        _ -> {
+            transition wi == wlen {
+                true -> false,
+                _ -> {
+                    let nk: u32 = narrowed.keys[ni];
+                    let wk: u32 = wider.keys[wi];
+                    transition nk == wk {
+                        true -> rc_subset_merge(narrowed, wider, ni + 1u64, nlen, wi + 1u64, wlen),
+                        _ -> {
+                            transition wk < nk {
+                                true -> rc_subset_merge(narrowed, wider, ni, nlen, wi + 1u64, wlen),
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rc_check_ceiling_subset(
+    narrowed: @SortedIdentitySet,
+    wider: @SortedIdentitySet
+) -> u8
+    reaches none
+    terminates?
+{
+    let nlen: u64 = narrowed.len;
+    let wlen: u64 = wider.len;
+    transition nlen <= RC_MAX_KEYS && wlen <= RC_MAX_KEYS {
+        true -> {
+            transition rc_subset_merge(narrowed, wider, 0u64, nlen, 0u64, wlen) {
+                true -> RC_OK,
+                _ -> RC_ERR_OUTSIDE_CEILING
+            }
+        },
+        _ -> RC_ERR_OVERFLOW
+    }
+}

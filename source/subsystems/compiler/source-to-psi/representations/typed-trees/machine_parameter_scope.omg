@@ -1,0 +1,229 @@
+/*
+Representations/typed-trees/machine_parameter_scope.omg:
+1:1 Omega port of `machine_parameter_contract_in_with_scope_parents` from
+`source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/declaration_tables_and_index/trait_and_machine_tables.rs`.
+Walks enclosing machine/conformance lexical scopes using flat `nearer_names`
+and `visited` arrays (zero BTreeSet) with shadowing and cycle refusal.
+*/
+
+public const MPS_INVALID_SYM: u32 = 4294967295u32;
+public const MPS_MAX_SCOPES: u64 = 64u64;
+public const MPS_MAX_PARAMS: u64 = 128u64;
+
+public data ScopeParamRow [copy] {
+    symbol: u32;
+    name_id: u32;
+    is_machine_kind: bool;
+    contract_id: u32;
+}
+
+public data LexicalScopeRow [copy] {
+    scope_symbol: u32;
+    parent_symbol: u32;
+    params_start: u32;
+    params_len: u32;
+}
+
+public data MachineScopeGraph [copy] {
+    scopes: [LexicalScopeRow; 64];
+    scopes_len: u64;
+    params: [ScopeParamRow; 128];
+    params_len: u64;
+}
+
+public data MachineScopeScratch [copy] {
+    nearer_names: [u32; 128];
+    nearer_len: u64;
+    visited: [u32; 64];
+    visited_len: u64;
+}
+
+public data MachineContractLookup [copy] {
+    found: bool;
+    contract_id: u32;
+}
+
+machine mps_find_scope(
+    graph: @MachineScopeGraph,
+    scope_sym: u32,
+    i: u64,
+    n: u64
+) -> u64
+    requires n <= MPS_MAX_SCOPES && i <= n
+    ensures result <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            transition graph.scopes[i].scope_symbol == scope_sym {
+                true -> i,
+                _ -> mps_find_scope(graph, scope_sym, i + 1u64, n)
+            }
+        },
+        _ -> n
+    }
+}
+
+machine mps_contains_u32(
+    items: @[u32],
+    target: u32,
+    i: u64,
+    n: u64
+) -> bool
+    requires n <= items.length && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            transition items[i] == target {
+                true -> true,
+                _ -> mps_contains_u32(items, target, i + 1u64, n)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine mps_find_param_in_slice(
+    graph: @MachineScopeGraph,
+    target_sym: u32,
+    i: u64,
+    end: u64
+) -> u64
+    requires i <= end && end <= MPS_MAX_PARAMS
+    ensures result >= i, result <= end
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            transition graph.params[i].symbol == target_sym {
+                true -> i,
+                _ -> mps_find_param_in_slice(graph, target_sym, i + 1u64, end)
+            }
+        },
+        _ -> end
+    }
+}
+
+machine mps_extend_nearer(
+    graph: @MachineScopeGraph,
+    scratch: @mutable MachineScopeScratch,
+    i: u64,
+    end: u64
+)
+    requires i <= end && end <= MPS_MAX_PARAMS
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let nlen: u64 = scratch.nearer_len;
+            let name_id: u32 = graph.params[i].name_id;
+            transition nlen < MPS_MAX_PARAMS {
+                true -> {
+                    transition mps_contains_u32(@scratch.nearer_names[..], name_id, 0u64, nlen) {
+                        true -> mps_extend_nearer(graph, scratch, i + 1u64, end),
+                        _ -> {
+                            scratch.nearer_names[nlen] = name_id;
+                            scratch.nearer_len = nlen + 1u64;
+                            mps_extend_nearer(graph, scratch, i + 1u64, end)
+                        }
+                    }
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mps_walk_scopes(
+    graph: @MachineScopeGraph,
+    scratch: @mutable MachineScopeScratch,
+    cur_scope_sym: u32,
+    target_sym: u32,
+    fuel: u64
+) -> MachineContractLookup
+    reaches none
+    terminates?
+{
+    let slen: u64 = graph.scopes_len;
+    let plen: u64 = graph.params_len;
+    transition fuel > 0u64 && slen <= MPS_MAX_SCOPES && plen <= MPS_MAX_PARAMS {
+        true -> {
+            let s_idx: u64 = mps_find_scope(graph, cur_scope_sym, 0u64, slen);
+            transition s_idx == slen {
+                true -> MachineContractLookup { found: false, contract_id: 0u32 },
+                _ -> {
+                    let row: LexicalScopeRow = graph.scopes[s_idx];
+                    let p_start: u64 = row.params_start as u64;
+                    let p_end: u64 = p_start + (row.params_len as u64);
+                    transition p_start <= p_end && p_end <= plen {
+                        true -> {
+                            let hit: u64 = mps_find_param_in_slice(graph, target_sym, p_start, p_end);
+                            transition hit < p_end && hit < MPS_MAX_PARAMS {
+                                true -> {
+                                    let param: ScopeParamRow = graph.params[hit];
+                                    let nlen: u64 = scratch.nearer_len;
+                                    transition nlen <= MPS_MAX_PARAMS {
+                                        true -> {
+                                            transition mps_contains_u32(@scratch.nearer_names[..], param.name_id, 0u64, nlen) {
+                                                true -> MachineContractLookup { found: false, contract_id: 0u32 },
+                                                _ -> {
+                                                    transition param.is_machine_kind {
+                                                        true -> MachineContractLookup { found: true, contract_id: param.contract_id },
+                                                        _ -> MachineContractLookup { found: false, contract_id: 0u32 }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> MachineContractLookup { found: false, contract_id: 0u32 }
+                                    }
+                                },
+                                _ -> {
+                                    mps_extend_nearer(graph, scratch, p_start, p_end);
+                                    let next_sym: u32 = row.parent_symbol;
+                                    let vlen: u64 = scratch.visited_len;
+                                    transition next_sym != MPS_INVALID_SYM && vlen < MPS_MAX_SCOPES {
+                                        true -> {
+                                            transition mps_contains_u32(@scratch.visited[..], next_sym, 0u64, vlen) {
+                                                true -> MachineContractLookup { found: false, contract_id: 0u32 },
+                                                _ -> {
+                                                    scratch.visited[vlen] = next_sym;
+                                                    scratch.visited_len = vlen + 1u64;
+                                                    mps_walk_scopes(graph, scratch, next_sym, target_sym, fuel - 1u64)
+                                                }
+                                            }
+                                        },
+                                        _ -> MachineContractLookup { found: false, contract_id: 0u32 }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> MachineContractLookup { found: false, contract_id: 0u32 }
+                    }
+                }
+            }
+        },
+        _ -> MachineContractLookup { found: false, contract_id: 0u32 }
+    }
+}
+
+public machine mps_lookup_machine_parameter_contract(
+    graph: @MachineScopeGraph,
+    scratch: @mutable MachineScopeScratch,
+    machine_scope_sym: u32,
+    target_sym: u32
+) -> MachineContractLookup
+    reaches none
+    terminates?
+{
+    scratch.nearer_len = 0u64;
+    scratch.visited_len = 0u64;
+    mps_walk_scopes(graph, scratch, machine_scope_sym, target_sym, 64u64)
+}

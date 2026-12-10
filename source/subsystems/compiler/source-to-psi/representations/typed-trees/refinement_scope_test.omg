@@ -1,0 +1,162 @@
+// Unit & parity tests for `machine_parameter_scope.omg` and `refinement_ceilings.omg`.
+
+use machine_parameter_scope.omg as mps;
+use refinement_ceilings.omg as rc;
+
+public data RefinementScopeTestBufs {
+    scope_graph: |mps|::MachineScopeGraph;
+    scope_scratch: |mps|::MachineScopeScratch;
+    narrowed_events: [|rc|::ServiceKeyEvent; 8];
+    wider_events: [|rc|::ServiceKeyEvent; 8];
+    narrowed_set: |rc|::SortedIdentitySet;
+    wider_set: |rc|::SortedIdentitySet;
+}
+
+public trait RefinementScopeTests {
+    machine run(
+        bufs: @mutable RefinementScopeTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data RefinementScopeTestFn = machine(bufs: @mutable RefinementScopeTestBufs) crashes? Trap terminates?;
+
+public machine with_refinement_scope_bufs<const Test: RefinementScopeTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: RefinementScopeTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_check(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_machine_parameter_scope_shadowing_and_cycles(
+    bufs: @mutable RefinementScopeTestBufs
+)
+    satisfies RefinementScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    // Inner scope (sym=10, parent=20) declares param (sym=100, name=1, machine contract=77)
+    // and shadowing type param (sym=101, name=2, non-machine).
+    // Outer scope (sym=20, parent=INVALID) declares param (sym=200, name=2, machine contract=88 -> shadowed!)
+    // and unshadowed param (sym=201, name=3, machine contract=99 -> visible!).
+    bufs.scope_graph.params[0u64] = |mps|::ScopeParamRow {
+        symbol: 100u32,
+        name_id: 1u32,
+        is_machine_kind: true,
+        contract_id: 77u32
+    };
+    bufs.scope_graph.params[1u64] = |mps|::ScopeParamRow {
+        symbol: 101u32,
+        name_id: 2u32,
+        is_machine_kind: false,
+        contract_id: 0u32
+    };
+    bufs.scope_graph.params[2u64] = |mps|::ScopeParamRow {
+        symbol: 200u32,
+        name_id: 2u32,
+        is_machine_kind: true,
+        contract_id: 88u32
+    };
+    bufs.scope_graph.params[3u64] = |mps|::ScopeParamRow {
+        symbol: 201u32,
+        name_id: 3u32,
+        is_machine_kind: true,
+        contract_id: 99u32
+    };
+    bufs.scope_graph.params_len = 4u64;
+
+    bufs.scope_graph.scopes[0u64] = |mps|::LexicalScopeRow {
+        scope_symbol: 10u32,
+        parent_symbol: 20u32,
+        params_start: 0u32,
+        params_len: 2u32
+    };
+    bufs.scope_graph.scopes[1u64] = |mps|::LexicalScopeRow {
+        scope_symbol: 20u32,
+        parent_symbol: |mps|::MPS_INVALID_SYM,
+        params_start: 2u32,
+        params_len: 2u32
+    };
+    // Cyclic scopes 30 <-> 31 with no matching param must terminate cleanly with found=false.
+    bufs.scope_graph.scopes[2u64] = |mps|::LexicalScopeRow {
+        scope_symbol: 30u32,
+        parent_symbol: 31u32,
+        params_start: 0u32,
+        params_len: 0u32
+    };
+    bufs.scope_graph.scopes[3u64] = |mps|::LexicalScopeRow {
+        scope_symbol: 31u32,
+        parent_symbol: 30u32,
+        params_start: 0u32,
+        params_len: 0u32
+    };
+    bufs.scope_graph.scopes_len = 4u64;
+
+    // Positive twins: innermost machine param & enclosing unshadowed machine param.
+    let inner_hit: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract(@bufs.scope_graph, @mutable bufs.scope_scratch, 10u32, 100u32);
+    assert_check(inner_hit.found && inner_hit.contract_id == 77u32);
+
+    let outer_hit: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract(@bufs.scope_graph, @mutable bufs.scope_scratch, 10u32, 201u32);
+    assert_check(outer_hit.found && outer_hit.contract_id == 99u32);
+
+    // Negative twins: outer param shadowed by inner name=2, non-machine inner param, and cyclic scope walk.
+    let shadowed: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract(@bufs.scope_graph, @mutable bufs.scope_scratch, 10u32, 200u32);
+    assert_check(!shadowed.found);
+
+    let non_machine: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract(@bufs.scope_graph, @mutable bufs.scope_scratch, 10u32, 101u32);
+    assert_check(!non_machine.found);
+
+    let cyclic: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract(@bufs.scope_graph, @mutable bufs.scope_scratch, 30u32, 999u32);
+    assert_check(!cyclic.found);
+}
+
+public machine test_refinement_service_ceilings_subset_and_refusals(
+    bufs: @mutable RefinementScopeTestBufs
+)
+    satisfies RefinementScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    // Wider base ceiling contains boundary services {10, 20, 30} (unsorted + duplicated + non-boundary ignored).
+    bufs.wider_events[0u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: 30u32 };
+    bufs.wider_events[1u64] = |rc|::ServiceKeyEvent { is_boundary: false, identity_id: |rc|::RC_INVALID_ID };
+    bufs.wider_events[2u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: 10u32 };
+    bufs.wider_events[3u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: 20u32 };
+    bufs.wider_events[4u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: 10u32 };
+
+    assert_check(|rc|::rc_collect_service_keys(@bufs.wider_events[0u64..5u64], @mutable bufs.wider_set) == |rc|::RC_OK);
+    assert_check(bufs.wider_set.len == 3u64);
+    assert_check(bufs.wider_set.keys[0u64] == 10u32 && bufs.wider_set.keys[1u64] == 20u32 && bufs.wider_set.keys[2u64] == 30u32);
+
+    // Positive twin: narrowed {30, 10} is a subset of {10, 20, 30}.
+    bufs.narrowed_events[0u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: 30u32 };
+    bufs.narrowed_events[1u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: 10u32 };
+    assert_check(|rc|::rc_collect_service_keys(@bufs.narrowed_events[0u64..2u64], @mutable bufs.narrowed_set) == |rc|::RC_OK);
+    assert_check(|rc|::rc_check_ceiling_subset(@bufs.narrowed_set, @bufs.wider_set) == |rc|::RC_OK);
+
+    // Negative twin 1: narrowed adds service 25 outside base ceiling -> RC_ERR_OUTSIDE_CEILING.
+    bufs.narrowed_events[2u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: 25u32 };
+    assert_check(|rc|::rc_collect_service_keys(@bufs.narrowed_events[0u64..3u64], @mutable bufs.narrowed_set) == |rc|::RC_OK);
+    assert_check(|rc|::rc_check_ceiling_subset(@bufs.narrowed_set, @bufs.wider_set) == |rc|::RC_ERR_OUTSIDE_CEILING);
+
+    // Negative twin 2: boundary event with lost identity fails closed with RC_ERR_LOST_IDENTITY.
+    bufs.narrowed_events[0u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: |rc|::RC_INVALID_ID };
+    assert_check(|rc|::rc_collect_service_keys(@bufs.narrowed_events[0u64..1u64], @mutable bufs.narrowed_set) == |rc|::RC_ERR_LOST_IDENTITY);
+}
