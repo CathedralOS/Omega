@@ -296,13 +296,15 @@ pub(crate) fn apply_runtime_spills_batch(
                         if !admitted.retained_uses.is_empty()
                             && admitted
                                 .retained_uses
-                                .contains(&(original_id, operand.operand))
+                                .binary_search(&(original_id, operand.operand))
+                                .is_ok()
                         {
                             continue;
                         }
                         let dedicated = !admitted.dedicated_tie_uses[block_index].is_empty()
                             && admitted.dedicated_tie_uses[block_index]
-                                .contains(&(instruction_index, operand.operand));
+                                .binary_search(&(instruction_index, operand.operand))
+                                .is_ok();
                         let reloaded = reload_for_use(
                             admitted,
                             admitted
@@ -698,7 +700,8 @@ pub(crate) fn apply_runtime_spill(
                                         || (has_retained_uses
                                             && admitted
                                                 .retained_uses
-                                                .contains(&(original_id, operand.operand)))
+                                                .binary_search(&(original_id, operand.operand))
+                                                .is_ok())
                                         || !matches!(
                                             operand.access,
                                             RegisterOperandAccess::Use
@@ -709,7 +712,8 @@ pub(crate) fn apply_runtime_spill(
                                     }
                                     let dedicated = has_dedicated_ties
                                         && block_dedicated_ties
-                                            .contains(&(instruction_index, operand.operand));
+                                            .binary_search(&(instruction_index, operand.operand))
+                                            .is_ok();
                                     let load_slot = admitted
                                         .assignment
                                         .load_slot(block_index, instruction_index);
@@ -1015,7 +1019,10 @@ pub(crate) fn apply_runtime_spill(
                             };
                             if *argument != register
                                 || successor.psi_edge.is_some_and(|edge| {
-                                    admitted.resident_bindings.contains(&(edge, binding_index))
+                                    admitted
+                                        .resident_bindings
+                                        .binary_search(&(edge, binding_index))
+                                        .is_ok()
                                 })
                             {
                                 continue;

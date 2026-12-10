@@ -6,9 +6,7 @@ mod reload_spans;
 mod structural_uses;
 mod uses;
 
-pub(crate) use constraints::{
-    SpillAccessConstraints, SpillTransferKind, verify_spill_constraints,
-};
+pub(crate) use constraints::{SpillAccessConstraints, SpillTransferKind, verify_spill_constraints};
 pub(crate) use uses::is_foreign_call_return_transport;
 
 use super::{
@@ -20,20 +18,19 @@ use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterInstructionConstraint};
 use selected_instructions::{SelectedInstructionId, VirtualRegister, VirtualRegisterId};
 use semantic_vocabulary::{EdgeId, IntegerSign, IntegerType, ScalarType};
-use std::collections::BTreeSet;
 
 pub(crate) struct RuntimeSpillDerivation<'env> {
     pub block_count: usize,
     /// Ascending, one entry per block that uses the victim.
     pub use_blocks: Vec<usize>,
     pub shared_reload: Vec<bool>,
-    pub dedicated_tie_uses: Vec<BTreeSet<(usize, u16)>>,
+    pub dedicated_tie_uses: Vec<Vec<(usize, u16)>>,
     pub span_closes: Vec<Vec<usize>>,
     pub register_instruction_spans: Vec<Option<(usize, usize, bool)>>,
     pub definition_anchors: Vec<Option<usize>>,
     pub crossed_unit_write: bool,
     pub has_established_store_retains: bool,
-    pub retained_uses: BTreeSet<(SelectedInstructionId, u16)>,
+    pub retained_uses: Vec<(SelectedInstructionId, u16)>,
     pub victim: VirtualRegister,
     pub lineage: VictimLineage,
     pub address_scalar_type: ScalarType,
@@ -41,7 +38,7 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
     pub self_pass_edges: Vec<SelfPassBackEdge>,
     pub assignment: slot::Assignment,
     pub structural_uses: Vec<StructuralArgumentUse>,
-    pub resident_bindings: BTreeSet<(EdgeId, usize)>,
+    pub resident_bindings: Vec<(EdgeId, usize)>,
     pub first_instruction: u32,
     pub first_register: u32,
     pub address: &'env RegisterInstructionConstraint,
@@ -315,12 +312,12 @@ fn retain_immediate_post_def_uses(
     definition_anchors: &[Option<usize>],
     self_pass_edges: &[SelfPassBackEdge],
     structural_uses: &[StructuralArgumentUse],
-    dedicated_tie_uses: &[BTreeSet<(usize, u16)>],
+    dedicated_tie_uses: &[Vec<(usize, u16)>],
     use_positions: &mut [slot::BlockUsePositions],
     shared_reload: &[bool],
     span_closes: &[Vec<usize>],
     total_reloaded_uses: usize,
-    retained_uses: &mut BTreeSet<(SelectedInstructionId, u16)>,
+    retained_uses: &mut Vec<(SelectedInstructionId, u16)>,
 ) {
     use register_model::RegisterOperandAccess;
 
@@ -329,10 +326,17 @@ fn retain_immediate_post_def_uses(
         return;
     }
 
+    let insert_sorted_retained =
+        |retained: &mut Vec<(SelectedInstructionId, u16)>, key: (SelectedInstructionId, u16)| {
+            if let Err(pos) = retained.binary_search(&key) {
+                retained.insert(pos, key);
+            }
+        };
+
     let collect_retainable_ops = |block_index: usize,
                                   idx: usize,
                                   def_is_fixed: bool,
-                                  retained: &BTreeSet<(SelectedInstructionId, u16)>|
+                                  retained: &[(SelectedInstructionId, u16)]|
      -> Option<(SelectedInstructionId, Vec<u16>)> {
         let block = &function.blocks[block_index];
         let inst = block.instructions.get(idx)?;
@@ -369,8 +373,10 @@ fn retain_immediate_post_def_uses(
                 || op.fixed_view.is_some()
                 || op.tied_to.is_some()
                 || op.early_clobber
-                || dedicated_tie_uses[block_index].contains(&(idx, op.operand))
-                || retained.contains(&(inst.id, op.operand))
+                || dedicated_tie_uses[block_index]
+                    .binary_search(&(idx, op.operand))
+                    .is_ok()
+                || retained.binary_search(&(inst.id, op.operand)).is_ok()
                 || inst
                     .operands
                     .iter()
@@ -434,7 +440,7 @@ fn retain_immediate_post_def_uses(
         }
         let mut retained_indices = vec![use_idx];
         for op in first_ops {
-            retained_uses.insert((first_id, op));
+            insert_sorted_retained(retained_uses, (first_id, op));
             remaining_reloaded -= 1;
         }
 
@@ -470,7 +476,7 @@ fn retain_immediate_post_def_uses(
                 }
                 retained_indices.push(next_idx);
                 for op in next_ops {
-                    retained_uses.insert((next_id, op));
+                    insert_sorted_retained(retained_uses, (next_id, op));
                     remaining_reloaded -= 1;
                 }
                 prev_idx = next_idx;

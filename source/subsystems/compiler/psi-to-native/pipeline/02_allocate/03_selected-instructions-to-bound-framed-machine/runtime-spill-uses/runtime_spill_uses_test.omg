@@ -1,0 +1,135 @@
+use runtime_spill_uses.omg as u;
+
+public trait RuntimeSpillUsesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_operand_scan_usedef_conflict_and_established_store()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Valid UseDef followed by no duplicate Def succeeds and records both redef and usedef.
+    let ok_usedef: [|u|::OperandEvent; 1] = [|u|::OperandEvent { inst_idx: 3u64, operand_idx: 0u16, access: |u|::ACCESS_USE_DEF, matches_victim_class: true, is_primary_def: false, is_established_store: false, is_valid_established_store_kind: false, is_fixed_view: false, has_tied_to: false, is_early_clobber: false, has_tied_def_early_clobber_with_co_use: false, has_invalid_tied_def: false }];
+    let r1: |u|::InstScanSummary = |u|::scan_instruction_victim_operands(@ok_usedef[..], true);
+    require_ok(r1.verdict == |u|::SCAN_OK);
+    require_ok(r1.redef_added);
+    require_ok(r1.usedef_added);
+    require_ok(r1.reloaded_use_count == 1u64);
+
+    // UseDef followed by Def on the SAME instruction must fail closed (caught by stack bool).
+    let conflict_usedef_def: [|u|::OperandEvent; 2] = [
+        ok_usedef[0u64],
+        |u|::OperandEvent {
+            inst_idx: 3u64,
+            operand_idx: 1u16,
+            access: |u|::ACCESS_DEF,
+            matches_victim_class: true,
+            is_primary_def: false,
+            is_established_store: false,
+            is_valid_established_store_kind: false,
+            is_fixed_view: false,
+            has_tied_to: false,
+            is_early_clobber: false,
+            has_tied_def_early_clobber_with_co_use: false,
+            has_invalid_tied_def: false
+        }
+    ];
+    let r2: |u|::InstScanSummary = |u|::scan_instruction_victim_operands(@conflict_usedef_def[..], true);
+    require_ok(r2.verdict == |u|::SCAN_UNSUPPORTED_USE);
+
+    // Valid established-store base address operand 0 is retained without incrementing reloaded uses.
+    let est_store: [|u|::OperandEvent; 1] = [|u|::OperandEvent { inst_idx: 4u64, operand_idx: 0u16, access: |u|::ACCESS_USE, matches_victim_class: true, is_primary_def: false, is_established_store: true, is_valid_established_store_kind: true, is_fixed_view: false, has_tied_to: false, is_early_clobber: false, has_tied_def_early_clobber_with_co_use: false, has_invalid_tied_def: false }];
+    let r3: |u|::InstScanSummary = |u|::scan_instruction_victim_operands(@est_store[..], true);
+    require_ok(r3.verdict == |u|::SCAN_OK);
+    require_ok(r3.retained_count == 1u64);
+    require_ok(r3.reloaded_use_count == 0u64);
+}
+
+public machine test_dedicated_early_clobber_tie_detection()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+    terminates?
+{
+    let tied_use: [|u|::OperandEvent; 2] = [
+        |u|::OperandEvent {
+            inst_idx: 5u64,
+            operand_idx: 0u16,
+            access: |u|::ACCESS_USE,
+            matches_victim_class: true,
+            is_primary_def: false,
+            is_established_store: false,
+            is_valid_established_store_kind: false,
+            is_fixed_view: false,
+            has_tied_to: false,
+            is_early_clobber: false,
+            has_tied_def_early_clobber_with_co_use: true,
+            has_invalid_tied_def: false
+        },
+        |u|::OperandEvent {
+            inst_idx: 5u64,
+            operand_idx: 1u16,
+            access: |u|::ACCESS_USE,
+            matches_victim_class: true,
+            is_primary_def: false,
+            is_established_store: false,
+            is_valid_established_store_kind: false,
+            is_fixed_view: false,
+            has_tied_to: false,
+            is_early_clobber: false,
+            has_tied_def_early_clobber_with_co_use: false,
+            has_invalid_tied_def: false
+        }
+    ];
+    let res: |u|::InstScanSummary = |u|::scan_instruction_victim_operands(@tied_use[..], true);
+    require_ok(res.verdict == |u|::SCAN_OK);
+    require_ok(res.dedicated_tie_count == 1u64);
+    require_ok(res.reloaded_use_count == 2u64);
+}
+
+public machine test_post_def_use_retention_along_shared_span()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Def at 0, immediate use at 1 (1 op), subsequent unpinned uses at 3 (1 op), 5 (1 op), 8 (1 op).
+    // Span close at 6 blocks inst 8, and total_reloaded_uses = 4 leaves 1 reloaded use!
+    let unpinned: [|u|::RetainableUseRow; 4] = [
+        |u|::RetainableUseRow { inst_idx: 1u64, op_count: 1u64, retainable: true },
+        |u|::RetainableUseRow { inst_idx: 3u64, op_count: 1u64, retainable: true },
+        |u|::RetainableUseRow { inst_idx: 5u64, op_count: 1u64, retainable: true },
+        |u|::RetainableUseRow { inst_idx: 8u64, op_count: 1u64, retainable: true }
+    ];
+    let closes: [u64; 1] = [6u64];
+    let empty_pins: [u64; 0] = [];
+    let r1: |u|::PostDefRetainResult = |u|::plan_post_def_retention(1u64, true, 1u64, false, true, @unpinned[..], @closes[..], @empty_pins[..], 4u64);
+    // Retains inst 1, 3, 5 (3 insts), leaving 1 reloaded use at inst 8.
+    require_ok(r1.retained_inst_count == 3u64);
+    require_ok(r1.remaining_reloaded == 1u64);
+
+    // If total_reloaded_uses is only 3 (no extra use beyond 5), retention stops at 2 to keep >= 1 reloaded use.
+    let r2: |u|::PostDefRetainResult = |u|::plan_post_def_retention(1u64, true, 1u64, false, true, @unpinned[..], @closes[..], @empty_pins[..], 3u64);
+    require_ok(r2.retained_inst_count == 2u64);
+    require_ok(r2.remaining_reloaded == 1u64);
+
+    // Fixed definition retains ONLY the immediate post-def instruction (no span tail extension).
+    let r3: |u|::PostDefRetainResult = |u|::plan_post_def_retention(1u64, true, 1u64, true, true, @unpinned[..], @closes[..], @empty_pins[..], 4u64);
+    require_ok(r3.retained_inst_count == 1u64);
+    require_ok(r3.remaining_reloaded == 3u64);
+}

@@ -306,7 +306,7 @@ pub(super) fn plan_reload_spans(
                     {
                         open = true;
                     }
-                    if redefinitions[block_index].contains(&index) {
+                    if redefinitions[block_index].binary_search(&index).is_ok() {
                         open = false;
                         written_mask = 0;
                         written.clear();
@@ -375,7 +375,7 @@ pub(super) fn plan_reload_spans(
         let block = &function.blocks[block_index];
         if let Some(writers) = function.blocks.block_unit_writer_indices(block_index) {
             let crossed = &crossed_unit_writes[block_index];
-            let mut closes: Vec<usize> = redefinitions[block_index].iter().copied().collect();
+            let mut closes: Vec<usize> = redefinitions[block_index].clone();
             for &index in writers {
                 if crossed.binary_search(&index).is_err()
                     && block
@@ -395,7 +395,7 @@ pub(super) fn plan_reload_spans(
                 .iter()
                 .enumerate()
                 .filter_map(|(index, instruction)| {
-                    (redefinitions[block_index].contains(&index)
+                    (redefinitions[block_index].binary_search(&index).is_ok()
                         || (writes_class_unit(instruction)
                             && crossed_unit_writes[block_index]
                                 .binary_search(&index)
