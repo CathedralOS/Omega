@@ -1,0 +1,7 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": [
+    "Build entry receiver must name the exact toolchain BuildPlan type"
+  ]
+}
