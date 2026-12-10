@@ -1,0 +1,3076 @@
+// Mathematical-kernel predicative dependent typing, sort inference,
+// strict-proposition proof irrelevance, and iterative typed conversion
+// over the flat `TermNode` and `LevelNode` arenas.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
+// {typing/typing.rs, typing/judgments/{driver.rs, operations.rs,
+// inferred_frames.rs, compared.rs, comparison.rs}}` 1:1 with zero heap allocation.
+
+use levels.omg as lv;
+use terms_and_whnf.omg as tw;
+
+public const TYPE_OK: u8 = 0u8;
+public const TYPE_ERR_DUMMY: u8 = 1u8;
+public const TYPE_ERR_UNBOUND_VAR: u8 = 2u8;
+public const TYPE_ERR_LEVEL_OVERFLOW: u8 = 3u8;
+public const TYPE_ERR_UNBOUND_LEVEL: u8 = 4u8;
+public const TYPE_ERR_NOT_A_SORT: u8 = 5u8;
+public const TYPE_ERR_NOT_A_FUNCTION: u8 = 6u8;
+public const TYPE_ERR_NOT_A_PAIR: u8 = 7u8;
+public const TYPE_ERR_STRICT_ID_DOMAIN: u8 = 8u8;
+public const TYPE_ERR_STRICT_SQUASH_DOMAIN: u8 = 9u8;
+public const TYPE_ERR_NON_STRICT_BOX_DOMAIN: u8 = 10u8;
+public const TYPE_ERR_UNKNOWN_DECL: u8 = 11u8;
+public const TYPE_ERR_ARITY_MISMATCH: u8 = 12u8;
+public const TYPE_ERR_ARG_MISMATCH: u8 = 13u8;
+public const TYPE_ERR_TYPE_MISMATCH: u8 = 14u8;
+public const TYPE_ERR_STEP_CEILING: u8 = 15u8;
+public const TYPE_ERR_ARENA_FULL: u8 = 16u8;
+public const TYPE_ERR_STACK_OVERFLOW: u8 = 17u8;
+public const TYPE_ERR_INVALID_HANDLE: u8 = 18u8;
+
+public const OP_INFER: u8 = 0u8;
+public const OP_CHECK: u8 = 1u8;
+public const OP_CONVERT: u8 = 2u8;
+
+const FRAME_FORMATION_DOMAIN: u8 = 1u8;
+const FRAME_FORMATION_CODOMAIN: u8 = 2u8;
+const FRAME_LAYER: u8 = 3u8;
+const FRAME_LAMBDA_DOMAIN: u8 = 4u8;
+const FRAME_LAMBDA_BODY: u8 = 5u8;
+const FRAME_PAIR_FIRST: u8 = 6u8;
+const FRAME_PAIR_SECOND: u8 = 7u8;
+const FRAME_APPLY_FN: u8 = 8u8;
+const FRAME_APPLY_ARG: u8 = 9u8;
+const FRAME_PROJECTION: u8 = 10u8;
+const FRAME_ID_DOMAIN: u8 = 11u8;
+const FRAME_ID_LEFT: u8 = 12u8;
+const FRAME_ID_RIGHT: u8 = 13u8;
+const FRAME_REFL_VAL: u8 = 14u8;
+const FRAME_LAYER_DOMAIN: u8 = 15u8;
+const FRAME_LAYER_INTRO: u8 = 16u8;
+const FRAME_EMPTY_TARGET: u8 = 17u8;
+const FRAME_RETURN_TYPE: u8 = 18u8;
+const FRAME_CHECK_ACTUAL: u8 = 19u8;
+const FRAME_CHECK_CONVERTED: u8 = 20u8;
+const FRAME_CHECK_SCOPE: u8 = 21u8;
+const FRAME_CHECK_PAIR_SECOND: u8 = 22u8;
+const FRAME_CONV_SHARED_SORT: u8 = 23u8;
+const FRAME_CONV_AND_THEN: u8 = 24u8;
+const FRAME_CONV_SCOPE: u8 = 25u8;
+const FRAME_CONV_BINDER_COD: u8 = 26u8;
+const FRAME_CONV_PAIR_FIRST: u8 = 27u8;
+const FRAME_CONV_APP_FN_TY: u8 = 28u8;
+const FRAME_CONV_PROJ_TY: u8 = 29u8;
+const FRAME_CONV_ID_ENDPOINTS: u8 = 30u8;
+
+const VAL_INFERRED: u8 = 0u8;
+const VAL_CHECKED: u8 = 1u8;
+const VAL_CONVERTED: u8 = 2u8;
+
+const STEP_NEXT_OP: u8 = 0u8;
+const STEP_VALUE: u8 = 1u8;
+const STEP_ERR: u8 = 2u8;
+
+public data JudgmentResult [copy] {
+    status: u8;
+    term: u32;
+    converted: bool;
+    next_term_len: u32;
+    next_level_len: u32;
+    budget: |tw|::Budget;
+}
+
+public data SortCheckResult [copy] {
+    status: u8;
+    sort_kind: u8;
+    level: u32;
+    next_term_len: u32;
+    budget: |tw|::Budget;
+}
+
+data JudgmentFrame [copy] {
+    kind: u8;
+    flag: u8;
+    a: u32;
+    b: u32;
+    c: u32;
+    d: u32;
+    e: u32;
+}
+
+data OperationState [copy] {
+    kind: u8;
+    a: u32;
+    b: u32;
+    c: u32;
+}
+
+data ValueState [copy] {
+    kind: u8;
+    term: u32;
+    flag: bool;
+}
+
+data DriverStep [copy] {
+    kind: u8;
+    err_status: u8;
+    op: OperationState;
+    val: ValueState;
+    next_term_len: u32;
+    next_level_len: u32;
+    next_ctx_len: u64;
+    next_top: u64;
+    budget: |tw|::Budget;
+}
+
+data PushTermOutcome [copy] {
+    ok: bool;
+    handle: u32;
+    next_len: u32;
+}
+
+machine empty_frame(
+) -> JudgmentFrame {
+    JudgmentFrame {
+        kind: 0u8,
+        flag: 0u8,
+        a: 0u32,
+        b: 0u32,
+        c: 0u32,
+        d: 0u32,
+        e: 0u32
+    }
+}
+
+machine empty_op(
+) -> OperationState {
+    OperationState { kind: 0u8, a: 0u32, b: 0u32, c: 0u32 }
+}
+
+machine empty_val(
+) -> ValueState {
+    ValueState { kind: 0u8, term: 0u32, flag: false }
+}
+
+machine step_err(
+    status: u8,
+    term_len: u32,
+    level_len: u32,
+    ctx_len: u64,
+    top: u64,
+    budget: |tw|::Budget
+) -> DriverStep
+    requires ctx_len <= 32u64 && top <= 64u64
+    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+{
+    DriverStep {
+        kind: STEP_ERR,
+        err_status: status,
+        op: empty_op(),
+        val: empty_val(),
+        next_term_len: term_len,
+        next_level_len: level_len,
+        next_ctx_len: ctx_len,
+        next_top: top,
+        budget: budget
+    }
+}
+
+machine step_val(
+    val: ValueState,
+    term_len: u32,
+    level_len: u32,
+    ctx_len: u64,
+    top: u64,
+    budget: |tw|::Budget
+) -> DriverStep
+    requires ctx_len <= 32u64 && top <= 64u64
+    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+{
+    DriverStep {
+        kind: STEP_VALUE,
+        err_status: TYPE_OK,
+        op: empty_op(),
+        val: val,
+        next_term_len: term_len,
+        next_level_len: level_len,
+        next_ctx_len: ctx_len,
+        next_top: top,
+        budget: budget
+    }
+}
+
+machine step_op_next(
+    op: OperationState,
+    term_len: u32,
+    level_len: u32,
+    ctx_len: u64,
+    top: u64,
+    budget: |tw|::Budget
+) -> DriverStep
+    requires ctx_len <= 32u64 && top <= 64u64
+    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+{
+    DriverStep {
+        kind: STEP_NEXT_OP,
+        err_status: TYPE_OK,
+        op: op,
+        val: empty_val(),
+        next_term_len: term_len,
+        next_level_len: level_len,
+        next_ctx_len: ctx_len,
+        next_top: top,
+        budget: budget
+    }
+}
+
+machine push_frame_and_next(
+    frames: @mutable [JudgmentFrame],
+    top: u64,
+    frame: JudgmentFrame,
+    op: OperationState,
+    term_len: u32,
+    level_len: u32,
+    ctx_len: u64,
+    budget: |tw|::Budget
+) -> DriverStep
+    requires frames.length == 64u64 && top <= 64u64 && ctx_len <= 32u64
+    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+{
+    match top < 64u64 {
+        true -> {
+            frames[top] = frame;
+            step_op_next(op, term_len, level_len, ctx_len, top + 1u64, budget)
+        },
+        _ -> step_err(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, top, budget)
+    }
+}
+
+machine zero_frames(
+    buf: @mutable [JudgmentFrame],
+    i: u64
+)
+    requires i <= buf.length
+    terminates?
+{
+    transition i < buf.length {
+        true -> {
+            buf[i] = empty_frame();
+            zero_frames(buf, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine zero_u32_buf(
+    buf: @mutable [u32],
+    i: u64
+)
+    requires i <= buf.length
+    terminates?
+{
+    transition i < buf.length {
+        true -> {
+            buf[i] = 0u32;
+            zero_u32_buf(buf, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine err_result(
+    status: u8,
+    term_len: u32,
+    level_len: u32,
+    budget: |tw|::Budget
+) -> JudgmentResult {
+    JudgmentResult {
+        status: status,
+        term: 0u32,
+        converted: false,
+        next_term_len: term_len,
+        next_level_len: level_len,
+        budget: budget
+    }
+}
+
+machine map_kernel_err(
+    kstatus: u8
+) -> u8 {
+    match kstatus {
+        1u8 -> TYPE_ERR_ARENA_FULL,
+        2u8 -> TYPE_ERR_INVALID_HANDLE,
+        3u8 -> TYPE_ERR_STACK_OVERFLOW,
+        4u8 -> TYPE_ERR_STEP_CEILING,
+        _ -> TYPE_ERR_INVALID_HANDLE
+    }
+}
+
+machine push_node(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    node: |tw|::TermNode
+) -> PushTermOutcome {
+    let res: |tw|::TermOpResult = |tw|::term_push(terms, term_len, node);
+    match res.status == |tw|::KERNEL_OK {
+        true -> PushTermOutcome { ok: true, handle: res.handle, next_len: res.next_len },
+        _ -> PushTermOutcome { ok: false, handle: 0u32, next_len: term_len }
+    }
+}
+
+machine push_sort_node(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    sort_kind: u8,
+    level: u32
+) -> PushTermOutcome {
+    push_node(terms, term_len, |tw|::TermNode { tag: |tw|::TERM_SORT, payload: sort_kind as u32, c0: level, c1: 0u32, c2: 0u32, c3: 0u32 })
+}
+
+// Structural DAG equality over flat `TermNode` and `LevelNode` arenas.
+// Mirrors `TermArena::structurally_equal_dag` 1:1 with zero heap allocation.
+public machine terms_structurally_equal(
+    terms: @[|tw|::TermNode],
+    term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    left: u32,
+    right: u32
+) -> bool
+    terminates?
+{
+    match left == right {
+        true -> true,
+        _ -> {
+            let eff: u64 = match (term_len as u64) <= terms.length {
+                true -> term_len as u64,
+                _ -> terms.length
+            };
+            mutable stack_l: [u32; 64];
+            mutable stack_r: [u32; 64];
+            zero_u32_buf(@mutable stack_l[..], 0u64);
+            zero_u32_buf(@mutable stack_r[..], 0u64);
+            walk(terms, eff, levels, level_len, left, right, @mutable stack_l[..], @mutable stack_r[..], 0u64, 256u32)
+        }
+    }
+
+    machine walk(
+        terms: @[|tw|::TermNode],
+        eff: u64,
+        levels: @[|lv|::LevelNode],
+        level_len: u32,
+        cur_l: u32,
+        cur_r: u32,
+        stack_l: @mutable [u32],
+        stack_r: @mutable [u32],
+        top: u64,
+        fuel: u32
+    ) -> bool
+        requires eff <= terms.length && stack_l.length == 64u64 && stack_r.length == 64u64 && top <= 64u64
+        terminates?
+    {
+        transition fuel == 0u32 {
+            true -> false,
+            _ ->
+                match cur_l == cur_r {
+                    true ->
+                        match top == 0u64 {
+                            true -> true,
+                            _ -> {
+                                let nt: u64 = top - 1u64;
+                                walk(terms, eff, levels, level_len, stack_l[nt], stack_r[nt], stack_l, stack_r, nt, fuel - 1u32)
+                            }
+                        },
+                    _ -> {
+                        let li: u64 = cur_l as u64;
+                        let ri: u64 = cur_r as u64;
+                        match li >= eff || ri >= eff {
+                            true -> false,
+                            _ -> {
+                                let ln: |tw|::TermNode = terms[li];
+                                let rn: |tw|::TermNode = terms[ri];
+                                match ln.tag != rn.tag {
+                                    true -> false,
+                                    _ ->
+                                        match ln.tag == |tw|::TERM_SORT {
+                                            true -> {
+                                                let ls: |lv|::Sort = |lv|::Sort {
+                                                    kind: match ln.payload == 0u32 {
+                                                        true -> |lv|::SORT_TYPE,
+                                                        _ -> |lv|::SORT_STRICT
+                                                    },
+                                                    level: ln.c0
+                                                };
+                                                let rs: |lv|::Sort = |lv|::Sort {
+                                                    kind: match rn.payload == 0u32 {
+                                                        true -> |lv|::SORT_TYPE,
+                                                        _ -> |lv|::SORT_STRICT
+                                                    },
+                                                    level: rn.c0
+                                                };
+                                                match |lv|::sorts_equal(levels, level_len, ls, rs) {
+                                                    false -> false,
+                                                    _ ->
+                                                        match top == 0u64 {
+                                                            true -> true,
+                                                            _ -> {
+                                                                let nt: u64 = top - 1u64;
+                                                                walk(terms, eff, levels, level_len, stack_l[nt], stack_r[nt], stack_l, stack_r, nt, fuel - 1u32)
+                                                            }
+                                                        }
+                                                }
+                                            },
+                                            _ ->
+                                                match ln.payload != rn.payload {
+                                                    true -> false,
+                                                    _ -> {
+                                                        let cc: u64 = |tw|::term_child_count(ln.tag);
+                                                        match cc == 0u64 {
+                                                            true ->
+                                                                match top == 0u64 {
+                                                                    true -> true,
+                                                                    _ -> {
+                                                                        let nt: u64 = top - 1u64;
+                                                                        walk(
+                                                                            terms,
+                                                                            eff,
+                                                                            levels,
+                                                                            level_len,
+                                                                            stack_l[nt],
+                                                                            stack_r[nt],
+                                                                            stack_l,
+                                                                            stack_r,
+                                                                            nt,
+                                                                            fuel - 1u32
+                                                                        )
+                                                                    }
+                                                                },
+                                                            _ ->
+                                                                match top + (cc - 1u64) > 64u64 {
+                                                                    true -> false,
+                                                                    _ -> {
+                                                                        let new_top: u64 = push_rest(ln, rn, 1u64, cc, stack_l, stack_r, top);
+                                                                        walk(
+                                                                            terms,
+                                                                            eff,
+                                                                            levels,
+                                                                            level_len,
+                                                                            ln.c0,
+                                                                            rn.c0,
+                                                                            stack_l,
+                                                                            stack_r,
+                                                                            new_top,
+                                                                            fuel - 1u32
+                                                                        )
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine push_rest(
+        ln: |tw|::TermNode,
+        rn: |tw|::TermNode,
+        idx: u64,
+        cc: u64,
+        stack_l: @mutable [u32],
+        stack_r: @mutable [u32],
+        top: u64
+    ) -> u64
+        requires idx <= cc && cc <= 4u64 && stack_l.length == 64u64 && stack_r.length == 64u64 && top <= 64u64 && top + (cc - idx) <= 64u64
+        ensures result <= 64u64
+        terminates?
+    {
+        transition idx < cc {
+            true -> {
+                stack_l[top] = |tw|::term_child_at(ln, idx);
+                stack_r[top] = |tw|::term_child_at(rn, idx);
+                push_rest(ln, rn, idx + 1u64, cc, stack_l, stack_r, top + 1u64)
+            },
+            _ -> top
+        }
+    }
+}
+
+// Fast-path congruence under single-step unfolding of value-shaped definitions
+// (`Apply` or `Constant` bodies) with a lazy stack (zero stack pushes unless
+// matching `Apply`/`Apply` nodes). Mirrors `comparison.rs::try_delta_congruent` 1:1.
+public machine try_delta_congruent(
+    terms: @[|tw|::TermNode],
+    term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    left: u32,
+    right: u32,
+    budget: |tw|::Budget
+) -> JudgmentResult
+    terminates?
+{
+    let eff: u64 = match (term_len as u64) <= terms.length {
+        true -> term_len as u64,
+        _ -> terms.length
+    };
+    mutable stack_l: [u32; 64];
+    mutable stack_r: [u32; 64];
+    zero_u32_buf(@mutable stack_l[..], 0u64);
+    zero_u32_buf(@mutable stack_r[..], 0u64);
+    step(terms, eff, term_len, levels, level_len, decls, left, right, @mutable stack_l[..], @mutable stack_r[..], 0u64, budget, 256u32)
+
+    machine is_value_body(
+        terms: @[|tw|::TermNode],
+        eff: u64,
+        h: u32
+    ) -> bool
+        requires eff <= terms.length
+    {
+        let i: u64 = h as u64;
+        match i < eff {
+            true -> terms[i].tag == |tw|::TERM_APPLY || terms[i].tag == |tw|::TERM_CONSTANT,
+            _ -> false
+        }
+    }
+
+    machine can_align(
+        terms: @[|tw|::TermNode],
+        eff: u64,
+        term_len: u32,
+        levels: @[|lv|::LevelNode],
+        level_len: u32,
+        unfolded: u32,
+        other: u32
+    ) -> bool
+        requires eff <= terms.length
+        terminates?
+    {
+        match terms_structurally_equal(terms, term_len, levels, level_len, unfolded, other) {
+            true -> true,
+            _ -> {
+                let ui: u64 = unfolded as u64;
+                let oi: u64 = other as u64;
+                match ui < eff {
+                    false -> false,
+                    _ ->
+                        match terms[ui].tag == |tw|::TERM_CONSTANT {
+                            true -> true,
+                            _ -> oi < eff && terms[ui].tag == |tw|::TERM_APPLY && terms[oi].tag == |tw|::TERM_APPLY
+                        }
+                }
+            }
+        }
+    }
+
+    machine step(
+        terms: @[|tw|::TermNode],
+        eff: u64,
+        term_len: u32,
+        levels: @[|lv|::LevelNode],
+        level_len: u32,
+        decls: @[|tw|::Declaration],
+        cur_l: u32,
+        cur_r: u32,
+        stack_l: @mutable [u32],
+        stack_r: @mutable [u32],
+        top: u64,
+        budget: |tw|::Budget,
+        fuel: u32
+    ) -> JudgmentResult
+        requires eff <= terms.length && stack_l.length == 64u64 && stack_r.length == 64u64 && top <= 64u64
+        terminates?
+    {
+        transition fuel == 0u32 {
+            true -> JudgmentResult {
+                    status: TYPE_OK,
+                    term: 0u32,
+                    converted: false,
+                    next_term_len: term_len,
+                    next_level_len: level_len,
+                    budget: budget
+                },
+            _ ->
+                match terms_structurally_equal(terms, term_len, levels, level_len, cur_l, cur_r) {
+                    true ->
+                        match top == 0u64 {
+                            true ->
+                                JudgmentResult {
+                                    status: TYPE_OK,
+                                    term: 0u32,
+                                    converted: true,
+                                    next_term_len: term_len,
+                                    next_level_len: level_len,
+                                    budget: budget
+                                },
+                            _ -> {
+                                let nt: u64 = top - 1u64;
+                                step(terms, eff, term_len, levels, level_len, decls, stack_l[nt], stack_r[nt], stack_l, stack_r, nt, budget, fuel - 1u32)
+                            }
+                        },
+                    _ -> {
+                        let li: u64 = cur_l as u64;
+                        let ri: u64 = cur_r as u64;
+                        match li >= eff || ri >= eff {
+                            true ->
+                                JudgmentResult {
+                                    status: TYPE_OK,
+                                    term: 0u32,
+                                    converted: false,
+                                    next_term_len: term_len,
+                                    next_level_len: level_len,
+                                    budget: budget
+                                },
+                            _ -> {
+                                let ln: |tw|::TermNode = terms[li];
+                                let rn: |tw|::TermNode = terms[ri];
+                                match ln.tag == |tw|::TERM_APPLY && rn.tag == |tw|::TERM_APPLY {
+                                    true ->
+                                        match top < 64u64 {
+                                            true -> {
+                                                stack_l[top] = ln.c1;
+                                                stack_r[top] = rn.c1;
+                                                step(
+                                                    terms,
+                                                    eff,
+                                                    term_len,
+                                                    levels,
+                                                    level_len,
+                                                    decls,
+                                                    ln.c0,
+                                                    rn.c0,
+                                                    stack_l,
+                                                    stack_r,
+                                                    top + 1u64,
+                                                    budget,
+                                                    fuel - 1u32
+                                                )
+                                            },
+                                            _ -> err_result(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget)
+                                        },
+                                    _ -> {
+                                        let l_idx: u64 = ln.payload as u64;
+                                        let r_idx: u64 = rn.payload as u64;
+                                        let l_body: u32 = match ln.tag == |tw|::TERM_CONSTANT && l_idx < decls.length {
+                                            true -> decls[l_idx].body,
+                                            _ -> 0u32
+                                        };
+                                        let r_body: u32 = match rn.tag == |tw|::TERM_CONSTANT && r_idx < decls.length {
+                                            true -> decls[r_idx].body,
+                                            _ -> 0u32
+                                        };
+                                        let l_has: bool = ln.tag == |tw|::TERM_CONSTANT && l_idx < decls.length && decls[l_idx].has_body && is_value_body(
+                                            terms,
+                                            eff,
+                                            l_body
+                                        );
+                                        let r_has: bool = rn.tag == |tw|::TERM_CONSTANT && r_idx < decls.length && decls[r_idx].has_body && is_value_body(
+                                            terms,
+                                            eff,
+                                            r_body
+                                        );
+                                        match l_has && r_has {
+                                            true ->
+                                                match budget.remaining_steps == 0u32 {
+                                                    true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, budget),
+                                                    _ -> {
+                                                        let nb: |tw|::Budget = |tw|::Budget { remaining_steps: budget.remaining_steps - 1u32 };
+                                                        match ln.payload >= rn.payload {
+                                                            true ->
+                                                                step(
+                                                                    terms,
+                                                                    eff,
+                                                                    term_len,
+                                                                    levels,
+                                                                    level_len,
+                                                                    decls,
+                                                                    l_body,
+                                                                    cur_r,
+                                                                    stack_l,
+                                                                    stack_r,
+                                                                    top,
+                                                                    nb,
+                                                                    fuel - 1u32
+                                                                ),
+                                                            _ ->
+                                                                step(
+                                                                    terms,
+                                                                    eff,
+                                                                    term_len,
+                                                                    levels,
+                                                                    level_len,
+                                                                    decls,
+                                                                    cur_l,
+                                                                    r_body,
+                                                                    stack_l,
+                                                                    stack_r,
+                                                                    top,
+                                                                    nb,
+                                                                    fuel - 1u32
+                                                                )
+                                                        }
+                                                    }
+                                                },
+                                            _ ->
+                                                match l_has {
+                                                    true -> {
+                                                        let lb: u32 = l_body;
+                                                        match can_align(terms, eff, term_len, levels, level_len, lb, cur_r) {
+                                                            true ->
+                                                                match budget.remaining_steps == 0u32 {
+                                                                    true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, budget),
+                                                                    _ ->
+                                                                        step(
+                                                                            terms,
+                                                                            eff,
+                                                                            term_len,
+                                                                            levels,
+                                                                            level_len,
+                                                                            decls,
+                                                                            lb,
+                                                                            cur_r,
+                                                                            stack_l,
+                                                                            stack_r,
+                                                                            top,
+                                                                            |tw|::Budget { remaining_steps: budget.remaining_steps - 1u32 },
+                                                                            fuel - 1u32
+                                                                        )
+                                                                },
+                                                            _ ->
+                                                                JudgmentResult {
+                                                                    status: TYPE_OK,
+                                                                    term: 0u32,
+                                                                    converted: false,
+                                                                    next_term_len: term_len,
+                                                                    next_level_len: level_len,
+                                                                    budget: budget
+                                                                }
+                                                        }
+                                                    },
+                                                    _ ->
+                                                        match r_has {
+                                                            true -> {
+                                                                let rb: u32 = r_body;
+                                                                match can_align(terms, eff, term_len, levels, level_len, rb, cur_l) {
+                                                                    true ->
+                                                                        match budget.remaining_steps == 0u32 {
+                                                                            true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, budget),
+                                                                            _ ->
+                                                                                step(
+                                                                                    terms,
+                                                                                    eff,
+                                                                                    term_len,
+                                                                                    levels,
+                                                                                    level_len,
+                                                                                    decls,
+                                                                                    cur_l,
+                                                                                    rb,
+                                                                                    stack_l,
+                                                                                    stack_r,
+                                                                                    top,
+                                                                                    |tw|::Budget { remaining_steps: budget.remaining_steps - 1u32 },
+                                                                                    fuel - 1u32
+                                                                                )
+                                                                        },
+                                                                    _ ->
+                                                                        JudgmentResult {
+                                                                            status: TYPE_OK,
+                                                                            term: 0u32,
+                                                                            converted: false,
+                                                                            next_term_len: term_len,
+                                                                            next_level_len: level_len,
+                                                                            budget: budget
+                                                                        }
+                                                                }
+                                                            },
+                                                            _ ->
+                                                                JudgmentResult {
+                                                                    status: TYPE_OK,
+                                                                    term: 0u32,
+                                                                    converted: false,
+                                                                    next_term_len: term_len,
+                                                                    next_level_len: level_len,
+                                                                    budget: budget
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Weak-head normalizes `inferred` and extracts its universe sort (`Type` or `Strict`).
+// Mirrors `typing.rs::inferred_sort` / `inferred_sort_is_strict` 1:1.
+public machine check_inferred_sort(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    decls: @[|tw|::Declaration],
+    inferred: u32,
+    budget: |tw|::Budget
+) -> SortCheckResult
+    terminates?
+{
+    let w: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, inferred, budget);
+    match w.status != |tw|::KERNEL_OK {
+        true -> SortCheckResult {
+                status: map_kernel_err(w.status),
+                sort_kind: 0u8,
+                level: 0u32,
+                next_term_len: w.next_len,
+                budget: w.budget
+            },
+        _ -> {
+            let hi: u64 = w.handle as u64;
+            match hi < (w.next_len as u64) && hi < terms.length {
+                false -> SortCheckResult {
+                        status: TYPE_ERR_INVALID_HANDLE,
+                        sort_kind: 0u8,
+                        level: 0u32,
+                        next_term_len: w.next_len,
+                        budget: w.budget
+                    },
+                _ -> {
+                    let hn: |tw|::TermNode = terms[hi];
+                    match hn.tag == |tw|::TERM_SORT {
+                        true ->
+                            SortCheckResult {
+                                status: TYPE_OK,
+                                sort_kind: match hn.payload == 0u32 {
+                                    true -> |lv|::SORT_TYPE,
+                                    _ -> |lv|::SORT_STRICT
+                                },
+                                level: hn.c0,
+                                next_term_len: w.next_len,
+                                budget: w.budget
+                            },
+                        _ -> SortCheckResult {
+                                status: TYPE_ERR_NOT_A_SORT,
+                                sort_kind: 0u8,
+                                level: 0u32,
+                                next_term_len: w.next_len,
+                                budget: w.budget
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Leaf type inference (`Dummy`, `Variable`, `Sort`, `Two`, `TwoZero`, `TwoOne`,
+// `Empty`, `Constant`). Mirrors `typing.rs::infer_leaf_type` 1:1.
+public machine infer_leaf_type(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    ctx: @[u32],
+    ctx_len: u64,
+    level_arity: u32,
+    term: u32,
+    budget: |tw|::Budget
+) -> JudgmentResult
+    requires ctx_len <= ctx.length
+    terminates?
+{
+    let ti: u64 = term as u64;
+    match ti >= (term_len as u64) || ti >= terms.length {
+        true -> err_result(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget),
+        _ -> {
+            let node: |tw|::TermNode = terms[ti];
+            match node.tag {
+                0u8 -> err_result(TYPE_ERR_DUMMY, term_len, level_len, budget),
+                1u8 -> {
+                    let bp: |tw|::BindingPositionResult = |tw|::context_binding_position(ctx_len, node.payload);
+                    match !bp.found || bp.position >= ctx_len {
+                        true -> err_result(TYPE_ERR_UNBOUND_VAR, term_len, level_len, budget),
+                        _ -> {
+                            let stored: u32 = ctx[bp.position];
+                            let sh: |tw|::TermOpResult = |tw|::term_shift(terms, term_len, stored, 0u32, bp.distance);
+                            match sh.status == |tw|::KERNEL_OK {
+                                true ->
+                                    JudgmentResult {
+                                        status: TYPE_OK,
+                                        term: sh.handle,
+                                        converted: false,
+                                        next_term_len: sh.next_len,
+                                        next_level_len: level_len,
+                                        budget: budget
+                                    },
+                                _ -> err_result(map_kernel_err(sh.status), sh.next_len, level_len, budget)
+                            }
+                        }
+                    }
+                },
+                2u8 -> {
+                    let ar: u32 = |lv|::level_parameter_arity(@levels[..], level_len, node.c0);
+                    match ar > level_arity {
+                        true -> err_result(TYPE_ERR_UNBOUND_LEVEL, term_len, level_len, budget),
+                        _ -> {
+                            let succ: |lv|::LevelAllocResult = |lv|::level_successor(levels, level_len, node.c0);
+                            match succ.status != |lv|::LEVEL_OK {
+                                true ->
+                                    match succ.status == |lv|::LEVEL_ERR_OVERFLOW {
+                                        true -> err_result(TYPE_ERR_LEVEL_OVERFLOW, term_len, succ.next_len, budget),
+                                        _ -> err_result(TYPE_ERR_ARENA_FULL, term_len, succ.next_len, budget)
+                                    },
+                                _ -> {
+                                    let ps: PushTermOutcome = push_sort_node(terms, term_len, |lv|::SORT_TYPE, succ.handle);
+                                    match ps.ok {
+                                        true ->
+                                            JudgmentResult {
+                                                status: TYPE_OK,
+                                                term: ps.handle,
+                                                converted: false,
+                                                next_term_len: ps.next_len,
+                                                next_level_len: succ.next_len,
+                                                budget: budget
+                                            },
+                                        _ -> err_result(TYPE_ERR_ARENA_FULL, ps.next_len, succ.next_len, budget)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                10u8 -> {
+                    let c0: |lv|::LevelAllocResult = |lv|::level_constant(levels, level_len, 0u32);
+                    match c0.status != |lv|::LEVEL_OK {
+                        true -> err_result(TYPE_ERR_ARENA_FULL, term_len, c0.next_len, budget),
+                        _ -> {
+                            let ps: PushTermOutcome = push_sort_node(terms, term_len, |lv|::SORT_TYPE, c0.handle);
+                            match ps.ok {
+                                true ->
+                                    JudgmentResult {
+                                        status: TYPE_OK,
+                                        term: ps.handle,
+                                        converted: false,
+                                        next_term_len: ps.next_len,
+                                        next_level_len: c0.next_len,
+                                        budget: budget
+                                    },
+                                _ -> err_result(TYPE_ERR_ARENA_FULL, ps.next_len, c0.next_len, budget)
+                            }
+                        }
+                    }
+                },
+                11u8 -> {
+                    let pt: PushTermOutcome = push_node(
+                        terms,
+                        term_len,
+                        |tw|::TermNode {
+                            tag: |tw|::TERM_TWO,
+                            payload: 0u32,
+                            c0: 0u32,
+                            c1: 0u32,
+                            c2: 0u32,
+                            c3: 0u32
+                        }
+                    );
+                    match pt.ok {
+                        true ->
+                            JudgmentResult {
+                                status: TYPE_OK,
+                                term: pt.handle,
+                                converted: false,
+                                next_term_len: pt.next_len,
+                                next_level_len: level_len,
+                                budget: budget
+                            },
+                        _ -> err_result(TYPE_ERR_ARENA_FULL, pt.next_len, level_len, budget)
+                    }
+                },
+                12u8 -> {
+                    let pt: PushTermOutcome = push_node(
+                        terms,
+                        term_len,
+                        |tw|::TermNode {
+                            tag: |tw|::TERM_TWO,
+                            payload: 0u32,
+                            c0: 0u32,
+                            c1: 0u32,
+                            c2: 0u32,
+                            c3: 0u32
+                        }
+                    );
+                    match pt.ok {
+                        true ->
+                            JudgmentResult {
+                                status: TYPE_OK,
+                                term: pt.handle,
+                                converted: false,
+                                next_term_len: pt.next_len,
+                                next_level_len: level_len,
+                                budget: budget
+                            },
+                        _ -> err_result(TYPE_ERR_ARENA_FULL, pt.next_len, level_len, budget)
+                    }
+                },
+                17u8 -> {
+                    let c0: |lv|::LevelAllocResult = |lv|::level_constant(levels, level_len, 0u32);
+                    match c0.status != |lv|::LEVEL_OK {
+                        true -> err_result(TYPE_ERR_ARENA_FULL, term_len, c0.next_len, budget),
+                        _ -> {
+                            let ps: PushTermOutcome = push_sort_node(terms, term_len, |lv|::SORT_STRICT, c0.handle);
+                            match ps.ok {
+                                true ->
+                                    JudgmentResult {
+                                        status: TYPE_OK,
+                                        term: ps.handle,
+                                        converted: false,
+                                        next_term_len: ps.next_len,
+                                        next_level_len: c0.next_len,
+                                        budget: budget
+                                    },
+                                _ -> err_result(TYPE_ERR_ARENA_FULL, ps.next_len, c0.next_len, budget)
+                            }
+                        }
+                    }
+                },
+                25u8 -> {
+                    let di: u64 = node.payload as u64;
+                    match di >= decls.length {
+                        true -> err_result(TYPE_ERR_UNKNOWN_DECL, term_len, level_len, budget),
+                        _ -> {
+                            let d: |tw|::Declaration = decls[di];
+                            match d.level_arity != 0u32 {
+                                true -> err_result(TYPE_ERR_ARITY_MISMATCH, term_len, level_len, budget),
+                                _ ->
+                                    JudgmentResult {
+                                        status: TYPE_OK,
+                                        term: d.ty,
+                                        converted: false,
+                                        next_term_len: term_len,
+                                        next_level_len: level_len,
+                                        budget: budget
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> err_result(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget)
+            }
+        }
+    }
+}
+
+// Non-recursive head-comparison step (structural + Lambda/Pair eta).
+// Mirrors `comparison.rs::enter_heads` 1:1.
+machine enter_heads_once(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    ctx: @mutable [u32],
+    ctx_len: u64,
+    frames: @mutable [JudgmentFrame],
+    top: u64,
+    left: u32,
+    right: u32,
+    shared_type: u32,
+    budget: |tw|::Budget
+) -> DriverStep
+    requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
+    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    terminates?
+{
+    match left == right || terms_structurally_equal(@terms[..], term_len, levels, level_len, left, right) {
+        true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
+        _ -> {
+            let li: u64 = left as u64;
+            let ri: u64 = right as u64;
+            match li >= (term_len as u64) || li >= terms.length || ri >= (term_len as u64) || ri >= terms.length {
+                true -> step_err(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, top, budget),
+                _ -> {
+                    let ln: |tw|::TermNode = terms[li];
+                    let rn: |tw|::TermNode = terms[ri];
+                    match ln.tag == rn.tag {
+                        true ->
+                            match ln.tag {
+                                2u8 -> {
+                                    let ls: |lv|::Sort = |lv|::Sort {
+                                        kind: match ln.payload == 0u32 {
+                                            true -> |lv|::SORT_TYPE,
+                                            _ -> |lv|::SORT_STRICT
+                                        },
+                                        level: ln.c0
+                                    };
+                                    let rs: |lv|::Sort = |lv|::Sort {
+                                        kind: match rn.payload == 0u32 {
+                                            true -> |lv|::SORT_TYPE,
+                                            _ -> |lv|::SORT_STRICT
+                                        },
+                                        level: rn.c0
+                                    };
+                                    step_val(
+                                        ValueState {
+                                            kind: VAL_CONVERTED,
+                                            term: 0u32,
+                                            flag: |lv|::sorts_equal(levels, level_len, ls, rs)
+                                        },
+                                        term_len,
+                                        level_len,
+                                        ctx_len,
+                                        top,
+                                        budget
+                                    )
+                                },
+                                10u8 -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
+                                11u8 -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
+                                12u8 -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
+                                17u8 -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
+                                1u8 ->
+                                    step_val(
+                                        ValueState {
+                                            kind: VAL_CONVERTED,
+                                            term: 0u32,
+                                            flag: ln.payload == rn.payload
+                                        },
+                                        term_len,
+                                        level_len,
+                                        ctx_len,
+                                        top,
+                                        budget
+                                    ),
+                                25u8 ->
+                                    step_val(
+                                        ValueState {
+                                            kind: VAL_CONVERTED,
+                                            term: 0u32,
+                                            flag: ln.payload == rn.payload
+                                        },
+                                        term_len,
+                                        level_len,
+                                        ctx_len,
+                                        top,
+                                        budget
+                                    ),
+                                3u8 ->
+                                    push_frame_and_next(
+                                        frames,
+                                        top,
+                                        JudgmentFrame {
+                                            kind: FRAME_CONV_BINDER_COD,
+                                            flag: 0u8,
+                                            a: ln.c0,
+                                            b: ln.c1,
+                                            c: rn.c1,
+                                            d: shared_type,
+                                            e: 0u32
+                                        },
+                                        OperationState { kind: OP_CONVERT, a: ln.c0, b: rn.c0, c: shared_type },
+                                        term_len,
+                                        level_len,
+                                        ctx_len,
+                                        budget
+                                    ),
+                                6u8 ->
+                                    push_frame_and_next(
+                                        frames,
+                                        top,
+                                        JudgmentFrame {
+                                            kind: FRAME_CONV_BINDER_COD,
+                                            flag: 0u8,
+                                            a: ln.c0,
+                                            b: ln.c1,
+                                            c: rn.c1,
+                                            d: shared_type,
+                                            e: 0u32
+                                        },
+                                        OperationState { kind: OP_CONVERT, a: ln.c0, b: rn.c0, c: shared_type },
+                                        term_len,
+                                        level_len,
+                                        ctx_len,
+                                        budget
+                                    ),
+                                4u8 -> {
+                                    let wt: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, shared_type, budget);
+                                    match wt.status != |tw|::KERNEL_OK {
+                                        true -> step_err(map_kernel_err(wt.status), wt.next_len, level_len, ctx_len, top, wt.budget),
+                                        _ -> {
+                                            let hi: u64 = wt.handle as u64;
+                                            match hi < (wt.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_PI && ctx_len < 32u64 {
+                                                true -> {
+                                                    let dom: u32 = terms[hi].c0;
+                                                    let cod: u32 = terms[hi].c1;
+                                                    ctx[ctx_len] = dom;
+                                                    push_frame_and_next(
+                                                        frames,
+                                                        top,
+                                                        JudgmentFrame {
+                                                            kind: FRAME_CONV_SCOPE,
+                                                            flag: 0u8,
+                                                            a: ctx_len as u32,
+                                                            b: 0u32,
+                                                            c: 0u32,
+                                                            d: 0u32,
+                                                            e: 0u32
+                                                        },
+                                                        OperationState { kind: OP_CONVERT, a: ln.c1, b: rn.c1, c: cod },
+                                                        wt.next_len,
+                                                        level_len,
+                                                        ctx_len + 1u64,
+                                                        wt.budget
+                                                    )
+                                                },
+                                                _ ->
+                                                    step_val(
+                                                        ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
+                                                        wt.next_len,
+                                                        level_len,
+                                                        ctx_len,
+                                                        top,
+                                                        wt.budget
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                7u8 -> {
+                                    let wt: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, shared_type, budget);
+                                    match wt.status != |tw|::KERNEL_OK {
+                                        true -> step_err(map_kernel_err(wt.status), wt.next_len, level_len, ctx_len, top, wt.budget),
+                                        _ -> {
+                                            let hi: u64 = wt.handle as u64;
+                                            match hi < (wt.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_SIGMA {
+                                                true -> {
+                                                    let dom: u32 = terms[hi].c0;
+                                                    let cod: u32 = terms[hi].c1;
+                                                    push_frame_and_next(
+                                                        frames,
+                                                        top,
+                                                        JudgmentFrame {
+                                                            kind: FRAME_CONV_PAIR_FIRST,
+                                                            flag: 0u8,
+                                                            a: ln.c1,
+                                                            b: rn.c1,
+                                                            c: cod,
+                                                            d: ln.c0,
+                                                            e: 0u32
+                                                        },
+                                                        OperationState { kind: OP_CONVERT, a: ln.c0, b: rn.c0, c: dom },
+                                                        wt.next_len,
+                                                        level_len,
+                                                        ctx_len,
+                                                        wt.budget
+                                                    )
+                                                },
+                                                _ ->
+                                                    step_val(
+                                                        ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
+                                                        wt.next_len,
+                                                        level_len,
+                                                        ctx_len,
+                                                        top,
+                                                        wt.budget
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                5u8 ->
+                                    push_frame_and_next(
+                                        frames,
+                                        top,
+                                        JudgmentFrame {
+                                            kind: FRAME_CONV_APP_FN_TY,
+                                            flag: 0u8,
+                                            a: ln.c0,
+                                            b: rn.c0,
+                                            c: ln.c1,
+                                            d: rn.c1,
+                                            e: 0u32
+                                        },
+                                        OperationState { kind: OP_INFER, a: ln.c0, b: 0u32, c: 0u32 },
+                                        term_len,
+                                        level_len,
+                                        ctx_len,
+                                        budget
+                                    ),
+                                8u8 ->
+                                    push_frame_and_next(
+                                        frames,
+                                        top,
+                                        JudgmentFrame {
+                                            kind: FRAME_CONV_PROJ_TY,
+                                            flag: 0u8,
+                                            a: ln.c0,
+                                            b: rn.c0,
+                                            c: 0u32,
+                                            d: 0u32,
+                                            e: 0u32
+                                        },
+                                        OperationState { kind: OP_INFER, a: ln.c0, b: 0u32, c: 0u32 },
+                                        term_len,
+                                        level_len,
+                                        ctx_len,
+                                        budget
+                                    ),
+                                9u8 ->
+                                    push_frame_and_next(
+                                        frames,
+                                        top,
+                                        JudgmentFrame {
+                                            kind: FRAME_CONV_PROJ_TY,
+                                            flag: 0u8,
+                                            a: ln.c0,
+                                            b: rn.c0,
+                                            c: 0u32,
+                                            d: 0u32,
+                                            e: 0u32
+                                        },
+                                        OperationState { kind: OP_INFER, a: ln.c0, b: 0u32, c: 0u32 },
+                                        term_len,
+                                        level_len,
+                                        ctx_len,
+                                        budget
+                                    ),
+                                14u8 ->
+                                    push_frame_and_next(
+                                        frames,
+                                        top,
+                                        JudgmentFrame {
+                                            kind: FRAME_CONV_ID_ENDPOINTS,
+                                            flag: 0u8,
+                                            a: ln.c0,
+                                            b: ln.c1,
+                                            c: rn.c1,
+                                            d: ln.c2,
+                                            e: rn.c2
+                                        },
+                                        OperationState { kind: OP_CONVERT, a: ln.c0, b: rn.c0, c: shared_type },
+                                        term_len,
+                                        level_len,
+                                        ctx_len,
+                                        budget
+                                    ),
+                                15u8 -> {
+                                    let wt: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, shared_type, budget);
+                                    match wt.status != |tw|::KERNEL_OK {
+                                        true -> step_err(map_kernel_err(wt.status), wt.next_len, level_len, ctx_len, top, wt.budget),
+                                        _ -> {
+                                            let hi: u64 = wt.handle as u64;
+                                            match hi < (wt.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_ID {
+                                                true -> {
+                                                    let carrier_ty: u32 = terms[hi].c0;
+                                                    step_op_next(
+                                                        OperationState { kind: OP_CONVERT, a: ln.c1, b: rn.c1, c: carrier_ty },
+                                                        wt.next_len,
+                                                        level_len,
+                                                        ctx_len,
+                                                        top,
+                                                        wt.budget
+                                                    )
+                                                },
+                                                _ ->
+                                                    step_val(
+                                                        ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
+                                                        wt.next_len,
+                                                        level_len,
+                                                        ctx_len,
+                                                        top,
+                                                        wt.budget
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                19u8 ->
+                                    step_op_next(
+                                        OperationState { kind: OP_CONVERT, a: ln.c0, b: rn.c0, c: shared_type },
+                                        term_len,
+                                        level_len,
+                                        ctx_len,
+                                        top,
+                                        budget
+                                    ),
+                                22u8 ->
+                                    step_op_next(
+                                        OperationState { kind: OP_CONVERT, a: ln.c0, b: rn.c0, c: shared_type },
+                                        term_len,
+                                        level_len,
+                                        ctx_len,
+                                        top,
+                                        budget
+                                    ),
+                                23u8 -> {
+                                    let wt: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, shared_type, budget);
+                                    match wt.status != |tw|::KERNEL_OK {
+                                        true -> step_err(map_kernel_err(wt.status), wt.next_len, level_len, ctx_len, top, wt.budget),
+                                        _ -> {
+                                            let hi: u64 = wt.handle as u64;
+                                            match hi < (wt.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_BOX {
+                                                true -> {
+                                                    let payload_ty: u32 = terms[hi].c0;
+                                                    step_op_next(
+                                                        OperationState { kind: OP_CONVERT, a: ln.c1, b: rn.c1, c: payload_ty },
+                                                        wt.next_len,
+                                                        level_len,
+                                                        ctx_len,
+                                                        top,
+                                                        wt.budget
+                                                    )
+                                                },
+                                                _ ->
+                                                    step_val(
+                                                        ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
+                                                        wt.next_len,
+                                                        level_len,
+                                                        ctx_len,
+                                                        top,
+                                                        wt.budget
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, top, budget)
+                            },
+                        _ ->
+                            match ln.tag == |tw|::TERM_LAMBDA || rn.tag == |tw|::TERM_LAMBDA {
+                                true -> {
+                                    let wt: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, shared_type, budget);
+                                    match wt.status != |tw|::KERNEL_OK {
+                                        true -> step_err(map_kernel_err(wt.status), wt.next_len, level_len, ctx_len, top, wt.budget),
+                                        _ -> {
+                                            let hi: u64 = wt.handle as u64;
+                                            match hi < (wt.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_PI && ctx_len < 32u64 {
+                                                true -> {
+                                                    let dom: u32 = terms[hi].c0;
+                                                    let cod: u32 = terms[hi].c1;
+                                                    let lam_body: u32 = match ln.tag == |tw|::TERM_LAMBDA {
+                                                        true -> ln.c1,
+                                                        _ -> rn.c1
+                                                    };
+                                                    let other: u32 = match ln.tag == |tw|::TERM_LAMBDA {
+                                                        true -> right,
+                                                        _ -> left
+                                                    };
+                                                    let lifted: |tw|::TermOpResult = |tw|::term_shift(terms, wt.next_len, other, 0u32, 1u32);
+                                                    match lifted.status != |tw|::KERNEL_OK {
+                                                        true -> step_err(map_kernel_err(lifted.status), lifted.next_len, level_len, ctx_len, top, wt.budget),
+                                                        _ -> {
+                                                            let v0: PushTermOutcome = push_node(
+                                                                terms,
+                                                                lifted.next_len,
+                                                                |tw|::TermNode {
+                                                                    tag: |tw|::TERM_VARIABLE,
+                                                                    payload: 0u32,
+                                                                    c0: 0u32,
+                                                                    c1: 0u32,
+                                                                    c2: 0u32,
+                                                                    c3: 0u32
+                                                                }
+                                                            );
+                                                            match !v0.ok {
+                                                                true -> step_err(TYPE_ERR_ARENA_FULL, v0.next_len, level_len, ctx_len, top, wt.budget),
+                                                                _ -> {
+                                                                    let app: PushTermOutcome = push_node(
+                                                                        terms,
+                                                                        v0.next_len,
+                                                                        |tw|::TermNode {
+                                                                            tag: |tw|::TERM_APPLY,
+                                                                            payload: 0u32,
+                                                                            c0: lifted.handle,
+                                                                            c1: v0.handle,
+                                                                            c2: 0u32,
+                                                                            c3: 0u32
+                                                                        }
+                                                                    );
+                                                                    match !app.ok {
+                                                                        true -> step_err(TYPE_ERR_ARENA_FULL, app.next_len, level_len, ctx_len, top, wt.budget),
+                                                                        _ -> {
+                                                                            ctx[ctx_len] = dom;
+                                                                            push_frame_and_next(
+                                                                                frames,
+                                                                                top,
+                                                                                JudgmentFrame {
+                                                                                    kind: FRAME_CONV_SCOPE,
+                                                                                    flag: 0u8,
+                                                                                    a: ctx_len as u32,
+                                                                                    b: 0u32,
+                                                                                    c: 0u32,
+                                                                                    d: 0u32,
+                                                                                    e: 0u32
+                                                                                },
+                                                                                OperationState { kind: OP_CONVERT, a: lam_body, b: app.handle, c: cod },
+                                                                                app.next_len,
+                                                                                level_len,
+                                                                                ctx_len + 1u64,
+                                                                                wt.budget
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ ->
+                                                    step_val(
+                                                        ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
+                                                        wt.next_len,
+                                                        level_len,
+                                                        ctx_len,
+                                                        top,
+                                                        wt.budget
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                _ ->
+                                    match ln.tag == |tw|::TERM_PAIR || rn.tag == |tw|::TERM_PAIR {
+                                        true -> {
+                                            let wt: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, shared_type, budget);
+                                            match wt.status != |tw|::KERNEL_OK {
+                                                true -> step_err(map_kernel_err(wt.status), wt.next_len, level_len, ctx_len, top, wt.budget),
+                                                _ -> {
+                                                    let hi: u64 = wt.handle as u64;
+                                                    match hi < (wt.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_SIGMA {
+                                                        true -> {
+                                                            let dom: u32 = terms[hi].c0;
+                                                            let cod: u32 = terms[hi].c1;
+                                                            let p_first: u32 = match ln.tag == |tw|::TERM_PAIR {
+                                                                true -> ln.c0,
+                                                                _ -> rn.c0
+                                                            };
+                                                            let p_second: u32 = match ln.tag == |tw|::TERM_PAIR {
+                                                                true -> ln.c1,
+                                                                _ -> rn.c1
+                                                            };
+                                                            let other: u32 = match ln.tag == |tw|::TERM_PAIR {
+                                                                true -> right,
+                                                                _ -> left
+                                                            };
+                                                            let o_fst: PushTermOutcome = push_node(
+                                                                terms,
+                                                                wt.next_len,
+                                                                |tw|::TermNode {
+                                                                    tag: |tw|::TERM_FST,
+                                                                    payload: 0u32,
+                                                                    c0: other,
+                                                                    c1: 0u32,
+                                                                    c2: 0u32,
+                                                                    c3: 0u32
+                                                                }
+                                                            );
+                                                            match !o_fst.ok {
+                                                                true -> step_err(TYPE_ERR_ARENA_FULL, o_fst.next_len, level_len, ctx_len, top, wt.budget),
+                                                                _ -> {
+                                                                    let o_snd: PushTermOutcome = push_node(
+                                                                        terms,
+                                                                        o_fst.next_len,
+                                                                        |tw|::TermNode {
+                                                                            tag: |tw|::TERM_SND,
+                                                                            payload: 0u32,
+                                                                            c0: other,
+                                                                            c1: 0u32,
+                                                                            c2: 0u32,
+                                                                            c3: 0u32
+                                                                        }
+                                                                    );
+                                                                    match !o_snd.ok {
+                                                                        true ->
+                                                                            step_err(TYPE_ERR_ARENA_FULL, o_snd.next_len, level_len, ctx_len, top, wt.budget),
+                                                                        _ ->
+                                                                            push_frame_and_next(
+                                                                                frames,
+                                                                                top,
+                                                                                JudgmentFrame {
+                                                                                    kind: FRAME_CONV_PAIR_FIRST,
+                                                                                    flag: 0u8,
+                                                                                    a: p_second,
+                                                                                    b: o_snd.handle,
+                                                                                    c: cod,
+                                                                                    d: o_fst.handle,
+                                                                                    e: 0u32
+                                                                                },
+                                                                                OperationState { kind: OP_CONVERT, a: p_first, b: o_fst.handle, c: dom },
+                                                                                o_snd.next_len,
+                                                                                level_len,
+                                                                                ctx_len,
+                                                                                wt.budget
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        _ ->
+                                                            step_val(
+                                                                ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
+                                                                wt.next_len,
+                                                                level_len,
+                                                                ctx_len,
+                                                                top,
+                                                                wt.budget
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, top, budget)
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine start_non_strict_once(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    ctx: @mutable [u32],
+    ctx_len: u64,
+    frames: @mutable [JudgmentFrame],
+    top: u64,
+    left: u32,
+    right: u32,
+    shared_type: u32,
+    budget: |tw|::Budget
+) -> DriverStep
+    requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
+    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    terminates?
+{
+    let dc: JudgmentResult = try_delta_congruent(@terms[..], term_len, levels, level_len, decls, left, right, budget);
+    match dc.status != TYPE_OK {
+        true -> step_err(dc.status, term_len, level_len, ctx_len, top, dc.budget),
+        _ ->
+            match dc.converted {
+                true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, dc.budget),
+                _ -> {
+                    let wl: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, left, dc.budget);
+                    match wl.status != |tw|::KERNEL_OK {
+                        true -> step_err(map_kernel_err(wl.status), wl.next_len, level_len, ctx_len, top, wl.budget),
+                        _ -> {
+                            let wr: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, wl.next_len, decls, right, wl.budget);
+                            match wr.status != |tw|::KERNEL_OK {
+                                true -> step_err(map_kernel_err(wr.status), wr.next_len, level_len, ctx_len, top, wr.budget),
+                                _ ->
+                                    enter_heads_once(
+                                        terms,
+                                        wr.next_len,
+                                        levels,
+                                        level_len,
+                                        decls,
+                                        ctx,
+                                        ctx_len,
+                                        frames,
+                                        top,
+                                        wl.handle,
+                                        wr.handle,
+                                        shared_type,
+                                        wr.budget
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Single-step operation dispatch (`OP_INFER`, `OP_CHECK`, `OP_CONVERT`).
+// Mirrors `operations.rs::step_operation` 1:1.
+machine step_op_once(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    ctx: @mutable [u32],
+    ctx_len: u64,
+    level_arity: u32,
+    frames: @mutable [JudgmentFrame],
+    top: u64,
+    op: OperationState,
+    budget: |tw|::Budget
+) -> DriverStep
+    requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
+    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    terminates?
+{
+    match op.kind {
+        0u8 -> {
+            let ti: u64 = op.a as u64;
+            match ti >= (term_len as u64) || ti >= terms.length {
+                true -> step_err(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, top, budget),
+                _ -> {
+                    let node: |tw|::TermNode = terms[ti];
+                    match node.tag {
+                        3u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_FORMATION_DOMAIN,
+                                    flag: 0u8,
+                                    a: node.c0,
+                                    b: node.c1,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        6u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_FORMATION_DOMAIN,
+                                    flag: 1u8,
+                                    a: node.c0,
+                                    b: node.c1,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        19u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_LAYER,
+                                    flag: 0u8,
+                                    a: node.c0,
+                                    b: 0u32,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        22u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_LAYER,
+                                    flag: 1u8,
+                                    a: node.c0,
+                                    b: 0u32,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        4u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_LAMBDA_DOMAIN,
+                                    flag: 0u8,
+                                    a: node.c0,
+                                    b: node.c1,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        7u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_PAIR_FIRST,
+                                    flag: 0u8,
+                                    a: node.c1,
+                                    b: 0u32,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        5u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_APPLY_FN,
+                                    flag: 0u8,
+                                    a: node.c0,
+                                    b: node.c1,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        8u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_PROJECTION,
+                                    flag: 1u8,
+                                    a: node.c0,
+                                    b: 0u32,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        9u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_PROJECTION,
+                                    flag: 0u8,
+                                    a: node.c0,
+                                    b: 0u32,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        14u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_ID_DOMAIN,
+                                    flag: 0u8,
+                                    a: node.c0,
+                                    b: node.c1,
+                                    c: node.c2,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        15u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_ID_DOMAIN,
+                                    flag: 1u8,
+                                    a: node.c0,
+                                    b: node.c1,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        20u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_LAYER_DOMAIN,
+                                    flag: 0u8,
+                                    a: node.c0,
+                                    b: node.c1,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        23u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_LAYER_DOMAIN,
+                                    flag: 1u8,
+                                    a: node.c0,
+                                    b: node.c1,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        18u8 ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_EMPTY_TARGET,
+                                    flag: 0u8,
+                                    a: node.c0,
+                                    b: node.c1,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: node.c0, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        _ -> {
+                            let leaf: JudgmentResult = infer_leaf_type(terms, term_len, levels, level_len, decls, @ctx[..], ctx_len, level_arity, op.a, budget);
+                            match leaf.status == TYPE_OK {
+                                true ->
+                                    step_val(
+                                        ValueState { kind: VAL_INFERRED, term: leaf.term, flag: false },
+                                        leaf.next_term_len,
+                                        leaf.next_level_len,
+                                        ctx_len,
+                                        top,
+                                        leaf.budget
+                                    ),
+                                _ -> step_err(leaf.status, leaf.next_term_len, leaf.next_level_len, ctx_len, top, leaf.budget)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            let ti: u64 = op.a as u64;
+            match ti >= (term_len as u64) || ti >= terms.length {
+                true -> step_err(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, top, budget),
+                _ -> {
+                    let node: |tw|::TermNode = terms[ti];
+                    match node.tag == |tw|::TERM_PAIR {
+                        true -> {
+                            let wh: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, op.b, budget);
+                            match wh.status != |tw|::KERNEL_OK {
+                                true -> step_err(map_kernel_err(wh.status), wh.next_len, level_len, ctx_len, top, wh.budget),
+                                _ -> {
+                                    let hi: u64 = wh.handle as u64;
+                                    match hi < (wh.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_SIGMA {
+                                        true -> {
+                                            let dom: u32 = terms[hi].c0;
+                                            let cod: u32 = terms[hi].c1;
+                                            push_frame_and_next(
+                                                frames,
+                                                top,
+                                                JudgmentFrame {
+                                                    kind: FRAME_CHECK_PAIR_SECOND,
+                                                    flag: 0u8,
+                                                    a: node.c0,
+                                                    b: node.c1,
+                                                    c: cod,
+                                                    d: 0u32,
+                                                    e: 0u32
+                                                },
+                                                OperationState { kind: OP_CHECK, a: node.c0, b: dom, c: 0u32 },
+                                                wh.next_len,
+                                                level_len,
+                                                ctx_len,
+                                                wh.budget
+                                            )
+                                        },
+                                        _ ->
+                                            push_frame_and_next(
+                                                frames,
+                                                top,
+                                                JudgmentFrame {
+                                                    kind: FRAME_CHECK_ACTUAL,
+                                                    flag: 0u8,
+                                                    a: op.b,
+                                                    b: 0u32,
+                                                    c: 0u32,
+                                                    d: 0u32,
+                                                    e: 0u32
+                                                },
+                                                OperationState { kind: OP_INFER, a: op.a, b: 0u32, c: 0u32 },
+                                                wh.next_len,
+                                                level_len,
+                                                ctx_len,
+                                                wh.budget
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        _ ->
+                            match node.tag == |tw|::TERM_LAMBDA {
+                                true -> {
+                                    let wh: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, op.b, budget);
+                                    match wh.status != |tw|::KERNEL_OK {
+                                        true -> step_err(map_kernel_err(wh.status), wh.next_len, level_len, ctx_len, top, wh.budget),
+                                        _ -> {
+                                            let hi: u64 = wh.handle as u64;
+                                            match hi < (wh.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_PI && terms[hi].c0 == node.c0
+                                                    && ctx_len < 32u64 {
+                                                true -> {
+                                                    let cod: u32 = terms[hi].c1;
+                                                    ctx[ctx_len] = node.c0;
+                                                    push_frame_and_next(
+                                                        frames,
+                                                        top,
+                                                        JudgmentFrame {
+                                                            kind: FRAME_CHECK_SCOPE,
+                                                            flag: 0u8,
+                                                            a: ctx_len as u32,
+                                                            b: 0u32,
+                                                            c: 0u32,
+                                                            d: 0u32,
+                                                            e: 0u32
+                                                        },
+                                                        OperationState { kind: OP_CHECK, a: node.c1, b: cod, c: 0u32 },
+                                                        wh.next_len,
+                                                        level_len,
+                                                        ctx_len + 1u64,
+                                                        wh.budget
+                                                    )
+                                                },
+                                                _ ->
+                                                    push_frame_and_next(
+                                                        frames,
+                                                        top,
+                                                        JudgmentFrame {
+                                                            kind: FRAME_CHECK_ACTUAL,
+                                                            flag: 0u8,
+                                                            a: op.b,
+                                                            b: 0u32,
+                                                            c: 0u32,
+                                                            d: 0u32,
+                                                            e: 0u32
+                                                        },
+                                                        OperationState { kind: OP_INFER, a: op.a, b: 0u32, c: 0u32 },
+                                                        wh.next_len,
+                                                        level_len,
+                                                        ctx_len,
+                                                        wh.budget
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                _ ->
+                                    push_frame_and_next(
+                                        frames,
+                                        top,
+                                        JudgmentFrame {
+                                            kind: FRAME_CHECK_ACTUAL,
+                                            flag: 0u8,
+                                            a: op.b,
+                                            b: 0u32,
+                                            c: 0u32,
+                                            d: 0u32,
+                                            e: 0u32
+                                        },
+                                        OperationState { kind: OP_INFER, a: op.a, b: 0u32, c: 0u32 },
+                                        term_len,
+                                        level_len,
+                                        ctx_len,
+                                        budget
+                                    )
+                            }
+                    }
+                }
+            }
+        },
+        _ ->
+            match op.a == op.b || terms_structurally_equal(@terms[..], term_len, @levels[..], level_len, op.a, op.b) {
+                true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
+                _ -> {
+                    let si: u64 = op.c as u64;
+                    match si < (term_len as u64) && si < terms.length && terms[si].tag == |tw|::TERM_SORT {
+                        true -> start_non_strict_once(terms, term_len, @levels[..], level_len, decls, ctx, ctx_len, frames, top, op.a, op.b, op.c, budget),
+                        _ ->
+                            push_frame_and_next(
+                                frames,
+                                top,
+                                JudgmentFrame {
+                                    kind: FRAME_CONV_SHARED_SORT,
+                                    flag: 0u8,
+                                    a: op.a,
+                                    b: op.b,
+                                    c: op.c,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: op.c, b: 0u32, c: 0u32 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            )
+                    }
+                }
+            }
+    }
+}
+
+// Non-recursive continuation step for inference frames 1..19.
+// Mirrors `inferred_frames.rs::resume_inferred_frame` 1:1.
+machine resume_inferred_once(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    ctx: @mutable [u32],
+    ctx_len: u64,
+    frames: @mutable [JudgmentFrame],
+    nt: u64,
+    fr: JudgmentFrame,
+    val: ValueState,
+    budget: |tw|::Budget
+) -> DriverStep
+    requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && nt <= 64u64
+    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    terminates?
+{
+    match fr.kind {
+        1u8 -> {
+            let ds: SortCheckResult = check_inferred_sort(terms, term_len, decls, val.term, budget);
+            match ds.status != TYPE_OK {
+                true -> step_err(ds.status, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                _ ->
+                    match ctx_len < 32u64 {
+                        true -> {
+                            ctx[ctx_len] = fr.a;
+                            push_frame_and_next(
+                                frames,
+                                nt,
+                                JudgmentFrame {
+                                    kind: FRAME_FORMATION_CODOMAIN,
+                                    flag: fr.flag,
+                                    a: ds.sort_kind as u32,
+                                    b: ds.level,
+                                    c: ctx_len as u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: fr.b, b: 0u32, c: 0u32 },
+                                ds.next_term_len,
+                                level_len,
+                                ctx_len + 1u64,
+                                ds.budget
+                            )
+                        },
+                        _ -> step_err(TYPE_ERR_STACK_OVERFLOW, ds.next_term_len, level_len, ctx_len, nt, ds.budget)
+                    }
+            }
+        },
+        2u8 -> {
+            let cs: SortCheckResult = check_inferred_sort(terms, term_len, decls, val.term, budget);
+            match cs.status != TYPE_OK {
+                true -> step_err(cs.status, cs.next_term_len, level_len, ctx_len, nt, cs.budget),
+                _ -> {
+                    let prev_ctx: u64 = match (fr.c as u64) <= 32u64 {
+                        true -> fr.c as u64,
+                        _ -> 0u64
+                    };
+                    let ml: |lv|::LevelAllocResult = |lv|::level_maximum(levels, level_len, fr.b, cs.level);
+                    match ml.status != |lv|::LEVEL_OK {
+                        true -> step_err(TYPE_ERR_ARENA_FULL, cs.next_term_len, ml.next_len, prev_ctx, nt, cs.budget),
+                        _ -> {
+                            let res_kind: u8 = match fr.flag == 0u8 {
+                                true -> cs.sort_kind,
+                                _ ->
+                                    match fr.a == (|lv|::SORT_STRICT as u32) && cs.sort_kind == |lv|::SORT_STRICT {
+                                        true -> |lv|::SORT_STRICT,
+                                        _ -> |lv|::SORT_TYPE
+                                    }
+                            };
+                            let ps: PushTermOutcome = push_sort_node(terms, cs.next_term_len, res_kind, ml.handle);
+                            match ps.ok {
+                                true ->
+                                    step_val(ValueState { kind: VAL_INFERRED, term: ps.handle, flag: false }, ps.next_len, ml.next_len, prev_ctx, nt, cs.budget),
+                                _ -> step_err(TYPE_ERR_ARENA_FULL, ps.next_len, ml.next_len, prev_ctx, nt, cs.budget)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        3u8 -> {
+            let ds: SortCheckResult = check_inferred_sort(terms, term_len, decls, val.term, budget);
+            match ds.status != TYPE_OK {
+                true -> step_err(ds.status, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                _ ->
+                    match fr.flag == 0u8 {
+                        true ->
+                            match ds.sort_kind == |lv|::SORT_STRICT {
+                                true -> step_err(TYPE_ERR_STRICT_SQUASH_DOMAIN, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                                _ -> {
+                                    let ps: PushTermOutcome = push_sort_node(terms, ds.next_term_len, |lv|::SORT_STRICT, ds.level);
+                                    match ps.ok {
+                                        true ->
+                                            step_val(
+                                                ValueState { kind: VAL_INFERRED, term: ps.handle, flag: false },
+                                                ps.next_len,
+                                                level_len,
+                                                ctx_len,
+                                                nt,
+                                                ds.budget
+                                            ),
+                                        _ -> step_err(TYPE_ERR_ARENA_FULL, ps.next_len, level_len, ctx_len, nt, ds.budget)
+                                    }
+                                }
+                            },
+                        _ ->
+                            match ds.sort_kind != |lv|::SORT_STRICT {
+                                true -> step_err(TYPE_ERR_NON_STRICT_BOX_DOMAIN, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                                _ -> {
+                                    let ps: PushTermOutcome = push_sort_node(terms, ds.next_term_len, |lv|::SORT_TYPE, ds.level);
+                                    match ps.ok {
+                                        true ->
+                                            step_val(
+                                                ValueState { kind: VAL_INFERRED, term: ps.handle, flag: false },
+                                                ps.next_len,
+                                                level_len,
+                                                ctx_len,
+                                                nt,
+                                                ds.budget
+                                            ),
+                                        _ -> step_err(TYPE_ERR_ARENA_FULL, ps.next_len, level_len, ctx_len, nt, ds.budget)
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        4u8 -> {
+            let ds: SortCheckResult = check_inferred_sort(terms, term_len, decls, val.term, budget);
+            match ds.status != TYPE_OK {
+                true -> step_err(ds.status, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                _ ->
+                    match ctx_len < 32u64 {
+                        true -> {
+                            ctx[ctx_len] = fr.a;
+                            push_frame_and_next(
+                                frames,
+                                nt,
+                                JudgmentFrame {
+                                    kind: FRAME_LAMBDA_BODY,
+                                    flag: 0u8,
+                                    a: fr.a,
+                                    b: ctx_len as u32,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_INFER, a: fr.b, b: 0u32, c: 0u32 },
+                                ds.next_term_len,
+                                level_len,
+                                ctx_len + 1u64,
+                                ds.budget
+                            )
+                        },
+                        _ -> step_err(TYPE_ERR_STACK_OVERFLOW, ds.next_term_len, level_len, ctx_len, nt, ds.budget)
+                    }
+            }
+        },
+        5u8 -> {
+            let prev_ctx: u64 = match (fr.b as u64) <= 32u64 {
+                true -> fr.b as u64,
+                _ -> 0u64
+            };
+            let pi: PushTermOutcome = push_node(
+                terms,
+                term_len,
+                |tw|::TermNode {
+                    tag: |tw|::TERM_PI,
+                    payload: 0u32,
+                    c0: fr.a,
+                    c1: val.term,
+                    c2: 0u32,
+                    c3: 0u32
+                }
+            );
+            match pi.ok {
+                true -> step_val(ValueState { kind: VAL_INFERRED, term: pi.handle, flag: false }, pi.next_len, level_len, prev_ctx, nt, budget),
+                _ -> step_err(TYPE_ERR_ARENA_FULL, pi.next_len, level_len, prev_ctx, nt, budget)
+            }
+        },
+        6u8 ->
+            push_frame_and_next(
+                frames,
+                nt,
+                JudgmentFrame {
+                    kind: FRAME_PAIR_SECOND,
+                    flag: 0u8,
+                    a: val.term,
+                    b: 0u32,
+                    c: 0u32,
+                    d: 0u32,
+                    e: 0u32
+                },
+                OperationState { kind: OP_INFER, a: fr.a, b: 0u32, c: 0u32 },
+                term_len,
+                level_len,
+                ctx_len,
+                budget
+            ),
+        7u8 -> {
+            let sh: |tw|::TermOpResult = |tw|::term_shift(terms, term_len, val.term, 0u32, 1u32);
+            match sh.status != |tw|::KERNEL_OK {
+                true -> step_err(map_kernel_err(sh.status), sh.next_len, level_len, ctx_len, nt, budget),
+                _ -> {
+                    let sg: PushTermOutcome = push_node(
+                        terms,
+                        sh.next_len,
+                        |tw|::TermNode {
+                            tag: |tw|::TERM_SIGMA,
+                            payload: 0u32,
+                            c0: fr.a,
+                            c1: sh.handle,
+                            c2: 0u32,
+                            c3: 0u32
+                        }
+                    );
+                    match sg.ok {
+                        true -> step_val(ValueState { kind: VAL_INFERRED, term: sg.handle, flag: false }, sg.next_len, level_len, ctx_len, nt, budget),
+                        _ -> step_err(TYPE_ERR_ARENA_FULL, sg.next_len, level_len, ctx_len, nt, budget)
+                    }
+                }
+            }
+        },
+        8u8 -> {
+            let wh: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, val.term, budget);
+            match wh.status != |tw|::KERNEL_OK {
+                true -> step_err(map_kernel_err(wh.status), wh.next_len, level_len, ctx_len, nt, wh.budget),
+                _ -> {
+                    let hi: u64 = wh.handle as u64;
+                    match hi < (wh.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_PI {
+                        true -> {
+                            let dom: u32 = terms[hi].c0;
+                            let cod: u32 = terms[hi].c1;
+                            push_frame_and_next(
+                                frames,
+                                nt,
+                                JudgmentFrame {
+                                    kind: FRAME_APPLY_ARG,
+                                    flag: 0u8,
+                                    a: fr.b,
+                                    b: cod,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_CHECK, a: fr.b, b: dom, c: 0u32 },
+                                wh.next_len,
+                                level_len,
+                                ctx_len,
+                                wh.budget
+                            )
+                        },
+                        _ -> step_err(TYPE_ERR_NOT_A_FUNCTION, wh.next_len, level_len, ctx_len, nt, wh.budget)
+                    }
+                }
+            }
+        },
+        9u8 -> {
+            let sub: |tw|::TermOpResult = |tw|::term_substitute(terms, term_len, fr.b, fr.a);
+            match sub.status != |tw|::KERNEL_OK {
+                true -> step_err(map_kernel_err(sub.status), sub.next_len, level_len, ctx_len, nt, budget),
+                _ -> step_val(ValueState { kind: VAL_INFERRED, term: sub.handle, flag: false }, sub.next_len, level_len, ctx_len, nt, budget)
+            }
+        },
+        10u8 -> {
+            let wh: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, val.term, budget);
+            match wh.status != |tw|::KERNEL_OK {
+                true -> step_err(map_kernel_err(wh.status), wh.next_len, level_len, ctx_len, nt, wh.budget),
+                _ -> {
+                    let hi: u64 = wh.handle as u64;
+                    match hi < (wh.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_SIGMA {
+                        true -> {
+                            let dom: u32 = terms[hi].c0;
+                            let cod: u32 = terms[hi].c1;
+                            match fr.flag == 1u8 {
+                                true -> step_val(ValueState { kind: VAL_INFERRED, term: dom, flag: false }, wh.next_len, level_len, ctx_len, nt, wh.budget),
+                                _ -> {
+                                    let fst_node: PushTermOutcome = push_node(
+                                        terms,
+                                        wh.next_len,
+                                        |tw|::TermNode {
+                                            tag: |tw|::TERM_FST,
+                                            payload: 0u32,
+                                            c0: fr.a,
+                                            c1: 0u32,
+                                            c2: 0u32,
+                                            c3: 0u32
+                                        }
+                                    );
+                                    match !fst_node.ok {
+                                        true -> step_err(TYPE_ERR_ARENA_FULL, fst_node.next_len, level_len, ctx_len, nt, wh.budget),
+                                        _ -> {
+                                            let sub: |tw|::TermOpResult = |tw|::term_substitute(terms, fst_node.next_len, cod, fst_node.handle);
+                                            match sub.status != |tw|::KERNEL_OK {
+                                                true -> step_err(map_kernel_err(sub.status), sub.next_len, level_len, ctx_len, nt, wh.budget),
+                                                _ ->
+                                                    step_val(
+                                                        ValueState { kind: VAL_INFERRED, term: sub.handle, flag: false },
+                                                        sub.next_len,
+                                                        level_len,
+                                                        ctx_len,
+                                                        nt,
+                                                        wh.budget
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> step_err(TYPE_ERR_NOT_A_PAIR, wh.next_len, level_len, ctx_len, nt, wh.budget)
+                    }
+                }
+            }
+        },
+        11u8 -> {
+            let ds: SortCheckResult = check_inferred_sort(terms, term_len, decls, val.term, budget);
+            match ds.status != TYPE_OK {
+                true -> step_err(ds.status, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                _ ->
+                    match ds.sort_kind == |lv|::SORT_STRICT {
+                        true -> step_err(TYPE_ERR_STRICT_ID_DOMAIN, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                        _ ->
+                            match fr.flag == 0u8 {
+                                true ->
+                                    push_frame_and_next(
+                                        frames,
+                                        nt,
+                                        JudgmentFrame {
+                                            kind: FRAME_ID_LEFT,
+                                            flag: ds.sort_kind,
+                                            a: fr.a,
+                                            b: fr.c,
+                                            c: ds.level,
+                                            d: 0u32,
+                                            e: 0u32
+                                        },
+                                        OperationState { kind: OP_CHECK, a: fr.b, b: fr.a, c: 0u32 },
+                                        ds.next_term_len,
+                                        level_len,
+                                        ctx_len,
+                                        ds.budget
+                                    ),
+                                _ ->
+                                    push_frame_and_next(
+                                        frames,
+                                        nt,
+                                        JudgmentFrame {
+                                            kind: FRAME_REFL_VAL,
+                                            flag: 0u8,
+                                            a: fr.a,
+                                            b: fr.b,
+                                            c: 0u32,
+                                            d: 0u32,
+                                            e: 0u32
+                                        },
+                                        OperationState { kind: OP_CHECK, a: fr.b, b: fr.a, c: 0u32 },
+                                        ds.next_term_len,
+                                        level_len,
+                                        ctx_len,
+                                        ds.budget
+                                    )
+                            }
+                    }
+            }
+        },
+        12u8 ->
+            push_frame_and_next(
+                frames,
+                nt,
+                JudgmentFrame {
+                    kind: FRAME_ID_RIGHT,
+                    flag: fr.flag,
+                    a: fr.c,
+                    b: 0u32,
+                    c: 0u32,
+                    d: 0u32,
+                    e: 0u32
+                },
+                OperationState { kind: OP_CHECK, a: fr.b, b: fr.a, c: 0u32 },
+                term_len,
+                level_len,
+                ctx_len,
+                budget
+            ),
+        13u8 -> {
+            let ps: PushTermOutcome = push_sort_node(terms, term_len, fr.flag, fr.a);
+            match ps.ok {
+                true -> step_val(ValueState { kind: VAL_INFERRED, term: ps.handle, flag: false }, ps.next_len, level_len, ctx_len, nt, budget),
+                _ -> step_err(TYPE_ERR_ARENA_FULL, ps.next_len, level_len, ctx_len, nt, budget)
+            }
+        },
+        14u8 -> {
+            let idn: PushTermOutcome = push_node(terms, term_len, |tw|::TermNode { tag: |tw|::TERM_ID, payload: 0u32, c0: fr.a, c1: fr.b, c2: fr.b, c3: 0u32 });
+            match idn.ok {
+                true -> step_val(ValueState { kind: VAL_INFERRED, term: idn.handle, flag: false }, idn.next_len, level_len, ctx_len, nt, budget),
+                _ -> step_err(TYPE_ERR_ARENA_FULL, idn.next_len, level_len, ctx_len, nt, budget)
+            }
+        },
+        15u8 -> {
+            let ds: SortCheckResult = check_inferred_sort(terms, term_len, decls, val.term, budget);
+            match ds.status != TYPE_OK {
+                true -> step_err(ds.status, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                _ ->
+                    match fr.flag == 0u8 && ds.sort_kind == |lv|::SORT_STRICT {
+                        true -> step_err(TYPE_ERR_STRICT_SQUASH_DOMAIN, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                        _ ->
+                            match fr.flag == 1u8 && ds.sort_kind != |lv|::SORT_STRICT {
+                                true -> step_err(TYPE_ERR_NON_STRICT_BOX_DOMAIN, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                                _ ->
+                                    push_frame_and_next(
+                                        frames,
+                                        nt,
+                                        JudgmentFrame {
+                                            kind: FRAME_LAYER_INTRO,
+                                            flag: fr.flag,
+                                            a: fr.a,
+                                            b: 0u32,
+                                            c: 0u32,
+                                            d: 0u32,
+                                            e: 0u32
+                                        },
+                                        OperationState { kind: OP_CHECK, a: fr.b, b: fr.a, c: 0u32 },
+                                        ds.next_term_len,
+                                        level_len,
+                                        ctx_len,
+                                        ds.budget
+                                    )
+                            }
+                    }
+            }
+        },
+        16u8 -> {
+            let tag: u8 = match fr.flag == 0u8 {
+                true -> |tw|::TERM_SQUASH,
+                _ -> |tw|::TERM_BOX
+            };
+            let ln: PushTermOutcome = push_node(terms, term_len, |tw|::TermNode { tag: tag, payload: 0u32, c0: fr.a, c1: 0u32, c2: 0u32, c3: 0u32 });
+            match ln.ok {
+                true -> step_val(ValueState { kind: VAL_INFERRED, term: ln.handle, flag: false }, ln.next_len, level_len, ctx_len, nt, budget),
+                _ -> step_err(TYPE_ERR_ARENA_FULL, ln.next_len, level_len, ctx_len, nt, budget)
+            }
+        },
+        17u8 -> {
+            let ds: SortCheckResult = check_inferred_sort(terms, term_len, decls, val.term, budget);
+            match ds.status != TYPE_OK {
+                true -> step_err(ds.status, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                _ -> {
+                    let em: PushTermOutcome = push_node(
+                        terms,
+                        ds.next_term_len,
+                        |tw|::TermNode {
+                            tag: |tw|::TERM_EMPTY,
+                            payload: 0u32,
+                            c0: 0u32,
+                            c1: 0u32,
+                            c2: 0u32,
+                            c3: 0u32
+                        }
+                    );
+                    match !em.ok {
+                        true -> step_err(TYPE_ERR_ARENA_FULL, em.next_len, level_len, ctx_len, nt, ds.budget),
+                        _ ->
+                            push_frame_and_next(
+                                frames,
+                                nt,
+                                JudgmentFrame {
+                                    kind: FRAME_RETURN_TYPE,
+                                    flag: 0u8,
+                                    a: fr.a,
+                                    b: 0u32,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_CHECK, a: fr.b, b: em.handle, c: 0u32 },
+                                em.next_len,
+                                level_len,
+                                ctx_len,
+                                ds.budget
+                            )
+                    }
+                }
+            }
+        },
+        18u8 -> step_val(ValueState { kind: VAL_INFERRED, term: fr.a, flag: false }, term_len, level_len, ctx_len, nt, budget),
+        _ ->
+            match val.term == fr.a {
+                true -> step_val(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, ctx_len, nt, budget),
+                _ -> {
+                    let c0: |lv|::LevelAllocResult = |lv|::level_constant(levels, level_len, 0u32);
+                    match c0.status != |lv|::LEVEL_OK {
+                        true -> step_err(TYPE_ERR_ARENA_FULL, term_len, c0.next_len, ctx_len, nt, budget),
+                        _ -> {
+                            let ps: PushTermOutcome = push_sort_node(terms, term_len, |lv|::SORT_TYPE, c0.handle);
+                            match !ps.ok {
+                                true -> step_err(TYPE_ERR_ARENA_FULL, ps.next_len, c0.next_len, ctx_len, nt, budget),
+                                _ ->
+                                    push_frame_and_next(
+                                        frames,
+                                        nt,
+                                        JudgmentFrame {
+                                            kind: FRAME_CHECK_CONVERTED,
+                                            flag: 0u8,
+                                            a: fr.a,
+                                            b: val.term,
+                                            c: 0u32,
+                                            d: 0u32,
+                                            e: 0u32
+                                        },
+                                        OperationState { kind: OP_CONVERT, a: val.term, b: fr.a, c: ps.handle },
+                                        ps.next_len,
+                                        c0.next_len,
+                                        ctx_len,
+                                        budget
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Non-recursive continuation step for checking/conversion frames 20..30.
+// Mirrors `compared.rs::resume_compared` & `comparison.rs::Work::resume` 1:1.
+machine resume_conv_once(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    ctx: @mutable [u32],
+    ctx_len: u64,
+    frames: @mutable [JudgmentFrame],
+    nt: u64,
+    fr: JudgmentFrame,
+    val: ValueState,
+    budget: |tw|::Budget
+) -> DriverStep
+    requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && nt <= 64u64
+    ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
+    terminates?
+{
+    match fr.kind {
+        20u8 ->
+            match val.flag {
+                true -> step_val(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, ctx_len, nt, budget),
+                _ -> step_err(TYPE_ERR_TYPE_MISMATCH, term_len, level_len, ctx_len, nt, budget)
+            },
+        21u8 -> {
+            let prev_ctx: u64 = match (fr.a as u64) <= 32u64 {
+                true -> fr.a as u64,
+                _ -> 0u64
+            };
+            step_val(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, prev_ctx, nt, budget)
+        },
+        22u8 -> {
+            let sub: |tw|::TermOpResult = |tw|::term_substitute(terms, term_len, fr.c, fr.a);
+            match sub.status != |tw|::KERNEL_OK {
+                true -> step_err(map_kernel_err(sub.status), sub.next_len, level_len, ctx_len, nt, budget),
+                _ -> step_op_next(OperationState { kind: OP_CHECK, a: fr.b, b: sub.handle, c: 0u32 }, sub.next_len, level_len, ctx_len, nt, budget)
+            }
+        },
+        23u8 -> {
+            let ds: SortCheckResult = check_inferred_sort(terms, term_len, decls, val.term, budget);
+            match ds.status != TYPE_OK {
+                true -> step_err(ds.status, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                _ ->
+                    match ds.sort_kind == |lv|::SORT_STRICT {
+                        true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, ds.next_term_len, level_len, ctx_len, nt, ds.budget),
+                        _ -> start_non_strict_once(terms, ds.next_term_len, levels, level_len, decls, ctx, ctx_len, frames, nt, fr.a, fr.b, fr.c, ds.budget)
+                    }
+            }
+        },
+        24u8 ->
+            match val.flag {
+                true -> step_op_next(OperationState { kind: OP_CONVERT, a: fr.a, b: fr.b, c: fr.c }, term_len, level_len, ctx_len, nt, budget),
+                _ -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, nt, budget)
+            },
+        25u8 -> {
+            let prev_ctx: u64 = match (fr.a as u64) <= 32u64 {
+                true -> fr.a as u64,
+                _ -> 0u64
+            };
+            step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: val.flag }, term_len, level_len, prev_ctx, nt, budget)
+        },
+        26u8 ->
+            match !val.flag {
+                true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, nt, budget),
+                _ ->
+                    match ctx_len < 32u64 {
+                        true -> {
+                            ctx[ctx_len] = fr.a;
+                            push_frame_and_next(
+                                frames,
+                                nt,
+                                JudgmentFrame {
+                                    kind: FRAME_CONV_SCOPE,
+                                    flag: 0u8,
+                                    a: ctx_len as u32,
+                                    b: 0u32,
+                                    c: 0u32,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_CONVERT, a: fr.b, b: fr.c, c: fr.d },
+                                term_len,
+                                level_len,
+                                ctx_len + 1u64,
+                                budget
+                            )
+                        },
+                        _ -> step_err(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, nt, budget)
+                    }
+            },
+        27u8 ->
+            match !val.flag {
+                true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, nt, budget),
+                _ -> {
+                    let sub: |tw|::TermOpResult = |tw|::term_substitute(terms, term_len, fr.c, fr.d);
+                    match sub.status != |tw|::KERNEL_OK {
+                        true -> step_err(map_kernel_err(sub.status), sub.next_len, level_len, ctx_len, nt, budget),
+                        _ -> step_op_next(OperationState { kind: OP_CONVERT, a: fr.a, b: fr.b, c: sub.handle }, sub.next_len, level_len, ctx_len, nt, budget)
+                    }
+                }
+            },
+        28u8 -> {
+            let fn_ty: u32 = val.term;
+            let wh: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, fn_ty, budget);
+            match wh.status != |tw|::KERNEL_OK {
+                true -> step_err(map_kernel_err(wh.status), wh.next_len, level_len, ctx_len, nt, wh.budget),
+                _ -> {
+                    let hi: u64 = wh.handle as u64;
+                    match hi < (wh.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_PI {
+                        true -> {
+                            let dom_ty: u32 = terms[hi].c0;
+                            push_frame_and_next(
+                                frames,
+                                nt,
+                                JudgmentFrame {
+                                    kind: FRAME_CONV_AND_THEN,
+                                    flag: 0u8,
+                                    a: fr.a,
+                                    b: fr.b,
+                                    c: fn_ty,
+                                    d: 0u32,
+                                    e: 0u32
+                                },
+                                OperationState { kind: OP_CONVERT, a: fr.c, b: fr.d, c: dom_ty },
+                                wh.next_len,
+                                level_len,
+                                ctx_len,
+                                wh.budget
+                            )
+                        },
+                        _ -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, wh.next_len, level_len, ctx_len, nt, wh.budget)
+                    }
+                }
+            }
+        },
+        29u8 -> {
+            let wh: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, val.term, budget);
+            match wh.status != |tw|::KERNEL_OK {
+                true -> step_err(map_kernel_err(wh.status), wh.next_len, level_len, ctx_len, nt, wh.budget),
+                _ -> {
+                    let hi: u64 = wh.handle as u64;
+                    match hi < (wh.next_len as u64) && hi < terms.length && terms[hi].tag == |tw|::TERM_SIGMA {
+                        true ->
+                            step_op_next(OperationState { kind: OP_CONVERT, a: fr.a, b: fr.b, c: wh.handle }, wh.next_len, level_len, ctx_len, nt, wh.budget),
+                        _ -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, wh.next_len, level_len, ctx_len, nt, wh.budget)
+                    }
+                }
+            }
+        },
+        30u8 ->
+            match !val.flag {
+                true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, nt, budget),
+                _ ->
+                    push_frame_and_next(
+                        frames,
+                        nt,
+                        JudgmentFrame {
+                            kind: FRAME_CONV_AND_THEN,
+                            flag: 0u8,
+                            a: fr.d,
+                            b: fr.e,
+                            c: fr.a,
+                            d: 0u32,
+                            e: 0u32
+                        },
+                        OperationState { kind: OP_CONVERT, a: fr.b, b: fr.c, c: fr.a },
+                        term_len,
+                        level_len,
+                        ctx_len,
+                        budget
+                    )
+            },
+        _ -> step_err(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, nt, budget)
+    }
+}
+
+// Iterative dependent typing and typed conversion driver over the flat arenas.
+// Supports `OP_INFER`, `OP_CHECK`, and `OP_CONVERT` with explicit continuation
+// frames, `Pi`/`Sigma`/`Lambda`/`Pair`/`Apply`/`Fst`/`Snd`/`Id`/`Refl`/
+// `Squash`/`Box`/`EmptyElim`, strict-proposition proof irrelevance, delta
+// congruence, and eta expansion for `Lambda` and `Pair`.
+// Mirrors `judgments/{driver.rs, operations.rs, inferred_frames.rs, compared.rs, comparison.rs}`.
+public machine drive_judgment(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    init_ctx: @[u32],
+    level_arity: u32,
+    op_kind: u8,
+    arg_a: u32,
+    arg_b: u32,
+    arg_c: u32,
+    budget: |tw|::Budget
+) -> JudgmentResult
+    requires init_ctx.length <= 32u64
+    terminates?
+{
+    mutable frames: [JudgmentFrame; 64];
+    zero_frames(@mutable frames[..], 0u64);
+    mutable ctx: [u32; 32];
+    zero_u32_buf(@mutable ctx[..], 0u64);
+    copy_ctx(init_ctx, @mutable ctx[..], 0u64);
+    let init_op: OperationState = OperationState { kind: op_kind, a: arg_a, b: arg_b, c: arg_c };
+    drive_loop(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        @mutable ctx[..],
+        init_ctx.length,
+        level_arity,
+        @mutable frames[..],
+        0u64,
+        true,
+        init_op,
+        empty_val(),
+        budget,
+        512u32
+    )
+
+    machine copy_ctx(
+        src: @[u32],
+        dst: @mutable [u32],
+        i: u64
+    )
+        requires src.length <= dst.length && i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_ctx(src, dst, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine drive_loop(
+        terms: @mutable [|tw|::TermNode],
+        term_len: u32,
+        levels: @mutable [|lv|::LevelNode],
+        level_len: u32,
+        decls: @[|tw|::Declaration],
+        ctx: @mutable [u32],
+        ctx_len: u64,
+        level_arity: u32,
+        frames: @mutable [JudgmentFrame],
+        top: u64,
+        is_step: bool,
+        op: OperationState,
+        val: ValueState,
+        budget: |tw|::Budget,
+        fuel: u32
+    ) -> JudgmentResult
+        requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
+        terminates?
+    {
+        transition fuel == 0u32 {
+            true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, budget),
+            _ ->
+                match is_step {
+                    true -> {
+                        let s: DriverStep = step_op_once(terms, term_len, levels, level_len, decls, ctx, ctx_len, level_arity, frames, top, op, budget);
+                        match s.kind {
+                            0u8 ->
+                                drive_loop(
+                                    terms,
+                                    s.next_term_len,
+                                    levels,
+                                    s.next_level_len,
+                                    decls,
+                                    ctx,
+                                    s.next_ctx_len,
+                                    level_arity,
+                                    frames,
+                                    s.next_top,
+                                    true,
+                                    s.op,
+                                    empty_val(),
+                                    s.budget,
+                                    fuel - 1u32
+                                ),
+                            1u8 ->
+                                drive_loop(
+                                    terms,
+                                    s.next_term_len,
+                                    levels,
+                                    s.next_level_len,
+                                    decls,
+                                    ctx,
+                                    s.next_ctx_len,
+                                    level_arity,
+                                    frames,
+                                    s.next_top,
+                                    false,
+                                    empty_op(),
+                                    s.val,
+                                    s.budget,
+                                    fuel - 1u32
+                                ),
+                            _ -> err_result(s.err_status, s.next_term_len, s.next_level_len, s.budget)
+                        }
+                    },
+                    _ ->
+                        match top == 0u64 {
+                            true ->
+                                JudgmentResult {
+                                    status: TYPE_OK,
+                                    term: val.term,
+                                    converted: val.flag,
+                                    next_term_len: term_len,
+                                    next_level_len: level_len,
+                                    budget: budget
+                                },
+                            _ -> {
+                                let nt: u64 = top - 1u64;
+                                let fr: JudgmentFrame = frames[nt];
+                                let s: DriverStep = match fr.kind <= 19u8 {
+                                    true -> resume_inferred_once(terms, term_len, levels, level_len, decls, ctx, ctx_len, frames, nt, fr, val, budget),
+                                    _ -> resume_conv_once(terms, term_len, @levels[..], level_len, decls, ctx, ctx_len, frames, nt, fr, val, budget)
+                                };
+                                match s.kind {
+                                    0u8 ->
+                                        drive_loop(
+                                            terms,
+                                            s.next_term_len,
+                                            levels,
+                                            s.next_level_len,
+                                            decls,
+                                            ctx,
+                                            s.next_ctx_len,
+                                            level_arity,
+                                            frames,
+                                            s.next_top,
+                                            true,
+                                            s.op,
+                                            empty_val(),
+                                            s.budget,
+                                            fuel - 1u32
+                                        ),
+                                    1u8 ->
+                                        drive_loop(
+                                            terms,
+                                            s.next_term_len,
+                                            levels,
+                                            s.next_level_len,
+                                            decls,
+                                            ctx,
+                                            s.next_ctx_len,
+                                            level_arity,
+                                            frames,
+                                            s.next_top,
+                                            false,
+                                            empty_op(),
+                                            s.val,
+                                            s.budget,
+                                            fuel - 1u32
+                                        ),
+                                    _ -> err_result(s.err_status, s.next_term_len, s.next_level_len, s.budget)
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}

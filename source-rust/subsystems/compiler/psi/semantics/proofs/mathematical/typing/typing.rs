@@ -254,6 +254,25 @@ fn inferred_sort(
     }
 }
 
+/// Checks that `inferred` weak-head normalizes to a universe sort and returns
+/// whether that sort is `Strict`, without cloning `Sort` / `Box<Level>`.
+fn inferred_sort_is_strict(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+    inferred: TermHandle,
+    budget: &mut Budget,
+) -> Result<bool, CoreError> {
+    let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
+    match arena.node(head) {
+        Term::Sort(sort) => Ok(sort.is_strict()),
+        _ => Err(CoreError::NotASort {
+            term,
+            actual_type: head,
+        }),
+    }
+}
+
 pub fn infer_type(
     arena: &mut TermArena,
     context: &Context,
