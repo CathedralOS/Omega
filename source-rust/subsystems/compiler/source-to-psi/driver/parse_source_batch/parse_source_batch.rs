@@ -48,7 +48,7 @@ impl CompilationSources {
     ) -> Option<std::sync::Arc<RetainedSourceParse>> {
         self.parsed
             .get(path)
-            .filter(|unit| unit.unit.source.as_ref() == expected_source)
+            .filter(|unit| unit.source().as_ref() == expected_source)
             .cloned()
     }
 
@@ -62,7 +62,7 @@ impl CompilationSources {
         let matches = self
             .parsed
             .get(path)
-            .is_some_and(|unit| unit.unit.source.as_ref() == expected_source);
+            .is_some_and(|unit| unit.source().as_ref() == expected_source);
         if matches {
             self.parsed.remove(path)
         } else {
@@ -81,10 +81,13 @@ impl CompilationSources {
         let mut units: Vec<Option<std::sync::Arc<RetainedSourceParse>>> = files
             .iter()
             .map(|file| {
-                if file.origin == Some(source_files::SourceOrigin::Toolchain) {
+                if file
+                    .origin
+                    .is_some_and(source_files::SourceOrigin::is_toolchain)
+                {
                     self.parsed
                         .get(&file.path)
-                        .filter(|unit| unit.unit.source == file.source)
+                        .filter(|unit| unit.source() == &file.source)
                         .cloned()
                 } else {
                     None
@@ -95,7 +98,10 @@ impl CompilationSources {
             .iter()
             .enumerate()
             .filter(|(i, file)| {
-                units[*i].is_none() && file.origin == Some(source_files::SourceOrigin::Toolchain)
+                units[*i].is_none()
+                    && file
+                        .origin
+                        .is_some_and(source_files::SourceOrigin::is_toolchain)
             })
             .map(|(i, file)| (i, file.origin, file.source.as_ref()))
             .collect();
@@ -106,8 +112,11 @@ impl CompilationSources {
             .iter()
             .enumerate()
             .filter_map(|(i, file)| {
-                (units[i].is_none() && file.origin == Some(source_files::SourceOrigin::Toolchain))
-                    .then_some(i)
+                (units[i].is_none()
+                    && file
+                        .origin
+                        .is_some_and(source_files::SourceOrigin::is_toolchain))
+                .then_some(i)
             })
             .collect();
         if !missing.is_empty() {
@@ -152,7 +161,7 @@ impl CompilationSources {
             .map(|file| {
                 self.parsed
                     .get(&file.path)
-                    .filter(|unit| unit.unit.source == file.source)
+                    .filter(|unit| unit.source() == &file.source)
                     .cloned()
             })
             .collect();
@@ -226,7 +235,9 @@ impl SourceInput {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, file)| {
-                    (file.origin == Some(source_files::SourceOrigin::Toolchain)).then_some(index)
+                    file.origin
+                        .is_some_and(source_files::SourceOrigin::is_toolchain)
+                        .then_some(index)
                 })
                 .collect()
         };
@@ -283,10 +294,7 @@ impl SourceInput {
                 units[index] = Some(unit);
             }
         }
-        let unit_refs: Vec<Option<&RetainedSourceParse>> =
-            units.iter().map(|unit| unit.as_deref()).collect();
-        let mut iter = unit_refs.into_iter();
-        self.append_reusing(syntax, timings, |_| iter.next().flatten())
+        self.append_reusing_arcs(syntax, timings, units)
     }
 
     pub fn append_reusing<'unit>(
@@ -300,7 +308,7 @@ impl SourceInput {
             .iter()
             .map(|file| {
                 retained(file)
-                    .map(|record| &record.unit)
+                    .and_then(|record| record.parsed_unit().ok())
                     .filter(|unit| unit.source == file.source)
                     .map(ReusableUnit::Borrowed)
             })
@@ -314,15 +322,77 @@ impl SourceInput {
         Ok(syntax.retain_batch(parsed))
     }
 
-    /// Append a batch while taking ownership of any uniquely held `Arc<RetainedSourceParse>`
-    /// so it relocates in place without cloning its `SyntaxTrees`. Shared `Arc`s fall back
-    /// to borrowing and cloning; `None` entries parse directly into shared pages.
+    /// Append a batch while deferring `SourceOrigin::Toolchain` retained parses so
+    /// their `SyntaxTrees` are only relocated when `core_store` / `base_store` miss.
+    /// Non-toolchain retained `Arc`s relocate in place when uniquely owned; `None`
+    /// entries parse directly into shared pages.
     pub fn append_reusing_arcs(
         self,
         syntax: &mut SourceSyntax,
         timings: &mut CompileTimings,
         units: Vec<Option<std::sync::Arc<RetainedSourceParse>>>,
     ) -> Result<ParsedSourceBatch, Vec<Diagnostic>> {
+        let files = self.0.sources.span_or_empty(self.0.batch);
+        let has_deferrable = files.iter().zip(&units).any(|(file, unit)| {
+            file.origin
+                .is_some_and(source_files::SourceOrigin::is_toolchain)
+                && unit
+                    .as_ref()
+                    .is_some_and(|arc| arc.source() == &file.source)
+        });
+        if !has_deferrable {
+            let parsed = self.append_reusing_arcs_eager(&mut syntax.trees, timings, units)?;
+            return Ok(syntax.retain_batch(parsed));
+        }
+
+        let mut ordered_summaries: Vec<Option<ParsedSourceSummary>> = vec![None; files.len()];
+        let mut eager_indices: Vec<usize> = Vec::new();
+        let mut eager_files: Vec<LoadedSource> = Vec::new();
+        let mut eager_units: Vec<Option<std::sync::Arc<RetainedSourceParse>>> = Vec::new();
+        for (index, (file, unit)) in files.iter().zip(units).enumerate() {
+            if file
+                .origin
+                .is_some_and(source_files::SourceOrigin::is_toolchain)
+                && unit
+                    .as_ref()
+                    .is_some_and(|arc| arc.source() == &file.source)
+            {
+                let arc = unit.expect("checked is_some_and above");
+                ordered_summaries[index] = Some(syntax.retain_deferred(file, arc));
+            } else {
+                eager_indices.push(index);
+                eager_files.push(file.clone());
+                eager_units.push(unit);
+            }
+        }
+        if !eager_files.is_empty() {
+            let parsed = SourceInput(eager_files.into_iter().collect()).append_reusing_arcs_eager(
+                &mut syntax.trees,
+                timings,
+                eager_units,
+            )?;
+            let batch = syntax.retain_batch(parsed);
+            for (index, summary) in eager_indices
+                .into_iter()
+                .zip(batch.sources.span_or_empty(batch.batch).iter().cloned())
+            {
+                ordered_summaries[index] = Some(summary);
+            }
+        }
+        Ok(ParsedSourceBatch::from_summaries(
+            ordered_summaries
+                .into_iter()
+                .map(|summary| summary.expect("every source in the batch produced a summary"))
+                .collect(),
+        ))
+    }
+
+    pub(super) fn append_reusing_arcs_eager(
+        self,
+        trees: &mut SyntaxTrees,
+        timings: &mut CompileTimings,
+        units: Vec<Option<std::sync::Arc<RetainedSourceParse>>>,
+    ) -> Result<ParsedSources, Vec<Diagnostic>> {
         enum Slot {
             Owned(Box<ParsedUnit>),
             Shared(std::sync::Arc<RetainedSourceParse>),
@@ -333,10 +403,19 @@ impl SourceInput {
             .iter()
             .zip(units)
             .map(|(file, unit)| match unit {
-                Some(arc) if arc.unit.source == file.source => {
+                Some(arc) if arc.source() == &file.source => {
                     match std::sync::Arc::try_unwrap(arc) {
-                        Ok(owned) => Slot::Owned(Box::new(owned.unit)),
-                        Err(shared) => Slot::Shared(shared),
+                        Ok(owned) => match owned.into_parsed_unit() {
+                            Ok(unit) => Slot::Owned(Box::new(unit)),
+                            Err(_) => Slot::Fresh,
+                        },
+                        Err(shared) => {
+                            if shared.parsed_unit().is_ok() {
+                                Slot::Shared(shared)
+                            } else {
+                                Slot::Fresh
+                            }
+                        }
                     }
                 }
                 _ => Slot::Fresh,
@@ -368,7 +447,11 @@ impl SourceInput {
             .zip(shared_indices)
             .map(|(owned, shared_idx)| match (owned, shared_idx) {
                 (Some(unit), _) => Some(ReusableUnit::Owned(unit)),
-                (None, Some(idx)) => Some(ReusableUnit::Borrowed(&shared_keepalive[idx].unit)),
+                (None, Some(idx)) => Some(ReusableUnit::Borrowed(
+                    shared_keepalive[idx]
+                        .parsed_unit()
+                        .expect("verified decoded above"),
+                )),
                 (None, None) => None,
             })
             .collect();
@@ -377,8 +460,7 @@ impl SourceInput {
         } else {
             Layout::Shared
         };
-        let parsed = self.append_pages(&mut syntax.trees, layout, timings)?;
-        Ok(syntax.retain_batch(parsed))
+        self.append_pages(trees, layout, timings)
     }
 
     fn append_pages(
@@ -419,13 +501,13 @@ impl SourceInput {
         Ok(pages
             .into_iter()
             .zip(records)
-            .map(|(syntax, source)| RetainedSourceParse {
-                unit: ParsedUnit {
+            .map(|(syntax, source)| {
+                RetainedSourceParse::from_unit(ParsedUnit {
                     syntax,
                     source: source.source.clone(),
                     root_items: std::mem::take(&mut source.root_items),
                     import_root_range: source.import_root_range.clone(),
-                },
+                })
             })
             .collect())
     }

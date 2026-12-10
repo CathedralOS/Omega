@@ -134,6 +134,13 @@ impl ResolveAndTypeRequest {
         let Some(product) = counterpart else {
             return self;
         };
+        if self.syntax.deferred_unit(product.source_id).is_some() {
+            let _ = self.syntax.materialize_deferred(
+                &self.sources,
+                &mut self.source_items,
+                &mut CompileTimings::default(),
+            );
+        }
         let syntax = &mut self.syntax.trees;
         let Some((_, roots)) = self
             .source_items
@@ -205,7 +212,7 @@ impl ResolveAndTypeRequest {
                 let selection_digest = core_store::source_selection_digest(
                     &self.root_sources,
                     &self.source_items,
-                    &self.syntax.trees,
+                    &self.syntax,
                 )?;
                 core_store::prechecked_core_key(
                     &self.sources,
@@ -270,6 +277,10 @@ impl ResolveAndTypeRequest {
                 requests?;
             }
             activation.remove_retained_syntax(&mut self.syntax.trees, &self.source_items);
+            self.syntax
+                .drop_deferred_matching(|id| activation.contains_source(id));
+            self.syntax
+                .materialize_deferred(&self.sources, &mut self.source_items, timings)?;
         }
         let pre_check = PreCheckEvaluation::new(self.selection_authority.clone());
         let (mut typing, mut pending_bodies, mut pending_pre_checks) = if let Some(mut activation) =
@@ -291,8 +302,8 @@ impl ResolveAndTypeRequest {
             (typing, frontier, activation.pre_checks)
         } else if let Some((base_typing, base_pre_checks, remaining_syntax)) =
             try_prepare_via_prechecked_base(
-                &self.syntax.trees,
-                &self.source_items,
+                &mut self.syntax,
+                &mut self.source_items,
                 &self.root_sources,
                 &self.sources,
                 &self.core_scope,
@@ -322,6 +333,8 @@ impl ResolveAndTypeRequest {
             )?;
             (typing, frontier, base_pre_checks)
         } else {
+            self.syntax
+                .materialize_deferred(&self.sources, &mut self.source_items, timings)?;
             let syntax = self.syntax.trees;
             let frontier = resolve_eager_bodies(
                 resolution::ResolutionRequest {
@@ -1138,8 +1151,8 @@ fn type_completed_bodies(
 
 #[allow(clippy::too_many_arguments)]
 fn try_prepare_via_prechecked_base(
-    syntax_trees: &syntax_trees::SyntaxTrees,
-    source_items: &[(source_text::SourceId, crate::SourceItems)],
+    syntax: &mut crate::SourceSyntax,
+    source_items: &mut [(source_text::SourceId, crate::SourceItems)],
     root_sources: &[source_text::SourceId],
     sources: &Arc<crate::source_inputs::SourceMap>,
     core_scope: &PrecheckedCoreScope,
@@ -1202,7 +1215,7 @@ fn try_prepare_via_prechecked_base(
         .cloned()
         .collect();
     let Some(base_selection_digest) =
-        core_store::source_selection_digest(&base_root_sources, &base_source_items, syntax_trees)
+        core_store::source_selection_digest(&base_root_sources, &base_source_items, syntax)
     else {
         return Ok(None);
     };
@@ -1234,7 +1247,9 @@ fn try_prepare_via_prechecked_base(
                 .is_ok()
         });
         if rejoined {
-            let mut remaining_syntax = syntax_trees.clone();
+            syntax.drop_deferred_matching(|id| activation_sources.source_is_selected(id));
+            syntax.materialize_deferred(sources, source_items, timings)?;
+            let mut remaining_syntax = syntax.trees.clone();
             activation::remove_syntax_for_sources(
                 &mut remaining_syntax,
                 source_items,
@@ -1250,9 +1265,10 @@ fn try_prepare_via_prechecked_base(
         }
     }
 
+    syntax.materialize_deferred(sources, source_items, timings)?;
     let mut remaining_sources = sources.as_ref().clone();
     remaining_sources.retain_selected_sources(|file| !is_base_file(file));
-    let mut base_syntax = syntax_trees.clone();
+    let mut base_syntax = syntax.trees.clone();
     activation::remove_syntax_for_sources(&mut base_syntax, source_items, &remaining_sources);
 
     let base_sources_arc = Arc::new(base_sources);
@@ -1308,7 +1324,7 @@ fn try_prepare_via_prechecked_base(
         Arc::clone(sources),
         context.bindings.clone(),
     )?;
-    let mut remaining_syntax = syntax_trees.clone();
+    let mut remaining_syntax = syntax.trees.clone();
     activation::remove_syntax_for_sources(&mut remaining_syntax, source_items, &activation_sources);
     Ok(Some((typing, pre_checks, remaining_syntax)))
 }

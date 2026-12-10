@@ -86,6 +86,57 @@ impl FileImportAdvisories {
                 .or_insert_with(|| (alias.as_str(syntax).to_owned(), false))
                 .1 |= seen;
         }
+        for deferred in &stage.syntax.deferred {
+            let Some(file) = stage.files.get(deferred.id) else {
+                continue;
+            };
+            if !stage.files.source_is_selected(deferred.id) || file.dependency_scope != scope {
+                continue;
+            }
+            if let Some(summary) = deferred.unit.summary() {
+                for import in &summary.imports {
+                    let identity = (
+                        file.path.clone(),
+                        import.span.start,
+                        Arc::clone(&file.source),
+                    );
+                    let seen = import.qualifiers.iter().any(|usage| {
+                        declaration_used(source_text::SourceSpan::new(
+                            deferred.id,
+                            usage.declaration,
+                        ))
+                    });
+                    self.0
+                        .entry(identity)
+                        .or_insert_with(|| (import.target.alias.clone(), false))
+                        .1 |= seen;
+                }
+            } else if let Ok(parsed) = deferred.unit.parsed_unit() {
+                let unit_syntax = &parsed.syntax;
+                for handle in parsed.root_items() {
+                    let Item::Use(UseItem {
+                        span,
+                        alias,
+                        qualifiers,
+                        ..
+                    }) = unit_syntax.root_item(*handle)
+                    else {
+                        continue;
+                    };
+                    let identity = (file.path.clone(), span.span.start, Arc::clone(&file.source));
+                    let seen = qualifiers.iter().any(|usage| {
+                        declaration_used(source_text::SourceSpan::new(
+                            deferred.id,
+                            usage.declaration,
+                        ))
+                    });
+                    self.0
+                        .entry(identity)
+                        .or_insert_with(|| (alias.as_str(unit_syntax).to_owned(), false))
+                        .1 |= seen;
+                }
+            }
+        }
     }
 
     /// A successfully evaluated Product locator uses the alias in its issuer's file.

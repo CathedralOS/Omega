@@ -3,14 +3,17 @@
 //! identity, toolchain library identity, and exact source bytes.
 
 use super::RetainedSourceParse;
+use super::parsed_files::{EncodedSyntaxPayload, RetainedParseSummary};
 use crate::driver::core_store;
 use record_storage::RecordLimits;
 use source_files::SourceOrigin;
 use std::sync::{Arc, Mutex, OnceLock};
 
-const PARSE_MAGIC: &[u8; 8] = b"OMGPSE02";
+const PARSE_MAGIC: &[u8; 8] = b"OMGPSE03";
 const KEY_DOMAIN: &[u8] = b"omega-toolchain-parse-key-v1";
+const SUMMARY_DOMAIN: &[u8] = b"omega-toolchain-parse-summary-v1";
 const PAYLOAD_DOMAIN: &[u8] = b"omega-toolchain-parse-payload-v1";
+const SOURCE_DOMAIN: &[u8] = b"omega-toolchain-parse-source-v1";
 const MAXIMUM_PARSE_ENTRY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_IN_PROCESS_UNITS: usize = 512;
 
@@ -48,7 +51,7 @@ pub(super) fn load_retained_parses(
     let toolchain_positions: Vec<(usize, &str)> = requests
         .iter()
         .filter_map(|&(slot, origin, source)| {
-            (origin == Some(SourceOrigin::Toolchain) && units[slot].is_none())
+            (origin.is_some_and(SourceOrigin::is_toolchain) && units[slot].is_none())
                 .then_some((slot, source))
         })
         .collect();
@@ -74,7 +77,7 @@ pub(super) fn load_retained_parses(
     if let Ok(guard) = retained_parses().lock() {
         for &(slot, key, source) in &keyed {
             if let Some((_, unit)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
-                && unit.unit.source.as_ref() == source
+                && unit.source().as_ref() == source
             {
                 units[slot] = Some(Arc::clone(unit));
             } else {
@@ -146,7 +149,9 @@ pub(super) fn store_retained_parses(
     let toolchain_items: Vec<(&str, &Arc<RetainedSourceParse>)> = items
         .iter()
         .filter_map(|&(origin, source, unit)| {
-            (origin == Some(SourceOrigin::Toolchain)).then_some((source, unit))
+            origin
+                .is_some_and(SourceOrigin::is_toolchain)
+                .then_some((source, unit))
         })
         .collect();
     if toolchain_items.is_empty() {
@@ -198,29 +203,78 @@ fn parse_record_limits() -> RecordLimits {
 }
 
 fn encode_parse_entry(unit: &RetainedSourceParse) -> Option<Vec<u8>> {
-    let payload = record_storage::encode(unit, parse_record_limits()).ok()?;
-    let digest = core_store::hash_domain(PAYLOAD_DOMAIN, &[&payload]);
-    let mut out = Vec::with_capacity(PARSE_MAGIC.len() + digest.len() + payload.len());
+    let summary = unit.compute_summary()?;
+    let source_digest = core_store::hash_domain(SOURCE_DOMAIN, &[unit.source().as_bytes()]);
+    let summary_bytes =
+        record_storage::encode(&(source_digest, summary), parse_record_limits()).ok()?;
+    let summary_digest = core_store::hash_domain(SUMMARY_DOMAIN, &[&summary_bytes]);
+    let summary_len = u32::try_from(summary_bytes.len()).ok()?;
+
+    let parsed = unit.parsed_unit().ok()?;
+    let syntax_bytes = record_storage::encode(parsed, parse_record_limits()).ok()?;
+    let syntax_digest = core_store::hash_domain(PAYLOAD_DOMAIN, &[&syntax_bytes]);
+
+    let mut out = Vec::with_capacity(
+        PARSE_MAGIC.len() + 32 + 4 + summary_bytes.len() + 32 + syntax_bytes.len(),
+    );
     out.extend_from_slice(PARSE_MAGIC);
-    out.extend_from_slice(&digest);
-    out.extend_from_slice(&payload);
+    out.extend_from_slice(&summary_digest);
+    out.extend_from_slice(&summary_len.to_le_bytes());
+    out.extend_from_slice(&summary_bytes);
+    out.extend_from_slice(&syntax_digest);
+    out.extend_from_slice(&syntax_bytes);
     Some(out)
 }
 
 fn decode_parse_entry(bytes: &[u8], expected_source: &str) -> Option<RetainedSourceParse> {
-    let header_len = PARSE_MAGIC.len() + 32;
-    if bytes.len() < header_len || &bytes[..PARSE_MAGIC.len()] != PARSE_MAGIC {
+    let prefix_len = PARSE_MAGIC.len() + 32 + 4;
+    if bytes.len() < prefix_len || &bytes[..PARSE_MAGIC.len()] != PARSE_MAGIC {
         return None;
     }
-    let stored_digest = &bytes[PARSE_MAGIC.len()..header_len];
-    let payload = &bytes[header_len..];
-    let actual_digest = core_store::hash_domain(PAYLOAD_DOMAIN, &[payload]);
-    if stored_digest != actual_digest {
+    let stored_summary_digest = &bytes[PARSE_MAGIC.len()..PARSE_MAGIC.len() + 32];
+    let summary_len =
+        u32::from_le_bytes(bytes[PARSE_MAGIC.len() + 32..prefix_len].try_into().ok()?) as usize;
+    let summary_end = prefix_len.checked_add(summary_len)?;
+    let syntax_digest_end = summary_end.checked_add(32)?;
+    if bytes.len() < syntax_digest_end {
         return None;
     }
-    let decoded: RetainedSourceParse =
-        record_storage::decode(payload, parse_record_limits()).ok()?;
-    (decoded.unit.source.as_ref() == expected_source).then_some(decoded)
+    let summary_bytes = &bytes[prefix_len..summary_end];
+    let actual_summary_digest = core_store::hash_domain(SUMMARY_DOMAIN, &[summary_bytes]);
+    if stored_summary_digest != actual_summary_digest {
+        return None;
+    }
+    let (stored_source_digest, summary): ([u8; 32], RetainedParseSummary) =
+        record_storage::decode(summary_bytes, parse_record_limits()).ok()?;
+    let expected_source_digest =
+        core_store::hash_domain(SOURCE_DOMAIN, &[expected_source.as_bytes()]);
+    if stored_source_digest != expected_source_digest {
+        return None;
+    }
+    let mut syntax_digest = [0u8; 32];
+    syntax_digest.copy_from_slice(&bytes[summary_end..syntax_digest_end]);
+    let syntax_bytes: Arc<[u8]> = Arc::from(&bytes[syntax_digest_end..]);
+    Some(RetainedSourceParse::from_summary_and_encoded(
+        Arc::from(expected_source),
+        summary,
+        EncodedSyntaxPayload {
+            digest: syntax_digest,
+            bytes: syntax_bytes,
+        },
+    ))
+}
+
+pub(super) fn decode_syntax_payload(
+    payload: &EncodedSyntaxPayload,
+    expected_source: &str,
+) -> Option<syntax_trees::ParsedUnit> {
+    let actual_digest = core_store::hash_domain(PAYLOAD_DOMAIN, &[&payload.bytes]);
+    if payload.digest != actual_digest {
+        return None;
+    }
+    let decoded: syntax_trees::ParsedUnit =
+        record_storage::decode(&payload.bytes, parse_record_limits()).ok()?;
+    (decoded.source.as_ref() == expected_source).then_some(decoded)
 }
 
 #[cfg(test)]
@@ -247,11 +301,23 @@ mod tests {
             .into_iter()
             .next()
             .expect("one unit");
-        let mut bytes = encode_parse_entry(&unit).expect("encode");
-        assert!(decode_parse_entry(&bytes, "machine id(x: u64) -> u64 { x }").is_some());
+        let bytes = encode_parse_entry(&unit).expect("encode");
+        let loaded = decode_parse_entry(&bytes, "machine id(x: u64) -> u64 { x }")
+            .expect("decode valid entry");
+        assert!(loaded.summary().is_some());
+        assert!(loaded.parsed_unit().is_ok());
         assert!(decode_parse_entry(&bytes, "machine id(x: u64) -> u64 { x + 1 }").is_none());
-        let last = bytes.len() - 1;
-        bytes[last] ^= 0xff;
-        assert!(decode_parse_entry(&bytes, "machine id(x: u64) -> u64 { x }").is_none());
+
+        let mut tampered_summary = bytes.clone();
+        let summary_byte = PARSE_MAGIC.len() + 32 + 4;
+        tampered_summary[summary_byte] ^= 0xff;
+        assert!(decode_parse_entry(&tampered_summary, "machine id(x: u64) -> u64 { x }").is_none());
+
+        let mut tampered_syntax = bytes;
+        let last = tampered_syntax.len() - 1;
+        tampered_syntax[last] ^= 0xff;
+        let deferred = decode_parse_entry(&tampered_syntax, "machine id(x: u64) -> u64 { x }")
+            .expect("summary still valid before syntax materialization");
+        assert!(deferred.parsed_unit().is_err());
     }
 }
