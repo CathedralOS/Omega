@@ -1,0 +1,399 @@
+// Scalar bit-fragment validation, byte-order container reads/writes, and
+// masked read-modify-write fragment application.
+// Mirrors `source-rust/subsystems/interpreter/memory/materialization/fragment_writes.rs`
+// and `layout_plans::scalar_fragments`.
+
+public const BYTE_ORDER_LITTLE: u8 = 0u8;
+public const BYTE_ORDER_BIG: u8 = 1u8;
+
+public const PLACEMENT_AT: u8 = 0u8;
+public const PLACEMENT_BITS: u8 = 1u8;
+
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public data ScalarFragment [copy] {
+    container_byte_offset: u64;
+    container_width_bits: u64;
+    destination_lsb: u64;
+    source_lsb: u64;
+    width: u64;
+}
+
+public data LayoutEntry [copy] {
+    field_key: u64;
+    placement_kind: u8;
+    offset_or_container: u64;
+    container_width_bits: u64;
+    destination_lsb: u64;
+    source_lsb: u64;
+    width: u64;
+}
+
+public data ScalarFragmentResult [copy] {
+    ok: bool;
+    fragment: ScalarFragment;
+}
+
+public data ContainerRange [copy] {
+    ok: bool;
+    start: u64;
+    end: u64;
+}
+
+// Wrapping left-shift helper that satisfies Omega's exact-arithmetic prover
+// for symbolic operands.
+public machine shl_u64(
+    value: u64,
+    shift: u64
+) -> u64
+    terminates?
+{
+    transition (shift == 0u64 || value == 0u64) {
+        true -> value,
+        false -> {
+            let low63: u64 = value % 9223372036854775808u64;
+            shl_u64(low63 * 2u64, shift - 1u64)
+        }
+    }
+}
+
+public machine low_mask(
+    width: u64
+) -> u64 {
+    transition (width == 0u64) {
+        true -> 0u64,
+        false -> {
+            transition (width >= 64u64) {
+                true -> U64_MAX_VALUE,
+                false -> {
+                    let bit: u64 = 1u64 << width;
+                    transition (bit == 0u64) {
+                        true -> 0u64,
+                        false -> {
+                            bit - 1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine container_range(
+    container_byte_offset: u64,
+    container_width_bits: u64
+) -> ContainerRange {
+    let container_bytes: u64 = container_width_bits / 8u64;
+    transition (container_byte_offset > U64_MAX_VALUE - container_bytes) {
+        true -> ContainerRange { ok: false, start: 0u64, end: 0u64 },
+        false -> ContainerRange {
+                ok: true,
+                start: container_byte_offset,
+                end: container_byte_offset + container_bytes
+            }
+    }
+}
+
+// Mirrors `layout_plans::scalar_fragments::scalar_fragment`.
+public machine scalar_fragment(
+    entry: LayoutEntry,
+    source_width_bits: u64
+) -> ScalarFragmentResult {
+    transition (entry.placement_kind == PLACEMENT_AT) {
+        true -> {
+            transition (source_width_bits == 0u64 || source_width_bits > 64u64 || source_width_bits % 8u64 != 0u64) {
+                true ->
+                    ScalarFragmentResult {
+                        ok: false,
+                        fragment: ScalarFragment {
+                            container_byte_offset: 0u64,
+                            container_width_bits: 0u64,
+                            destination_lsb: 0u64,
+                            source_lsb: 0u64,
+                            width: 0u64
+                        }
+                    },
+                false ->
+                    ScalarFragmentResult {
+                        ok: true,
+                        fragment: ScalarFragment {
+                            container_byte_offset: entry.offset_or_container,
+                            container_width_bits: source_width_bits,
+                            destination_lsb: 0u64,
+                            source_lsb: 0u64,
+                            width: source_width_bits
+                        }
+                    }
+            }
+        },
+        false -> {
+            let cw: u64 = entry.container_width_bits;
+            let w: u64 = entry.width;
+            transition (cw == 0u64 || cw > 64u64 || cw % 8u64 != 0u64 || w == 0u64 || w > 64u64) {
+                true ->
+                    ScalarFragmentResult {
+                        ok: false,
+                        fragment: ScalarFragment {
+                            container_byte_offset: 0u64,
+                            container_width_bits: 0u64,
+                            destination_lsb: 0u64,
+                            source_lsb: 0u64,
+                            width: 0u64
+                        }
+                    },
+                false -> {
+                    transition (entry.source_lsb > 64u64 || w > 64u64 - entry.source_lsb || entry.source_lsb + w > source_width_bits) {
+                        true ->
+                            ScalarFragmentResult {
+                                ok: false,
+                                fragment: ScalarFragment {
+                                    container_byte_offset: 0u64,
+                                    container_width_bits: 0u64,
+                                    destination_lsb: 0u64,
+                                    source_lsb: 0u64,
+                                    width: 0u64
+                                }
+                            },
+                        false -> {
+                            transition (entry.destination_lsb > cw || w > cw - entry.destination_lsb) {
+                                true ->
+                                    ScalarFragmentResult {
+                                        ok: false,
+                                        fragment: ScalarFragment {
+                                            container_byte_offset: 0u64,
+                                            container_width_bits: 0u64,
+                                            destination_lsb: 0u64,
+                                            source_lsb: 0u64,
+                                            width: 0u64
+                                        }
+                                    },
+                                false ->
+                                    ScalarFragmentResult {
+                                        ok: true,
+                                        fragment: ScalarFragment {
+                                            container_byte_offset: entry.offset_or_container,
+                                            container_width_bits: cw,
+                                            destination_lsb: entry.destination_lsb,
+                                            source_lsb: entry.source_lsb,
+                                            width: w
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `layout_plans::scalar_fragments::validate_fragment`.
+public machine validate_fragment(
+    materialization_len: u64,
+    fragment: ScalarFragment
+) -> bool {
+    let cw: u64 = fragment.container_width_bits;
+    let w: u64 = fragment.width;
+    transition (cw == 0u64 || cw > 64u64 || cw % 8u64 != 0u64) {
+        true -> false,
+        false -> {
+            transition (w == 0u64 || w > 64u64 || fragment.source_lsb > 64u64 || w > 64u64 - fragment.source_lsb) {
+                true -> false,
+                false -> {
+                    transition (fragment.destination_lsb > cw || w > cw - fragment.destination_lsb) {
+                        true -> false,
+                        false -> {
+                            let range: ContainerRange = container_range(fragment.container_byte_offset, cw);
+                            range.ok && range.end <= materialization_len
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_container_le_loop(
+    bytes: @[u8],
+    start: u64,
+    remaining: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    transition (remaining == 0u64 || acc > 72057594037927935u64) {
+        true -> acc,
+        false -> {
+            let next_rem: u64 = remaining - 1u64;
+            transition (start > U64_MAX_VALUE - next_rem) {
+                true -> acc,
+                false -> {
+                    let pos: u64 = start + next_rem;
+                    transition (pos >= bytes.length) {
+                        true -> acc,
+                        false -> {
+                            let b: u64 = bytes[pos] as u64;
+                            read_container_le_loop(bytes, start, next_rem, acc * 256u64 + b)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_container_be_loop(
+    bytes: @[u8],
+    start: u64,
+    byte_len: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= byte_len || acc > 72057594037927935u64) {
+        true -> acc,
+        false -> {
+            transition (start > U64_MAX_VALUE - idx) {
+                true -> acc,
+                false -> {
+                    let pos: u64 = start + idx;
+                    transition (pos >= bytes.length) {
+                        true -> acc,
+                        false -> {
+                            let b: u64 = bytes[pos] as u64;
+                            read_container_be_loop(bytes, start, byte_len, idx + 1u64, acc * 256u64 + b)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `fragment_writes::read_container`.
+public machine read_container(
+    bytes: @[u8],
+    start: u64,
+    byte_len: u64,
+    byte_order: u8
+) -> u64
+    terminates?
+{
+    transition (byte_order == BYTE_ORDER_LITTLE) {
+        true -> read_container_le_loop(bytes, start, byte_len, 0u64),
+        false -> read_container_be_loop(bytes, start, byte_len, 0u64, 0u64)
+    }
+}
+
+machine write_container_le_loop(
+    bytes: @mutable [u8],
+    start: u64,
+    byte_len: u64,
+    idx: u64,
+    value: u64
+)
+    terminates?
+{
+    transition (idx >= byte_len) {
+        true -> {
+        },
+        false -> {
+            transition (start > U64_MAX_VALUE - idx) {
+                true -> {
+                },
+                false -> {
+                    let pos: u64 = start + idx;
+                    transition (pos >= bytes.length) {
+                        true -> {
+                        },
+                        false -> {
+                            bytes[pos] = (value % 256u64) as u8;
+                            write_container_le_loop(bytes, start, byte_len, idx + 1u64, value / 256u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_container_be_loop(
+    bytes: @mutable [u8],
+    start: u64,
+    remaining: u64,
+    value: u64
+)
+    terminates?
+{
+    transition (remaining == 0u64) {
+        true -> {
+        },
+        false -> {
+            let next_rem: u64 = remaining - 1u64;
+            transition (start > U64_MAX_VALUE - next_rem) {
+                true -> {
+                },
+                false -> {
+                    let pos: u64 = start + next_rem;
+                    transition (pos >= bytes.length) {
+                        true -> {
+                        },
+                        false -> {
+                            bytes[pos] = (value % 256u64) as u8;
+                            write_container_be_loop(bytes, start, next_rem, value / 256u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `fragment_writes::write_container`.
+public machine write_container(
+    bytes: @mutable [u8],
+    start: u64,
+    byte_len: u64,
+    byte_order: u8,
+    value: u64
+)
+    terminates?
+{
+    transition (byte_order == BYTE_ORDER_LITTLE) {
+        true -> write_container_le_loop(bytes, start, byte_len, 0u64, value),
+        false -> write_container_be_loop(bytes, start, byte_len, value)
+    }
+}
+
+// Mirrors `fragment_writes::apply_fragment`.
+public machine apply_fragment(
+    bytes: @mutable [u8],
+    materialization_len: u64,
+    byte_order: u8,
+    fragment: ScalarFragment,
+    source_value: u64
+) -> bool
+    terminates?
+{
+    transition (materialization_len > bytes.length || !validate_fragment(materialization_len, fragment)) {
+        true -> false,
+        false -> {
+            let range: ContainerRange = container_range(fragment.container_byte_offset, fragment.container_width_bits);
+            transition (!range.ok || range.end > materialization_len || fragment.source_lsb >= 64u64 || fragment.destination_lsb >= 64u64) {
+                true -> false,
+                false -> {
+                    let byte_len: u64 = fragment.container_width_bits / 8u64;
+                    let current: u64 = read_container(bytes, range.start, byte_len, byte_order);
+                    let fragment_mask: u64 = low_mask(fragment.width);
+                    let extracted: u64 = (source_value >> fragment.source_lsb) & fragment_mask;
+                    let dest_mask: u64 = shl_u64(fragment_mask, fragment.destination_lsb);
+                    let keep_mask: u64 = dest_mask ^ U64_MAX_VALUE;
+                    let updated: u64 = (current & keep_mask) | (shl_u64(extracted, fragment.destination_lsb) & dest_mask);
+                    write_container(bytes, range.start, byte_len, byte_order, updated);
+                    true
+                }
+            }
+        }
+    }
+}

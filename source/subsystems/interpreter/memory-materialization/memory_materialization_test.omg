@@ -1,0 +1,337 @@
+// Unit tests for interpreter memory materialization: fragment_writes,
+// materialization, and field_codec.
+
+use fragment_writes.omg as fw;
+use materialization.omg as mat;
+use field_codec.omg as fc;
+
+public trait InterpreterMemoryMaterializationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_fragment_writes_roundtrip_le_and_be()
+    satisfies InterpreterMemoryMaterializationTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|fw|::low_mask(0u64) == 0u64);
+    assert_true(|fw|::low_mask(1u64) == 1u64);
+    assert_true(|fw|::low_mask(3u64) == 7u64);
+    assert_true(|fw|::low_mask(8u64) == 255u64);
+    assert_true(|fw|::low_mask(64u64) == |fw|::U64_MAX_VALUE);
+
+    mutable buf_le: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    |fw|::write_container(@mutable buf_le[..], 2u64, 4u64, |fw|::BYTE_ORDER_LITTLE, 305419896u64);
+    assert_true(buf_le[2u64] == 120u8);
+    assert_true(buf_le[3u64] == 86u8);
+    assert_true(buf_le[4u64] == 52u8);
+    assert_true(buf_le[5u64] == 18u8);
+    assert_true(|fw|::read_container(@buf_le[..], 2u64, 4u64, |fw|::BYTE_ORDER_LITTLE) == 305419896u64);
+
+    mutable buf_be: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    |fw|::write_container(@mutable buf_be[..], 2u64, 4u64, |fw|::BYTE_ORDER_BIG, 305419896u64);
+    assert_true(buf_be[2u64] == 18u8);
+    assert_true(buf_be[3u64] == 52u8);
+    assert_true(buf_be[4u64] == 86u8);
+    assert_true(buf_be[5u64] == 120u8);
+    assert_true(|fw|::read_container(@buf_be[..], 2u64, 4u64, |fw|::BYTE_ORDER_BIG) == 305419896u64);
+
+    // Bitfield insertion preserves surrounding bits in both byte orders.
+    mutable img_le: [u8; 4] = [165u8, 165u8, 165u8, 165u8];
+    let frag: |fw|::ScalarFragment = |fw|::ScalarFragment {
+        container_byte_offset: 0u64,
+        container_width_bits: 16u64,
+        destination_lsb: 3u64,
+        source_lsb: 0u64,
+        width: 3u64
+    };
+    assert_true(|fw|::validate_fragment(4u64, frag));
+    assert_true(|fw|::apply_fragment(@mutable img_le[..], 4u64, |fw|::BYTE_ORDER_LITTLE, frag, 2u64));
+    // (0xa5 & !0x38) | (2 << 3) = (165 & 199) | 16 = 133 | 16 = 149
+    assert_true(img_le[0u64] == 149u8);
+    assert_true(img_le[1u64] == 165u8);
+
+    mutable img_be: [u8; 4] = [165u8, 165u8, 165u8, 165u8];
+    assert_true(|fw|::apply_fragment(@mutable img_be[..], 4u64, |fw|::BYTE_ORDER_BIG, frag, 2u64));
+    assert_true(img_be[0u64] == 165u8);
+    assert_true(img_be[1u64] == 149u8);
+
+    // Out-of-bounds fragment rejected.
+    let bad_frag: |fw|::ScalarFragment = |fw|::ScalarFragment {
+        container_byte_offset: 3u64,
+        container_width_bits: 16u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 8u64
+    };
+    assert_true(!|fw|::validate_fragment(4u64, bad_frag));
+    assert_true(!|fw|::apply_fragment(@mutable img_le[..], 4u64, |fw|::BYTE_ORDER_LITTLE, bad_frag, 1u64));
+}
+
+machine test_stage_and_decode_aggregate_and_scalar_layouts()
+    satisfies InterpreterMemoryMaterializationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Stage repeated aligned elements (offsets 0, 4, 8; elem size 2, align 2, count 3) into 10-byte image.
+    mutable offsets: [u64; 3] = [8u64, 0u64, 4u64];
+    |mat|::sort_offsets_loop(@mutable offsets[..], 3u64, 1u64);
+    assert_true(offsets[0u64] == 0u64);
+    assert_true(offsets[1u64] == 4u64);
+    assert_true(offsets[2u64] == 8u64);
+    assert_true(|mat|::verify_repeated_geometry(@offsets[..], 3u64, 2u64, 2u64, 3u64));
+
+    let src_bytes: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    mutable dest: [u8; 10] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable occupied: [u8; 10] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let st: u8 = |mat|::stage_at_field_offsets(@offsets[..], 3u64, 2u64, @src_bytes[..], 0u64, 10u64, @mutable dest[..], @mutable occupied[..], 0u64);
+    assert_true(st == |mat|::MAT_OK);
+    assert_true(dest[0u64] == 1u8);
+    assert_true(dest[1u64] == 2u8);
+    assert_true(dest[2u64] == 0u8);
+    assert_true(dest[4u64] == 3u8);
+    assert_true(dest[5u64] == 4u8);
+    assert_true(dest[8u64] == 5u8);
+    assert_true(dest[9u64] == 6u8);
+
+    // Overlapping whole-byte placement rejected.
+    let dup_off: [u64; 1] = [4u64];
+    let dup_st: u8 = |mat|::stage_at_field_offsets(@dup_off[..], 1u64, 2u64, @src_bytes[..], 0u64, 10u64, @mutable dest[..], @mutable occupied[..], 0u64);
+    assert_true(dup_st == |mat|::MAT_ERR_OVERLAP_WHOLE);
+
+    // Fragment bit claims: byte 2 is unoccupied, byte 0 is occupied.
+    mutable frag_bits: [u8; 10] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let f1: |fw|::ScalarFragment = |fw|::ScalarFragment {
+        container_byte_offset: 2u64,
+        container_width_bits: 8u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 3u64
+    };
+    let f2: |fw|::ScalarFragment = |fw|::ScalarFragment {
+        container_byte_offset: 2u64,
+        container_width_bits: 8u64,
+        destination_lsb: 3u64,
+        source_lsb: 0u64,
+        width: 4u64
+    };
+    let f_overlap: |fw|::ScalarFragment = |fw|::ScalarFragment {
+        container_byte_offset: 2u64,
+        container_width_bits: 8u64,
+        destination_lsb: 2u64,
+        source_lsb: 0u64,
+        width: 2u64
+    };
+    let f_whole: |fw|::ScalarFragment = |fw|::ScalarFragment {
+        container_byte_offset: 0u64,
+        container_width_bits: 8u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 2u64
+    };
+    assert_true(|mat|::claim_fragment_bits_loop(@occupied[..], @mutable frag_bits[..], 10u64, |fw|::BYTE_ORDER_LITTLE, f1, 0u64, 3u64) == |mat|::MAT_OK);
+    assert_true(|mat|::claim_fragment_bits_loop(@occupied[..], @mutable frag_bits[..], 10u64, |fw|::BYTE_ORDER_LITTLE, f2, 3u64, 7u64) == |mat|::MAT_OK);
+    assert_true(|mat|::claim_fragment_bits_loop(@occupied[..], @mutable frag_bits[..], 10u64, |fw|::BYTE_ORDER_LITTLE, f_overlap, 2u64, 4u64) == |mat|::MAT_ERR_OVERLAP_FRAGMENT);
+    assert_true(|mat|::claim_fragment_bits_loop(@occupied[..], @mutable frag_bits[..], 10u64, |fw|::BYTE_ORDER_LITTLE, f_whole, 0u64, 2u64) == |mat|::MAT_ERR_OVERLAP_WHOLE);
+
+    // Multi-fragment scalar decode + gap rejection.
+    let e_lo: |fw|::LayoutEntry = |fw|::LayoutEntry {
+        field_key: 7u64,
+        placement_kind: |fw|::PLACEMENT_BITS,
+        offset_or_container: 2u64,
+        container_width_bits: 8u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 3u64
+    };
+    let e_hi: |fw|::LayoutEntry = |fw|::LayoutEntry {
+        field_key: 7u64,
+        placement_kind: |fw|::PLACEMENT_BITS,
+        offset_or_container: 2u64,
+        container_width_bits: 8u64,
+        destination_lsb: 3u64,
+        source_lsb: 3u64,
+        width: 2u64
+    };
+    let entries: [|fw|::LayoutEntry; 2] = [e_lo, e_hi];
+    assert_true(|mat|::apply_scalar_entry(@mutable dest[..], 10u64, |fw|::BYTE_ORDER_LITTLE, e_lo, 5u64, 21u64) == |mat|::MAT_OK);
+    assert_true(|mat|::apply_scalar_entry(@mutable dest[..], 10u64, |fw|::BYTE_ORDER_LITTLE, e_hi, 5u64, 21u64) == |mat|::MAT_OK);
+    let schema: |mat|::ScalarFieldSchema = |mat|::ScalarFieldSchema { field_key: 7u64, width_bits: 5u64 };
+    let dec: |mat|::ScalarDecodeResult = |mat|::decode_scalar_field(@entries[..], 2u64, 10u64, schema, |fw|::BYTE_ORDER_LITTLE, @dest[..]);
+    assert_true(dec.status == |mat|::MAT_OK);
+    assert_true(dec.value == 21u64);
+
+    // Incomplete coverage rejected (asking for 6 bits when only 5 are covered).
+    let schema_gap: |mat|::ScalarFieldSchema = |mat|::ScalarFieldSchema { field_key: 7u64, width_bits: 6u64 };
+    let dec_gap: |mat|::ScalarDecodeResult = |mat|::decode_scalar_field(@entries[..], 2u64, 10u64, schema_gap, |fw|::BYTE_ORDER_LITTLE, @dest[..]);
+    assert_true(dec_gap.status == |mat|::MAT_ERR_INCOMPLETE_COVERAGE);
+}
+
+machine test_field_codec_stage_scalar_and_decode_aggregate()
+    satisfies InterpreterMemoryMaterializationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors `scalar_staging_preserves_neighbours_and_padding` + repeated gather.
+    let e_small: |fw|::LayoutEntry = |fw|::LayoutEntry {
+        field_key: 1u64,
+        placement_kind: |fw|::PLACEMENT_BITS,
+        offset_or_container: 0u64,
+        container_width_bits: 16u64,
+        destination_lsb: 3u64,
+        source_lsb: 0u64,
+        width: 3u64
+    };
+    let e_signed: |fw|::LayoutEntry = |fw|::LayoutEntry {
+        field_key: 2u64,
+        placement_kind: |fw|::PLACEMENT_AT,
+        offset_or_container: 4u64,
+        container_width_bits: 0u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 0u64
+    };
+    let entries: [|fw|::LayoutEntry; 2] = [e_small, e_signed];
+
+    mutable image: [u8; 12] = [
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8
+    ];
+    assert_true(|fc|::stage_scalar_field(@entries[..], 2u64, 8u64, 1u64, 8u64, 2u64, |fw|::BYTE_ORDER_LITTLE, @mutable image[..]) == |mat|::MAT_OK);
+    assert_true(image[0u64] == 149u8);
+    assert_true(image[1u64] == 165u8);
+    assert_true(image[8u64] == 165u8);
+
+    // Decode `small` via aggregate Bits path.
+    let small_schema: |mat|::AggregateFieldSchema = |mat|::AggregateFieldSchema {
+        field_key: 1u64,
+        byte_size: 1u64,
+        is_repeated: false,
+        element_byte_size: 0u64,
+        element_align: 0u64,
+        element_count: 0u64
+    };
+    mutable small_out: [u8; 1] = [0u8];
+    mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_true(|fc|::decode_aggregate_field_into(
+        @entries[..],
+        2u64,
+        8u64,
+        small_schema,
+        |fw|::BYTE_ORDER_LITTLE,
+        @image[..],
+        @mutable small_out[..],
+        @mutable scratch[..]
+    ) == |mat|::MAT_OK);
+    assert_true(small_out[0u64] == 2u8);
+
+    // Stage and decode `signed` (0xfe) via single-At fast path.
+    assert_true(|fc|::stage_scalar_field(@entries[..], 2u64, 8u64, 2u64, 8u64, 254u64, |fw|::BYTE_ORDER_LITTLE, @mutable image[..]) == |mat|::MAT_OK);
+    assert_true(image[4u64] == 254u8);
+    let signed_schema: |mat|::AggregateFieldSchema = |mat|::AggregateFieldSchema {
+        field_key: 2u64,
+        byte_size: 1u64,
+        is_repeated: false,
+        element_byte_size: 0u64,
+        element_align: 0u64,
+        element_count: 0u64
+    };
+    mutable signed_out: [u8; 1] = [0u8];
+    assert_true(|fc|::decode_aggregate_field_into(
+        @entries[..],
+        2u64,
+        8u64,
+        signed_schema,
+        |fw|::BYTE_ORDER_LITTLE,
+        @image[..],
+        @mutable signed_out[..],
+        @mutable scratch[..]
+    ) == |mat|::MAT_OK);
+    assert_true(signed_out[0u64] == 254u8);
+
+    // Absent field fails cleanly.
+    assert_true(|fc|::stage_scalar_field(@entries[..], 2u64, 8u64, 99u64, 8u64, 0u64, |fw|::BYTE_ORDER_LITTLE, @mutable image[..]) == |mat|::MAT_ERR_ABSENT_FIELD);
+
+    // Repeated array element gather from unsorted retained offsets (8, 0, 4).
+    let r0: |fw|::LayoutEntry = |fw|::LayoutEntry {
+        field_key: 91u64,
+        placement_kind: |fw|::PLACEMENT_AT,
+        offset_or_container: 8u64,
+        container_width_bits: 0u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 0u64
+    };
+    let r1: |fw|::LayoutEntry = |fw|::LayoutEntry {
+        field_key: 91u64,
+        placement_kind: |fw|::PLACEMENT_AT,
+        offset_or_container: 0u64,
+        container_width_bits: 0u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 0u64
+    };
+    let r2: |fw|::LayoutEntry = |fw|::LayoutEntry {
+        field_key: 91u64,
+        placement_kind: |fw|::PLACEMENT_AT,
+        offset_or_container: 4u64,
+        container_width_bits: 0u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 0u64
+    };
+    let rep_entries: [|fw|::LayoutEntry; 3] = [r0, r1, r2];
+    let rep_image: [u8; 10] = [1u8, 2u8, 0u8, 0u8, 3u8, 4u8, 0u8, 0u8, 5u8, 6u8];
+    let rep_schema: |mat|::AggregateFieldSchema = |mat|::AggregateFieldSchema {
+        field_key: 91u64,
+        byte_size: 6u64,
+        is_repeated: true,
+        element_byte_size: 2u64,
+        element_align: 2u64,
+        element_count: 3u64
+    };
+    mutable rep_out: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    assert_true(|fc|::decode_aggregate_field_into(
+        @rep_entries[..],
+        3u64,
+        10u64,
+        rep_schema,
+        |fw|::BYTE_ORDER_LITTLE,
+        @rep_image[..],
+        @mutable rep_out[..],
+        @mutable scratch[..]
+    ) == |mat|::MAT_OK);
+    assert_true(rep_out[0u64] == 1u8);
+    assert_true(rep_out[1u64] == 2u8);
+    assert_true(rep_out[2u64] == 3u8);
+    assert_true(rep_out[3u64] == 4u8);
+    assert_true(rep_out[4u64] == 5u8);
+    assert_true(rep_out[5u64] == 6u8);
+}
