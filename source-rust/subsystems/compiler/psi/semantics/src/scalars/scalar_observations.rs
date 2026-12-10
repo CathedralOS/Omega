@@ -148,7 +148,8 @@ fn storage_alignment_cap(
     path: &[terminal_psi::StructuralPathSegment],
 ) -> Option<u64> {
     let root = machine.structural_place_type(place)?;
-    let mut geometry = crate::ReferenceStorageGeometry::new(types.iter(), |id| {
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    let mut geometry = crate::ReferenceStorageGeometry::new(&type_index, |id| {
         Err(crate::StorageGeometryError::UnresolvedExtent(id))
     });
     geometry.location_alignment_limit(root, path)
@@ -216,6 +217,20 @@ pub fn structural_observation_upper_bound(
         return None;
     }
     let integer = ty.as_integer()?;
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    if prefix.is_empty() {
+        let mut geometry = crate::ReferenceStorageGeometry::new(&type_index, |id| {
+            Err(crate::StorageGeometryError::UnresolvedExtent(id))
+        });
+        let cap = geometry.location_alignment_limit(root, &[])?;
+        return Some(Proposition::LessOrEqual(
+            subject.clone(),
+            ScalarTerm::Integer {
+                scalar_type: integer,
+                value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(cap)),
+            },
+        ));
+    }
     let mut current = root;
     let mut static_steps = Vec::with_capacity(prefix.len());
     for step in prefix {
@@ -224,8 +239,8 @@ pub fn structural_observation_upper_bound(
             ScalarReadProjection::Referent => static_steps.push(Static::Referent),
             ScalarReadProjection::Index(_) => {
                 let canonical =
-                    crate::canonical_structural_storage_path(types.iter(), current, &static_steps)?;
-                let parent = crate::runtime_structural_path_tip(types.iter(), current, &canonical)?;
+                    crate::canonical_structural_storage_path(&type_index, current, &static_steps)?;
+                let parent = crate::runtime_structural_path_tip(&type_index, current, &canonical)?;
                 match &parent.shape {
                     StructuralTypeShape::ElementView { element, .. }
                     | StructuralTypeShape::FixedArray { element, .. } => {
@@ -247,8 +262,8 @@ pub fn structural_observation_upper_bound(
             ScalarReadProjection::Extent | ScalarReadProjection::Alignment => return None,
         }
     }
-    let canonical = crate::canonical_structural_storage_path(types.iter(), current, &static_steps)?;
-    let mut geometry = crate::ReferenceStorageGeometry::new(types.iter(), |id| {
+    let canonical = crate::canonical_structural_storage_path(&type_index, current, &static_steps)?;
+    let mut geometry = crate::ReferenceStorageGeometry::new(&type_index, |id| {
         Err(crate::StorageGeometryError::UnresolvedExtent(id))
     });
     let cap = geometry.location_alignment_limit(current, &canonical)?;
@@ -352,6 +367,36 @@ fn fresh_inline_alignment(
     path: &[terminal_psi::StructuralPathSegment],
 ) -> Option<std::ops::RangeInclusive<u64>> {
     let original_root = machine.structural_place_type(place)?;
+    let (first_producer, first_root) = machine.producing_operation(place)?;
+    if !matches!(
+        first_producer.kind,
+        OperationKind::MoveStructuralValue { .. }
+            | OperationKind::EstablishElementView {
+                region: terminal_psi::ElementViewRegion::WholeCollection,
+                ..
+            }
+            | OperationKind::EstablishMutableElementView {
+                region: terminal_psi::ElementViewRegion::WholeCollection,
+                ..
+            }
+            | OperationKind::EstablishReference { storage: None, .. }
+            | OperationKind::EstablishPrimitiveLocal { .. }
+            | OperationKind::EstablishStructuralLocal {}
+            | OperationKind::EstablishZeroedStructural {}
+            | OperationKind::PackedIntegerUnary { .. }
+            | OperationKind::PackedIntegerBinary { .. }
+            | OperationKind::PackedIntegerTernary { .. }
+            | OperationKind::PackedFloatUnary { .. }
+            | OperationKind::PackedFloatBinary { .. }
+            | OperationKind::PackedFloatTernary { .. }
+            | OperationKind::EstablishScalarArray { .. }
+            | OperationKind::EstablishStructuralArray { .. }
+            | OperationKind::EstablishRecord { .. }
+            | OperationKind::EstablishScalarCase { .. }
+            | OperationKind::EstablishStructuralCase { .. }
+    ) {
+        return None;
+    }
     let mut current_place = place;
     let mut current_path: Vec<terminal_psi::StructuralPathSegment> = path
         .iter()
@@ -364,8 +409,12 @@ fn fresh_inline_alignment(
             _ => segment.clone(),
         })
         .collect();
-    for _ in 0..16 {
-        let (producer, root) = machine.producing_operation(current_place)?;
+    for step in 0..16 {
+        let (producer, root) = if step == 0 {
+            (first_producer, first_root)
+        } else {
+            machine.producing_operation(current_place)?
+        };
         match &producer.kind {
             OperationKind::MoveStructuralValue { source }
                 if source.path.is_empty()
@@ -424,10 +473,12 @@ fn fresh_inline_alignment(
             | OperationKind::EstablishRecord { .. }
             | OperationKind::EstablishScalarCase { .. }
             | OperationKind::EstablishStructuralCase { .. } => {
-                if !crate::projection_stays_in_inline_storage(types.iter(), root, &current_path) {
+                let type_index =
+                    crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+                if !crate::projection_stays_in_inline_storage(&type_index, root, &current_path) {
                     return None;
                 }
-                let mut geometry = crate::ReferenceStorageGeometry::new(types.iter(), |id| {
+                let mut geometry = crate::ReferenceStorageGeometry::new(&type_index, |id| {
                     Err(crate::StorageGeometryError::UnresolvedExtent(id))
                 });
                 // Only a contiguous region inside a fresh aligned allocation

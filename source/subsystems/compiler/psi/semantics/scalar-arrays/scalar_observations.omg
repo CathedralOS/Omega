@@ -1,0 +1,385 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_observations.rs`.
+
+public const OBS_ACCESS_NONE: u8 = 0u8;
+public const OBS_ACCESS_SHARED: u8 = 1u8;
+public const OBS_ACCESS_MUTABLE: u8 = 2u8;
+public const OBS_ACCESS_WRITE_ONLY: u8 = 3u8;
+
+public const OBS_SCALAR_NONE: u8 = 0u8;
+public const OBS_SCALAR_U8: u8 = 1u8;
+public const OBS_SCALAR_U64: u8 = 2u8;
+public const OBS_SCALAR_BOOL: u8 = 3u8;
+public const OBS_SCALAR_F64: u8 = 4u8;
+
+public const OBS_SHAPE_PRIMITIVE: u8 = 0u8;
+public const OBS_SHAPE_FIXED_ARRAY: u8 = 1u8;
+public const OBS_SHAPE_ELEMENT_VIEW: u8 = 2u8;
+public const OBS_SHAPE_BYTE_VIEW: u8 = 3u8;
+public const OBS_SHAPE_BYTE_BOUNDED: u8 = 4u8;
+public const OBS_SHAPE_REFERENCE: u8 = 5u8;
+public const OBS_SHAPE_RECORD: u8 = 6u8;
+
+public const STEP_ALIGNMENT: u8 = 0u8;
+public const STEP_EXTENT: u8 = 1u8;
+public const STEP_REFERENT: u8 = 2u8;
+public const STEP_FIXED_INDEX: u8 = 3u8;
+public const STEP_RUNTIME_INDEX: u8 = 4u8;
+public const STEP_FIELD_SCALAR: u8 = 5u8;
+public const STEP_FIELD_ERASED_SCALAR: u8 = 6u8;
+
+public data AlignmentBounds [copy] {
+    minimum: u64;
+    has_maximum: bool;
+    maximum: u64;
+}
+
+public data KnownAlignment [copy] {
+    known: bool;
+    alignment: u64;
+}
+
+public data ObsTypeRow [copy] {
+    type_id: u32;
+    shape: u8;
+    access: u8;
+    child_type: u32;
+    extent: u64;
+    scalar_kind: u8;
+}
+
+public data ReadProjStep [copy] {
+    kind: u8;
+    index_value: u64;
+    is_address_index: bool;
+    field_scalar: u8;
+}
+
+public data EndpointResult [copy] {
+    valid: bool;
+    scalar_kind: u8;
+    crossings: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
+    transition a < b {
+        true -> a,
+        false -> b
+    }
+}
+
+// Mirrors `storage_alignment_bounds` + `known_storage_alignment`.
+public machine storage_alignment_bounds(
+    is_fresh_inline: bool,
+    guarantee: u64,
+    has_cap: bool,
+    cap: u64
+) -> AlignmentBounds
+    terminates?
+{
+    transition is_fresh_inline && has_cap {
+        true -> {
+            let floor: u64 = min_u64(guarantee, cap);
+            AlignmentBounds { minimum: floor, has_maximum: true, maximum: cap }
+        },
+        false -> AlignmentBounds { minimum: 1u64, has_maximum: has_cap, maximum: cap }
+    }
+}
+
+public machine known_storage_alignment(
+    is_fresh_inline: bool,
+    guarantee: u64,
+    has_cap: bool,
+    cap: u64
+) -> KnownAlignment
+    terminates?
+{
+    transition !is_fresh_inline || !has_cap {
+        true -> KnownAlignment { known: false, alignment: 0u64 },
+        false -> {
+            let bounds: AlignmentBounds = storage_alignment_bounds(true, guarantee, true, cap);
+            transition bounds.minimum == bounds.maximum {
+                true -> KnownAlignment { known: true, alignment: bounds.maximum },
+                false -> KnownAlignment { known: false, alignment: 0u64 }
+            }
+        }
+    }
+}
+
+machine find_obs_type_step(
+    types: @[ObsTypeRow],
+    idx: u64,
+    type_id: u32
+) -> u64
+    requires idx <= types.length
+    terminates?
+{
+    transition idx == types.length {
+        true -> types.length,
+        false -> {
+            transition types[idx].type_id == type_id {
+                true -> idx,
+                false -> find_obs_type_step(types, idx + 1u64, type_id)
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_read_endpoint` target transitions.
+machine read_endpoint_step(
+    types: @[ObsTypeRow],
+    is_scalar_target: bool,
+    scalar_val: u8,
+    current_type: u32,
+    steps: @[ReadProjStep],
+    pos: u64,
+    len: u64,
+    crossings: u64
+) -> EndpointResult
+    requires pos <= len
+    requires len <= steps.length
+    terminates?
+{
+    transition pos == len {
+        true -> {
+            transition is_scalar_target {
+                true -> EndpointResult { valid: true, scalar_kind: scalar_val, crossings: crossings },
+                false -> {
+                    let tpos: u64 = find_obs_type_step(types, 0u64, current_type);
+                    transition tpos < types.length {
+                        false -> EndpointResult { valid: false, scalar_kind: OBS_SCALAR_NONE, crossings: 0u64 },
+                        true -> {
+                            let row: ObsTypeRow = types[tpos];
+                            transition row.shape == OBS_SHAPE_PRIMITIVE {
+                                true -> EndpointResult {
+                                        valid: true,
+                                        scalar_kind: row.scalar_kind,
+                                        crossings: crossings
+                                    },
+                                false -> EndpointResult { valid: false, scalar_kind: OBS_SCALAR_NONE, crossings: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let st: ReadProjStep = steps[pos];
+            let is_last: bool = pos + 1u64 == len;
+            transition st.kind == STEP_ALIGNMENT {
+                true -> {
+                    transition !is_last {
+                        true -> EndpointResult { valid: false, scalar_kind: OBS_SCALAR_NONE, crossings: 0u64 },
+                        false -> {
+                            transition is_scalar_target {
+                                true -> EndpointResult {
+                                        valid: true,
+                                        scalar_kind: OBS_SCALAR_U64,
+                                        crossings: crossings
+                                    },
+                                false -> {
+                                    let tpos: u64 = find_obs_type_step(types, 0u64, current_type);
+                                    transition tpos < types.length {
+                                        true -> EndpointResult {
+                                                valid: true,
+                                                scalar_kind: OBS_SCALAR_U64,
+                                                crossings: crossings
+                                            },
+                                        false -> EndpointResult { valid: false, scalar_kind: OBS_SCALAR_NONE, crossings: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition is_scalar_target {
+                        true -> EndpointResult { valid: false, scalar_kind: OBS_SCALAR_NONE, crossings: 0u64 },
+                        false -> {
+                            let tpos: u64 = find_obs_type_step(types, 0u64, current_type);
+                            transition tpos < types.length {
+                                false -> EndpointResult { valid: false, scalar_kind: OBS_SCALAR_NONE, crossings: 0u64 },
+                                true -> {
+                                    let row: ObsTypeRow = types[tpos];
+                                    transition st.kind == STEP_EXTENT {
+                                        true -> {
+                                            let shape_ok: bool = (row.shape == OBS_SHAPE_ELEMENT_VIEW || row.shape == OBS_SHAPE_BYTE_VIEW || row.shape == OBS_SHAPE_BYTE_BOUNDED)
+                                                && row.access != OBS_ACCESS_WRITE_ONLY;
+                                            transition is_last && shape_ok {
+                                                true -> EndpointResult {
+                                                        valid: true,
+                                                        scalar_kind: OBS_SCALAR_U64,
+                                                        crossings: crossings
+                                                    },
+                                                false -> EndpointResult { valid: false, scalar_kind: OBS_SCALAR_NONE, crossings: 0u64 }
+                                            }
+                                        },
+                                        false -> {
+                                            transition st.kind == STEP_REFERENT {
+                                                true -> {
+                                                    let readable: bool = row.access == OBS_ACCESS_SHARED || row.access == OBS_ACCESS_MUTABLE;
+                                                    transition row.shape == OBS_SHAPE_REFERENCE && readable {
+                                                        false -> EndpointResult { valid: false, scalar_kind: OBS_SCALAR_NONE, crossings: 0u64 },
+                                                        true -> {
+                                                            transition crossings < len {
+                                                                false -> EndpointResult { valid: false, scalar_kind: OBS_SCALAR_NONE, crossings: 0u64 },
+                                                                true ->
+                                                                    read_endpoint_step(
+                                                                        types,
+                                                                        false,
+                                                                        OBS_SCALAR_NONE,
+                                                                        row.child_type,
+                                                                        steps,
+                                                                        pos + 1u64,
+                                                                        len,
+                                                                        crossings + 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition st.kind == STEP_FIELD_ERASED_SCALAR {
+                                                        true -> {
+                                                            transition is_last && row.shape == OBS_SHAPE_RECORD && st.field_scalar != OBS_SCALAR_NONE {
+                                                                true -> EndpointResult {
+                                                                        valid: true,
+                                                                        scalar_kind: st.field_scalar,
+                                                                        crossings: crossings
+                                                                    },
+                                                                false -> EndpointResult { valid: false, scalar_kind: OBS_SCALAR_NONE, crossings: 0u64 }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition st.kind == STEP_FIELD_SCALAR {
+                                                                true -> {
+                                                                    transition row.shape == OBS_SHAPE_RECORD && st.field_scalar != OBS_SCALAR_NONE {
+                                                                        false -> EndpointResult { valid: false, scalar_kind: OBS_SCALAR_NONE, crossings: 0u64 },
+                                                                        true ->
+                                                                            read_endpoint_step(
+                                                                                types,
+                                                                                true,
+                                                                                st.field_scalar,
+                                                                                current_type,
+                                                                                steps,
+                                                                                pos + 1u64,
+                                                                                len,
+                                                                                crossings
+                                                                            )
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    // FixedIndex or RuntimeIndex
+                                                                    let is_fixed: bool = st.kind == STEP_FIXED_INDEX;
+                                                                    transition !is_fixed && st.is_address_index {
+                                                                        true -> EndpointResult { valid: false, scalar_kind: OBS_SCALAR_NONE, crossings: 0u64 },
+                                                                        false -> {
+                                                                            transition row.shape == OBS_SHAPE_FIXED_ARRAY {
+                                                                                true -> {
+                                                                                    transition is_fixed && st.index_value >= row.extent {
+                                                                                        true ->
+                                                                                            EndpointResult {
+                                                                                                valid: false,
+                                                                                                scalar_kind: OBS_SCALAR_NONE,
+                                                                                                crossings: 0u64
+                                                                                            },
+                                                                                        false ->
+                                                                                            read_endpoint_step(
+                                                                                                types,
+                                                                                                false,
+                                                                                                OBS_SCALAR_NONE,
+                                                                                                row.child_type,
+                                                                                                steps,
+                                                                                                pos + 1u64,
+                                                                                                len,
+                                                                                                crossings
+                                                                                            )
+                                                                                    }
+                                                                                },
+                                                                                false -> {
+                                                                                    transition row.shape == OBS_SHAPE_ELEMENT_VIEW {
+                                                                                        true -> {
+                                                                                            transition row.access == OBS_ACCESS_WRITE_ONLY {
+                                                                                                true ->
+                                                                                                    EndpointResult {
+                                                                                                        valid: false,
+                                                                                                        scalar_kind: OBS_SCALAR_NONE,
+                                                                                                        crossings: 0u64
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    read_endpoint_step(
+                                                                                                        types,
+                                                                                                        false,
+                                                                                                        OBS_SCALAR_NONE,
+                                                                                                        row.child_type,
+                                                                                                        steps,
+                                                                                                        pos + 1u64,
+                                                                                                        len,
+                                                                                                        crossings
+                                                                                                    )
+                                                                                            }
+                                                                                        },
+                                                                                        false -> {
+                                                                                            let is_bytes: bool = row.shape == OBS_SHAPE_BYTE_VIEW
+                                                                                                || row.shape == OBS_SHAPE_BYTE_BOUNDED;
+                                                                                            let bounds_ok: bool = row.shape != OBS_SHAPE_BYTE_BOUNDED
+                                                                                                || !is_fixed || st.index_value < row.extent;
+                                                                                            transition is_bytes && row.access != OBS_ACCESS_WRITE_ONLY
+                                                                                                    && bounds_ok {
+                                                                                                false ->
+                                                                                                    EndpointResult {
+                                                                                                        valid: false,
+                                                                                                        scalar_kind: OBS_SCALAR_NONE,
+                                                                                                        crossings: 0u64
+                                                                                                    },
+                                                                                                true ->
+                                                                                                    read_endpoint_step(
+                                                                                                        types,
+                                                                                                        true,
+                                                                                                        OBS_SCALAR_U8,
+                                                                                                        current_type,
+                                                                                                        steps,
+                                                                                                        pos + 1u64,
+                                                                                                        len,
+                                                                                                        crossings
+                                                                                                    )
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scalar_read_endpoint(
+    types: @[ObsTypeRow],
+    root: u32,
+    steps: @[ReadProjStep],
+    len: u64
+) -> EndpointResult
+    requires len <= steps.length
+    terminates?
+{
+    read_endpoint_step(types, false, OBS_SCALAR_NONE, root, steps, 0u64, len, 0u64)
+}

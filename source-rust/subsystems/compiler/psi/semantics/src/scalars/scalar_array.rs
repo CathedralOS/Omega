@@ -197,7 +197,7 @@ pub fn packed_integer_array_type<'types>(
 }
 
 pub fn packed_integer_ternary_array_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     operation: semantic_vocabulary::PackedIntegerTernaryOperation,
     role: PackedArrayRole,
@@ -405,6 +405,15 @@ pub fn packed_integer_unary_array_type<'types>(
     packed_array_lane_type(types, root, sign, bits, lanes)
 }
 
+fn is_plain_packed_type(ty: &StructuralTypeDeclaration) -> bool {
+    ty.is_copyable()
+        && !ty.owns_linear_claim
+        && ty.scalar_restriction.is_none()
+        && ty.requires.is_empty()
+        && ty.quotient_carrier.is_none()
+        && ty.nominal_cleanup.is_none()
+}
+
 /// Packed arithmetic constructs every bit in an unrestricted, one-dimensional array.
 fn packed_array_lane_type<'types>(
     types: impl crate::StructuralDeclarations<'types>,
@@ -421,22 +430,15 @@ fn packed_array_lane_type<'types>(
     else {
         return None;
     };
-    if length != expected_lanes {
+    if length != expected_lanes || !is_plain_packed_type(array) {
         return None;
     }
     let leaf = crate::structural_declaration(types, element)?;
     let StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer)) = leaf.shape else {
         return None;
     };
-    let plain = [array, leaf].iter().all(|ty| {
-        ty.is_copyable()
-            && !ty.owns_linear_claim
-            && ty.scalar_restriction.is_none()
-            && ty.requires.is_empty()
-            && ty.quotient_carrier.is_none()
-            && ty.nominal_cleanup.is_none()
-    });
-    (plain && integer.sign() == sign && integer.bits() == Some(bits)).then_some(integer)
+    (integer.sign() == sign && integer.bits() == Some(bits) && is_plain_packed_type(leaf))
+        .then_some(integer)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -461,22 +463,14 @@ fn plain_float_array_type<'types>(
     else {
         return None;
     };
-    if length != expected_lanes {
+    if length != expected_lanes || !is_plain_packed_type(array) {
         return None;
     }
     let leaf = crate::structural_declaration(types, element)?;
     let StructuralTypeShape::PrimitiveScalar(ScalarType::IeeeFloat(format)) = leaf.shape else {
         return None;
     };
-    let plain = [array, leaf].iter().all(|ty| {
-        ty.is_copyable()
-            && !ty.owns_linear_claim
-            && ty.scalar_restriction.is_none()
-            && ty.requires.is_empty()
-            && ty.quotient_carrier.is_none()
-            && ty.nominal_cleanup.is_none()
-    });
-    (plain && format == expected_format).then_some(format)
+    (format == expected_format && is_plain_packed_type(leaf)).then_some(format)
 }
 
 fn plain_f32_array_type<'types>(
@@ -677,24 +671,40 @@ fn scalar_array_leaf_path_with<'types>(
     root: StructuralTypeId,
     mut ordinal: u64,
 ) -> Option<Vec<terminal_psi::StructuralPathSegment>> {
-    let (_, count) = scalar_array_leaf_declaration_with(types.clone(), limit, root)?;
-    if ordinal >= count {
-        return None;
-    }
     let mut dimensions = Vec::new();
     let mut current = root;
-    loop {
+    let mut leaf_count = Some(1_u64);
+    let mut empty = false;
+    let mut reached_leaf = false;
+    for _ in 0..limit {
         match types.unique(current)?.shape {
             StructuralTypeShape::FixedArray {
                 element,
                 length: terminal_psi::ArrayExtent::Literal(length),
             } => {
                 dimensions.push(length);
+                empty |= length == 0;
+                leaf_count = leaf_count.and_then(|count| count.checked_mul(length));
                 current = element;
             }
-            StructuralTypeShape::PrimitiveScalar(_) => break,
+            StructuralTypeShape::PrimitiveScalar(_) if !dimensions.is_empty() => {
+                reached_leaf = true;
+                break;
+            }
             _ => return None,
         }
+    }
+    if !reached_leaf {
+        return None;
+    }
+    let count = if empty { 0 } else { leaf_count? };
+    if ordinal >= count {
+        return None;
+    }
+    if dimensions.len() == 1 {
+        return Some(vec![terminal_psi::StructuralPathSegment::FixedIndex(
+            ordinal,
+        )]);
     }
     let mut path = Vec::with_capacity(dimensions.len());
     for length in dimensions.into_iter().rev() {
