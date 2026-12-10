@@ -159,7 +159,7 @@ pub type ResolvedDomainCastHandle = Handle<ResolvedDomainCast>;
 // A continuation appends nodes and their provenance in the same private
 // rows. Sharing the nodes alone would still copy every metadata column.
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
-struct StoredExpression {
+pub(crate) struct StoredExpression {
     node: ExpressionNode,
     metadata: ExpressionMetadata,
 }
@@ -216,6 +216,101 @@ pub struct ExpressionTable {
     static_machine_arguments: Arena<StaticMachineArgument>,
     static_machine_bindings: Arena<StaticMachineBinding>,
     static_machine_lifetime_bindings: Arena<StaticMachineLifetimeBinding>,
+}
+
+impl ExpressionTable {
+    pub(crate) fn stored_expression_count(&self) -> usize {
+        self.expressions.split_item_count()
+    }
+
+    pub(crate) fn write_stored_expressions_range(
+        &self,
+        range: std::ops::Range<usize>,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        self.expressions.write_split_range(range, output)
+    }
+
+    /// Writes `expressions` arena metadata (excluding its item slice) plus all
+    /// remaining arenas of `ExpressionTable`.
+    pub(crate) fn write_metadata_and_side_arenas(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        use record_storage::Record;
+        self.expressions.write_split_header(output)?;
+        self.build_selection_inputs.write(output)?;
+        self.build_selection_requests.write(output)?;
+        self.expression_roots.write(output)?;
+        self.constructed_value_types.write(output)?;
+        self.constructed_value_type_count.write(output)?;
+        self.construction_required_types.write(output)?;
+        self.construction_required_type_count.write(output)?;
+        self.authored_selection_occurrence_ids.write(output)?;
+        self.executable_domain_test_rows.write(output)?;
+        self.resolved_domain_casts.write(output)?;
+        self.expression_handles.write(output)?;
+        self.name_path_members.write(output)?;
+        self.name_path_member_symbols.write(output)?;
+        self.struct_fields.write(output)?;
+        self.match_arms.write(output)?;
+        self.match_patterns.write(output)?;
+        self.match_capture_handles.write(output)?;
+        self.match_fields.write(output)?;
+        self.completed_values.write(output)?;
+        self.match_proof_selectors.write(output)?;
+        self.static_machine_applications.write(output)?;
+        self.static_machine_arguments.write(output)?;
+        self.static_machine_bindings.write(output)?;
+        self.static_machine_lifetime_bindings.write(output)
+    }
+
+    pub(crate) fn read_metadata_and_side_arenas<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<
+        (arena::RetainedArenaSplitHeader<StoredExpression>, Self),
+        record_storage::RecordError,
+    > {
+        use record_storage::Record;
+        let header = Arena::<StoredExpression>::read_split_header(input)?;
+        let table = Self {
+            build_selection_inputs: Record::read(input)?,
+            expressions: Arena::default(),
+            build_selection_requests: Record::read(input)?,
+            expression_roots: Record::read(input)?,
+            constructed_value_types: Record::read(input)?,
+            constructed_value_type_count: Record::read(input)?,
+            construction_required_types: Record::read(input)?,
+            construction_required_type_count: Record::read(input)?,
+            authored_selection_occurrence_ids: Record::read(input)?,
+            executable_domain_test_rows: Record::read(input)?,
+            resolved_domain_casts: Record::read(input)?,
+            expression_handles: Record::read(input)?,
+            name_path_members: Record::read(input)?,
+            name_path_member_symbols: Record::read(input)?,
+            struct_fields: Record::read(input)?,
+            match_arms: Record::read(input)?,
+            match_patterns: Record::read(input)?,
+            match_capture_handles: Record::read(input)?,
+            match_fields: Record::read(input)?,
+            completed_values: Record::read(input)?,
+            match_proof_selectors: Record::read(input)?,
+            static_machine_applications: Record::read(input)?,
+            static_machine_arguments: Record::read(input)?,
+            static_machine_bindings: Record::read(input)?,
+            static_machine_lifetime_bindings: Record::read(input)?,
+        };
+        Ok((header, table))
+    }
+
+    pub(crate) fn install_stored_expressions(
+        &mut self,
+        header: arena::RetainedArenaSplitHeader<StoredExpression>,
+        items: Vec<StoredExpression>,
+    ) -> Result<(), &'static str> {
+        self.expressions = Arena::from_split_parts(header, items)?;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

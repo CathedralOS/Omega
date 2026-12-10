@@ -69,10 +69,8 @@ pub struct TypedTreeTables {
 }
 
 impl TypedTreeTables {
-    /// Writes all fields of `TypedTreeTables` except the three large body tables
-    /// (`expression_table`, `statement_table`, `type_reference_table`) so those
-    /// tables can be encoded and decoded in parallel frames.
-    pub(crate) fn write_without_body_tables(
+    /// Writes the first half of `TypedTreeTables` (excluding the three large body tables).
+    pub(crate) fn write_other_tables_first_half(
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
@@ -111,7 +109,15 @@ impl TypedTreeTables {
         self.machine_owned_data.write(output)?;
         self.machine_trait_conformances.write(output)?;
         self.machine_states.write(output)?;
-        self.state_parameters.write(output)?;
+        self.state_parameters.write(output)
+    }
+
+    /// Writes the second half of `TypedTreeTables` (traits, conformances, applied callables, signatures, wire).
+    pub(crate) fn write_other_tables_second_half(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        use record_storage::Record;
         self.traits.write(output)?;
         self.conformances.write(output)?;
         self.trait_requirements.write(output)?;
@@ -129,11 +135,8 @@ impl TypedTreeTables {
         self.wire_members.write(output)
     }
 
-    pub(crate) fn read_with_body_tables<Context>(
+    pub(crate) fn read_other_tables_first_half<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
-        expression_table: expression::ExpressionTable,
-        statement_table: crate::source_state::statement::StatementTable,
-        type_reference_table: types::TypeReferenceTable,
     ) -> Result<Self, record_storage::RecordError> {
         use record_storage::Record;
         Ok(Self {
@@ -172,6 +175,15 @@ impl TypedTreeTables {
             machine_trait_conformances: Record::read(input)?,
             machine_states: Record::read(input)?,
             state_parameters: Record::read(input)?,
+            ..Self::default()
+        })
+    }
+
+    pub(crate) fn read_other_tables_second_half<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        use record_storage::Record;
+        Ok(Self {
             traits: Record::read(input)?,
             conformances: Record::read(input)?,
             trait_requirements: Record::read(input)?,
@@ -185,12 +197,28 @@ impl TypedTreeTables {
             callable_lifetime_substitutions: Record::read(input)?,
             signature_invokes: Record::read(input)?,
             signature_contracts: Record::read(input)?,
-            expression_table,
-            statement_table,
-            type_reference_table,
             wire_schemas: Record::read(input)?,
             wire_members: Record::read(input)?,
+            ..Self::default()
         })
+    }
+
+    pub(crate) fn merge_second_half(&mut self, second: Self) {
+        self.traits = second.traits;
+        self.conformances = second.conformances;
+        self.trait_requirements = second.trait_requirements;
+        self.trait_machine_signatures = second.trait_machine_signatures;
+        self.trait_fields = second.trait_fields;
+        self.applied_callable_signatures = second.applied_callable_signatures;
+        self.callable_substitutions = second.callable_substitutions;
+        self.trait_application_frames = second.trait_application_frames;
+        self.callable_argument_identities = second.callable_argument_identities;
+        self.callable_arguments = second.callable_arguments;
+        self.callable_lifetime_substitutions = second.callable_lifetime_substitutions;
+        self.signature_invokes = second.signature_invokes;
+        self.signature_contracts = second.signature_contracts;
+        self.wire_schemas = second.wire_schemas;
+        self.wire_members = second.wire_members;
     }
 }
 

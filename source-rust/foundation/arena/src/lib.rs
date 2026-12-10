@@ -48,7 +48,7 @@ mod retained;
 mod retained_rows;
 #[path = "rooted/rooted.rs"]
 mod rooted;
-pub use retained::RetainedArena;
+pub use retained::{RetainedArena, RetainedArenaSplitHeader};
 pub use retained_rows::{RetainedRows, RetainedRowsIter};
 pub use rooted::{RootRows, RootRowsIter, RootedArena};
 
