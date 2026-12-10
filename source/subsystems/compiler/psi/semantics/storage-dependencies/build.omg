@@ -1,0 +1,8 @@
+use storage_dependencies_test.omg as sdtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_storage_dependencies" };
+    _ = builder.tests.group::<|sdtest|::PsiSemanticsStorageDependenciesTests::run>();
+}

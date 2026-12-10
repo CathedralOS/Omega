@@ -1,0 +1,289 @@
+use storage_dependencies.omg as sd;
+use structural_locals.omg as sl;
+
+public trait PsiSemanticsStorageDependenciesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine inline_storage_extent_dependencies_test()
+    satisfies PsiSemanticsStorageDependenciesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Type 1 (Record) -> live structural field type 2 (FixedArray, app 50) + erased field type 4 (FixedArray, app 99)
+    // Type 2 (FixedArray, app 50) -> element type 3 (FixedArray, app 20) -> element type 1 (cycle back to 1!)
+    let fields: [|sd|::FieldChildEdge; 2] = [
+        |sd|::FieldChildEdge { is_erased: false, is_structural: true, child_type_id: 2u64 },
+        |sd|::FieldChildEdge { is_erased: true, is_structural: true, child_type_id: 4u64 }
+    ];
+    let types: [|sd|::StructuralTypeNode; 4] = [
+        |sd|::StructuralTypeNode {
+            id: 1u64,
+            shape_kind: |sd|::SHAPE_RECORD,
+            child_or_referent: 0u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 2u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 2u64,
+            shape_kind: |sd|::SHAPE_FIXED_ARRAY,
+            child_or_referent: 3u64,
+            has_extent_app: true,
+            extent_app_id: 50u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 3u64,
+            shape_kind: |sd|::SHAPE_FIXED_ARRAY,
+            child_or_referent: 1u64,
+            has_extent_app: true,
+            extent_app_id: 20u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 4u64,
+            shape_kind: |sd|::SHAPE_FIXED_ARRAY,
+            child_or_referent: 1u64,
+            has_extent_app: true,
+            extent_app_id: 99u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    let roots: [u64; 2] = [1u64, 2u64];
+    mutable apps: [u64; 8];
+    let res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], 2u64, @types[..], 4u64, @fields[..], @mutable apps[..]);
+    // Sorted unique apps [20, 50]; erased field's app 99 excluded; cycle handled cleanly
+    expect(res.status == |sd|::EXTENT_OK && res.count == 2u64 && apps[0u64] == 20u64 && apps[1u64] == 50u64);
+
+    // Missing root declaration returns EXTENT_ERR_MISSING_DECL
+    let bad_roots: [u64; 1] = [777u64];
+    let bad_res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@bad_roots[..], 1u64, @types[..], 4u64, @fields[..], @mutable apps[..]);
+    expect(bad_res.status == |sd|::EXTENT_ERR_MISSING_DECL);
+}
+
+machine vacant_structural_local_validation_test()
+    satisfies PsiSemanticsStorageDependenciesTests::run
+    crashes? Trap
+    terminates?
+{
+    let types: [|sd|::StructuralTypeNode; 6] = [
+        |sd|::StructuralTypeNode {
+            id: 1u64,
+            shape_kind: |sd|::SHAPE_RECORD,
+            child_or_referent: 0u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 2u64,
+            shape_kind: |sd|::SHAPE_REFERENCE,
+            child_or_referent: 1u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 3u64,
+            shape_kind: |sd|::SHAPE_FIXED_ARRAY,
+            child_or_referent: 1u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 4u64,
+            shape_kind: |sd|::SHAPE_BORROWED_BYTE_VIEW,
+            child_or_referent: 0u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 5u64,
+            shape_kind: |sd|::SHAPE_RECORD,
+            child_or_referent: 0u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 5u64,
+            shape_kind: |sd|::SHAPE_RECORD,
+            child_or_referent: 0u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    let proj: [|sl|::ProjectedQualSummary; 2] = [
+        |sl|::ProjectedQualSummary { starts_with_referent: true, is_element_membership: false },
+        |sl|::ProjectedQualSummary { starts_with_referent: false, is_element_membership: true }
+    ];
+
+    // Record local with whole + projected qualifications is valid
+    let r_rec: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 1u64,
+        claims_len: 0u64,
+        establishments_len: 0u64,
+        qualifications_len: 1u64,
+        projected_start: 0u64,
+        projected_len: 2u64
+    };
+    expect(|sl|::validate_vacant_structural_local(@types[..], 6u64, r_rec, @proj[..]) == |sl|::LOCAL_OK);
+
+    // Reference local: referent-rooted projected qual ok, non-referent rejected, whole qual rejected
+    let r_ref_ok: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 2u64,
+        claims_len: 0u64,
+        establishments_len: 0u64,
+        qualifications_len: 0u64,
+        projected_start: 0u64,
+        projected_len: 1u64
+    };
+    let r_ref_bad_proj: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 2u64,
+        claims_len: 0u64,
+        establishments_len: 0u64,
+        qualifications_len: 0u64,
+        projected_start: 1u64,
+        projected_len: 1u64
+    };
+    let r_ref_bad_whole: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 2u64,
+        claims_len: 0u64,
+        establishments_len: 0u64,
+        qualifications_len: 1u64,
+        projected_start: 0u64,
+        projected_len: 1u64
+    };
+    expect(|sl|::validate_vacant_structural_local(@types[..], 6u64, r_ref_ok, @proj[..]) == |sl|::LOCAL_OK);
+    expect(|sl|::validate_vacant_structural_local(@types[..], 6u64, r_ref_bad_proj, @proj[..]) == |sl|::LOCAL_ERR_INVALID_QUALS);
+    expect(|sl|::validate_vacant_structural_local(@types[..], 6u64, r_ref_bad_whole, @proj[..]) == |sl|::LOCAL_ERR_INVALID_QUALS);
+
+    // FixedArray local: element membership ok
+    let r_arr_ok: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 3u64,
+        claims_len: 0u64,
+        establishments_len: 0u64,
+        qualifications_len: 0u64,
+        projected_start: 1u64,
+        projected_len: 1u64
+    };
+    expect(|sl|::validate_vacant_structural_local(@types[..], 6u64, r_arr_ok, @proj[..]) == |sl|::LOCAL_OK);
+
+    // BorrowedByteView keeps whole-value byte domains, rejects projected
+    let r_bv_ok: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 4u64,
+        claims_len: 0u64,
+        establishments_len: 0u64,
+        qualifications_len: 2u64,
+        projected_start: 0u64,
+        projected_len: 0u64
+    };
+    expect(|sl|::validate_vacant_structural_local(@types[..], 6u64, r_bv_ok, @proj[..]) == |sl|::LOCAL_OK);
+
+    // Custody claims, missing decl, duplicate decl rejected
+    let r_custody: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 1u64,
+        claims_len: 1u64,
+        establishments_len: 0u64,
+        qualifications_len: 0u64,
+        projected_start: 0u64,
+        projected_len: 0u64
+    };
+    let r_dup: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 5u64,
+        claims_len: 0u64,
+        establishments_len: 0u64,
+        qualifications_len: 0u64,
+        projected_start: 0u64,
+        projected_len: 0u64
+    };
+    let r_miss: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 99u64,
+        claims_len: 0u64,
+        establishments_len: 0u64,
+        qualifications_len: 0u64,
+        projected_start: 0u64,
+        projected_len: 0u64
+    };
+    expect(|sl|::validate_vacant_structural_local(@types[..], 6u64, r_custody, @proj[..]) == |sl|::LOCAL_ERR_INTRODUCES_CUSTODY);
+    expect(|sl|::validate_vacant_structural_local(@types[..], 6u64, r_dup, @proj[..]) == |sl|::LOCAL_ERR_DUPLICATE_DECL);
+    expect(|sl|::validate_vacant_structural_local(@types[..], 6u64, r_miss, @proj[..]) == |sl|::LOCAL_ERR_MISSING_DECL);
+}
+
+machine storage_operand_and_zero_valid_test()
+    satisfies PsiSemanticsStorageDependenciesTests::run
+    crashes? Trap
+    terminates?
+{
+    let types: [|sd|::StructuralTypeNode; 3] = [
+        |sd|::StructuralTypeNode {
+            id: 10u64,
+            shape_kind: |sd|::SHAPE_RECORD,
+            child_or_referent: 0u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 20u64,
+            shape_kind: |sd|::SHAPE_REFERENCE,
+            child_or_referent: 10u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 30u64,
+            shape_kind: |sd|::SHAPE_ELEMENT_VIEW,
+            child_or_referent: 10u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    expect(|sd|::observed_field_carrier(20u64, @types[..], 3u64) == 10u64);
+    expect(|sd|::observed_field_carrier(10u64, @types[..], 3u64) == 10u64);
+
+    let elem_ok: |sd|::ElementCarrierLookup = |sd|::element_view_carrier(30u64, @types[..], 3u64);
+    let elem_bad: |sd|::ElementCarrierLookup = |sd|::element_view_carrier(10u64, @types[..], 3u64);
+    expect(elem_ok.ok && elem_ok.element_type == 10u64);
+    expect(!elem_bad.ok);
+
+    expect(|sl|::scalar_declaration_accepts_zero(|sd|::SHAPE_PRIMITIVE_SCALAR, false, false));
+    expect(|sl|::scalar_declaration_accepts_zero(|sd|::SHAPE_PRIMITIVE_SCALAR, true, true));
+    expect(!|sl|::scalar_declaration_accepts_zero(|sd|::SHAPE_PRIMITIVE_SCALAR, true, false));
+    expect(!|sl|::scalar_declaration_accepts_zero(|sd|::SHAPE_RECORD, false, true));
+}

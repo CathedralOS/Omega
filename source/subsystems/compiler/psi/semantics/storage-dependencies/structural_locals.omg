@@ -1,0 +1,176 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/structural_locals.rs`
+// and `source-rust/subsystems/compiler/psi/semantics/src/storage/zero_valid_storage.rs`.
+
+use storage_dependencies.omg as sd;
+
+public const LOCAL_OK: u8 = 0u8;
+public const LOCAL_ERR_MISSING_DECL: u8 = 1u8;
+public const LOCAL_ERR_DUPLICATE_DECL: u8 = 2u8;
+public const LOCAL_ERR_INTRODUCES_CUSTODY: u8 = 3u8;
+public const LOCAL_ERR_INVALID_QUALS: u8 = 4u8;
+
+public data ProjectedQualSummary [copy] {
+    starts_with_referent: bool;
+    is_element_membership: bool;
+}
+
+public data VacantLocalResult [copy] {
+    structural_type: u64;
+    claims_len: u64;
+    establishments_len: u64;
+    qualifications_len: u64;
+    projected_start: u64;
+    projected_len: u64;
+}
+
+data DeclMatchAcc [copy] {
+    count: u64;
+    shape_kind: u8;
+}
+
+machine bump_count(
+    c: u64
+) -> u64 {
+    transition c == 0u64 {
+        true -> 1u64,
+        false -> 2u64
+    }
+}
+
+machine scan_unique_decl_step(
+    types: @[|sd|::StructuralTypeNode],
+    idx: u64,
+    len: u64,
+    target_id: u64,
+    acc: DeclMatchAcc
+) -> DeclMatchAcc
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len || acc.count > 1u64 {
+        true -> acc,
+        false -> {
+            let row: |sd|::StructuralTypeNode = types[idx];
+            transition row.id == target_id {
+                false -> scan_unique_decl_step(types, idx + 1u64, len, target_id, acc),
+                true -> scan_unique_decl_step(types, idx + 1u64, len, target_id, DeclMatchAcc { count: bump_count(acc.count), shape_kind: row.shape_kind })
+            }
+        }
+    }
+}
+
+machine all_projected_start_with_referent_step(
+    projected: @[ProjectedQualSummary],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end
+    requires end <= projected.length
+    terminates?
+{
+    transition idx == end {
+        true -> true,
+        false -> {
+            transition projected[idx].starts_with_referent {
+                false -> false,
+                true -> all_projected_start_with_referent_step(projected, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+machine all_projected_are_element_step(
+    projected: @[ProjectedQualSummary],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end
+    requires end <= projected.length
+    terminates?
+{
+    transition idx == end {
+        true -> true,
+        false -> {
+            transition projected[idx].is_element_membership {
+                false -> false,
+                true -> all_projected_are_element_step(projected, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+machine check_projected_contents(
+    shape_kind: u8,
+    projected: @[ProjectedQualSummary],
+    start: u64,
+    len: u64
+) -> bool
+    requires start <= projected.length
+    requires len <= projected.length - start
+    terminates?
+{
+    let is_record_like: bool = shape_kind == |sd|::SHAPE_RECORD || shape_kind == |sd|::SHAPE_SUM || shape_kind == |sd|::SHAPE_MIXED;
+    transition is_record_like {
+        true -> true,
+        false -> {
+            transition shape_kind == |sd|::SHAPE_REFERENCE {
+                true -> all_projected_start_with_referent_step(projected, start, start + len),
+                false -> {
+                    transition shape_kind == |sd|::SHAPE_FIXED_ARRAY || shape_kind == |sd|::SHAPE_ELEMENT_VIEW {
+                        true -> all_projected_are_element_step(projected, start, start + len),
+                        false -> {
+                            len == 0u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_vacant_structural_local`.
+public machine validate_vacant_structural_local(
+    types: @[|sd|::StructuralTypeNode],
+    types_len: u64,
+    res: VacantLocalResult,
+    projected: @[ProjectedQualSummary]
+) -> u8
+    requires types_len <= types.length
+    requires res.projected_start <= projected.length
+    requires res.projected_len <= projected.length - res.projected_start
+    terminates?
+{
+    let m: DeclMatchAcc = scan_unique_decl_step(types, 0u64, types_len, res.structural_type, DeclMatchAcc { count: 0u64, shape_kind: 0u8 });
+    transition m.count == 0u64 {
+        true -> LOCAL_ERR_MISSING_DECL,
+        false -> {
+            transition m.count > 1u64 {
+                true -> LOCAL_ERR_DUPLICATE_DECL,
+                false -> {
+                    transition res.claims_len != 0u64 || res.establishments_len != 0u64 {
+                        true -> LOCAL_ERR_INTRODUCES_CUSTODY,
+                        false -> {
+                            let is_byte_view: bool = m.shape_kind == |sd|::SHAPE_BORROWED_BYTE_VIEW;
+                            let is_record: bool = m.shape_kind == |sd|::SHAPE_RECORD || m.shape_kind == |sd|::SHAPE_SUM || m.shape_kind == |sd|::SHAPE_MIXED;
+                            let declares_contents: bool = check_projected_contents(m.shape_kind, projected, res.projected_start, res.projected_len);
+                            transition !declares_contents || (res.qualifications_len != 0u64 && !is_byte_view && !is_record) {
+                                true -> LOCAL_ERR_INVALID_QUALS,
+                                false -> LOCAL_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `zero_valid_storage::scalar_declaration_accepts_zero`.
+public machine scalar_declaration_accepts_zero(
+    shape_kind: u8,
+    has_scalar_restriction: bool,
+    restriction_accepts_zero: bool
+) -> bool {
+    shape_kind == |sd|::SHAPE_PRIMITIVE_SCALAR && (!has_scalar_restriction || restriction_accepts_zero)
+}

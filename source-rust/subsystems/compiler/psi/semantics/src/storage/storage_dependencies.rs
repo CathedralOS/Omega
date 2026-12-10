@@ -1,8 +1,67 @@
+use crate::StructuralDeclarations;
 use crate::canonical_storage_dependencies;
 use crate::descriptors::descriptor_results::FlatIdMap;
 use crate::projection_storage_dependencies;
-use semantic_vocabulary::StructuralTypeId;
-use terminal_psi::{StructuralStorageUse, StructuralTypeDeclaration, TerminalMachine};
+use semantic_vocabulary::{ScalarType, StructuralTypeId};
+use terminal_psi::{
+    StructuralFieldDeclaration, StructuralFieldType, StructuralStorageUse,
+    StructuralTypeDeclaration, TerminalMachine,
+};
+
+struct DeclarationMapLookup<'m, D: ?Sized>(&'m D);
+
+impl<D: ?Sized> Clone for DeclarationMapLookup<'_, D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<D: ?Sized> Copy for DeclarationMapLookup<'_, D> {}
+
+impl<'a, 'm, D> StructuralDeclarations<'a> for DeclarationMapLookup<'m, D>
+where
+    D: StructuralDeclarationMap<'a> + ?Sized,
+{
+    fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        self.0.lookup_declaration(id)
+    }
+
+    fn representation_view(
+        &self,
+        view: StructuralTypeId,
+        stored: Option<ScalarType>,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        terminal_psi::types::representation_views::declaration(
+            self.0.lookup_declaration(view).into_iter(),
+            view,
+            stored,
+        )
+    }
+
+    fn inline_carrier(
+        &self,
+        field: &StructuralFieldDeclaration,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        crate::inline_carrier_declaration(
+            field
+                .inline_carrier
+                .and_then(|id| self.0.lookup_declaration(id))
+                .into_iter(),
+            field,
+        )
+    }
+
+    fn leaf_declaration(
+        &self,
+        field_type: &StructuralFieldType,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        if let StructuralFieldType::Structural(id) = field_type {
+            return self.0.lookup_declaration(*id);
+        }
+        let all = self.0.all_declarations();
+        field_type.leaf_declaration(all.into_iter())
+    }
+}
 
 pub trait StructuralDeclarationMap<'a> {
     fn lookup_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration>;
@@ -75,8 +134,10 @@ pub fn inline_storage_extent_dependencies<'a>(
             }
         }
     }
-    applications.sort_unstable();
-    applications.dedup();
+    if applications.len() > 1 {
+        applications.sort_unstable();
+        applications.dedup();
+    }
     Ok(applications)
 }
 
@@ -95,6 +156,7 @@ pub fn storage_operand_dependencies<'a>(
             .structural_place_type(place)
             .ok_or_else(|| format!("storage operand {place:?} has no declared carrier"))
     };
+    let lookup = DeclarationMapLookup(declarations);
     match storage {
         StructuralStorageUse::Place(place) => {
             let root = place_type(place)?;
@@ -106,9 +168,8 @@ pub fn storage_operand_dependencies<'a>(
             roots.extend(std::iter::once(structural_type));
         }
         StructuralStorageUse::Projection(projection) => {
-            let all = declarations.all_declarations();
             projection_storage_dependencies(
-                all.iter().copied(),
+                lookup,
                 place_type(projection.root)?,
                 projection.path,
                 roots,
@@ -117,9 +178,8 @@ pub fn storage_operand_dependencies<'a>(
             .ok_or_else(|| format!("malformed storage projection {projection:?}"))?;
         }
         StructuralStorageUse::Canonical { root, path } => {
-            let all = declarations.all_declarations();
             canonical_storage_dependencies(
-                all.iter().copied(),
+                lookup,
                 place_type(root)?,
                 path,
                 roots,
@@ -141,9 +201,8 @@ pub fn storage_operand_dependencies<'a>(
                 Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) => *referent,
                 _ => carrier,
             };
-            let all = declarations.all_declarations();
             canonical_storage_dependencies(
-                all.iter().copied(),
+                lookup,
                 observed,
                 path,
                 roots,
@@ -154,9 +213,8 @@ pub fn storage_operand_dependencies<'a>(
             })?;
         }
         StructuralStorageUse::Element { descriptor, path } => {
-            let all = declarations.all_declarations();
             let descriptor_type = projection_storage_dependencies(
-                all.iter().copied(),
+                lookup,
                 place_type(descriptor.root)?,
                 descriptor.path,
                 roots,
@@ -172,12 +230,13 @@ pub fn storage_operand_dependencies<'a>(
                     "element access carrier {descriptor_type:?} is not a view"
                 ));
             };
-            projection_storage_dependencies(all.iter().copied(), *element, path, roots, true)
-                .ok_or_else(|| {
+            projection_storage_dependencies(lookup, *element, path, roots, true).ok_or_else(
+                || {
                     format!(
                         "malformed element storage projection below {descriptor_type:?}: {path:?}"
                     )
-                })?;
+                },
+            )?;
         }
     }
     Ok(())
