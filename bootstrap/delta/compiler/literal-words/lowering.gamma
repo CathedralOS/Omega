@@ -1,0 +1,19 @@
+; Seven big-endian octets fit in one positive Gamma scalar. Retain count so
+; leading zeroes and the short final word remain significant.
+(def lowering_literal_word ((remaining Int) (bytes Int) (acc Int)) Int
+  (if remaining
+    (lowering_literal_word (- remaining 1) (second bytes) (+ (* 256 acc) (first bytes)))
+    (pair acc bytes)))
+
+(def lowering_literal_packed_tree ((count Int) (bytes Int)) Int
+  (if (lt count 8)
+    (if (eq count 1)
+      (lowering_literal_tree count bytes)
+      (let word Int (lowering_literal_word count bytes 0)
+        (pair (gamma_call (gamma_word '$dw' 3) 2
+          (pair (gamma_integer (first word)) (pair (gamma_integer count) 0))) (second word))))
+    (let ((left_count Int (/ count 2))
+          (left Int (lowering_literal_packed_tree left_count bytes))
+          (right Int (lowering_literal_packed_tree (- count left_count) (second left))))
+      (pair (gamma_call (lowering_bytes_head 5) 2 (pair (first left) (pair (first right) 0)))
+        (second right)))))

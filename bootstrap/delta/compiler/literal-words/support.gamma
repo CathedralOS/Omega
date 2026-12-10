@@ -1,0 +1,5 @@
+
+; Count comes from the checked literal and lies in 2..7 at entry.
+(def $dw ((word Int) (count Int)) Int
+  (if (eq count 1) ($dbs word)
+    ($dbc ($dw (/ word 256) (- count 1)) ($dbs (% word 256)))))
