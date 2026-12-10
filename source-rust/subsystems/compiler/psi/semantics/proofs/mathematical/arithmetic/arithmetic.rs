@@ -1051,7 +1051,7 @@ impl CheckedIntegerPrefix {
                 arena.try_node(body).ok_or(crate::CoreError::DummyTerm)?;
             }
         }
-        let mut inferred = crate::typing::InferredTypes::new();
+        let mut inferred = crate::typing::InferredTypes::for_arena(arena);
         if certificate.signature.len() == prefix_len {
             crate::certificate::verify_certificate_judgment_with_signature(
                 arena,
@@ -1064,9 +1064,12 @@ impl CheckedIntegerPrefix {
                 budget,
             )?;
         } else {
+            let delta_signature = self
+                .signature
+                .fork_delta(certificate.signature.len() - prefix_len);
             let signature = crate::signature::check_signature_extension_with_cache(
                 arena,
-                self.signature.clone(),
+                delta_signature,
                 &certificate.signature,
                 prefix_len,
                 budget,

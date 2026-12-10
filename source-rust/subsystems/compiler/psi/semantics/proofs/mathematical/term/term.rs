@@ -911,6 +911,11 @@ impl TermArena {
     }
 
     #[inline]
+    pub(crate) fn base_len_u32(&self) -> u32 {
+        self.base_len
+    }
+
+    #[inline]
     pub(crate) fn delta_len(&self) -> usize {
         self.terms.len()
     }

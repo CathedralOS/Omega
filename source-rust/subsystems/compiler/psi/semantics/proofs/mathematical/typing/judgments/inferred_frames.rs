@@ -100,9 +100,10 @@ pub(super) fn resume_inferred_frame<'a>(
             };
             if matches!(arena.node(argument), Term::Pair { .. }) {
                 pending.push(Pending::ApplyPair { argument, codomain });
-                return Ok(StepOutcome::Next(Operation::Check {
+                return Ok(StepOutcome::Next(Operation::CheckFormed {
                     term: argument,
                     expected: domain,
+                    sort: None,
                 }));
             } else {
                 pending.push(Pending::ApplyArgument {
@@ -118,6 +119,15 @@ pub(super) fn resume_inferred_frame<'a>(
             codomain,
             argument,
         } => {
+            // Under a kernel-checked signature and context, regularity of typing
+            // guarantees that `domain` (from the well-typed function's `Pi` type)
+            // is already a valid sort, so an exact handle match needs no second
+            // sort check on `domain`.
+            if context.has_checked_environment() && inferred == domain {
+                return Ok(StepOutcome::Value(JudgmentValue::Inferred(substitute(
+                    arena, codomain, argument,
+                ))));
+            }
             pending.push(Pending::ApplyDomain {
                 domain,
                 codomain,
@@ -193,9 +203,10 @@ pub(super) fn resume_inferred_frame<'a>(
                 elimination,
                 recorded,
             });
-            return Ok(StepOutcome::Next(Operation::Check {
+            return Ok(StepOutcome::Next(Operation::CheckFormed {
                 term: endpoint,
                 expected: ty,
+                sort: None,
             }));
         }
         Pending::IdentityMotiveDomain {
@@ -326,24 +337,30 @@ pub(super) fn resume_inferred_frame<'a>(
             }
             match use_kind {
                 IdentityUse::Formation { left, right } => {
-                    pending.push(Pending::IdentityLeft { ty, right, sort });
-                    return Ok(StepOutcome::Next(Operation::Check {
+                    pending.push(Pending::IdentityLeft {
+                        ty,
+                        right,
+                        sort: sort.clone(),
+                    });
+                    return Ok(StepOutcome::Next(Operation::CheckFormed {
                         term: left,
                         expected: ty,
+                        sort: Some(sort),
                     }));
                 }
                 IdentityUse::Reflexivity { value } => {
                     pending.push(Pending::ReflexivityValue { ty, value });
-                    return Ok(StepOutcome::Next(Operation::Check {
+                    return Ok(StepOutcome::Next(Operation::CheckFormed {
                         term: value,
                         expected: ty,
+                        sort: Some(sort),
                     }));
                 }
             }
         }
         Pending::LayerDomain { layer, ty, value } => {
             let sort = inferred_sort(arena, context, ty, inferred, budget)?;
-            match (&layer, sort) {
+            match (&layer, &sort) {
                 (Layer::Squash, Sort::Strict(_)) => {
                     return Err(CoreError::StrictSquashDomain { domain: ty });
                 }
@@ -353,18 +370,20 @@ pub(super) fn resume_inferred_frame<'a>(
                 (Layer::Squash, Sort::Type(_)) | (Layer::Box, Sort::Strict(_)) => {}
             }
             pending.push(Pending::LayerIntroduction { layer, ty });
-            return Ok(StepOutcome::Next(Operation::Check {
+            return Ok(StepOutcome::Next(Operation::CheckFormed {
                 term: value,
                 expected: ty,
+                sort: Some(sort),
             }));
         }
         Pending::EmptyTarget { ty, scrutinee } => {
             inferred_sort(arena, context, ty, inferred, budget)?;
             let empty = arena.insert(Term::Empty);
             pending.push(Pending::ReturnType { ty });
-            return Ok(StepOutcome::Next(Operation::Check {
+            return Ok(StepOutcome::Next(Operation::CheckFormed {
                 term: scrutinee,
                 expected: empty,
+                sort: Some(Sort::Strict(crate::term::Level::Constant(0))),
             }));
         }
         Pending::CheckExpected { term, expected } => {
@@ -415,12 +434,26 @@ pub(super) fn resume_inferred_frame<'a>(
             if inferred == expected {
                 return Ok(StepOutcome::Value(JudgmentValue::Checked));
             }
+            let Some(expected_sort) = expected_sort else {
+                pending.push(Pending::CheckActualSort {
+                    expected,
+                    actual: inferred,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(expected)));
+            };
             let shared_type = arena.insert(Term::Sort(expected_sort));
             let query = comparison::Query::ordinary(inferred, expected, shared_type);
             pending.push(Pending::Compared(Compared::Check {
                 expected,
                 actual: inferred,
             }));
+            return Ok(StepOutcome::Next(Operation::Convert(query)));
+        }
+        Pending::CheckActualSort { expected, actual } => {
+            let expected_sort = inferred_sort(arena, context, expected, inferred, budget)?;
+            let shared_type = arena.insert(Term::Sort(expected_sort));
+            let query = comparison::Query::ordinary(actual, expected, shared_type);
+            pending.push(Pending::Compared(Compared::Check { expected, actual }));
             return Ok(StepOutcome::Next(Operation::Convert(query)));
         }
         Pending::RememberInference { .. }

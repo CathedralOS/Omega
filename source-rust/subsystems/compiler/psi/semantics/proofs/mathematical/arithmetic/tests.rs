@@ -1507,3 +1507,128 @@ fn prefix_assumption_closure_count_matches_full_walk_and_falls_back_on_mismatch(
             .is_err()
     );
 }
+
+#[test]
+fn delta_signature_and_checked_env_verify_valid_tails_and_refuse_ill_typed_or_unchecked_inputs() {
+    let prefix = CheckedIntegerPrefix::get(IntegerTheoryTier::Standard);
+    let (mut arena, mut decls, mut theory) = prefix.instantiate();
+    let (core, order) = theory
+        .ensure_order_laws(&mut arena, &mut decls)
+        .expect("standard prefix includes order laws");
+    let int_ty = arena.insert(Term::Constant {
+        declaration: core.int,
+        levels: Vec::new(),
+    });
+    let odd_fn = arena.insert(Term::Constant {
+        declaration: core.int_odd,
+        levels: Vec::new(),
+    });
+    let le = arena.insert(Term::Constant {
+        declaration: core.int_le,
+        levels: Vec::new(),
+    });
+    let refl = arena.insert(Term::Constant {
+        declaration: order.int_le_refl,
+        levels: Vec::new(),
+    });
+    let mut cur = arena.insert(Term::Constant {
+        declaration: core.int_zero,
+        levels: Vec::new(),
+    });
+    for _ in 0..8 {
+        let body = arena.insert(Term::Apply {
+            function: odd_fn,
+            argument: cur,
+        });
+        let pos = u32::try_from(decls.len()).unwrap();
+        decls.push(Declaration::definition(0, int_ty, body));
+        cur = arena.insert(Term::Constant {
+            declaration: pos,
+            levels: Vec::new(),
+        });
+    }
+    let expected = arena.apply_binary(le, cur, cur);
+    let proof = arena.apply_arguments(refl, &[cur]);
+    let valid_cert =
+        crate::MathematicalCertificate::with_signature(decls.clone(), Vec::new(), proof, expected);
+    let assumptions = prefix
+        .verify_certificate_with_assumption_count(&mut arena, &valid_cert, &mut Budget::default())
+        .expect("valid delta tail verifies on Standard prefix");
+    assert_eq!(assumptions, 0);
+
+    // Negative twin 1: ill-typed delta definition body must be refused.
+    let mut bad_def_decls = decls.clone();
+    let two_zero = arena.insert(Term::TwoZero);
+    bad_def_decls.push(Declaration::definition(0, int_ty, two_zero));
+    let bad_def_cert =
+        crate::MathematicalCertificate::with_signature(bad_def_decls, Vec::new(), proof, expected);
+    assert!(
+        prefix
+            .verify_certificate_with_assumption_count(
+                &mut arena,
+                &bad_def_cert,
+                &mut Budget::default(),
+            )
+            .is_err(),
+        "ill-typed delta definition body must be refused"
+    );
+
+    // Negative twin 2: mismatched conclusion term must trigger lazy expected-sort
+    // conversion and be refused with TypeMismatch.
+    let zero = arena.insert(Term::Constant {
+        declaration: core.int_zero,
+        levels: Vec::new(),
+    });
+    let wrong_expected = arena.apply_binary(le, cur, zero);
+    let bad_goal_cert =
+        crate::MathematicalCertificate::with_signature(decls, Vec::new(), proof, wrong_expected);
+    assert!(
+        matches!(
+            prefix.verify_certificate_with_assumption_count(
+                &mut arena,
+                &bad_goal_cert,
+                &mut Budget::default(),
+            ),
+            Err(crate::CoreError::TypeMismatch { .. })
+        ),
+        "mismatched conclusion must fail with TypeMismatch"
+    );
+
+    // Negative twin 3: an unchecked Signature::from_declarations must never
+    // enable checked-environment regularity shortcuts in extend_signature.
+    let mut raw_arena = TermArena::new();
+    let tz = raw_arena.insert(Term::TwoZero);
+    let bogus_pi = raw_arena.insert(Term::Pi {
+        domain: tz,
+        codomain: tz,
+    });
+    let unchecked_sig = crate::Signature::from_declarations(vec![
+        Declaration::assumption(0, bogus_pi),
+        Declaration::assumption(0, tz),
+    ]);
+    let f = raw_arena.insert(Term::Constant {
+        declaration: 0,
+        levels: Vec::new(),
+    });
+    let x = raw_arena.insert(Term::Constant {
+        declaration: 1,
+        levels: Vec::new(),
+    });
+    let app = raw_arena.insert(Term::Apply {
+        function: f,
+        argument: x,
+    });
+    let two = raw_arena.insert(Term::Two);
+    let err = crate::signature::extend_signature(
+        &mut raw_arena,
+        &unchecked_sig,
+        &[Declaration::definition(0, two, app)],
+        &mut Budget::default(),
+    )
+    .expect_err("unchecked Signature::from_declarations must still check domain sort");
+    assert!(
+        matches!(err.error, crate::CoreError::NotASort { .. }),
+        "expected NotASort on bogus Pi domain, got {:?}",
+        err.error
+    );
+}

@@ -39,6 +39,7 @@ pub struct Context {
     bindings: Vec<TermHandle>,
     level_arity: u32,
     signature: Signature,
+    checked_environment: bool,
 }
 
 impl Context {
@@ -47,6 +48,7 @@ impl Context {
             bindings: Vec::new(),
             level_arity: 0,
             signature: Signature::new(),
+            checked_environment: false,
         }
     }
 
@@ -55,7 +57,17 @@ impl Context {
             bindings: Vec::new(),
             level_arity,
             signature: Signature::new(),
+            checked_environment: false,
         }
+    }
+
+    pub(crate) fn set_checked_environment(&mut self, checked: bool) {
+        self.checked_environment = checked;
+    }
+
+    #[inline]
+    pub(crate) fn has_checked_environment(&self) -> bool {
+        self.checked_environment
     }
 
     pub fn level_arity(&self) -> u32 {
@@ -83,6 +95,7 @@ impl Context {
             bindings: self.bindings.clone(),
             level_arity: self.level_arity,
             signature,
+            checked_environment: false,
         }
     }
 
@@ -93,6 +106,7 @@ impl Context {
             bindings,
             level_arity: self.level_arity,
             signature: self.signature.clone(),
+            checked_environment: false,
         }
     }
 
@@ -411,8 +425,8 @@ pub(crate) fn box_body_type(
 mod judgments;
 
 pub(crate) use judgments::{
-    InferredTypes, JudgmentStack, check_cached_in, check_certificate_context,
-    check_certificate_context_with_cache, infer_sort_cached_in,
+    InferredTypes, JudgmentStack, check_certificate_context, check_certificate_context_with_cache,
+    check_formed_cached_in, infer_sort_cached_in,
 };
 
 pub fn check_type(

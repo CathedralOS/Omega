@@ -115,28 +115,57 @@ impl Declaration {
 
 #[derive(Clone, Debug, Default)]
 pub struct Signature {
+    base: Option<Arc<Vec<Declaration>>>,
+    base_len: usize,
     declarations: Arc<Vec<Declaration>>,
     constructors: Arc<crate::substitution::FastHashMap<u32, ConstructorInfo>>,
     recursors: Arc<crate::substitution::FastHashMap<u32, RecursorInfo>>,
+    checked: bool,
 }
 
 impl Signature {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            checked: true,
+            ..Self::default()
+        }
     }
 
     pub fn from_declarations(declarations: Vec<Declaration>) -> Self {
         Self {
+            base: None,
+            base_len: 0,
             declarations: Arc::new(declarations),
             constructors: Arc::new(crate::substitution::FastHashMap::default()),
             recursors: Arc::new(crate::substitution::FastHashMap::default()),
+            checked: false,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_checked(&self) -> bool {
+        self.checked
+    }
+
+    /// Creates a delta signature backed by this flat signature's immutable
+    /// declaration vector so checking a short certificate tail never clones
+    /// the shared prefix declarations.
+    pub(crate) fn fork_delta(&self, extra_capacity: usize) -> Self {
+        debug_assert!(self.base.is_none(), "fork_delta requires a flat signature");
+        Self {
+            base: Some(Arc::clone(&self.declarations)),
+            base_len: self.declarations.len(),
+            declarations: Arc::new(Vec::with_capacity(extra_capacity)),
+            constructors: Arc::clone(&self.constructors),
+            recursors: Arc::clone(&self.recursors),
+            checked: self.checked,
         }
     }
 
     /// Returns a checked prefix of length `len`, preserving all admitted
     /// constructor and recursor tables for declarations below `len`.
     pub fn prefix(&self, len: usize) -> Self {
-        let len = len.min(self.declarations.len());
+        let len = len.min(self.len());
         let limit = len as u32;
         let constructors = self
             .constructors
@@ -150,15 +179,34 @@ impl Signature {
             .filter(|&(&idx, _)| idx < limit)
             .map(|(&k, v)| (k, v.clone()))
             .collect();
+        let declarations = if let Some(base) = &self.base {
+            let mut out = Vec::with_capacity(len);
+            let from_base = len.min(self.base_len);
+            out.extend_from_slice(&base[..from_base]);
+            if len > self.base_len {
+                out.extend_from_slice(&self.declarations[..len - self.base_len]);
+            }
+            out
+        } else {
+            self.declarations[..len].to_vec()
+        };
         Self {
-            declarations: Arc::new(self.declarations[..len].to_vec()),
+            base: None,
+            base_len: 0,
+            declarations: Arc::new(declarations),
             constructors: Arc::new(constructors),
             recursors: Arc::new(recursors),
+            checked: self.checked,
         }
     }
 
     pub fn get(&self, index: u32) -> Option<&Declaration> {
-        self.declarations.get(usize::try_from(index).ok()?)
+        let idx = usize::try_from(index).ok()?;
+        if idx < self.base_len {
+            self.base.as_ref()?.get(idx)
+        } else {
+            self.declarations.get(idx - self.base_len)
+        }
     }
 
     pub(crate) fn get_constructor(&self, index: u32) -> Option<&ConstructorInfo> {
@@ -170,14 +218,18 @@ impl Signature {
     }
 
     pub fn len(&self) -> usize {
-        self.declarations.len()
+        self.base_len + self.declarations.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.declarations.is_empty()
+        self.len() == 0
     }
 
     pub fn declarations(&self) -> &[Declaration] {
+        debug_assert!(
+            self.base.is_none(),
+            "delta signatures are internal and never expose a flat slice"
+        );
         &self.declarations
     }
 
@@ -219,7 +271,7 @@ pub fn check_signature_with_attribution(
     declarations: &[Declaration],
     budget: &mut Budget,
 ) -> Result<Signature, SignatureCheckError> {
-    let mut inferred = crate::typing::InferredTypes::new();
+    let mut inferred = crate::typing::InferredTypes::for_arena(arena);
     check_from(
         arena,
         Signature::new(),
@@ -264,7 +316,7 @@ pub fn extend_signature(
     let start = checked.len();
     let mut declarations = checked.declarations().to_vec();
     declarations.extend_from_slice(added);
-    let mut inferred = crate::typing::InferredTypes::new();
+    let mut inferred = crate::typing::InferredTypes::for_arena(arena);
     check_from(
         arena,
         checked.clone(),
@@ -283,7 +335,9 @@ fn check_from(
     budget: &mut Budget,
     inferred: &mut crate::typing::InferredTypes,
 ) -> Result<Signature, SignatureCheckError> {
+    let checked_sig = signature.is_checked();
     let mut context = Context::empty().with_signature(signature);
+    context.set_checked_environment(checked_sig);
     if position < declarations.len() {
         context
             .signature_mut()
@@ -298,7 +352,7 @@ fn check_from(
                 let formed = (|| {
                     if declaration.level_arity == 0 {
                         inferred.clear_scoped();
-                        crate::typing::infer_sort_cached_in(
+                        let ty_sort = crate::typing::infer_sort_cached_in(
                             arena,
                             &mut context,
                             &mut pending,
@@ -307,12 +361,13 @@ fn check_from(
                             inferred,
                         )?;
                         if let Some(body) = declaration.body {
-                            crate::typing::check_cached_in(
+                            crate::typing::check_formed_cached_in(
                                 arena,
                                 &mut context,
                                 &mut pending,
                                 body,
                                 declaration.ty,
+                                ty_sort,
                                 budget,
                                 inferred,
                             )?;

@@ -22,6 +22,33 @@ pub(super) fn step_operation<'a>(
         Operation::Convert(query) => {
             if query.terms.left == query.terms.right {
                 JudgmentValue::Converted(true)
+            } else if let Term::Sort(
+                Sort::Type(crate::term::Level::Constant(level))
+                | Sort::Strict(crate::term::Level::Constant(level)),
+            ) = arena.node(query.shared_type)
+                && *level < u32::MAX
+            {
+                // A closed constant universe always has type `Type(level + 1)`,
+                // which is never strict and cannot fail level checking.
+                let prefix = context.bindings.len();
+                match comparison::Work::start_non_strict(arena, context, query, budget)? {
+                    comparison::Step::Infer { term, next } => {
+                        pending.push(Pending::ConversionScope { prefix });
+                        pending.push(Pending::Conversion(next));
+                        return Ok(StepOutcome::Next(Operation::Infer(term)));
+                    }
+                    comparison::Step::Compare { query, next } => {
+                        pending.push(Pending::ConversionScope { prefix });
+                        if let Some(next) = next {
+                            pending.push(Pending::Conversion(next));
+                        }
+                        return Ok(StepOutcome::Next(Operation::Convert(query)));
+                    }
+                    comparison::Step::Complete(equal) => {
+                        context.bindings.truncate(prefix);
+                        JudgmentValue::Converted(equal)
+                    }
+                }
             } else {
                 pending.push(Pending::ConversionScope {
                     prefix: context.bindings.len(),
@@ -68,6 +95,14 @@ pub(super) fn step_operation<'a>(
                         pending.push(Pending::CheckScope {
                             prefix: context.bindings.len(),
                         });
+                        if context.has_checked_environment() && domain == expected_domain {
+                            context.bindings.push(domain);
+                            return Ok(StepOutcome::Next(Operation::CheckFormed {
+                                term: body,
+                                expected: codomain,
+                                sort: None,
+                            }));
+                        }
                         pending.push(Pending::CheckLambdaDomain {
                             domain,
                             body,
@@ -79,8 +114,10 @@ pub(super) fn step_operation<'a>(
                 }
                 _ => {}
             }
-            let Some(expected_sort) = sort else {
-                return Ok(StepOutcome::Next(Operation::Check { term, expected }));
+            let expected_sort = match sort {
+                Some(expected_sort) => Some(expected_sort),
+                None if context.has_checked_environment() => None,
+                None => return Ok(StepOutcome::Next(Operation::Check { term, expected })),
             };
             pending.push(Pending::CheckActual {
                 expected,
