@@ -6,6 +6,9 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use {compiler_source_to_psi}/driver/declaration_proofs.omg as proofs;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_types.omg;
+use cli/build_prelude.omg as prelude;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
 use cli/standalone.omg as cli;
@@ -1931,7 +1934,7 @@ public machine build_entry_status(
 {
     let parsed: bool = |index|::scan_declarations(src, ts, prog);
     let status: u8 = match parsed {
-        true -> declared_build_entry(src, prog),
+        true -> selected_build_entry(inspect_build_scope(src, prog, empty_build_scope())),
         _ -> LOAD_ERR_BUILD_PARSE
     };
     |arena|::reset_program_keep_deps(prog);
@@ -1967,34 +1970,34 @@ public machine selected_build_entry(
     }
 }
 
-public machine declared_build_entry(
-    src: @[u8],
-    prog: @|pops|::ProgramArena
-) -> u8
-    terminates?
-{
-    selected_build_entry(inspect_build_scope(src, prog, empty_build_scope()))
-}
-
 public machine inspect_build_scope(
     src: @[u8],
-    prog: @|pops|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     prior: BuildSourceScope
 ) -> BuildSourceScope
     terminates?
 {
-    walk(src, prog, 1, prior)
+    mutable selected: u64 = 0;
+    let scope: BuildSourceScope = walk(src, prog, 1, prior, @mutable selected);
+    transition !scope.declares_build_plan && scope.entry_status == LOAD_ERR_NONE && selected > 0 && selected < |arena|::MAX_DECLS {
+        true -> BuildSourceScope {
+                entry_status: receiver_resolution_status(resolve_receiver_record(src, prog, selected)),
+                declares_build_plan: false
+            },
+        _ -> scope
+    }
 
     machine walk(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         i: u64,
-        scope: BuildSourceScope
+        scope: BuildSourceScope,
+        selected: @mutable u64
     ) -> BuildSourceScope
         terminates?
     {
         transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
-            true -> inspect(src, prog, i, scope),
+            true -> inspect(src, prog, i, scope, selected),
             _ -> scope
         }
     }
@@ -2002,7 +2005,8 @@ public machine inspect_build_scope(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         i: u64,
-        scope: BuildSourceScope
+        scope: BuildSourceScope,
+        selected: @mutable u64
     ) -> BuildSourceScope
         requires i < |arena|::MAX_DECLS
         terminates?
@@ -2011,7 +2015,10 @@ public machine inspect_build_scope(
         let free_build: bool = d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0 && buf_span_eq_lit(src, d.name_start, d.name_len, "build");
         let local_plan: bool = d.kind == |arena|::DECL_DATA && d.parent_decl == 0 && buf_span_eq_lit(src, d.name_start, d.name_len, "BuildPlan");
         let status: u8 = match free_build {
-            true -> merge_build_entries(scope.entry_status, receiver(prog, i)),
+            true -> {
+                $selected = i;
+                merge_build_entries(scope.entry_status, receiver(prog, i))
+            },
             _ -> scope.entry_status
         };
         let next: BuildSourceScope = BuildSourceScope {
@@ -2019,7 +2026,7 @@ public machine inspect_build_scope(
             declares_build_plan: scope.declares_build_plan || local_plan
         };
         transition {
-            _ -> walk(src, prog, i + 1, next)
+            _ -> walk(src, prog, i + 1, next, selected)
         }
     }
     machine receiver(
@@ -2037,6 +2044,201 @@ public machine inspect_build_scope(
                     _ -> LOAD_ERR_BUILD_RECEIVER
                 },
             _ -> LOAD_ERR_BUILD_RECEIVER
+        }
+    }
+}
+
+// Resolve a selected mutable record borrow against the declaration issued by this
+// compiler. An import or alias that the batch cannot resolve awaits Build-scope assembly.
+public data BuildReceiverRecord [copy] {
+    case Issued;
+    case Authored;
+    case Deferred;
+    case InvalidSource;
+    case Capacity;
+}
+
+machine receiver_resolution_status(
+    resolution: BuildReceiverRecord
+) -> u8 {
+    match resolution {
+        BuildReceiverRecord::Issued -> LOAD_ERR_NONE,
+        BuildReceiverRecord::Authored -> LOAD_ERR_BUILD_PLAN_OWNER,
+        BuildReceiverRecord::Deferred -> LOAD_ERR_NONE,
+        BuildReceiverRecord::InvalidSource -> LOAD_ERR_BUILD_PARSE,
+        BuildReceiverRecord::Capacity -> LOAD_ERR_POOL_CAP
+    }
+}
+
+public machine resolve_receiver_record(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    entry: u64
+) -> BuildReceiverRecord
+    requires entry < |arena|::MAX_DECLS
+    terminates?
+{
+    // The index uses byte offsets into a single source view. Keep authored offsets
+    // intact and append the virtual source without reducing the project's source window.
+    mutable image: [u8; 263168];
+    let source: @[u8] = |prelude|::plan_record();
+    let path: @[u8] = "<build-prelude>";
+    let authored_end: u64 = pathbuf_append(@mutable image[..], 0, src);
+    transition authored_end == src.length && authored_end <= POOL_CAP {
+        true -> {
+            let offset: u64 = pathbuf_append(@mutable image[..], authored_end, path);
+            transition offset <= image.length && offset == authored_end + path.length && source.length <= image.length - offset {
+                true -> {
+                    let end: u64 = pathbuf_append(@mutable image[..], offset, source);
+                    transition end <= image.length && end == offset + source.length && authored_end <= end && path.length <= end - authored_end {
+                        true -> resolve(@image[0..end], authored_end, path.length, prog, entry),
+                        _ -> BuildReceiverRecord::Capacity
+                    }
+                },
+                _ -> BuildReceiverRecord::Capacity
+            }
+        },
+        _ -> BuildReceiverRecord::Capacity
+    }
+
+    machine resolve(
+        src: @[u8],
+        path: u64,
+        path_len: u64,
+        prog: @mutable |pops|::ProgramArena,
+        entry: u64
+    ) -> BuildReceiverRecord
+        requires entry < |arena|::MAX_DECLS, path <= src.length, path_len <= src.length - path
+        terminates?
+    {
+        let offset: u64 = path + path_len;
+        let old_count: u64 = prog.decl_count;
+        let imports: u64 = prog.import_count;
+        let fid: u64 = |arena|::push_file(
+            prog,
+            |ptab|::SourceFile {
+                path_start: path,
+                path_len: path_len,
+                src_start: offset,
+                src_len: src.length - offset
+            },
+            offset
+        );
+        mutable tokens: |lex|::TokenStream;
+        let read: bool = fid > 0 && fid < |arena|::MAX_FILES && old_count < |arena|::MAX_DECLS - 1 && imports < |arena|::MAX_IMPORTS && |lex|::lex_slice(
+            @src[offset..],
+            @mutable tokens
+        );
+        transition read && old_count < |arena|::MAX_DECLS - 1 && imports < |arena|::MAX_IMPORTS {
+            true -> {
+                shift_toks(@mutable tokens, offset);
+                let parsed: bool = |index|::scan_declarations(src, @tokens, prog);
+                transition parsed && prog.decl_count == old_count + 1 {
+                    true -> {
+                        |index_core|::tag_file_entries(prog, fid, imports, old_count);
+                        resolve_parameter(src, prog, entry, old_count + 1, fid)
+                    },
+                    _ -> BuildReceiverRecord::InvalidSource
+                }
+            },
+            _ -> BuildReceiverRecord::Capacity
+        }
+    }
+
+    machine resolve_parameter(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        entry: u64,
+        plan: u64,
+        file: u64
+    ) -> BuildReceiverRecord
+        requires entry < |arena|::MAX_DECLS, plan < |arena|::MAX_DECLS
+        terminates?
+    {
+        let formal: u64 = prog.decls[entry].first_param;
+        let owner: |ptab|::Decl = prog.decls[plan];
+        transition owner.kind == |arena|::DECL_DATA && owner.file_id == file && owner.parent_decl == 0 && buf_span_eq_lit(
+                src,
+                owner.name_start,
+                owner.name_len,
+                "BuildPlan"
+            ) && formal > 0 && formal < |arena|::MAX_PARAMS {
+            true -> {
+                |arena|::seed_builtin_types(prog);
+                let parameter: |ptab|::Param = prog.params[formal];
+                let active: u64 = prog.mods.active_fid;
+                prog.mods.active_fid = 0;
+                let ty: u64 = |index|::resolve_field_tid(src, prog, parameter.type_start, parameter.type_len, plan + 1) as u64;
+                prog.mods.active_fid = active;
+                transition ty > 0 && ty < |arena|::MAX_TYPES {
+                    true -> compare_record(src, prog, ty, plan, entry, parameter),
+                    _ -> BuildReceiverRecord::Deferred
+                }
+            },
+            _ -> BuildReceiverRecord::InvalidSource
+        }
+    }
+
+    machine compare_record(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ty: u64,
+        plan: u64,
+        entry: u64,
+        parameter: |ptab|::Param
+    ) -> BuildReceiverRecord
+        requires ty < |arena|::MAX_TYPES, entry < |arena|::MAX_DECLS
+        terminates?
+    {
+        let borrow: |ptab|::TypeEntry = prog.types[ty];
+        let target: u64 = borrow.elem_ty as u64;
+        transition borrow.kind == |arena|::TYK_BORROW && (borrow.flags & |arena|::TYF_MUT) != 0 && target > 0 && target < |arena|::MAX_TYPES {
+            true -> {
+                let record: |ptab|::TypeEntry = prog.types[target];
+                let declaration: u64 = record.decl_id;
+                let is_record: bool = record.kind == |arena|::TYK_RECORD || record.kind == |arena|::TYK_SUM;
+                transition declaration > 0 && declaration < |arena|::MAX_DECLS && is_record {
+                    true -> exact_name(src, prog, declaration, plan, entry, parameter),
+                    _ -> BuildReceiverRecord::Deferred
+                }
+            },
+            _ -> BuildReceiverRecord::Deferred
+        }
+    }
+
+    // A partial Build batch has no authority to bind an imported alias by its
+    // unqualified leaf, even if the storage-layout resolver found a same-named record.
+    machine exact_name(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        target: u64,
+        plan: u64,
+        entry: u64,
+        parameter: |ptab|::Param
+    ) -> BuildReceiverRecord
+        requires target < |arena|::MAX_DECLS, entry < |arena|::MAX_DECLS
+        terminates?
+    {
+        let s: u64 = parameter.type_start;
+        let l: u64 = parameter.type_len;
+        transition s < src.length && l <= src.length - s {
+            true -> {
+                let inner: u64 = |index_types|::strip_ref_prefix(src, s, s + l);
+                transition inner > s && inner <= s + l {
+                    true -> {
+                        let name: |index_core|::NameArgsSpan = |index_core|::split_name_and_args(src, inner, s + l - inner);
+                        let record: |ptab|::Decl = prog.decls[target];
+                        let direct: bool = record.parent_decl == 0 && |index_core|::spans_eq(src, name.name_s, name.name_l, record.name_start, record.name_len);
+                        transition {
+                            direct && target == plan -> BuildReceiverRecord::Issued,
+                            direct && record.file_id == prog.decls[entry].file_id -> BuildReceiverRecord::Authored,
+                            _ -> BuildReceiverRecord::Deferred
+                        }
+                    },
+                    _ -> BuildReceiverRecord::Deferred
+                }
+            },
+            _ -> BuildReceiverRecord::Deferred
         }
     }
 }

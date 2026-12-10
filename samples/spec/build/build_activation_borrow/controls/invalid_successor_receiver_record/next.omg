@@ -1,0 +1,8 @@
+data LocalPlan<'storage> {
+    product: BuildProduct<'storage>;
+}
+machine build(
+    plan: @mutable LocalPlan
+) {
+    plan.product = BuildProduct::Package { name: "example" };
+}

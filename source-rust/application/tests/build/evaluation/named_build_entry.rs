@@ -130,3 +130,28 @@ fn hosted_entry_takes_no_synthetic_storage_argument() {
         "{reason}"
     );
 }
+
+#[test]
+fn copying_the_issued_prelude_does_not_issue_a_build_receiver() {
+    let scratch = TemporaryDirectory::create("issued-build-receiver", false).unwrap();
+    let root = scratch.path();
+    let entry = "\nmachine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: \"issued\" }; }\n";
+    std::fs::write(root.join("build.omg"), entry).unwrap();
+    let issued = project::omega(root, &["--check", "build.omg"]);
+    assert!(
+        issued.status.success(),
+        "{}",
+        String::from_utf8_lossy(&issued.stderr)
+    );
+
+    let mut project_source = package_compilation::build_declarations::build_prelude().declarations;
+    project_source.push_str(entry);
+    std::fs::write(root.join("build.omg"), project_source).unwrap();
+    let refused = project::omega(root, &["--check", "build.omg"]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("exact toolchain BuildPlan type"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+}

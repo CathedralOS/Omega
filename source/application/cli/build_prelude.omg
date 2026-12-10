@@ -1,0 +1,6 @@
+// Source retained from the toolchain's <build-prelude> for nominal receiver selection.
+// The Rust Build declaration test compares these bytes to the assembled virtual source.
+public machine plan_record(
+) -> @[u8] {
+    "public data BuildPlan<'storage> {\n    product: BuildProduct<'storage>;\n    package_root: BuildPackageRoot;\n    directories: BuildDirectories;\n    seal: BuildSeal in Issued;\n    x86_deployment_features: X86DeploymentFeatures;\n    subsystem: Subsystem;\n    // Authored application identifier (wiki/spec/build/macos_application.md):\n    // supplies the GUI CodeDirectory signing identity and CFBundleIdentifier.\n    // Empty means no authored identifier; console output falls back to the\n    // validated executable leaf. It is validated separately from the\n    // application name and is never inferred from the PE subsystem word.\n    identifier: @'storage [u8];\n    elf_interpreter: ElfInterpreterSelection<'storage>;\n    optimizations: Optimizations;\n    proof: ProofWorkPolicy;\n    log: BuildLog;\n    declarations: BuildDeclarations;\n    tests: BuildTests;\n}\n"
+}
