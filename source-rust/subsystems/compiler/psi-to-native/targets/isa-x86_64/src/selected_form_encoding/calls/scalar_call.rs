@@ -1,10 +1,14 @@
 use crate::machine_effects::{X86_64SelectedAbi, x86_64_selected_abi};
 use crate::{x86_64_register_constraint_catalog_for, x86_64_system_v_register_call_keys};
-use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
+use register_model::{
+    RegisterConstraintKey, RegisterInstructionConstraint, RegisterViewId,
+    ValidatedPhysicalRegisterModel,
+};
 use selected_instructions::{
     MachineAlternativeFamily, MachineAlternativeKey, MachineEncodedEffects, SelectedInstructionKind,
 };
 use semantic_vocabulary::MachineId;
+use std::sync::OnceLock;
 use target::NativeTarget;
 
 pub(crate) const X86_64_SCALAR_CALL_TEMPLATE_BYTE_COUNT: usize = 5;
@@ -76,6 +80,91 @@ pub enum X86_64ScalarCallTemplateError {
 
 wire::invalid_error_display!(X86_64ScalarCallTemplateError, "x86-64 scalar-call template");
 
+struct CachedCallKeySets {
+    tail_and_unit: Vec<RegisterConstraintKey>,
+    aggregate: Vec<RegisterConstraintKey>,
+    float_scalar: Vec<RegisterConstraintKey>,
+    no_normal: Vec<RegisterConstraintKey>,
+}
+
+impl CachedCallKeySets {
+    fn build(ms: bool) -> Self {
+        let mut tail_and_unit: Vec<_> = if ms {
+            crate::x86_64_microsoft_register_unit_call_keys()
+                .into_iter()
+                .chain(crate::x86_64_microsoft_mixed_unit_call_keys())
+                .collect()
+        } else {
+            crate::x86_64_system_v_register_unit_call_keys()
+                .into_iter()
+                .chain(crate::x86_64_system_v_mixed_unit_call_keys())
+                .collect()
+        };
+        let mut aggregate: Vec<_> = if ms {
+            crate::register_model::x86_64_microsoft_aggregate_call_keys()
+                .into_iter()
+                .chain(crate::x86_64_microsoft_mixed_aggregate_call_keys())
+                .chain(crate::x86_64_indirect_aggregate_call_keys(true))
+                .collect()
+        } else {
+            crate::register_model::x86_64_system_v_aggregate_call_keys()
+                .into_iter()
+                .chain(crate::x86_64_system_v_mixed_aggregate_call_keys())
+                .chain(crate::x86_64_indirect_aggregate_call_keys(false))
+                .chain(crate::x86_64_system_v_vector128_aggregate_call_keys())
+                .collect()
+        };
+        let mut float_scalar = crate::x86_64_float_scalar_call_keys(ms);
+        let mut no_normal: Vec<_> = if ms {
+            crate::x86_64_microsoft_register_call_keys()
+                .into_iter()
+                .collect()
+        } else {
+            x86_64_system_v_register_call_keys().into_iter().collect()
+        };
+        no_normal.extend_from_slice(&tail_and_unit);
+        no_normal.extend_from_slice(&aggregate);
+        no_normal.extend_from_slice(&float_scalar);
+
+        tail_and_unit.sort_unstable();
+        tail_and_unit.dedup();
+        aggregate.sort_unstable();
+        aggregate.dedup();
+        float_scalar.sort_unstable();
+        float_scalar.dedup();
+        no_normal.sort_unstable();
+        no_normal.dedup();
+
+        Self {
+            tail_and_unit,
+            aggregate,
+            float_scalar,
+            no_normal,
+        }
+    }
+}
+
+fn cached_call_key_sets(abi: X86_64SelectedAbi) -> &'static CachedCallKeySets {
+    static SYSTEM_V: OnceLock<CachedCallKeySets> = OnceLock::new();
+    static MICROSOFT: OnceLock<CachedCallKeySets> = OnceLock::new();
+    match abi {
+        X86_64SelectedAbi::SystemV => SYSTEM_V.get_or_init(|| CachedCallKeySets::build(false)),
+        X86_64SelectedAbi::Microsoft => MICROSOFT.get_or_init(|| CachedCallKeySets::build(true)),
+    }
+}
+
+fn row_matches_views(
+    row: &RegisterInstructionConstraint,
+    operand_views: &[RegisterViewId],
+) -> bool {
+    row.operands.len() == operand_views.len()
+        && row
+            .operands
+            .iter()
+            .zip(operand_views)
+            .all(|(o, v)| o.fixed_view == Some(*v))
+}
+
 fn canonical_fixup(callee: MachineId) -> X86_64ScalarCallFixup {
     X86_64ScalarCallFixup {
         kind: X86_64ScalarCallFixupKind::Relative32FromNextInstructionToInternalMachineV1,
@@ -104,57 +193,34 @@ fn expected_tail_call_mechanics(
     abi: X86_64SelectedAbi,
     physical: &ValidatedPhysicalRegisterModel,
     operand_views: &[RegisterViewId],
-) -> Result<(Vec<RegisterViewId>, MachineEncodedEffects), X86_64ScalarCallTemplateError> {
-    let ms = abi == X86_64SelectedAbi::Microsoft;
-    let keys: Vec<_> = if ms {
-        crate::x86_64_microsoft_register_unit_call_keys()
-            .into_iter()
-            .chain(crate::x86_64_microsoft_mixed_unit_call_keys())
-            .collect()
-    } else {
-        crate::x86_64_system_v_register_unit_call_keys()
-            .into_iter()
-            .chain(crate::x86_64_system_v_mixed_unit_call_keys())
-            .collect()
-    };
+) -> Result<MachineEncodedEffects, X86_64ScalarCallTemplateError> {
+    let keys = &cached_call_key_sets(abi).tail_and_unit;
     let catalog = x86_64_register_constraint_catalog_for(physical);
     let row = catalog
         .constraints
         .iter()
-        .find(|r| {
-            keys.contains(&r.key)
-                && r.operands.len() == operand_views.len()
-                && r.operands
-                    .iter()
-                    .zip(operand_views)
-                    .all(|(o, v)| o.fixed_view == Some(*v))
-        })
+        .find(|r| row_matches_views(r, operand_views) && keys.binary_search(&r.key).is_ok())
         .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
-    let expected = crate::machine_effects::user_direct_tail_call_effects(row);
-    Ok((operand_views.to_vec(), expected))
+    Ok(crate::machine_effects::user_direct_tail_call_effects(row))
 }
 
-fn expected_operand_views(
+fn matches_ordinary_scalar_operand_views(
     abi: X86_64SelectedAbi,
     physical: &ValidatedPhysicalRegisterModel,
     arity: usize,
-) -> Vec<RegisterViewId> {
+    operand_views: &[RegisterViewId],
+) -> bool {
     let args: &[&str] = match abi {
         X86_64SelectedAbi::SystemV => &["rdi", "rsi", "rdx", "rcx", "r8", "r9"],
         X86_64SelectedAbi::Microsoft => &["rcx", "rdx", "r8", "r9"],
     };
+    let model = physical.model();
     args.iter()
         .copied()
         .take(arity)
         .chain(["rax"])
-        .map(|name| {
-            physical
-                .model()
-                .view_named(name)
-                .expect("canonical ABI register")
-                .id
-        })
-        .collect()
+        .zip(operand_views.iter().copied())
+        .all(|(name, view_id)| model.view_named(name).is_some_and(|v| v.id == view_id))
 }
 
 fn expected_effects(
@@ -188,30 +254,8 @@ fn expected_no_normal_mechanics(
     physical: &ValidatedPhysicalRegisterModel,
     operand_views: &[RegisterViewId],
     effects: &MachineEncodedEffects,
-) -> Result<(Vec<RegisterViewId>, MachineEncodedEffects), X86_64ScalarCallTemplateError> {
-    let ms = abi == X86_64SelectedAbi::Microsoft;
-    let mut keys: Vec<_> = if ms {
-        crate::x86_64_microsoft_register_call_keys()
-            .into_iter()
-            .chain(crate::x86_64_microsoft_register_unit_call_keys())
-            .chain(crate::x86_64_microsoft_mixed_unit_call_keys())
-            .chain(crate::register_model::x86_64_microsoft_aggregate_call_keys())
-            .chain(crate::x86_64_microsoft_mixed_aggregate_call_keys())
-            .collect()
-    } else {
-        crate::x86_64_system_v_register_call_keys()
-            .into_iter()
-            .chain(crate::x86_64_system_v_register_unit_call_keys())
-            .chain(crate::x86_64_system_v_mixed_unit_call_keys())
-            .chain(crate::register_model::x86_64_system_v_aggregate_call_keys())
-            .chain(crate::x86_64_system_v_mixed_aggregate_call_keys())
-            .collect()
-    };
-    keys.extend(crate::x86_64_float_scalar_call_keys(ms));
-    keys.extend(crate::x86_64_indirect_aggregate_call_keys(ms));
-    if !ms {
-        keys.extend(crate::x86_64_system_v_vector128_aggregate_call_keys());
-    }
+) -> Result<MachineEncodedEffects, X86_64ScalarCallTemplateError> {
+    let keys = &cached_call_key_sets(abi).no_normal;
     let catalog = x86_64_register_constraint_catalog_for(physical);
     let rsp = physical
         .model()
@@ -219,19 +263,12 @@ fn expected_no_normal_mechanics(
         .ok_or(X86_64ScalarCallTemplateError::NonCanonicalPhysicalModel)?
         .id;
     for row in &catalog.constraints {
-        if !keys.contains(&row.key)
-            || row.operands.len() != operand_views.len()
-            || !row
-                .operands
-                .iter()
-                .zip(operand_views)
-                .all(|(o, v)| o.fixed_view == Some(*v))
-        {
+        if !row_matches_views(row, operand_views) || keys.binary_search(&row.key).is_err() {
             continue;
         }
         let expected = crate::machine_effects::user_direct_call_effects(row, rsp);
         if &expected == effects {
-            return Ok((operand_views.to_vec(), expected));
+            return Ok(expected);
         }
     }
     Err(X86_64ScalarCallTemplateError::EffectMismatch)
@@ -242,68 +279,38 @@ fn expected_call_mechanics(
     physical: &ValidatedPhysicalRegisterModel,
     kind: SelectedInstructionKind,
     operand_views: &[RegisterViewId],
-) -> Result<(Vec<RegisterViewId>, MachineEncodedEffects), X86_64ScalarCallTemplateError> {
+) -> Result<MachineEncodedEffects, X86_64ScalarCallTemplateError> {
     let unit = matches!(kind, SelectedInstructionKind::CallUnit { .. });
     let aggregate = matches!(kind, SelectedInstructionKind::CallAggregate { .. });
     let float_scalar = !unit
         && !aggregate
-        && operand_views.iter().any(|id| {
+        && operand_views.iter().any(|&id| {
             physical
                 .model()
-                .views
-                .iter()
-                .any(|v| v.id == *id && v.name.starts_with("xmm"))
+                .view(id)
+                .is_some_and(|v| v.name.starts_with("xmm"))
         });
     if unit || aggregate || float_scalar {
-        let ms = abi == X86_64SelectedAbi::Microsoft;
-        let keys: Vec<_> = if aggregate {
-            if ms {
-                crate::register_model::x86_64_microsoft_aggregate_call_keys()
-                    .into_iter()
-                    .chain(crate::x86_64_microsoft_mixed_aggregate_call_keys())
-                    .chain(crate::x86_64_indirect_aggregate_call_keys(true))
-                    .collect()
-            } else {
-                crate::register_model::x86_64_system_v_aggregate_call_keys()
-                    .into_iter()
-                    .chain(crate::x86_64_system_v_mixed_aggregate_call_keys())
-                    .chain(crate::x86_64_indirect_aggregate_call_keys(false))
-                    .chain(crate::x86_64_system_v_vector128_aggregate_call_keys())
-                    .collect()
-            }
+        let key_sets = cached_call_key_sets(abi);
+        let keys: &[RegisterConstraintKey] = if aggregate {
+            &key_sets.aggregate
         } else if float_scalar {
-            crate::x86_64_float_scalar_call_keys(ms)
-        } else if ms {
-            crate::x86_64_microsoft_register_unit_call_keys()
-                .into_iter()
-                .chain(crate::x86_64_microsoft_mixed_unit_call_keys())
-                .collect()
+            &key_sets.float_scalar
         } else {
-            crate::x86_64_system_v_register_unit_call_keys()
-                .into_iter()
-                .chain(crate::x86_64_system_v_mixed_unit_call_keys())
-                .collect()
+            &key_sets.tail_and_unit
         };
         let catalog = x86_64_register_constraint_catalog_for(physical);
         let row = catalog
             .constraints
             .iter()
-            .find(|r| {
-                keys.contains(&r.key)
-                    && r.operands.len() == operand_views.len()
-                    && r.operands
-                        .iter()
-                        .zip(operand_views)
-                        .all(|(o, v)| o.fixed_view == Some(*v))
-            })
+            .find(|r| row_matches_views(r, operand_views) && keys.binary_search(&r.key).is_ok())
             .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
-        let mut expected = expected_effects(abi, physical, 0);
-        expected.external_operand_reads = row.operand_reads();
-        expected.external_operand_writes = row.operand_writes();
-        expected.implicit_unit_uses = row.implicit_uses.clone();
-        expected.implicit_unit_defs = row.implicit_defs.clone();
-        expected.implicit_unit_clobbers = row.clobbers.clone();
-        Ok((operand_views.to_vec(), expected))
+        let rsp = physical
+            .model()
+            .view_named("rsp")
+            .ok_or(X86_64ScalarCallTemplateError::NonCanonicalPhysicalModel)?
+            .id;
+        Ok(crate::machine_effects::user_direct_call_effects(row, rsp))
     } else {
         let max_arity = match abi {
             X86_64SelectedAbi::SystemV => 6,
@@ -314,11 +321,10 @@ fn expected_call_mechanics(
             .checked_sub(1)
             .filter(|&a| a <= max_arity)
             .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
-        let views = expected_operand_views(abi, physical, arity);
-        if operand_views != views {
+        if !matches_ordinary_scalar_operand_views(abi, physical, arity, operand_views) {
             return Err(X86_64ScalarCallTemplateError::OperandViewMismatch);
         }
-        Ok((views, expected_effects(abi, physical, arity)))
+        Ok(expected_effects(abi, physical, arity))
     }
 }
 
@@ -385,7 +391,7 @@ pub fn validate_x86_64_selected_scalar_call_template(
     )
     .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
     let is_tail = matches!(kind, SelectedInstructionKind::TailCall { .. });
-    let (_, expected) = if is_tail {
+    let expected = if is_tail {
         expected_tail_call_mechanics(abi, physical, &abi_views)?
     } else if matches!(kind, SelectedInstructionKind::InvokeNoNormal { .. }) {
         expected_no_normal_mechanics(abi, physical, &abi_views, &abi_effects)?
@@ -467,7 +473,7 @@ pub fn encode_x86_64_selected_dynamic_call_template(
         .position(|v| *v == selector)
         .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
     ordinary.remove(pos);
-    let (_, baseline) = expected_call_mechanics(abi, physical, kind, &ordinary)?;
+    let baseline = expected_call_mechanics(abi, physical, kind, &ordinary)?;
     if pos != baseline.external_operand_reads.len() {
         return Err(X86_64ScalarCallTemplateError::OperandViewMismatch);
     }
@@ -479,11 +485,10 @@ pub fn encode_x86_64_selected_dynamic_call_template(
     if *abi_effects != expected {
         return Err(X86_64ScalarCallTemplateError::EffectMismatch);
     }
-    let mut bytes = Vec::with_capacity(24);
-    bytes.extend_from_slice(&[0x49, 0xba]);
-    bytes.extend_from_slice(&offset.to_le_bytes());
-    bytes.extend_from_slice(&[
-        0x4f, 0x8b, 0x1c, 0x13, 0x4d, 0x85, 0xdb, 0x75, 0x02, 0x0f, 0x0b, 0x41, 0xff, 0xd3,
-    ]);
-    Ok((bytes, effects.clone()))
+    let off = offset.to_le_bytes();
+    let bytes = [
+        0x49, 0xba, off[0], off[1], off[2], off[3], off[4], off[5], off[6], off[7], 0x4f, 0x8b,
+        0x1c, 0x13, 0x4d, 0x85, 0xdb, 0x75, 0x02, 0x0f, 0x0b, 0x41, 0xff, 0xd3,
+    ];
+    Ok((bytes.to_vec(), effects.clone()))
 }

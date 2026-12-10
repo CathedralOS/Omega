@@ -14,6 +14,7 @@ use frame_protocol.omg as fp;
 use selected_form_encoding.omg as sfe;
 use memory_and_byte_loops.omg as mbl;
 use scalar_and_float_forms.omg as sff;
+use ieee_float_arithmetic_and_calls.omg as ifac;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
@@ -628,4 +629,147 @@ machine test_scalar_float_reg_forms(
     assert_true(fz.ok && fz.next_len == 4u64 && bufs.sel_buf[0u64] == 197u8 && bufs.sel_buf[2u64] == 239u8);
     let ff: |sfe|::AppendResult = |sff|::encode_scalar_float_compare_flags(false, 0u8, 1u8, @mutable bufs.sel_buf[..]);
     assert_true(ff.ok && ff.next_len == 4u64 && bufs.sel_buf[2u64] == 46u8);
+}
+
+machine test_scalar_calls_and_ieee_float_arithmetic(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Direct scalar call (e8 00 00 00 00) & tail call (e9 00 00 00 00) templates + validation.
+    let sc: |ifac|::ScalarCallTemplate = |ifac|::encode_scalar_call_template(77u64, false);
+    assert_true(sc.bytes[0u64] == 232u8 && sc.bytes[4u64] == 0u8 && sc.fixup.kind == |ifac|::CALL_FIXUP_DIRECT_REL32 && sc.fixup.patch_byte_offset == 1u16
+        && sc.fixup.reference_byte_offset == 5u16);
+    assert_true(|ifac|::validate_scalar_call_template(77u64, false, @sc.bytes[..], sc.fixup));
+    assert_true(!|ifac|::validate_scalar_call_template(77u64, true, @sc.bytes[..], sc.fixup));
+    assert_true(!|ifac|::validate_scalar_call_template(78u64, false, @sc.bytes[..], sc.fixup));
+
+    let tc: |ifac|::ScalarCallTemplate = |ifac|::encode_scalar_call_template(99u64, true);
+    assert_true(tc.bytes[0u64] == 233u8 && tc.fixup.kind == |ifac|::CALL_FIXUP_TAIL_JMP_REL32);
+    assert_true(|ifac|::validate_scalar_call_template(99u64, true, @tc.bytes[..], tc.fixup));
+
+    // 24-byte dynamic indirect call template: mov r10, imm64(0x1234); mov r11, [r11+r10]; test r11,r11; jne +2; ud2; call r11.
+    let dc: [u8; 24] = |ifac|::encode_dynamic_call_template(4660u64);
+    assert_true(dc[0u64] == 73u8 && dc[1u64] == 186u8 && dc[2u64] == 52u8 && dc[3u64] == 18u8 && dc[10u64] == 79u8 && dc[17u64] == 117u8 && dc[19u64] == 15u8
+        && dc[20u64] == 11u8 && dc[21u64] == 65u8 && dc[22u64] == 255u8 && dc[23u64] == 211u8);
+
+    // Float result policy: trapping (38B) & non-trapping (98B) with exact Jcc displacements.
+    let frp_t: |sfe|::AppendResult = |ifac|::encode_float_result_policy(false, true, 7u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(frp_t.ok && frp_t.next_len == 38u64 && bufs.sel_buf[0u64] == 102u8 && bufs.sel_buf[31u64] == 15u8 && bufs.sel_buf[32u64] == 11u8);
+    let frp_nt: |sfe|::AppendResult = |ifac|::encode_float_result_policy(true, false, 7u8, 6u8, 0u8, @mutable bufs.sel_buf[..]);
+    // 5+5 + 5+4+4+7+6 (jcc 62) + 5+4+4+7+6 (jcc 36) + 5+4+7+6 (jcc 14) + 5+4+5 + 5 = 103B.
+    assert_true(frp_nt.ok && frp_nt.next_len == 103u64 && bufs.sel_buf[32u64] == 62u8 && bufs.sel_buf[58u64] == 36u8 && bufs.sel_buf[80u64] == 14u8);
+
+    // GP-carrier IEEE-754 binary ops, unary ops, FMA, and directed MXCSR rounding.
+    let f64_add: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(false, |ifac|::IFA_ADD, 0u8, 7u8, 6u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(f64_add.ok && f64_add.next_len == 19u64 && bufs.sel_buf[0u64] == 196u8 && bufs.sel_buf[12u64] == 88u8);
+    let f32_add_lo: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(true, |ifac|::IFA_ADD, 0u8, 7u8, 6u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(f32_add_lo.ok && f32_add_lo.next_len == 16u64 && bufs.sel_buf[0u64] == 197u8 && bufs.sel_buf[10u64] == 88u8);
+    let f64_neg: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(false, |ifac|::IFA_NEG, 0u8, 7u8, 0u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(f64_neg.ok && f64_neg.next_len == 23u64 && bufs.sel_buf[16u64] == 87u8);
+    let f64_sqrt: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(false, |ifac|::IFA_SQRT, 0u8, 7u8, 0u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(f64_sqrt.ok && f64_sqrt.next_len == 14u64 && bufs.sel_buf[7u64] == 81u8);
+    let f32_to_f64: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(false, |ifac|::IFA_CVT_FMT, 0u8, 7u8, 0u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(f32_to_f64.ok && f32_to_f64.next_len == 13u64 && bufs.sel_buf[6u64] == 90u8);
+    let f64_fma: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(false, |ifac|::IFA_FMA, 0u8, 7u8, 6u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(f64_fma.ok && f64_fma.next_len == 25u64 && bufs.sel_buf[15u64] == 196u8 && bufs.sel_buf[18u64] == 169u8);
+    let f64_dadd: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(
+        false,
+        |ifac|::IFA_DIR_ADD,
+        |ifac|::RND_TOWARD_ZERO,
+        7u8,
+        6u8,
+        0u8,
+        0u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(f64_dadd.ok && f64_dadd.next_len == 50u64 && bufs.sel_buf[10u64] == 72u8 && bufs.sel_buf[14u64] == 240u8 && bufs.sel_buf[19u64] == 199u8);
+    assert_true(!|ifac|::encode_ieee_float_arithmetic(false, |ifac|::IFA_DIR_ADD, 0u8, 7u8, 6u8, 0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+
+    // Comparisons (with GT operand swap), classification (32 ops vs 25 ops), and integer/float conversions.
+    let f64_gt: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(
+        false,
+        |ifac|::IFA_CMP,
+        |ifac|::CMP_REL_GT,
+        7u8,
+        6u8,
+        0u8,
+        0u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(f64_gt.ok && f64_gt.next_len == 25u64 && bufs.sel_buf[4u64] == 230u8 && bufs.sel_buf[14u64] == 1u8);
+    let cls64: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(false, |ifac|::IFA_CLASSIFY, 0u8, 7u8, 0u8, 0u8, 0u8, @mutable bufs.scan_buf[..]);
+    assert_true(cls64.ok && cls64.next_len == 187u64);
+    let isnan32: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(true, |ifac|::IFA_IS_NAN, 0u8, 7u8, 0u8, 0u8, 0u8, @mutable bufs.scan_buf[..]);
+    assert_true(isnan32.ok && isnan32.next_len == 149u64);
+
+    // FromInteger (I8, U32, I64, U64) & TruncateToInteger (saturating I8/I64/U64 & trapping I32/U64).
+    let fi_i8: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(
+        true,
+        |ifac|::IFA_FROM_INT,
+        |ifac|::IC_I8,
+        7u8,
+        0u8,
+        0u8,
+        0u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(fi_i8.ok && fi_i8.next_len == 26u64 && bufs.sel_buf[16u64] == 230u8);
+    let fi_u32: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(
+        false,
+        |ifac|::IFA_FROM_INT,
+        |ifac|::IC_U32,
+        7u8,
+        0u8,
+        0u8,
+        0u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(fi_u32.ok && fi_u32.next_len == 12u64 && bufs.sel_buf[0u64] == 137u8);
+    let fi_u64: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(
+        false,
+        |ifac|::IFA_FROM_INT,
+        |ifac|::IC_U64,
+        7u8,
+        0u8,
+        0u8,
+        0u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(fi_u64.ok && fi_u64.next_len == 66u64 && bufs.sel_buf[8u64] == 15u8 && bufs.sel_buf[9u64] == 137u8);
+    let tr_sat_i8: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(
+        false,
+        |ifac|::IFA_TRUNC_SAT,
+        |ifac|::IC_I8,
+        7u8,
+        0u8,
+        0u8,
+        0u8,
+        @mutable bufs.scan_buf[..]
+    );
+    assert_true(tr_sat_i8.ok && tr_sat_i8.next_len == 63u64);
+    let tr_sat_i64: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(
+        false,
+        |ifac|::IFA_TRUNC_SAT,
+        |ifac|::IC_I64,
+        7u8,
+        0u8,
+        0u8,
+        0u8,
+        @mutable bufs.scan_buf[..]
+    );
+    assert_true(tr_sat_i64.ok && tr_sat_i64.next_len == 57u64);
+    let tr_trap_u64: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(
+        true,
+        |ifac|::IFA_TRUNC_TRAP,
+        |ifac|::IC_U64,
+        7u8,
+        0u8,
+        0u8,
+        0u8,
+        @mutable bufs.scan_buf[..]
+    );
+    assert_true(tr_trap_u64.ok && tr_trap_u64.next_len == 241u64);
 }

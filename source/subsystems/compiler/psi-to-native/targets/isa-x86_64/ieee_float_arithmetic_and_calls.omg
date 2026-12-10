@@ -1,0 +1,2321 @@
+// Selected-form x86-64 scalar/dynamic call templates, float-result-policy encoders,
+// and GP-carrier IEEE-754 floating-point arithmetic/classification/conversion encoders.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/isa-x86_64/src/selected_form_encoding/{calls/scalar_call.rs,float_forms/float_result_policy.rs,float_forms/ieee_float_arithmetic.rs}`.
+
+use {wire}/codec_bytes.omg as cb;
+use ieee_float.omg as ifl;
+use selected_form_encoding.omg as sfe;
+
+// Scalar-call template constants.
+public const SCALAR_CALL_TEMPLATE_BYTE_COUNT: u64 = 5u64;
+public const CALL_FIXUP_DIRECT_REL32: u8 = 0u8;
+public const CALL_FIXUP_TAIL_JMP_REL32: u8 = 1u8;
+
+// IEEE float arithmetic operations (`IeeeFloatArithmeticOperation`).
+public const IFA_ADD: u8 = 0u8;
+public const IFA_SUB: u8 = 1u8;
+public const IFA_MUL: u8 = 2u8;
+public const IFA_DIV: u8 = 3u8;
+public const IFA_MIN: u8 = 4u8;
+public const IFA_MAX: u8 = 5u8;
+public const IFA_NEG: u8 = 6u8;
+public const IFA_SQRT: u8 = 7u8;
+public const IFA_CVT_FMT: u8 = 8u8;
+public const IFA_MUL_ADD: u8 = 9u8;
+public const IFA_FMA: u8 = 10u8;
+public const IFA_DIR_ADD: u8 = 11u8;
+public const IFA_DIR_SUB: u8 = 12u8;
+public const IFA_DIR_MUL: u8 = 13u8;
+public const IFA_DIR_DIV: u8 = 14u8;
+public const IFA_DIR_SQRT: u8 = 15u8;
+public const IFA_DIR_FMA: u8 = 16u8;
+public const IFA_CMP: u8 = 17u8;
+public const IFA_IS_NAN: u8 = 18u8;
+public const IFA_IS_INF: u8 = 19u8;
+public const IFA_IS_FINITE: u8 = 20u8;
+public const IFA_IS_NORMAL: u8 = 21u8;
+public const IFA_IS_SUBNORMAL: u8 = 22u8;
+public const IFA_CLASSIFY: u8 = 23u8;
+public const IFA_FROM_INT: u8 = 24u8;
+public const IFA_TRUNC_SAT: u8 = 25u8;
+public const IFA_TRUNC_TRAP: u8 = 26u8;
+
+// Directed MXCSR rounding modes (bits 14:13).
+public const RND_TOWARD_NEG: u8 = 1u8;
+public const RND_TOWARD_POS: u8 = 2u8;
+public const RND_TOWARD_ZERO: u8 = 3u8;
+
+// IEEE float comparison relations.
+public const CMP_REL_EQ: u8 = 0u8;
+public const CMP_REL_NE: u8 = 1u8;
+public const CMP_REL_LT: u8 = 2u8;
+public const CMP_REL_LE: u8 = 3u8;
+public const CMP_REL_GT: u8 = 4u8;
+public const CMP_REL_GE: u8 = 5u8;
+
+// Integer carrier tags (`IeeeFloatIntegerCarrier`).
+public const IC_I8: u8 = 0u8;
+public const IC_I16: u8 = 1u8;
+public const IC_I32: u8 = 2u8;
+public const IC_I64: u8 = 3u8;
+public const IC_U8: u8 = 4u8;
+public const IC_U16: u8 = 5u8;
+public const IC_U32: u8 = 6u8;
+public const IC_U64: u8 = 7u8;
+
+// Internal XMM scratch registers and predicates.
+const LEFT: u8 = 4u8;
+const RIGHT: u8 = 5u8;
+const ADDEND: u8 = 3u8;
+const ZERO_CC: u8 = 4u8;
+const NZ_CC: u8 = 5u8;
+const NS_CC: u8 = 9u8;
+const CMP_EQ: u8 = 0u8;
+const CMP_LT: u8 = 1u8;
+const CMP_LE: u8 = 2u8;
+const CMP_NE: u8 = 4u8;
+const CMP_ORD: u8 = 7u8;
+
+// Exact IEEE-754 binary64 bit constants.
+const TWO_TO_31: u64 = 4746794007248502784u64; // 0x41e0000000000000
+const TWO_TO_63: u64 = 4890909195324358656u64; // 0x43e0000000000000
+const TWO_TO_64: u64 = 4895412794951729152u64; // 0x43f0000000000000
+const U32_MAX_F64: u64 = 4751297606873776128u64; // 0x41efffffffe00000
+const TRAP_I8_MIN: u64 = 13862114837418475520u64; // 0xc060200000000000
+const TRAP_I8_MAX: u64 = 4638707616191610880u64; // 0x4060000000000000
+const TRAP_I16_MIN: u64 = 13898108587504304128u64; // 0xc0e0002000000000
+const TRAP_I16_MAX: u64 = 4674736413210574848u64; // 0x40e0000000000000
+const TRAP_I32_MIN: u64 = 13970166044105375744u64; // 0xc1e0000000200000
+const TRAP_I64_MIN: u64 = 14114281232179134464u64; // 0xc3e0000000000000
+const TRAP_U_MIN: u64 = 13830554455654793216u64; // 0xbff0000000000000
+const TRAP_U8_MAX: u64 = 4643211215818981376u64; // 0x4070000000000000
+const TRAP_U16_MAX: u64 = 4679240012837945344u64; // 0x40f0000000000000
+const TRAP_U32_MAX: u64 = 4751297606875873280u64; // 0x41f0000000000000
+const SAT_I8_MIN: u64 = 13862079653046386688u64; // 0xc060000000000000
+const SAT_I8_MAX: u64 = 4638637247447433216u64; // 0x405fc00000000000
+const SAT_I16_MIN: u64 = 13898108450065350656u64; // 0xc0e0000000000000
+const SAT_I16_MAX: u64 = 4674736138332667904u64; // 0x40dfffc000000000
+const SAT_U8_MAX: u64 = 4643176031446892544u64; // 0x406fe00000000000
+const SAT_U16_MAX: u64 = 4679239875398991872u64; // 0x40efffe000000000
+const U64_MAX: u64 = 18446744073709551615u64; // 0xffffffffffffffff
+
+// Micro-op tags mirroring `ieee_float_arithmetic.rs::Op`.
+const OP_ADJUST_RSP: u8 = 0u8;
+const OP_MXCSR: u8 = 1u8;
+const OP_STORE_MXCSR: u8 = 2u8;
+const OP_XFER: u8 = 3u8;
+const OP_SCALAR: u8 = 4u8;
+const OP_CVT_DQ2PD: u8 = 5u8;
+const OP_ALL_ONES: u8 = 6u8;
+const OP_SHL_XMM: u8 = 7u8;
+const OP_SHR_XMM: u8 = 8u8;
+const OP_XOR_XMM: u8 = 9u8;
+const OP_INT_TO_FLOAT: u8 = 10u8;
+const OP_MOV32: u8 = 11u8;
+const OP_MOVA: u8 = 12u8;
+const OP_CMP_SCALAR: u8 = 13u8;
+const OP_AND_XMM: u8 = 14u8;
+const OP_MOV_IMM64: u8 = 15u8;
+const OP_FLOAT_TO_INT: u8 = 16u8;
+const OP_SEXT32: u8 = 17u8;
+const OP_OR_XMM: u8 = 18u8;
+const OP_SHIFT_GPR64: u8 = 19u8;
+const OP_CMP_IMM64: u8 = 20u8;
+const OP_TEST64: u8 = 21u8;
+const OP_JCC: u8 = 22u8;
+const OP_JMP: u8 = 23u8;
+const OP_CRASH: u8 = 24u8;
+const OP_FMA: u8 = 25u8;
+
+public data ScalarCallFixup [copy] {
+    kind: u8;
+    callee: u64;
+    opcode_byte_offset: u16;
+    patch_byte_offset: u16;
+    reference_byte_offset: u16;
+    patch_byte_width: u8;
+}
+
+public data ScalarCallTemplate [copy] {
+    bytes: [u8; 5];
+    fixup: ScalarCallFixup;
+}
+
+data FloatOp [copy] {
+    kind: u8;
+    a: u8;
+    b: u8;
+    c: u8;
+    flag0: bool;
+    flag1: bool;
+    imm32: i32;
+    imm64: u64;
+}
+
+// ---- Scalar and dynamic call templates (`calls/scalar_call.rs`) ----
+
+public machine encode_scalar_call_template(
+    callee: u64,
+    is_tail: bool
+) -> ScalarCallTemplate {
+    let opc: u8 = match is_tail {
+        true -> 233u8,
+        _ -> 232u8
+    };
+    let kind: u8 = match is_tail {
+        true -> CALL_FIXUP_TAIL_JMP_REL32,
+        _ -> CALL_FIXUP_DIRECT_REL32
+    };
+    ScalarCallTemplate {
+        bytes: [opc, 0u8, 0u8, 0u8, 0u8],
+        fixup: ScalarCallFixup {
+            kind: kind,
+            callee: callee,
+            opcode_byte_offset: 0u16,
+            patch_byte_offset: 1u16,
+            reference_byte_offset: 5u16,
+            patch_byte_width: 4u8
+        }
+    }
+}
+
+public machine validate_scalar_call_template(
+    callee: u64,
+    is_tail: bool,
+    bytes: @[u8],
+    fixup: ScalarCallFixup
+) -> bool {
+    let expected: ScalarCallTemplate = encode_scalar_call_template(callee, is_tail);
+    let bytes_ok: bool = match bytes.length == 5u64 {
+        true -> bytes[0u64] == expected.bytes[0u64] && bytes[1u64] == 0u8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8,
+        _ -> false
+    };
+    bytes_ok && fixup.kind == expected.fixup.kind && fixup.callee == expected.fixup.callee && fixup.opcode_byte_offset == expected.fixup.opcode_byte_offset
+        && fixup.patch_byte_offset == expected.fixup.patch_byte_offset && fixup.reference_byte_offset == expected.fixup.reference_byte_offset
+        && fixup.patch_byte_width == expected.fixup.patch_byte_width
+}
+
+public machine encode_dynamic_call_template(
+    indirect_code_offset: u64
+) -> [u8; 24] {
+    let off: [u8; 8] = |cb|::u64_to_le_bytes(indirect_code_offset);
+    [
+        73u8,
+        186u8,
+        off[0u64],
+        off[1u64],
+        off[2u64],
+        off[3u64],
+        off[4u64],
+        off[5u64],
+        off[6u64],
+        off[7u64],
+        79u8,
+        139u8,
+        28u8,
+        19u8,
+        77u8,
+        133u8,
+        219u8,
+        117u8,
+        2u8,
+        15u8,
+        11u8,
+        65u8,
+        255u8,
+        211u8
+    ]
+}
+
+// ---- Low-level byte append helpers ----
+
+machine p1(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match pos < out.length {
+        true -> {
+            out[pos] = b0;
+            |sfe|::AppendResult { ok: true, next_len: pos + 1u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p2(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match out.length >= 2u64 && pos <= out.length - 2u64 {
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            |sfe|::AppendResult { ok: true, next_len: pos + 2u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p3(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match out.length >= 3u64 && pos <= out.length - 3u64 {
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            out[pos + 2u64] = b2;
+            |sfe|::AppendResult { ok: true, next_len: pos + 3u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p4(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match out.length >= 4u64 && pos <= out.length - 4u64 {
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            out[pos + 2u64] = b2;
+            out[pos + 3u64] = b3;
+            |sfe|::AppendResult { ok: true, next_len: pos + 4u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p5(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match out.length >= 5u64 && pos <= out.length - 5u64 {
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            out[pos + 2u64] = b2;
+            out[pos + 3u64] = b3;
+            out[pos + 4u64] = b4;
+            |sfe|::AppendResult { ok: true, next_len: pos + 5u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p6(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8,
+    b5: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match out.length >= 6u64 && pos <= out.length - 6u64 {
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            out[pos + 2u64] = b2;
+            out[pos + 3u64] = b3;
+            out[pos + 4u64] = b4;
+            out[pos + 5u64] = b5;
+            |sfe|::AppendResult { ok: true, next_len: pos + 6u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p_u32(
+    out: @mutable [u8],
+    pos: u64,
+    v: u32
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
+    p4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64])
+}
+
+machine p_i32(
+    out: @mutable [u8],
+    pos: u64,
+    v: i32
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    let raw: u32 = match v >= 0i32 {
+        true -> v as u32,
+        _ -> (4294967296i64 + (v as i64)) as u32
+    };
+    p_u32(out, pos, raw)
+}
+
+machine p_u64(
+    out: @mutable [u8],
+    pos: u64,
+    v: u64
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
+    let r0: |sfe|::AppendResult = p4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64]);
+    transition !r0.ok {
+        true -> r0,
+        _ -> p4(out, r0.next_len, b[4u64], b[5u64], b[6u64], b[7u64])
+    }
+}
+
+machine mr(
+    reg: u8,
+    rm: u8
+) -> u8 {
+    192u8 | ((reg & 7u8) << 3u8) | (rm & 7u8)
+}
+
+machine inv_vvvv(
+    reg: u8
+) -> u8 {
+    ((15u8 - (reg & 15u8)) << 3u8)
+}
+
+// ---- Float result policy (`float_forms/float_result_policy.rs`) ----
+
+machine frp_rex(
+    wide: bool,
+    r: u8
+) -> u8
+    requires r < 16u8
+{
+    let wbit: u8 = match wide {
+        true -> 8u8,
+        _ -> 0u8
+    };
+    64u8 | wbit | (r >> 3u8)
+}
+
+machine frp_xfer(
+    out: @mutable [u8],
+    pos: u64,
+    save: bool,
+    wide: bool,
+    vec: u8,
+    r: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && vec < 8u8 && r < 16u8
+    ensures result.next_len <= out.length
+{
+    let opc: u8 = match save {
+        true -> 110u8,
+        _ -> 126u8
+    };
+    p5(out, pos, 102u8, frp_rex(wide, r), 15u8, opc, 192u8 | (vec << 3u8) | (r & 7u8))
+}
+
+machine frp_shift(
+    out: @mutable [u8],
+    pos: u64,
+    left: bool,
+    wide: bool,
+    r: u8,
+    count: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && r < 16u8
+    ensures result.next_len <= out.length
+{
+    let ext: u8 = match left {
+        true -> 4u8,
+        _ -> 5u8
+    };
+    p4(out, pos, frp_rex(wide, r), 193u8, 192u8 | (ext << 3u8) | (r & 7u8), count)
+}
+
+machine frp_cmp(
+    out: @mutable [u8],
+    pos: u64,
+    wide: bool,
+    r: u8,
+    imm: u32
+) -> |sfe|::AppendResult
+    requires pos <= out.length && r < 16u8
+    ensures result.next_len <= out.length
+{
+    let r0: |sfe|::AppendResult = p3(out, pos, frp_rex(wide, r), 129u8, 248u8 | (r & 7u8));
+    transition !r0.ok {
+        true -> r0,
+        _ -> p_u32(out, r0.next_len, imm)
+    }
+}
+
+machine frp_jcc(
+    out: @mutable [u8],
+    pos: u64,
+    eq: bool,
+    disp: i32
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    let cc: u8 = match eq {
+        true -> 132u8,
+        _ -> 133u8
+    };
+    let r0: |sfe|::AppendResult = p2(out, pos, 15u8, cc);
+    transition !r0.ok {
+        true -> r0,
+        _ -> p_i32(out, r0.next_len, disp)
+    }
+}
+
+public machine encode_float_result_policy(
+    is_binary32: bool,
+    can_trap: bool,
+    reg0: u8,
+    reg1: u8,
+    res: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires reg0 < 16u8 && reg1 < 16u8 && res < 16u8
+    ensures result.next_len <= out.length
+{
+    let wide: bool = !is_binary32;
+    let frac: u8 = match wide {
+        true -> 52u8,
+        _ -> 23u8
+    };
+    let exp_mask: u32 = match wide {
+        true -> 2047u32,
+        _ -> 255u32
+    };
+    let r0: |sfe|::AppendResult = frp_xfer(out, 0u64, true, wide, 3u8, reg0);
+    transition !r0.ok {
+        true -> r0,
+        _ -> {
+            transition can_trap {
+                true -> {
+                    let r1: |sfe|::AppendResult = frp_xfer(out, r0.next_len, false, wide, 3u8, res);
+                    transition !r1.ok {
+                        true -> r1,
+                        _ -> {
+                            let r2: |sfe|::AppendResult = frp_shift(out, r1.next_len, true, wide, res, 1u8);
+                            transition !r2.ok {
+                                true -> r2,
+                                _ -> {
+                                    let r3: |sfe|::AppendResult = frp_shift(out, r2.next_len, false, wide, res, frac + 1u8);
+                                    transition !r3.ok {
+                                        true -> r3,
+                                        _ -> {
+                                            let r4: |sfe|::AppendResult = frp_cmp(out, r3.next_len, wide, res, exp_mask);
+                                            transition !r4.ok {
+                                                true -> r4,
+                                                _ -> {
+                                                    let r5: |sfe|::AppendResult = frp_jcc(out, r4.next_len, false, 2i32);
+                                                    transition !r5.ok {
+                                                        true -> r5,
+                                                        _ -> {
+                                                            let r6: |sfe|::AppendResult = p2(out, r5.next_len, 15u8, 11u8);
+                                                            transition !r6.ok {
+                                                                true -> r6,
+                                                                _ -> frp_xfer(out, r6.next_len, false, wide, 3u8, res)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    // Non-trapping (two inputs: reg0 -> xmm3, reg1 -> xmm4; fixed byte offsets after each Jcc:
+                    // block1 = 26B [xfer5+sh4+sh4+cmp7+jcc6], block2 = 22B [xfer5+sh4+cmp7+jcc6], tail = 14B [xfer5+sub4+jmp5]).
+                    let s1: u8 = match wide {
+                        true -> 56u8,
+                        _ -> 24u8
+                    };
+                    let s2: u8 = match wide {
+                        true -> 12u8,
+                        _ -> 9u8
+                    };
+                    let r1: |sfe|::AppendResult = frp_xfer(out, r0.next_len, true, wide, 4u8, reg1);
+                    transition !r1.ok {
+                        true -> r1,
+                        _ -> {
+                            let r2: |sfe|::AppendResult = frp_xfer(out, r1.next_len, false, wide, 3u8, res);
+                            transition !r2.ok {
+                                true -> r2,
+                                _ -> {
+                                    let r3: |sfe|::AppendResult = frp_shift(out, r2.next_len, true, wide, res, s1);
+                                    transition !r3.ok {
+                                        true -> r3,
+                                        _ -> {
+                                            let r4: |sfe|::AppendResult = frp_shift(out, r3.next_len, false, wide, res, s1);
+                                            transition !r4.ok {
+                                                true -> r4,
+                                                _ -> {
+                                                    let r5: |sfe|::AppendResult = frp_cmp(out, r4.next_len, wide, res, 0u32);
+                                                    transition !r5.ok {
+                                                        true -> r5,
+                                                        _ -> {
+                                                            let r6: |sfe|::AppendResult = frp_jcc(out, r5.next_len, true, 62i32);
+                                                            transition !r6.ok {
+                                                                true -> r6,
+                                                                _ -> {
+                                                                    let r7: |sfe|::AppendResult = frp_xfer(out, r6.next_len, false, wide, 4u8, res);
+                                                                    transition !r7.ok {
+                                                                        true -> r7,
+                                                                        _ -> {
+                                                                            let r8: |sfe|::AppendResult = frp_shift(out, r7.next_len, true, wide, res, 1u8);
+                                                                            transition !r8.ok {
+                                                                                true -> r8,
+                                                                                _ -> {
+                                                                                    let r9: |sfe|::AppendResult = frp_shift(
+                                                                                        out,
+                                                                                        r8.next_len,
+                                                                                        false,
+                                                                                        wide,
+                                                                                        res,
+                                                                                        frac + 1u8
+                                                                                    );
+                                                                                    transition !r9.ok {
+                                                                                        true -> r9,
+                                                                                        _ -> {
+                                                                                            let r10: |sfe|::AppendResult = frp_cmp(
+                                                                                                out,
+                                                                                                r9.next_len,
+                                                                                                wide,
+                                                                                                res,
+                                                                                                exp_mask
+                                                                                            );
+                                                                                            transition !r10.ok {
+                                                                                                true -> r10,
+                                                                                                _ -> {
+                                                                                                    let r11: |sfe|::AppendResult = frp_jcc(
+                                                                                                        out,
+                                                                                                        r10.next_len,
+                                                                                                        false,
+                                                                                                        36i32
+                                                                                                    );
+                                                                                                    transition !r11.ok {
+                                                                                                        true -> r11,
+                                                                                                        _ -> {
+                                                                                                            let r12: |sfe|::AppendResult = frp_xfer(
+                                                                                                                out,
+                                                                                                                r11.next_len,
+                                                                                                                false,
+                                                                                                                wide,
+                                                                                                                4u8,
+                                                                                                                res
+                                                                                                            );
+                                                                                                            transition !r12.ok {
+                                                                                                                true -> r12,
+                                                                                                                _ -> {
+                                                                                                                    let r13: |sfe|::AppendResult = frp_shift(
+                                                                                                                        out,
+                                                                                                                        r12.next_len,
+                                                                                                                        true,
+                                                                                                                        wide,
+                                                                                                                        res,
+                                                                                                                        s2
+                                                                                                                    );
+                                                                                                                    transition !r13.ok {
+                                                                                                                        true -> r13,
+                                                                                                                        _ -> {
+                                                                                                                            let r14: |sfe|::AppendResult = frp_cmp(
+                                                                                                                                out,
+                                                                                                                                r13.next_len,
+                                                                                                                                wide,
+                                                                                                                                res,
+                                                                                                                                0u32
+                                                                                                                            );
+                                                                                                                            transition !r14.ok {
+                                                                                                                                true -> r14,
+                                                                                                                                _ -> {
+                                                                                                                                    let r15: |sfe|::AppendResult = frp_jcc(
+                                                                                                                                        out,
+                                                                                                                                        r14.next_len,
+                                                                                                                                        false,
+                                                                                                                                        14i32
+                                                                                                                                    );
+                                                                                                                                    transition !r15.ok {
+                                                                                                                                        true -> r15,
+                                                                                                                                        _ -> {
+                                                                                                                                            let r16: |sfe|::AppendResult = frp_xfer(
+                                                                                                                                                out,
+                                                                                                                                                r15.next_len,
+                                                                                                                                                false,
+                                                                                                                                                wide,
+                                                                                                                                                4u8,
+                                                                                                                                                res
+                                                                                                                                            );
+                                                                                                                                            transition !r16.ok {
+                                                                                                                                                true -> r16,
+                                                                                                                                                _ -> {
+                                                                                                                                                    let r17: |sfe|::AppendResult = p4(
+                                                                                                                                                        out,
+                                                                                                                                                        r16.next_len,
+                                                                                                                                                        frp_rex(
+                                                                                                                                                            wide,
+                                                                                                                                                            res
+                                                                                                                                                        ),
+                                                                                                                                                        131u8,
+                                                                                                                                                        232u8 | (res & 7u8),
+                                                                                                                                                        1u8
+                                                                                                                                                    );
+                                                                                                                                                    transition !r17.ok {
+                                                                                                                                                        true ->
+                                                                                                                                                            r17,
+                                                                                                                                                        _ -> {
+                                                                                                                                                            let r18: |sfe|::AppendResult = p5(
+                                                                                                                                                                out,
+                                                                                                                                                                r17.next_len,
+                                                                                                                                                                233u8,
+                                                                                                                                                                5u8,
+                                                                                                                                                                0u8,
+                                                                                                                                                                0u8,
+                                                                                                                                                                0u8
+                                                                                                                                                            );
+                                                                                                                                                            transition !r18.ok {
+                                                                                                                                                                true ->
+                                                                                                                                                                    r18,
+                                                                                                                                                                _ ->
+                                                                                                                                                                    frp_xfer(
+                                                                                                                                                                        out,
+                                                                                                                                                                        r18.next_len,
+                                                                                                                                                                        false,
+                                                                                                                                                                        wide,
+                                                                                                                                                                        4u8,
+                                                                                                                                                                        res
+                                                                                                                                                                    )
+                                                                                                                                                            }
+                                                                                                                                                        }
+                                                                                                                                                    }
+                                                                                                                                                }
+                                                                                                                                            }
+                                                                                                                                        }
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- FloatOp constructors & exact byte-length calculator ----
+
+machine op_adjust_rsp(
+    d: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_ADJUST_RSP,
+        a: d,
+        b: 0u8,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_mxcsr(
+    load: bool,
+    disp: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_MXCSR,
+        a: disp,
+        b: 0u8,
+        c: 0u8,
+        flag0: load,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_store_mxcsr(
+    val: u32
+) -> FloatOp {
+    FloatOp {
+        kind: OP_STORE_MXCSR,
+        a: 0u8,
+        b: 0u8,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: val as u64
+    }
+}
+
+machine op_xfer(
+    to_xmm: bool,
+    wide: bool,
+    xmm: u8,
+    gpr: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_XFER,
+        a: xmm,
+        b: gpr,
+        c: 0u8,
+        flag0: to_xmm,
+        flag1: wide,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_scalar(
+    double: bool,
+    opcode: u8,
+    dst: u8,
+    src: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_SCALAR,
+        a: opcode,
+        b: dst,
+        c: src,
+        flag0: double,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_cvt_dq2pd(
+    dst: u8,
+    src: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_CVT_DQ2PD,
+        a: dst,
+        b: src,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_all_ones(
+    xmm: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_ALL_ONES,
+        a: xmm,
+        b: 0u8,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_shl_xmm(
+    quad: bool,
+    xmm: u8,
+    count: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_SHL_XMM,
+        a: xmm,
+        b: count,
+        c: 0u8,
+        flag0: quad,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_shr_xmm(
+    quad: bool,
+    arith: bool,
+    xmm: u8,
+    count: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_SHR_XMM,
+        a: xmm,
+        b: count,
+        c: 0u8,
+        flag0: quad,
+        flag1: arith,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_xor_xmm(
+    double: bool,
+    dst: u8,
+    src: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_XOR_XMM,
+        a: dst,
+        b: src,
+        c: 0u8,
+        flag0: double,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_int_to_float(
+    double: bool,
+    wide: bool,
+    xmm: u8,
+    gpr: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_INT_TO_FLOAT,
+        a: xmm,
+        b: gpr,
+        c: 0u8,
+        flag0: double,
+        flag1: wide,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_mov32(
+    dst: u8,
+    src: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_MOV32,
+        a: dst,
+        b: src,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_mova(
+    dst: u8,
+    src: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_MOVA,
+        a: dst,
+        b: src,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_cmp_scalar(
+    double: bool,
+    pred: u8,
+    dst: u8,
+    src: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_CMP_SCALAR,
+        a: pred,
+        b: dst,
+        c: src,
+        flag0: double,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_and_xmm(
+    dst: u8,
+    src: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_AND_XMM,
+        a: dst,
+        b: src,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_mov_imm64(
+    gpr: u8,
+    val: u64
+) -> FloatOp {
+    FloatOp {
+        kind: OP_MOV_IMM64,
+        a: gpr,
+        b: 0u8,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: val
+    }
+}
+
+machine op_float_to_int(
+    wide: bool,
+    gpr: u8,
+    xmm: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_FLOAT_TO_INT,
+        a: gpr,
+        b: xmm,
+        c: 0u8,
+        flag0: wide,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_sext32(
+    dst: u8,
+    src: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_SEXT32,
+        a: dst,
+        b: src,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_or_xmm(
+    dst: u8,
+    src: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_OR_XMM,
+        a: dst,
+        b: src,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_shift_gpr64(
+    left: bool,
+    gpr: u8,
+    count: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_SHIFT_GPR64,
+        a: gpr,
+        b: count,
+        c: 0u8,
+        flag0: left,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_cmp_imm64(
+    gpr: u8,
+    val: u32
+) -> FloatOp {
+    FloatOp {
+        kind: OP_CMP_IMM64,
+        a: gpr,
+        b: 0u8,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: val as u64
+    }
+}
+
+machine op_test64(
+    gpr: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_TEST64,
+        a: gpr,
+        b: 0u8,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_jcc(
+    cc: u8,
+    disp: i32
+) -> FloatOp {
+    FloatOp {
+        kind: OP_JCC,
+        a: cc,
+        b: 0u8,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: disp,
+        imm64: 0u64
+    }
+}
+
+machine op_jmp(
+    disp: i32
+) -> FloatOp {
+    FloatOp {
+        kind: OP_JMP,
+        a: 0u8,
+        b: 0u8,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: disp,
+        imm64: 0u64
+    }
+}
+
+machine op_crash(
+) -> FloatOp {
+    FloatOp {
+        kind: OP_CRASH,
+        a: 0u8,
+        b: 0u8,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_fma(
+    double: bool,
+    dst: u8,
+    mul: u8,
+    add: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_FMA,
+        a: dst,
+        b: mul,
+        c: add,
+        flag0: double,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine float_op_len(
+    op: FloatOp
+) -> u64
+    ensures result <= 10u64
+{
+    let k: u8 = op.kind;
+    transition {
+        k == OP_ADJUST_RSP -> 5u64,
+        k == OP_MXCSR -> {
+            match op.a == 0u8 {
+                true -> 4u64,
+                _ -> 5u64
+            }
+        },
+        k == OP_STORE_MXCSR -> 8u64,
+        k == OP_XFER -> {
+            match !op.flag1 && op.b < 8u8 {
+                true -> 4u64,
+                _ -> 5u64
+            }
+        },
+        k == OP_SHL_XMM -> {
+            match op.a < 8u8 {
+                true -> 5u64,
+                _ -> 6u64
+            }
+        },
+        k == OP_SHR_XMM -> {
+            match op.a < 8u8 {
+                true -> 5u64,
+                _ -> 6u64
+            }
+        },
+        k == OP_INT_TO_FLOAT -> {
+            match !op.flag1 && op.b < 8u8 {
+                true -> 4u64,
+                _ -> 5u64
+            }
+        },
+        k == OP_MOV32 -> {
+            match op.a >= 8u8 || op.b >= 8u8 {
+                true -> 3u64,
+                _ -> 2u64
+            }
+        },
+        k == OP_CMP_SCALAR -> 5u64,
+        k == OP_JMP -> 5u64,
+        k == OP_FMA -> 5u64,
+        k == OP_MOV_IMM64 -> 10u64,
+        k == OP_FLOAT_TO_INT -> {
+            match !op.flag0 {
+                true -> 4u64,
+                _ -> 5u64
+            }
+        },
+        k == OP_SEXT32 -> 3u64,
+        k == OP_TEST64 -> 3u64,
+        k == OP_CMP_IMM64 -> 7u64,
+        k == OP_JCC -> 6u64,
+        k == OP_CRASH -> 2u64,
+        _ -> 4u64
+    }
+}
+
+machine emit_float_op(
+    out: @mutable [u8],
+    pos: u64,
+    op: FloatOp
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    let k: u8 = op.kind;
+    transition {
+        k == OP_ADJUST_RSP -> p5(out, pos, 72u8, 141u8, 100u8, 36u8, op.a),
+        k == OP_MXCSR -> {
+            let ext: u8 = match op.flag0 {
+                true -> 2u8,
+                _ -> 3u8
+            };
+            let modb: u8 = match op.a == 0u8 {
+                true -> 0u8,
+                _ -> 64u8
+            };
+            let m: u8 = (ext << 3u8) | 4u8 | modb;
+            match op.a == 0u8 {
+                true -> p4(out, pos, 15u8, 174u8, m, 36u8),
+                _ -> p5(out, pos, 15u8, 174u8, m, 36u8, op.a)
+            }
+        },
+        k == OP_STORE_MXCSR -> {
+            let r0: |sfe|::AppendResult = p4(out, pos, 199u8, 68u8, 36u8, 4u8);
+            transition !r0.ok {
+                true -> r0,
+                _ -> p_u32(out, r0.next_len, (op.imm64 & 4294967295u64) as u32)
+            }
+        },
+        k == OP_XFER -> {
+            let opc: u8 = match op.flag0 {
+                true -> 110u8,
+                _ -> 126u8
+            };
+            let wide: bool = op.flag1;
+            let xmm: u8 = op.a;
+            let gpr: u8 = op.b;
+            match !wide && gpr < 8u8 {
+                true -> p4(out, pos, 197u8, 249u8, opc, mr(xmm, gpr)),
+                _ -> {
+                    let b_inv: u8 = match gpr < 8u8 {
+                        true -> 32u8,
+                        _ -> 0u8
+                    };
+                    let wbit: u8 = match wide {
+                        true -> 128u8,
+                        _ -> 0u8
+                    };
+                    p5(out, pos, 196u8, 193u8 | b_inv, wbit | 121u8, opc, mr(xmm, gpr))
+                }
+            }
+        },
+        k == OP_SCALAR -> {
+            let pp: u8 = match op.flag0 {
+                true -> 3u8,
+                _ -> 2u8
+            };
+            p4(out, pos, 197u8, 128u8 | inv_vvvv(op.b) | pp, op.a, mr(op.b, op.c))
+        },
+        k == OP_CVT_DQ2PD -> p4(out, pos, 197u8, 250u8, 230u8, mr(op.a, op.b)),
+        k == OP_ALL_ONES -> p4(out, pos, 197u8, 128u8 | inv_vvvv(op.a) | 1u8, 118u8, mr(op.a, op.a)),
+        k == OP_SHL_XMM -> {
+            let opc: u8 = match op.flag0 {
+                true -> 115u8,
+                _ -> 114u8
+            };
+            let vvvv: u8 = inv_vvvv(op.a);
+            match op.a < 8u8 {
+                true -> p5(out, pos, 197u8, 128u8 | vvvv | 1u8, opc, mr(6u8, op.a), op.b),
+                _ -> p6(out, pos, 196u8, 193u8, vvvv | 1u8, opc, mr(6u8, op.a), op.b)
+            }
+        },
+        k == OP_SHR_XMM -> {
+            let opc: u8 = match op.flag0 {
+                true -> 115u8,
+                _ -> 114u8
+            };
+            let ext: u8 = match op.flag1 {
+                true -> 4u8,
+                _ -> 2u8
+            };
+            let vvvv: u8 = inv_vvvv(op.a);
+            match op.a < 8u8 {
+                true -> p5(out, pos, 197u8, 128u8 | vvvv | 1u8, opc, mr(ext, op.a), op.b),
+                _ -> p6(out, pos, 196u8, 193u8, vvvv | 1u8, opc, mr(ext, op.a), op.b)
+            }
+        },
+        k == OP_XOR_XMM -> {
+            let pp: u8 = match op.flag0 {
+                true -> 1u8,
+                _ -> 0u8
+            };
+            p4(out, pos, 197u8, 128u8 | inv_vvvv(op.a) | pp, 87u8, mr(op.a, op.b))
+        },
+        k == OP_INT_TO_FLOAT -> {
+            let pp: u8 = match op.flag0 {
+                true -> 3u8,
+                _ -> 2u8
+            };
+            let wide: bool = op.flag1;
+            let xmm: u8 = op.a;
+            let gpr: u8 = op.b;
+            let vvvv: u8 = inv_vvvv(xmm);
+            match !wide && gpr < 8u8 {
+                true -> p4(out, pos, 197u8, 128u8 | vvvv | pp, 42u8, mr(xmm, gpr)),
+                _ -> {
+                    let b_inv: u8 = match gpr < 8u8 {
+                        true -> 32u8,
+                        _ -> 0u8
+                    };
+                    let wbit: u8 = match wide {
+                        true -> 128u8,
+                        _ -> 0u8
+                    };
+                    p5(out, pos, 196u8, 193u8 | b_inv, wbit | vvvv | pp, 42u8, mr(xmm, gpr))
+                }
+            }
+        },
+        k == OP_MOV32 -> {
+            let rex: u8 = 64u8 | (((op.b >> 3u8) & 1u8) << 2u8) | ((op.a >> 3u8) & 1u8);
+            match rex != 64u8 {
+                true -> p3(out, pos, rex, 137u8, mr(op.b, op.a)),
+                _ -> p2(out, pos, 137u8, mr(op.b, op.a))
+            }
+        },
+        k == OP_MOVA -> p4(out, pos, 197u8, 249u8, 40u8, mr(op.a, op.b)),
+        k == OP_CMP_SCALAR -> {
+            let pp: u8 = match op.flag0 {
+                true -> 3u8,
+                _ -> 2u8
+            };
+            p5(out, pos, 197u8, 128u8 | inv_vvvv(op.b) | pp, 194u8, mr(op.b, op.c), op.a)
+        },
+        k == OP_AND_XMM -> p4(out, pos, 197u8, 128u8 | inv_vvvv(op.a) | 1u8, 84u8, mr(op.a, op.b)),
+        k == OP_MOV_IMM64 -> {
+            let r0: |sfe|::AppendResult = p2(out, pos, 72u8 | ((op.a >> 3u8) & 1u8), 184u8 | (op.a & 7u8));
+            transition !r0.ok {
+                true -> r0,
+                _ -> p_u64(out, r0.next_len, op.imm64)
+            }
+        },
+        k == OP_FLOAT_TO_INT -> {
+            let r_inv: u8 = match op.a < 8u8 {
+                true -> 128u8,
+                _ -> 0u8
+            };
+            match !op.flag0 {
+                true -> p4(out, pos, 197u8, r_inv | 123u8, 44u8, mr(op.a, op.b)),
+                _ -> p5(out, pos, 196u8, r_inv | 97u8, 251u8, 44u8, mr(op.a, op.b))
+            }
+        },
+        k == OP_SEXT32 -> p3(out, pos, 72u8 | (((op.a >> 3u8) & 1u8) << 2u8) | ((op.b >> 3u8) & 1u8), 99u8, mr(op.a, op.b)),
+        k == OP_OR_XMM -> p4(out, pos, 197u8, 128u8 | inv_vvvv(op.a) | 1u8, 235u8, mr(op.a, op.b)),
+        k == OP_SHIFT_GPR64 -> {
+            let ext: u8 = match op.flag0 {
+                true -> 4u8,
+                _ -> 5u8
+            };
+            p4(out, pos, 72u8 | ((op.a >> 3u8) & 1u8), 193u8, mr(ext, op.a), op.b)
+        },
+        k == OP_CMP_IMM64 -> {
+            let r0: |sfe|::AppendResult = p3(out, pos, 72u8 | ((op.a >> 3u8) & 1u8), 129u8, mr(7u8, op.a));
+            transition !r0.ok {
+                true -> r0,
+                _ -> p_u32(out, r0.next_len, (op.imm64 & 4294967295u64) as u32)
+            }
+        },
+        k == OP_TEST64 -> {
+            let hi: u8 = (op.a >> 3u8) & 1u8;
+            p3(out, pos, 72u8 | (hi << 2u8) | hi, 133u8, mr(op.a, op.a))
+        },
+        k == OP_JCC -> {
+            let r0: |sfe|::AppendResult = p2(out, pos, 15u8, 128u8 | (op.a & 15u8));
+            transition !r0.ok {
+                true -> r0,
+                _ -> p_i32(out, r0.next_len, op.imm32)
+            }
+        },
+        k == OP_JMP -> {
+            let r0: |sfe|::AppendResult = p1(out, pos, 233u8);
+            transition !r0.ok {
+                true -> r0,
+                _ -> p_i32(out, r0.next_len, op.imm32)
+            }
+        },
+        k == OP_CRASH -> p2(out, pos, 15u8, 11u8),
+        k == OP_FMA -> {
+            let wbit: u8 = match op.flag0 {
+                true -> 128u8,
+                _ -> 0u8
+            };
+            p5(out, pos, 196u8, 226u8, wbit | inv_vvvv(op.b) | 1u8, 169u8, mr(op.a, op.c))
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine emit_ops_loop(
+    out: @mutable [u8],
+    pos: u64,
+    ops: @[FloatOp],
+    idx: u64,
+    count: u64
+) -> |sfe|::AppendResult
+    requires pos <= out.length && idx <= count && count <= ops.length
+    ensures result.next_len <= out.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> |sfe|::AppendResult { ok: true, next_len: pos },
+        _ -> {
+            let r: |sfe|::AppendResult = emit_float_op(out, pos, ops[idx]);
+            transition !r.ok {
+                true -> r,
+                _ -> emit_ops_loop(out, r.next_len, ops, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+machine ops_len_loop(
+    ops: @[FloatOp],
+    idx: u64,
+    count: u64,
+    acc: u64
+) -> u64
+    requires idx <= count && count <= ops.length && count <= 64u64 && acc <= idx * 10u64
+    ensures result <= count * 10u64
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> acc,
+        _ -> ops_len_loop(ops, idx + 1u64, count, acc + float_op_len(ops[idx]))
+    }
+}
+
+machine emit_choose(
+    out: @mutable [u8],
+    pos: u64,
+    cc: u8,
+    taken: @[FloatOp],
+    taken_n: u64,
+    not_taken: @[FloatOp],
+    not_taken_n: u64
+) -> |sfe|::AppendResult
+    requires pos <= out.length && taken_n <= taken.length && taken_n <= 64u64 && not_taken_n <= not_taken.length && not_taken_n <= 64u64
+    ensures result.next_len <= out.length
+{
+    let nt_len: u64 = ops_len_loop(not_taken, 0u64, not_taken_n, 0u64);
+    let t_len: u64 = ops_len_loop(taken, 0u64, taken_n, 0u64);
+    let r0: |sfe|::AppendResult = emit_float_op(out, pos, op_jcc(cc, (nt_len + 5u64) as i32));
+    transition !r0.ok {
+        true -> r0,
+        _ -> {
+            let r1: |sfe|::AppendResult = emit_ops_loop(out, r0.next_len, not_taken, 0u64, not_taken_n);
+            transition !r1.ok {
+                true -> r1,
+                _ -> {
+                    let r2: |sfe|::AppendResult = emit_float_op(out, r1.next_len, op_jmp(t_len as i32));
+                    transition !r2.ok {
+                        true -> r2,
+                        _ -> emit_ops_loop(out, r2.next_len, taken, 0u64, taken_n)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_mxcsr_envelope(
+    out: @mutable [u8],
+    pos: u64,
+    rounding: u8,
+    arith: FloatOp
+) -> |sfe|::AppendResult
+    requires pos <= out.length && rounding >= 1u8 && rounding <= 3u8
+    ensures result.next_len <= out.length
+{
+    let mxcsr: u32 = |ifl|::OMEGA_CANONICAL_MXCSR | ((rounding as u32) << 13u32);
+    let env: [FloatOp; 7] = [
+        op_adjust_rsp(240u8),
+        op_mxcsr(false, 0u8),
+        op_store_mxcsr(mxcsr),
+        op_mxcsr(true, 4u8),
+        arith,
+        op_mxcsr(true, 0u8),
+        op_adjust_rsp(16u8)
+    ];
+    emit_ops_loop(out, pos, @env[..], 0u64, 7u64)
+}
+
+machine emit_from_u64(
+    out: @mutable [u8],
+    pos: u64,
+    double: bool,
+    src: u8,
+    res: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && src < 16u8 && res < 16u8
+    ensures result.next_len <= out.length
+{
+    let head: [FloatOp; 2] = [op_xfer(true, true, LEFT, src), op_test64(src)];
+    let low: [FloatOp; 1] = [op_int_to_float(double, true, LEFT, src)];
+    let high: [FloatOp; 8] = [
+        op_mova(RIGHT, LEFT),
+        op_shl_xmm(true, RIGHT, 63u8),
+        op_shr_xmm(true, false, RIGHT, 63u8),
+        op_shr_xmm(true, false, LEFT, 1u8),
+        op_or_xmm(LEFT, RIGHT),
+        op_xfer(false, true, LEFT, res),
+        op_int_to_float(double, true, LEFT, res),
+        op_scalar(double, 88u8, LEFT, LEFT)
+    ];
+    let r0: |sfe|::AppendResult = emit_ops_loop(out, pos, @head[..], 0u64, 2u64);
+    transition !r0.ok {
+        true -> r0,
+        _ -> {
+            let r1: |sfe|::AppendResult = emit_choose(out, r0.next_len, NS_CC, @low[..], 1u64, @high[..], 8u64);
+            transition !r1.ok {
+                true -> r1,
+                _ -> emit_float_op(out, r1.next_len, op_xfer(false, double, LEFT, res))
+            }
+        }
+    }
+}
+
+machine emit_to_u64(
+    out: @mutable [u8],
+    pos: u64,
+    res: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && res < 16u8
+    ensures result.next_len <= out.length
+{
+    let head: [FloatOp; 10] = [
+        op_mova(RIGHT, LEFT),
+        op_cmp_scalar(true, CMP_ORD, RIGHT, LEFT),
+        op_and_xmm(LEFT, RIGHT),
+        op_xor_xmm(true, RIGHT, RIGHT),
+        op_scalar(true, 95u8, LEFT, RIGHT),
+        op_mov_imm64(res, TWO_TO_64),
+        op_xfer(true, true, RIGHT, res),
+        op_cmp_scalar(true, CMP_LE, RIGHT, LEFT),
+        op_xfer(false, true, RIGHT, res),
+        op_test64(res)
+    ];
+    let in_range_prefix: [FloatOp; 5] = [
+        op_mov_imm64(res, TWO_TO_63),
+        op_xfer(true, true, RIGHT, res),
+        op_cmp_scalar(true, CMP_LE, RIGHT, LEFT),
+        op_xfer(false, true, RIGHT, res),
+        op_test64(res)
+    ];
+    let low: [FloatOp; 1] = [op_float_to_int(true, res, LEFT)];
+    let high: [FloatOp; 9] = [
+        op_mov_imm64(res, TWO_TO_63),
+        op_xfer(true, true, RIGHT, res),
+        op_scalar(true, 92u8, LEFT, RIGHT),
+        op_float_to_int(true, res, LEFT),
+        op_xfer(true, true, LEFT, res),
+        op_all_ones(RIGHT),
+        op_shl_xmm(true, RIGHT, 63u8),
+        op_or_xmm(LEFT, RIGHT),
+        op_xfer(false, true, LEFT, res)
+    ];
+    let prefix_len: u64 = ops_len_loop(@in_range_prefix[..], 0u64, 5u64, 0u64);
+    let low_len: u64 = ops_len_loop(@low[..], 0u64, 1u64, 0u64);
+    let high_len: u64 = ops_len_loop(@high[..], 0u64, 9u64, 0u64);
+    let in_range_len: u64 = prefix_len + 6u64 + low_len + 5u64 + high_len;
+    let r0: |sfe|::AppendResult = emit_ops_loop(out, pos, @head[..], 0u64, 10u64);
+    transition !r0.ok {
+        true -> r0,
+        _ -> {
+            let r1: |sfe|::AppendResult = emit_float_op(out, r0.next_len, op_jcc(NZ_CC, (in_range_len + 5u64) as i32));
+            transition !r1.ok {
+                true -> r1,
+                _ -> {
+                    let r2: |sfe|::AppendResult = emit_ops_loop(out, r1.next_len, @in_range_prefix[..], 0u64, 5u64);
+                    transition !r2.ok {
+                        true -> r2,
+                        _ -> {
+                            let r3: |sfe|::AppendResult = emit_choose(out, r2.next_len, NZ_CC, @high[..], 9u64, @low[..], 1u64);
+                            transition !r3.ok {
+                                true -> r3,
+                                _ -> {
+                                    let r4: |sfe|::AppendResult = emit_float_op(out, r3.next_len, op_jmp(10i32));
+                                    transition !r4.ok {
+                                        true -> r4,
+                                        _ -> emit_float_op(out, r4.next_len, op_mov_imm64(res, U64_MAX))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine trunc_sat_max(
+    target: u8
+) -> u64 {
+    transition {
+        target == IC_I8 -> SAT_I8_MAX,
+        target == IC_I16 -> SAT_I16_MAX,
+        target == IC_U8 -> SAT_U8_MAX,
+        target == IC_U16 -> SAT_U16_MAX,
+        _ -> U32_MAX_F64
+    }
+}
+
+machine trunc_trap_min(
+    target: u8
+) -> u64 {
+    transition {
+        target == IC_I8 -> TRAP_I8_MIN,
+        target == IC_I16 -> TRAP_I16_MIN,
+        target == IC_I32 -> TRAP_I32_MIN,
+        target == IC_I64 -> TRAP_I64_MIN,
+        _ -> TRAP_U_MIN
+    }
+}
+
+machine trunc_trap_max(
+    target: u8
+) -> u64 {
+    transition {
+        target == IC_I8 -> TRAP_I8_MAX,
+        target == IC_I16 -> TRAP_I16_MAX,
+        target == IC_I32 -> TWO_TO_31,
+        target == IC_I64 -> TWO_TO_63,
+        target == IC_U8 -> TRAP_U8_MAX,
+        target == IC_U16 -> TRAP_U16_MAX,
+        target == IC_U32 -> TRAP_U32_MAX,
+        _ -> TWO_TO_64
+    }
+}
+
+machine ifa_bin_opc(
+    op: u8
+) -> u8 {
+    transition {
+        op == IFA_ADD -> 88u8,
+        op == IFA_MUL -> 89u8,
+        op == IFA_SUB -> 92u8,
+        op == IFA_MIN -> 93u8,
+        op == IFA_DIV -> 94u8,
+        _ -> 95u8
+    }
+}
+
+machine ifa_dir_opc(
+    op: u8
+) -> u8 {
+    transition {
+        op == IFA_DIR_ADD -> 88u8,
+        op == IFA_DIR_SUB -> 92u8,
+        op == IFA_DIR_MUL -> 89u8,
+        _ -> 94u8
+    }
+}
+
+machine ifa_cmp_pred(
+    rel: u8
+) -> u8 {
+    transition {
+        rel == CMP_REL_EQ -> CMP_EQ,
+        rel == CMP_REL_NE -> CMP_NE,
+        rel == CMP_REL_LT -> CMP_LT,
+        rel == CMP_REL_GT -> CMP_LT,
+        _ -> CMP_LE
+    }
+}
+
+machine emit_trunc_landed(
+    out: @mutable [u8],
+    pos: u64,
+    target: u8,
+    res: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && target <= IC_U64 && res < 16u8
+    ensures result.next_len <= out.length
+{
+    transition target == IC_U64 {
+        true -> emit_to_u64(out, pos, res),
+        _ -> {
+            let ord_mask: [FloatOp; 3] = [
+                op_mova(RIGHT, LEFT),
+                op_cmp_scalar(true, CMP_ORD, RIGHT, LEFT),
+                op_and_xmm(LEFT, RIGHT)
+            ];
+            let r0: |sfe|::AppendResult = emit_ops_loop(out, pos, @ord_mask[..], 0u64, 3u64);
+            transition !r0.ok {
+                true -> r0,
+                _ -> {
+                    let is_signed: bool = target <= IC_I64;
+                    let is_narrow_or_unsigned: bool = !is_signed || target == IC_I8 || target == IC_I16;
+                    transition is_narrow_or_unsigned {
+                        true -> {
+                            let has_min: bool = target == IC_I8 || target == IC_I16;
+                            let min_val: u64 = match target == IC_I8 {
+                                true -> SAT_I8_MIN,
+                                _ -> SAT_I16_MIN
+                            };
+                            let max_val: u64 = trunc_sat_max(target);
+                            let r1: |sfe|::AppendResult = match has_min {
+                                true -> {
+                                    let lb: [FloatOp; 2] = [op_mov_imm64(res, min_val), op_xfer(true, true, RIGHT, res)];
+                                    emit_ops_loop(out, r0.next_len, @lb[..], 0u64, 2u64)
+                                },
+                                _ -> emit_float_op(out, r0.next_len, op_xor_xmm(true, RIGHT, RIGHT))
+                            };
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> {
+                                    let wide_cvt: bool = target == IC_U32;
+                                    let tail: [FloatOp; 5] = [
+                                        op_scalar(true, 95u8, LEFT, RIGHT),
+                                        op_mov_imm64(res, max_val),
+                                        op_xfer(true, true, RIGHT, res),
+                                        op_scalar(true, 93u8, LEFT, RIGHT),
+                                        op_float_to_int(wide_cvt, res, LEFT)
+                                    ];
+                                    let r2: |sfe|::AppendResult = emit_ops_loop(out, r1.next_len, @tail[..], 0u64, 5u64);
+                                    transition !r2.ok {
+                                        true -> r2,
+                                        _ -> {
+                                            match is_signed {
+                                                true -> emit_float_op(out, r2.next_len, op_sext32(res, res)),
+                                                _ -> r2
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let wide: bool = target == IC_I64;
+                            let bound: u64 = match wide {
+                                true -> TWO_TO_63,
+                                _ -> TWO_TO_31
+                            };
+                            let seq: [FloatOp; 7] = [
+                                op_mov_imm64(res, bound),
+                                op_xfer(true, true, RIGHT, res),
+                                op_cmp_scalar(true, CMP_LE, RIGHT, LEFT),
+                                op_float_to_int(wide, res, LEFT),
+                                op_xfer(true, wide, LEFT, res),
+                                op_xor_xmm(true, LEFT, RIGHT),
+                                op_xfer(false, wide, LEFT, res)
+                            ];
+                            let r1: |sfe|::AppendResult = emit_ops_loop(out, r0.next_len, @seq[..], 0u64, 7u64);
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> {
+                                    match !wide {
+                                        true -> emit_float_op(out, r1.next_len, op_sext32(res, res)),
+                                        _ -> r1
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_trapping_trunc(
+    out: @mutable [u8],
+    pos: u64,
+    double: bool,
+    target: u8,
+    src: u8,
+    res: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && target <= IC_U64 && src < 16u8 && res < 16u8
+    ensures result.next_len <= out.length
+{
+    let min_val: u64 = trunc_trap_min(target);
+    let pred: u8 = match target == IC_I64 {
+        true -> CMP_LE,
+        _ -> CMP_LT
+    };
+    let max_val: u64 = trunc_trap_max(target);
+    let r0: |sfe|::AppendResult = emit_float_op(out, pos, op_xfer(true, double, LEFT, src));
+    transition !r0.ok {
+        true -> r0,
+        _ -> {
+            let r1: |sfe|::AppendResult = match !double {
+                true -> emit_float_op(out, r0.next_len, op_scalar(false, 90u8, LEFT, LEFT)),
+                _ -> r0
+            };
+            transition !r1.ok {
+                true -> r1,
+                _ -> {
+                    let checks: [FloatOp; 14] = [
+                        op_mov_imm64(res, min_val),
+                        op_xfer(true, true, RIGHT, res),
+                        op_cmp_scalar(true, pred, RIGHT, LEFT),
+                        op_xfer(false, true, RIGHT, res),
+                        op_test64(res),
+                        op_jcc(NZ_CC, 2i32),
+                        op_crash(),
+                        op_mov_imm64(res, max_val),
+                        op_xfer(true, true, RIGHT, res),
+                        op_cmp_scalar(true, CMP_LE, RIGHT, LEFT),
+                        op_xfer(false, true, RIGHT, res),
+                        op_test64(res),
+                        op_jcc(ZERO_CC, 2i32),
+                        op_crash()
+                    ];
+                    let r2: |sfe|::AppendResult = emit_ops_loop(out, r1.next_len, @checks[..], 0u64, 14u64);
+                    transition !r2.ok {
+                        true -> r2,
+                        _ -> emit_trunc_landed(out, r2.next_len, target, res)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classify_out_val(
+    op: u8,
+    class: u64
+) -> u64 {
+    transition {
+        op == IFA_CLASSIFY -> class,
+        op == IFA_IS_NAN -> {
+            match class == 0u64 {
+                true -> 1u64,
+                _ -> 0u64
+            }
+        },
+        op == IFA_IS_INF -> {
+            match class == 1u64 {
+                true -> 1u64,
+                _ -> 0u64
+            }
+        },
+        op == IFA_IS_FINITE -> {
+            match class >= 2u64 {
+                true -> 1u64,
+                _ -> 0u64
+            }
+        },
+        op == IFA_IS_NORMAL -> {
+            match class == 2u64 {
+                true -> 1u64,
+                _ -> 0u64
+            }
+        },
+        _ -> {
+            match class == 3u64 {
+                true -> 1u64,
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+machine fill_offsets_loop(
+    ops: @[FloatOp],
+    offsets: @mutable [u64; 33],
+    idx: u64,
+    count: u64,
+    cur_off: u64
+) -> u64
+    requires idx <= count && count <= 32u64 && count <= ops.length && cur_off <= idx * 10u64
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> cur_off,
+        _ -> {
+            let next_off: u64 = cur_off + float_op_len(ops[idx]);
+            offsets[idx + 1u64] = next_off;
+            fill_offsets_loop(ops, offsets, idx + 1u64, count, next_off)
+        }
+    }
+}
+
+machine patch_classify_branch(
+    ops: @mutable [FloatOp; 32],
+    offsets: @[u64; 33],
+    br: u64,
+    dst: u64
+)
+    requires br < 32u64 && dst <= 32u64
+{
+    let dst_off: u64 = offsets[dst];
+    let next_off: u64 = offsets[br + 1u64];
+    transition dst_off <= 320u64 && next_off <= 320u64 {
+        true -> {
+            let diff: i64 = (dst_off as i64) - (next_off as i64);
+            let disp: i32 = diff as i32;
+            let cur: FloatOp = ops[br];
+            ops[br] = FloatOp {
+                kind: cur.kind,
+                a: cur.a,
+                b: cur.b,
+                c: cur.c,
+                flag0: cur.flag0,
+                flag1: cur.flag1,
+                imm32: disp,
+                imm64: cur.imm64
+            };
+        },
+        _ -> {
+        }
+    }
+}
+
+machine emit_classify(
+    out: @mutable [u8],
+    pos: u64,
+    double: bool,
+    op: u8,
+    src: u8,
+    res: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && src < 16u8 && res < 16u8
+    ensures result.next_len <= out.length
+{
+    let restore: FloatOp = op_xfer(false, true, LEFT, res);
+    let sh_exp_l: u8 = match double {
+        true -> 1u8,
+        _ -> 33u8
+    };
+    let sh_exp_r: u8 = match double {
+        true -> 53u8,
+        _ -> 56u8
+    };
+    let exp_max: u32 = match double {
+        true -> 2047u32,
+        _ -> 255u32
+    };
+    let sh_mant: u8 = match double {
+        true -> 12u8,
+        _ -> 41u8
+    };
+    let sh_sign: u8 = match double {
+        true -> 63u8,
+        _ -> 31u8
+    };
+    mutable p: [FloatOp; 32];
+    p[0u64] = op_xfer(true, double, LEFT, src);
+    p[1u64] = restore;
+    p[2u64] = op_shift_gpr64(true, res, sh_exp_l);
+    p[3u64] = op_shift_gpr64(false, res, sh_exp_r);
+    p[4u64] = op_cmp_imm64(res, 0u32);
+    p[5u64] = op_jcc(ZERO_CC, 0i32);
+    p[6u64] = op_cmp_imm64(res, exp_max);
+    p[7u64] = op_jcc(ZERO_CC, 0i32);
+    p[8u64] = op_mov_imm64(res, classify_out_val(op, 2u64));
+    p[9u64] = op_jmp(0i32);
+    // subnormal = 10
+    p[10u64] = restore;
+    p[11u64] = op_shift_gpr64(true, res, sh_exp_l);
+    p[12u64] = op_test64(res);
+    p[13u64] = op_jcc(ZERO_CC, 0i32);
+    p[14u64] = op_mov_imm64(res, classify_out_val(op, 3u64));
+    p[15u64] = op_jmp(0i32);
+    // zero = 16
+    p[16u64] = op_mov_imm64(res, classify_out_val(op, 4u64));
+    p[17u64] = op_jmp(0i32);
+    // nonfinite = 18
+    p[18u64] = restore;
+    p[19u64] = op_shift_gpr64(true, res, sh_mant);
+    p[20u64] = op_test64(res);
+    p[21u64] = op_jcc(ZERO_CC, 0i32);
+    p[22u64] = op_mov_imm64(res, classify_out_val(op, 0u64));
+    p[23u64] = op_jmp(0i32);
+    // inf = 24, end = 25
+    p[24u64] = op_mov_imm64(res, classify_out_val(op, 1u64));
+    let count: u64 = match op == IFA_CLASSIFY {
+        true -> 32u64,
+        _ -> 25u64
+    };
+    p[25u64] = op_cmp_imm64(res, 0u32);
+    p[26u64] = op_jcc(ZERO_CC, 0i32);
+    p[27u64] = op_xfer(true, true, RIGHT, res);
+    p[28u64] = op_shr_xmm(double, false, LEFT, sh_sign);
+    p[29u64] = op_shl_xmm(true, LEFT, 32u8);
+    p[30u64] = op_or_xmm(LEFT, RIGHT);
+    p[31u64] = restore;
+    mutable offsets: [u64; 33];
+    offsets[0u64] = 0u64;
+    _ = fill_offsets_loop(@p[..], @mutable offsets, 0u64, count, 0u64);
+    patch_classify_branch(@mutable p, @offsets, 5u64, 10u64);
+    patch_classify_branch(@mutable p, @offsets, 7u64, 18u64);
+    patch_classify_branch(@mutable p, @offsets, 9u64, 25u64);
+    patch_classify_branch(@mutable p, @offsets, 13u64, 16u64);
+    patch_classify_branch(@mutable p, @offsets, 15u64, 25u64);
+    patch_classify_branch(@mutable p, @offsets, 17u64, 25u64);
+    patch_classify_branch(@mutable p, @offsets, 21u64, 24u64);
+    patch_classify_branch(@mutable p, @offsets, 23u64, 25u64);
+    transition op == IFA_CLASSIFY {
+        true -> {
+            patch_classify_branch(@mutable p, @offsets, 26u64, 32u64);
+            emit_ops_loop(out, pos, @p[..], 0u64, 32u64)
+        },
+        _ -> emit_ops_loop(out, pos, @p[..], 0u64, 25u64)
+    }
+}
+
+public machine encode_ieee_float_arithmetic(
+    is_binary32: bool,
+    op: u8,
+    param: u8,
+    reg0: u8,
+    reg1: u8,
+    reg2: u8,
+    res: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires reg0 < 16u8 && reg1 < 16u8 && reg2 < 16u8 && res < 16u8
+    ensures result.next_len <= out.length
+{
+    let double: bool = !is_binary32;
+    let mv_out: FloatOp = op_xfer(false, double, LEFT, res);
+    let sign_shift: u8 = match double {
+        true -> 63u8,
+        _ -> 31u8
+    };
+    transition {
+        op <= IFA_MAX -> {
+            let opc: u8 = ifa_bin_opc(op);
+            let seq: [FloatOp; 4] = [
+                op_xfer(true, double, LEFT, reg0),
+                op_xfer(true, double, RIGHT, reg1),
+                op_scalar(double, opc, LEFT, RIGHT),
+                mv_out
+            ];
+            emit_ops_loop(out, 0u64, @seq[..], 0u64, 4u64)
+        },
+        op == IFA_NEG -> {
+            let seq: [FloatOp; 5] = [
+                op_xfer(true, double, LEFT, reg0),
+                op_all_ones(RIGHT),
+                op_shl_xmm(double, RIGHT, sign_shift),
+                op_xor_xmm(double, LEFT, RIGHT),
+                mv_out
+            ];
+            emit_ops_loop(out, 0u64, @seq[..], 0u64, 5u64)
+        },
+        op == IFA_SQRT -> {
+            let seq: [FloatOp; 3] = [
+                op_xfer(true, double, LEFT, reg0),
+                op_scalar(double, 81u8, LEFT, LEFT),
+                mv_out
+            ];
+            emit_ops_loop(out, 0u64, @seq[..], 0u64, 3u64)
+        },
+        op == IFA_CVT_FMT -> {
+            let seq: [FloatOp; 3] = [
+                op_xfer(true, !double, LEFT, reg0),
+                op_scalar(!double, 90u8, LEFT, LEFT),
+                mv_out
+            ];
+            emit_ops_loop(out, 0u64, @seq[..], 0u64, 3u64)
+        },
+        op == IFA_MUL_ADD -> {
+            let seq: [FloatOp; 6] = [
+                op_xfer(true, double, LEFT, reg0),
+                op_xfer(true, double, RIGHT, reg1),
+                op_scalar(double, 89u8, LEFT, RIGHT),
+                op_xfer(true, double, ADDEND, reg2),
+                op_scalar(double, 88u8, LEFT, ADDEND),
+                mv_out
+            ];
+            emit_ops_loop(out, 0u64, @seq[..], 0u64, 6u64)
+        },
+        op == IFA_FMA -> {
+            let seq: [FloatOp; 5] = [
+                op_xfer(true, double, LEFT, reg0),
+                op_xfer(true, double, RIGHT, reg1),
+                op_xfer(true, double, ADDEND, reg2),
+                op_fma(double, LEFT, RIGHT, ADDEND),
+                mv_out
+            ];
+            emit_ops_loop(out, 0u64, @seq[..], 0u64, 5u64)
+        },
+        op >= IFA_DIR_ADD && op <= IFA_DIR_DIV -> {
+            transition param >= 1u8 && param <= 3u8 {
+                true -> {
+                    let opc: u8 = ifa_dir_opc(op);
+                    let head: [FloatOp; 2] = [
+                        op_xfer(true, double, LEFT, reg0),
+                        op_xfer(true, double, RIGHT, reg1)
+                    ];
+                    let r0: |sfe|::AppendResult = emit_ops_loop(out, 0u64, @head[..], 0u64, 2u64);
+                    transition !r0.ok {
+                        true -> r0,
+                        _ -> {
+                            let r1: |sfe|::AppendResult = emit_mxcsr_envelope(out, r0.next_len, param, op_scalar(double, opc, LEFT, RIGHT));
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> emit_float_op(out, r1.next_len, mv_out)
+                            }
+                        }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == IFA_DIR_SQRT -> {
+            transition param >= 1u8 && param <= 3u8 {
+                true -> {
+                    let r0: |sfe|::AppendResult = emit_float_op(out, 0u64, op_xfer(true, double, LEFT, reg0));
+                    transition !r0.ok {
+                        true -> r0,
+                        _ -> {
+                            let r1: |sfe|::AppendResult = emit_mxcsr_envelope(out, r0.next_len, param, op_scalar(double, 81u8, LEFT, LEFT));
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> emit_float_op(out, r1.next_len, mv_out)
+                            }
+                        }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == IFA_DIR_FMA -> {
+            transition param >= 1u8 && param <= 3u8 {
+                true -> {
+                    let head: [FloatOp; 3] = [
+                        op_xfer(true, double, LEFT, reg0),
+                        op_xfer(true, double, RIGHT, reg1),
+                        op_xfer(true, double, ADDEND, reg2)
+                    ];
+                    let r0: |sfe|::AppendResult = emit_ops_loop(out, 0u64, @head[..], 0u64, 3u64);
+                    transition !r0.ok {
+                        true -> r0,
+                        _ -> {
+                            let r1: |sfe|::AppendResult = emit_mxcsr_envelope(out, r0.next_len, param, op_fma(double, LEFT, RIGHT, ADDEND));
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> emit_float_op(out, r1.next_len, mv_out)
+                            }
+                        }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == IFA_CMP -> {
+            transition param <= CMP_REL_GE {
+                true -> {
+                    let swap: bool = param == CMP_REL_GT || param == CMP_REL_GE;
+                    let lhs: u8 = match swap {
+                        true -> reg1,
+                        _ -> reg0
+                    };
+                    let rhs: u8 = match swap {
+                        true -> reg0,
+                        _ -> reg1
+                    };
+                    let pred: u8 = ifa_cmp_pred(param);
+                    let seq: [FloatOp; 5] = [
+                        op_xfer(true, double, LEFT, lhs),
+                        op_xfer(true, double, RIGHT, rhs),
+                        op_cmp_scalar(double, pred, LEFT, RIGHT),
+                        op_shr_xmm(double, false, LEFT, sign_shift),
+                        mv_out
+                    ];
+                    emit_ops_loop(out, 0u64, @seq[..], 0u64, 5u64)
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op >= IFA_IS_NAN && op <= IFA_CLASSIFY -> emit_classify(out, 0u64, double, op, reg0, res),
+        op == IFA_FROM_INT -> {
+            transition param <= IC_U64 {
+                true -> {
+                    transition {
+                        param == IC_U64 -> emit_from_u64(out, 0u64, double, reg0, res),
+                        param == IC_I8 || param == IC_I16 || param == IC_U8 || param == IC_U16 -> {
+                            let shift: u8 = match param == IC_I8 || param == IC_U8 {
+                                true -> 24u8,
+                                _ -> 16u8
+                            };
+                            let arith: bool = param == IC_I8 || param == IC_I16;
+                            let head: [FloatOp; 4] = [
+                                op_xfer(true, false, LEFT, reg0),
+                                op_shl_xmm(false, LEFT, shift),
+                                op_shr_xmm(false, arith, LEFT, shift),
+                                op_cvt_dq2pd(LEFT, LEFT)
+                            ];
+                            let r0: |sfe|::AppendResult = emit_ops_loop(out, 0u64, @head[..], 0u64, 4u64);
+                            transition !r0.ok {
+                                true -> r0,
+                                _ -> {
+                                    let r1: |sfe|::AppendResult = match !double {
+                                        true -> emit_float_op(out, r0.next_len, op_scalar(true, 90u8, LEFT, LEFT)),
+                                        _ -> r0
+                                    };
+                                    transition !r1.ok {
+                                        true -> r1,
+                                        _ -> emit_float_op(out, r1.next_len, mv_out)
+                                    }
+                                }
+                            }
+                        },
+                        param == IC_U32 -> {
+                            let seq: [FloatOp; 3] = [
+                                op_mov32(res, reg0),
+                                op_int_to_float(double, true, LEFT, res),
+                                mv_out
+                            ];
+                            emit_ops_loop(out, 0u64, @seq[..], 0u64, 3u64)
+                        },
+                        _ -> {
+                            let wide_int: bool = param == IC_I64;
+                            let seq: [FloatOp; 2] = [op_int_to_float(double, wide_int, LEFT, reg0), mv_out];
+                            emit_ops_loop(out, 0u64, @seq[..], 0u64, 2u64)
+                        }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == IFA_TRUNC_TRAP -> {
+            transition param <= IC_U64 {
+                true -> emit_trapping_trunc(out, 0u64, double, param, reg0, res),
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == IFA_TRUNC_SAT -> {
+            transition param <= IC_U64 {
+                true -> {
+                    let r0: |sfe|::AppendResult = emit_float_op(out, 0u64, op_xfer(true, double, LEFT, reg0));
+                    transition !r0.ok {
+                        true -> r0,
+                        _ -> {
+                            let r1: |sfe|::AppendResult = match !double {
+                                true -> emit_float_op(out, r0.next_len, op_scalar(false, 90u8, LEFT, LEFT)),
+                                _ -> r0
+                            };
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> emit_trunc_landed(out, r1.next_len, param, res)
+                            }
+                        }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
