@@ -119,7 +119,8 @@ impl record_storage::Record for ExceededProvision {
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
         output.record(|output| {
-            self.resource.to_owned().write(output)?;
+            output.sequence(self.resource.len())?;
+            output.extend(self.resource.as_bytes())?;
             self.limit.write(output)?;
             self.requested.write(output)?;
             self.coordinate.write(output)
@@ -129,11 +130,13 @@ impl record_storage::Record for ExceededProvision {
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
         input.record(|input| {
-            let resource = String::read(input)?;
+            let resource_len = input.sequence::<u8>()?;
+            let resource = std::str::from_utf8(input.take(resource_len)?)
+                .map_err(|_| input.error("invalid UTF-8"))?;
             let limit = u64::read(input)?;
             let requested = u64::read(input)?;
             let coordinate = u64::read(input)?;
-            let form = CoverageForm::from_resource(&resource).ok_or_else(|| {
+            let form = CoverageForm::from_resource(resource).ok_or_else(|| {
                 input.error(format!("unknown retained provision resource `{resource}`"))
             })?;
             if form == CoverageForm::ProofIndexExpansionTerms {

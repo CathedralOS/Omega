@@ -1,0 +1,262 @@
+// Private resource provision codes, default limits, exceeded-provision records,
+// and retained-record consistency validation.
+// Mirrors `source-rust/foundation/diagnostics/provision.rs` 1:1.
+
+public const COV_NONE: u8 = 0u8;
+public const COV_MACHINE_HEADER: u8 = 1u8;
+public const COV_ENTRY_SIGNATURE: u8 = 2u8;
+public const COV_STATE_SIGNATURE: u8 = 3u8;
+public const COV_STATEMENT_FORM: u8 = 4u8;
+public const COV_CALL_FORM: u8 = 5u8;
+public const COV_EXPRESSION_FORM: u8 = 6u8;
+public const COV_TRANSITION_FORM: u8 = 7u8;
+public const COV_PROOF_GOAL_FORM: u8 = 8u8;
+public const COV_PROOF_GOAL_STEPS: u8 = 9u8;
+public const COV_PROOF_INDEX_EXPANSION_TERMS: u8 = 10u8;
+
+public data ExceededProvision [copy] {
+    form: u8;
+    limit: u64;
+    requested: u64;
+    coordinate: u64;
+}
+
+public data TextWriteResult [copy] {
+    ok: bool;
+    next_pos: u64;
+}
+
+machine bytes_eq_slice(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> cmp(a, b, 0),
+        _ -> false
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length && i <= a.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> cmp(a, b, i + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine copy_bytes(
+    src: @[u8],
+    out: @mutable [u8],
+    pos: u64
+) -> TextWriteResult
+    terminates?
+{
+    loop_copy(src, 0, out, pos)
+
+    machine loop_copy(
+        src: @[u8],
+        i: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> TextWriteResult
+        requires i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true ->
+                match pos < out.length {
+                    true -> {
+                        out[pos] = src[i];
+                        loop_copy(src, i + 1, out, pos + 1)
+                    },
+                    _ -> TextWriteResult { ok: false, next_pos: pos }
+                },
+            _ -> TextWriteResult { ok: true, next_pos: pos }
+        }
+    }
+}
+
+public machine coverage_form_from_resource(
+    resource: @[u8]
+) -> u8
+    terminates?
+{
+    let r1: [u8; 24] = "coverage_machine_headers";
+    let r2: [u8; 25] = "coverage_entry_signatures";
+    let r3: [u8; 25] = "coverage_state_signatures";
+    let r4: [u8; 24] = "coverage_statement_forms";
+    let r5: [u8; 19] = "coverage_call_forms";
+    let r6: [u8; 25] = "coverage_expression_forms";
+    let r7: [u8; 25] = "coverage_transition_forms";
+    let r8: [u8; 25] = "coverage_proof_goal_forms";
+    let r9: [u8; 23] = "proof_search_goal_steps";
+    let r10: [u8; 27] = "proof_index_expansion_terms";
+
+    match bytes_eq_slice(resource, @r1[..]) {
+        true -> COV_MACHINE_HEADER,
+        _ ->
+            match bytes_eq_slice(resource, @r2[..]) {
+                true -> COV_ENTRY_SIGNATURE,
+                _ ->
+                    match bytes_eq_slice(resource, @r3[..]) {
+                        true -> COV_STATE_SIGNATURE,
+                        _ ->
+                            match bytes_eq_slice(resource, @r4[..]) {
+                                true -> COV_STATEMENT_FORM,
+                                _ ->
+                                    match bytes_eq_slice(resource, @r5[..]) {
+                                        true -> COV_CALL_FORM,
+                                        _ ->
+                                            match bytes_eq_slice(resource, @r6[..]) {
+                                                true -> COV_EXPRESSION_FORM,
+                                                _ ->
+                                                    match bytes_eq_slice(resource, @r7[..]) {
+                                                        true -> COV_TRANSITION_FORM,
+                                                        _ ->
+                                                            match bytes_eq_slice(resource, @r8[..]) {
+                                                                true -> COV_PROOF_GOAL_FORM,
+                                                                _ ->
+                                                                    match bytes_eq_slice(resource, @r9[..]) {
+                                                                        true -> COV_PROOF_GOAL_STEPS,
+                                                                        _ ->
+                                                                            match bytes_eq_slice(resource, @r10[..]) {
+                                                                                true -> COV_PROOF_INDEX_EXPANSION_TERMS,
+                                                                                _ -> COV_NONE
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine coverage_form_write_resource(
+    form: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> TextWriteResult
+    terminates?
+{
+    let r1: [u8; 24] = "coverage_machine_headers";
+    let r2: [u8; 25] = "coverage_entry_signatures";
+    let r3: [u8; 25] = "coverage_state_signatures";
+    let r4: [u8; 24] = "coverage_statement_forms";
+    let r5: [u8; 19] = "coverage_call_forms";
+    let r6: [u8; 25] = "coverage_expression_forms";
+    let r7: [u8; 25] = "coverage_transition_forms";
+    let r8: [u8; 25] = "coverage_proof_goal_forms";
+    let r9: [u8; 23] = "proof_search_goal_steps";
+    let r10: [u8; 27] = "proof_index_expansion_terms";
+
+    match form {
+        1u8 -> copy_bytes(@r1[..], out, pos),
+        2u8 -> copy_bytes(@r2[..], out, pos),
+        3u8 -> copy_bytes(@r3[..], out, pos),
+        4u8 -> copy_bytes(@r4[..], out, pos),
+        5u8 -> copy_bytes(@r5[..], out, pos),
+        6u8 -> copy_bytes(@r6[..], out, pos),
+        7u8 -> copy_bytes(@r7[..], out, pos),
+        8u8 -> copy_bytes(@r8[..], out, pos),
+        9u8 -> copy_bytes(@r9[..], out, pos),
+        10u8 -> copy_bytes(@r10[..], out, pos),
+        _ -> TextWriteResult { ok: false, next_pos: pos }
+    }
+}
+
+// Specified scalar-resource code (`wiki/spec/build/compiler_request.md`).
+public machine coverage_form_code(
+    form: u8
+) -> u16 {
+    match form {
+        1u8 -> 17u16,
+        2u8 -> 18u16,
+        3u8 -> 19u16,
+        4u8 -> 20u16,
+        5u8 -> 21u16,
+        6u8 -> 22u16,
+        7u8 -> 23u16,
+        8u8 -> 36u16,
+        9u8 -> 37u16,
+        10u8 -> 38u16,
+        _ -> 0u16
+    }
+}
+
+public machine coverage_form_limit(
+    form: u8
+) -> u64 {
+    match form {
+        9u8 -> 100000u64,
+        10u8 -> 64u64,
+        _ -> 0u64
+    }
+}
+
+public machine provision_requested_at(
+    form: u8,
+    coordinate: u64,
+    limit: u64,
+    requested: u64
+) -> ExceededProvision {
+    ExceededProvision {
+        form: form,
+        limit: limit,
+        requested: requested,
+        coordinate: coordinate
+    }
+}
+
+public machine provision_exceeded_at(
+    form: u8,
+    coordinate: u64,
+    limit: u64
+) -> ExceededProvision {
+    let req: u64 = match limit < 18446744073709551615u64 {
+        true -> limit + 1,
+        _ -> 18446744073709551615u64
+    };
+    provision_requested_at(form, coordinate, limit, req)
+}
+
+public machine provision_exceeded(
+    form: u8,
+    coordinate: u64
+) -> ExceededProvision {
+    provision_exceeded_at(form, coordinate, coverage_form_limit(form))
+}
+
+// Validate retained-record consistency (`provision.rs::ExceededProvision::read`).
+public machine provision_validate_retained(
+    p: ExceededProvision
+) -> bool {
+    match p.form >= 1u8 && p.form <= 10u8 {
+        true ->
+            match p.form == COV_PROOF_INDEX_EXPANSION_TERMS {
+                true -> p.limit > 0 && (p.requested > p.limit || p.requested == 18446744073709551615u64),
+                _ -> {
+                    let expected_req: u64 = match p.limit < 18446744073709551615u64 {
+                        true -> p.limit + 1,
+                        _ -> 18446744073709551615u64
+                    };
+                    p.limit <= coverage_form_limit(p.form) && p.requested == expected_req
+                }
+            },
+        _ -> false
+    }
+}

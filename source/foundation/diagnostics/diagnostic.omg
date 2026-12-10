@@ -1,0 +1,156 @@
+// Flat zero-heap `Diagnostic`, `DiagnosticStage`, `BuildDiagnosticContext`,
+// and `ResolvedSourceLocation` metadata over caller-owned text pools.
+// Mirrors `source-rust/foundation/diagnostics/diagnostic.rs` 1:1.
+
+use {omega_source_text}/source_text.omg as st;
+use provision.omg as prov;
+use refusal_kind.omg as rk;
+
+public const SEVERITY_ERROR: u8 = 0u8;
+public const SEVERITY_WARNING: u8 = 1u8;
+public const SEVERITY_NOTE: u8 = 2u8;
+
+public const STAGE_NONE: u8 = 0u8;
+public const STAGE_LEXING: u8 = 1u8;
+public const STAGE_PARSING: u8 = 2u8;
+public const STAGE_RESOLUTION: u8 = 3u8;
+public const STAGE_TYPING: u8 = 4u8;
+public const STAGE_PREPARATION: u8 = 5u8;
+public const STAGE_LOWERING: u8 = 6u8;
+public const STAGE_CHECKING: u8 = 7u8;
+
+public const BUILD_CTX_NONE: u8 = 0u8;
+public const BUILD_CTX_PREPARING_DEPENDENCY: u8 = 1u8;
+public const BUILD_CTX_RESUMING_BUILD: u8 = 2u8;
+public const BUILD_CTX_RUNNING_REGISTERED_TESTS: u8 = 3u8;
+
+public data ResolvedLocation [copy] {
+    has_package: bool;
+    package_span: |st|::Span;
+    path_span: |st|::Span;
+    line: u32;
+    column: u32;
+}
+
+public data Diagnostic [copy] {
+    severity: u8;
+    message_span: |st|::Span;
+    refusal_kind: |rk|::RefusalKind;
+    stage: u8;
+    build_context: u8;
+    has_provision: bool;
+    provision: |prov|::ExceededProvision;
+    has_source_span: bool;
+    source_span: |st|::SourceSpan;
+    has_resolved_location: bool;
+    resolved_location: ResolvedLocation;
+}
+
+public machine diagnostic_error(
+    message_span: |st|::Span
+) -> Diagnostic {
+    Diagnostic {
+        severity: SEVERITY_ERROR,
+        message_span: message_span,
+        refusal_kind: |rk|::refusal_kind_none(),
+        stage: STAGE_NONE,
+        build_context: BUILD_CTX_NONE,
+        has_provision: false,
+        provision: |prov|::provision_requested_at(|prov|::COV_NONE, 0, 0, 0),
+        has_source_span: false,
+        source_span: |st|::source_span_new(|st|::source_id_new(0), |st|::span_new(0, 0)),
+        has_resolved_location: false,
+        resolved_location: ResolvedLocation {
+            has_package: false,
+            package_span: |st|::span_new(0, 0),
+            path_span: |st|::span_new(0, 0),
+            line: 0u32,
+            column: 0u32
+        }
+    }
+}
+
+public machine diagnostic_warning(
+    message_span: |st|::Span
+) -> Diagnostic {
+    mutable d: Diagnostic = diagnostic_error(message_span);
+    d.severity = SEVERITY_WARNING;
+    d
+}
+
+public machine diagnostic_note(
+    message_span: |st|::Span
+) -> Diagnostic {
+    mutable d: Diagnostic = diagnostic_error(message_span);
+    d.severity = SEVERITY_NOTE;
+    d
+}
+
+public machine diagnostic_incomplete(
+    message_span: |st|::Span,
+    provision: |prov|::ExceededProvision
+) -> Diagnostic {
+    mutable d: Diagnostic = diagnostic_error(message_span);
+    d.has_provision = true;
+    d.provision = provision;
+    d
+}
+
+public machine diagnostic_with_refusal_kind(
+    diag: Diagnostic,
+    kind: |rk|::RefusalKind
+) -> Diagnostic {
+    mutable d: Diagnostic = diag;
+    d.refusal_kind = kind;
+    d
+}
+
+public machine diagnostic_with_source_span(
+    diag: Diagnostic,
+    span: |st|::SourceSpan
+) -> Diagnostic {
+    mutable d: Diagnostic = diag;
+    d.has_source_span = true;
+    d.source_span = span;
+    d
+}
+
+public machine diagnostic_with_resolved_location(
+    diag: Diagnostic,
+    loc: ResolvedLocation
+) -> Diagnostic {
+    mutable d: Diagnostic = diag;
+    d.has_resolved_location = true;
+    d.resolved_location = loc;
+    d
+}
+
+public machine diagnostic_with_build_context(
+    diag: Diagnostic,
+    ctx: u8
+) -> Diagnostic {
+    mutable d: Diagnostic = diag;
+    d.build_context = ctx;
+    d
+}
+
+public machine diagnostic_attribute_stage(
+    diag: Diagnostic,
+    stage: u8
+) -> Diagnostic {
+    mutable d: Diagnostic = diag;
+    match d.stage == STAGE_NONE {
+        true -> {
+            d.stage = stage;
+        },
+        _ -> {
+        }
+    };
+    d
+}
+
+public machine diagnostic_is_error(
+    diag: Diagnostic
+) -> bool {
+    diag.severity == SEVERITY_ERROR
+}

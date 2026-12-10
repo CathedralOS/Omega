@@ -1552,6 +1552,7 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     ("source/foundation/source-text", "omega_source_text"),
     ("source/foundation/wire", "wire"),
     ("source/foundation/record-storage", "omega_record_storage"),
+    ("source/foundation/diagnostics", "omega_diagnostics"),
 ];
 
 fn parse_omega_use_package(line: &str) -> Option<&str> {
