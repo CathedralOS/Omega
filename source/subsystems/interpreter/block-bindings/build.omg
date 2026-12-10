@@ -1,0 +1,8 @@
+use block_bindings_test.omg as bbtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_block_bindings" };
+    _ = builder.tests.group::<|bbtest|::BlockBindingsTests::run>();
+}

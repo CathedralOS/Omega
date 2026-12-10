@@ -1,0 +1,218 @@
+// 1:1 Omega port of arrival membership cast presentation and borrowed argument
+// source checks from `source-rust/subsystems/interpreter/instructions/terminators/block_bindings/block_bindings.rs`.
+
+public const MULT_UNRESTRICTED: u64 = 0u64;
+public const MULT_AFFINE: u64 = 1u64;
+public const MULT_LINEAR: u64 = 2u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+public data QualificationChangeRow [copy] {
+    machine_id: u64;
+    edge_id: u64;
+    arg_ordinal: u64;
+    source_place: u64;
+    dest_place: u64;
+}
+
+public data ChangeCatalog [copy] {
+    len: u64;
+    rows: [QualificationChangeRow; 8];
+}
+
+public data ArrivalMembershipResult [copy] {
+    ok: bool;
+    cast_applied: bool;
+    membership_mask: u64;
+}
+
+machine key_less(
+    row: QualificationChangeRow,
+    machine_id: u64,
+    edge_id: u64,
+    arg_ordinal: u64
+) -> bool {
+    transition (row.machine_id != machine_id) {
+        true -> {
+            row.machine_id < machine_id
+        },
+        false -> {
+            transition (row.edge_id != edge_id) {
+                true -> {
+                    row.edge_id < edge_id
+                },
+                false -> {
+                    row.arg_ordinal < arg_ordinal
+                }
+            }
+        }
+    }
+}
+
+machine key_eq(
+    row: QualificationChangeRow,
+    machine_id: u64,
+    edge_id: u64,
+    arg_ordinal: u64
+) -> bool {
+    row.machine_id == machine_id && row.edge_id == edge_id && row.arg_ordinal == arg_ordinal
+}
+
+machine partition_point_changes(
+    catalog: ChangeCatalog,
+    machine_id: u64,
+    edge_id: u64,
+    arg_ordinal: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires catalog.len <= 8u64
+    requires lo <= 8u64
+    requires hi <= 8u64
+    requires fuel <= 8u64
+    terminates by fuel
+{
+    transition (fuel == 0u64 || lo >= hi) {
+        true -> lo,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            transition (mid >= 8u64) {
+                true -> lo,
+                false -> {
+                    transition (key_less(catalog.rows[mid], machine_id, edge_id, arg_ordinal)) {
+                        true -> partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, mid + 1u64, hi, fuel - 1u64),
+                        false -> partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, lo, mid, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= a
+    ensures result <= b
+{
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+// Mirrors `present_arrival_memberships` binary search over canonical qualification changes.
+public machine present_arrival_memberships(
+    catalog: ChangeCatalog,
+    machine_id: u64,
+    edge_id: u64,
+    arg_ordinal: u64,
+    arg_place: u64,
+    arg_path_len: u64,
+    param_place: u64,
+    value_mask: u64,
+    param_mask: u64
+) -> ArrivalMembershipResult
+    requires catalog.len <= 8u64
+{
+    let raw_at: u64 = partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, 0u64, catalog.len, 8u64);
+    let at: u64 = min_u64(raw_at, 8u64);
+    transition (at >= catalog.len || at >= 8u64) {
+        true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
+        false -> {
+            let row: QualificationChangeRow = catalog.rows[at];
+            transition (!key_eq(row, machine_id, edge_id, arg_ordinal)) {
+                true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
+                false -> {
+                    let next_idx: u64 = at + 1u64;
+                    let has_dup: bool = check_duplicate_key(catalog, next_idx, machine_id, edge_id, arg_ordinal);
+                    let invalid: bool = has_dup || row.source_place != arg_place || row.dest_place != param_place || arg_path_len != 0u64;
+                    transition (invalid) {
+                        true -> ArrivalMembershipResult { ok: false, cast_applied: false, membership_mask: 0u64 },
+                        false -> ArrivalMembershipResult { ok: true, cast_applied: true, membership_mask: param_mask }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_duplicate_key(
+    catalog: ChangeCatalog,
+    next_idx: u64,
+    machine_id: u64,
+    edge_id: u64,
+    arg_ordinal: u64
+) -> bool
+    requires catalog.len <= 8u64
+{
+    transition (next_idx >= catalog.len || next_idx >= 8u64) {
+        true -> false,
+        false -> key_eq(catalog.rows[next_idx], machine_id, edge_id, arg_ordinal)
+    }
+}
+
+public machine access_covers(
+    source_access: u64,
+    requested: u64
+) -> bool {
+    transition (source_access == requested) {
+        true -> true,
+        false -> {
+            transition (source_access == ACCESS_OWNED) {
+                true -> true,
+                false -> {
+                    source_access == ACCESS_MUTABLE && (requested == ACCESS_SHARED || requested == ACCESS_WRITE_ONLY)
+                }
+            }
+        }
+    }
+}
+
+machine check_block_source_ok(
+    is_block_source: bool,
+    source_access: u64,
+    source_multiplicity: u64,
+    requested_access: u64
+) -> bool {
+    transition (is_block_source) {
+        true -> {
+            access_covers(source_access, requested_access) && (source_access == ACCESS_OWNED || source_multiplicity == MULT_UNRESTRICTED)
+        },
+        false -> {
+            source_access == ACCESS_OWNED
+        }
+    }
+}
+
+// Mirrors `borrowed_argument_source` single-lookup multiplicity and coverage check.
+public machine borrowed_argument_source_check(
+    is_block_source: bool,
+    source_access: u64,
+    source_multiplicity: u64,
+    requested_access: u64,
+    has_frontier_at_place: bool,
+    carrier_access_valid: bool,
+    carrier_access: u64
+) -> bool {
+    let block_ok: bool = check_block_source_ok(is_block_source, source_access, source_multiplicity, requested_access);
+    transition (!block_ok) {
+        true -> false,
+        false -> {
+            transition (source_multiplicity == MULT_UNRESTRICTED) {
+                true -> {
+                    !has_frontier_at_place
+                },
+                false -> {
+                    carrier_access_valid && access_covers(carrier_access, requested_access)
+                }
+            }
+        }
+    }
+}
