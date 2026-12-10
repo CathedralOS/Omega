@@ -36,8 +36,8 @@ pub(crate) fn print(model: &TokenModel<'_>, rules: &FormatRules) -> String {
 enum BlockKind {
     File,
     MachineBody,
-    DeclBody,
-    AsmBody,
+    DeclarationBody,
+    AssemblyBody,
 }
 
 struct Printer<'a> {
@@ -206,46 +206,47 @@ impl<'a> Printer<'a> {
 
     fn format_block_items(
         &mut self,
-        first_token_index: usize,
-        end_token_index: usize,
+        block_start_index: usize,
+        block_end_index: usize,
         indent: usize,
         block_kind: BlockKind,
     ) {
         match block_kind {
-            BlockKind::AsmBody => {
-                self.format_asm_body(first_token_index, end_token_index, indent);
+            BlockKind::AssemblyBody => {
+                self.format_assembly_body(block_start_index, block_end_index, indent);
                 return;
             }
-            BlockKind::File | BlockKind::MachineBody | BlockKind::DeclBody => {}
+            BlockKind::File | BlockKind::MachineBody | BlockKind::DeclarationBody => {}
         }
 
-        let mut item_start_index = first_token_index;
+        let mut item_start_index = block_start_index;
         let mut is_first_item = true;
-        while item_start_index < end_token_index {
+        while item_start_index < block_end_index {
             self.emit_leading_comments_and_blank_lines(item_start_index, indent, !is_first_item);
             is_first_item = false;
 
-            if self.is_use_item(item_start_index, end_token_index) {
-                item_start_index = self.format_use_item(item_start_index, end_token_index, indent);
+            if self.is_use_item(item_start_index, block_end_index) {
+                item_start_index = self.format_use_item(item_start_index, block_end_index, indent);
             } else if let Some(machine_keyword_index) =
-                self.detect_machine_decl(item_start_index, end_token_index)
+                self.find_machine_declaration_keyword(item_start_index, block_end_index)
             {
-                item_start_index = self.format_machine_decl(
+                item_start_index = self.format_machine_declaration(
                     item_start_index,
                     machine_keyword_index,
-                    end_token_index,
+                    block_end_index,
                     indent,
                 );
-            } else if self.is_transition_or_match(item_start_index, end_token_index) {
+            } else if self.is_transition_or_match(item_start_index, block_end_index) {
                 item_start_index =
-                    self.format_transition_stmt(item_start_index, end_token_index, indent);
-            } else if self.is_asm_stmt(item_start_index, end_token_index) {
-                item_start_index = self.format_asm_stmt(item_start_index, end_token_index, indent);
-            } else if self.is_decl_with_block(item_start_index, end_token_index) {
+                    self.format_transition_statement(item_start_index, block_end_index, indent);
+            } else if self.is_assembly_statement(item_start_index, block_end_index) {
                 item_start_index =
-                    self.format_decl_block_item(item_start_index, end_token_index, indent);
+                    self.format_assembly_statement(item_start_index, block_end_index, indent);
+            } else if self.is_declaration_with_block(item_start_index, block_end_index) {
+                item_start_index =
+                    self.format_declaration_block_item(item_start_index, block_end_index, indent);
             } else {
-                item_start_index = self.format_statement(item_start_index, end_token_index, indent);
+                item_start_index = self.format_statement(item_start_index, block_end_index, indent);
             }
         }
     }
@@ -373,7 +374,7 @@ impl<'a> Printer<'a> {
 
     // --- `machine` declarations ---------------------------------------------
 
-    fn detect_machine_decl(
+    fn find_machine_declaration_keyword(
         &self,
         declaration_start_index: usize,
         end_token_index: usize,
@@ -404,7 +405,7 @@ impl<'a> Printer<'a> {
         None
     }
 
-    fn format_machine_decl(
+    fn format_machine_declaration(
         &mut self,
         declaration_start_index: usize,
         machine_keyword_index: usize,
@@ -595,7 +596,7 @@ impl<'a> Printer<'a> {
                 self.push_newline();
 
                 let body_kind = if is_asm_machine {
-                    BlockKind::AsmBody
+                    BlockKind::AssemblyBody
                 } else {
                     BlockKind::MachineBody
                 };
@@ -803,7 +804,7 @@ impl<'a> Printer<'a> {
             )
     }
 
-    fn format_transition_stmt(&mut self, start: usize, end: usize, indent: usize) -> usize {
+    fn format_transition_statement(&mut self, start: usize, end: usize, indent: usize) -> usize {
         self.start_line(indent);
         let after_expression_index = self.format_transition_expr(start, end, indent);
         if after_expression_index < end
@@ -1031,7 +1032,7 @@ impl<'a> Printer<'a> {
 
     // --- `asm` blocks -------------------------------------------------------
 
-    fn is_asm_stmt(&self, token_index: usize, end_token_index: usize) -> bool {
+    fn is_assembly_statement(&self, token_index: usize, end_token_index: usize) -> bool {
         token_index < end_token_index
             && self.is_ident(token_index, "asm")
             && self
@@ -1039,7 +1040,7 @@ impl<'a> Printer<'a> {
                 .is_some()
     }
 
-    fn format_asm_stmt(
+    fn format_assembly_statement(
         &mut self,
         start_token_index: usize,
         end_token_index: usize,
@@ -1083,7 +1084,7 @@ impl<'a> Printer<'a> {
             self.emit_token_text(open_brace_index);
             self.emit_trailing_comment(open_brace_index);
             self.push_newline();
-            self.format_asm_body(
+            self.format_assembly_body(
                 open_brace_index + 1,
                 close_brace_index,
                 indent + self.rules.indent_width,
@@ -1124,7 +1125,12 @@ impl<'a> Printer<'a> {
         after_statement_index
     }
 
-    fn format_asm_body(&mut self, start_token_index: usize, end_token_index: usize, indent: usize) {
+    fn format_assembly_body(
+        &mut self,
+        start_token_index: usize,
+        end_token_index: usize,
+        indent: usize,
+    ) {
         let mut token_index = start_token_index;
         let mut is_first_instruction = true;
         while token_index < end_token_index {
@@ -1146,7 +1152,11 @@ impl<'a> Printer<'a> {
 
     // --- `data` / `trait` / `satisfies` / `domain` / `state` / `namespace` --
 
-    fn is_decl_with_block(&self, declaration_start_index: usize, end_token_index: usize) -> bool {
+    fn is_declaration_with_block(
+        &self,
+        declaration_start_index: usize,
+        end_token_index: usize,
+    ) -> bool {
         let mut keyword_index = declaration_start_index;
         if keyword_index < end_token_index
             && self.tokens[keyword_index].kind == TokenKind::Keyword(KeywordKind::Public)
@@ -1203,7 +1213,7 @@ impl<'a> Printer<'a> {
         false
     }
 
-    fn format_decl_block_item(
+    fn format_declaration_block_item(
         &mut self,
         declaration_start_index: usize,
         end_token_index: usize,
@@ -1298,7 +1308,7 @@ impl<'a> Printer<'a> {
                 open_brace_index + 1,
                 close_brace_index,
                 indent + self.rules.indent_width,
-                BlockKind::DeclBody,
+                BlockKind::DeclarationBody,
             );
         }
         self.emit_leading_comments_and_blank_lines(
@@ -1371,9 +1381,9 @@ impl<'a> Printer<'a> {
                 }
                 if token_index > start_token_index
                     && (self
-                        .detect_machine_decl(token_index, end_token_index)
+                        .find_machine_declaration_keyword(token_index, end_token_index)
                         .is_some()
-                        || self.is_decl_with_block(token_index, end_token_index))
+                        || self.is_declaration_with_block(token_index, end_token_index))
                 {
                     return (token_index, None);
                 }
