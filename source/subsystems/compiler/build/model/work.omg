@@ -1,0 +1,157 @@
+// Bind the Psi work meter to the account that pays for one Build evaluation.
+// Mirrors `source-rust/subsystems/compiler/build/model/work.rs` 1:1.
+
+use contracts.omg as c;
+use accounting.omg as acc;
+
+public const WORK_METER_OK: u8 = 0u8;
+public const WORK_METER_ERR_QUANTUM_ZERO: u8 = 1u8;
+public const WORK_METER_ERR_MEASUREMENT_MISMATCH: u8 = 2u8;
+public const WORK_METER_ERR_OVERFLOW: u8 = 3u8;
+public const WORK_METER_ERR_EXHAUSTED: u8 = 4u8;
+
+public data EvaluationWorkMeter [copy] {
+    sponsored: bool;
+    invocation_id: u64;
+    has_quantum: bool;
+    quantum: u64;
+    pending_units: u64;
+    total_units: u64;
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> |acc|::CheckedU64 {
+    match b <= |acc|::U64_MAX - a {
+        true -> |acc|::CheckedU64 { ok: true, value: a + b },
+        _ -> |acc|::CheckedU64 { ok: false, value: 0u64 }
+    }
+}
+
+// Mirrors `sponsored_meter(account, quantum)`: verifies the account's work schedule matches
+// the current Terminal Psi work schedule before binding payment.
+public machine sponsored_meter(
+    inv: @|acc|::EvaluationInvocationAccount,
+    has_quantum: bool,
+    quantum: u64,
+    out: @mutable EvaluationWorkMeter
+) -> u8 {
+    match inv.measurement.work_schedule != |c|::CURRENT_WORK_SCHEDULE_MARKER {
+        true -> WORK_METER_ERR_MEASUREMENT_MISMATCH,
+        _ ->
+            match has_quantum && quantum == 0u64 {
+                true -> WORK_METER_ERR_QUANTUM_ZERO,
+                _ -> {
+                    out.sponsored = true;
+                    out.invocation_id = inv.invocation_id;
+                    out.has_quantum = has_quantum;
+                    out.quantum = quantum;
+                    out.pending_units = 0u64;
+                    out.total_units = 0u64;
+                    WORK_METER_OK
+                }
+            }
+    }
+}
+
+// Mirrors `unsponsored_meter(quantum)`: records work without charging a sponsor account.
+public machine unsponsored_meter(
+    has_quantum: bool,
+    quantum: u64
+) -> EvaluationWorkMeter {
+    EvaluationWorkMeter {
+        sponsored: false,
+        invocation_id: 0u64,
+        has_quantum: has_quantum,
+        quantum: quantum,
+        pending_units: 0u64,
+        total_units: 0u64
+    }
+}
+
+public machine meter_is_sponsored(
+    meter: @EvaluationWorkMeter
+) -> bool {
+    meter.sponsored
+}
+
+// Flushes any buffered work units into the bound sponsor/invocation account.
+public machine meter_flush_sponsored(
+    meter: @mutable EvaluationWorkMeter,
+    sponsor: @mutable |acc|::BuildEvaluationSponsor,
+    inv: @mutable |acc|::EvaluationInvocationAccount
+) -> u8 {
+    match meter.pending_units == 0u64 || !meter.sponsored {
+        true -> WORK_METER_OK,
+        _ -> {
+            let res: |acc|::AccountingResult = |acc|::invocation_charge_work(sponsor, inv, meter.pending_units);
+            match res.error {
+                0u8 -> {
+                    meter.pending_units = 0u64;
+                    WORK_METER_OK
+                },
+                5u8 -> WORK_METER_ERR_OVERFLOW,
+                _ -> WORK_METER_ERR_EXHAUSTED
+            }
+        }
+    }
+}
+
+// Charges `units` through the meter: if `has_quantum`, buffers until reaching `quantum`
+// before paying the sponsor/invocation account; otherwise pays immediately.
+public machine meter_charge_sponsored(
+    meter: @mutable EvaluationWorkMeter,
+    sponsor: @mutable |acc|::BuildEvaluationSponsor,
+    inv: @mutable |acc|::EvaluationInvocationAccount,
+    units: u64
+) -> u8 {
+    let next_total: |acc|::CheckedU64 = checked_add_u64(meter.total_units, units);
+    let next_pending: |acc|::CheckedU64 = checked_add_u64(meter.pending_units, units);
+    match next_total.ok && next_pending.ok {
+        false -> WORK_METER_ERR_OVERFLOW,
+        true ->
+            match !meter.sponsored {
+                true -> {
+                    meter.total_units = next_total.value;
+                    WORK_METER_OK
+                },
+                _ -> {
+                    let should_pay: bool = !meter.has_quantum || next_pending.value >= meter.quantum;
+                    match should_pay {
+                        true -> {
+                            let res: |acc|::AccountingResult = |acc|::invocation_charge_work(sponsor, inv, next_pending.value);
+                            match res.error {
+                                0u8 -> {
+                                    meter.pending_units = 0u64;
+                                    meter.total_units = next_total.value;
+                                    WORK_METER_OK
+                                },
+                                5u8 -> WORK_METER_ERR_OVERFLOW,
+                                _ -> WORK_METER_ERR_EXHAUSTED
+                            }
+                        },
+                        _ -> {
+                            meter.pending_units = next_pending.value;
+                            meter.total_units = next_total.value;
+                            WORK_METER_OK
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine meter_charge_unsponsored(
+    meter: @mutable EvaluationWorkMeter,
+    units: u64
+) -> u8 {
+    let next_total: |acc|::CheckedU64 = checked_add_u64(meter.total_units, units);
+    match next_total.ok {
+        true -> {
+            meter.total_units = next_total.value;
+            WORK_METER_OK
+        },
+        _ -> WORK_METER_ERR_OVERFLOW
+    }
+}

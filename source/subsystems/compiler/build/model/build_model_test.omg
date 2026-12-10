@@ -9,6 +9,7 @@ use receipts.omg as rec;
 use values.omg as val;
 use admission.omg as adm;
 use behavior_exclusions.omg as be;
+use work.omg as wk;
 
 public data BuildModelTestBufs {
     sponsor_a: |acc|::BuildEvaluationSponsor;
@@ -518,4 +519,47 @@ public machine test_behavior_exclusions_author_to_published_conversion(
     require_true(|be|::published_exclusion_eq(@published[2u64], @same_svc));
     require_true(!|be|::published_exclusion_kind_eq(@published[0u64], @published[1u64]));
     require_true(!|be|::published_exclusion_kind_eq(@published[1u64], @published[2u64]));
+}
+
+public machine test_sponsored_and_unsponsored_work_meters(
+    bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap
+    terminates?
+{
+    let lim: |c|::BuildEvaluationSponsorLimits = make_limits(20u64, 64u64, 64u64, 64u64, 64u64, 64u64);
+    require_true(|acc|::sponsor_new(10u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
+    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 11u64, |c|::measurement_current(), 12u64, @mutable bufs.inv_a) == |c|::ACC_OK);
+
+    // Mismatched work schedule is refused before binding a meter.
+    mutable bad_inv: |acc|::EvaluationInvocationAccount = bufs.inv_a;
+    bad_inv.measurement.work_schedule = 99u32;
+    mutable meter: |wk|::EvaluationWorkMeter = |wk|::unsponsored_meter(false, 0u64);
+    require_true(|wk|::sponsored_meter(@bad_inv, false, 0u64, @mutable meter) == |wk|::WORK_METER_ERR_MEASUREMENT_MISMATCH);
+    require_true(|wk|::sponsored_meter(@bufs.inv_a, true, 0u64, @mutable meter) == |wk|::WORK_METER_ERR_QUANTUM_ZERO);
+
+    // Sponsored meter with quantum = 5 buffers < 5 units and pays on crossing quantum + flush.
+    require_true(|wk|::sponsored_meter(@bufs.inv_a, true, 5u64, @mutable meter) == |wk|::WORK_METER_OK);
+    require_true(|wk|::meter_is_sponsored(@meter));
+    require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_a, 3u64) == |wk|::WORK_METER_OK);
+    require_true(meter.pending_units == 3u64 && bufs.inv_a.work_units == 0u64);
+    require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_a, 4u64) == |wk|::WORK_METER_OK);
+    require_true(meter.pending_units == 0u64 && bufs.inv_a.work_units == 7u64 && bufs.sponsor_a.work_units == 7u64);
+
+    // Remaining buffered 2 units pay on explicit flush.
+    require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_a, 2u64) == |wk|::WORK_METER_OK);
+    require_true(meter.pending_units == 2u64 && bufs.inv_a.work_units == 7u64);
+    require_true(|wk|::meter_flush_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_a) == |wk|::WORK_METER_OK);
+    require_true(meter.pending_units == 0u64 && bufs.inv_a.work_units == 9u64 && meter.total_units == 9u64);
+
+    // Exceeding invocation work budget (12) fails atomically without mutating account or meter.
+    require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_a, 5u64) == |wk|::WORK_METER_ERR_EXHAUSTED);
+    require_true(bufs.inv_a.work_units == 9u64 && bufs.sponsor_a.work_units == 9u64 && meter.total_units == 9u64);
+
+    // Unsponsored meter tracks total units without touching any sponsor account.
+    mutable free_meter: |wk|::EvaluationWorkMeter = |wk|::unsponsored_meter(false, 0u64);
+    require_true(!|wk|::meter_is_sponsored(@free_meter));
+    require_true(|wk|::meter_charge_unsponsored(@mutable free_meter, 100u64) == |wk|::WORK_METER_OK);
+    require_true(free_meter.total_units == 100u64 && bufs.inv_a.work_units == 9u64);
 }
