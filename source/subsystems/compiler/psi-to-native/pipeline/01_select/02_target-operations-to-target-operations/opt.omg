@@ -13,6 +13,11 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
 use representations/regalloc_plan.omg as ra;
+use representations/operation-evidence/value_ranges.omg as vr;
+use pipeline/01_select/01_target-program-to-target-operations/select.omg as sel01;
+use pipeline/01_select/01_target-program-to-target-operations/range_strength_reduce.omg as rsr;
+use pipeline/01_select/02_target-operations-to-target-operations/range_ext_elision.omg as ree;
+use pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg as aedp;
 
 public machine optimize_target_operations(
     summary: |tp|::TargetOpSummary,
@@ -33,6 +38,49 @@ public machine optimize_target_operations(
             erased_ops: summary.erased_ops,
             corresp_ok: summary.corresp_ok,
             opt_applied: true
+        }
+    }
+}
+
+// Unified `01_select` X -> X optimization pipeline over `FlatIR`:
+//   1. Wave 3 (`#10760`): `ProvedValueRanges` signed pow2 div/rem + static compare / dead-clamp folding
+//   2. Wave 1 (`#10731`): `ProvedValueRanges` + known-zero-bit redundant extension & mask elision
+//   3. Wave 2 (`aegraph` + Sethi-Ullman DP): algebraic rewrites + register-pressure-aware ordering
+//   4. CFG diamond `csel` if-conversion (`if_convert_diamonds`)
+// Bypassing with `disable_opt == true` leaves `ir` untouched and returns all-zero `SelectOptStats`.
+public machine optimize_target_ir(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @mutable |fir|::FlatIR,
+    ranges: @|vr|::MachineValueRanges,
+    ae: @mutable |aedp|::AeGraph,
+    disable_opt: bool
+) -> |tp|::SelectOptStats terminates? {
+    let empty: |tp|::SelectOptStats = |tp|::SelectOptStats {
+        ext_elided: 0u32,
+        div_rem_reduced: 0u32,
+        static_cmp_folded: 0u32,
+        dead_branch_folded: 0u32,
+        aegraph_rewrites: 0u32,
+        dp_reordered: 0u32,
+        diamonds_converted: 0u32
+    };
+    transition disable_opt || !hdr.ok || !ir.ok {
+        true -> empty,
+        _ -> {
+            let sr: |rsr|::StrengthReduceCounts = |rsr|::strength_reduce_from_proved_ranges(hdr, ir, ranges, false);
+            let elided: u32 = |ree|::eliminate_redundant_extensions(ir, ranges, false);
+            let caps: |tp|::SelectTargetCaps = |sel01|::select_target_caps(hdr);
+            let dp: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp(ir, caps, ae, false);
+            let diam: u32 = if_convert_diamonds(ir, false);
+            |tp|::SelectOptStats {
+                ext_elided: elided,
+                div_rem_reduced: sr.div_rem_reduced,
+                static_cmp_folded: sr.static_cmp_folded,
+                dead_branch_folded: sr.dead_branch_folded,
+                aegraph_rewrites: dp.rewrites,
+                dp_reordered: dp.reordered,
+                diamonds_converted: diam
+            }
         }
     }
 }

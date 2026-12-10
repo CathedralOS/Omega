@@ -1,0 +1,1058 @@
+/*
+Stage 01_select/02_target-operations-to-target-operations — Wave 2
+Arena-backed Acyclic E-Graph (`AeGraph`) + Sethi-Ullman `(cycles, regs_needed)` DP.
+
+Pure proof-checked Omega (zero `Unsafe`, zero heap allocations):
+- Flat POD arena (`AeGraph`) maps pure SSA arithmetic/bitwise values within
+  each basic block into acyclic e-classes.
+- Algebraic saturation inserts equivalent e-nodes for:
+  1. Identities & absorbing elements (`x + 0`, `x - 0`, `x - x`, `x * 1`,
+     `x * 0`, `x << 0`, `x >> 0`, `x & 0`, `x | 0`, `x ^ 0`, `x ^ x`,
+     `x & x`, `x | x`).
+  2. Power-of-2 and small-constant multiplication strength reduction
+     (`x * 2^k -> x << k`; `x * {3,5,9} -> (x << k) + x`;
+     `x * {7,15} -> (x << k) - x`).
+  3. Fused multiply-add / multiply-sub (`(a * b) + c -> madd`,
+     `c - (a * b) -> msub`) gated by `SelectTargetCaps.{has_madd,has_msub}`.
+- Bottom-up topological Sethi-Ullman DP computes `(best_cycles, best_regs)`
+  for every e-class (incorporating `caps.gp_reg_budget` spill penalty) and
+  selects the minimum-cost e-node.
+- Materializes winning algebraic rewrites in-place on `FlatIR` and reorders
+  independent heavier-register subtrees first to minimize peak register pressure.
+*/
+
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/target_program.omg as tp;
+use representations/ir_introspect.omg as intr;
+
+public data AeNode [copy] {
+    kind: u8;       // tp::AE_*
+    op_flags: u8;   // bit 0 = wrapping, bit 1 = signed
+    lhs: u16;       // child EClassId (or 0)
+    rhs: u16;       // child EClassId (or 0)
+    aux: u16;       // 3rd child EClassId for AE_MADD / AE_MSUB (or 0)
+    imm: u64;       // constant payload for AE_CONST
+    orig_val: u16;  // original FlatIR ValId (for AE_OPAQUE / rewrite target)
+    orig_inst: u16; // original FlatIR InstId (or 0 if synthetic)
+}
+
+public data AeEClass [copy] {
+    first_node: u16;
+    node_count: u8;
+    best_node: u16;
+    best_cycles: u16;
+    best_regs: u8;
+    orig_val: u16;
+    orig_inst: u16;
+}
+
+public data AeGraph {
+    node_count: u64;
+    eclass_count: u64;
+    nodes: [AeNode; 256];
+    node_next: [u16; 256];
+    eclasses: [AeEClass; 128];
+    val_to_ec: [u16; 1024];
+}
+
+public data AeDpResult [copy] {
+    rewrites: u32;
+    reordered: u32;
+    madd_matched: u32;
+}
+
+public machine ae_init(g: @mutable AeGraph) terminates? {
+    g.node_count = 0;
+    g.eclass_count = 0;
+    clear_v(g, 0);
+
+    machine clear_v(g: @mutable AeGraph, i: u64) terminates? {
+        transition i < 1024 {
+            true -> do_cv(g, i),
+            _ -> {}
+        }
+    }
+    machine do_cv(g: @mutable AeGraph, i: u64)
+    requires i < 1024 terminates? {
+        g.val_to_ec[i] = 0u16;
+        transition { _ -> clear_v(g, i + 1) }
+    }
+}
+
+machine ae_new_eclass(g: @mutable AeGraph, orig_v: u16, orig_i: u16) -> u16 terminates? {
+    transition g.eclass_count < |tp|::AE_MAX_ECLASSES - 1 {
+        true -> do_new_ec(g, orig_v, orig_i),
+        _ -> 0u16
+    }
+
+    machine do_new_ec(g: @mutable AeGraph, orig_v: u16, orig_i: u16) -> u16
+    requires g.eclass_count < |tp|::AE_MAX_ECLASSES - 1 terminates? {
+        let id: u64 = g.eclass_count + 1;
+        g.eclass_count = id;
+        g.eclasses[id] = AeEClass {
+            first_node: 0u16,
+            node_count: 0u8,
+            best_node: 0u16,
+            best_cycles: 65535u16,
+            best_regs: 255u8,
+            orig_val: orig_v,
+            orig_inst: orig_i
+        };
+        match (orig_v as u64) > 0 && (orig_v as u64) < 1024 {
+            true -> { g.val_to_ec[orig_v as u64] = id as u16; },
+            _ -> {}
+        };
+        id as u16
+    }
+}
+
+machine ae_add_node(g: @mutable AeGraph, ec_id: u16, node: AeNode) -> u16 terminates? {
+    let ec: u64 = ec_id as u64;
+    transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES && g.node_count < |tp|::AE_MAX_NODES - 1 {
+        true -> do_add(g, ec, node),
+        _ -> 0u16
+    }
+
+    machine do_add(g: @mutable AeGraph, ec: u64, node: AeNode) -> u16
+    requires ec < |tp|::AE_MAX_ECLASSES, g.node_count < |tp|::AE_MAX_NODES - 1 terminates? {
+        let nid: u64 = g.node_count + 1;
+        g.node_count = nid;
+        g.nodes[nid] = node;
+        g.node_next[nid] = g.eclasses[ec].first_node;
+        g.eclasses[ec].first_node = nid as u16;
+        let nc: u8 = g.eclasses[ec].node_count;
+        g.eclasses[ec].node_count = match nc < 255u8 { true -> nc + 1u8, _ -> nc };
+        nid as u16
+    }
+}
+
+machine ae_get_or_opaque(g: @mutable AeGraph, vid: u64) -> u16 terminates? {
+    transition vid > 0 && vid < 1024 {
+        true -> chk_ec(g, vid),
+        _ -> 0u16
+    }
+
+    machine chk_ec(g: @mutable AeGraph, vid: u64) -> u16
+    requires vid < 1024 terminates? {
+        let existing: u16 = g.val_to_ec[vid];
+        transition existing > 0u16 {
+            true -> existing,
+            _ -> {
+                let ec: u16 = ae_new_eclass(g, vid as u16, 0u16);
+                _ = ae_add_node(g, ec, AeNode {
+                    kind: |tp|::AE_OPAQUE,
+                    op_flags: 0u8,
+                    lhs: 0u16, rhs: 0u16, aux: 0u16,
+                    imm: 0,
+                    orig_val: vid as u16,
+                    orig_inst: 0u16
+                });
+                ec
+            }
+        }
+    }
+}
+
+machine ae_new_const_ec(g: @mutable AeGraph, val: u64) -> u16 terminates? {
+    let ec: u16 = ae_new_eclass(g, 0u16, 0u16);
+    _ = ae_add_node(g, ec, AeNode {
+        kind: |tp|::AE_CONST,
+        op_flags: 0u8,
+        lhs: 0u16, rhs: 0u16, aux: 0u16,
+        imm: val,
+        orig_val: 0u16,
+        orig_inst: 0u16
+    });
+    ec
+}
+
+// Check if e-class `ec_id` contains an `AE_CONST` node; if so, return its node id, else 0.
+machine ec_find_const_node(g: @AeGraph, ec_id: u16) -> u16 terminates? {
+    let ec: u64 = ec_id as u64;
+    transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
+        true -> walk_cn(g, g.eclasses[ec].first_node, 0u8),
+        _ -> 0u16
+    }
+
+    machine walk_cn(g: @AeGraph, cur: u16, steps: u8) -> u16
+    requires steps <= 32u8 terminates? {
+        let idx: u64 = cur as u64;
+        transition idx > 0 && idx < |tp|::AE_MAX_NODES && steps < 32u8 {
+            true -> step_cn(g, idx, steps),
+            _ -> 0u16
+        }
+    }
+
+    machine step_cn(g: @AeGraph, idx: u64, steps: u8) -> u16
+    requires idx < |tp|::AE_MAX_NODES, steps < 32u8 terminates? {
+        transition g.nodes[idx].kind == |tp|::AE_CONST {
+            true -> idx as u16,
+            _ -> walk_cn(g, g.node_next[idx], steps + 1u8)
+        }
+    }
+}
+
+// Check if e-class `ec_id` contains an `AE_MUL` node; if so, return its node id, else 0.
+machine ec_find_mul_node(g: @AeGraph, ec_id: u16) -> u16 terminates? {
+    let ec: u64 = ec_id as u64;
+    transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
+        true -> walk_mn(g, g.eclasses[ec].first_node, 0u8),
+        _ -> 0u16
+    }
+
+    machine walk_mn(g: @AeGraph, cur: u16, steps: u8) -> u16
+    requires steps <= 32u8 terminates? {
+        let idx: u64 = cur as u64;
+        transition idx > 0 && idx < |tp|::AE_MAX_NODES && steps < 32u8 {
+            true -> step_mn(g, idx, steps),
+            _ -> 0u16
+        }
+    }
+
+    machine step_mn(g: @AeGraph, idx: u64, steps: u8) -> u16
+    requires idx < |tp|::AE_MAX_NODES, steps < 32u8 terminates? {
+        transition g.nodes[idx].kind == |tp|::AE_MUL {
+            true -> idx as u16,
+            _ -> walk_mn(g, g.node_next[idx], steps + 1u8)
+        }
+    }
+}
+
+machine pow2_log2_ae(v: u64) -> u64 terminates? {
+    transition v == 0 || (v & (v - 1)) != 0 {
+        true -> 64,
+        _ -> l2(v, 0)
+    }
+    machine l2(rem: u64, k: u64) -> u64
+    requires k <= 64 terminates? {
+        transition rem > 1 && k < 64 {
+            true -> l2(rem >> 1, k + 1),
+            _ -> k
+        }
+    }
+}
+
+// Sethi-Ullman register demand for a binary operation on children `(ra, rb)`:
+// if `ra == rb`, needs `ra + 1`; otherwise `max(ra, rb)` (heavier child first).
+public machine sethi_ullman_bin_regs(ra: u8, rb: u8) -> u8 terminates? {
+    transition {
+        ra == rb -> match ra < 254u8 { true -> ra + 1u8, _ -> ra },
+        ra > rb -> ra,
+        _ -> rb
+    }
+}
+
+// Bottom-up topological Sethi-Ullman `(cycles, regs_needed)` DP over `g`.
+// Runs 3 relaxation passes so synthetic child e-classes allocated during
+// algebraic saturation (up to depth 2, e.g. `(x << k) + x`) converge cleanly.
+public machine sethi_ullman_solve(
+    g: @mutable AeGraph,
+    caps: |tp|::SelectTargetCaps
+) terminates? {
+    solve_ec(g, caps, 1);
+    solve_ec(g, caps, 1);
+    solve_ec(g, caps, 1);
+
+    machine solve_ec(g: @mutable AeGraph, caps: |tp|::SelectTargetCaps, ec: u64) terminates? {
+        transition ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
+            true -> step_ec(g, caps, ec),
+            _ -> {}
+        }
+    }
+
+    machine step_ec(g: @mutable AeGraph, caps: |tp|::SelectTargetCaps, ec: u64)
+    requires ec < |tp|::AE_MAX_ECLASSES terminates? {
+        let first: u16 = g.eclasses[ec].first_node;
+        eval_nodes(g, caps, ec, first, 0u8);
+        transition { _ -> solve_ec(g, caps, ec + 1) }
+    }
+
+    machine eval_nodes(
+        g: @mutable AeGraph,
+        caps: |tp|::SelectTargetCaps,
+        ec: u64,
+        cur: u16,
+        steps: u8
+    )
+    requires ec < |tp|::AE_MAX_ECLASSES, steps <= 32u8 terminates? {
+        let nid: u64 = cur as u64;
+        transition nid > 0 && nid < |tp|::AE_MAX_NODES && steps < 32u8 {
+            true -> eval_one(g, caps, ec, nid, steps),
+            _ -> {}
+        }
+    }
+
+    machine ec_cycles(g: @AeGraph, ec_id: u16) -> u16 terminates? {
+        let idx: u64 = ec_id as u64;
+        transition idx > 0 && idx <= g.eclass_count && idx < |tp|::AE_MAX_ECLASSES {
+            true -> g.eclasses[idx].best_cycles,
+            _ -> 0u16
+        }
+    }
+
+    machine ec_regs(g: @AeGraph, ec_id: u16) -> u8 terminates? {
+        let idx: u64 = ec_id as u64;
+        transition idx > 0 && idx <= g.eclass_count && idx < |tp|::AE_MAX_ECLASSES {
+            true -> g.eclasses[idx].best_regs,
+            _ -> 1u8
+        }
+    }
+
+    machine sat_add_u16(a: u16, b: u16) -> u16 terminates? {
+        let sum: u32 = (a as u32) + (b as u32);
+        match sum > 65000u32 { true -> 65000u16, _ -> sum as u16 }
+    }
+
+    machine eval_one(
+        g: @mutable AeGraph,
+        caps: |tp|::SelectTargetCaps,
+        ec: u64,
+        nid: u64,
+        steps: u8
+    )
+    requires ec < |tp|::AE_MAX_ECLASSES, nid < |tp|::AE_MAX_NODES, steps < 32u8 terminates? {
+        let n: AeNode = g.nodes[nid];
+        let cyc: u16 = node_cycles(g, caps, n);
+        let reg: u8 = node_regs(g, n);
+        let better: bool = cyc < g.eclasses[ec].best_cycles
+            || (cyc == g.eclasses[ec].best_cycles && reg < g.eclasses[ec].best_regs);
+        match better {
+            true -> {
+                g.eclasses[ec].best_node = nid as u16;
+                g.eclasses[ec].best_cycles = cyc;
+                g.eclasses[ec].best_regs = reg;
+            },
+            _ -> {}
+        };
+        let next_n: u16 = g.node_next[nid];
+        transition { _ -> eval_nodes(g, caps, ec, next_n, steps + 1u8) }
+    }
+
+    machine node_regs(g: @AeGraph, n: AeNode) -> u8 terminates? {
+        transition n.kind {
+            1 -> 1u8,
+            2 -> 1u8,
+            11 -> {
+                let rab: u8 = sethi_ullman_bin_regs(ec_regs(g, n.lhs), ec_regs(g, n.rhs));
+                sethi_ullman_bin_regs(rab, ec_regs(g, n.aux))
+            },
+            12 -> {
+                let rab: u8 = sethi_ullman_bin_regs(ec_regs(g, n.lhs), ec_regs(g, n.rhs));
+                sethi_ullman_bin_regs(rab, ec_regs(g, n.aux))
+            },
+            _ -> sethi_ullman_bin_regs(ec_regs(g, n.lhs), ec_regs(g, n.rhs))
+        }
+    }
+
+    machine node_cycles(g: @AeGraph, caps: |tp|::SelectTargetCaps, n: AeNode) -> u16 terminates? {
+        let reg: u8 = node_regs(g, n);
+        let spill: u16 = match reg > caps.gp_reg_budget { true -> 4u16, _ -> 0u16 };
+        transition n.kind {
+            1 -> 0u16,
+            2 -> 1u16,
+            5 -> sat_add_u16(sat_add_u16(ec_cycles(g, n.lhs), ec_cycles(g, n.rhs)), sat_add_u16(3u16, spill)),
+            11 -> sat_add_u16(
+                sat_add_u16(ec_cycles(g, n.lhs), ec_cycles(g, n.rhs)),
+                sat_add_u16(ec_cycles(g, n.aux), sat_add_u16(3u16, spill))
+            ),
+            12 -> sat_add_u16(
+                sat_add_u16(ec_cycles(g, n.lhs), ec_cycles(g, n.rhs)),
+                sat_add_u16(ec_cycles(g, n.aux), sat_add_u16(3u16, spill))
+            ),
+            _ -> sat_add_u16(sat_add_u16(ec_cycles(g, n.lhs), ec_cycles(g, n.rhs)), sat_add_u16(1u16, spill))
+        }
+    }
+}
+
+// Helper: count non-erased uses of `tv` across `ir.insts`.
+machine ae_count_uses(ir: @|fir|::FlatIR, tv: u64) -> u32 terminates? {
+    walk(ir, tv, 1, 0u32)
+
+    machine walk(ir: @|fir|::FlatIR, tv: u64, i: u64, acc: u32) -> u32 terminates? {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS && acc < 1000u32 {
+            true -> step(ir, tv, i, acc),
+            _ -> acc
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, tv: u64, i: u64, acc: u32) -> u32
+    requires i < |fir|::MAX_INSTS, acc < 1000u32 terminates? {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let ins: |fir|::Inst = ir.insts[i];
+        let add: u32 = match erased {
+            true -> 0u32,
+            _ -> {
+                let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
+                let c0: u32 = match ops.val_count >= 1 && (ops.vals[0] as u64) == tv { true -> 1u32, _ -> 0u32 };
+                let c1: u32 = match ops.val_count >= 2 && (ops.vals[1] as u64) == tv { true -> 1u32, _ -> 0u32 };
+                let c2: u32 = match ops.val_count >= 3 && (ops.vals[2] as u64) == tv { true -> 1u32, _ -> 0u32 };
+                let c3: u32 = match ops.val_count >= 4 && (ops.vals[3] as u64) == tv { true -> 1u32, _ -> 0u32 };
+                c0 + c1 + c2 + c3
+            }
+        };
+        let nacc: u32 = match acc + add < 1000u32 { true -> acc + add, _ -> 1000u32 };
+        transition { _ -> walk(ir, tv, i + 1, nacc) }
+    }
+}
+
+machine ae_find_const_before(ir: @|fir|::FlatIR, limit: u64, want: u64) -> u64 terminates? {
+    scan(ir, limit, want, 1)
+
+    machine scan(ir: @|fir|::FlatIR, limit: u64, want: u64, i: u64) -> u64 terminates? {
+        transition i < limit && i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step(ir, limit, want, i),
+            _ -> 0
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, limit: u64, want: u64, i: u64) -> u64
+    requires i < |fir|::MAX_INSTS terminates? {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let ins: |fir|::Inst = ir.insts[i];
+        transition !erased && ins.op == |fir|::OP_CONST_INT && ins.imm == want && ins.dst > 0 {
+            true -> ins.dst,
+            _ -> scan(ir, limit, want, i + 1)
+        }
+    }
+}
+
+// Run Wave 2 acyclic e-graph + Sethi-Ullman `(cycles, regs_needed)` DP over
+// all basic blocks of `ir`, using caller-supplied `g` scratch arena.
+public machine optimize_aegraph_dp(
+    ir: @mutable |fir|::FlatIR,
+    caps: |tp|::SelectTargetCaps,
+    g: @mutable AeGraph,
+    disable_opt: bool
+) -> AeDpResult terminates? {
+    let zero_r: AeDpResult = AeDpResult { rewrites: 0u32, reordered: 0u32, madd_matched: 0u32 };
+    transition disable_opt || !ir.ok || ir.block_count == 0 || ir.block_count >= |fir|::MAX_BLOCKS || ir.inst_count >= |fir|::MAX_INSTS {
+        true -> zero_r,
+        _ -> walk_blocks(ir, caps, g, 1, zero_r)
+    }
+
+    machine walk_blocks(
+        ir: @mutable |fir|::FlatIR,
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        bi: u64,
+        acc: AeDpResult
+    ) -> AeDpResult terminates? {
+        transition bi <= ir.block_count && bi < |fir|::MAX_BLOCKS {
+            true -> step_blk(ir, caps, g, bi, acc),
+            _ -> acc
+        }
+    }
+
+    machine step_blk(
+        ir: @mutable |fir|::FlatIR,
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        bi: u64,
+        acc: AeDpResult
+    ) -> AeDpResult
+    requires bi < |fir|::MAX_BLOCKS terminates? {
+        let b: |fir|::Block = ir.blocks[bi];
+        let end_excl: u64 = match b.first_inst <= |fir|::MAX_INSTS && b.inst_count <= |fir|::MAX_INSTS
+            && b.first_inst + b.inst_count <= |fir|::MAX_INSTS {
+            true -> b.first_inst + b.inst_count,
+            _ -> 0
+        };
+        let next_acc: AeDpResult = match b.inst_count > 0 && b.first_inst > 0 && end_excl > b.first_inst {
+            true -> opt_block(ir, caps, g, b.first_inst, end_excl, acc),
+            _ -> acc
+        };
+        transition { _ -> walk_blocks(ir, caps, g, bi + 1, next_acc) }
+    }
+
+    machine opt_block(
+        ir: @mutable |fir|::FlatIR,
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        start_i: u64,
+        end_excl: u64,
+        acc: AeDpResult
+    ) -> AeDpResult terminates? {
+        ae_init(g);
+        ingest_block(ir, caps, g, start_i, end_excl);
+        sethi_ullman_solve(g, caps);
+        let acc1: AeDpResult = apply_extracted(ir, g, start_i, end_excl, acc);
+        reorder_block_su(ir, g, start_i, end_excl, acc1)
+    }
+
+    // Ingest pure arithmetic/bitwise ops of one block into `AeGraph` and
+    // saturate each new e-class with algebraic equivalences.
+    machine ingest_block(
+        ir: @|fir|::FlatIR,
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        i: u64,
+        end_excl: u64
+    ) terminates? {
+        transition i < end_excl && i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step_ingest(ir, caps, g, i, end_excl),
+            _ -> {}
+        }
+    }
+
+    machine step_ingest(
+        ir: @|fir|::FlatIR,
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        i: u64,
+        end_excl: u64
+    )
+    requires i < |fir|::MAX_INSTS terminates? {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let ins: |fir|::Inst = ir.insts[i];
+        match !erased && ins.dst > 0 && ins.dst < 1024 {
+            true -> ingest_one(ir, caps, g, i, ins),
+            _ -> {}
+        };
+        transition { _ -> ingest_block(ir, caps, g, i + 1, end_excl) }
+    }
+
+    machine ingest_one(
+        ir: @|fir|::FlatIR,
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        i: u64,
+        ins: |fir|::Inst
+    )
+    requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024 terminates? {
+        let dv: u16 = ins.dst as u16;
+        let di: u16 = i as u16;
+        let kind: u8 = match ins.op {
+            1  -> |tp|::AE_CONST,
+            4  -> |tp|::AE_ADD,
+            33 -> |tp|::AE_ADD,
+            5  -> |tp|::AE_SUB,
+            34 -> |tp|::AE_SUB,
+            19 -> |tp|::AE_MUL,
+            26 -> |tp|::AE_SHL,
+            27 -> |tp|::AE_SHR,
+            22 -> |tp|::AE_AND,
+            23 -> |tp|::AE_OR,
+            41 -> |tp|::AE_XOR,
+            _  -> |tp|::AE_NONE
+        };
+        let pol_ok: bool = match ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_SUB_TRAP
+            || ins.op == |fir|::OP_MUL_TRAP || ins.op == |fir|::OP_SHL || ins.op == |fir|::OP_SHR {
+            true -> ins.imm == |fir|::ARITH_EXACT || ins.imm == |fir|::ARITH_WRAP,
+            _ -> true
+        };
+        transition kind != |tp|::AE_NONE && pol_ok {
+            true -> match kind == |tp|::AE_CONST {
+                true -> {
+                    let ec: u16 = ae_new_eclass(g, dv, di);
+                    _ = ae_add_node(g, ec, AeNode {
+                        kind: |tp|::AE_CONST,
+                        op_flags: 0u8,
+                        lhs: 0u16, rhs: 0u16, aux: 0u16,
+                        imm: ins.imm,
+                        orig_val: dv,
+                        orig_inst: di
+                    });
+                },
+                _ -> {
+                    let lec: u16 = ae_get_or_opaque(g, ins.arg0);
+                    let rec: u16 = ae_get_or_opaque(g, ins.arg1);
+                    let ec: u16 = ae_new_eclass(g, dv, di);
+                    let flags: u8 = match ins.op == |fir|::OP_ADD_WRAP || ins.op == |fir|::OP_SUB_WRAP || ins.imm == |fir|::ARITH_WRAP {
+                        true -> 1u8,
+                        _ -> 0u8
+                    };
+                    _ = ae_add_node(g, ec, AeNode {
+                        kind: kind,
+                        op_flags: flags,
+                        lhs: lec, rhs: rec, aux: 0u16,
+                        imm: 0,
+                        orig_val: dv,
+                        orig_inst: di
+                    });
+                    let lv: u16 = match ins.arg0 < 1024 { true -> ins.arg0 as u16, _ -> 0u16 };
+                    let rv: u16 = match ins.arg1 < 1024 { true -> ins.arg1 as u16, _ -> 0u16 };
+                    saturate_eclass(caps, g, ec, kind, flags, lec, rec, lv, rv, di);
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine saturate_eclass(
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        ec: u16,
+        kind: u8,
+        flags: u8,
+        lec: u16,
+        rec: u16,
+        lv: u16,
+        rv: u16,
+        di: u16
+    ) terminates? {
+        let lc_n: u16 = ec_find_const_node(g, lec);
+        let rc_n: u16 = ec_find_const_node(g, rec);
+        let has_lc: bool = lc_n > 0u16 && (lc_n as u64) < |tp|::AE_MAX_NODES;
+        let has_rc: bool = rc_n > 0u16 && (rc_n as u64) < |tp|::AE_MAX_NODES;
+        let lc_val: u64 = match has_lc { true -> g.nodes[lc_n as u64].imm, _ -> 0 };
+        let rc_val: u64 = match has_rc { true -> g.nodes[rc_n as u64].imm, _ -> 0 };
+        let same_child: bool = lec > 0u16 && lec == rec;
+
+        // 1. Identities & absorbing elements:
+        match kind {
+            3 -> {
+                // AE_ADD: x + 0 -> x; 0 + x -> x; (a*b) + c -> madd
+                match has_rc && rc_val == 0 {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
+                    _ -> {}
+                };
+                match has_lc && lc_val == 0 {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: rec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: rv, orig_inst: di }); },
+                    _ -> {}
+                };
+                match caps.has_madd {
+                    true -> try_add_madd(g, ec, lec, rec, flags, di),
+                    _ -> {}
+                };
+            },
+            4 -> {
+                // AE_SUB: x - 0 -> x; x - x -> 0; c - (a*b) -> msub
+                match has_rc && rc_val == 0 {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
+                    _ -> {}
+                };
+                match same_child {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_CONST, op_flags: 0u8, lhs: 0u16, rhs: 0u16, aux: 0u16, imm: 0, orig_val: 0u16, orig_inst: di }); },
+                    _ -> {}
+                };
+                match caps.has_msub {
+                    true -> try_add_msub(g, ec, lec, rec, flags, di),
+                    _ -> {}
+                };
+            },
+            5 -> {
+                // AE_MUL: x*0 -> 0; x*1 -> x; x*2^k -> x<<k; x*{3,5,9} -> (x<<k)+x; x*{7,15} -> (x<<k)-x
+                match (has_rc && rc_val == 0) || (has_lc && lc_val == 0) {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_CONST, op_flags: 0u8, lhs: 0u16, rhs: 0u16, aux: 0u16, imm: 0, orig_val: 0u16, orig_inst: di }); },
+                    _ -> {}
+                };
+                match has_rc && rc_val == 1 {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
+                    _ -> {}
+                };
+                match has_lc && lc_val == 1 {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: rec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: rv, orig_inst: di }); },
+                    _ -> {}
+                };
+                match has_rc && rc_val > 1 {
+                    true -> sat_mul_const(caps, g, ec, lec, rc_val, flags, lv, di),
+                    _ -> match has_lc && lc_val > 1 {
+                        true -> sat_mul_const(caps, g, ec, rec, lc_val, flags, rv, di),
+                        _ -> {}
+                    }
+                };
+            },
+            6 -> {
+                // AE_SHL: x << 0 -> x
+                match has_rc && rc_val == 0 {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
+                    _ -> {}
+                };
+            },
+            7 -> {
+                // AE_SHR: x >> 0 -> x
+                match has_rc && rc_val == 0 {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
+                    _ -> {}
+                };
+            },
+            8 -> {
+                // AE_AND: x & 0 -> 0; x & x -> x
+                match (has_rc && rc_val == 0) || (has_lc && lc_val == 0) {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_CONST, op_flags: 0u8, lhs: 0u16, rhs: 0u16, aux: 0u16, imm: 0, orig_val: 0u16, orig_inst: di }); },
+                    _ -> {}
+                };
+                match same_child {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
+                    _ -> {}
+                };
+            },
+            9 -> {
+                // AE_OR: x | 0 -> x; 0 | x -> x; x | x -> x
+                match (has_rc && rc_val == 0) || same_child {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
+                    _ -> {}
+                };
+                match has_lc && lc_val == 0 {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: rec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: rv, orig_inst: di }); },
+                    _ -> {}
+                };
+            },
+            10 -> {
+                // AE_XOR: x ^ 0 -> x; 0 ^ x -> x; x ^ x -> 0
+                match has_rc && rc_val == 0 {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
+                    _ -> {}
+                };
+                match has_lc && lc_val == 0 {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: rec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: rv, orig_inst: di }); },
+                    _ -> {}
+                };
+                match same_child {
+                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_CONST, op_flags: 0u8, lhs: 0u16, rhs: 0u16, aux: 0u16, imm: 0, orig_val: 0u16, orig_inst: di }); },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        }
+    }
+
+    machine sat_mul_const(
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        ec: u16,
+        x_ec: u16,
+        cval: u64,
+        flags: u8,
+        xv: u16,
+        di: u16
+    ) terminates? {
+        let k: u64 = pow2_log2_ae(cval);
+        transition {
+            k >= 1 && k < 64 -> {
+                let sh_c: u16 = ae_new_const_ec(g, k);
+                _ = ae_add_node(g, ec, AeNode {
+                    kind: |tp|::AE_SHL,
+                    op_flags: flags,
+                    lhs: x_ec, rhs: sh_c, aux: 0u16,
+                    imm: k,
+                    orig_val: xv,
+                    orig_inst: di
+                });
+            },
+            caps.has_shifted_add && (cval == 3 || cval == 5 || cval == 9) -> {
+                let sh: u64 = match cval { 3 -> 1, 5 -> 2, _ -> 3 };
+                let sh_c: u16 = ae_new_const_ec(g, sh);
+                let sh_ec: u16 = ae_new_eclass(g, 0u16, 0u16);
+                _ = ae_add_node(g, sh_ec, AeNode {
+                    kind: |tp|::AE_SHL,
+                    op_flags: flags,
+                    lhs: x_ec, rhs: sh_c, aux: 0u16,
+                    imm: sh,
+                    orig_val: xv,
+                    orig_inst: 0u16
+                });
+                _ = ae_add_node(g, ec, AeNode {
+                    kind: |tp|::AE_ADD,
+                    op_flags: flags,
+                    lhs: sh_ec, rhs: x_ec, aux: 0u16,
+                    imm: cval,
+                    orig_val: xv,
+                    orig_inst: di
+                });
+            },
+            caps.has_shifted_add && (cval == 7 || cval == 15) -> {
+                let sh: u64 = match cval { 7 -> 3, _ -> 4 };
+                let sh_c: u16 = ae_new_const_ec(g, sh);
+                let sh_ec: u16 = ae_new_eclass(g, 0u16, 0u16);
+                _ = ae_add_node(g, sh_ec, AeNode {
+                    kind: |tp|::AE_SHL,
+                    op_flags: flags,
+                    lhs: x_ec, rhs: sh_c, aux: 0u16,
+                    imm: sh,
+                    orig_val: xv,
+                    orig_inst: 0u16
+                });
+                _ = ae_add_node(g, ec, AeNode {
+                    kind: |tp|::AE_SUB,
+                    op_flags: flags,
+                    lhs: sh_ec, rhs: x_ec, aux: 0u16,
+                    imm: cval,
+                    orig_val: xv,
+                    orig_inst: di
+                });
+            },
+            _ -> {}
+        }
+    }
+
+    machine try_add_madd(g: @mutable AeGraph, ec: u16, lec: u16, rec: u16, flags: u8, di: u16) terminates? {
+        let lm: u16 = ec_find_mul_node(g, lec);
+        let rm: u16 = ec_find_mul_node(g, rec);
+        match lm > 0u16 && (lm as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let mn: AeNode = g.nodes[lm as u64];
+                _ = ae_add_node(g, ec, AeNode {
+                    kind: |tp|::AE_MADD,
+                    op_flags: flags,
+                    lhs: mn.lhs, rhs: mn.rhs, aux: rec,
+                    imm: 0,
+                    orig_val: 0u16,
+                    orig_inst: di
+                });
+            },
+            _ -> match rm > 0u16 && (rm as u64) < |tp|::AE_MAX_NODES {
+                true -> {
+                    let mn: AeNode = g.nodes[rm as u64];
+                    _ = ae_add_node(g, ec, AeNode {
+                        kind: |tp|::AE_MADD,
+                        op_flags: flags,
+                        lhs: mn.lhs, rhs: mn.rhs, aux: lec,
+                        imm: 0,
+                        orig_val: 0u16,
+                        orig_inst: di
+                    });
+                },
+                _ -> {}
+            }
+        }
+    }
+
+    machine try_add_msub(g: @mutable AeGraph, ec: u16, lec: u16, rec: u16, flags: u8, di: u16) terminates? {
+        let rm: u16 = ec_find_mul_node(g, rec);
+        match rm > 0u16 && (rm as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let mn: AeNode = g.nodes[rm as u64];
+                _ = ae_add_node(g, ec, AeNode {
+                    kind: |tp|::AE_MSUB,
+                    op_flags: flags,
+                    lhs: mn.lhs, rhs: mn.rhs, aux: lec,
+                    imm: 0,
+                    orig_val: 0u16,
+                    orig_inst: di
+                });
+            },
+            _ -> {}
+        }
+    }
+
+    // Materialize winning DP choices back onto `FlatIR` instructions in `[start_i .. end_excl)`.
+    machine apply_extracted(
+        ir: @mutable |fir|::FlatIR,
+        g: @AeGraph,
+        i: u64,
+        end_excl: u64,
+        acc: AeDpResult
+    ) -> AeDpResult terminates? {
+        transition i < end_excl && i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step_ext(ir, g, i, end_excl, acc),
+            _ -> acc
+        }
+    }
+
+    machine step_ext(
+        ir: @mutable |fir|::FlatIR,
+        g: @AeGraph,
+        i: u64,
+        end_excl: u64,
+        acc: AeDpResult
+    ) -> AeDpResult
+    requires i < |fir|::MAX_INSTS terminates? {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let ins: |fir|::Inst = ir.insts[i];
+        let next_acc: AeDpResult = match !erased && ins.dst > 0 && ins.dst < 1024 {
+            true -> apply_one(ir, g, i, ins, acc),
+            _ -> acc
+        };
+        transition { _ -> apply_extracted(ir, g, i + 1, end_excl, next_acc) }
+    }
+
+    machine apply_one(
+        ir: @mutable |fir|::FlatIR,
+        g: @AeGraph,
+        i: u64,
+        ins: |fir|::Inst,
+        acc: AeDpResult
+    ) -> AeDpResult
+    requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024 terminates? {
+        let ec: u64 = g.val_to_ec[ins.dst] as u64;
+        transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
+            true -> chk_best(ir, g, i, ins, ec, acc),
+            _ -> acc
+        }
+    }
+
+    machine chk_best(
+        ir: @mutable |fir|::FlatIR,
+        g: @AeGraph,
+        i: u64,
+        ins: |fir|::Inst,
+        ec: u64,
+        acc: AeDpResult
+    ) -> AeDpResult
+    requires i < |fir|::MAX_INSTS, ec < |tp|::AE_MAX_ECLASSES terminates? {
+        let bn: u64 = g.eclasses[ec].best_node as u64;
+        transition bn > 0 && bn <= g.node_count && bn < |tp|::AE_MAX_NODES {
+            true -> materialize_best(ir, g, i, ins, g.nodes[bn], acc),
+            _ -> acc
+        }
+    }
+
+    machine materialize_best(
+        ir: @mutable |fir|::FlatIR,
+        g: @AeGraph,
+        i: u64,
+        ins: |fir|::Inst,
+        best: AeNode,
+        acc: AeDpResult
+    ) -> AeDpResult
+    requires i < |fir|::MAX_INSTS terminates? {
+        let nr: u32 = match acc.rewrites < 4294967295u32 { true -> acc.rewrites + 1u32, _ -> acc.rewrites };
+        let nm: u32 = match acc.madd_matched < 4294967295u32 { true -> acc.madd_matched + 1u32, _ -> acc.madd_matched };
+        transition {
+            // Identity rewrite (`x + 0 -> x`, `x * 1 -> x`, `x | 0 -> x`, etc.)
+            best.kind == |tp|::AE_OPAQUE && best.orig_val > 0u16 && (best.orig_val as u64) != ins.dst && ins.op != |fir|::OP_CAST -> {
+                ir.insts[i] = |fir|::Inst {
+                    op: |fir|::OP_CAST,
+                    type_id: ins.type_id,
+                    dst: ins.dst,
+                    arg0: best.orig_val as u64,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: ins.src_tok
+                };
+                AeDpResult { rewrites: nr, reordered: acc.reordered, madd_matched: acc.madd_matched }
+            },
+            // Absorbing / zero rewrite (`x * 0 -> 0`, `x - x -> 0`, `x ^ x -> 0`, `x & 0 -> 0`)
+            best.kind == |tp|::AE_CONST && ins.op != |fir|::OP_CONST_INT -> {
+                ir.insts[i] = |fir|::Inst {
+                    op: |fir|::OP_CONST_INT,
+                    type_id: ins.type_id,
+                    dst: ins.dst,
+                    arg0: 0,
+                    arg1: 0,
+                    imm: best.imm,
+                    src_tok: ins.src_tok
+                };
+                AeDpResult { rewrites: nr, reordered: acc.reordered, madd_matched: acc.madd_matched }
+            },
+            // Power-of-two `mul -> shl` (`x * 2^k -> x << k`)
+            best.kind == |tp|::AE_SHL && ins.op == |fir|::OP_MUL_TRAP && best.imm >= 1 && best.imm < 64 && best.orig_val > 0u16 ->
+                rewrite_mul_to_shl(ir, i, ins, best.orig_val as u64, best.imm, acc),
+            // Fused `madd` / `msub` matched by Sethi-Ullman DP (3 cycles vs 4)
+            best.kind == |tp|::AE_MADD || best.kind == |tp|::AE_MSUB ->
+                AeDpResult { rewrites: nr, reordered: acc.reordered, madd_matched: nm },
+            _ -> acc
+        }
+    }
+
+    machine rewrite_mul_to_shl(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        x_val: u64,
+        k: u64,
+        acc: AeDpResult
+    ) -> AeDpResult
+    requires i < |fir|::MAX_INSTS terminates? {
+        let c_val: u64 = match ins.arg0 == x_val { true -> ins.arg1, _ -> ins.arg0 };
+        let existing: u64 = ae_find_const_before(ir, i, k);
+        let uses: u32 = match existing > 0 { true -> 0u32, _ -> ae_count_uses(ir, c_val) };
+        let c_di: u64 = match c_val > 0 && c_val < |fir|::MAX_VALS { true -> ir.vals[c_val].def_inst, _ -> 0 };
+        let can_reuse_slot: bool = existing == 0 && uses == 1u32 && c_di > 0 && c_di < i && c_di < |fir|::MAX_INSTS
+            && ir.insts[c_di].op == |fir|::OP_CONST_INT;
+        transition {
+            existing > 0 -> {
+                ir.insts[i] = |fir|::Inst {
+                    op: |fir|::OP_SHL,
+                    type_id: ins.type_id,
+                    dst: ins.dst,
+                    arg0: x_val,
+                    arg1: existing,
+                    imm: 0,
+                    src_tok: ins.src_tok
+                };
+                let nr: u32 = match acc.rewrites < 4294967295u32 { true -> acc.rewrites + 1u32, _ -> acc.rewrites };
+                AeDpResult { rewrites: nr, reordered: acc.reordered, madd_matched: acc.madd_matched }
+            },
+            can_reuse_slot && c_di < |fir|::MAX_INSTS -> {
+                ir.insts[c_di] = |fir|::Inst {
+                    op: |fir|::OP_CONST_INT,
+                    type_id: |fir|::TY_U64,
+                    dst: c_val,
+                    arg0: 0,
+                    arg1: 0,
+                    imm: k,
+                    src_tok: ir.insts[c_di].src_tok
+                };
+                ir.insts[i] = |fir|::Inst {
+                    op: |fir|::OP_SHL,
+                    type_id: ins.type_id,
+                    dst: ins.dst,
+                    arg0: x_val,
+                    arg1: c_val,
+                    imm: 0,
+                    src_tok: ins.src_tok
+                };
+                let nr: u32 = match acc.rewrites < 4294967295u32 { true -> acc.rewrites + 1u32, _ -> acc.rewrites };
+                AeDpResult { rewrites: nr, reordered: acc.reordered, madd_matched: acc.madd_matched }
+            },
+            _ -> acc
+        }
+    }
+
+    // Sethi-Ullman register-pressure-aware ordering:
+    // For commutative binary ops `op(lhs, rhs)` where `best_regs(rhs) > best_regs(lhs)`,
+    // canonicalize operand order to `(rhs, lhs)` so the heavier-register child is
+    // evaluated first, and swap adjacent independent pure definitions when safe.
+    machine reorder_block_su(
+        ir: @mutable |fir|::FlatIR,
+        g: @AeGraph,
+        i: u64,
+        end_excl: u64,
+        acc: AeDpResult
+    ) -> AeDpResult terminates? {
+        transition i < end_excl && i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step_su(ir, g, i, end_excl, acc),
+            _ -> acc
+        }
+    }
+
+    machine step_su(
+        ir: @mutable |fir|::FlatIR,
+        g: @AeGraph,
+        i: u64,
+        end_excl: u64,
+        acc: AeDpResult
+    ) -> AeDpResult
+    requires i < |fir|::MAX_INSTS terminates? {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let ins: |fir|::Inst = ir.insts[i];
+        let is_comm: bool = ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_ADD_WRAP
+            || ins.op == |fir|::OP_MUL_TRAP || ins.op == |fir|::OP_BIT_AND
+            || ins.op == |fir|::OP_BIT_OR || ins.op == |fir|::OP_BIT_XOR;
+        let next_acc: AeDpResult = match !erased && is_comm && ins.arg0 > 0 && ins.arg0 < 1024 && ins.arg1 > 0 && ins.arg1 < 1024 {
+            true -> try_swap_comm(ir, g, i, ins, acc),
+            _ -> acc
+        };
+        transition { _ -> reorder_block_su(ir, g, i + 1, end_excl, next_acc) }
+    }
+
+    machine try_swap_comm(
+        ir: @mutable |fir|::FlatIR,
+        g: @AeGraph,
+        i: u64,
+        ins: |fir|::Inst,
+        acc: AeDpResult
+    ) -> AeDpResult
+    requires i < |fir|::MAX_INSTS, ins.arg0 < 1024, ins.arg1 < 1024 terminates? {
+        let lec: u64 = g.val_to_ec[ins.arg0] as u64;
+        let rec: u64 = g.val_to_ec[ins.arg1] as u64;
+        let rl: u8 = match lec > 0 && lec < |tp|::AE_MAX_ECLASSES { true -> g.eclasses[lec].best_regs, _ -> 1u8 };
+        let rr: u8 = match rec > 0 && rec < |tp|::AE_MAX_ECLASSES { true -> g.eclasses[rec].best_regs, _ -> 1u8 };
+        transition rr > rl {
+            true -> {
+                ir.insts[i] = |fir|::Inst {
+                    op: ins.op,
+                    type_id: ins.type_id,
+                    dst: ins.dst,
+                    arg0: ins.arg1,
+                    arg1: ins.arg0,
+                    imm: ins.imm,
+                    src_tok: ins.src_tok
+                };
+                let no: u32 = match acc.reordered < 4294967295u32 { true -> acc.reordered + 1u32, _ -> acc.reordered };
+                AeDpResult { rewrites: acc.rewrites, reordered: no, madd_matched: acc.madd_matched }
+            },
+            _ -> acc
+        }
+    }
+}

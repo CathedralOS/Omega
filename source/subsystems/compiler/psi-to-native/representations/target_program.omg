@@ -88,6 +88,45 @@ public data TargetOpSummary [copy] {
     opt_applied: bool;
 }
 
+// Target ISA capabilities and register budget consumed by `01_select/`
+// algebraic strength reduction and Sethi-Ullman `(cycles, regs_needed)` DP.
+public data SelectTargetCaps [copy] {
+    arch: u8;
+    has_madd: bool;
+    has_msub: bool;
+    has_shifted_add: bool;
+    gp_reg_budget: u8;
+}
+
+// Per-body optimization counters recorded by `01_select/02` passes.
+public data SelectOptStats [copy] {
+    ext_elided: u32;
+    div_rem_reduced: u32;
+    static_cmp_folded: u32;
+    dead_branch_folded: u32;
+    aegraph_rewrites: u32;
+    dp_reordered: u32;
+    diamonds_converted: u32;
+}
+
+// Acyclic e-graph (`01_select/02/aegraph_dp.omg`) node kinds and arena bounds:
+public const AE_MAX_NODES: u64    = 256;
+public const AE_MAX_ECLASSES: u64 = 128;
+
+public const AE_NONE: u8   = 0;
+public const AE_OPAQUE: u8 = 1;
+public const AE_CONST: u8  = 2;
+public const AE_ADD: u8    = 3;
+public const AE_SUB: u8    = 4;
+public const AE_MUL: u8    = 5;
+public const AE_SHL: u8    = 6;
+public const AE_SHR: u8    = 7;
+public const AE_AND: u8    = 8;
+public const AE_OR: u8     = 9;
+public const AE_XOR: u8    = 10;
+public const AE_MADD: u8   = 11;
+public const AE_MSUB: u8   = 12;
+
 // Output of 02_allocate/03 (and 02_allocate/04 X->X machine opt):
 public data MachineBodySummary [copy] {
     ok: bool;
