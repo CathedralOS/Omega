@@ -1,0 +1,103 @@
+// 1:1 Omega port of call-site Boolean specialization narrowing, summary
+// adoption depth/cache checks, parameter export access rules, and
+// selected-target native address retention from
+// `descriptors/replay/engine/{substitution.rs, summaries.rs}`.
+// Each result slot is represented as a `(path_id, origin_mask)` pair.
+public data ResultSlotMask [copy] {
+    path_id: u64;
+    origin_mask: u64;
+}
+
+machine spec_narrow_loop(
+    declared: [ResultSlotMask; 4],
+    selected: [ResultSlotMask; 4],
+    len: u64,
+    idx: u64,
+    narrowed: bool
+) -> bool
+    requires len <= 4u64
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> narrowed,
+        true -> {
+            let d: ResultSlotMask = declared[idx];
+            let s: ResultSlotMask = selected[idx];
+            let valid_subset: bool = d.path_id == s.path_id && s.origin_mask != 0u64 && (s.origin_mask & d.origin_mask) == s.origin_mask;
+            transition (valid_subset) {
+                false -> false,
+                true -> {
+                    let slot_narrowed: bool = s.origin_mask != d.origin_mask;
+                    spec_narrow_loop(declared, selected, len, idx + 1u64, narrowed || slot_narrowed)
+                }
+            }
+        }
+    }
+}
+
+// Single-pass validation + strict-narrowing check mirroring `result_for_arguments`.
+public machine specialization_narrows_result(
+    checked_unknown_count: u64,
+    declared_len: u64,
+    selected_len: u64,
+    declared: [ResultSlotMask; 4],
+    selected: [ResultSlotMask; 4]
+) -> bool
+    requires declared_len <= 4u64
+    requires selected_len <= 4u64
+{
+    transition (checked_unknown_count != 0u64 || declared_len != selected_len) {
+        true -> false,
+        false -> spec_narrow_loop(declared, selected, declared_len, 0u64, false)
+    }
+}
+
+// Cache state: 0 = Absent, 1 = Ready, 2 = Preparing, 3 = Failed.
+// Mirrors `adopted_summary` depth bound (`depth + height < 128`) and fast-path check.
+public data AdoptionCheckInput [copy] {
+    depth: u64;
+    has_height: bool;
+    height: u64;
+    callee_count: u64;
+    snapshot_state: u64;
+}
+
+// Result: 0 = Refused, 1 = LeafFastPath, 2 = WalkCallees.
+public machine classify_summary_adoption(
+    input: AdoptionCheckInput
+) -> u64 {
+    transition (input.has_height && (input.depth >= 128u64 || input.height >= 128u64 || input.depth + input.height >= 128u64)) {
+        true -> 0u64,
+        false -> {
+            transition (input.snapshot_state == 2u64 || input.snapshot_state == 3u64) {
+                true -> 0u64,
+                false -> {
+                    transition (input.callee_count == 0u64 || input.snapshot_state == 1u64) {
+                        true -> 1u64,
+                        false -> 2u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `exported` `Origin::Backing(Argument)` access check:
+// access: 0 = Owned, 1 = SharedBorrow, 2 = MutableBorrow, 3 = WriteOnlyBorrow.
+public machine exported_argument_access_allowed(
+    access: u64,
+    has_external_backing: bool
+) -> bool {
+    access == 1u64 || access == 2u64 || access == 3u64 || (access == 0u64 && has_external_backing)
+}
+
+// Mirrors `selected_target_summary`: replace declared slot origins when the
+// declared slot contains `Invocation` and the matching body slot contains `NativeAddress`.
+public machine selected_target_replaces_slot(
+    declared_has_invocation: bool,
+    matching_body_slot_found: bool,
+    body_has_native_address: bool
+) -> bool {
+    declared_has_invocation && matching_body_slot_found && body_has_native_address
+}

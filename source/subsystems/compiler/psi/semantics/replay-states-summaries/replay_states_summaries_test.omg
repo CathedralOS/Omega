@@ -1,0 +1,132 @@
+use pending_ranks_and_edges.omg as pre;
+use substitution_and_summaries.omg as ss;
+
+public trait PsiSemanticsReplayStatesSummariesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_pending_ranks_bitset_with_high_water()
+    satisfies PsiSemanticsReplayStatesSummariesTests::run
+    crashes? Trap
+    terminates?
+{
+    let r0: |pre|::PendingRanks = |pre|::pending_ranks_empty();
+    let p_empty: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(r0);
+    assert_true(!p_empty.found && p_empty.next.max_word == 0u64);
+
+    // Insert across both 64-bit words: ranks 5, 70, 127, duplicate 70
+    let r1: |pre|::PendingRanks = |pre|::pending_ranks_insert(r0, 5u64);
+    assert_true(r1.max_word == 0u64);
+    let r2: |pre|::PendingRanks = |pre|::pending_ranks_insert(r1, 70u64);
+    assert_true(r2.max_word == 1u64);
+    let r3: |pre|::PendingRanks = |pre|::pending_ranks_insert(r2, 127u64);
+    let r4: |pre|::PendingRanks = |pre|::pending_ranks_insert(r3, 70u64);
+
+    // Pop in descending order: 127, 70 (drops max_word back to 0!), 5, empty
+    let p1: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(r4);
+    assert_true(p1.found && p1.rank == 127u64 && p1.next.max_word == 1u64);
+    let p2: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(p1.next);
+    assert_true(p2.found && p2.rank == 70u64 && p2.next.max_word == 0u64);
+    let p3: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(p2.next);
+    assert_true(p3.found && p3.rank == 5u64 && p3.next.max_word == 0u64);
+    let p4: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(p3.next);
+    assert_true(!p4.found);
+}
+
+public machine test_edge_cleanup_and_passthrough_classification()
+    satisfies PsiSemanticsReplayStatesSummariesTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|pre|::edge_is_passthrough(0u64, 0u64, 0u64));
+    assert_true(!|pre|::edge_is_passthrough(1u64, 0u64, 0u64));
+    assert_true(!|pre|::edge_is_passthrough(0u64, 0u64, 1u64));
+
+    let op: |pre|::CallOwnerRow = |pre|::CallOwnerRow { kind: 0u64, edge_id: 0u64 };
+    let cl7: |pre|::CallOwnerRow = |pre|::CallOwnerRow { kind: 2u64, edge_id: 7u64 };
+    let cl9: |pre|::CallOwnerRow = |pre|::CallOwnerRow { kind: 2u64, edge_id: 9u64 };
+
+    // No cleanups -> status 0
+    let e0: |pre|::ExitCleanupResult = |pre|::single_exit_cleanup_edge([op, op, op, op], 2u64);
+    assert_true(e0.status == 0u64);
+
+    // Repeated same cleanup edge -> Unique(7)
+    let e1: |pre|::ExitCleanupResult = |pre|::single_exit_cleanup_edge([op, cl7, cl7, op], 3u64);
+    assert_true(e1.status == 1u64 && e1.edge_id == 7u64);
+
+    // Distinct cleanup edges -> Ambiguous (2)
+    let e2: |pre|::ExitCleanupResult = |pre|::single_exit_cleanup_edge([cl7, cl9, op, op], 2u64);
+    assert_true(e2.status == 2u64);
+}
+
+public machine test_specialization_adoption_and_export_rules()
+    satisfies PsiSemanticsReplayStatesSummariesTests::run
+    crashes? Trap
+    terminates?
+{
+    let d0: |ss|::ResultSlotMask = |ss|::ResultSlotMask { path_id: 1u64, origin_mask: 3u64 };
+    let d1: |ss|::ResultSlotMask = |ss|::ResultSlotMask { path_id: 2u64, origin_mask: 4u64 };
+    let s0_narrow: |ss|::ResultSlotMask = |ss|::ResultSlotMask { path_id: 1u64, origin_mask: 1u64 };
+    let s0_invented: |ss|::ResultSlotMask = |ss|::ResultSlotMask { path_id: 1u64, origin_mask: 8u64 };
+    let z: |ss|::ResultSlotMask = |ss|::ResultSlotMask { path_id: 0u64, origin_mask: 0u64 };
+
+    // Strict subset narrows -> accepted
+    assert_true(|ss|::specialization_narrows_result(0u64, 2u64, 2u64, [d0, d1, z, z], [s0_narrow, d1, z, z]));
+    // Identical origins -> no narrowing, keep general
+    assert_true(!|ss|::specialization_narrows_result(0u64, 2u64, 2u64, [d0, d1, z, z], [d0, d1, z, z]));
+    // Invented origin outside declared -> rejected
+    assert_true(!|ss|::specialization_narrows_result(0u64, 2u64, 2u64, [d0, d1, z, z], [s0_invented, d1, z, z]));
+    // Unknown result present -> rejected
+    assert_true(!|ss|::specialization_narrows_result(1u64, 2u64, 2u64, [d0, d1, z, z], [s0_narrow, d1, z, z]));
+
+    // Summary adoption classification
+    let leaf: |ss|::AdoptionCheckInput = |ss|::AdoptionCheckInput {
+        depth: 10u64,
+        has_height: true,
+        height: 0u64,
+        callee_count: 0u64,
+        snapshot_state: 0u64
+    };
+    assert_true(|ss|::classify_summary_adoption(leaf) == 1u64);
+
+    let deep: |ss|::AdoptionCheckInput = |ss|::AdoptionCheckInput {
+        depth: 100u64,
+        has_height: true,
+        height: 28u64,
+        callee_count: 0u64,
+        snapshot_state: 0u64
+    };
+    assert_true(|ss|::classify_summary_adoption(deep) == 0u64);
+
+    let walk: |ss|::AdoptionCheckInput = |ss|::AdoptionCheckInput {
+        depth: 5u64,
+        has_height: true,
+        height: 3u64,
+        callee_count: 2u64,
+        snapshot_state: 0u64
+    };
+    assert_true(|ss|::classify_summary_adoption(walk) == 2u64);
+
+    // Exported argument access & selected target native replacement
+    assert_true(|ss|::exported_argument_access_allowed(1u64, false));
+    assert_true(|ss|::exported_argument_access_allowed(0u64, true));
+    assert_true(!|ss|::exported_argument_access_allowed(0u64, false));
+    assert_true(|ss|::selected_target_replaces_slot(true, true, true));
+    assert_true(!|ss|::selected_target_replaces_slot(true, true, false));
+}

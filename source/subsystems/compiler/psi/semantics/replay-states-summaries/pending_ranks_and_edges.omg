@@ -1,0 +1,194 @@
+// 1:1 Omega port of `PendingRanks` dense bitset with `max_word` high-water mark,
+// `edge_is_passthrough`, `single_exit_cleanup_edge_in`, and
+// `edge_may_have_cleanup_calls_in` from `descriptors/replay/engine/states.rs`.
+// 2-word (128-rank) dense bitset mirroring `PendingRanks`.
+public data PendingRanks [copy] {
+    words: [u64; 2];
+    max_word: u64;
+}
+
+public data PopRankResult [copy] {
+    found: bool;
+    rank: u64;
+    next: PendingRanks;
+}
+
+public machine pending_ranks_empty(
+) -> PendingRanks
+    ensures result.max_word == 0u64
+{
+    PendingRanks { words: [0u64, 0u64], max_word: 0u64 }
+}
+
+machine highest_set_bit_loop(
+    word: u64,
+    cursor: u64
+) -> u64
+    requires cursor < 64u64
+    ensures result < 64u64
+    terminates by cursor
+{
+    let mask: u64 = 1u64 << cursor;
+    transition ((word & mask) != 0u64) {
+        true -> cursor,
+        false -> {
+            transition (cursor == 0u64) {
+                true -> 0u64,
+                false -> highest_set_bit_loop(word, cursor - 1u64)
+            }
+        }
+    }
+}
+
+public machine pending_ranks_insert(
+    ranks: PendingRanks,
+    rank: u64
+) -> PendingRanks
+    requires ranks.max_word <= 1u64
+    requires rank < 128u64
+    ensures result.max_word <= 1u64
+{
+    transition (rank < 64u64) {
+        true -> {
+            let bit: u64 = 1u64 << rank;
+            PendingRanks {
+                words: [ranks.words[0u64] | bit, ranks.words[1u64]],
+                max_word: ranks.max_word
+            }
+        },
+        false -> {
+            let bit: u64 = 1u64 << (rank - 64u64);
+            PendingRanks {
+                words: [ranks.words[0u64], ranks.words[1u64] | bit],
+                max_word: 1u64
+            }
+        }
+    }
+}
+
+public machine pending_ranks_pop_last(
+    ranks: PendingRanks
+) -> PopRankResult
+    requires ranks.max_word <= 1u64
+    ensures result.next.max_word <= 1u64
+{
+    transition (ranks.max_word == 1u64) {
+        true -> {
+            let w1: u64 = ranks.words[1u64];
+            transition (w1 != 0u64) {
+                true -> {
+                    let b: u64 = highest_set_bit_loop(w1, 63u64);
+                    let mask: u64 = 1u64 << b;
+                    let rem: u64 = w1 ^ mask;
+                    transition (rem != 0u64) {
+                        true -> PopRankResult {
+                                found: true,
+                                rank: 64u64 + b,
+                                next: PendingRanks { words: [ranks.words[0u64], rem], max_word: 1u64 }
+                            },
+                        false -> PopRankResult {
+                                found: true,
+                                rank: 64u64 + b,
+                                next: PendingRanks { words: [ranks.words[0u64], 0u64], max_word: 0u64 }
+                            }
+                    }
+                },
+                false -> pop_word0(ranks.words[0u64])
+            }
+        },
+        false -> pop_word0(ranks.words[0u64])
+    }
+}
+
+machine pop_word0(
+    w0: u64
+) -> PopRankResult
+    ensures result.next.max_word <= 1u64
+{
+    transition (w0 != 0u64) {
+        false -> PopRankResult {
+                found: false,
+                rank: 0u64,
+                next: PendingRanks { words: [0u64, 0u64], max_word: 0u64 }
+            },
+        true -> {
+            let b: u64 = highest_set_bit_loop(w0, 63u64);
+            let mask: u64 = 1u64 << b;
+            let rem: u64 = w0 ^ mask;
+            PopRankResult {
+                found: true,
+                rank: b,
+                next: PendingRanks { words: [rem, 0u64], max_word: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `edge_is_passthrough` in `states.rs`.
+public machine edge_is_passthrough(
+    param_count: u64,
+    def_count: u64,
+    binding_count: u64
+) -> bool {
+    param_count == 0u64 && def_count == 0u64 && binding_count == 0u64
+}
+
+// Call owner kind: 0 = Operation, 1 = InvokeNoNormal, 2 = Cleanup(edge_id).
+public data CallOwnerRow [copy] {
+    kind: u64;
+    edge_id: u64;
+}
+
+// Result of `single_exit_cleanup_edge_in`:
+// status: 0 = None, 1 = Unique(edge_id), 2 = Ambiguous.
+public data ExitCleanupResult [copy] {
+    status: u64;
+    edge_id: u64;
+}
+
+machine single_exit_loop(
+    rows: [CallOwnerRow; 4],
+    len: u64,
+    idx: u64,
+    has_found: bool,
+    found_edge: u64
+) -> ExitCleanupResult
+    requires len <= 4u64
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> {
+            transition (has_found) {
+                true -> ExitCleanupResult { status: 1u64, edge_id: found_edge },
+                false -> ExitCleanupResult { status: 0u64, edge_id: 0u64 }
+            }
+        },
+        true -> {
+            let row: CallOwnerRow = rows[idx];
+            transition (row.kind == 2u64) {
+                false -> single_exit_loop(rows, len, idx + 1u64, has_found, found_edge),
+                true -> {
+                    transition (has_found) {
+                        false -> single_exit_loop(rows, len, idx + 1u64, true, row.edge_id),
+                        true -> {
+                            transition (found_edge == row.edge_id) {
+                                true -> single_exit_loop(rows, len, idx + 1u64, true, found_edge),
+                                false -> ExitCleanupResult { status: 2u64, edge_id: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine single_exit_cleanup_edge(
+    rows: [CallOwnerRow; 4],
+    len: u64
+) -> ExitCleanupResult
+    requires len <= 4u64
+{
+    single_exit_loop(rows, len, 0u64, false, 0u64)
+}

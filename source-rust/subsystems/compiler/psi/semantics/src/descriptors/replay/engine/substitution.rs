@@ -102,24 +102,25 @@ impl<'a> Replay<'a> {
         let (Some(all), Some(certain)) = (general.result.slots(), checked.result.slots()) else {
             return general;
         };
-        if !checked.result.unknown().is_empty()
-            || all.len() != certain.len()
-            || !all.iter().zip(certain).all(|(declared, selected)| {
-                declared.path == selected.path
-                    && !selected.origins.is_empty()
-                    && selected
-                        .origins
-                        .iter()
-                        .all(|origin| declared.origins.contains(origin))
-            })
-        {
+        if !checked.result.unknown().is_empty() || all.len() != certain.len() {
             return general;
         }
-        if all
-            .iter()
-            .zip(certain)
-            .all(|(left, right)| left.origins.len() == right.origins.len())
-        {
+        let mut narrowed = false;
+        for (declared, selected) in all.iter().zip(certain) {
+            if declared.path != selected.path
+                || selected.origins.is_empty()
+                || !selected
+                    .origins
+                    .iter()
+                    .all(|origin| declared.origins.contains(origin))
+            {
+                return general;
+            }
+            if declared.origins.len() != selected.origins.len() {
+                narrowed = true;
+            }
+        }
+        if !narrowed {
             return general;
         }
         let mut applied = (*general).clone();
@@ -241,9 +242,17 @@ impl<'a> Replay<'a> {
         parameter: usize,
         path: &[DescriptorPathSegment],
     ) -> Option<DescriptorLocation> {
-        let mut actual = call.arguments.get(parameter)?.as_ref()?.clone();
-        actual.path.extend_from_slice(path);
-        Some(actual)
+        let arg = call.arguments.get(parameter)?.as_ref()?;
+        if path.is_empty() {
+            return Some(arg.clone());
+        }
+        let mut combined = Vec::with_capacity(arg.path.len() + path.len());
+        combined.extend_from_slice(&arg.path);
+        combined.extend_from_slice(path);
+        Some(DescriptorLocation {
+            root: arg.root,
+            path: combined,
+        })
     }
 
     /// Map a callee formal's path into the caller's actual storage coordinates.

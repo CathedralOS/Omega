@@ -541,10 +541,26 @@ impl<'a> Replay<'a> {
         {
             return None;
         }
+        if entry.callees.is_empty()
+            || matches!(
+                self.snapshots.get(&identity),
+                Some(PreparedStateCache::Ready(_))
+            )
+        {
+            if matches!(
+                self.snapshots.get(&identity),
+                Some(PreparedStateCache::Preparing | PreparedStateCache::Failed(_))
+            ) {
+                return None;
+            }
+            let summary = entry.summary.clone();
+            self.summaries.insert(identity, Some(summary.clone()));
+            return Some(summary);
+        }
         let mut pending = vec![identity];
-        let mut adopted: Vec<MachineId> = Vec::new();
+        let mut adopted: Vec<(MachineId, Arc<Summary>)> = Vec::new();
         while let Some(machine) = pending.pop() {
-            let Err(slot) = adopted.binary_search(&machine) else {
+            let Err(slot) = adopted.binary_search_by_key(&machine, |(id, _)| *id) else {
                 continue;
             };
             match self.summaries.get(&machine) {
@@ -562,10 +578,9 @@ impl<'a> Replay<'a> {
                     return None;
                 }
             }
-            adopted.insert(slot, machine);
+            adopted.insert(slot, (machine, published.summary.clone()));
         }
-        for machine in adopted {
-            let summary = shared.get(machine)?.summary.clone();
+        for (machine, summary) in adopted {
             self.summaries.insert(machine, Some(summary));
         }
         Some(entry.summary.clone())
@@ -786,8 +801,7 @@ impl<'a> Replay<'a> {
                 if accumulated.len() != returned.len() {
                     return None;
                 }
-                for (slot_idx, (slot, location)) in
-                    accumulated.iter_mut().zip(returned).enumerate()
+                for (slot_idx, (slot, location)) in accumulated.iter_mut().zip(returned).enumerate()
                 {
                     if slot.path != location.path {
                         return None;
@@ -1035,51 +1049,57 @@ impl<'a> Replay<'a> {
                 ));
             }
         }
-        let contents = machine
+        let has_exit_contents = machine
             .normal_exits
             .iter()
             .filter_map(|position| completed.get(position))
-            .flat_map(|state| state.contents.keys().cloned())
-            .collect::<BTreeSet<_>>();
-        let mut written_index: Option<BTreeMap<(usize, Vec<DescriptorContentsStep>), usize>> =
-            (!contents.is_empty() && written.len() > 16).then(|| {
-                written
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, (position, steps, _))| ((*position, steps.clone()), idx))
-                    .collect()
-            });
-        for query in contents {
-            let (parameter, _, root_type) = self.parameter(machine, query.root)?;
-            query.validate_indexed(&self.type_index, root_type)?;
-            let mut origins = OriginSet::new();
-            for exit in &machine.normal_exits {
-                if let Some(state) = completed.get(exit) {
-                    origins.extend(state.effect_contents(&query)?);
+            .any(|state| !state.contents.is_empty());
+        if has_exit_contents {
+            let contents = machine
+                .normal_exits
+                .iter()
+                .filter_map(|position| completed.get(position))
+                .flat_map(|state| state.contents.keys().cloned())
+                .collect::<BTreeSet<_>>();
+            let mut written_index: Option<BTreeMap<(usize, Vec<DescriptorContentsStep>), usize>> =
+                (!contents.is_empty() && written.len() > 16).then(|| {
+                    written
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, (position, steps, _))| ((*position, steps.clone()), idx))
+                        .collect()
+                });
+            for query in contents {
+                let (parameter, _, root_type) = self.parameter(machine, query.root)?;
+                query.validate_indexed(&self.type_index, root_type)?;
+                let mut origins = OriginSet::new();
+                for exit in &machine.normal_exits {
+                    if let Some(state) = completed.get(exit) {
+                        origins.extend(state.effect_contents(&query)?);
+                    }
                 }
-            }
-            // A slot reached through a reference the formal holds is read
-            // above from the same replaced contents this loop publishes
-            // (`read` crosses the reference into `state.contents`). That
-            // is one destination, so it is one effect holding both
-            // readings: a caller refuses two effects of one call that
-            // write the same storage, since nothing orders them.
-            if let Some(index) = &mut written_index {
-                let key = (parameter, query.steps);
-                if let Some(&idx) = index.get(&key) {
-                    written[idx].2.extend(origins);
+                // A slot reached through a reference the formal holds is read
+                // above from the same replaced contents this loop publishes
+                // (`read` crosses the reference into `state.contents`). That
+                // is one destination, so it is one effect holding both
+                // readings: a caller refuses two effects of one call that
+                // write the same storage, since nothing orders them.
+                if let Some(index) = &mut written_index {
+                    let key = (parameter, query.steps);
+                    if let Some(&idx) = index.get(&key) {
+                        written[idx].2.extend(origins);
+                    } else {
+                        let idx = written.len();
+                        written.push((key.0, key.1.clone(), origins));
+                        index.insert(key, idx);
+                    }
                 } else {
-                    let idx = written.len();
-                    written.push((key.0, key.1.clone(), origins));
-                    index.insert(key, idx);
-                }
-            } else {
-                match written
-                    .iter_mut()
-                    .find(|(position, steps, _)| *position == parameter && *steps == query.steps)
-                {
-                    Some((_, _, published)) => published.extend(origins),
-                    None => written.push((parameter, query.steps, origins)),
+                    match written.iter_mut().find(|(position, steps, _)| {
+                        *position == parameter && *steps == query.steps
+                    }) {
+                        Some((_, _, published)) => published.extend(origins),
+                        None => written.push((parameter, query.steps, origins)),
+                    }
                 }
             }
         }
@@ -1119,6 +1139,37 @@ impl<'a> Replay<'a> {
         self.summaries.insert(identity, Some(summary.clone()));
         Some((summary, true))
     }
+    fn symbolic_origin(
+        &self,
+        machine: &DescriptorMachine,
+        origin: Origin,
+    ) -> Option<DescriptorSourceOrigin> {
+        match origin {
+            Origin::CapturedStorage(account) => Some(DescriptorSourceOrigin::Backing(
+                account.singular_coordinate()?.projection(self, machine)?,
+            )),
+            Origin::Provider(provider) => Some(DescriptorSourceOrigin::Provider(
+                provider.map_dependencies(|dependency| {
+                    self.symbolic_origin(machine, dependency.clone())
+                })?,
+            )),
+            Origin::Backing(origin) => Some(DescriptorSourceOrigin::Backing(origin)),
+            Origin::Storage(location) => Some(DescriptorSourceOrigin::Backing(
+                self.storage_projection(machine, &location)?,
+            )),
+            Origin::Incoming(location) => Some(DescriptorSourceOrigin::IncomingSlot(location)),
+            Origin::IncomingContents(query, projection) => {
+                Some(DescriptorSourceOrigin::IncomingContents { query, projection })
+            }
+            Origin::OwnerBacking(held) => {
+                let symbolic =
+                    held.map_owner(|owner| self.symbolic_origin(machine, owner.clone()))?;
+                Some(DescriptorSourceOrigin::OwnerBacking(symbolic))
+            }
+            Origin::ProducedContents(_) => None,
+        }
+    }
+
     pub(crate) fn symbolic(
         &self,
         machine: &DescriptorMachine,
@@ -1126,35 +1177,7 @@ impl<'a> Replay<'a> {
     ) -> Option<Vec<DescriptorSourceOrigin>> {
         origins
             .into_iter()
-            .map(|origin| match origin {
-                Origin::CapturedStorage(account) => Some(DescriptorSourceOrigin::Backing(
-                    account.singular_coordinate()?.projection(self, machine)?,
-                )),
-                Origin::Provider(provider) => Some(DescriptorSourceOrigin::Provider(
-                    provider.map_dependencies(|dependency| {
-                        let mut origins =
-                            self.symbolic(machine, OriginSet::singleton(dependency.clone()))?;
-                        (origins.len() == 1).then(|| origins.remove(0))
-                    })?,
-                )),
-                Origin::Backing(origin) => Some(DescriptorSourceOrigin::Backing(origin)),
-                Origin::Storage(location) => Some(DescriptorSourceOrigin::Backing(
-                    self.storage_projection(machine, &location)?,
-                )),
-                Origin::Incoming(location) => Some(DescriptorSourceOrigin::IncomingSlot(location)),
-                Origin::IncomingContents(query, projection) => {
-                    Some(DescriptorSourceOrigin::IncomingContents { query, projection })
-                }
-                Origin::OwnerBacking(held) => {
-                    let symbolic = held.map_owner(|owner| {
-                        let mut origins =
-                            self.symbolic(machine, OriginSet::singleton(owner.clone()))?;
-                        (origins.len() == 1).then(|| origins.remove(0))
-                    })?;
-                    Some(DescriptorSourceOrigin::OwnerBacking(symbolic))
-                }
-                Origin::ProducedContents(_) => None,
-            })
+            .map(|origin| self.symbolic_origin(machine, origin))
             .collect()
     }
     pub(crate) fn flatten(

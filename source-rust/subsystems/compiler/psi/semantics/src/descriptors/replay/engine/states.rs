@@ -6,30 +6,46 @@ use super::*;
 /// insertion/dedup and O(words) `pop_last` without `BTreeSet` node allocations.
 struct PendingRanks {
     words: Vec<u64>,
+    max_word: usize,
 }
 
 impl PendingRanks {
     fn with_len(len: usize) -> Self {
         Self {
             words: vec![0; len.div_ceil(64)],
+            max_word: 0,
         }
     }
 
     #[inline]
     fn insert(&mut self, rank: usize) {
-        self.words[rank / 64] |= 1u64 << (rank % 64);
+        let word = rank / 64;
+        self.words[word] |= 1u64 << (rank % 64);
+        if word > self.max_word {
+            self.max_word = word;
+        }
     }
 
     #[inline]
     fn pop_last(&mut self) -> Option<usize> {
-        for word_index in (0..self.words.len()).rev() {
+        if self.words.is_empty() {
+            return None;
+        }
+        for word_index in (0..=self.max_word).rev() {
             let word = self.words[word_index];
             if word != 0 {
                 let bit = 63 - word.leading_zeros() as usize;
-                self.words[word_index] = word & !(1u64 << bit);
+                let remaining = word & !(1u64 << bit);
+                self.words[word_index] = remaining;
+                self.max_word = if remaining != 0 {
+                    word_index
+                } else {
+                    word_index.saturating_sub(1)
+                };
                 return Some(word_index * 64 + bit);
             }
         }
+        self.max_word = 0;
         None
     }
 }
@@ -383,6 +399,8 @@ impl<'a> Replay<'a> {
             if case_successors.is_some_and(|cases| cases.len() != step.successors.len()) {
                 return None;
             }
+            let successor_count = step.successors.len();
+            let mut remaining_after = Some(after);
             if is_normal_exit[rank] {
                 let Ok(exit_edge) = single_exit_cleanup_edge_in(calls_at_pos) else {
                     return None;
@@ -391,6 +409,16 @@ impl<'a> Replay<'a> {
                     Some(position),
                     "descriptor normal-exit cleanup state cannot be reconstructed",
                 );
+                let exit_after = if successor_count == 0 {
+                    remaining_after
+                        .take()
+                        .expect("normal exit without successors takes post-step state")
+                } else {
+                    remaining_after
+                        .as_ref()
+                        .expect("normal exit with successors borrows post-step state")
+                        .clone()
+                };
                 let completed = if edge_may_have_cleanup_calls_in(calls_at_pos, exit_edge) {
                     let history = HistoryStates::Ranked {
                         states: &states_by_rank,
@@ -400,7 +428,7 @@ impl<'a> Replay<'a> {
                         machine,
                         position,
                         exit_edge,
-                        after.clone(),
+                        exit_after,
                         history,
                         None,
                         depth,
@@ -408,7 +436,7 @@ impl<'a> Replay<'a> {
                         &mut invocation_states,
                     )?
                 } else {
-                    after.clone()
+                    exit_after
                 };
                 normal_exits.insert(position, completed);
             }
@@ -417,8 +445,6 @@ impl<'a> Replay<'a> {
             } else {
                 None
             };
-            let successor_count = step.successors.len();
-            let mut remaining_after = Some(after);
             for (ordinal, edge) in step.successors.iter().enumerate() {
                 *failure = incomplete(
                     Some(position),
@@ -495,8 +521,9 @@ impl<'a> Replay<'a> {
                         states: &states_by_rank,
                         ranks: &ranks,
                     };
+                    let cleanup_completed;
                     let completed = if has_cleanups {
-                        self.apply_cleanup_calls(
+                        cleanup_completed = self.apply_cleanup_calls(
                             machine,
                             position,
                             edge.edge,
@@ -506,16 +533,17 @@ impl<'a> Replay<'a> {
                             depth,
                             &case_storage,
                             &mut invocation_states,
-                        )?
+                        )?;
+                        &cleanup_completed
                     } else {
-                        selected.clone()
+                        &selected
                     };
                     *failure = incomplete(
                         Some(position),
                         "descriptor successor binding cannot be reconstructed",
                     );
                     let reads = DescriptorReadDepth::at_history(machine, &selected, Some(history));
-                    self.transfer_edge(machine, &selected, &completed, edge, &case_storage, &reads)?
+                    self.transfer_edge(machine, &selected, completed, edge, &case_storage, &reads)?
                 };
                 match &mut states_by_rank[target_rank] {
                     None => {
@@ -555,8 +583,10 @@ impl<'a> Replay<'a> {
             .last_mut()
             .map(std::mem::take)
             .unwrap_or_default();
-        callees.sort_unstable();
-        callees.dedup();
+        if callees.len() > 1 {
+            callees.sort_unstable();
+            callees.dedup();
+        }
         self.snapshots.insert(
             identity,
             PreparedStateCache::Ready(PreparedStates {
@@ -661,6 +691,7 @@ impl<'a> Replay<'a> {
                     selected
                 }
             } else {
+                let cleanup_completed;
                 let completed = if has_cleanups {
                     let Some(completed) = self.apply_cleanup_calls(
                         machine,
@@ -675,14 +706,15 @@ impl<'a> Replay<'a> {
                     ) else {
                         continue;
                     };
-                    completed
+                    cleanup_completed = completed;
+                    &cleanup_completed
                 } else {
-                    selected.clone()
+                    &selected
                 };
                 let reads =
                     DescriptorReadDepth::at_with_fallback(machine, &selected, reachable, &pruned);
                 let Some(carried) =
-                    self.transfer_edge(machine, &selected, &completed, edge, case_storage, &reads)
+                    self.transfer_edge(machine, &selected, completed, edge, case_storage, &reads)
                 else {
                     continue;
                 };
@@ -947,6 +979,7 @@ impl<'a> Replay<'a> {
                         selected
                     }
                 } else {
+                    let cleanup_completed;
                     let completed = if has_cleanups {
                         let Some(completed) = self.apply_cleanup_calls(
                             machine,
@@ -961,9 +994,10 @@ impl<'a> Replay<'a> {
                         ) else {
                             continue;
                         };
-                        completed
+                        cleanup_completed = completed;
+                        &cleanup_completed
                     } else {
-                        selected.clone()
+                        &selected
                     };
                     let reads = DescriptorReadDepth::at_with_fallback(
                         machine, &selected, reachable, &pruned,
@@ -971,7 +1005,7 @@ impl<'a> Replay<'a> {
                     let Some(carried) = self.transfer_edge(
                         machine,
                         &selected,
-                        &completed,
+                        completed,
                         edge,
                         case_storage,
                         &reads,
