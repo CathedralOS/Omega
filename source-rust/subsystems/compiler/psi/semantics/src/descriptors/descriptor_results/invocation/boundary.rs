@@ -380,24 +380,23 @@ pub(crate) fn boundary_call_write_effect_for_row(
         && declaration.published_synchronous_entries.is_empty()
         && declaration.attachment.is_none()
         && !declaration.service_reach_is_installation_bound;
-    let result_is_plain = match (&declaration.result, &operation.result) {
-        (BoundaryMachineResult::Unit, OperationResult::Unit) => true,
-        (BoundaryMachineResult::Scalar(expected), OperationResult::Scalar(actual)) => {
-            expected.scalar_type == actual.scalar_type
-        }
-        (BoundaryMachineResult::Structural(expected), OperationResult::Structural(actual)) => {
-            expected.structural_type == actual.structural_type
-                && plain_owned_shape(types.iter(), actual.structural_type)
-        }
-        _ => false,
-    };
     let inputs_read_only = is_plain_provider
         && non_escaping_header
-        && result_is_plain
         && !declaration
             .content_guarantees
             .iter()
             .any(|guarantee| matches!(guarantee, BoundaryContentGuarantee::RetainedBorrow(_)))
+        && match (&declaration.result, &operation.result) {
+            (BoundaryMachineResult::Unit, OperationResult::Unit) => true,
+            (BoundaryMachineResult::Scalar(expected), OperationResult::Scalar(actual)) => {
+                expected.scalar_type == actual.scalar_type
+            }
+            (BoundaryMachineResult::Structural(expected), OperationResult::Structural(actual)) => {
+                expected.structural_type == actual.structural_type
+                    && plain_owned_shape(types.iter(), actual.structural_type)
+            }
+            _ => false,
+        }
         && structural_arguments
             .iter()
             .zip(&declaration.structural_parameters)
@@ -472,8 +471,10 @@ pub(crate) fn selected_checked_provider_bodies(
             provider,
         )?);
     }
-    bodies.sort_unstable();
-    bodies.dedup();
+    if bodies.len() > 1 {
+        bodies.sort_unstable();
+        bodies.dedup();
+    }
     Some(bodies)
 }
 
@@ -486,10 +487,11 @@ fn selected_provider_choices<'a>(
         terminal_psi::TerminalIdentityIndex,
     ) -> Option<()>,
 ) -> Option<()> {
-    if !declaration
-        .declaration
-        .as_ref()
-        .is_some_and(|decl| decl.execution == terminal_psi::CheckedBoundaryExecution::Provider)
+    if module.interfaces.provider_selections.is_empty()
+        || !declaration
+            .declaration
+            .as_ref()
+            .is_some_and(|decl| decl.execution == terminal_psi::CheckedBoundaryExecution::Provider)
     {
         return None;
     }
@@ -666,6 +668,15 @@ pub fn boundary_completion_preserves_descriptor_storage<'types>(
     arguments: &[StructuralArgument],
     place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
 ) -> bool {
+    if has_completion_receipts
+        || declaration.structural_parameters.len() != arguments.len()
+        || declaration
+            .content_guarantees
+            .iter()
+            .any(|guarantee| matches!(guarantee, BoundaryContentGuarantee::RetainedBorrow(_)))
+    {
+        return false;
+    }
     let Some(plain_result) = (match (&declaration.result, result) {
         (BoundaryMachineResult::Unit, BoundaryCompletionResult::Unit) => Some(true),
         (BoundaryMachineResult::Scalar(expected), BoundaryCompletionResult::Scalar(actual))
@@ -691,15 +702,6 @@ pub fn boundary_completion_preserves_descriptor_storage<'types>(
     }) else {
         return false;
     };
-    if has_completion_receipts
-        || declaration.structural_parameters.len() != arguments.len()
-        || declaration
-            .content_guarantees
-            .iter()
-            .any(|guarantee| matches!(guarantee, BoundaryContentGuarantee::RetainedBorrow(_)))
-    {
-        return false;
-    }
     arguments
         .iter()
         .zip(&declaration.structural_parameters)
