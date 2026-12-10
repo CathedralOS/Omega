@@ -4,6 +4,7 @@
 // `OutputKind::Byte` writes the low 8 bits of its signed 32-bit operand.
 
 use semantic_vocabulary::IntegerValue;
+use std::io::Write as _;
 use std::sync::{Arc, Mutex};
 use terminal_interpreter::{
     TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalImportAdapter,
@@ -16,6 +17,7 @@ use super::super::{OutputKind, TerminalRuntimeError};
 pub(crate) struct BufferedStreams {
     bytes: Arc<Mutex<StreamBytes>>,
     pub(in crate::execution::host_imports) limits: Option<crate::TerminalOutputLimits>,
+    stream_to_host_stdio: bool,
 }
 
 #[derive(Default)]
@@ -31,7 +33,12 @@ impl BufferedStreams {
         Self {
             bytes: Arc::default(),
             limits,
+            stream_to_host_stdio: false,
         }
+    }
+
+    pub(in crate::execution::host_imports) fn set_stream_to_host_stdio(&mut self, enabled: bool) {
+        self.stream_to_host_stdio = enabled;
     }
 
     /// Check all bytes of one write before either stream can change.
@@ -40,6 +47,32 @@ impl BufferedStreams {
         descriptor: i128,
         parts: &[&[u8]],
     ) -> Result<(), TerminalEffectRejection> {
+        if self.stream_to_host_stdio && self.limits.is_none() {
+            let write_result = match descriptor {
+                1 => {
+                    let mut out = std::io::stdout().lock();
+                    parts
+                        .iter()
+                        .try_for_each(|part| out.write_all(part))
+                        .and_then(|()| out.flush())
+                }
+                2 => {
+                    let mut err = std::io::stderr().lock();
+                    parts
+                        .iter()
+                        .try_for_each(|part| err.write_all(part))
+                        .and_then(|()| err.flush())
+                }
+                _ => {
+                    return Err(TerminalEffectRejection::new(
+                        "output descriptor is not an admitted private stream",
+                    ));
+                }
+            };
+            return write_result.map_err(|error| {
+                TerminalEffectRejection::new(format!("host stdio write failed: {error}"))
+            });
+        }
         let mut bytes = self
             .bytes
             .lock()

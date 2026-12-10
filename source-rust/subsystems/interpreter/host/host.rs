@@ -69,6 +69,17 @@ pub fn execute(
     execute_sliced(request, std::num::NonZeroU64::MAX)
 }
 
+pub fn execute_streaming(
+    request: TerminalRuntimeRequest<'_>,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    let host = execution::HostedTerminalProgram::prepare(request)?;
+    let installation = host
+        .program()
+        .admit_runtime_supplies(host.supplies())
+        .map_err(TerminalRuntimeError::Requirements)?;
+    execution::execute_installed_streaming(host, installation, std::num::NonZeroU64::MAX)
+}
+
 pub fn execute_sliced(
     request: TerminalRuntimeRequest<'_>,
     quantum: std::num::NonZeroU64,

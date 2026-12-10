@@ -41,6 +41,7 @@ pub(super) struct ProjectInput {
     pub build_directory: PathBuf,
     pub target_name: Option<String>,
     pub build_snapshot: Option<BuildSnapshotRequest>,
+    pub plan_tests: bool,
 }
 
 pub(super) struct CompiledRun {
@@ -57,6 +58,7 @@ pub(super) fn compile(
         build_directory,
         target_name,
         build_snapshot,
+        plan_tests,
     } = input;
     let (product, target, tests) = if let Some(artifact) = artifact {
         if build_snapshot.is_some() {
@@ -131,13 +133,20 @@ pub(super) fn compile(
                 ]);
             }
         };
-        let plan =
-            stage.plan_registered_tests(profile, &[], project_build::TestExecution::Interpret)?;
+        let plan = if plan_tests {
+            Some(stage.plan_registered_tests(
+                profile,
+                &[],
+                project_build::TestExecution::Interpret,
+            )?)
+        } else {
+            None
+        };
         let mut file_imports = project_build::FileImportAdvisories::default();
         planned.collect_file_imports(&mut file_imports);
         crate::commands::report_unused_imports(&file_imports);
         crate::commands::report_unused_declarations(&declaration_usage);
-        (product, profile, Some(plan))
+        (product, profile, plan)
     };
     Ok(CompiledRun {
         product: RunProduct { product, target },

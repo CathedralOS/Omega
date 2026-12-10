@@ -194,10 +194,7 @@ configuration can narrow engines or require specific target/engine pairs;
 omitting it keeps this default rather than disabling tests. Exact API spelling
 is not a new language construct.
 
-`omega run` checks enabled tests before entering the Product and interprets
-scheduled tests in Psi. If a group requires native execution or has no runnable
-Psi test for an enabled entry, the driver reports an incomplete plan and stops
-before entering the Product. Run `omega build` for required native tests.
+`omega run` interprets the selected Product entry directly without running registered tests. Pass `omega run --tests` to check enabled tests and interpret scheduled tests in Psi (stopping if a group requires native execution or has no runnable Psi test for an enabled entry). Run `omega build` (or `omega build --compare-tests`) for native tests and native/Psi comparison.
 
 A Build can require or disable engines per target via the group handle:
 

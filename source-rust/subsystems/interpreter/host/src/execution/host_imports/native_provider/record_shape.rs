@@ -211,26 +211,83 @@ pub(in crate::execution::host_imports) fn matches_integer_storage(
     let Some(extent) = count.checked_mul(bytes) else {
         return false;
     };
+    let Some(declaration) = program.structural_type(root) else {
+        return false;
+    };
+    if declaration.quotient_carrier.is_some() {
+        return false;
+    }
+    let Ok(layout) = super::original_homes::exact_layout(layouts, root) else {
+        return false;
+    };
+    if layout.byte_size as usize != extent
+        || usize::from(layout.alignment) < bytes
+        || !layout.alignment.is_power_of_two()
+        || layout.discriminators().next().is_some()
+        || !layout.opaque_regions().is_empty()
+    {
+        return false;
+    }
+    // O(1), zero-allocation check against the compact repetition recipe emitted
+    // for homogeneous scalars and fixed scalar arrays (e.g. `[u16; 32768]`).
+    if let [recipe] = layout.fields()
+        && recipe.byte_offset == 0
+        && recipe.logical_scalar == scalar
+        && recipe.stored_scalar == scalar
+    {
+        let mut path = layout.field_path(recipe);
+        let reps = layout.field_repetitions(recipe);
+        if length.is_none() && path.len() == 0 && reps.is_empty() {
+            return true;
+        }
+        if let Some(expected_len) = length
+            && path.len() == 1
+            && path.next() == Some(Path::FixedIndex(0))
+            && let [rep] = reps
+            && rep.path_position == 0
+            && rep.length == expected_len
+            && rep.byte_stride as usize == bytes
+        {
+            return true;
+        }
+    }
+    // Fallback for unrolled multi-recipe layouts: validate directly without
+    // exploding into `StorageCodec` or heap hash maps.
     let Ok(codec) = StorageCodec::admit(program, layouts, root) else {
         return false;
     };
-    codec.extent == extent
-        && codec.alignment >= bytes
-        && codec.references.is_empty()
-        && codec.fields.len() == count
-        && (0..count).all(|index| {
-            let path = if length.is_some() {
-                vec![Path::FixedIndex(index as u64)]
-            } else {
-                Vec::new()
-            };
-            codec.fields.iter().any(|field| {
-                field.path == path
-                    && field.offset == index * bytes
-                    && field.logical == scalar
-                    && field.stored == scalar
-            })
-        })
+    if codec.extent != extent
+        || codec.alignment < bytes
+        || !codec.references.is_empty()
+        || codec.fields.len() != count
+    {
+        return false;
+    }
+    let mut seen = vec![false; count];
+    for field in &codec.fields {
+        if field.logical != scalar || field.stored != scalar {
+            return false;
+        }
+        let index = if length.is_some() {
+            match field.path.as_slice() {
+                [Path::FixedIndex(index)] => match usize::try_from(*index) {
+                    Ok(index) => index,
+                    Err(_) => return false,
+                },
+                _ => return false,
+            }
+        } else {
+            if !field.path.is_empty() {
+                return false;
+            }
+            0
+        };
+        if index >= count || field.offset != index * bytes || seen[index] {
+            return false;
+        }
+        seen[index] = true;
+    }
+    true
 }
 
 pub(in crate::execution::host_imports) fn matches_integer_record(

@@ -59,6 +59,8 @@ pub(crate) fn run(arguments: RunArguments, output: DiagnosticOutput) -> ! {
             target_name: arguments.target_name,
             psi_work_budget: arguments.psi_work_budget,
             keep_artifacts: arguments.keep,
+            stream_output: arguments.outputs.is_none() && !arguments.keep,
+            run_tests: arguments.run_tests,
         },
         |row| eprintln!("{row}"),
     ) {
@@ -104,14 +106,8 @@ fn present_terminal(outcome: TerminalOutcome) -> i32 {
     forward_output_or_exit(&observation.stdout, &observation.stderr);
     print_private_entry_ram(&observation.private_entry_ram);
     match observation.status {
-        TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit) => {
-            eprintln!("Psi exit 0");
-            0
-        }
-        TerminalExecutionStatus::ExternalCompletion(completion) => {
-            eprintln!("Psi exit {}", completion.return_code);
-            completion.return_code
-        }
+        TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit) => 0,
+        TerminalExecutionStatus::ExternalCompletion(completion) => completion.return_code,
         TerminalExecutionStatus::Crashed(crash) => {
             eprintln!("Psi crash: {:?}", crash.cause);
             203

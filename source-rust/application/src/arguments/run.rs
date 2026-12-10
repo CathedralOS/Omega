@@ -8,6 +8,7 @@ pub(crate) struct RunArguments {
     pub(crate) build_inputs: Option<package_compilation::BuildSourceCaptureRequest>,
     pub(crate) psi_work_budget: Option<std::num::NonZeroU64>,
     pub(crate) keep: bool,
+    pub(crate) run_tests: bool,
     pub(crate) target_name: Option<String>,
     pub(crate) inputs: Option<std::path::PathBuf>, // Directory of *.stdin cases run against one compilation.
     pub(crate) input_files: Vec<std::path::PathBuf>, // Explicit case files (--input, repeatable), named by file stem.
@@ -19,7 +20,7 @@ pub(crate) struct RunArguments {
 
 macro_rules! run_help {
     (synopsis) => {
-        "omega run [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <ms>] [--run-program-artifact-store <dir>]]... [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [-- <guest-arg>...]"
+        "omega run [--tests] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <ms>] [--run-program-artifact-store <dir>]]... [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [-- <guest-arg>...]"
     };
     (host_packages) => {
         "For saved Psi, OMEGA_HOST_PACKAGE_LOCK selects an absolute path to the host's reviewed omega.lock. Set OMEGA_HOST_PACKAGE_LOCK_BLAKE3 to its approved BLAKE3 digest."
@@ -51,6 +52,7 @@ pub(super) fn parse_arguments(
     let mut psi_work_budget = None;
     let mut help = false;
     let mut keep = false;
+    let mut run_tests = false;
     let mut target_name = None;
     let mut inputs = None;
     let mut input_files = Vec::new();
@@ -90,6 +92,7 @@ pub(super) fn parse_arguments(
             Some("--help" | "-h") => super::set_flag(&mut help, &argument.to_string_lossy())?,
             Some("--offline") => return Err("omega run does not support --offline".into()),
             Some("--keep") => super::set_flag(&mut keep, "--keep")?,
+            Some("--tests") => super::set_flag(&mut run_tests, "--tests")?,
             Some("--psi-work-budget") => {
                 super::set_once(&mut psi_work_budget, "--psi-work-budget", || {
                     let value = super::option_value(arguments)
@@ -187,6 +190,7 @@ pub(super) fn parse_arguments(
         guest_arguments,
         psi_work_budget,
         keep,
+        run_tests,
         target_name,
         inputs,
         input_files,

@@ -12,6 +12,7 @@ pub(super) fn execute(
     directories: platform_custody::directory_mappings::DirectoryMappings,
     program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
     guest_arguments: Vec<String>,
+    stream_output: bool,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let target = report.target.target_name();
     let program = report
@@ -38,28 +39,30 @@ pub(super) fn execute(
             guest_arguments,
         );
     }
-    terminal_runtime::retained_image::execute(
-        TerminalRuntimeRequest {
-            entry: None,
-            filesystem,
-            native_services: TerminalNativeServiceDelegation::Unprovided,
-            native_provider: None,
-            x86_flags: terminal_runtime::capture_host_x86_flags(target)?,
-            memory_ordering:
-                terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(target),
-            provider_proposal: None,
-            artifact: program.artifact,
-            target: Some(target),
-            provisions: runtime.map(|provisions| provisions.execution()),
-            work_budget: psi_work_budget,
-            domain_exit: TerminalDomainExitDelegation::IsolatedContainingDomain,
-            output_limits: None,
-            standard_input: input,
-            clock: Some(terminal_runtime::TerminalClockEnvironment::Host),
-            program_launch,
-            guest_arguments,
-            containment: None,
-        },
-        program.image,
-    )
+    let request = TerminalRuntimeRequest {
+        entry: None,
+        filesystem,
+        native_services: TerminalNativeServiceDelegation::Unprovided,
+        native_provider: None,
+        x86_flags: terminal_runtime::capture_host_x86_flags(target)?,
+        memory_ordering:
+            terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(target),
+        provider_proposal: None,
+        artifact: program.artifact,
+        target: Some(target),
+        provisions: runtime.map(|provisions| provisions.execution()),
+        work_budget: psi_work_budget,
+        domain_exit: TerminalDomainExitDelegation::IsolatedContainingDomain,
+        output_limits: None,
+        standard_input: input,
+        clock: Some(terminal_runtime::TerminalClockEnvironment::Host),
+        program_launch,
+        guest_arguments,
+        containment: None,
+    };
+    if stream_output {
+        terminal_runtime::retained_image::execute_streaming(request, program.image)
+    } else {
+        terminal_runtime::retained_image::execute(request, program.image)
+    }
 }
