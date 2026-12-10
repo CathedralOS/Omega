@@ -1,3 +1,5 @@
+use std::collections::hash_map::Entry;
+
 use arena::HandleKeyMap;
 use symbols::SymbolHandle;
 
@@ -11,12 +13,14 @@ struct IndexedPairs {
 
 impl IndexedPairs {
     fn insert(&mut self, source: SymbolHandle, target: SymbolHandle) -> Option<SymbolHandle> {
-        if let Some(previous) = self.index.get(&source) {
-            return Some(*previous);
+        match self.index.entry(source) {
+            Entry::Occupied(existing) => Some(*existing.get()),
+            Entry::Vacant(slot) => {
+                slot.insert(target);
+                self.pairs.push((source, target));
+                None
+            }
         }
-        self.index.insert(source, target);
-        self.pairs.push((source, target));
-        None
     }
 }
 

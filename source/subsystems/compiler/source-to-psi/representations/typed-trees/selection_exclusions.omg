@@ -1,0 +1,129 @@
+// Sorted deduplicated authored declaration selection exclusions, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/selection_exclusions.rs`.
+
+public const EXCL_MAX_OCCURRENCES: u64 = 64u64;
+
+public data AuthoredSelectionExclusions {
+    len: u64;
+    occurrences: [u64; 64];
+}
+
+public machine exclusions_init(
+    ex: @mutable AuthoredSelectionExclusions
+)
+    ensures ex.len == 0u64
+{
+    ex.len = 0u64;
+}
+
+// Inserts `occurrence` maintaining strictly increasing order (deduplicated).
+public machine exclusions_insert(
+    ex: @mutable AuthoredSelectionExclusions,
+    occurrence: u64
+) -> bool
+    terminates?
+{
+    let n: u64 = match ex.len <= EXCL_MAX_OCCURRENCES {
+        true -> ex.len,
+        _ -> EXCL_MAX_OCCURRENCES
+    };
+    let pos: u64 = lower_bound(ex, 0u64, n, occurrence);
+    let exists: bool = match pos < n && pos < EXCL_MAX_OCCURRENCES {
+        true -> ex.occurrences[pos] == occurrence,
+        _ -> false
+    };
+    transition exists {
+        true -> true,
+        _ -> {
+            transition n < EXCL_MAX_OCCURRENCES && pos <= n {
+                true -> {
+                    shift_right(ex, pos, n);
+                    ex.occurrences[pos] = occurrence;
+                    ex.len = n + 1u64;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine lower_bound(
+        ex: @AuthoredSelectionExclusions,
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> u64
+        requires lo <= hi && hi <= EXCL_MAX_OCCURRENCES
+        ensures result <= EXCL_MAX_OCCURRENCES
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                transition ex.occurrences[mid] < target {
+                    true -> lower_bound(ex, mid + 1u64, hi, target),
+                    _ -> lower_bound(ex, lo, mid, target)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine shift_right(
+        ex: @mutable AuthoredSelectionExclusions,
+        pos: u64,
+        j: u64
+    )
+        requires j < EXCL_MAX_OCCURRENCES
+        terminates?
+    {
+        transition j > pos {
+            true -> {
+                ex.occurrences[j] = ex.occurrences[j - 1u64];
+                shift_right(ex, pos, j - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine exclusions_contains(
+    ex: @AuthoredSelectionExclusions,
+    occurrence: u64
+) -> bool
+    terminates?
+{
+    let n: u64 = match ex.len <= EXCL_MAX_OCCURRENCES {
+        true -> ex.len,
+        _ -> EXCL_MAX_OCCURRENCES
+    };
+    bsearch(ex, 0u64, n, occurrence)
+
+    machine bsearch(
+        ex: @AuthoredSelectionExclusions,
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> bool
+        requires lo <= hi && hi <= EXCL_MAX_OCCURRENCES
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u64 = ex.occurrences[mid];
+                transition v == target {
+                    true -> true,
+                    _ -> {
+                        transition v < target {
+                            true -> bsearch(ex, mid + 1u64, hi, target),
+                            _ -> bsearch(ex, lo, mid, target)
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}

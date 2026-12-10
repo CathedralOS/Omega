@@ -7,8 +7,10 @@ pub struct AuthoredSelectionExclusions {
 
 impl From<Vec<AuthoredDeclarationSelectionOccurrenceId>> for AuthoredSelectionExclusions {
     fn from(mut occurrences: Vec<AuthoredDeclarationSelectionOccurrenceId>) -> Self {
-        occurrences.sort_unstable();
-        occurrences.dedup();
+        if occurrences.len() > 1 {
+            occurrences.sort_unstable();
+            occurrences.dedup();
+        }
         Self {
             occurrences: occurrences.into_boxed_slice(),
         }

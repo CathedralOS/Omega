@@ -1,0 +1,8 @@
+use typed_trees_test.omg as ttest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees" };
+    _ = builder.tests.group::<|ttest|::TypedTreesTests::run, |ttest|::with_typed_trees_bufs>();
+}

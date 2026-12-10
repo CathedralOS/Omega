@@ -1,0 +1,142 @@
+// Prepared symbol rebinding tables with explicit declaration order and
+// first-match-wins insertion, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/symbol_rebinding.rs`.
+
+public const REBIND_MAX_PAIRS: u64 = 64u64;
+public const REBIND_NONE: u64 = 0u64;
+
+public data SymbolPair [copy] {
+    source: u64;
+    target: u64;
+}
+
+public data IndexedPairs {
+    len: u64;
+    pairs: [SymbolPair; 64];
+}
+
+public data PreparedSymbolRebinding {
+    execution: IndexedPairs;
+    authored: IndexedPairs;
+}
+
+public machine rebinding_init(
+    rb: @mutable PreparedSymbolRebinding
+) {
+    rb.execution.len = 0u64;
+    rb.authored.len = 0u64;
+}
+
+machine indexed_lookup(
+    tbl: @IndexedPairs,
+    source: u64
+) -> u64
+    terminates?
+{
+    let limit: u64 = match tbl.len <= REBIND_MAX_PAIRS {
+        true -> tbl.len,
+        _ -> REBIND_MAX_PAIRS
+    };
+    scan(tbl, source, 0u64, limit)
+
+    machine scan(
+        tbl: @IndexedPairs,
+        source: u64,
+        i: u64,
+        limit: u64
+    ) -> u64
+        requires limit <= REBIND_MAX_PAIRS
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                transition tbl.pairs[i].source == source {
+                    true -> tbl.pairs[i].target,
+                    _ -> scan(tbl, source, i + 1u64, limit)
+                }
+            },
+            _ -> REBIND_NONE
+        }
+    }
+}
+
+// Returns the previous target (non-zero) if `source` was already bound,
+// or `REBIND_NONE` (0) when inserted fresh (preserving insertion order).
+machine indexed_insert(
+    tbl: @mutable IndexedPairs,
+    source: u64,
+    target: u64
+) -> u64
+    terminates?
+{
+    let prev: u64 = indexed_lookup(tbl, source);
+    match prev != REBIND_NONE {
+        true -> prev,
+        _ -> {
+            let n: u64 = tbl.len;
+            match n < REBIND_MAX_PAIRS {
+                true -> {
+                    tbl.pairs[n] = SymbolPair { source: source, target: target };
+                    tbl.len = n + 1u64;
+                    REBIND_NONE
+                },
+                _ -> REBIND_NONE
+            }
+        }
+    }
+}
+
+public machine rebinding_insert_execution(
+    rb: @mutable PreparedSymbolRebinding,
+    source: u64,
+    target: u64
+) -> u64
+    terminates?
+{
+    indexed_insert(@mutable rb.execution, source, target)
+}
+
+public machine rebinding_insert_authored(
+    rb: @mutable PreparedSymbolRebinding,
+    source: u64,
+    target: u64
+) -> u64
+    terminates?
+{
+    indexed_insert(@mutable rb.authored, source, target)
+}
+
+public machine rebinding_execution_symbol(
+    rb: @PreparedSymbolRebinding,
+    source: u64
+) -> u64
+    terminates?
+{
+    indexed_lookup(@rb.execution, source)
+}
+
+public machine rebinding_remapped_execution(
+    rb: @PreparedSymbolRebinding,
+    source: u64
+) -> u64
+    terminates?
+{
+    let mapped: u64 = indexed_lookup(@rb.execution, source);
+    match mapped != REBIND_NONE {
+        true -> mapped,
+        _ -> source
+    }
+}
+
+public machine rebinding_remapped_authored(
+    rb: @PreparedSymbolRebinding,
+    source: u64
+) -> u64
+    terminates?
+{
+    let mapped: u64 = indexed_lookup(@rb.authored, source);
+    match mapped != REBIND_NONE {
+        true -> mapped,
+        _ -> source
+    }
+}

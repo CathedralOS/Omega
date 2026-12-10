@@ -1,0 +1,216 @@
+// Existential package openings and sorted projection table, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/package_openings.rs`.
+
+public const TT_MAX_PROJECTIONS: u64 = 64u64;
+public const TT_MAX_SUBJECT_STEPS: u64 = 8u64;
+public const TT_MAX_WITNESSES: u64 = 8u64;
+
+public const SUBJECT_ROOT_BINDING: u8 = 0u8;
+public const SUBJECT_ROOT_EVALUATION: u8 = 1u8;
+
+public const STEP_FIELD: u8 = 0u8;
+public const STEP_DEREFERENCE: u8 = 1u8;
+public const STEP_CONSTANT_INDEX: u8 = 2u8;
+public const STEP_INDEX_BINDING: u8 = 3u8;
+
+public const RETAIN_OK: u8 = 0u8;
+public const RETAIN_CONFLICT: u8 = 1u8;
+public const RETAIN_FULL: u8 = 2u8;
+
+public data HandleKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data PackageSubjectStep [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data PackageSubject {
+    root_kind: u8;
+    root_id: u64;
+    step_len: u64;
+    steps: [PackageSubjectStep; 8];
+}
+
+public data PackageWitness [copy] {
+    symbol: u64;
+    type_ref: u64;
+}
+
+public data PackageOpening {
+    declaration: u64;
+    state_symbol: u64;
+    subject: PackageSubject;
+    storage_version: u32;
+    witness_len: u64;
+    witnesses: [PackageWitness; 8];
+}
+
+public data OpenedPackageField [copy] {
+    expression: HandleKey;
+    field: u64;
+    opening: u64;
+    result_type: u64;
+}
+
+public data PackageProjectionTable {
+    len: u64;
+    rows: [OpenedPackageField; 64];
+}
+
+public data ProjectionLookup [copy] {
+    found: bool;
+    position: u64;
+}
+
+public machine handle_key_cmp(
+    a: HandleKey,
+    b: HandleKey
+) -> u8 {
+    match a.arena_index < b.arena_index {
+        true -> 0u8,
+        _ ->
+            match a.arena_index > b.arena_index {
+                true -> 2u8,
+                _ ->
+                    match a.generation < b.generation {
+                        true -> 0u8,
+                        _ ->
+                            match a.generation > b.generation {
+                                true -> 2u8,
+                                _ -> 1u8
+                            }
+                    }
+            }
+    }
+}
+
+public machine opened_field_eq(
+    a: OpenedPackageField,
+    b: OpenedPackageField
+) -> bool {
+    a.expression.arena_index == b.expression.arena_index && a.expression.generation == b.expression.generation && a.field == b.field && a.opening == b.opening
+        && a.result_type == b.result_type
+}
+
+public machine projection_table_init(
+    tbl: @mutable PackageProjectionTable
+)
+    ensures tbl.len == 0u64
+{
+    tbl.len = 0u64;
+}
+
+// Binary search by `expression` key, with an O(1) tail fast path for
+// monotonically appended expressions.
+public machine find_package_projection(
+    tbl: @PackageProjectionTable,
+    expression: HandleKey
+) -> ProjectionLookup
+    ensures result.position <= TT_MAX_PROJECTIONS
+    terminates?
+{
+    let n: u64 = match tbl.len <= TT_MAX_PROJECTIONS {
+        true -> tbl.len,
+        _ -> TT_MAX_PROJECTIONS
+    };
+    transition n == 0u64 {
+        true -> ProjectionLookup { found: false, position: 0u64 },
+        _ -> {
+            let last_ord: u8 = handle_key_cmp(tbl.rows[n - 1u64].expression, expression);
+            transition last_ord == 0u8 {
+                true -> ProjectionLookup { found: false, position: n },
+                _ -> {
+                    transition last_ord == 1u8 {
+                        true -> ProjectionLookup { found: true, position: n - 1u64 },
+                        _ -> bsearch(tbl, 0u64, n - 1u64, expression)
+                    }
+                }
+            }
+        }
+    }
+
+    machine bsearch(
+        tbl: @PackageProjectionTable,
+        lo: u64,
+        hi: u64,
+        expression: HandleKey
+    ) -> ProjectionLookup
+        requires lo <= hi && hi <= TT_MAX_PROJECTIONS
+        ensures result.position <= TT_MAX_PROJECTIONS
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let ord: u8 = handle_key_cmp(tbl.rows[mid].expression, expression);
+                transition ord == 1u8 {
+                    true -> ProjectionLookup { found: true, position: mid },
+                    _ -> {
+                        transition ord == 0u8 {
+                            true -> bsearch(tbl, mid + 1u64, hi, expression),
+                            _ -> bsearch(tbl, lo, mid, expression)
+                        }
+                    }
+                }
+            },
+            _ -> ProjectionLookup { found: false, position: lo }
+        }
+    }
+}
+
+public machine retain_package_projection(
+    tbl: @mutable PackageProjectionTable,
+    row: OpenedPackageField
+) -> u8
+    terminates?
+{
+    let n: u64 = match tbl.len <= TT_MAX_PROJECTIONS {
+        true -> tbl.len,
+        _ -> TT_MAX_PROJECTIONS
+    };
+    let lookup: ProjectionLookup = find_package_projection(tbl, row.expression);
+    transition lookup.found {
+        true -> {
+            transition lookup.position < n {
+                true ->
+                    match opened_field_eq(tbl.rows[lookup.position], row) {
+                        true -> RETAIN_OK,
+                        _ -> RETAIN_CONFLICT
+                    },
+                _ -> RETAIN_CONFLICT
+            }
+        },
+        _ -> {
+            transition n < TT_MAX_PROJECTIONS && lookup.position <= n {
+                true -> {
+                    shift_right(tbl, lookup.position, n);
+                    tbl.rows[lookup.position] = row;
+                    tbl.len = n + 1u64;
+                    RETAIN_OK
+                },
+                _ -> RETAIN_FULL
+            }
+        }
+    }
+
+    machine shift_right(
+        tbl: @mutable PackageProjectionTable,
+        pos: u64,
+        j: u64
+    )
+        requires j < TT_MAX_PROJECTIONS
+        terminates?
+    {
+        transition j > pos {
+            true -> {
+                tbl.rows[j] = tbl.rows[j - 1u64];
+                shift_right(tbl, pos, j - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
