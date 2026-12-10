@@ -1,0 +1,464 @@
+// The published Psi and source-issued runtime permission declarations that
+// belong to one deployment, summarized so native emission does not retain the
+// full typed trees.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/published_target_program.rs` 1:1.
+
+use {omega_source_text}/source_text.omg as st;
+use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+use {source_admission}/custody.omg as cu;
+
+// --- Refusal status codes ---------------------------------------------------
+
+public const DECL_OK: u8 = 0u8;
+public const DECL_ERR_LOCKED_ROOT_GRANT_INVALID: u8 = 1u8;
+public const DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID: u8 = 2u8;
+
+// --- RuntimeNominalOwner & RuntimeNominalIdentity ---------------------------
+
+public const OWNER_KIND_PACKAGE: u8 = 0u8;
+public const OWNER_KIND_TOOLCHAIN_SOURCE: u8 = 1u8;
+
+public data RuntimeNominalOwner [copy] {
+    kind: u8;
+    package: |sp|::PackageKeyIdentity;
+    toolchain_digest: [u8; 32];
+}
+
+public data RuntimeNominalIdentity [copy] {
+    owner: RuntimeNominalOwner;
+    path: |cu|::TextSpan;
+}
+
+public machine runtime_nominal_owner_package(
+    package: |sp|::PackageKeyIdentity
+) -> RuntimeNominalOwner
+    reaches none
+{
+    mutable zero: [u8; 32];
+    RuntimeNominalOwner {
+        kind: OWNER_KIND_PACKAGE,
+        package: package,
+        toolchain_digest: zero
+    }
+}
+
+public machine runtime_nominal_owner_toolchain(
+    digest: [u8; 32]
+) -> RuntimeNominalOwner
+    reaches none
+{
+    mutable zero_pkg: |sp|::PackageKeyIdentity;
+    RuntimeNominalOwner {
+        kind: OWNER_KIND_TOOLCHAIN_SOURCE,
+        package: zero_pkg,
+        toolchain_digest: digest
+    }
+}
+
+machine bytes32_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    reaches none
+{
+    cmp(a, b, 0u64)
+
+    machine cmp(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        reaches none
+        terminates by 32u64 - i
+    {
+        transition {
+            i >= 32u64 -> true,
+            a[i] != b[i] -> false,
+            _ -> cmp(a, b, i + 1u64)
+        }
+    }
+}
+
+public machine text_span_eq(
+    pool_a: @[u8],
+    span_a: |cu|::TextSpan,
+    pool_b: @[u8],
+    span_b: |cu|::TextSpan
+) -> bool
+    reaches none
+{
+    match span_a.len == span_b.len && span_a.len <= pool_a.length && span_a.start <= pool_a.length - span_a.len && span_b.len <= pool_b.length
+            && span_b.start <= pool_b.length - span_b.len {
+        false -> false,
+        true -> cmp(pool_a, span_a.start, pool_b, span_b.start, span_a.len, 0u64)
+    }
+
+    machine cmp(
+        pa: @[u8],
+        sa: u64,
+        pb: @[u8],
+        sb: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires i <= len && sa <= pa.length && sb <= pb.length
+        reaches none
+        terminates by len - i
+    {
+        transition i < len && sa < pa.length && sb < pb.length {
+            false -> (i >= len),
+            true ->
+                match pa[sa] == pb[sb] {
+                    true -> cmp(pa, sa + 1u64, pb, sb + 1u64, len, i + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+public machine text_span_eq_slice(
+    pool: @[u8],
+    span: |cu|::TextSpan,
+    target: @[u8]
+) -> bool
+    reaches none
+{
+    text_span_eq(pool, span, target, |cu|::TextSpan { start: 0u64, len: target.length })
+}
+
+public machine package_identity_eq(
+    a: |sp|::PackageKeyIdentity,
+    b: |sp|::PackageKeyIdentity
+) -> bool
+    reaches none
+{
+    bytes32_eq(a.digest, b.digest)
+}
+
+public machine runtime_nominal_owner_eq(
+    a: RuntimeNominalOwner,
+    b: RuntimeNominalOwner
+) -> bool
+    reaches none
+{
+    match a.kind == b.kind {
+        false -> false,
+        true ->
+            match a.kind == OWNER_KIND_PACKAGE {
+                true -> package_identity_eq(a.package, b.package),
+                false -> bytes32_eq(a.toolchain_digest, b.toolchain_digest)
+            }
+    }
+}
+
+public machine runtime_nominal_identity_eq(
+    pool_a: @[u8],
+    a: RuntimeNominalIdentity,
+    pool_b: @[u8],
+    b: RuntimeNominalIdentity
+) -> bool
+    reaches none
+{
+    runtime_nominal_owner_eq(a.owner, b.owner) && text_span_eq(pool_a, a.path, pool_b, b.path)
+}
+
+// --- Dense SourceId-indexed toolchain digest cache --------------------------
+// Mirrors the flat `Vec<Option<Result<[u8; 32], String>>>` cache replacing
+// `BTreeMap<usize, ...>` in Rust `RuntimePermissionDeclarations::from_checked`.
+
+public const DIGEST_SLOT_EMPTY: u8 = 0u8;
+public const DIGEST_SLOT_OK: u8 = 1u8;
+public const DIGEST_SLOT_ERR: u8 = 2u8;
+
+public data ToolchainDigestSlot [copy] {
+    state: u8;
+    digest: [u8; 32];
+}
+
+public machine toolchain_digest_slot_empty(
+) -> ToolchainDigestSlot
+    reaches none
+{
+    mutable zero: [u8; 32];
+    ToolchainDigestSlot { state: DIGEST_SLOT_EMPTY, digest: zero }
+}
+
+public machine toolchain_digest_cache_get(
+    slots: @[ToolchainDigestSlot],
+    source_id: |st|::SourceId
+) -> ToolchainDigestSlot
+    reaches none
+{
+    match source_id.index < slots.length {
+        true -> slots[source_id.index],
+        false -> toolchain_digest_slot_empty()
+    }
+}
+
+public machine toolchain_digest_cache_set_ok(
+    slots: @mutable [ToolchainDigestSlot],
+    source_id: |st|::SourceId,
+    digest: [u8; 32]
+) -> bool
+    reaches none
+{
+    match source_id.index < slots.length {
+        true -> {
+            slots[source_id.index] = ToolchainDigestSlot { state: DIGEST_SLOT_OK, digest: digest };
+            true
+        },
+        false -> false
+    }
+}
+
+public machine toolchain_digest_cache_set_err(
+    slots: @mutable [ToolchainDigestSlot],
+    source_id: |st|::SourceId
+) -> bool
+    reaches none
+{
+    match source_id.index < slots.length {
+        true -> {
+            mutable zero: [u8; 32];
+            slots[source_id.index] = ToolchainDigestSlot { state: DIGEST_SLOT_ERR, digest: zero };
+            true
+        },
+        false -> false
+    }
+}
+
+// --- Service & Requirement Declarations -------------------------------------
+
+public data RuntimeServiceRequirementDeclaration [copy] {
+    callable: |cu|::TextSpan;
+    identity_ok: bool;
+    identity: RuntimeNominalIdentity;
+}
+
+public data RuntimeServiceDeclaration [copy] {
+    display_path: |cu|::TextSpan;
+    has_package: bool;
+    package: |sp|::PackageKeyIdentity;
+    is_process_exit_service: bool;
+    identity_ok: bool;
+    identity: RuntimeNominalIdentity;
+    requirements_start: u64;
+    requirements_len: u64;
+}
+
+public data NominalLookupResult [copy] {
+    status: u8;
+    identity: RuntimeNominalIdentity;
+}
+
+public data ServiceLookupResult [copy] {
+    status: u8;
+    service_index: u64;
+}
+
+public data AuthoredRootGrantRecord [copy] {
+    selector: |cu|::TextSpan;
+    has_subject_package: bool;
+    subject_package: |sp|::PackageKeyIdentity;
+    selecting_machine: |sym|::SymbolHandle;
+    has_selecting_package: bool;
+    selecting_package: |sp|::PackageKeyIdentity;
+    source_span: |st|::SourceSpan;
+}
+
+public data RootGrantCheckResult [copy] {
+    status: u8;
+    failing_span: |st|::SourceSpan;
+}
+
+machine empty_nominal_identity(
+) -> RuntimeNominalIdentity
+    reaches none
+{
+    mutable zero: [u8; 32];
+    RuntimeNominalIdentity {
+        owner: runtime_nominal_owner_toolchain(zero),
+        path: |cu|::TextSpan { start: 0u64, len: 0u64 }
+    }
+}
+
+public machine service_identity(
+    service: RuntimeServiceDeclaration
+) -> NominalLookupResult
+    reaches none
+{
+    match service.identity_ok {
+        true -> NominalLookupResult { status: DECL_OK, identity: service.identity },
+        false -> NominalLookupResult {
+                status: DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID,
+                identity: empty_nominal_identity()
+            }
+    }
+}
+
+// Resolves a unique checked requirement method by callable name on `service`.
+// Returns `DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID` if zero or >= 2
+// methods match, or if the matched method's nominal identity failed.
+public machine service_requirement_identity(
+    pool: @[u8],
+    service: RuntimeServiceDeclaration,
+    requirements: @[RuntimeServiceRequirementDeclaration],
+    callable: @[u8]
+) -> NominalLookupResult
+    reaches none
+{
+    match service.requirements_len <= requirements.length && service.requirements_start <= requirements.length - service.requirements_len {
+        false -> NominalLookupResult {
+                status: DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID,
+                identity: empty_nominal_identity()
+            },
+        true -> {
+            let end: u64 = service.requirements_start + service.requirements_len;
+            scan(pool, requirements, callable, service.requirements_start, end, 0u64, 0u64)
+        }
+    }
+
+    machine scan(
+        pool: @[u8],
+        reqs: @[RuntimeServiceRequirementDeclaration],
+        callable: @[u8],
+        idx: u64,
+        end: u64,
+        matches: u64,
+        matched_idx: u64
+    ) -> NominalLookupResult
+        requires idx <= end && end <= reqs.length && matched_idx <= reqs.length
+        reaches none
+        terminates by end - idx
+    {
+        transition idx < end {
+            false ->
+                match matches == 1u64 && matched_idx < reqs.length {
+                    true ->
+                        match reqs[matched_idx].identity_ok {
+                            true -> NominalLookupResult { status: DECL_OK, identity: reqs[matched_idx].identity },
+                            false -> NominalLookupResult {
+                                    status: DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID,
+                                    identity: empty_nominal_identity()
+                                }
+                        },
+                    false -> NominalLookupResult {
+                            status: DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID,
+                            identity: empty_nominal_identity()
+                        }
+                },
+            true ->
+                match text_span_eq_slice(pool, reqs[idx].callable, callable) {
+                    true ->
+                        match matches >= 1u64 {
+                            true -> NominalLookupResult {
+                                    status: DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID,
+                                    identity: empty_nominal_identity()
+                                },
+                            false -> scan(pool, reqs, callable, idx + 1u64, end, 1u64, idx)
+                        },
+                    false -> scan(pool, reqs, callable, idx + 1u64, end, matches, matched_idx)
+                }
+        }
+    }
+}
+
+// Verifies that every authored root grant was selected by `root` and does not
+// target a different subject package.
+public machine verify_root_provider_grants(
+    grants: @[AuthoredRootGrantRecord],
+    root: |sp|::PackageKeyIdentity
+) -> RootGrantCheckResult
+    reaches none
+{
+    scan(grants, root, 0u64)
+
+    machine scan(
+        grants: @[AuthoredRootGrantRecord],
+        root: |sp|::PackageKeyIdentity,
+        idx: u64
+    ) -> RootGrantCheckResult
+        requires idx <= grants.length
+        reaches none
+        terminates by grants.length - idx
+    {
+        transition idx < grants.length {
+            false -> RootGrantCheckResult {
+                    status: DECL_OK,
+                    failing_span: |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64))
+                },
+            true -> {
+                let g: AuthoredRootGrantRecord = grants[idx];
+                let bad_selecting: bool = !g.has_selecting_package || !package_identity_eq(g.selecting_package, root);
+                let bad_subject: bool = g.has_subject_package && !package_identity_eq(g.subject_package, root);
+                match bad_selecting || bad_subject {
+                    true -> RootGrantCheckResult {
+                            status: DECL_ERR_LOCKED_ROOT_GRANT_INVALID,
+                            failing_span: g.source_span
+                        },
+                    false -> scan(grants, root, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Finds the unique checked Product service declaration matching `declaration_path`
+// and either `is_process_exit_service` (when requested) or `package`.
+public machine find_service_declaration(
+    pool: @[u8],
+    services: @[RuntimeServiceDeclaration],
+    declaration_path: @[u8],
+    package: |sp|::PackageKeyIdentity,
+    is_process_exit_service: bool
+) -> ServiceLookupResult
+    reaches none
+{
+    scan(pool, services, declaration_path, package, is_process_exit_service, 0u64, 0u64, 0u64)
+
+    machine scan(
+        pool: @[u8],
+        services: @[RuntimeServiceDeclaration],
+        declaration_path: @[u8],
+        package: |sp|::PackageKeyIdentity,
+        is_exit: bool,
+        idx: u64,
+        matches: u64,
+        matched_idx: u64
+    ) -> ServiceLookupResult
+        requires idx <= services.length && matched_idx <= services.length
+        reaches none
+        terminates by services.length - idx
+    {
+        transition idx < services.length {
+            false ->
+                match matches == 1u64 && matched_idx < services.length {
+                    true -> ServiceLookupResult { status: DECL_OK, service_index: matched_idx },
+                    false -> ServiceLookupResult {
+                            status: DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID,
+                            service_index: 0u64
+                        }
+                },
+            true -> {
+                let svc: RuntimeServiceDeclaration = services[idx];
+                let owner_match: bool = match is_exit {
+                    true -> svc.is_process_exit_service,
+                    false -> svc.has_package && package_identity_eq(svc.package, package)
+                };
+                match owner_match && text_span_eq_slice(pool, svc.display_path, declaration_path) {
+                    true ->
+                        match matches >= 1u64 {
+                            true -> ServiceLookupResult {
+                                    status: DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID,
+                                    service_index: 0u64
+                                },
+                            false -> scan(pool, services, declaration_path, package, is_exit, idx + 1u64, 1u64, idx)
+                        },
+                    false -> scan(pool, services, declaration_path, package, is_exit, idx + 1u64, matches, matched_idx)
+                }
+            }
+        }
+    }
+}

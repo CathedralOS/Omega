@@ -3,7 +3,6 @@
 use crate::{PublishedPsi, source_state};
 use checked_program_to_psi::PublishedTargetProviders;
 use diagnostics::{Diagnostic, PublicationRefusalKind};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Source choices for one deployment, judged by the same stage that published the Psi.
@@ -95,7 +94,7 @@ impl RuntimePermissionDeclarations {
                     .symbol_package_identity(grant.selecting_machine)
             })
             .collect();
-        let mut toolchain_digests = BTreeMap::<usize, Result<[u8; 32], String>>::new();
+        let mut toolchain_digests: Vec<Option<Result<[u8; 32], String>>> = Vec::new();
         let mut nominal =
             |symbol: symbols::SymbolHandle| -> Result<RuntimeNominalIdentity, Vec<Diagnostic>> {
                 let unavailable = |reason: &str| {
@@ -124,9 +123,12 @@ impl RuntimePermissionDeclarations {
                         .ok_or_else(|| {
                             unavailable("declaration without package or toolchain custody")
                         })?;
-                    let digest = toolchain_digests
-                        .entry(file.source_id.0)
-                        .or_insert_with(|| {
+                    let slot_idx = file.source_id.0;
+                    if toolchain_digests.len() <= slot_idx {
+                        toolchain_digests.resize_with(slot_idx + 1, || None);
+                    }
+                    let digest = toolchain_digests[slot_idx]
+                        .get_or_insert_with(|| {
                             source_admission::source_identity::toolchain_source_identity_digest(
                                 file,
                             )
@@ -338,6 +340,64 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             missing_service[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Publication(
+                PublicationRefusalKind::RuntimePermissionDeclarationInvalid
+            ))
+        );
+    }
+
+    #[test]
+    fn runtime_declarations_resolve_process_exit_and_reject_duplicates() {
+        let root = PackageKeyIdentity::from_digest([3; 32]).unwrap();
+        let other = PackageKeyIdentity::from_digest([4; 32]).unwrap();
+        let identity = RuntimeNominalIdentity {
+            owner: RuntimeNominalOwner::ToolchainSource([0xab; 32]),
+            path: "core::ProcessExit".to_owned(),
+        };
+        let exit_service = RuntimeServiceDeclaration {
+            display_path: "core::ProcessExit".to_owned(),
+            package: None,
+            is_process_exit_service: true,
+            identity: Ok(identity.clone()),
+            requirements: vec![
+                RuntimeServiceRequirementDeclaration {
+                    callable: "exit".to_owned(),
+                    identity: Ok(identity.clone()),
+                },
+                RuntimeServiceRequirementDeclaration {
+                    callable: "exit".to_owned(),
+                    identity: Ok(identity),
+                },
+            ],
+        };
+        let single = RuntimePermissionDeclarations {
+            root_grants: Vec::new().into(),
+            root_grant_packages: Vec::new().into(),
+            services: vec![exit_service.clone()].into(),
+        };
+        let resolved = single
+            .service_declaration("core::ProcessExit", other, true)
+            .unwrap();
+        let dup_method = resolved
+            .requirement_identity("exit", "core::ProcessExit")
+            .unwrap_err();
+        assert_eq!(
+            dup_method[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Publication(
+                PublicationRefusalKind::RuntimePermissionDeclarationInvalid
+            ))
+        );
+
+        let duplicated = RuntimePermissionDeclarations {
+            root_grants: Vec::new().into(),
+            root_grant_packages: Vec::new().into(),
+            services: vec![exit_service.clone(), exit_service].into(),
+        };
+        let dup_service = duplicated
+            .service_declaration("core::ProcessExit", root, true)
+            .unwrap_err();
+        assert_eq!(
+            dup_service[0].refusal_kind,
             Some(diagnostics::RefusalKind::Publication(
                 PublicationRefusalKind::RuntimePermissionDeclarationInvalid
             ))
