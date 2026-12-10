@@ -157,14 +157,14 @@ pub enum StaticValueType {
 }
 
 impl StaticValueType {
-    pub fn scalar(self) -> Option<ScalarType> {
+    pub const fn scalar(self) -> Option<ScalarType> {
         match self {
             Self::Scalar(scalar) => Some(scalar),
             Self::Record(_) | Self::Rigid(_) => None,
         }
     }
 
-    pub fn is_value(self) -> bool {
+    pub const fn is_value(self) -> bool {
         matches!(self, Self::Scalar(_) | Self::Rigid(_))
     }
 }
@@ -284,10 +284,16 @@ pub enum FormalScalars {
 }
 
 impl FormalScalars {
-    pub fn new(scalar: bool, erased: bool, borrowed_width: Option<usize>) -> Self {
+    pub const fn new(scalar: bool, erased: bool, borrowed_width: Option<usize>) -> Self {
         if erased {
-            let width = borrowed_width.unwrap_or(usize::from(scalar));
-            std::num::NonZeroUsize::new(width).map_or(Self::None, Self::Erased)
+            let width = match borrowed_width {
+                Some(width) => width,
+                None => scalar as usize,
+            };
+            match std::num::NonZeroUsize::new(width) {
+                Some(width) => Self::Erased(width),
+                None => Self::None,
+            }
         } else if scalar && borrowed_width.is_none() {
             Self::Runtime
         } else {
@@ -316,25 +322,31 @@ pub fn formal_value_columns(
     formals: impl Iterator<Item = FormalScalars> + Clone,
     value_result: bool,
 ) -> Vec<Option<ValueId>> {
-    let relevant = formals
-        .clone()
-        .filter(|shape| *shape == FormalScalars::Runtime)
-        .count() as u64;
-    let (mut next_relevant, mut next_erased) = (0, relevant + u64::from(value_result));
-    formals
-        .map(|shape| match shape {
-            FormalScalars::None => None,
+    let mut output = Vec::with_capacity(formals.size_hint().0);
+    let mut next_relevant = 0u64;
+    let mut next_erased_offset = 0u64;
+    let mut erased_slots = Vec::new();
+    for shape in formals {
+        match shape {
+            FormalScalars::None => output.push(None),
             FormalScalars::Runtime => {
                 next_relevant += 1;
-                ValueId::new(next_relevant)
+                output.push(ValueId::new(next_relevant));
             }
             FormalScalars::Erased(width) => {
-                let first = ValueId::new(next_erased + 1);
-                next_erased += width.get() as u64;
-                first
+                erased_slots.push((output.len(), next_erased_offset));
+                next_erased_offset += width.get() as u64;
+                output.push(None);
             }
-        })
-        .collect()
+        }
+    }
+    if !erased_slots.is_empty() {
+        let erased_base = next_relevant + u64::from(value_result);
+        for (slot, offset) in erased_slots {
+            output[slot] = ValueId::new(erased_base + offset + 1);
+        }
+    }
+    output
 }
 
 #[derive(Debug, Clone)]
@@ -618,6 +630,34 @@ mod static_record_instance_tests {
         assert_eq!(
             second.instance(&record(5, "Ops<u32>"), symbol(2), symbol(3), &[]),
             None
+        );
+    }
+
+    #[test]
+    fn formal_value_columns_assigns_runtime_then_result_then_erased_in_single_pass() {
+        let shapes = [
+            FormalScalars::new(true, false, None),
+            FormalScalars::new(false, true, Some(2)),
+            FormalScalars::new(true, false, Some(1)),
+            FormalScalars::new(true, false, None),
+            FormalScalars::new(true, true, None),
+            FormalScalars::new(false, true, Some(0)),
+        ];
+        let val = |raw| ValueId::new(raw);
+        assert_eq!(
+            formal_value_columns(shapes.into_iter(), true),
+            vec![val(1), val(4), None, val(2), val(6), None]
+        );
+        assert_eq!(
+            formal_value_columns(shapes.into_iter(), false),
+            vec![val(1), val(3), None, val(2), val(5), None]
+        );
+        assert_eq!(
+            formal_value_columns(
+                [FormalScalars::Runtime, FormalScalars::None].into_iter(),
+                true
+            ),
+            vec![val(1), None]
         );
     }
 }

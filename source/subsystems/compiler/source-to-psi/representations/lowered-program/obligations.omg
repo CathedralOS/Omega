@@ -1,0 +1,226 @@
+// Closed obligation table and classification for lowered-program checking, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/obligations.rs`.
+
+public const OBL_MAX_ROWS: u64 = 128u64;
+
+// ProgramPoint kinds (matching `tables/mod.rs::ProgramPoint`).
+public const PT_BLOCK_ENTRY: u8 = 0u8;
+public const PT_AFTER_OPERATION: u8 = 1u8;
+public const PT_EDGE: u8 = 2u8;
+public const PT_BEFORE_CLEANUP: u8 = 3u8;
+public const PT_AFTER_CLEANUP: u8 = 4u8;
+
+// Conserved resource obligation kinds (0..4).
+public const OBL_CLAIM: u8 = 0u8;
+public const OBL_LOAN: u8 = 1u8;
+public const OBL_RESTORATION_WINDOW: u8 = 2u8;
+public const OBL_DOMAIN_DEBT: u8 = 3u8;
+public const OBL_ESTABLISHMENT_DEBT: u8 = 4u8;
+
+// Proof check obligation kinds (5..20).
+public const OBL_EXECUTABLE_MEMBERSHIP: u8 = 5u8;
+public const OBL_IRREFUTABLE_CASE: u8 = 6u8;
+public const OBL_INTEGER_WIDTH_POSITIVE: u8 = 7u8;
+public const OBL_RECORD_INDEX_COMPATIBILITY: u8 = 8u8;
+public const OBL_THEOREM_REQUIREMENT: u8 = 9u8;
+public const OBL_CALL_REQUIREMENT: u8 = 10u8;
+public const OBL_COLLECTION_REQUIREMENT: u8 = 11u8;
+public const OBL_OPERATION_SAFETY: u8 = 12u8;
+public const OBL_ASSEMBLY_INSTRUCTION_CONTRACT: u8 = 13u8;
+public const OBL_DATA_DOMAIN: u8 = 14u8;
+public const OBL_ARRIVAL_INVARIANT: u8 = 15u8;
+public const OBL_NORMAL_GUARANTEE: u8 = 16u8;
+public const OBL_PUBLISHED_GUARANTEE: u8 = 17u8;
+public const OBL_CRASH_COVERAGE: u8 = 18u8;
+public const OBL_WELL_FOUNDEDNESS: u8 = 19u8;
+public const OBL_RANK_COMPARISON: u8 = 20u8;
+public const OBL_KIND_COUNT: u8 = 21u8;
+
+// Checked-assembly architectural check kinds (matching `AssemblyInstructionCheck`).
+public const ASM_CR3_ROOT_ADDRESS: u8 = 0u8;
+public const ASM_IRET_CANONICAL_RIP: u8 = 1u8;
+public const ASM_IRET_CANONICAL_RSP: u8 = 2u8;
+public const ASM_IRET_SELECTORS: u8 = 3u8;
+public const ASM_TRAP_SAFE_RFLAGS: u8 = 4u8;
+public const ASM_SYSRET_CANONICAL_USER_RIP: u8 = 5u8;
+public const ASM_SYSRET_CANONICAL_USER_RSP: u8 = 6u8;
+public const ASM_SYSRET_STAR_CONFIGURATION: u8 = 7u8;
+public const ASM_SYSRET_LSTAR_CONFIGURATION: u8 = 8u8;
+public const ASM_MSR_SEALED_ENTRY_INDEX: u8 = 9u8;
+public const ASM_FX_STATE_BUFFER_ALIGNMENT: u8 = 10u8;
+
+// Loan lender kinds (matching `Lender`).
+public const LENDER_NATIVE_ADDRESS: u8 = 0u8;
+public const LENDER_OWNER: u8 = 1u8;
+public const LENDER_LOAN: u8 = 2u8;
+public const LENDER_SELECTED: u8 = 3u8;
+public const LENDER_INCOMING: u8 = 4u8;
+public const LENDER_PROVIDER: u8 = 5u8;
+
+// MembershipSubject kinds.
+public const MEM_SCALAR: u8 = 0u8;
+public const MEM_STRUCTURAL: u8 = 1u8;
+
+public data ProgramPoint [copy] {
+    kind: u8;
+    primary_id: u64;
+    action_ordinal: u32;
+}
+
+public data ObligationRow [copy] {
+    kind: u8;
+    // Primary subject ID (place, value, edge, invocation, operation, contract, component, or site).
+    primary_id: u64;
+    // Secondary subject ID (frontier/loan/domain/case/clause/published/edge/cause).
+    secondary_id: u64;
+    // Tertiary small tag (multiplicity, reference access, lender kind, asm check, or membership kind).
+    aux_tag: u8;
+    // Auxiliary ID (parent loan id for LENDER_LOAN, or published ObligationId for NormalGuarantee).
+    aux_id: u64;
+    created_at: ProgramPoint;
+}
+
+public data ObligationTable {
+    len: u64;
+    rows: [ObligationRow; 128];
+}
+
+// True for the five conserved resource kinds every edge must account for exactly once.
+public machine obligation_kind_is_conserved(
+    kind: u8
+) -> bool {
+    kind == OBL_CLAIM || kind == OBL_LOAN || kind == OBL_RESTORATION_WINDOW || kind == OBL_DOMAIN_DEBT || kind == OBL_ESTABLISHMENT_DEBT
+}
+
+// True for proof checks discharged once at their reconstruction site (do not travel along edges).
+public machine obligation_kind_is_proof_question(
+    kind: u8
+) -> bool {
+    kind >= OBL_EXECUTABLE_MEMBERSHIP && kind < OBL_KIND_COUNT
+}
+
+// True when the obligation describes a question/resource immediately before execution,
+// so inserting a disposition before that execution must carry its precondition forward.
+public machine obligation_kind_precedes_execution(
+    kind: u8
+) -> bool {
+    kind == OBL_LOAN || kind == OBL_OPERATION_SAFETY || kind == OBL_ASSEMBLY_INSTRUCTION_CONTRACT || kind == OBL_CALL_REQUIREMENT || kind == OBL_COLLECTION_REQUIREMENT
+        || kind == OBL_DATA_DOMAIN || kind == OBL_CRASH_COVERAGE
+}
+
+public machine obligation_table_init(
+    tbl: @mutable ObligationTable
+) {
+    tbl.len = 0u64;
+}
+
+// Appends an obligation row and returns its 1-based ObligationId, or 0 if full or invalid kind.
+public machine obligation_table_push(
+    tbl: @mutable ObligationTable,
+    row: ObligationRow
+) -> u64 {
+    match row.kind < OBL_KIND_COUNT {
+        false -> 0u64,
+        true -> {
+            let idx: u64 = tbl.len;
+            match idx < OBL_MAX_ROWS {
+                true -> {
+                    tbl.rows[idx] = row;
+                    tbl.len = idx + 1u64;
+                    idx + 1u64
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine obligation_table_get(
+    tbl: @ObligationTable,
+    obligation_id: u64,
+    out: @mutable ObligationRow
+) -> bool {
+    match obligation_id >= 1u64 && obligation_id <= tbl.len && tbl.len <= OBL_MAX_ROWS {
+        true -> {
+            let idx: u64 = obligation_id - 1u64;
+            match idx < OBL_MAX_ROWS {
+                true -> {
+                    $out = tbl.rows[idx];
+                    true
+                },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+machine obligation_count_conserved_loop(
+    t: @ObligationTable,
+    i: u64,
+    lim: u64,
+    acc: u64
+) -> u64
+    requires i <= lim && lim <= OBL_MAX_ROWS && acc <= i
+    ensures result <= lim
+    terminates?
+{
+    match i < lim {
+        true -> {
+            let row: ObligationRow = t.rows[i];
+            let inc: u64 = match obligation_kind_is_conserved(row.kind) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            obligation_count_conserved_loop(t, i + 1u64, lim, acc + inc)
+        },
+        false -> acc
+    }
+}
+
+public machine obligation_table_count_conserved(
+    tbl: @ObligationTable
+) -> u64
+    terminates?
+{
+    let limit: u64 = match tbl.len <= OBL_MAX_ROWS {
+        true -> tbl.len,
+        false -> OBL_MAX_ROWS
+    };
+    obligation_count_conserved_loop(tbl, 0u64, limit, 0u64)
+}
+
+machine obligation_count_preceding_loop(
+    t: @ObligationTable,
+    i: u64,
+    lim: u64,
+    acc: u64
+) -> u64
+    requires i <= lim && lim <= OBL_MAX_ROWS && acc <= i
+    ensures result <= lim
+    terminates?
+{
+    match i < lim {
+        true -> {
+            let row: ObligationRow = t.rows[i];
+            let inc: u64 = match obligation_kind_precedes_execution(row.kind) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            obligation_count_preceding_loop(t, i + 1u64, lim, acc + inc)
+        },
+        false -> acc
+    }
+}
+
+public machine obligation_table_count_preceding(
+    tbl: @ObligationTable
+) -> u64
+    terminates?
+{
+    let limit: u64 = match tbl.len <= OBL_MAX_ROWS {
+        true -> tbl.len,
+        false -> OBL_MAX_ROWS
+    };
+    obligation_count_preceding_loop(tbl, 0u64, limit, 0u64)
+}
