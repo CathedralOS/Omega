@@ -1,0 +1,931 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/access/validated-placements/plan_policy.rs`.
+// Transfer range, field policy, logical extent coverage, unit overlap checks,
+// zero-allocation canonical field-access encoding, and FNV-1a plan fingerprints.
+
+use access_fields.omg as af;
+
+const LOCAL_U64_MAX: u64 = 18446744073709551615u64;
+const LOCAL_MAX_BYTE_FOR_BITS: u64 = 2305843009213693951u64;
+
+public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
+public const FNV1A_PRIME: u64 = 1099511628211u64;
+
+public data PolicyValidationResult [copy] {
+    status: u8;
+    is_accessible: bool;
+    transfer_width_bits: u16;
+    observation: u8;
+    permissions: |af|::AccessPermissionsSpec;
+    exposure: u8;
+}
+
+public data EncodedFieldAccess [copy] {
+    len: u64;
+    bytes: [u8; 32];
+}
+
+public machine validate_transfer_range(
+    offset: u64,
+    transfer_bytes: u64,
+    layout_size: u64
+) -> u8
+    reaches none
+{
+    transition transfer_bytes <= |af|::U64_MAX - offset {
+        false -> |af|::ADM_TRANSFER_RANGE_OVERFLOW,
+        true -> {
+            transition offset + transfer_bytes <= layout_size {
+                false -> |af|::ADM_TRANSFER_EXCEEDS_LAYOUT,
+                true -> |af|::ADM_OK
+            }
+        }
+    }
+}
+
+public machine validate_region_access_spec(
+    spec: |af|::FieldAccessSpec,
+    offset: u64,
+    layout_size: u64
+) -> u8
+    reaches none
+{
+    let perms_bad: bool = !|af|::permissions_any(spec.permissions) || spec.permissions.atomic_mask != 0u16 || spec.observation == |af|::OBS_ATOMIC
+        || (spec.observation == |af|::OBS_EXTERNAL && (spec.permissions.swap || (spec.permissions.read && spec.permissions.take)));
+    transition perms_bad {
+        true -> |af|::ADM_INVALID_REGION_PERMISSIONS,
+        _ -> {
+            let width_u64: u64 = spec.transfer_width_bits as u64;
+            let transfer_bytes: u64 = width_u64 / 8u64;
+            transition transfer_bytes > 0u64 && spec.byte_length > 0u64 && |af|::is_power_of_two_u64(spec.byte_alignment) && spec.transfer_width_bits > 0u16
+                    && spec.transfer_width_bits <= 128u16 && (width_u64 % 8u64) == 0u64 && |af|::is_power_of_two_u64(transfer_bytes) {
+                false -> |af|::ADM_INVALID_REGION_GEOMETRY,
+                true -> {
+                    transition (spec.byte_length % transfer_bytes) == 0u64 && (spec.byte_alignment % transfer_bytes) == 0u64 {
+                        false -> |af|::ADM_INVALID_REGION_GEOMETRY,
+                        true -> validate_transfer_range(offset, spec.byte_length, layout_size)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_entry_policy(
+    spec: |af|::FieldAccessSpec
+) -> PolicyValidationResult
+    reaches none
+{
+    let zero_perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
+        read: false,
+        write: false,
+        take: false,
+        swap: false,
+        atomic_mask: 0u16
+    };
+    transition {
+        spec.kind == |af|::FIELD_ACCESS_INACCESSIBLE ->
+            PolicyValidationResult {
+                status: |af|::ADM_OK,
+                is_accessible: false,
+                transfer_width_bits: 0u16,
+                observation: |af|::OBS_STABLE,
+                permissions: zero_perms,
+                exposure: spec.exposure
+            },
+        spec.kind == |af|::FIELD_ACCESS_REGION ->
+            PolicyValidationResult {
+                status: |af|::ADM_INVALID_REGION_PERMISSIONS,
+                is_accessible: false,
+                transfer_width_bits: 0u16,
+                observation: |af|::OBS_STABLE,
+                permissions: zero_perms,
+                exposure: spec.exposure
+            },
+        spec.kind == |af|::FIELD_ACCESS_STABLE -> {
+            let perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
+                read: spec.permissions.read,
+                write: spec.permissions.write,
+                take: spec.permissions.take,
+                swap: spec.permissions.swap,
+                atomic_mask: 0u16
+            };
+            transition |af|::permissions_any(perms) {
+                false ->
+                    PolicyValidationResult {
+                        status: |af|::ADM_NO_OPERATION,
+                        is_accessible: false,
+                        transfer_width_bits: 0u16,
+                        observation: |af|::OBS_STABLE,
+                        permissions: zero_perms,
+                        exposure: spec.exposure
+                    },
+                true -> check_transfer_width(spec.transfer_width_bits, |af|::OBS_STABLE, perms, spec.exposure)
+            }
+        },
+        spec.kind == |af|::FIELD_ACCESS_EXTERNAL -> {
+            transition spec.external_read == |af|::EXTERNAL_READ_NONE && !spec.external_write {
+                true ->
+                    PolicyValidationResult {
+                        status: |af|::ADM_NO_OPERATION,
+                        is_accessible: false,
+                        transfer_width_bits: 0u16,
+                        observation: |af|::OBS_EXTERNAL,
+                        permissions: zero_perms,
+                        exposure: spec.exposure
+                    },
+                _ -> {
+                    let perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
+                        read: spec.external_read == |af|::EXTERNAL_READ_READ,
+                        write: spec.external_write,
+                        take: spec.external_read == |af|::EXTERNAL_READ_TAKE,
+                        swap: false,
+                        atomic_mask: 0u16
+                    };
+                    check_transfer_width(spec.transfer_width_bits, |af|::OBS_EXTERNAL, perms, spec.exposure)
+                }
+            }
+        },
+        spec.kind == |af|::FIELD_ACCESS_ATOMIC -> {
+            transition spec.permissions.atomic_mask == 0u16 {
+                true ->
+                    PolicyValidationResult {
+                        status: |af|::ADM_NO_OPERATION,
+                        is_accessible: false,
+                        transfer_width_bits: 0u16,
+                        observation: |af|::OBS_ATOMIC,
+                        permissions: zero_perms,
+                        exposure: spec.exposure
+                    },
+                _ -> {
+                    let perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
+                        read: false,
+                        write: false,
+                        take: false,
+                        swap: false,
+                        atomic_mask: spec.permissions.atomic_mask
+                    };
+                    check_transfer_width(spec.transfer_width_bits, |af|::OBS_ATOMIC, perms, spec.exposure)
+                }
+            }
+        },
+        _ ->
+            PolicyValidationResult {
+                status: |af|::ADM_NO_OPERATION,
+                is_accessible: false,
+                transfer_width_bits: 0u16,
+                observation: |af|::OBS_STABLE,
+                permissions: zero_perms,
+                exposure: spec.exposure
+            }
+    }
+
+    machine check_transfer_width(
+        width_bits: u16,
+        observation: u8,
+        perms: |af|::AccessPermissionsSpec,
+        exposure: u8
+    ) -> PolicyValidationResult
+        reaches none
+    {
+        let width_u64: u64 = width_bits as u64;
+        let ok: bool = width_bits > 0u16 && width_bits <= 128u16 && (width_u64 % 8u64) == 0u64;
+        transition ok {
+            false ->
+                PolicyValidationResult {
+                    status: |af|::ADM_INVALID_TRANSFER_WIDTH,
+                    is_accessible: false,
+                    transfer_width_bits: 0u16,
+                    observation: observation,
+                    permissions: perms,
+                    exposure: exposure
+                },
+            true ->
+                PolicyValidationResult {
+                    status: |af|::ADM_OK,
+                    is_accessible: true,
+                    transfer_width_bits: width_bits,
+                    observation: observation,
+                    permissions: perms,
+                    exposure: exposure
+                }
+        }
+    }
+}
+
+// Checks whether `fragments` form a contiguous partition of both the layout bit interval
+// `[effect.start * 8, effect.end * 8)` and source bit interval `[0, effect.length_bytes * 8)`.
+// Fast-paths the common 1-fragment case in O(1); handles arbitrary unsorted multi-fragment
+// extents without allocation by walking exact next expected bit offsets.
+public machine logical_extent_covers_effect(
+    fragments: @[|af|::LogicalFieldFragment],
+    effect: |af|::ByteFootprint
+) -> bool
+    reaches none
+{
+    transition effect.length_bytes <= LOCAL_U64_MAX - effect.start {
+        false -> false,
+        true -> {
+            let start_bytes: u64 = effect.start;
+            let effect_end_bytes: u64 = start_bytes + effect.length_bytes;
+            transition start_bytes <= LOCAL_MAX_BYTE_FOR_BITS {
+                false -> false,
+                true -> {
+                    transition effect_end_bytes <= LOCAL_MAX_BYTE_FOR_BITS {
+                        false -> false,
+                        true -> {
+                            let effect_start_bits: u64 = bytes_to_bits(start_bytes);
+                            let effect_end_bits: u64 = bytes_to_bits(effect_end_bytes);
+                            transition effect_start_bits <= effect_end_bits {
+                                false -> false,
+                                true -> {
+                                    let total_bits: u64 = effect_end_bits - effect_start_bits;
+                                    transition fragments.length == 1u64 {
+                                        true -> {
+                                            let f: |af|::LogicalFieldFragment = fragments[0];
+                                            f.layout_bit_offset == effect_start_bits && f.source_bit_offset == 0u64 && f.width_bits == total_bits
+                                        },
+                                        _ ->
+                                            (covers_layout(fragments, effect_start_bits, effect_end_bits, 0u64) && covers_source(
+                                                fragments,
+                                                0u64,
+                                                total_bits,
+                                                0u64
+                                            ))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine bytes_to_bits(
+        n: u64
+    ) -> u64
+        requires n <= LOCAL_MAX_BYTE_FOR_BITS
+        reaches none
+    {
+        n * 8u64
+    }
+
+    machine covers_layout(
+        frags: @[|af|::LogicalFieldFragment],
+        next_bit: u64,
+        end_bit: u64,
+        matched: u64
+    ) -> bool
+        requires matched <= frags.length
+        reaches none
+        terminates by frags.length - matched
+    {
+        transition matched < frags.length {
+            false -> (next_bit == end_bit),
+            true -> {
+                let idx: u64 = find_by_layout(frags, next_bit, 0u64);
+                transition idx < frags.length {
+                    false -> false,
+                    true -> {
+                        let f: |af|::LogicalFieldFragment = frags[idx];
+                        let f_off: u64 = f.layout_bit_offset;
+                        let f_w: u64 = f.width_bits;
+                        transition f_w > 0u64 && f_w <= LOCAL_U64_MAX - f_off {
+                            false -> false,
+                            true -> {
+                                let next: u64 = f_off + f_w;
+                                transition next <= end_bit {
+                                    false -> false,
+                                    true -> covers_layout(frags, next, end_bit, matched + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_by_layout(
+        frags: @[|af|::LogicalFieldFragment],
+        target: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= frags.length
+        reaches none
+        terminates by frags.length - idx
+    {
+        transition idx < frags.length {
+            false -> frags.length,
+            true -> {
+                transition frags[idx].layout_bit_offset == target {
+                    true -> idx,
+                    _ -> find_by_layout(frags, target, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine covers_source(
+        frags: @[|af|::LogicalFieldFragment],
+        next_bit: u64,
+        total_bits: u64,
+        matched: u64
+    ) -> bool
+        requires matched <= frags.length
+        reaches none
+        terminates by frags.length - matched
+    {
+        transition matched < frags.length {
+            false -> (next_bit == total_bits),
+            true -> {
+                let idx: u64 = find_by_source(frags, next_bit, 0u64);
+                transition idx < frags.length {
+                    false -> false,
+                    true -> {
+                        let f: |af|::LogicalFieldFragment = frags[idx];
+                        let f_src: u64 = f.source_bit_offset;
+                        let f_w: u64 = f.width_bits;
+                        transition f_w > 0u64 && f_w <= LOCAL_U64_MAX - f_src {
+                            false -> false,
+                            true -> covers_source(frags, f_src + f_w, total_bits, matched + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_by_source(
+        frags: @[|af|::LogicalFieldFragment],
+        target: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= frags.length
+        reaches none
+        terminates by frags.length - idx
+    {
+        transition idx < frags.length {
+            false -> frags.length,
+            true -> {
+                transition frags[idx].source_bit_offset == target {
+                    true -> idx,
+                    _ -> find_by_source(frags, target, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Validates external write units, destructive access units (descriptors and regions),
+// and atomic mixed-width transfer container exclusivity.
+public machine validate_unit_exclusivity(
+    descriptors: @[|af|::FieldAccessDescriptor],
+    all_fragments: @[|af|::LogicalFieldFragment],
+    regions: @[|af|::FieldRegion]
+) -> u8
+    reaches none
+{
+    let ext_status: u8 = check_external_writes(descriptors, all_fragments, 0u64);
+    transition ext_status != |af|::ADM_OK {
+        true -> ext_status,
+        _ -> {
+            let dest_status: u8 = check_destructive_descriptors(descriptors, all_fragments, regions, 0u64);
+            transition dest_status != |af|::ADM_OK {
+                true -> dest_status,
+                _ -> {
+                    let atom_status: u8 = check_atomic_units(descriptors, 0u64);
+                    transition atom_status != |af|::ADM_OK {
+                        true -> atom_status,
+                        _ -> check_destructive_regions(descriptors, regions, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine descriptor_covers_effect(
+        desc: |af|::FieldAccessDescriptor,
+        all_frags: @[|af|::LogicalFieldFragment]
+    ) -> bool
+        reaches none
+    {
+        transition desc.fragment_start <= all_frags.length && desc.fragment_count <= all_frags.length - desc.fragment_start {
+            false -> false,
+            true -> logical_extent_covers_effect(@all_frags[desc.fragment_start..desc.fragment_start + desc.fragment_count], desc.effect_footprint)
+        }
+    }
+
+    machine check_external_writes(
+        descs: @[|af|::FieldAccessDescriptor],
+        all_frags: @[|af|::LogicalFieldFragment],
+        idx: u64
+    ) -> u8
+        requires idx <= descs.length
+        reaches none
+        terminates by descs.length - idx
+    {
+        transition idx < descs.length {
+            false -> |af|::ADM_OK,
+            true -> {
+                let d: |af|::FieldAccessDescriptor = descs[idx];
+                transition d.observation == |af|::OBS_EXTERNAL && d.permissions.write {
+                    true -> {
+                        transition descriptor_covers_effect(d, all_frags) {
+                            false -> |af|::ADM_PARTIAL_EXTERNAL_WRITE,
+                            true -> check_external_writes(descs, all_frags, idx + 1u64)
+                        }
+                    },
+                    _ -> check_external_writes(descs, all_frags, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_destructive_descriptors(
+        descs: @[|af|::FieldAccessDescriptor],
+        all_frags: @[|af|::LogicalFieldFragment],
+        regs: @[|af|::FieldRegion],
+        idx: u64
+    ) -> u8
+        requires idx <= descs.length
+        reaches none
+        terminates by descs.length - idx
+    {
+        transition idx < descs.length {
+            false -> |af|::ADM_OK,
+            true -> {
+                let d: |af|::FieldAccessDescriptor = descs[idx];
+                transition d.permissions.take {
+                    false -> check_destructive_descriptors(descs, all_frags, regs, idx + 1u64),
+                    true -> {
+                        transition descriptor_covers_effect(d, all_frags) {
+                            false -> |af|::ADM_PARTIAL_DESTRUCTIVE_TAKE,
+                            true -> {
+                                let overlaps_desc: bool = any_other_desc_overlaps(descs, d.key, d.effect_footprint, 0u64);
+                                let overlaps_reg: bool = any_region_overlaps(regs, d.effect_footprint, 0u64);
+                                transition overlaps_desc || overlaps_reg {
+                                    true -> |af|::ADM_DESTRUCTIVE_OVERLAP,
+                                    _ -> check_destructive_descriptors(descs, all_frags, regs, idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine any_other_desc_overlaps(
+        descs: @[|af|::FieldAccessDescriptor],
+        skip_key: |af|::AccessFieldKey,
+        fp: |af|::ByteFootprint,
+        idx: u64
+    ) -> bool
+        requires idx <= descs.length
+        reaches none
+        terminates by descs.length - idx
+    {
+        transition idx < descs.length {
+            false -> false,
+            true -> {
+                let c: |af|::FieldAccessDescriptor = descs[idx];
+                transition !|af|::access_field_key_equals(c.key, skip_key) && |af|::footprint_overlaps(c.effect_footprint, fp) {
+                    true -> true,
+                    _ -> any_other_desc_overlaps(descs, skip_key, fp, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine any_desc_overlaps(
+        descs: @[|af|::FieldAccessDescriptor],
+        fp: |af|::ByteFootprint,
+        idx: u64
+    ) -> bool
+        requires idx <= descs.length
+        reaches none
+        terminates by descs.length - idx
+    {
+        transition idx < descs.length {
+            false -> false,
+            true -> {
+                transition |af|::footprint_overlaps(descs[idx].effect_footprint, fp) {
+                    true -> true,
+                    _ -> any_desc_overlaps(descs, fp, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine any_region_overlaps(
+        regs: @[|af|::FieldRegion],
+        fp: |af|::ByteFootprint,
+        idx: u64
+    ) -> bool
+        requires idx <= regs.length
+        reaches none
+        terminates by regs.length - idx
+    {
+        transition idx < regs.length {
+            false -> false,
+            true -> {
+                let r: |af|::FieldRegion = regs[idx];
+                let rfp: |af|::ByteFootprint = |af|::ByteFootprint { start: r.byte_offset, length_bytes: r.byte_length };
+                transition |af|::footprint_overlaps(rfp, fp) {
+                    true -> true,
+                    _ -> any_region_overlaps(regs, fp, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine any_other_region_overlaps(
+        regs: @[|af|::FieldRegion],
+        skip_key: |af|::AccessFieldKey,
+        fp: |af|::ByteFootprint,
+        idx: u64
+    ) -> bool
+        requires idx <= regs.length
+        reaches none
+        terminates by regs.length - idx
+    {
+        transition idx < regs.length {
+            false -> false,
+            true -> {
+                let r: |af|::FieldRegion = regs[idx];
+                let rfp: |af|::ByteFootprint = |af|::ByteFootprint { start: r.byte_offset, length_bytes: r.byte_length };
+                transition !|af|::access_field_key_equals(r.key, skip_key) && |af|::footprint_overlaps(rfp, fp) {
+                    true -> true,
+                    _ -> any_other_region_overlaps(regs, skip_key, fp, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_atomic_units(
+        descs: @[|af|::FieldAccessDescriptor],
+        idx: u64
+    ) -> u8
+        requires idx <= descs.length
+        reaches none
+        terminates by descs.length - idx
+    {
+        transition idx < descs.length {
+            false -> |af|::ADM_OK,
+            true -> {
+                let left: |af|::FieldAccessDescriptor = descs[idx];
+                transition left.observation == |af|::OBS_ATOMIC {
+                    false -> check_atomic_units(descs, idx + 1u64),
+                    true -> {
+                        transition has_atomic_conflict(descs, left.effect_footprint, idx + 1u64) {
+                            true -> |af|::ADM_ATOMIC_MIXED_WIDTH_OVERLAP,
+                            false -> check_atomic_units(descs, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_atomic_conflict(
+        descs: @[|af|::FieldAccessDescriptor],
+        left_fp: |af|::ByteFootprint,
+        j: u64
+    ) -> bool
+        requires j <= descs.length
+        reaches none
+        terminates by descs.length - j
+    {
+        transition j < descs.length {
+            false -> false,
+            true -> {
+                let right: |af|::FieldAccessDescriptor = descs[j];
+                let conflicts: bool = right.observation == |af|::OBS_ATOMIC && |af|::footprint_overlaps(left_fp, right.effect_footprint) && !|af|::footprint_equals(
+                    left_fp,
+                    right.effect_footprint
+                );
+                transition conflicts {
+                    true -> true,
+                    _ -> has_atomic_conflict(descs, left_fp, j + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_destructive_regions(
+        descs: @[|af|::FieldAccessDescriptor],
+        regs: @[|af|::FieldRegion],
+        idx: u64
+    ) -> u8
+        requires idx <= regs.length
+        reaches none
+        terminates by regs.length - idx
+    {
+        transition idx < regs.length {
+            false -> |af|::ADM_OK,
+            true -> {
+                let r: |af|::FieldRegion = regs[idx];
+                transition r.permissions.take {
+                    false -> check_destructive_regions(descs, regs, idx + 1u64),
+                    true -> {
+                        let rfp: |af|::ByteFootprint = |af|::ByteFootprint { start: r.byte_offset, length_bytes: r.byte_length };
+                        let overlaps: bool = any_desc_overlaps(descs, rfp, 0u64) || any_other_region_overlaps(regs, r.key, rfp, 0u64);
+                        transition overlaps {
+                            true -> |af|::ADM_DESTRUCTIVE_OVERLAP,
+                            _ -> check_destructive_regions(descs, regs, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Zero-allocation canonical byte encoding matching `canonical_field_access_bytes` in `plan_policy.rs`.
+public machine encode_field_access_bytes(
+    spec: |af|::FieldAccessSpec
+) -> EncodedFieldAccess
+    reaches none
+{
+    mutable buf: [u8; 32];
+    zero_32(@mutable buf[..], 0u64);
+    transition {
+        spec.kind == |af|::FIELD_ACCESS_INACCESSIBLE -> {
+            buf[0] = 0u8;
+            EncodedFieldAccess { len: 1u64, bytes: buf }
+        },
+        spec.kind == |af|::FIELD_ACCESS_STABLE -> {
+            buf[0] = 1u8;
+            put_le_u64(@mutable buf[..], 1u64, spec.transfer_width_bits as u64);
+            buf[9] = |af|::stable_reads_flag(spec.permissions);
+            buf[10] = |af|::stable_writes_flag(spec.permissions);
+            buf[11] = spec.exposure;
+            EncodedFieldAccess { len: 12u64, bytes: buf }
+        },
+        spec.kind == |af|::FIELD_ACCESS_EXTERNAL -> {
+            buf[0] = 2u8;
+            put_le_u64(@mutable buf[..], 1u64, spec.transfer_width_bits as u64);
+            buf[9] = spec.external_read;
+            buf[10] = match spec.external_write {
+                true -> 1u8,
+                false -> 0u8
+            };
+            buf[11] = spec.exposure;
+            EncodedFieldAccess { len: 12u64, bytes: buf }
+        },
+        spec.kind == |af|::FIELD_ACCESS_ATOMIC -> {
+            buf[0] = 3u8;
+            put_le_u64(@mutable buf[..], 1u64, spec.transfer_width_bits as u64);
+            write_atomic_bits(@mutable buf[..], spec.permissions.atomic_mask, 0u64);
+            buf[21] = spec.exposure;
+            EncodedFieldAccess { len: 22u64, bytes: buf }
+        },
+        _ -> {
+            buf[0] = 5u8;
+            put_le_u64(@mutable buf[..], 1u64, spec.byte_length);
+            put_le_u64(@mutable buf[..], 9u64, spec.byte_alignment);
+            put_le_u64(@mutable buf[..], 17u64, spec.transfer_width_bits as u64);
+            buf[25] = spec.observation;
+            buf[26] = match spec.permissions.read {
+                true -> 1u8,
+                false -> 0u8
+            };
+            buf[27] = match spec.permissions.take {
+                true -> 1u8,
+                false -> 0u8
+            };
+            buf[28] = |af|::stable_writes_flag(spec.permissions);
+            buf[29] = spec.exposure;
+            EncodedFieldAccess { len: 30u64, bytes: buf }
+        }
+    }
+
+    machine zero_32(
+        b: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= 32u64, b.length == 32u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true -> {
+                b[idx] = 0u8;
+                zero_32(b, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine write_atomic_bits(
+        b: @mutable [u8],
+        mask: u16,
+        idx: u64
+    )
+        requires idx <= 12u64, b.length == 32u64
+        reaches none
+        terminates by 12u64 - idx
+    {
+        transition idx < 12u64 {
+            true -> {
+                let shift: u16 = idx as u16;
+                let bit: u16 = 1u16 << shift;
+                b[9u64 + idx] = match (mask & bit) != 0u16 {
+                    true -> 1u8,
+                    false -> 0u8
+                };
+                write_atomic_bits(b, mask, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine put_le_u64(
+    out: @mutable [u8],
+    offset: u64,
+    value: u64
+)
+    reaches none
+{
+    put_step(out, offset, value, 0u64);
+
+    machine put_step(
+        out: @mutable [u8],
+        offset: u64,
+        value: u64,
+        idx: u64
+    )
+        requires idx <= 8u64
+        reaches none
+        terminates by 8u64 - idx
+    {
+        transition idx < 8u64 && offset <= out.length && idx < out.length - offset {
+            true -> {
+                let shift: u64 = idx * 8u64;
+                out[offset + idx] = ((value >> shift) & 255u64) as u8;
+                put_step(out, offset, value, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Wrapping FNV-1a helpers matching `wire::fnv1a::Fnv1a`.
+public machine fnv1a_byte(
+    state: u64,
+    b: u8
+) -> u64
+    reaches none
+{
+    let xored: u64 = state ^ (b as u64);
+    wrapping_mul_u64(xored, FNV1A_PRIME)
+}
+
+// Exact 64-bit wrapping multiplication using 32-bit half-products (no overflow trap).
+machine wrapping_mul_u64(
+    a: u64,
+    b: u64
+) -> u64
+    reaches none
+{
+    let mask32: u64 = 4294967295u64;
+    let a_lo: u64 = a & mask32;
+    let a_hi: u64 = a >> 32u64;
+    let b_lo: u64 = b & mask32;
+    let b_hi: u64 = b >> 32u64;
+    let lo_lo: u64 = a_lo * b_lo;
+    let cross1: u64 = (a_lo * b_hi) & mask32;
+    let cross2: u64 = (a_hi * b_lo) & mask32;
+    let hi_sum: u64 = ((lo_lo >> 32u64) + cross1 + cross2) & mask32;
+    (hi_sum << 32u64) | (lo_lo & mask32)
+}
+
+public machine fnv1a_bytes(
+    state: u64,
+    data: @[u8]
+) -> u64
+    reaches none
+{
+    step(state, data, 0u64)
+
+    machine step(
+        acc: u64,
+        data: @[u8],
+        idx: u64
+    ) -> u64
+        requires idx <= data.length
+        reaches none
+        terminates by data.length - idx
+    {
+        transition idx < data.length {
+            false -> acc,
+            true -> step(fnv1a_byte(acc, data [idx]), data, idx + 1u64)
+        }
+    }
+}
+
+public machine fnv1a_u64(
+    state: u64,
+    value: u64
+) -> u64
+    reaches none
+{
+    step(state, value, 0u64)
+
+    machine step(
+        acc: u64,
+        value: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= 8u64
+        reaches none
+        terminates by 8u64 - idx
+    {
+        transition idx < 8u64 {
+            false -> acc,
+            true -> {
+                let shift: u64 = idx * 8u64;
+                let b: u8 = ((value >> shift) & 255u64) as u8;
+                step(fnv1a_byte(acc, b), value, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine fnv1a_nonzero(
+    h: u64
+) -> u64
+    reaches none
+{
+    transition h == 0u64 {
+        true -> 1u64,
+        _ -> h
+    }
+}
+
+public machine access_plan_compatibility_fingerprint(
+    layout_report_fingerprint: u64,
+    entries: @[|af|::FieldAccessSpec]
+) -> u64
+    reaches none
+{
+    let h0: u64 = fnv1a_bytes(FNV1A_OFFSET_BASIS, "omega.access-plan.v5");
+    let h1: u64 = fnv1a_u64(h0, layout_report_fingerprint);
+    let h2: u64 = fnv1a_u64(h1, entries.length);
+    fnv1a_nonzero(hash_entries(h2, entries, 0u64))
+
+    machine hash_entries(
+        acc: u64,
+        entries: @[|af|::FieldAccessSpec],
+        idx: u64
+    ) -> u64
+        requires idx <= entries.length
+        reaches none
+        terminates by entries.length - idx
+    {
+        transition idx < entries.length {
+            false -> acc,
+            true -> {
+                let h_slot: u64 = fnv1a_u64(acc, idx);
+                let enc: EncodedFieldAccess = encode_field_access_bytes(entries[idx]);
+                let h_next: u64 = match enc.len <= 32u64 {
+                    true -> fnv1a_bytes(h_slot, @enc.bytes[0..enc.len]),
+                    false -> h_slot
+                };
+                hash_entries(h_next, entries, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine placement_compatibility_fingerprint(
+    access_fields_id: u64,
+    reach_services: @[u64]
+) -> u64
+    reaches none
+{
+    let h0: u64 = fnv1a_bytes(FNV1A_OFFSET_BASIS, "omega.placement-plan.v1");
+    let h1: u64 = fnv1a_u64(h0, access_fields_id);
+    let h2: u64 = fnv1a_u64(h1, reach_services.length);
+    fnv1a_nonzero(hash_services(h2, reach_services, 0u64))
+
+    machine hash_services(
+        acc: u64,
+        services: @[u64],
+        idx: u64
+    ) -> u64
+        requires idx <= services.length
+        reaches none
+        terminates by services.length - idx
+    {
+        transition idx < services.length {
+            false -> acc,
+            true -> hash_services(fnv1a_u64(acc, services[idx]), services, idx + 1u64)
+        }
+    }
+}

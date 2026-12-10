@@ -1,0 +1,443 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/access/validated-placements/access_fields.rs`.
+// Per-field access descriptors, logical bit extents, byte footprints, and region projections.
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+public const MAX_LAYOUT_BYTE_FOR_BITS: u64 = 2305843009213693951u64; // u64::MAX / 8
+
+// ObservationModel discriminants (matching `access_vocabulary::ObservationModel`).
+public const OBS_STABLE: u8 = 0u8;
+public const OBS_EXTERNAL: u8 = 1u8;
+public const OBS_ATOMIC: u8 = 2u8;
+
+// AccessExposure discriminants.
+public const EXPOSURE_EXPORTED: u8 = 0u8;
+public const EXPOSURE_BINDING_PRIVATE: u8 = 1u8;
+
+// ExternalRead discriminants.
+public const EXTERNAL_READ_NONE: u8 = 0u8;
+public const EXTERNAL_READ_READ: u8 = 1u8;
+public const EXTERNAL_READ_TAKE: u8 = 2u8;
+
+// FieldAccess variant tags.
+public const FIELD_ACCESS_INACCESSIBLE: u8 = 0u8;
+public const FIELD_ACCESS_STABLE: u8 = 1u8;
+public const FIELD_ACCESS_EXTERNAL: u8 = 2u8;
+public const FIELD_ACCESS_ATOMIC: u8 = 3u8;
+public const FIELD_ACCESS_REGION: u8 = 5u8;
+
+// Status codes for access admission & validation.
+public const ADM_OK: u8 = 0u8;
+public const ADM_KEY_DIFFERENT_LAYOUT: u8 = 1u8;
+public const ADM_KEY_OUTSIDE_CARDINALITY: u8 = 2u8;
+public const ADM_NO_OPERATION: u8 = 3u8;
+public const ADM_INVALID_TRANSFER_WIDTH: u8 = 4u8;
+public const ADM_INVALID_REGION_PERMISSIONS: u8 = 5u8;
+public const ADM_INVALID_REGION_GEOMETRY: u8 = 6u8;
+public const ADM_TRANSFER_RANGE_OVERFLOW: u8 = 7u8;
+public const ADM_TRANSFER_EXCEEDS_LAYOUT: u8 = 8u8;
+public const ADM_BIT_RANGE_OVERFLOW: u8 = 9u8;
+public const ADM_PARTIAL_EXTERNAL_WRITE: u8 = 10u8;
+public const ADM_PARTIAL_DESTRUCTIVE_TAKE: u8 = 11u8;
+public const ADM_DESTRUCTIVE_OVERLAP: u8 = 12u8;
+public const ADM_ATOMIC_MIXED_WIDTH_OVERLAP: u8 = 13u8;
+public const ADM_INVALID_PROJECTION: u8 = 14u8;
+public const ADM_PROJECTION_BIT_OVERFLOW: u8 = 15u8;
+
+public data AccessFieldKey [copy] {
+    layout_report_fingerprint: u64;
+    layout_commitment: [u8; 32];
+    slot: u32;
+}
+
+public data AccessPermissionsSpec [copy] {
+    read: bool;
+    write: bool;
+    take: bool;
+    swap: bool;
+    atomic_mask: u16;
+}
+
+public data FieldAccessSpec [copy] {
+    kind: u8;
+    transfer_width_bits: u16;
+    observation: u8;
+    external_read: u8;
+    external_write: bool;
+    permissions: AccessPermissionsSpec;
+    exposure: u8;
+    byte_length: u64;
+    byte_alignment: u64;
+}
+
+public data LogicalFieldFragment [copy] {
+    layout_bit_offset: u64;
+    source_bit_offset: u64;
+    width_bits: u64;
+}
+
+public data LogicalFieldFragmentResult [copy] {
+    valid: bool;
+    fragment: LogicalFieldFragment;
+}
+
+public data ByteFootprint [copy] {
+    start: u64;
+    length_bytes: u64;
+}
+
+public data FieldAccessDescriptor [copy] {
+    key: AccessFieldKey;
+    container_byte_offset: u64;
+    transfer_width_bits: u16;
+    fragment_start: u64;
+    fragment_count: u64;
+    effect_footprint: ByteFootprint;
+    observation: u8;
+    permissions: AccessPermissionsSpec;
+    exposure: u8;
+}
+
+public data FieldRegion [copy] {
+    key: AccessFieldKey;
+    byte_offset: u64;
+    byte_length: u64;
+    byte_alignment: u64;
+    transfer_width_bits: u16;
+    observation: u8;
+    permissions: AccessPermissionsSpec;
+    exposure: u8;
+}
+
+public data RegionProjectionResult [copy] {
+    status: u8;
+    descriptor: FieldAccessDescriptor;
+    fragment: LogicalFieldFragment;
+}
+
+public machine is_power_of_two_u64(
+    n: u64
+) -> bool
+    reaches none
+{
+    n > 0u64 && (n & (n - 1u64)) == 0u64
+}
+
+public machine permissions_any(
+    p: AccessPermissionsSpec
+) -> bool
+    reaches none
+{
+    p.read || p.write || p.take || p.swap || p.atomic_mask != 0u16
+}
+
+public machine stable_supply_reads(
+    p: AccessPermissionsSpec
+) -> bool
+    reaches none
+{
+    p.read || p.take || p.swap
+}
+
+public machine stable_supply_writes(
+    p: AccessPermissionsSpec
+) -> bool
+    reaches none
+{
+    p.write || p.take || p.swap
+}
+
+public machine stable_reads_flag(
+    p: AccessPermissionsSpec
+) -> u8
+    reaches none
+{
+    transition p.read {
+        true -> 1u8,
+        _ -> 0u8
+    }
+}
+
+public machine stable_writes_flag(
+    p: AccessPermissionsSpec
+) -> u8
+    reaches none
+{
+    let w: u8 = match p.write {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let t: u8 = match p.take {
+        true -> 2u8,
+        false -> 0u8
+    };
+    let s: u8 = match p.swap {
+        true -> 4u8,
+        false -> 0u8
+    };
+    w | t | s
+}
+
+public machine commitment_equals(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length == 32u64 && b.length == 32u64 {
+        false -> false,
+        true -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= 32u64, a.length == 32u64, b.length == 32u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            false -> true,
+            true -> {
+                transition a[idx] == b[idx] {
+                    false -> false,
+                    true -> cmp(a, b, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine access_field_key_equals(
+    a: AccessFieldKey,
+    b: AccessFieldKey
+) -> bool
+    reaches none
+{
+    a.slot == b.slot && a.layout_report_fingerprint == b.layout_report_fingerprint && commitment_equals(@a.layout_commitment[..], @b.layout_commitment[..])
+}
+
+public machine key_matches_layout(
+    key: AccessFieldKey,
+    layout_fingerprint: u64,
+    layout_commitment: @[u8]
+) -> bool
+    reaches none
+{
+    key.layout_report_fingerprint == layout_fingerprint && commitment_equals(@key.layout_commitment[..], layout_commitment)
+}
+
+// 1:1 port of `LogicalFieldFragment::from_layout_placement`.
+// A fragment may include bit `u64::MAX` without requiring a representable one-past-the-end bit offset.
+public machine logical_field_fragment_from_layout_placement(
+    container_byte_offset: u64,
+    destination_lsb: u64,
+    source_bit_offset: u64,
+    width_bits: u64
+) -> LogicalFieldFragmentResult
+    reaches none
+{
+    let empty: LogicalFieldFragment = LogicalFieldFragment {
+        layout_bit_offset: 0u64,
+        source_bit_offset: 0u64,
+        width_bits: 0u64
+    };
+    transition container_byte_offset <= MAX_LAYOUT_BYTE_FOR_BITS {
+        false -> LogicalFieldFragmentResult { valid: false, fragment: empty },
+        true -> {
+            let base_bits: u64 = container_byte_offset * 8u64;
+            transition destination_lsb <= U64_MAX - base_bits {
+                false -> LogicalFieldFragmentResult { valid: false, fragment: empty },
+                true -> {
+                    let layout_bit_offset: u64 = base_bits + destination_lsb;
+                    let last_delta: u64 = match width_bits > 0u64 {
+                        true -> width_bits - 1u64,
+                        false -> 0u64
+                    };
+                    transition last_delta <= U64_MAX - layout_bit_offset {
+                        false -> LogicalFieldFragmentResult { valid: false, fragment: empty },
+                        true ->
+                            LogicalFieldFragmentResult {
+                                valid: true,
+                                fragment: LogicalFieldFragment {
+                                    layout_bit_offset: layout_bit_offset,
+                                    source_bit_offset: source_bit_offset,
+                                    width_bits: width_bits
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine footprint_equals(
+    a: ByteFootprint,
+    b: ByteFootprint
+) -> bool
+    reaches none
+{
+    a.start == b.start && a.length_bytes == b.length_bytes
+}
+
+// Overflow-safe half-open interval overlap: a.start < b.end && b.start < a.end.
+public machine footprint_overlaps(
+    a: ByteFootprint,
+    b: ByteFootprint
+) -> bool
+    reaches none
+{
+    let a_before_b_end: bool = match b.length_bytes <= U64_MAX - b.start {
+        true -> a.start < b.start + b.length_bytes,
+        false -> true
+    };
+    let b_before_a_end: bool = match a.length_bytes <= U64_MAX - a.start {
+        true -> b.start < a.start + a.length_bytes,
+        false -> true
+    };
+    a.length_bytes > 0u64 && b.length_bytes > 0u64 && a_before_b_end && b_before_a_end
+}
+
+public machine region_scalar_access(
+    region: FieldRegion
+) -> FieldAccessSpec
+    reaches none
+{
+    transition {
+        region.observation == OBS_STABLE ->
+            FieldAccessSpec {
+                kind: FIELD_ACCESS_STABLE,
+                transfer_width_bits: region.transfer_width_bits,
+                observation: OBS_STABLE,
+                external_read: EXTERNAL_READ_NONE,
+                external_write: false,
+                permissions: AccessPermissionsSpec {
+                    read: region.permissions.read,
+                    write: region.permissions.write,
+                    take: region.permissions.take,
+                    swap: region.permissions.swap,
+                    atomic_mask: 0u16
+                },
+                exposure: region.exposure,
+                byte_length: 0u64,
+                byte_alignment: 0u64
+            },
+        region.observation == OBS_EXTERNAL -> {
+            let ext_read: u8 = match region.permissions.take {
+                true -> EXTERNAL_READ_TAKE,
+                false ->
+                    match region.permissions.read {
+                        true -> EXTERNAL_READ_READ,
+                        false -> EXTERNAL_READ_NONE
+                    }
+            };
+            FieldAccessSpec {
+                kind: FIELD_ACCESS_EXTERNAL,
+                transfer_width_bits: region.transfer_width_bits,
+                observation: OBS_EXTERNAL,
+                external_read: ext_read,
+                external_write: region.permissions.write,
+                permissions: region.permissions,
+                exposure: region.exposure,
+                byte_length: 0u64,
+                byte_alignment: 0u64
+            }
+        },
+        _ ->
+            FieldAccessSpec {
+                kind: FIELD_ACCESS_ATOMIC,
+                transfer_width_bits: region.transfer_width_bits,
+                observation: OBS_ATOMIC,
+                external_read: EXTERNAL_READ_NONE,
+                external_write: false,
+                permissions: AccessPermissionsSpec {
+                    read: false,
+                    write: false,
+                    take: false,
+                    swap: false,
+                    atomic_mask: region.permissions.atomic_mask
+                },
+                exposure: region.exposure,
+                byte_length: 0u64,
+                byte_alignment: 0u64
+            }
+    }
+}
+
+// 1:1 port of `ValidatedAccessFields::validate_region_projection`.
+public machine validate_region_projection(
+    region: FieldRegion,
+    byte_offset: u64,
+    transfer_width_bits: u16
+) -> RegionProjectionResult
+    reaches none
+{
+    let empty_frag: LogicalFieldFragment = LogicalFieldFragment {
+        layout_bit_offset: 0u64,
+        source_bit_offset: 0u64,
+        width_bits: 0u64
+    };
+    let empty_desc: FieldAccessDescriptor = FieldAccessDescriptor {
+        key: region.key,
+        container_byte_offset: 0u64,
+        transfer_width_bits: 0u16,
+        fragment_start: 0u64,
+        fragment_count: 0u64,
+        effect_footprint: ByteFootprint { start: 0u64, length_bytes: 0u64 },
+        observation: region.observation,
+        permissions: region.permissions,
+        exposure: region.exposure
+    };
+    let width_u64: u64 = transfer_width_bits as u64;
+    let length_bytes: u64 = width_u64 / 8u64;
+    let width_ok: bool = transfer_width_bits == region.transfer_width_bits && transfer_width_bits > 0u16 && transfer_width_bits <= 128u16 && (width_u64 % 8u64) == 0u64
+        && is_power_of_two_u64(length_bytes);
+    transition width_ok && length_bytes > 0u64 && byte_offset >= region.byte_offset && region.byte_length <= U64_MAX - region.byte_offset {
+        false -> RegionProjectionResult {
+                status: ADM_INVALID_PROJECTION,
+                descriptor: empty_desc,
+                fragment: empty_frag
+            },
+        true -> {
+            let region_end: u64 = region.byte_offset + region.byte_length;
+            let rel_offset: u64 = byte_offset - region.byte_offset;
+            let bounds_ok: bool = length_bytes <= U64_MAX - byte_offset && byte_offset + length_bytes <= region_end && (rel_offset % length_bytes) == 0u64
+                && (region.byte_alignment % length_bytes) == 0u64;
+            transition bounds_ok {
+                false -> RegionProjectionResult {
+                        status: ADM_INVALID_PROJECTION,
+                        descriptor: empty_desc,
+                        fragment: empty_frag
+                    },
+                true -> {
+                    let frag_res: LogicalFieldFragmentResult = logical_field_fragment_from_layout_placement(byte_offset, 0u64, 0u64, width_u64);
+                    transition frag_res.valid {
+                        false -> RegionProjectionResult {
+                                status: ADM_PROJECTION_BIT_OVERFLOW,
+                                descriptor: empty_desc,
+                                fragment: empty_frag
+                            },
+                        true ->
+                            RegionProjectionResult {
+                                status: ADM_OK,
+                                descriptor: FieldAccessDescriptor {
+                                    key: region.key,
+                                    container_byte_offset: byte_offset,
+                                    transfer_width_bits: transfer_width_bits,
+                                    fragment_start: 0u64,
+                                    fragment_count: 1u64,
+                                    effect_footprint: ByteFootprint { start: byte_offset, length_bytes: length_bytes },
+                                    observation: region.observation,
+                                    permissions: region.permissions,
+                                    exposure: region.exposure
+                                },
+                                fragment: frag_res.fragment
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

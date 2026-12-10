@@ -1,0 +1,8 @@
+use validated_placements_test.omg as vptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_validated_placements" };
+    _ = builder.tests.group::<|vptest|::PsiValidatedPlacementsTests::run>();
+}

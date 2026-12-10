@@ -90,7 +90,10 @@ pub(crate) mod resource_compatibility {
             AccessPlanDiagnostic(format!("{description} resource interval overflows"))
         })?;
         let mut covered = byte_offset;
-        for region in &profile.regions {
+        let start_idx = profile
+            .regions
+            .partition_point(|region| region.offset + region.length <= byte_offset);
+        for region in &profile.regions[start_idx..] {
             if covered == end {
                 break;
             }
@@ -206,7 +209,7 @@ pub(crate) mod resource_compatibility {
                 modulus: 1,
                 residue: 0,
             },
-            source: "unconstrained base".into(),
+            source: None,
         };
         require_base_congruence(&mut congruence, "layout base", 0, plan.layout.align)?;
 
@@ -222,10 +225,13 @@ pub(crate) mod resource_compatibility {
                         descriptor.field
                     ))
                 })?;
+            let region_idx = profile.regions.partition_point(|region| {
+                region.offset + region.length <= descriptor.container_byte_offset
+            });
             let region = profile
                 .regions
-                .iter()
-                .find(|region| {
+                .get(region_idx)
+                .filter(|region| {
                     descriptor.container_byte_offset >= region.offset
                         && end <= region.offset + region.length
                 })
@@ -281,11 +287,22 @@ pub(crate) mod resource_compatibility {
                 let mut offset = region.byte_offset;
                 let end = offset + region.byte_length;
                 while offset < end {
-                    let supply = profile.regions.iter().find(|supply| {
-                        supply.offset <= offset && offset + width <= supply.offset + supply.length
-                    }).ok_or_else(|| AccessPlanDiagnostic(format!(
-                        "structural field `{}` transfer at {offset} lacks one complete resource region", region.field
-                    )))?;
+                    let supply_idx = profile
+                        .regions
+                        .partition_point(|supply| supply.offset + supply.length <= offset);
+                    let supply = profile
+                        .regions
+                        .get(supply_idx)
+                        .filter(|supply| {
+                            supply.offset <= offset
+                                && offset + width <= supply.offset + supply.length
+                        })
+                        .ok_or_else(|| {
+                            AccessPlanDiagnostic(format!(
+                                "structural field `{}` transfer at {offset} lacks one complete resource region",
+                                region.field
+                            ))
+                        })?;
                     if !supply.reach.contains_all(&plan.reach) {
                         return Err(AccessPlanDiagnostic(format!(
                             "structural field `{}` lacks boundary reach",
@@ -427,14 +444,14 @@ pub(crate) mod resource_compatibility {
         }
     }
 
-    struct CongruenceAccumulator {
+    struct CongruenceAccumulator<'a> {
         value: BaseCongruence,
-        source: String,
+        source: Option<(&'a str, u64, u64)>,
     }
 
-    fn require_base_congruence(
-        accumulated: &mut CongruenceAccumulator,
-        source: &str,
+    fn require_base_congruence<'a>(
+        accumulated: &mut CongruenceAccumulator<'a>,
+        source: &'a str,
         offset: u64,
         alignment: u64,
     ) -> Result<(), AccessPlanDiagnostic> {
@@ -449,19 +466,20 @@ pub(crate) mod resource_compatibility {
         };
         let shared_modulus = accumulated.value.modulus.min(required.modulus);
         if accumulated.value.residue % shared_modulus != required.residue % shared_modulus {
+            let prior = match accumulated.source {
+                Some((prior_source, prior_offset, prior_alignment)) => format!(
+                    "field `{prior_source}` at offset {prior_offset} with {prior_alignment}-byte transfer alignment"
+                ),
+                None => "unconstrained base".into(),
+            };
             return Err(AccessPlanDiagnostic(format!(
-                "field `{source}` at offset {offset} with {alignment}-byte transfer alignment conflicts with {} (base mod {} = {}, required base mod {alignment} = {})",
-                accumulated.source,
-                accumulated.value.modulus,
-                accumulated.value.residue,
-                required.residue
+                "field `{source}` at offset {offset} with {alignment}-byte transfer alignment conflicts with {prior} (base mod {} = {}, required base mod {alignment} = {})",
+                accumulated.value.modulus, accumulated.value.residue, required.residue
             )));
         }
         if required.modulus > accumulated.value.modulus {
             accumulated.value = required;
-            accumulated.source = format!(
-                "field `{source}` at offset {offset} with {alignment}-byte transfer alignment"
-            );
+            accumulated.source = Some((source, offset, alignment));
         }
         Ok(())
     }
@@ -515,8 +533,14 @@ pub(crate) mod resource_profile {
                     self.length
                 )));
             }
+            let start_idx = self
+                .regions
+                .partition_point(|region| region.offset + region.length <= offset);
             let mut regions = Vec::new();
-            for region in &self.regions {
+            for region in &self.regions[start_idx..] {
+                if region.offset >= end {
+                    break;
+                }
                 let region_end = region.offset + region.length;
                 let start = region.offset.max(offset);
                 let retained_end = region_end.min(end);

@@ -199,13 +199,13 @@ pub(crate) mod access_fields_validation {
     fn validate_atomic_transfer_units(
         descriptors: &[FieldAccessDescriptor],
     ) -> Result<(), AccessPlanDiagnostic> {
-        let atomic = descriptors
-            .iter()
-            .filter(|descriptor| descriptor.observation == ObservationModel::Atomic)
-            .collect::<Vec<_>>();
-        for (index, left) in atomic.iter().enumerate() {
-            if let Some(right) = atomic[index + 1..].iter().find(|right| {
-                left.effect_footprint.overlaps(right.effect_footprint)
+        for (index, left) in descriptors.iter().enumerate() {
+            if left.observation != ObservationModel::Atomic {
+                continue;
+            }
+            if let Some(right) = descriptors[index + 1..].iter().find(|right| {
+                right.observation == ObservationModel::Atomic
+                    && left.effect_footprint.overlaps(right.effect_footprint)
                     && left.effect_footprint != right.effect_footprint
             }) {
                 return Err(AccessPlanDiagnostic(format!(
@@ -282,10 +282,15 @@ pub(crate) mod access_fields_validation {
         let Some(effect_end) = effect.end().checked_mul(8) else {
             return false;
         };
-        let mut by_layout = logical.fragments.to_vec();
-        by_layout.sort_unstable_by_key(|fragment| fragment.layout_bit_offset);
+        if let [fragment] = logical.fragments.as_slice() {
+            return fragment.layout_bit_offset == effect_start
+                && fragment.source_bit_offset == 0
+                && fragment.width_bits == effect_end - effect_start;
+        }
+        let mut fragments = logical.fragments.to_vec();
+        fragments.sort_unstable_by_key(|fragment| fragment.layout_bit_offset);
         let mut next_bit = effect_start;
-        for fragment in by_layout {
+        for &fragment in &fragments {
             if fragment.layout_bit_offset != next_bit {
                 return false;
             }
@@ -301,10 +306,9 @@ pub(crate) mod access_fields_validation {
             return false;
         }
 
-        let mut by_source = logical.fragments.to_vec();
-        by_source.sort_unstable_by_key(|fragment| fragment.source_bit_offset);
+        fragments.sort_unstable_by_key(|fragment| fragment.source_bit_offset);
         let mut next_source_bit = 0;
-        for fragment in by_source {
+        for fragment in fragments {
             if fragment.source_bit_offset != next_source_bit {
                 return false;
             }
@@ -530,22 +534,29 @@ pub(crate) mod normalized_identities {
         PeerWritability, PlacementId, ResourceProfileId, ResourceRegion, StableCapability,
         TransferRule,
     };
-    use access_vocabulary::extent_contracts::{ExtentContentInterpretation, ExtentContentInterpretationId};
+    use access_vocabulary::extent_contracts::{
+        ExtentContentInterpretation, ExtentContentInterpretationId,
+    };
     use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
 
-    struct AccessPolicyEncoder(Vec<u8>);
+    struct StackPolicyEncoder<'a> {
+        buf: &'a mut [u8; 32],
+        len: usize,
+    }
 
-    impl AccessPolicyEncoder {
-        fn new() -> Self {
-            Self(Vec::new())
+    impl<'a> StackPolicyEncoder<'a> {
+        fn new(buf: &'a mut [u8; 32]) -> Self {
+            Self { buf, len: 0 }
         }
 
         fn byte(&mut self, value: u8) {
-            self.0.push(value);
+            self.buf[self.len] = value;
+            self.len += 1;
         }
 
         fn u64(&mut self, value: u64) {
-            self.0.extend_from_slice(&value.to_le_bytes());
+            self.buf[self.len..self.len + 8].copy_from_slice(&value.to_le_bytes());
+            self.len += 8;
         }
 
         fn exposure(&mut self, exposure: AccessExposure) {
@@ -562,8 +573,8 @@ pub(crate) mod normalized_identities {
         }
     }
 
-    fn canonical_field_access_bytes(access: &FieldAccess) -> Vec<u8> {
-        let mut encoder = AccessPolicyEncoder::new();
+    fn encode_field_access_bytes<'a>(access: &FieldAccess, buf: &'a mut [u8; 32]) -> &'a [u8] {
+        let mut encoder = StackPolicyEncoder::new(buf);
         match access {
             FieldAccess::Inaccessible => encoder.byte(0),
             FieldAccess::Region {
@@ -623,7 +634,8 @@ pub(crate) mod normalized_identities {
                 encoder.exposure(*exposure);
             }
         }
-        encoder.0
+        let len = encoder.len;
+        &buf[..len]
     }
 
     pub(crate) fn non_authoritative_access_compatibility_fingerprint(
@@ -658,9 +670,10 @@ pub(crate) mod normalized_identities {
         );
         hash_canonical_layout(&mut digest, &plan.layout);
         hash_u64_sha(&mut digest, plan.access.plan.entries.len() as u64);
+        let mut buf = [0u8; 32];
         for entry in &plan.access.plan.entries {
             hash_u64_sha(&mut digest, u64::from(entry.key.slot));
-            digest.raw(&canonical_field_access_bytes(&entry.access));
+            digest.raw(encode_field_access_bytes(&entry.access, &mut buf));
         }
         hash_u64_sha(&mut digest, plan.reach.services().len() as u64);
         for service in plan.reach.services() {
@@ -687,36 +700,40 @@ pub(crate) mod normalized_identities {
             None => digest.byte(0),
         }
         hash_u64_sha(digest, layout.align);
-        let mut entries = layout
-            .entries
-            .iter()
-            .map(canonical_layout_entry_bytes)
-            .collect::<Vec<_>>();
-        entries.sort_unstable();
-        hash_u64_sha(digest, entries.len() as u64);
-        for entry in entries {
+        let mut arena = Vec::with_capacity(layout.entries.len() * 32);
+        let mut spans = Vec::with_capacity(layout.entries.len());
+        for entry in &layout.entries {
+            let start = arena.len();
+            write_canonical_layout_entry_bytes(entry, &mut arena);
+            spans.push((start, arena.len()));
+        }
+        spans.sort_unstable_by(|&(a_start, a_end), &(b_start, b_end)| {
+            arena[a_start..a_end].cmp(&arena[b_start..b_end])
+        });
+        hash_u64_sha(digest, spans.len() as u64);
+        for (start, end) in spans {
+            let entry = &arena[start..end];
             hash_u64_sha(digest, entry.len() as u64);
-            digest.raw(&entry);
+            digest.raw(entry);
         }
     }
 
-    fn canonical_layout_entry_bytes(entry: &LayoutFieldEntryReport) -> Vec<u8> {
-        let mut bytes = Vec::new();
+    fn write_canonical_layout_entry_bytes(entry: &LayoutFieldEntryReport, bytes: &mut Vec<u8>) {
         match entry.member_identity {
             Some(identity) => {
                 bytes.push(1);
-                bytes.extend(identity.to_le_bytes());
+                bytes.extend_from_slice(&identity.to_le_bytes());
             }
             None => {
                 bytes.push(0);
-                bytes.extend((entry.field.len() as u64).to_le_bytes());
-                bytes.extend(entry.field.as_bytes());
+                bytes.extend_from_slice(&(entry.field.len() as u64).to_le_bytes());
+                bytes.extend_from_slice(entry.field.as_bytes());
             }
         }
         match entry.placement {
             LayoutPlacementReport::At { offset } => {
                 bytes.push(0);
-                bytes.extend(offset.to_le_bytes());
+                bytes.extend_from_slice(&offset.to_le_bytes());
             }
             LayoutPlacementReport::Bits {
                 container,
@@ -733,11 +750,10 @@ pub(crate) mod normalized_identities {
                     source_lsb,
                     width,
                 ] {
-                    bytes.extend(value.to_le_bytes());
+                    bytes.extend_from_slice(&value.to_le_bytes());
                 }
             }
         }
-        bytes
     }
 
     fn hash_u64_sha(digest: &mut crate::digest_encoder::DomainDigestEncoder, value: u64) {
@@ -821,9 +837,10 @@ pub(crate) mod normalized_identities {
         hash.bytes(b"omega.access-plan.v5");
         hash.u64(layout_report_fingerprint);
         hash.u64(plan.entries.len() as u64);
+        let mut buf = [0u8; 32];
         for entry in &plan.entries {
             hash.u64(u64::from(entry.key.slot));
-            hash.bytes(&canonical_field_access_bytes(&entry.access));
+            hash.bytes(encode_field_access_bytes(&entry.access, &mut buf));
         }
         AccessFieldsId(hash.finish().max(1))
     }
