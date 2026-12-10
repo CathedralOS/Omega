@@ -1,0 +1,2321 @@
+/*
+Stage 01_select/01_target-program-to-target-operations — Greenfield v2-B (`#10817`)
+Dominance-scoped closed-interval (`ValueRange`) propagation over `FlatIR`.
+
+Mirrors `source-rust/` `#10817` (`scoped_ranges.rs`) 1:1:
+- Seeds immutable entry parameters from Stage 03 `MachineValueRanges` intersected
+  with their declared scalar carrier type.
+- Runs forward abstract interpretation in reverse post-order (RPO) across
+  constants, casts/widens, bitwise masks (`& 255`, `|`, `^`), shifts (`<<`, `>>`),
+  exact/wrapping/saturating arithmetic, comparisons, boolean ops, `select`, and
+  non-negative slice lengths.
+- Refines immutable SSA values along `OP_BRANCH` edges (`OP_CMP_{LT,LE,EQ,NEQ}`,
+  `OP_LOG_NOT`, `OP_LOG_AND`, `OP_LOG_OR`).
+- Joins incoming CFG edges using the convex hull (`value_range_union`, NEVER
+  intersection) and converges loop headers via `value_range_widen` followed by
+  bounded narrowing (`i = 0; i < 64; i += 1` -> `[0, 64]` at header, `[0, 63]`
+  inside loop body).
+- Soundness: mutable place reads (`mutable_flag != 0`, aliased/borrowed places,
+  field/index/slice/atomic/wire reads) ALWAYS reset to their declared scalar
+  carrier type.
+*/
+
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/operation-evidence/value_ranges.omg as vr;
+
+public const SR_MAX_VALS: u64 = 512u64;
+public const SR_MAX_BLOCKS: u64 = 24u64;
+public const SR_MAX_EDGES: u64 = 48u64;
+public const SR_MAX_REFS: u64 = 6u64;
+public const SR_MAX_IN_EDGES: u64 = 4u64;
+public const SR_MAX_IN_SLOTS: u64 = 96u64;
+public const SR_MAX_TRACKED_PLACES: u64 = 6u64;
+
+const MAX_WIDEN_ITERS: u64 = 16u64;
+const MAX_NARROW_ITERS: u64 = 2u64;
+
+public data RefEntry [copy] {
+    val_id: u64;
+    range: |vr|::ValueRange;
+}
+
+public data BlockRefs [copy] {
+    count: u64;
+    entries: [RefEntry; 6];
+}
+
+// Dominance- and branch-scoped proved integer intervals for one `FlatIR` machine.
+public data ScopedValueRanges {
+    ok: bool;
+    val_count: u64;
+    block_count: u64;
+    def_has: [bool; 512];
+    def_ranges: [|vr|::ValueRange; 512];
+    block_refs: [BlockRefs; 24];
+}
+
+data PlaceState [copy] {
+    has: [bool; 6];
+    ranges: [|vr|::ValueRange; 6];
+}
+
+data PlaceJoinAcc [copy] {
+    saw: bool;
+    missing: bool;
+    acc: |vr|::ValueRange;
+}
+
+data RefJoinAcc [copy] {
+    all_present: bool;
+    joined: |vr|::ValueRange;
+}
+
+data ScopedScratch {
+    rpo_len: u64;
+    pass_iter: u64;
+    pass_widen: bool;
+    pass_narrow: bool;
+    pass_end: u64;
+    join_widen: bool;
+    join_narrow: bool;
+    rpo: [u64; 24];
+    rpo_state: [u8; 24];
+    rpo_snode: [u64; 24];
+    rpo_snext: [u64; 24];
+    rpo_post: [u64; 24];
+    guard_val: [u64; 16];
+    guard_exp: [bool; 16];
+    tmp_join_refs: BlockRefs;
+    tmp_b_refs: BlockRefs;
+    tmp_refined: BlockRefs;
+    tmp_cur_places: PlaceState;
+    tmp_pjoin: PlaceJoinAcc;
+    tmp_rjoin: RefJoinAcc;
+    reachable: [bool; 24];
+    is_loop_header: [bool; 24];
+    visited: [bool; 24];
+    out_count: [u64; 24];
+    out_target: [u64; 48];
+    out_has_guard: [bool; 48];
+    out_guard_cond: [u64; 48];
+    out_guard_exp: [bool; 48];
+    in_count: [u64; 24];
+    in_overflow: [bool; 24];
+    in_pred: [u64; 96];
+    in_edge: [u64; 96];
+    edge_refs: [BlockRefs; 48];
+    tracked_count: u64;
+    tracked_place_ids: [u64; 6];
+    tracked_carriers: [|vr|::ValueRange; 6];
+    place_to_slot: [u8; 128];
+    place_aliased: [bool; 128];
+    block_places: [PlaceState; 24];
+    edge_places: [PlaceState; 48];
+}
+
+machine zero_range(
+) -> |vr|::ValueRange {
+    let z: |vr|::I128 = |vr|::i128_from_u64(0u64);
+    |vr|::ValueRange { min: z, max: z }
+}
+
+machine opt_none(
+) -> |vr|::OptValueRange {
+    |vr|::OptValueRange { some: false, value: zero_range() }
+}
+
+// Exact two's-complement conversion of `OP_CONST_INT.imm` to `I128`.
+public machine i128_from_const_bits(
+    bits: u64,
+    is_signed: bool
+) -> |vr|::I128 {
+    match is_signed && bits >= 9223372036854775808u64 {
+        true -> |vr|::I128 { hi: -1i64, lo: bits },
+        _ -> |vr|::I128 { hi: 0i64, lo: bits }
+    }
+}
+
+public machine carrier_range_for_flat_type(
+    ty: u16
+) -> |vr|::OptValueRange
+    terminates?
+{
+    match ty {
+        2u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_BOOL, 1u8),
+        3u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 8u8),
+        9u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 16u8),
+        4u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 32u8),
+        11u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 32u8),
+        5u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 64u8),
+        12u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 64u8),
+        13u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 8u8),
+        14u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 16u8),
+        15u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 32u8),
+        16u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 64u8),
+        _ -> width_carrier(ty)
+    }
+
+    machine width_carrier(
+        ty: u16
+    ) -> |vr|::OptValueRange
+        terminates?
+    {
+        let w: u64 = |fir|::int_bit_width(ty);
+        match w >= 1u64 && w <= 64u64 {
+            true ->
+                match |fir|::is_uint_width(ty) {
+                    true -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, w as u8),
+                    _ ->
+                        match |fir|::is_sint_width(ty) {
+                            true -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, w as u8),
+                            _ -> opt_none()
+                        }
+                },
+            _ -> opt_none()
+        }
+    }
+}
+
+// Query the proved range of `vid` at block `block_id` (checks block-scoped
+// branch-guard refinements first, then falls back to `def_ranges[vid]`).
+public machine scoped_range_at_block(
+    s: @ScopedValueRanges,
+    block_id: u64,
+    vid: u64
+) -> |vr|::OptValueRange
+    terminates?
+{
+    match !s.ok || vid == 0u64 || vid >= SR_MAX_VALS {
+        true -> opt_none(),
+        _ -> {
+            let ref_r: |vr|::OptValueRange = match block_id > 0u64 && block_id < SR_MAX_BLOCKS {
+                true -> lookup_in_block_refs(@s.block_refs[block_id], vid),
+                _ -> opt_none()
+            };
+            match ref_r.some {
+                true -> ref_r,
+                _ ->
+                    match s.def_has[vid] {
+                        true -> |vr|::OptValueRange { some: true, value: s.def_ranges[vid] },
+                        _ -> opt_none()
+                    }
+            }
+        }
+    }
+}
+
+public machine scoped_def_range(
+    s: @ScopedValueRanges,
+    vid: u64
+) -> |vr|::OptValueRange {
+    match s.ok && vid > 0u64 && vid < SR_MAX_VALS && s.def_has[vid] {
+        true -> |vr|::OptValueRange { some: true, value: s.def_ranges[vid] },
+        _ -> opt_none()
+    }
+}
+
+machine lookup_in_block_refs(
+    br: @BlockRefs,
+    vid: u64
+) -> |vr|::OptValueRange
+    terminates?
+{
+    let n: u64 = br.count;
+    match n <= SR_MAX_REFS {
+        true -> scan(br, vid, 0u64, n),
+        _ -> opt_none()
+    }
+
+    machine scan(
+        br: @BlockRefs,
+        vid: u64,
+        i: u64,
+        n: u64
+    ) -> |vr|::OptValueRange
+        requires i <= n && n <= SR_MAX_REFS
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match br.entries[i].val_id == vid {
+                    true -> |vr|::OptValueRange { some: true, value: br.entries[i].range },
+                    _ -> scan(br, vid, i + 1u64, n)
+                },
+            _ -> opt_none()
+        }
+    }
+}
+
+machine copy_block_refs(
+    dst: @mutable BlockRefs,
+    src: @BlockRefs
+)
+    terminates?
+{
+    let n: u64 = match src.count <= SR_MAX_REFS {
+        true -> src.count,
+        _ -> SR_MAX_REFS
+    };
+    dst.count = n;
+    loop_cp(dst, src, 0u64, n);
+
+    machine loop_cp(
+        dst: @mutable BlockRefs,
+        src: @BlockRefs,
+        i: u64,
+        n: u64
+    )
+        requires i <= n && n <= SR_MAX_REFS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                dst.entries[i] = src.entries[i];
+                loop_cp(dst, src, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine copy_place_state(
+    dst: @mutable PlaceState,
+    src: @PlaceState
+)
+    terminates?
+{
+    loop_cp(dst, src, 0u64);
+
+    machine loop_cp(
+        dst: @mutable PlaceState,
+        src: @PlaceState,
+        i: u64
+    )
+        requires i <= SR_MAX_TRACKED_PLACES
+        terminates?
+    {
+        transition i < SR_MAX_TRACKED_PLACES {
+            true -> {
+                dst.has[i] = src.has[i];
+                dst.ranges[i] = src.ranges[i];
+                loop_cp(dst, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine block_refs_eq(
+    a: @BlockRefs,
+    b: @BlockRefs
+) -> bool
+    terminates?
+{
+    match a.count != b.count || a.count > SR_MAX_REFS {
+        true -> false,
+        _ -> cmp_loop(a, b, 0u64, a.count)
+    }
+
+    machine cmp_loop(
+        a: @BlockRefs,
+        b: @BlockRefs,
+        i: u64,
+        n: u64
+    ) -> bool
+        requires i <= n && n <= SR_MAX_REFS
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match a.entries[i].val_id == b.entries[i].val_id && |vr|::value_range_eq(a.entries[i].range, b.entries[i].range) {
+                    true -> cmp_loop(a, b, i + 1u64, n),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine upsert_ref(
+    br: @mutable BlockRefs,
+    vid: u64,
+    r: |vr|::ValueRange
+)
+    terminates?
+{
+    let n: u64 = br.count;
+    match n <= SR_MAX_REFS {
+        true -> scan_or_insert(br, vid, r, 0u64, n),
+        _ -> {
+        }
+    };
+
+    machine scan_or_insert(
+        br: @mutable BlockRefs,
+        vid: u64,
+        r: |vr|::ValueRange,
+        i: u64,
+        n: u64
+    )
+        requires i <= n && n <= SR_MAX_REFS
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match br.entries[i].val_id == vid {
+                    true -> {
+                        let tight: |vr|::OptValueRange = |vr|::value_range_intersect(br.entries[i].range, r);
+                        match tight.some {
+                            true -> {
+                                br.entries[i].range = tight.value;
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> scan_or_insert(br, vid, r, i + 1u64, n)
+                },
+            _ ->
+                match n < SR_MAX_REFS {
+                    true -> {
+                        br.entries[n] = RefEntry { val_id: vid, range: r };
+                        br.count = n + 1u64;
+                    },
+                    _ -> {
+                    }
+                }
+        }
+    }
+}
+
+machine place_state_eq(
+    a: @PlaceState,
+    b: @PlaceState,
+    n: u64
+) -> bool
+    terminates?
+{
+    match n <= SR_MAX_TRACKED_PLACES {
+        true -> cmp_p(a, b, 0u64, n),
+        _ -> true
+    }
+
+    machine cmp_p(
+        a: @PlaceState,
+        b: @PlaceState,
+        i: u64,
+        n: u64
+    ) -> bool
+        requires i <= n && n <= SR_MAX_TRACKED_PLACES
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match a.has[i] == b.has[i] && (!a.has[i] || |vr|::value_range_eq(a.ranges[i], b.ranges[i])) {
+                    true -> cmp_p(a, b, i + 1u64, n),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine lookup_effective(
+    br: @BlockRefs,
+    out: @ScopedValueRanges,
+    vid: u64
+) -> |vr|::OptValueRange
+    terminates?
+{
+    match vid == 0u64 || vid >= SR_MAX_VALS {
+        true -> opt_none(),
+        _ -> {
+            let ref_r: |vr|::OptValueRange = lookup_in_block_refs(br, vid);
+            match ref_r.some {
+                true -> ref_r,
+                _ ->
+                    match out.def_has[vid] {
+                        true -> |vr|::OptValueRange { some: true, value: out.def_ranges[vid] },
+                        _ -> opt_none()
+                    }
+            }
+        }
+    }
+}
+
+// Reset `ScopedValueRanges` to empty.
+public machine reset_scoped_ranges(
+    out: @mutable ScopedValueRanges
+)
+    terminates?
+{
+    out.ok = false;
+    out.val_count = 0u64;
+    out.block_count = 0u64;
+    clear_vals(out, 0u64);
+    clear_blks(out, 0u64);
+
+    machine clear_vals(
+        out: @mutable ScopedValueRanges,
+        i: u64
+    )
+        requires i <= SR_MAX_VALS
+        terminates?
+    {
+        transition i < SR_MAX_VALS {
+            true -> {
+                out.def_has[i] = false;
+                clear_vals(out, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine clear_blks(
+        out: @mutable ScopedValueRanges,
+        b: u64
+    )
+        requires b <= SR_MAX_BLOCKS
+        terminates?
+    {
+        transition b < SR_MAX_BLOCKS {
+            true -> {
+                out.block_refs[b].count = 0u64;
+                clear_blks(out, b + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine reset_scratch(
+    sc: @mutable ScopedScratch
+)
+    terminates?
+{
+    sc.rpo_len = 0u64;
+    sc.tracked_count = 0u64;
+    clear_b(sc, 0u64);
+    clear_e(sc, 0u64);
+    clear_p(sc, 0u64);
+
+    machine clear_b(
+        sc: @mutable ScopedScratch,
+        b: u64
+    )
+        requires b <= SR_MAX_BLOCKS
+        terminates?
+    {
+        transition b < SR_MAX_BLOCKS {
+            true -> {
+                sc.reachable[b] = false;
+                sc.is_loop_header[b] = false;
+                sc.visited[b] = false;
+                sc.out_count[b] = 0u64;
+                sc.in_count[b] = 0u64;
+                sc.in_overflow[b] = false;
+                clear_ps(@mutable sc.block_places[b], 0u64);
+                clear_b(sc, b + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine clear_e(
+        sc: @mutable ScopedScratch,
+        e: u64
+    )
+        requires e <= SR_MAX_EDGES
+        terminates?
+    {
+        transition e < SR_MAX_EDGES {
+            true -> {
+                sc.out_target[e] = 0u64;
+                sc.out_has_guard[e] = false;
+                sc.out_guard_cond[e] = 0u64;
+                sc.out_guard_exp[e] = false;
+                sc.edge_refs[e].count = 0u64;
+                clear_ps(@mutable sc.edge_places[e], 0u64);
+                clear_e(sc, e + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine clear_ps(
+        ps: @mutable PlaceState,
+        k: u64
+    )
+        requires k <= SR_MAX_TRACKED_PLACES
+        terminates?
+    {
+        transition k < SR_MAX_TRACKED_PLACES {
+            true -> {
+                ps.has[k] = false;
+                clear_ps(ps, k + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine clear_p(
+        sc: @mutable ScopedScratch,
+        p: u64
+    )
+        requires p <= |fir|::MAX_PLACES
+        terminates?
+    {
+        transition p < |fir|::MAX_PLACES {
+            true -> {
+                sc.place_to_slot[p] = 255u8;
+                sc.place_aliased[p] = false;
+                clear_p(sc, p + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mark any `PlaceId` that is borrowed or written via structural/indexed/atomic ops
+// as aliased so its reads always reset strictly to its declared scalar carrier.
+machine scan_aliased_places(
+    ir: @|fir|::FlatIR,
+    sc: @mutable ScopedScratch
+)
+    terminates?
+{
+    walk(ir, sc, 1u64)
+
+    machine walk(
+        ir: @|fir|::FlatIR,
+        sc: @mutable ScopedScratch,
+        i: u64
+    )
+        terminates?
+    {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step(ir, sc, i),
+            _ -> {
+            }
+        }
+    }
+
+    machine step(
+        ir: @|fir|::FlatIR,
+        sc: @mutable ScopedScratch,
+        i: u64
+    )
+        requires i < |fir|::MAX_INSTS
+        terminates?
+    {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0u8;
+        let ins: |fir|::Inst = ir.insts[i];
+        match !erased {
+            true -> {
+                let p_arg0: bool = ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_ATOMIC_LOAD || ins.op == |fir|::OP_ATOMIC_STORE || ins.op == |fir|::OP_ATOMIC_SWAP
+                    || ins.op == |fir|::OP_ATOMIC_CAS || ins.op == |fir|::OP_ATOMIC_RMW;
+                let p_dst: bool = ins.op == |fir|::OP_FIELD_WRITE || ins.op == |fir|::OP_INDEX_WRITE || ins.op == |fir|::OP_DEREF_FIELD_WRITE
+                    || ins.op == |fir|::OP_SLICE_WRITE || ins.op == |fir|::OP_WIRE_STORE || ins.op == |fir|::OP_BITS_INSERT;
+                match p_arg0 && ins.arg0 > 0u64 && ins.arg0 < |fir|::MAX_PLACES {
+                    true -> {
+                        sc.place_aliased[ins.arg0] = true;
+                    },
+                    _ -> {
+                    }
+                };
+                match p_dst && ins.dst > 0u64 && ins.dst < |fir|::MAX_PLACES {
+                    true -> {
+                        sc.place_aliased[ins.dst] = true;
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
+        transition {
+            _ -> walk(ir, sc, i + 1u64)
+        }
+    }
+}
+
+// Register unaliased immutable scalar `PLACE_LOCAL` slots (used as SSA join /
+// loop induction carriers in `FlatIR`). Any `mutable_flag != 0` or aliased place
+// is excluded so its `OP_READ` always resets to its declared scalar carrier.
+machine collect_tracked_places(
+    ir: @|fir|::FlatIR,
+    sc: @mutable ScopedScratch
+)
+    terminates?
+{
+    walk(ir, sc, 1u64)
+
+    machine walk(
+        ir: @|fir|::FlatIR,
+        sc: @mutable ScopedScratch,
+        pid: u64
+    )
+        terminates?
+    {
+        transition pid <= ir.place_count && pid < |fir|::MAX_PLACES {
+            true -> step(ir, sc, pid),
+            _ -> {
+            }
+        }
+    }
+
+    machine step(
+        ir: @|fir|::FlatIR,
+        sc: @mutable ScopedScratch,
+        pid: u64
+    )
+        requires pid < |fir|::MAX_PLACES
+        terminates?
+    {
+        let p: |fir|::Place = ir.places[pid];
+        let eligible: bool = p.kind == |fir|::PLACE_LOCAL && p.mutable_flag == 0u8 && !sc.place_aliased[pid] && sc.tracked_count < SR_MAX_TRACKED_PLACES;
+        match eligible {
+            true -> {
+                let car: |vr|::OptValueRange = carrier_range_for_flat_type(p.type_id);
+                match car.some {
+                    true -> {
+                        let slot: u64 = sc.tracked_count;
+                        sc.tracked_place_ids[slot] = pid;
+                        sc.tracked_carriers[slot] = car.value;
+                        sc.place_to_slot[pid] = slot as u8;
+                        sc.tracked_count = slot + 1u64;
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
+        transition {
+            _ -> walk(ir, sc, pid + 1u64)
+        }
+    }
+}
+
+// Populate outgoing/incoming CFG edges from block terminators.
+machine build_cfg_edges(
+    ir: @|fir|::FlatIR,
+    sc: @mutable ScopedScratch
+)
+    terminates?
+{
+    walk_b(ir, sc, 1u64)
+
+    machine add_edge(
+        sc: @mutable ScopedScratch,
+        src: u64,
+        tgt: u64,
+        has_g: bool,
+        g_cond: u64,
+        g_exp: bool
+    )
+        requires src > 0u64 && src < SR_MAX_BLOCKS
+        terminates?
+    {
+        let ok_t: bool = tgt > 0u64 && tgt < SR_MAX_BLOCKS;
+        let ec: u64 = sc.out_count[src];
+        match ok_t && ec < 2u64 {
+            true -> {
+                let slot: u64 = src * 2u64 + ec;
+                sc.out_target[slot] = tgt;
+                sc.out_has_guard[slot] = has_g;
+                sc.out_guard_cond[slot] = g_cond;
+                sc.out_guard_exp[slot] = g_exp;
+                sc.out_count[src] = ec + 1u64;
+                let ic: u64 = sc.in_count[tgt];
+                match ic < SR_MAX_IN_EDGES {
+                    true -> {
+                        let islot: u64 = tgt * SR_MAX_IN_EDGES + ic;
+                        sc.in_pred[islot] = src;
+                        sc.in_edge[islot] = ec;
+                        sc.in_count[tgt] = ic + 1u64;
+                    },
+                    _ -> {
+                        sc.in_overflow[tgt] = true;
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
+    }
+
+    machine walk_b(
+        ir: @|fir|::FlatIR,
+        sc: @mutable ScopedScratch,
+        b: u64
+    )
+        requires b > 0u64
+        terminates?
+    {
+        transition b <= ir.block_count && b < SR_MAX_BLOCKS && b < |fir|::MAX_BLOCKS {
+            true -> step_b(ir, sc, b),
+            _ -> {
+            }
+        }
+    }
+
+    machine step_b(
+        ir: @|fir|::FlatIR,
+        sc: @mutable ScopedScratch,
+        b: u64
+    )
+        requires b > 0u64 && b < SR_MAX_BLOCKS && b < |fir|::MAX_BLOCKS
+        terminates?
+    {
+        let ti: u64 = ir.blocks[b].term_inst;
+        match ti > 0u64 && ti <= ir.inst_count && ti < |fir|::MAX_INSTS {
+            true -> {
+                let ins: |fir|::Inst = ir.insts[ti];
+                match ins.op {
+                    12u8 -> add_edge(sc, b, ins.arg0, false, 0u64, false),
+                    11u8 -> {
+                        add_edge(sc, b, ins.arg1, true, ins.arg0, true);
+                        add_edge(sc, b, ins.imm, true, ins.arg0, false);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
+        transition {
+            _ -> walk_b(ir, sc, b + 1u64)
+        }
+    }
+}
+
+// Compute RPO, reachability, and back-edge loop headers via iterative DFS from block 1.
+machine compute_rpo(
+    sc: @mutable ScopedScratch
+)
+    terminates?
+{
+    zero_state(sc, 0u64);
+    sc.rpo_state[1] = 1u8;
+    sc.reachable[1] = true;
+    sc.rpo_snode[0] = 1u64;
+    sc.rpo_snext[0] = 0u64;
+    let post_len: u64 = dfs(sc, 1u64, 0u64, 0u64);
+    match post_len <= SR_MAX_BLOCKS {
+        true -> {
+            sc.rpo_len = post_len;
+            reverse_post(sc, 0u64, post_len);
+        },
+        _ -> {
+        }
+    };
+
+    machine zero_state(
+        sc: @mutable ScopedScratch,
+        i: u64
+    )
+        requires i <= SR_MAX_BLOCKS
+        terminates?
+    {
+        transition i < SR_MAX_BLOCKS {
+            true -> {
+                sc.rpo_state[i] = 0u8;
+                zero_state(sc, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine dfs(
+        sc: @mutable ScopedScratch,
+        sp: u64,
+        plen: u64,
+        steps: u64
+    ) -> u64
+        requires sp <= SR_MAX_BLOCKS && plen <= SR_MAX_BLOCKS && steps <= 512u64
+        terminates?
+    {
+        transition sp > 0u64 && steps < 512u64 {
+            true -> {
+                let top: u64 = sp - 1u64;
+                let node: u64 = sc.rpo_snode[top];
+                let ni: u64 = sc.rpo_snext[top];
+                let ec: u64 = match node < SR_MAX_BLOCKS {
+                    true -> sc.out_count[node],
+                    _ -> 0u64
+                };
+                match node < SR_MAX_BLOCKS && ni < ec && ni < 2u64 {
+                    true -> {
+                        sc.rpo_snext[top] = ni + 1u64;
+                        let tgt: u64 = sc.out_target[node * 2u64 + ni];
+                        match tgt > 0u64 && tgt < SR_MAX_BLOCKS {
+                            true ->
+                                match sc.rpo_state[tgt] {
+                                    0u8 ->
+                                        match sp < SR_MAX_BLOCKS {
+                                            true -> {
+                                                sc.rpo_state[tgt] = 1u8;
+                                                sc.reachable[tgt] = true;
+                                                sc.rpo_snode[sp] = tgt;
+                                                sc.rpo_snext[sp] = 0u64;
+                                                dfs(sc, sp + 1u64, plen, steps + 1u64)
+                                            },
+                                            _ -> dfs(sc, sp, plen, steps + 1u64)
+                                        },
+                                    1u8 -> {
+                                        sc.is_loop_header[tgt] = true;
+                                        dfs(sc, sp, plen, steps + 1u64)
+                                    },
+                                    _ -> dfs(sc, sp, plen, steps + 1u64)
+                                },
+                            _ -> dfs(sc, sp, plen, steps + 1u64)
+                        }
+                    },
+                    _ -> {
+                        match node < SR_MAX_BLOCKS {
+                            true -> {
+                                sc.rpo_state[node] = 2u8;
+                            },
+                            _ -> {
+                            }
+                        };
+                        let nplen: u64 = match plen < SR_MAX_BLOCKS {
+                            true -> {
+                                sc.rpo_post[plen] = node;
+                                plen + 1u64
+                            },
+                            _ -> plen
+                        };
+                        dfs(sc, top, nplen, steps + 1u64)
+                    }
+                }
+            },
+            _ -> plen
+        }
+    }
+
+    machine reverse_post(
+        sc: @mutable ScopedScratch,
+        i: u64,
+        n: u64
+    )
+        requires i <= n && n <= SR_MAX_BLOCKS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                sc.rpo[i] = sc.rpo_post[n - 1u64 - i];
+                reverse_post(sc, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Apply branch-guard condition `cond_val == expected` into `sc.tmp_refined`
+// using a bounded tail-recursive worklist (handles `Not`, `And`, `Or`, compares).
+machine apply_edge_guard(
+    ir: @|fir|::FlatIR,
+    out: @ScopedValueRanges,
+    cond_val: u64,
+    expected: bool,
+    sc: @mutable ScopedScratch
+)
+    terminates?
+{
+    sc.guard_val[0] = cond_val;
+    sc.guard_exp[0] = expected;
+    work(ir, out, sc, 1u64, 0u64);
+
+    machine work(
+        ir: @|fir|::FlatIR,
+        out: @ScopedValueRanges,
+        sc: @mutable ScopedScratch,
+        sp: u64,
+        steps: u64
+    )
+        requires sp <= 16u64 && steps <= 32u64
+        terminates?
+    {
+        transition sp > 0u64 && steps < 32u64 {
+            true -> {
+                let top: u64 = sp - 1u64;
+                let cv: u64 = sc.guard_val[top];
+                let exp: bool = sc.guard_exp[top];
+                let nsp: u64 = step_guard(ir, out, cv, exp, sc, top);
+                work(ir, out, sc, nsp, steps + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine push_wl(
+        sc: @mutable ScopedScratch,
+        sp: u64,
+        v: u64,
+        e: bool
+    ) -> u64
+        requires sp <= 16u64
+        ensures result <= 16u64
+    {
+        match sp < 16u64 {
+            true -> {
+                sc.guard_val[sp] = v;
+                sc.guard_exp[sp] = e;
+                sp + 1u64
+            },
+            _ -> sp
+        }
+    }
+
+    machine step_guard(
+        ir: @|fir|::FlatIR,
+        out: @ScopedValueRanges,
+        cv: u64,
+        expected: bool,
+        sc: @mutable ScopedScratch,
+        sp: u64
+    ) -> u64
+        requires sp <= 16u64
+        ensures result <= 16u64
+        terminates?
+    {
+        match cv == 0u64 || cv >= |fir|::MAX_VALS {
+            true -> sp,
+            _ -> {
+                let di: u64 = ir.vals[cv].def_inst;
+                match di > 0u64 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+                    true -> dispatch(out, ir.insts[di], expected, sc, sp),
+                    _ -> sp
+                }
+            }
+        }
+    }
+
+    machine dispatch(
+        out: @ScopedValueRanges,
+        ins: |fir|::Inst,
+        expected: bool,
+        sc: @mutable ScopedScratch,
+        sp: u64
+    ) -> u64
+        requires sp <= 16u64
+        ensures result <= 16u64
+        terminates?
+    {
+        match ins.op {
+            30u8 -> push_wl(sc, sp, ins.arg0, !expected),
+            28u8 ->
+                match expected {
+                    true -> {
+                        let sp1: u64 = push_wl(sc, sp, ins.arg1, true);
+                        push_wl(sc, sp1, ins.arg0, true)
+                    },
+                    _ -> sp
+                },
+            22u8 ->
+                match expected && ins.type_id == |fir|::TY_BOOL {
+                    true -> {
+                        let sp1: u64 = push_wl(sc, sp, ins.arg1, true);
+                        push_wl(sc, sp1, ins.arg0, true)
+                    },
+                    _ -> sp
+                },
+            29u8 ->
+                match !expected {
+                    true -> {
+                        let sp1: u64 = push_wl(sc, sp, ins.arg1, false);
+                        push_wl(sc, sp1, ins.arg0, false)
+                    },
+                    _ -> sp
+                },
+            23u8 ->
+                match !expected && ins.type_id == |fir|::TY_BOOL {
+                    true -> {
+                        let sp1: u64 = push_wl(sc, sp, ins.arg1, false);
+                        push_wl(sc, sp1, ins.arg0, false)
+                    },
+                    _ -> sp
+                },
+            7u8 -> {
+                apply_cmp_guard(out, 7u8, ins.arg0, ins.arg1, expected, @mutable sc.tmp_refined);
+                sp
+            },
+            8u8 -> {
+                apply_cmp_guard(out, 8u8, ins.arg0, ins.arg1, expected, @mutable sc.tmp_refined);
+                sp
+            },
+            9u8 -> {
+                apply_cmp_guard(out, 9u8, ins.arg0, ins.arg1, expected, @mutable sc.tmp_refined);
+                sp
+            },
+            10u8 -> {
+                apply_cmp_guard(out, 10u8, ins.arg0, ins.arg1, expected, @mutable sc.tmp_refined);
+                sp
+            },
+            _ -> sp
+        }
+    }
+
+    machine apply_cmp_guard(
+        out: @ScopedValueRanges,
+        op: u8,
+        lv: u64,
+        rv: u64,
+        expected: bool,
+        refined: @mutable BlockRefs
+    )
+        terminates?
+    {
+        let lr: |vr|::OptValueRange = lookup_effective(refined, out, lv);
+        let rr: |vr|::OptValueRange = lookup_effective(refined, out, rv);
+        match lr.some && rr.some {
+            true -> {
+                let pair: |vr|::RefinePair = match op {
+                    7u8 -> |vr|::value_range_refine_less_than(lr.value, rr.value, expected),
+                    8u8 -> |vr|::value_range_refine_less_or_equal(lr.value, rr.value, expected),
+                    9u8 -> |vr|::value_range_refine_equal(lr.value, rr.value, expected),
+                    _ -> |vr|::value_range_refine_equal(lr.value, rr.value, !expected)
+                };
+                match pair.has_left && !|vr|::value_range_eq(pair.left, lr.value) {
+                    true -> upsert_ref(refined, lv, pair.left),
+                    _ -> {
+                    }
+                };
+                match pair.has_right && !|vr|::value_range_eq(pair.right, rr.value) {
+                    true -> upsert_ref(refined, rv, pair.right),
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Drop refinements that are no longer strictly narrower than `out.def_ranges`.
+machine prune_redundant_refs(
+    out: @ScopedValueRanges,
+    br: @mutable BlockRefs
+)
+    terminates?
+{
+    let n: u64 = br.count;
+    match n <= SR_MAX_REFS {
+        true -> {
+            let kept: u64 = compact(out, br, 0u64, 0u64, n);
+            br.count = kept;
+        },
+        _ -> {
+            br.count = 0u64;
+        }
+    };
+
+    machine compact(
+        out: @ScopedValueRanges,
+        br: @mutable BlockRefs,
+        r: u64,
+        w: u64,
+        n: u64
+    ) -> u64
+        requires r <= n && w <= r && n <= SR_MAX_REFS
+        terminates?
+    {
+        transition r < n {
+            true -> {
+                let e: RefEntry = br.entries[r];
+                let narrower: bool = match e.val_id > 0u64 && e.val_id < SR_MAX_VALS && out.def_has[e.val_id] {
+                    true -> |vr|::i128_gt(e.range.min, out.def_ranges[e.val_id].min) || |vr|::i128_lt(e.range.max, out.def_ranges[e.val_id].max),
+                    _ -> true
+                };
+                match narrower {
+                    true -> {
+                        br.entries[w] = e;
+                        compact(out, br, r + 1u64, w + 1u64, n)
+                    },
+                    _ -> compact(out, br, r + 1u64, w, n)
+                }
+            },
+            _ -> w
+        }
+    }
+}
+
+// Static three-valued comparison helper for transfer of `OP_CMP_*`.
+machine eval_static_cmp(
+    op: u8,
+    l: |vr|::ValueRange,
+    r: |vr|::ValueRange
+) -> u8 {
+    let l_single: bool = |vr|::i128_eq(l.min, l.max);
+    let r_single: bool = |vr|::i128_eq(r.min, r.max);
+    match op {
+        7u8 ->
+            match |vr|::i128_lt(l.max, r.min) {
+                true -> 2u8,
+                _ ->
+                    match !|vr|::i128_lt(l.min, r.max) {
+                        true -> 1u8,
+                        _ -> 0u8
+                    }
+            },
+        8u8 ->
+            match |vr|::i128_le(l.max, r.min) {
+                true -> 2u8,
+                _ ->
+                    match |vr|::i128_lt(r.max, l.min) {
+                        true -> 1u8,
+                        _ -> 0u8
+                    }
+            },
+        9u8 ->
+            match l_single && r_single && |vr|::i128_eq(l.min, r.min) {
+                true -> 2u8,
+                _ ->
+                    match |vr|::i128_lt(l.max, r.min) || |vr|::i128_lt(r.max, l.min) {
+                        true -> 1u8,
+                        _ -> 0u8
+                    }
+            },
+        10u8 ->
+            match l_single && r_single && |vr|::i128_eq(l.min, r.min) {
+                true -> 1u8,
+                _ ->
+                    match |vr|::i128_lt(l.max, r.min) || |vr|::i128_lt(r.max, l.min) {
+                        true -> 2u8,
+                        _ -> 0u8
+                    }
+            },
+        _ -> 0u8
+    }
+}
+
+// Transfer one non-erased instruction inside block `b`, updating `out.def_ranges`
+// or `sc.tmp_cur_places`. Returns `true` if `out.def_ranges` changed.
+machine transfer_inst(
+    ir: @|fir|::FlatIR,
+    ranges: @|vr|::MachineValueRanges,
+    sc: @mutable ScopedScratch,
+    out: @mutable ScopedValueRanges,
+    ins: @|fir|::Inst
+) -> bool
+    terminates?
+{
+    match ins.op == |fir|::OP_STORE {
+        true -> {
+            match ins.dst > 0u64 && ins.dst < |fir|::MAX_PLACES {
+                true -> {
+                    let slot_u8: u8 = sc.place_to_slot[ins.dst];
+                    match (slot_u8 as u64) < SR_MAX_TRACKED_PLACES {
+                        true -> {
+                            let slot: u64 = slot_u8 as u64;
+                            let val_r: |vr|::OptValueRange = lookup_effective(@sc.tmp_b_refs, out, ins.arg0);
+                            let car: |vr|::ValueRange = sc.tracked_carriers[slot];
+                            let stored: |vr|::ValueRange = match val_r.some {
+                                true -> {
+                                    let tight: |vr|::OptValueRange = |vr|::value_range_intersect(val_r.value, car);
+                                    match tight.some {
+                                        true -> tight.value,
+                                        _ -> car
+                                    }
+                                },
+                                _ -> car
+                            };
+                            sc.tmp_cur_places.has[slot] = true;
+                            sc.tmp_cur_places.ranges[slot] = stored;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            false
+        },
+        _ -> transfer_val_inst(ir, ranges, sc, out, ins)
+    }
+
+    machine transfer_val_inst(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        sc: @ScopedScratch,
+        out: @mutable ScopedValueRanges,
+        ins: @|fir|::Inst
+    ) -> bool
+        terminates?
+    {
+        let vid: u64 = ins.dst;
+        match vid == 0u64 || vid >= SR_MAX_VALS {
+            true -> false,
+            _ -> {
+                let car_opt: |vr|::OptValueRange = carrier_range_for_flat_type(ins.type_id);
+                match !car_opt.some {
+                    true -> false,
+                    _ -> {
+                        let car: |vr|::ValueRange = car_opt.value;
+                        let computed: |vr|::ValueRange = compute_range(ir, ranges, sc, out, ins, @car);
+                        let changed: bool = !out.def_has[vid] || !|vr|::value_range_eq(out.def_ranges[vid], computed);
+                        match changed {
+                            true -> {
+                                out.def_has[vid] = true;
+                                out.def_ranges[vid] = computed;
+                            },
+                            _ -> {
+                            }
+                        };
+                        changed
+                    }
+                }
+            }
+        }
+    }
+
+    machine compute_range(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        sc: @ScopedScratch,
+        out: @ScopedValueRanges,
+        ins: @|fir|::Inst,
+        car_ref: @|vr|::ValueRange
+    ) -> |vr|::ValueRange
+        terminates?
+    {
+        let car: |vr|::ValueRange = |vr|::ValueRange { min: car_ref.min, max: car_ref.max };
+        let b_refs: @BlockRefs = @sc.tmp_b_refs;
+        match ins.op {
+            1u8 -> {
+                let is_sig: bool = |fir|::is_signed_type(ins.type_id);
+                let c: |vr|::I128 = i128_from_const_bits(ins.imm, is_sig);
+                let tight: |vr|::OptValueRange = |vr|::value_range_intersect(|vr|::ValueRange { min: c, max: c }, car);
+                match tight.some {
+                    true -> tight.value,
+                    _ -> car
+                }
+            },
+            2u8 -> compute_read(ir, ranges, sc, ins.arg0, car_ref),
+            24u8 -> {
+                let sr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+                match sr.some && !|vr|::i128_lt(sr.value.min, car.min) && |vr|::i128_le(sr.value.max, car.max) {
+                    true -> sr.value,
+                    _ -> car
+                }
+            },
+            22u8 -> {
+                let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+                let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+                let zero: |vr|::I128 = |vr|::i128_from_u64(0u64);
+                match lr.some && rr.some {
+                    true -> |vr|::value_range_bitwise_and(lr.value, rr.value, car),
+                    _ ->
+                        match lr.some && |vr|::value_range_is_non_negative(lr.value) {
+                            true -> {
+                                let tight: |vr|::OptValueRange = |vr|::value_range_intersect(|vr|::ValueRange { min: zero, max: lr.value.max }, car);
+                                match tight.some {
+                                    true -> tight.value,
+                                    _ -> car
+                                }
+                            },
+                            _ ->
+                                match rr.some && |vr|::value_range_is_non_negative(rr.value) {
+                                    true -> {
+                                        let tight: |vr|::OptValueRange = |vr|::value_range_intersect(|vr|::ValueRange { min: zero, max: rr.value.max }, car);
+                                        match tight.some {
+                                            true -> tight.value,
+                                            _ -> car
+                                        }
+                                    },
+                                    _ -> car
+                                }
+                        }
+                }
+            },
+            23u8 -> {
+                let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+                let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+                match lr.some && rr.some {
+                    true -> |vr|::value_range_bitwise_or(lr.value, rr.value, car),
+                    _ -> car
+                }
+            },
+            41u8 -> {
+                let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+                let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+                match lr.some && rr.some {
+                    true -> |vr|::value_range_bitwise_xor(lr.value, rr.value, car),
+                    _ -> car
+                }
+            },
+            27u8 -> {
+                let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+                let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+                let w: u64 = |fir|::int_bit_width(ins.type_id);
+                let sig: bool = |fir|::is_signed_type(ins.type_id);
+                match lr.some && rr.some && w >= 1u64 && w <= 64u64 {
+                    true -> {
+                        let sh: |vr|::OptValueRange = |vr|::value_range_shift_right(lr.value, rr.value, w as u8, sig);
+                        match sh.some {
+                            true -> {
+                                let tight: |vr|::OptValueRange = |vr|::value_range_intersect(sh.value, car);
+                                match tight.some {
+                                    true -> tight.value,
+                                    _ -> car
+                                }
+                            },
+                            _ -> car
+                        }
+                    },
+                    _ -> car
+                }
+            },
+            26u8 -> {
+                let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+                let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+                let w: u64 = |fir|::int_bit_width(ins.type_id);
+                match lr.some && rr.some && w >= 1u64 && w <= 64u64 {
+                    true -> |vr|::value_range_shift_left_checked(lr.value, rr.value, car, w as u8),
+                    _ -> car
+                }
+            },
+            4u8 -> compute_add(b_refs, out, ins, car),
+            5u8 -> compute_sub(b_refs, out, ins, car),
+            33u8 -> {
+                let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+                let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+                match lr.some && rr.some {
+                    true -> |vr|::value_range_add_wrapping(lr.value, rr.value, car),
+                    _ -> car
+                }
+            },
+            34u8 -> {
+                let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+                let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+                match lr.some && rr.some {
+                    true -> |vr|::value_range_sub_wrapping(lr.value, rr.value, car),
+                    _ -> car
+                }
+            },
+            19u8 -> compute_mul(b_refs, out, ins, car),
+            20u8 -> {
+                let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+                let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+                match lr.some && rr.some {
+                    true -> {
+                        let q: |vr|::OptValueRange = |vr|::value_range_div_by_positive(lr.value, rr.value, car);
+                        match q.some {
+                            true -> q.value,
+                            _ -> car
+                        }
+                    },
+                    _ -> car
+                }
+            },
+            21u8 -> {
+                let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+                let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+                match lr.some && rr.some {
+                    true -> {
+                        let rem: |vr|::OptValueRange = |vr|::value_range_rem_by_positive(lr.value, rr.value, car);
+                        match rem.some {
+                            true -> rem.value,
+                            _ -> car
+                        }
+                    },
+                    _ -> car
+                }
+            },
+            25u8 -> compute_select(b_refs, out, ins, car),
+            7u8 -> compute_cmp(b_refs, out, ins, car),
+            8u8 -> compute_cmp(b_refs, out, ins, car),
+            9u8 -> compute_cmp(b_refs, out, ins, car),
+            10u8 -> compute_cmp(b_refs, out, ins, car),
+            30u8 -> {
+                let ar: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+                let z: |vr|::I128 = |vr|::i128_from_u64(0u64);
+                let one: |vr|::I128 = |vr|::i128_from_u64(1u64);
+                match ar.some {
+                    true ->
+                        match |vr|::i128_eq(ar.value.min, z) && |vr|::i128_eq(ar.value.max, z) {
+                            true -> |vr|::ValueRange { min: one, max: one },
+                            _ ->
+                                match |vr|::i128_eq(ar.value.min, one) && |vr|::i128_eq(ar.value.max, one) {
+                                    true -> |vr|::ValueRange { min: z, max: z },
+                                    _ -> car
+                                }
+                        },
+                    _ -> car
+                }
+            },
+            35u8 -> {
+                let z: |vr|::I128 = |vr|::i128_from_u64(0u64);
+                let tight: |vr|::OptValueRange = |vr|::value_range_intersect(|vr|::ValueRange { min: z, max: car.max }, car);
+                match tight.some {
+                    true -> tight.value,
+                    _ -> car
+                }
+            },
+            _ -> car
+        }
+    }
+
+    machine compute_read(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        sc: @ScopedScratch,
+        pid: u64,
+        car_ref: @|vr|::ValueRange
+    ) -> |vr|::ValueRange
+        terminates?
+    {
+        let car: |vr|::ValueRange = |vr|::ValueRange { min: car_ref.min, max: car_ref.max };
+        let cur_places: @PlaceState = @sc.tmp_cur_places;
+        match pid > 0u64 && pid <= ir.place_count && pid < |fir|::MAX_PLACES {
+            true -> {
+                let p: |fir|::Place = ir.places[pid];
+                // Mutable place reads ALWAYS reset to their declared scalar carrier.
+                match p.mutable_flag != 0u8 || sc.place_aliased[pid] {
+                    true -> car,
+                    _ ->
+                        match p.kind == |fir|::PLACE_PARAM {
+                            true -> {
+                                let pr: |vr|::OptValueRange = |vr|::machine_ranges_parameter(ranges, pid);
+                                match pr.some {
+                                    true -> {
+                                        let tight: |vr|::OptValueRange = |vr|::value_range_intersect(pr.value, car);
+                                        match tight.some {
+                                            true -> tight.value,
+                                            _ -> car
+                                        }
+                                    },
+                                    _ -> car
+                                }
+                            },
+                            _ -> {
+                                let slot_u8: u8 = sc.place_to_slot[pid];
+                                match (slot_u8 as u64) < SR_MAX_TRACKED_PLACES {
+                                    true -> {
+                                        let slot: u64 = slot_u8 as u64;
+                                        match cur_places.has[slot] {
+                                            true -> {
+                                                let tight: |vr|::OptValueRange = |vr|::value_range_intersect(cur_places.ranges[slot], car);
+                                                match tight.some {
+                                                    true -> tight.value,
+                                                    _ -> car
+                                                }
+                                            },
+                                            _ -> car
+                                        }
+                                    },
+                                    _ -> car
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> car
+        }
+    }
+
+    machine compute_add(
+        b_refs: @BlockRefs,
+        out: @ScopedValueRanges,
+        ins: @|fir|::Inst,
+        car: |vr|::ValueRange
+    ) -> |vr|::ValueRange
+        terminates?
+    {
+        let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+        let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+        match lr.some && rr.some {
+            true ->
+                match ins.imm {
+                    1u64 -> |vr|::value_range_add_wrapping(lr.value, rr.value, car),
+                    2u64 -> |vr|::value_range_saturating_add(lr.value, rr.value, car),
+                    _ -> {
+                        let s: |vr|::OptValueRange = |vr|::value_range_add_exact(lr.value, rr.value, car);
+                        match s.some {
+                            true -> s.value,
+                            _ -> car
+                        }
+                    }
+                },
+            _ -> car
+        }
+    }
+
+    machine compute_sub(
+        b_refs: @BlockRefs,
+        out: @ScopedValueRanges,
+        ins: @|fir|::Inst,
+        car: |vr|::ValueRange
+    ) -> |vr|::ValueRange
+        terminates?
+    {
+        let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+        let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+        match lr.some && rr.some {
+            true ->
+                match ins.imm {
+                    1u64 -> |vr|::value_range_sub_wrapping(lr.value, rr.value, car),
+                    2u64 -> |vr|::value_range_saturating_sub(lr.value, rr.value, car),
+                    _ -> {
+                        let d: |vr|::OptValueRange = |vr|::value_range_sub_exact(lr.value, rr.value, car);
+                        match d.some {
+                            true -> d.value,
+                            _ -> car
+                        }
+                    }
+                },
+            _ -> car
+        }
+    }
+
+    machine compute_mul(
+        b_refs: @BlockRefs,
+        out: @ScopedValueRanges,
+        ins: @|fir|::Inst,
+        car: |vr|::ValueRange
+    ) -> |vr|::ValueRange
+        terminates?
+    {
+        let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+        let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+        match lr.some && rr.some {
+            true ->
+                match ins.imm {
+                    1u64 -> |vr|::value_range_mul_wrapping(lr.value, rr.value, car),
+                    0u64 -> {
+                        let p: |vr|::OptValueRange = |vr|::value_range_mul_exact(lr.value, rr.value, car);
+                        match p.some {
+                            true -> p.value,
+                            _ -> car
+                        }
+                    },
+                    3u64 -> {
+                        let p: |vr|::OptValueRange = |vr|::value_range_mul_exact(lr.value, rr.value, car);
+                        match p.some {
+                            true -> p.value,
+                            _ -> car
+                        }
+                    },
+                    _ -> car
+                },
+            _ -> car
+        }
+    }
+
+    machine compute_select(
+        b_refs: @BlockRefs,
+        out: @ScopedValueRanges,
+        ins: @|fir|::Inst,
+        car: |vr|::ValueRange
+    ) -> |vr|::ValueRange
+        terminates?
+    {
+        let cr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+        let tr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+        let fr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.imm);
+        let z: |vr|::I128 = |vr|::i128_from_u64(0u64);
+        let one: |vr|::I128 = |vr|::i128_from_u64(1u64);
+        let cond_true: bool = cr.some && |vr|::i128_eq(cr.value.min, one) && |vr|::i128_eq(cr.value.max, one);
+        let cond_false: bool = cr.some && |vr|::i128_eq(cr.value.min, z) && |vr|::i128_eq(cr.value.max, z);
+        match cond_true && tr.some {
+            true -> {
+                let tight: |vr|::OptValueRange = |vr|::value_range_intersect(tr.value, car);
+                match tight.some {
+                    true -> tight.value,
+                    _ -> car
+                }
+            },
+            _ ->
+                match cond_false && fr.some {
+                    true -> {
+                        let tight: |vr|::OptValueRange = |vr|::value_range_intersect(fr.value, car);
+                        match tight.some {
+                            true -> tight.value,
+                            _ -> car
+                        }
+                    },
+                    _ ->
+                        match tr.some && fr.some {
+                            true -> {
+                                let u: |vr|::ValueRange = |vr|::value_range_union(tr.value, fr.value);
+                                let tight: |vr|::OptValueRange = |vr|::value_range_intersect(u, car);
+                                match tight.some {
+                                    true -> tight.value,
+                                    _ -> car
+                                }
+                            },
+                            _ -> car
+                        }
+                }
+        }
+    }
+
+    machine compute_cmp(
+        b_refs: @BlockRefs,
+        out: @ScopedValueRanges,
+        ins: @|fir|::Inst,
+        car: |vr|::ValueRange
+    ) -> |vr|::ValueRange
+        terminates?
+    {
+        let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
+        let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
+        let z: |vr|::I128 = |vr|::i128_from_u64(0u64);
+        let one: |vr|::I128 = |vr|::i128_from_u64(1u64);
+        match lr.some && rr.some {
+            true ->
+                match eval_static_cmp(ins.op, lr.value, rr.value) {
+                    2u8 -> |vr|::ValueRange { min: one, max: one },
+                    1u8 -> |vr|::ValueRange { min: z, max: z },
+                    _ -> car
+                },
+            _ -> car
+        }
+    }
+}
+
+// Join incoming edges into block `b` using convex-hull `value_range_union`
+// (NEVER intersection!). Applies widening on loop headers when `widen_here`
+// is true, and strict narrowing when `narrow_only` is true.
+machine join_block_entry(
+    sc: @mutable ScopedScratch,
+    out: @mutable ScopedValueRanges,
+    b: u64,
+    widen_here: bool,
+    narrow_only: bool
+) -> bool
+    requires b > 0u64 && b < SR_MAX_BLOCKS
+    terminates?
+{
+    let ch_p: bool = join_places(sc, b, widen_here, narrow_only);
+    let ch_r: bool = join_refs(sc, out, b, widen_here);
+    ch_p || ch_r
+
+    machine join_places(
+        sc: @mutable ScopedScratch,
+        b: u64,
+        widen_here: bool,
+        narrow_only: bool
+    ) -> bool
+        requires b > 0u64 && b < SR_MAX_BLOCKS
+        terminates?
+    {
+        sc.join_widen = widen_here;
+        sc.join_narrow = narrow_only;
+        let tc: u64 = sc.tracked_count;
+        match tc > 0u64 && tc <= SR_MAX_TRACKED_PLACES {
+            true -> loop_slots(sc, b, 0u64, false),
+            _ -> false
+        }
+    }
+
+    machine loop_slots(
+        sc: @mutable ScopedScratch,
+        b: u64,
+        slot: u64,
+        changed: bool
+    ) -> bool
+        requires b > 0u64 && b < SR_MAX_BLOCKS && slot <= SR_MAX_TRACKED_PLACES
+        terminates?
+    {
+        let tc: u64 = sc.tracked_count;
+        transition slot < tc && slot < SR_MAX_TRACKED_PLACES {
+            true -> {
+                let wh: bool = sc.join_widen;
+                let nh: bool = sc.join_narrow;
+                let c1: bool = join_one_place(sc, b, slot, wh, nh);
+                loop_slots(sc, b, slot + 1u64, changed || c1)
+            },
+            _ -> changed
+        }
+    }
+
+    machine join_one_place(
+        sc: @mutable ScopedScratch,
+        b: u64,
+        slot: u64,
+        widen_here: bool,
+        narrow_only: bool
+    ) -> bool
+        requires b > 0u64 && b < SR_MAX_BLOCKS && slot < SR_MAX_TRACKED_PLACES
+        terminates?
+    {
+        let car: |vr|::ValueRange = sc.tracked_carriers[slot];
+        let ic: u64 = sc.in_count[b];
+        match sc.in_overflow[b] {
+            true -> {
+                let ch: bool = !sc.block_places[b].has[slot] || !|vr|::value_range_eq(sc.block_places[b].ranges[slot], car);
+                sc.block_places[b].has[slot] = true;
+                sc.block_places[b].ranges[slot] = car;
+                ch
+            },
+            _ ->
+                match ic <= SR_MAX_IN_EDGES {
+                    true -> {
+                        sc.tmp_pjoin.saw = false;
+                        sc.tmp_pjoin.missing = false;
+                        sc.tmp_pjoin.acc = zero_range();
+                        scan_in(sc, b, slot, 0u64, ic);
+                        match !sc.tmp_pjoin.saw {
+                            true -> false,
+                            _ -> {
+                                let next_r: |vr|::ValueRange = match sc.tmp_pjoin.missing {
+                                    true -> car,
+                                    _ -> {
+                                        let tight: |vr|::OptValueRange = |vr|::value_range_intersect(sc.tmp_pjoin.acc, car);
+                                        match tight.some {
+                                            true -> tight.value,
+                                            _ -> car
+                                        }
+                                    }
+                                };
+                                let updated: |vr|::ValueRange = match !sc.block_places[b].has[slot] {
+                                    true -> next_r,
+                                    _ -> {
+                                        let prev: |vr|::ValueRange = sc.block_places[b].ranges[slot];
+                                        match widen_here {
+                                            true -> |vr|::value_range_widen(prev, |vr|::value_range_union(prev, next_r), car),
+                                            _ ->
+                                                match narrow_only {
+                                                    true ->
+                                                        match !|vr|::i128_lt(next_r.min, prev.min) && |vr|::i128_le(next_r.max, prev.max) {
+                                                            true -> next_r,
+                                                            _ -> prev
+                                                        },
+                                                    _ -> |vr|::value_range_union(prev, next_r)
+                                                }
+                                        }
+                                    }
+                                };
+                                let ch: bool = !sc.block_places[b].has[slot] || !|vr|::value_range_eq(sc.block_places[b].ranges[slot], updated);
+                                sc.block_places[b].has[slot] = true;
+                                sc.block_places[b].ranges[slot] = updated;
+                                ch
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+
+    machine scan_in(
+        sc: @mutable ScopedScratch,
+        b: u64,
+        slot: u64,
+        k: u64,
+        ic: u64
+    )
+        requires b > 0u64 && b < SR_MAX_BLOCKS && slot < SR_MAX_TRACKED_PLACES && k <= ic && ic <= SR_MAX_IN_EDGES
+        terminates?
+    {
+        transition k < ic {
+            true -> {
+                let islot: u64 = b * SR_MAX_IN_EDGES + k;
+                let pred: u64 = sc.in_pred[islot];
+                let eidx: u64 = sc.in_edge[islot];
+                match pred > 0u64 && pred < SR_MAX_BLOCKS && eidx < 2u64 && sc.visited[pred] {
+                    true -> {
+                        let eslot: u64 = pred * 2u64 + eidx;
+                        match sc.edge_places[eslot].has[slot] {
+                            true -> {
+                                let r: |vr|::ValueRange = sc.edge_places[eslot].ranges[slot];
+                                match sc.tmp_pjoin.saw {
+                                    true -> {
+                                        sc.tmp_pjoin.acc = |vr|::value_range_union(sc.tmp_pjoin.acc, r);
+                                    },
+                                    _ -> {
+                                        sc.tmp_pjoin.acc = r;
+                                    }
+                                };
+                            },
+                            _ -> {
+                                sc.tmp_pjoin.missing = true;
+                            }
+                        };
+                        sc.tmp_pjoin.saw = true;
+                    },
+                    _ -> {
+                    }
+                };
+                scan_in(sc, b, slot, k + 1u64, ic)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine join_refs(
+        sc: @mutable ScopedScratch,
+        out: @mutable ScopedValueRanges,
+        b: u64,
+        widen_here: bool
+    ) -> bool
+        requires b > 0u64 && b < SR_MAX_BLOCKS
+        terminates?
+    {
+        sc.tmp_join_refs.count = 0u64;
+        let ic: u64 = sc.in_count[b];
+        match !sc.in_overflow[b] && ic <= SR_MAX_IN_EDGES {
+            true -> {
+                let first_eslot: u64 = find_first_visited(sc, b, 0u64, ic);
+                match first_eslot < SR_MAX_EDGES {
+                    true -> {
+                        let fn_cnt: u64 = sc.edge_refs[first_eslot].count;
+                        match fn_cnt <= SR_MAX_REFS {
+                            true -> intersect_edges(sc, out, b, first_eslot, widen_here, 0u64),
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
+        let ch: bool = !block_refs_eq(@out.block_refs[b], @sc.tmp_join_refs);
+        match ch {
+            true -> copy_block_refs(@mutable out.block_refs[b], @sc.tmp_join_refs),
+            _ -> {
+            }
+        };
+        ch
+    }
+
+    machine find_first_visited(
+        sc: @ScopedScratch,
+        b: u64,
+        k: u64,
+        ic: u64
+    ) -> u64
+        requires b > 0u64 && b < SR_MAX_BLOCKS && k <= ic && ic <= SR_MAX_IN_EDGES
+        terminates?
+    {
+        transition k < ic {
+            true -> {
+                let islot: u64 = b * SR_MAX_IN_EDGES + k;
+                let pred: u64 = sc.in_pred[islot];
+                let eidx: u64 = sc.in_edge[islot];
+                match pred > 0u64 && pred < SR_MAX_BLOCKS && eidx < 2u64 && sc.visited[pred] {
+                    true -> pred * 2u64 + eidx,
+                    _ -> find_first_visited(sc, b, k + 1u64, ic)
+                }
+            },
+            _ -> SR_MAX_EDGES
+        }
+    }
+
+    machine intersect_edges(
+        sc: @mutable ScopedScratch,
+        out: @ScopedValueRanges,
+        b: u64,
+        first_eslot: u64,
+        widen_here: bool,
+        idx: u64
+    )
+        requires b > 0u64 && b < SR_MAX_BLOCKS && first_eslot < SR_MAX_EDGES && idx <= SR_MAX_REFS
+        terminates?
+    {
+        let fn_cnt: u64 = sc.edge_refs[first_eslot].count;
+        transition idx < fn_cnt && idx < SR_MAX_REFS {
+            true -> {
+                let e0: RefEntry = sc.edge_refs[first_eslot].entries[idx];
+                sc.tmp_rjoin.all_present = true;
+                sc.tmp_rjoin.joined = e0.range;
+                check_other_edges(sc, b, first_eslot, e0.val_id, 0u64);
+                let joined_r: |vr|::ValueRange = sc.tmp_rjoin.joined;
+                let all_p: bool = sc.tmp_rjoin.all_present;
+                let still_narrow: bool = match e0.val_id > 0u64 && e0.val_id < SR_MAX_VALS && out.def_has[e0.val_id] {
+                    true -> |vr|::i128_gt(joined_r.min, out.def_ranges[e0.val_id].min) || |vr|::i128_lt(joined_r.max, out.def_ranges[e0.val_id].max),
+                    _ -> true
+                };
+                let widened_drop: bool = match widen_here {
+                    true -> {
+                        let prev_r: |vr|::OptValueRange = lookup_in_block_refs(@out.block_refs[b], e0.val_id);
+                        prev_r.some && (|vr|::i128_lt(joined_r.min, prev_r.value.min) || |vr|::i128_gt(joined_r.max, prev_r.value.max))
+                    },
+                    _ -> false
+                };
+                match all_p && still_narrow && !widened_drop && sc.tmp_join_refs.count < SR_MAX_REFS {
+                    true -> {
+                        let c: u64 = sc.tmp_join_refs.count;
+                        sc.tmp_join_refs.entries[c] = RefEntry { val_id: e0.val_id, range: joined_r };
+                        sc.tmp_join_refs.count = c + 1u64;
+                    },
+                    _ -> {
+                    }
+                };
+                intersect_edges(sc, out, b, first_eslot, widen_here, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine check_other_edges(
+        sc: @mutable ScopedScratch,
+        b: u64,
+        first_eslot: u64,
+        vid: u64,
+        k: u64
+    )
+        requires b > 0u64 && b < SR_MAX_BLOCKS && k <= SR_MAX_IN_EDGES
+        terminates?
+    {
+        let ic: u64 = sc.in_count[b];
+        transition k < ic && k < SR_MAX_IN_EDGES && sc.tmp_rjoin.all_present {
+            true -> {
+                let islot: u64 = b * SR_MAX_IN_EDGES + k;
+                let pred: u64 = sc.in_pred[islot];
+                let eidx: u64 = sc.in_edge[islot];
+                match pred > 0u64 && pred < SR_MAX_BLOCKS && eidx < 2u64 && sc.visited[pred] {
+                    true -> {
+                        let eslot: u64 = pred * 2u64 + eidx;
+                        match eslot != first_eslot {
+                            true -> {
+                                let found: |vr|::OptValueRange = lookup_in_block_refs(@sc.edge_refs[eslot], vid);
+                                match found.some {
+                                    true -> {
+                                        sc.tmp_rjoin.joined = |vr|::value_range_union(sc.tmp_rjoin.joined, found.value);
+                                    },
+                                    _ -> {
+                                        sc.tmp_rjoin.all_present = false;
+                                    }
+                                };
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                check_other_edges(sc, b, first_eslot, vid, k + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Run one forward RPO pass over all reachable blocks.
+// Caller configures `sc.pass_iter`, `sc.pass_widen`, and `sc.pass_narrow`.
+machine run_rpo_pass(
+    ir: @|fir|::FlatIR,
+    ranges: @|vr|::MachineValueRanges,
+    sc: @mutable ScopedScratch,
+    out: @mutable ScopedValueRanges
+) -> bool
+    terminates?
+{
+    let n: u64 = sc.rpo_len;
+    match n <= SR_MAX_BLOCKS {
+        true -> walk_rpo(ir, ranges, sc, out, 0u64, false),
+        _ -> false
+    }
+
+    machine walk_rpo(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        sc: @mutable ScopedScratch,
+        out: @mutable ScopedValueRanges,
+        idx: u64,
+        changed: bool
+    ) -> bool
+        requires idx <= SR_MAX_BLOCKS
+        terminates?
+    {
+        let n: u64 = sc.rpo_len;
+        transition idx < n && idx < SR_MAX_BLOCKS {
+            true -> {
+                let b: u64 = sc.rpo[idx];
+                let ch: bool = match b > 0u64 && b < SR_MAX_BLOCKS && b < |fir|::MAX_BLOCKS {
+                    true -> process_block(ir, ranges, sc, out, b),
+                    _ -> false
+                };
+                walk_rpo(ir, ranges, sc, out, idx + 1u64, changed || ch)
+            },
+            _ -> changed
+        }
+    }
+
+    machine process_block(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        sc: @mutable ScopedScratch,
+        out: @mutable ScopedValueRanges,
+        b: u64
+    ) -> bool
+        requires b > 0u64 && b < SR_MAX_BLOCKS && b < |fir|::MAX_BLOCKS
+        terminates?
+    {
+        let cj: bool = match b != 1u64 {
+            true -> {
+                let widen_here: bool = sc.pass_widen && sc.is_loop_header[b] && sc.pass_iter > 0u64;
+                let narrow_here: bool = sc.pass_narrow;
+                join_block_entry(sc, out, b, widen_here, narrow_here)
+            },
+            _ -> false
+        };
+        copy_place_state(@mutable sc.tmp_cur_places, @sc.block_places[b]);
+        let start_i: u64 = ir.blocks[b].first_inst;
+        let b_cnt: u64 = ir.blocks[b].inst_count;
+        let end_excl: u64 = match start_i <= |fir|::MAX_INSTS && b_cnt <= |fir|::MAX_INSTS && start_i + b_cnt <= |fir|::MAX_INSTS {
+            true -> start_i + b_cnt,
+            _ -> 0u64
+        };
+        sc.pass_end = end_excl;
+        copy_block_refs(@mutable sc.tmp_b_refs, @out.block_refs[b]);
+        let ci: bool = walk_insts(ir, ranges, sc, out, start_i, false);
+
+        let ec: u64 = sc.out_count[b];
+        let ce0: bool = match ec >= 1u64 {
+            true -> update_one_edge(ir, sc, out, b, 0u64),
+            _ -> false
+        };
+        let ce1: bool = match ec >= 2u64 {
+            true -> update_one_edge(ir, sc, out, b, 1u64),
+            _ -> false
+        };
+        let ce: bool = ce0 || ce1;
+
+        let cv: bool = match !sc.visited[b] {
+            true -> {
+                sc.visited[b] = true;
+                true
+            },
+            _ -> false
+        };
+        cj || ci || ce || cv
+    }
+
+    machine walk_insts(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        sc: @mutable ScopedScratch,
+        out: @mutable ScopedValueRanges,
+        i: u64,
+        changed: bool
+    ) -> bool
+        terminates?
+    {
+        let end_excl: u64 = sc.pass_end;
+        transition i > 0u64 && i < end_excl && i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0u8;
+                let ch: bool = match erased {
+                    true -> false,
+                    _ -> transfer_inst(ir, ranges, sc, out, @ir.insts[i])
+                };
+                walk_insts(ir, ranges, sc, out, i + 1u64, changed || ch)
+            },
+            _ -> changed
+        }
+    }
+
+    machine update_one_edge(
+        ir: @|fir|::FlatIR,
+        sc: @mutable ScopedScratch,
+        out: @ScopedValueRanges,
+        b: u64,
+        e: u64
+    ) -> bool
+        requires b > 0u64 && b < SR_MAX_BLOCKS && e < 2u64
+        terminates?
+    {
+        let eslot: u64 = b * 2u64 + e;
+        copy_block_refs(@mutable sc.tmp_refined, @sc.tmp_b_refs);
+        match sc.out_has_guard[eslot] {
+            true -> apply_edge_guard(ir, out, sc.out_guard_cond[eslot], sc.out_guard_exp[eslot], sc),
+            _ -> {
+            }
+        };
+        prune_redundant_refs(out, @mutable sc.tmp_refined);
+        let ch_r: bool = !block_refs_eq(@sc.edge_refs[eslot], @sc.tmp_refined);
+        match ch_r {
+            true -> copy_block_refs(@mutable sc.edge_refs[eslot], @sc.tmp_refined),
+            _ -> {
+            }
+        };
+        let ch_p: bool = !place_state_eq(@sc.edge_places[eslot], @sc.tmp_cur_places, sc.tracked_count);
+        match ch_p {
+            true -> copy_place_state(@mutable sc.edge_places[eslot], @sc.tmp_cur_places),
+            _ -> {
+            }
+        };
+        ch_r || ch_p
+    }
+}
+
+// Compute dominance- and branch-scoped `ValueRange` intervals for `ir`.
+public machine analyze_scoped_ranges(
+    ir: @|fir|::FlatIR,
+    ranges: @|vr|::MachineValueRanges,
+    out: @mutable ScopedValueRanges
+)
+    terminates?
+{
+    reset_scoped_ranges(out);
+    match !ir.ok || ir.block_count == 0u64 || ir.block_count >= SR_MAX_BLOCKS || ir.block_count >= |fir|::MAX_BLOCKS {
+        true -> {
+        },
+        _ -> run_analysis(ir, ranges, out)
+    };
+
+    machine run_analysis(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        out: @mutable ScopedValueRanges
+    )
+        terminates?
+    {
+        mutable sc: ScopedScratch;
+        run_analysis_with_scratch(ir, ranges, @mutable sc, out);
+    }
+
+    machine run_analysis_with_scratch(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        sc: @mutable ScopedScratch,
+        out: @mutable ScopedValueRanges
+    )
+        terminates?
+    {
+        reset_scratch(sc);
+        scan_aliased_places(ir, sc);
+        collect_tracked_places(ir, sc);
+        build_cfg_edges(ir, sc);
+        compute_rpo(sc);
+
+        let converged: bool = widen_loop(ir, ranges, sc, out, 0u64);
+        match converged {
+            true -> narrow_loop(ir, ranges, sc, out, 0u64),
+            _ -> {
+                widen_all_headers(sc, out, 1u64);
+                sc.pass_iter = 0u64;
+                sc.pass_widen = false;
+                sc.pass_narrow = false;
+                _ = run_rpo_pass(ir, ranges, sc, out);
+            }
+        };
+        out.ok = true;
+        out.val_count = ir.val_count;
+        out.block_count = ir.block_count;
+    }
+
+    machine widen_loop(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        sc: @mutable ScopedScratch,
+        out: @mutable ScopedValueRanges,
+        iter: u64
+    ) -> bool
+        requires iter <= MAX_WIDEN_ITERS
+        terminates?
+    {
+        transition iter < MAX_WIDEN_ITERS {
+            true -> {
+                sc.pass_iter = iter;
+                sc.pass_widen = true;
+                sc.pass_narrow = false;
+                let ch: bool = run_rpo_pass(ir, ranges, sc, out);
+                match !ch {
+                    true -> true,
+                    _ -> widen_loop(ir, ranges, sc, out, iter + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine narrow_loop(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        sc: @mutable ScopedScratch,
+        out: @mutable ScopedValueRanges,
+        iter: u64
+    )
+        requires iter <= MAX_NARROW_ITERS
+        terminates?
+    {
+        transition iter < MAX_NARROW_ITERS {
+            true -> {
+                sc.pass_iter = iter;
+                sc.pass_widen = false;
+                sc.pass_narrow = true;
+                let ch: bool = run_rpo_pass(ir, ranges, sc, out);
+                match !ch {
+                    true -> {
+                    },
+                    _ -> narrow_loop(ir, ranges, sc, out, iter + 1u64)
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine widen_all_headers(
+        sc: @mutable ScopedScratch,
+        out: @mutable ScopedValueRanges,
+        b: u64
+    )
+        requires b <= SR_MAX_BLOCKS
+        terminates?
+    {
+        transition b < SR_MAX_BLOCKS {
+            true -> {
+                match sc.is_loop_header[b] {
+                    true -> {
+                        out.block_refs[b].count = 0u64;
+                        widen_slots(sc, b, 0u64);
+                    },
+                    _ -> {
+                    }
+                };
+                widen_all_headers(sc, out, b + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine widen_slots(
+        sc: @mutable ScopedScratch,
+        b: u64,
+        s: u64
+    )
+        requires b < SR_MAX_BLOCKS && s <= SR_MAX_TRACKED_PLACES
+        terminates?
+    {
+        transition s < sc.tracked_count && s < SR_MAX_TRACKED_PLACES {
+            true -> {
+                sc.block_places[b].has[s] = true;
+                sc.block_places[b].ranges[s] = sc.tracked_carriers[s];
+                widen_slots(sc, b, s + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

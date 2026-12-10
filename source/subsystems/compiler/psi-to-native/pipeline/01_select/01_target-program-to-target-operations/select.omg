@@ -10,8 +10,14 @@ use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
 use representations/operation-evidence/value_ranges.omg as vr;
 use pipeline/01_select/01_target-program-to-target-operations/range_strength_reduce.omg as rsr;
+use pipeline/01_select/01_target-program-to-target-operations/scoped_ranges.omg as sr;
 
-machine fail_ops(code: u8, hdr: |tp|::TargetProgramHeader) -> |tp|::TargetOpSummary terminates? {
+machine fail_ops(
+    code: u8,
+    hdr: |tp|::TargetProgramHeader
+) -> |tp|::TargetOpSummary
+    terminates?
+{
     |tp|::TargetOpSummary {
         ok: false,
         err_code: code,
@@ -31,7 +37,9 @@ machine fail_ops(code: u8, hdr: |tp|::TargetProgramHeader) -> |tp|::TargetOpSumm
 public machine select_target_operations(
     hdr: |tp|::TargetProgramHeader,
     ir: @|fir|::FlatIR
-) -> |tp|::TargetOpSummary terminates? {
+) -> |tp|::TargetOpSummary
+    terminates?
+{
     transition !hdr.ok || !ir.ok {
         true -> fail_ops(|tp|::NATIVE_ERR_UNCHECKED, hdr),
         _ -> walk(hdr, ir, 1, 0, 0, 0, 0, 0)
@@ -46,23 +54,26 @@ public machine select_target_operations(
         branches: u32,
         simds: u32,
         erased: u32
-    ) -> |tp|::TargetOpSummary terminates? {
+    ) -> |tp|::TargetOpSummary
+        terminates?
+    {
         transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
             true -> step(hdr, ir, i, total, calls, branches, simds, erased),
-            _ -> |tp|::TargetOpSummary {
-                ok: true,
-                err_code: |tp|::NATIVE_OK,
-                target_id: hdr.target_id,
-                arch: hdr.arch,
-                decl_id: hdr.decl_id,
-                total_ops: total,
-                call_ops: calls,
-                branch_ops: branches,
-                simd_ops: simds,
-                erased_ops: erased,
-                corresp_ok: true,
-                opt_applied: false
-            }
+            _ ->
+                |tp|::TargetOpSummary {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: hdr.target_id,
+                    arch: hdr.arch,
+                    decl_id: hdr.decl_id,
+                    total_ops: total,
+                    call_ops: calls,
+                    branch_ops: branches,
+                    simd_ops: simds,
+                    erased_ops: erased,
+                    corresp_ok: true,
+                    opt_applied: false
+                }
         }
     }
 
@@ -76,18 +87,35 @@ public machine select_target_operations(
         simds: u32,
         erased: u32
     ) -> |tp|::TargetOpSummary
-    requires i < |fir|::MAX_INSTS terminates? {
+        requires i < |fir|::MAX_INSTS
+        terminates?
+    {
         let ins: |fir|::Inst = ir.insts[i];
         let is_erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
         let op_ok: bool = is_erased || |intr|::op_is_known(ins.op);
         let is_call: bool = ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_CALL_INDIRECT;
         let is_br: bool = ins.op == |fir|::OP_BRANCH || ins.op == |fir|::OP_JUMP;
         let is_simd: bool = ins.type_id >= |fir|::TY_SIMD_BASE && ins.type_id < |fir|::TY_CALLABLE_BASE;
-        let n_tot: u32 = match total < 4294967295u32 { true -> total + 1, _ -> total };
-        let n_call: u32 = match is_call && calls < 4294967295u32 { true -> calls + 1, _ -> calls };
-        let n_br: u32 = match is_br && branches < 4294967295u32 { true -> branches + 1, _ -> branches };
-        let n_simd: u32 = match is_simd && simds < 4294967295u32 { true -> simds + 1, _ -> simds };
-        let n_er: u32 = match is_erased && erased < 4294967295u32 { true -> erased + 1, _ -> erased };
+        let n_tot: u32 = match total < 4294967295u32 {
+            true -> total + 1,
+            _ -> total
+        };
+        let n_call: u32 = match is_call && calls < 4294967295u32 {
+            true -> calls + 1,
+            _ -> calls
+        };
+        let n_br: u32 = match is_br && branches < 4294967295u32 {
+            true -> branches + 1,
+            _ -> branches
+        };
+        let n_simd: u32 = match is_simd && simds < 4294967295u32 {
+            true -> simds + 1,
+            _ -> simds
+        };
+        let n_er: u32 = match is_erased && erased < 4294967295u32 {
+            true -> erased + 1,
+            _ -> erased
+        };
         transition op_ok {
             true -> walk(hdr, ir, i + 1, n_tot, n_call, n_br, n_simd, n_er),
             _ -> fail_ops(|tp|::NATIVE_ERR_OP_CORRESP, hdr)
@@ -96,38 +124,55 @@ public machine select_target_operations(
 }
 
 // Target ISA capability and register-budget descriptor for `01_select/` passes.
-public machine select_target_caps(hdr: |tp|::TargetProgramHeader) -> |tp|::SelectTargetCaps terminates? {
+public machine select_target_caps(
+    hdr: |tp|::TargetProgramHeader
+) -> |tp|::SelectTargetCaps
+    terminates?
+{
     transition hdr.arch {
         2 -> |tp|::SelectTargetCaps {
-            arch: |tp|::ARCH_AARCH64,
-            has_madd: true,
-            has_msub: true,
-            has_shifted_add: true,
-            gp_reg_budget: 24u8
-        },
+                arch: |tp|::ARCH_AARCH64,
+                has_madd: true,
+                has_msub: true,
+                has_shifted_add: true,
+                gp_reg_budget: 24u8
+            },
         1 -> |tp|::SelectTargetCaps {
-            arch: |tp|::ARCH_X86_64,
-            has_madd: false,
-            has_msub: false,
-            has_shifted_add: true,
-            gp_reg_budget: 12u8
-        },
+                arch: |tp|::ARCH_X86_64,
+                has_madd: false,
+                has_msub: false,
+                has_shifted_add: true,
+                gp_reg_budget: 12u8
+            },
         _ -> |tp|::SelectTargetCaps {
-            arch: hdr.arch,
-            has_madd: false,
-            has_msub: false,
-            has_shifted_add: false,
-            gp_reg_budget: 8u8
-        }
+                arch: hdr.arch,
+                has_madd: false,
+                has_msub: false,
+                has_shifted_add: false,
+                gp_reg_budget: 8u8
+            }
     }
 }
 
-// Re-export Wave 3 `ProvedValueRanges` strength reduction & static compare folding.
+// Re-export Wave 3 + v2-B dominance-scoped `ProvedValueRanges` strength reduction & static compare folding.
 public machine strength_reduce_from_proved_ranges(
     hdr: |tp|::TargetProgramHeader,
     ir: @mutable |fir|::FlatIR,
     ranges: @|vr|::MachineValueRanges,
     disable_opt: bool
-) -> |rsr|::StrengthReduceCounts terminates? {
+) -> |rsr|::StrengthReduceCounts
+    terminates?
+{
     |rsr|::strength_reduce_from_proved_ranges(hdr, ir, ranges, disable_opt)
+}
+
+// Re-export v2-B dominance-scoped `ValueRange` propagation analysis.
+public machine analyze_scoped_ranges(
+    ir: @|fir|::FlatIR,
+    ranges: @|vr|::MachineValueRanges,
+    out: @mutable |sr|::ScopedValueRanges
+)
+    terminates?
+{
+    |sr|::analyze_scoped_ranges(ir, ranges, out)
 }
