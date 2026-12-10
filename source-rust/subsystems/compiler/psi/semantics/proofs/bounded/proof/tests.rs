@@ -477,7 +477,7 @@ fn standalone_proof_evidence_receipt_uses_default_stack_and_matches_admission() 
 }
 
 #[test]
-#[ignore = "manual proof evidence admission timing; cargo test -- --ignored --nocapture"]
+#[ignore = "manual certificate admission timing; cargo test -- --ignored --nocapture"]
 fn measure_repeated_transport_proof_evidence_admission() {
     let (context, axioms, proof) = transport_proof_evidence();
     let started = std::time::Instant::now();
