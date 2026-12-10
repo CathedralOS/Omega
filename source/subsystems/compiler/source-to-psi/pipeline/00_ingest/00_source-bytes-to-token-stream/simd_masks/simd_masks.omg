@@ -1,0 +1,103 @@
+/*
+Stage 00_ingest/00_source-bytes-to-token-stream/simd_masks/simd_masks.omg:
+1:1 Omega port of Wave-5 branchless 64-byte string/escape bitmask helpers from
+`source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/simd.rs`:
+- `prefix_xor_u64` (carry-less prefix XOR parity in 6 shift-XOR ops)
+- `find_escaped` (branchless `simdjson` escaped-character detector with chunk carry)
+- `classify_string_chunk` (Sub-path A unescaped-quote, string-interior, and start-bit classification)
+*/
+
+const U64_ALL_ONES: u64 = 18446744073709551615u64;
+const EVEN_BIT_MASK: u64 = 6148914691236517205u64; // 0x5555_5555_5555_5555
+
+public data EscapedMaskResult [copy] {
+    escaped: u64;
+    next_prev_escaped: u64;
+}
+
+public data StringChunkMasks [copy] {
+    escaped: u64;
+    unescaped_quotes: u64;
+    in_string: u64;
+    string_interior: u64;
+    string_starts: u64;
+    next_prev_escaped: u64;
+    next_prev_in_string: u64;
+}
+
+// Carry-less prefix XOR (`clmul(mask, !0u64)`): bit `i` of the result is the
+// parity (XOR) of bits `0..=i` of `mask` in 6 branchless shift-XOR ops.
+public machine prefix_xor_u64(
+    mask: u64
+) -> u64
+    reaches none
+    terminates?
+{
+    let x1: u64 = mask ^ (mask <<% 1u64);
+    let x2: u64 = x1 ^ (x1 <<% 2u64);
+    let x3: u64 = x2 ^ (x2 <<% 4u64);
+    let x4: u64 = x3 ^ (x3 <<% 8u64);
+    let x5: u64 = x4 ^ (x4 <<% 16u64);
+    x5 ^ (x5 <<% 32u64)
+}
+
+// Branchless `simdjson` escaped-character detector for a 64-byte chunk.
+// Given `bs_mask` (bitmask of `'\\'` bytes) and `prev_escaped` (0 or 1),
+// returns the 64-bit mask of escaped bytes and the carry into the next chunk.
+public machine find_escaped(
+    bs_mask: u64,
+    prev_escaped: u64
+) -> EscapedMaskResult
+    requires prev_escaped <= 1u64
+    ensures result.next_prev_escaped <= 1u64
+    reaches none
+    terminates?
+{
+    let bs: u64 = bs_mask & (U64_ALL_ONES ^ prev_escaped);
+    let follows_escape: u64 = (bs <<% 1u64) | prev_escaped;
+    let odd_seq_start: u64 = bs & (U64_ALL_ONES ^ EVEN_BIT_MASK) & (U64_ALL_ONES ^ follows_escape);
+    let seq_even_start: u64 = odd_seq_start +% bs;
+    let overflow: u64 = match odd_seq_start >(U64_ALL_ONES - bs) {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let invert_mask: u64 = seq_even_start <<% 1u64;
+    let escaped: u64 = (EVEN_BIT_MASK ^ invert_mask) & follows_escape;
+    EscapedMaskResult { escaped: escaped, next_prev_escaped: overflow }
+}
+
+// Stage-1 64-byte string interior and opening-quote classification matching
+// Rust `source-lexer/src/simd.rs` Sub-path A (`find_escaped` + `prefix_xor_u64`).
+public machine classify_string_chunk(
+    quote_mask: u64,
+    bs_mask: u64,
+    prev_escaped: u64,
+    prev_in_string: u64
+) -> StringChunkMasks
+    requires prev_escaped <= 1u64
+    ensures result.next_prev_escaped <= 1u64
+    reaches none
+    terminates?
+{
+    let esc_res: EscapedMaskResult = match (bs_mask | prev_escaped) != 0u64 {
+        true -> find_escaped(bs_mask, prev_escaped),
+        _ -> EscapedMaskResult { escaped: 0u64, next_prev_escaped: 0u64 }
+    };
+    let unescaped_quotes: u64 = quote_mask & (U64_ALL_ONES ^ esc_res.escaped);
+    let in_string: u64 = prefix_xor_u64(unescaped_quotes) ^ prev_in_string;
+    let string_interior: u64 = in_string | unescaped_quotes;
+    let string_starts: u64 = unescaped_quotes & in_string;
+    let next_prev_in_string: u64 = match (in_string >> 63u64) != 0u64 {
+        true -> U64_ALL_ONES,
+        _ -> 0u64
+    };
+    StringChunkMasks {
+        escaped: esc_res.escaped,
+        unescaped_quotes: unescaped_quotes,
+        in_string: in_string,
+        string_interior: string_interior,
+        string_starts: string_starts,
+        next_prev_escaped: esc_res.next_prev_escaped,
+        next_prev_in_string: next_prev_in_string
+    }
+}
