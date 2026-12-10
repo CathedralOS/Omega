@@ -1,0 +1,337 @@
+// Focused positive and negative soundness twin tests for PGO hot/cold
+// basic-block layout, static branch-weight priors, empirical PgoEdgeTable
+// overrides, and conditional branch sense inversion. Mirrors `pgo_layout/tests.rs` 1:1.
+
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pgo_layout.omg as pgo;
+
+public trait PgoLayoutTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine mk_jump(
+    bid: u32,
+    dst: u32,
+    has_call: u8,
+    directly_cold: u8
+) -> |pgo|::CfgBlock
+    terminates?
+{
+    |pgo|::CfgBlock {
+        block_id: bid,
+        term_kind: |pgo|::TERM_JUMP,
+        taken_block: dst,
+        fall_block: 0u32,
+        cond_pred: 0u8,
+        has_call: has_call,
+        has_return: 0u8,
+        directly_cold: directly_cold,
+        can_flip: 0u8
+    }
+}
+
+machine mk_cond(
+    bid: u32,
+    taken: u32,
+    fall: u32,
+    pred: u8,
+    can_flip: u8
+) -> |pgo|::CfgBlock
+    terminates?
+{
+    |pgo|::CfgBlock {
+        block_id: bid,
+        term_kind: |pgo|::TERM_COND,
+        taken_block: taken,
+        fall_block: fall,
+        cond_pred: pred,
+        has_call: 0u8,
+        has_return: 0u8,
+        directly_cold: 0u8,
+        can_flip: can_flip
+    }
+}
+
+machine mk_ret(
+    bid: u32
+) -> |pgo|::CfgBlock
+    terminates?
+{
+    |pgo|::CfgBlock {
+        block_id: bid,
+        term_kind: |pgo|::TERM_RETURN,
+        taken_block: 0u32,
+        fall_block: 0u32,
+        cond_pred: 0u8,
+        has_call: 0u8,
+        has_return: 1u8,
+        directly_cold: 0u8,
+        can_flip: 0u8
+    }
+}
+
+machine mk_trap(
+    bid: u32
+) -> |pgo|::CfgBlock
+    terminates?
+{
+    |pgo|::CfgBlock {
+        block_id: bid,
+        term_kind: |pgo|::TERM_TRAP,
+        taken_block: 0u32,
+        fall_block: 0u32,
+        cond_pred: 0u8,
+        has_call: 0u8,
+        has_return: 0u8,
+        directly_cold: 1u8,
+        can_flip: 0u8
+    }
+}
+
+// 1. Positive + negative twin: PgoEdgeTable records, updates, and looks up `(machine_id, src, dst) -> count`.
+public machine test_pgo_edge_table_record_update_and_lookup()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable tbl: |pgo|::PgoEdgeTable;
+    |pgo|::pgo_table_init(@mutable tbl);
+    require_true(|pgo|::pgo_table_is_empty(@tbl));
+
+    let miss0: |pgo|::OptU64 = |pgo|::pgo_lookup_edge(@tbl, 1u64, 0u32, 2u32);
+    require_true(!miss0.some);
+
+    require_true(|pgo|::pgo_record_edge(@mutable tbl, 1u64, 0u32, 2u32, 1000u64));
+    require_true(|pgo|::pgo_record_edge(@mutable tbl, 1u64, 0u32, 1u32, 5u64));
+    require_true(|pgo|::pgo_record_edge(@mutable tbl, 2u64, 3u32, 4u32, 42u64));
+    require_true(!|pgo|::pgo_table_is_empty(@tbl) && tbl.count == 3u64);
+
+    // Update existing key in place without duplicating entry.
+    require_true(|pgo|::pgo_record_edge(@mutable tbl, 1u64, 0u32, 2u32, 2500u64));
+    require_true(tbl.count == 3u64);
+
+    let hit1: |pgo|::OptU64 = |pgo|::pgo_lookup_edge(@tbl, 1u64, 0u32, 2u32);
+    let hit2: |pgo|::OptU64 = |pgo|::pgo_lookup_edge(@tbl, 1u64, 0u32, 1u32);
+    let hit3: |pgo|::OptU64 = |pgo|::pgo_lookup_edge(@tbl, 2u64, 3u32, 4u32);
+    let miss1: |pgo|::OptU64 = |pgo|::pgo_lookup_edge(@tbl, 9u64, 0u32, 1u32);
+    require_true(hit1.some && hit1.val == 2500u64);
+    require_true(hit2.some && hit2.val == 5u64);
+    require_true(hit3.some && hit3.val == 42u64);
+    require_true(!miss1.some);
+}
+
+// 2. Positive + negative twin: conditional predicate and AArch64/x86-64 opcode inversion.
+public machine test_branch_predicate_and_opcode_inversion()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    // All 10 predicates invert involutively.
+    require_true(|pgo|::invert_predicate(|pgo|::PRED_NON_ZERO) == |pgo|::PRED_ZERO);
+    require_true(|pgo|::invert_predicate(|pgo|::PRED_ZERO) == |pgo|::PRED_NON_ZERO);
+    require_true(|pgo|::invert_predicate(|pgo|::PRED_BR_NON_ZERO_I64) == |pgo|::PRED_BR_ZERO_I64);
+    require_true(|pgo|::invert_predicate(|pgo|::PRED_BR_ZERO_I64) == |pgo|::PRED_BR_NON_ZERO_I64);
+    require_true(|pgo|::invert_predicate(|pgo|::PRED_U64_LT) == |pgo|::PRED_U64_GE);
+    require_true(|pgo|::invert_predicate(|pgo|::PRED_U64_GE) == |pgo|::PRED_U64_LT);
+    require_true(|pgo|::invert_predicate(|pgo|::PRED_I64_LT) == |pgo|::PRED_I64_GE);
+    require_true(|pgo|::invert_predicate(|pgo|::PRED_I64_GE) == |pgo|::PRED_I64_LT);
+    require_true(|pgo|::invert_predicate(|pgo|::PRED_U64_LE) == |pgo|::PRED_U64_GT);
+    require_true(|pgo|::invert_predicate(|pgo|::PRED_U64_GT) == |pgo|::PRED_U64_LE);
+
+    // AArch64 `b.hs` (0x54000002) <-> `b.lo` (0x54000003) and `cbz x0` (0xb4000000) <-> `cbnz x0` (0xb5000000).
+    let bhs: |pgo|::OptU32 = |pgo|::invert_aarch64_cond_word(1409286146u32);
+    let cbz: |pgo|::OptU32 = |pgo|::invert_aarch64_cond_word(3019898880u32);
+    let a64_nop: |pgo|::OptU32 = |pgo|::invert_aarch64_cond_word(3573751839u32);
+    let a64_b: |pgo|::OptU32 = |pgo|::invert_aarch64_cond_word(335544320u32);
+    require_true(bhs.some && bhs.val == 1409286147u32);
+    require_true(cbz.some && cbz.val == 3036676096u32);
+    require_true(!a64_nop.some && !a64_b.some);
+
+    // x86-64 short `jz` (0x74) <-> `jnz` (0x75) and near `0x0f 0x84` <-> `0x85`.
+    let jz8: |pgo|::OptU8 = |pgo|::invert_x86_jcc_rel8(116u8);
+    let jz32: |pgo|::OptU8 = |pgo|::invert_x86_jcc_rel32(15u8, 132u8);
+    let bad8: |pgo|::OptU8 = |pgo|::invert_x86_jcc_rel8(233u8);
+    let bad32: |pgo|::OptU8 = |pgo|::invert_x86_jcc_rel32(144u8, 132u8);
+    require_true(jz8.some && jz8.val == 117u8);
+    require_true(jz32.some && jz32.val == 133u8);
+    require_true(!bad8.some && !bad32.some);
+}
+
+// 3. Positive twin: static priors sink cold trap block to tail and pack hot loop contiguously.
+public machine test_static_priors_sink_cold_trap_and_pack_hot_loop()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    // CFG:
+    //   0 (entry) -> jmp 1
+    //   1 (loop header) -> cond (cbz): taken = 3 (body), fall = 2 (cold trap)
+    //   2 (cold trap) -> trap
+    //   3 (loop body) -> cond (u64_lt): taken = 1 (back-edge), fall = 4 (exit)
+    //   4 (exit) -> ret
+    mutable cfg: |pgo|::CfgFunction;
+    |pgo|::cfg_init(@mutable cfg, 10u64);
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_jump(0u32, 1u32, 0u8, 0u8)));
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_cond(1u32, 3u32, 2u32, |pgo|::PRED_BR_ZERO_I64, 1u8)));
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_trap(2u32)));
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_cond(3u32, 1u32, 4u32, |pgo|::PRED_U64_LT, 1u8)));
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_ret(4u32)));
+
+    mutable prof: |pgo|::PgoEdgeTable;
+    |pgo|::pgo_table_init(@mutable prof);
+    mutable weights: |pgo|::FunctionBranchWeights;
+    mutable plan: |pgo|::BlockLayoutPlan;
+    require_true(|pgo|::plan_function_layout(@cfg, @prof, @mutable weights, @mutable plan));
+
+    // Static priors: block 2 is cold; blocks 1 and 3 are in the natural loop.
+    require_true(weights.is_cold[0u64] == 0u8 && weights.is_cold[1u64] == 0u8 && weights.is_cold[2u64] == 1u8 && weights.is_cold[3u64] == 0u8
+        && weights.is_cold[4u64] == 0u8);
+    require_true(weights.in_loop[1u64] == 1u8 && weights.in_loop[3u64] == 1u8);
+    require_true(|pgo|::weights_edge_weight(@weights, 3u64, 1u64) == |pgo|::WEIGHT_HOT);
+    require_true(|pgo|::weights_edge_weight(@weights, 1u64, 3u64) == |pgo|::WEIGHT_HOT);
+    require_true(|pgo|::weights_edge_weight(@weights, 1u64, 2u64) == |pgo|::WEIGHT_COLD);
+
+    // Block 1 flips so hot loop body 3 falls straight through; cold trap 2 sinks strictly to tail.
+    require_true(plan.flipped_conditionals[1u64] == 1u8 && plan.flipped_conditionals[3u64] == 0u8);
+    require_true(plan.order[0u64] == 0u64 && plan.order[1u64] == 1u64 && plan.order[2u64] == 3u64 && plan.order[3u64] == 4u64 && plan.order[4u64] == 2u64);
+    require_true(plan.elide_jump[0u64] == 1u8);
+
+    // Applying layout updates block 1's predicate and swaps taken/fall targets cleanly.
+    mutable reordered: |pgo|::CfgFunction;
+    require_true(|pgo|::apply_layout_to_cfg(@cfg, @plan, @mutable reordered));
+    require_true(reordered.blocks[0u64].block_id == 0u32);
+    require_true(reordered.blocks[1u64].block_id == 1u32 && reordered.blocks[1u64].cond_pred == |pgo|::PRED_BR_NON_ZERO_I64 && reordered.blocks[1u64].taken_block == 2u32
+        && reordered.blocks[1u64].fall_block == 3u32);
+    require_true(reordered.blocks[4u64].block_id == 2u32);
+}
+
+// 4. Positive + negative twin: cold conditional call detour sinks to tail when flippable; stays put if not flippable.
+public machine test_cold_conditional_call_detour_sinks_to_tail()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    // Positive twin (`can_flip = 1`):
+    //   0 (entry) -> cond: taken = 2 (fast non-call return), fall = 1 (conditional-only call detour)
+    //   1 (refill call) -> jmp 2
+    //   2 (fast return) -> ret
+    mutable cfg: |pgo|::CfgFunction;
+    |pgo|::cfg_init(@mutable cfg, 20u64);
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_cond(0u32, 2u32, 1u32, |pgo|::PRED_U64_GE, 1u8)));
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_jump(1u32, 2u32, 1u8, 0u8)));
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_ret(2u32)));
+
+    mutable prof: |pgo|::PgoEdgeTable;
+    |pgo|::pgo_table_init(@mutable prof);
+    mutable weights: |pgo|::FunctionBranchWeights;
+    mutable plan: |pgo|::BlockLayoutPlan;
+    require_true(|pgo|::plan_function_layout(@cfg, @prof, @mutable weights, @mutable plan));
+    require_true(weights.is_cold[1u64] == 1u8 && weights.is_cold[2u64] == 0u8);
+    require_true(plan.flipped_conditionals[0u64] == 1u8);
+    require_true(plan.order[0u64] == 0u64 && plan.order[1u64] == 2u64 && plan.order[2u64] == 1u64);
+
+    // Negative twin (`can_flip = 0`): must NOT flip branch 0 or break fallthrough adjacency.
+    cfg.blocks[0u64].can_flip = 0u8;
+    mutable plan_noflip: |pgo|::BlockLayoutPlan;
+    require_true(|pgo|::plan_function_layout(@cfg, @prof, @mutable weights, @mutable plan_noflip));
+    require_true(plan_noflip.flipped_conditionals[0u64] == 0u8);
+    require_true(plan_noflip.order[0u64] == 0u64 && plan_noflip.order[1u64] == 1u64 && plan_noflip.order[2u64] == 2u64);
+}
+
+// 5. Positive + negative twin: empirical PgoEdgeTable inverts hot taken branch and elides fallthrough jump.
+public machine test_empirical_pgo_edge_table_inverts_hot_taken_branch()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    // Diamond CFG:
+    //   0 (entry) -> cond (zero): taken = 2 (arm B), fall = 1 (arm A)
+    //   1 (arm A) -> jmp 3
+    //   2 (arm B) -> jmp 3
+    //   3 (merge) -> ret
+    mutable cfg: |pgo|::CfgFunction;
+    |pgo|::cfg_init(@mutable cfg, 42u64);
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_cond(0u32, 2u32, 1u32, |pgo|::PRED_ZERO, 1u8)));
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_jump(1u32, 3u32, 0u8, 0u8)));
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_jump(2u32, 3u32, 0u8, 0u8)));
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_ret(3u32)));
+
+    // Negative twin: empty profile leaves balanced diamond unflipped.
+    mutable empty_prof: |pgo|::PgoEdgeTable;
+    |pgo|::pgo_table_init(@mutable empty_prof);
+    mutable w_base: |pgo|::FunctionBranchWeights;
+    mutable p_base: |pgo|::BlockLayoutPlan;
+    require_true(|pgo|::plan_function_layout(@cfg, @empty_prof, @mutable w_base, @mutable p_base));
+    require_true(p_base.flipped_conditionals[0u64] == 0u8);
+    require_true(p_base.order[0u64] == 0u64 && p_base.order[1u64] == 1u64);
+
+    // Positive twin: empirical profile marks 0->2 hot (10000) and 0->1 cold (0).
+    mutable hot_prof: |pgo|::PgoEdgeTable;
+    |pgo|::pgo_table_init(@mutable hot_prof);
+    require_true(|pgo|::pgo_record_edge(@mutable hot_prof, 42u64, 0u32, 2u32, 10000u64));
+    require_true(|pgo|::pgo_record_edge(@mutable hot_prof, 42u64, 0u32, 1u32, 0u64));
+    require_true(|pgo|::pgo_record_edge(@mutable hot_prof, 42u64, 2u32, 3u32, 10000u64));
+
+    mutable w_hot: |pgo|::FunctionBranchWeights;
+    mutable p_hot: |pgo|::BlockLayoutPlan;
+    require_true(|pgo|::plan_function_layout(@cfg, @hot_prof, @mutable w_hot, @mutable p_hot));
+
+    require_true(w_hot.is_cold[1u64] == 1u8 && w_hot.is_cold[2u64] == 0u8);
+    require_true(p_hot.flipped_conditionals[0u64] == 1u8);
+    require_true(p_hot.order[0u64] == 0u64 && p_hot.order[1u64] == 2u64 && p_hot.order[2u64] == 3u64 && p_hot.order[3u64] == 1u64);
+    require_true(p_hot.elide_jump[1u64] == 1u8);
+}
+
+// 6. Negative soundness twin: entry_block is strictly pinned at index 0 even under extreme hot back-edge to entry.
+public machine test_entry_block_strictly_pinned_at_index_zero()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    // CFG where block 1 has a conditional branch targeting entry block 0 as `taken`
+    // with empirical weight 1,000,000 vs fallthrough exit 2 with weight 1.
+    // Soundness invariant: entry block 0 MUST NEVER be preceded or moved from index 0.
+    mutable cfg: |pgo|::CfgFunction;
+    |pgo|::cfg_init(@mutable cfg, 99u64);
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_jump(0u32, 1u32, 0u8, 0u8)));
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_cond(1u32, 0u32, 2u32, |pgo|::PRED_NON_ZERO, 1u8)));
+    require_true(|pgo|::cfg_push_block(@mutable cfg, mk_ret(2u32)));
+
+    mutable prof: |pgo|::PgoEdgeTable;
+    |pgo|::pgo_table_init(@mutable prof);
+    require_true(|pgo|::pgo_record_edge(@mutable prof, 99u64, 1u32, 0u32, 1000000u64));
+    require_true(|pgo|::pgo_record_edge(@mutable prof, 99u64, 1u32, 2u32, 1u64));
+
+    mutable weights: |pgo|::FunctionBranchWeights;
+    mutable plan: |pgo|::BlockLayoutPlan;
+    require_true(|pgo|::plan_function_layout(@cfg, @prof, @mutable weights, @mutable plan));
+
+    require_true(plan.order[0u64] == 0u64);
+    require_true(plan.flipped_conditionals[1u64] == 0u8);
+    require_true(plan.order[1u64] == 1u64 && plan.order[2u64] == 2u64);
+
+    mutable reordered: |pgo|::CfgFunction;
+    require_true(|pgo|::apply_layout_to_cfg(@cfg, @plan, @mutable reordered));
+    require_true(reordered.blocks[0u64].block_id == 0u32);
+}

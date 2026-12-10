@@ -1,13 +1,13 @@
 use {omega}/build/dependency.omg;
 use post_alloc_opt_test.omg as pa_test;
+use pgo_layout_test.omg as pgo_test;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Package { name: "psi_to_native_post_alloc_opt_tests" };
-    let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../../../../../foundation"
-    }));
-    let psi_to_native: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../../../.."
-    }));
+    let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    let psi_to_native: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../.." }));
     _ = builder.tests.group::<|pa_test|::PostAllocOptTests::run>();
+    _ = builder.tests.group::<|pgo_test|::PgoLayoutTests::run>();
 }
