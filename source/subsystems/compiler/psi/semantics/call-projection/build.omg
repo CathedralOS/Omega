@@ -1,0 +1,8 @@
+use call_projection_test.omg as cptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_call_projection" };
+    _ = builder.tests.group::<|cptest|::PsiSemanticsCallProjectionTests::run>();
+}
