@@ -283,6 +283,71 @@ fn x86_64_list_scheduler_hides_load_latency_and_preserves_rflags() {
     assert_eq!(schedule_region(&flag_decoded), None);
 }
 
+fn make_row(
+    id: u32,
+    offset: u64,
+    bytes: Vec<u8>,
+    control: FunctionFragmentControlProvenance,
+) -> FunctionFragmentInstructionSpan {
+    FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(id),
+        alternative: MachineAlternativeKey {
+            family: MachineAlternativeFamily::Load64,
+            variant: 0,
+        },
+        offset,
+        bytes,
+        branch: None,
+        internal_machine_fixup: None,
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: SelectedInstructionProvenance::default(),
+        control,
+    }
+}
+
+#[test]
+fn x86_64_optimize_function_fragment_pins_trailing_flag_setter_before_branch() {
+    // Without pinning, cmp can fill the delay between the load and its use.
+    let code: [&[u8]; 4] = [
+        &[0x48, 0x8b, 0x03],
+        &[0x48, 0x89, 0xc1],
+        &[0x48, 0x39, 0xf2],
+        &[0x75, 0x00],
+    ];
+    let bytes = code.concat();
+    let mut offset = 0;
+    let instructions = code
+        .iter()
+        .enumerate()
+        .map(|(id, bytes)| {
+            let row = make_row(
+                id as u32,
+                offset,
+                bytes.to_vec(),
+                FunctionFragmentControlProvenance::None,
+            );
+            offset += bytes.len() as u64;
+            row
+        })
+        .collect();
+    let mut fragment = FunctionFragment {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        byte_count: offset,
+        bytes: bytes.clone(),
+        blocks: vec![FunctionFragmentBlockSpan {
+            block: SelectedBlockId(0),
+            offset: 0,
+            byte_count: offset,
+            instructions,
+        }],
+    };
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64).unwrap();
+    assert_eq!(fragment.bytes, bytes);
+}
+
 #[test]
 fn optimize_function_fragment_and_replay_preserve_prologue_epilogue_and_offsets() {
     let prologue = [0xd100_43ff_u32.to_le_bytes()].concat(); // sub sp, sp, #16
@@ -296,25 +361,6 @@ fn optimize_function_fragment_and_replay_preserve_prologue_epilogue_and_offsets(
         add_reg(4, 5, 6).to_le_bytes().to_vec(),
         ret.clone(),
     ];
-
-    let make_row =
-        |id: u32, offset: u64, bytes: Vec<u8>, control: FunctionFragmentControlProvenance| {
-            FunctionFragmentInstructionSpan {
-                instruction: SelectedInstructionId(id),
-                alternative: MachineAlternativeKey {
-                    family: MachineAlternativeFamily::Load64,
-                    variant: 0,
-                },
-                offset,
-                bytes,
-                branch: None,
-                internal_machine_fixup: None,
-                normalized_foreign_call_fixup: None,
-                image_address_fixup: None,
-                provenance: SelectedInstructionProvenance::default(),
-                control,
-            }
-        };
 
     let ret_control = FunctionFragmentControlProvenance::Return {
         psi_return_edge: EdgeId::new(1).unwrap(),
@@ -398,9 +444,7 @@ fn optimize_function_fragment_and_replay_preserve_prologue_epilogue_and_offsets(
     assert_eq!(&framed.bytes[16..20], epilogue.as_slice());
     assert_eq!(&framed.bytes[20..24], ret.as_slice());
 
-    // Replay and framed fragment have identical instruction order and per-row bytes:
-    // row 0 = `ldp x0, x2, [x1, #0]`, row 1 = `[]`, row 2 = `add x4, x5, x6` (hoisted!),
-    // row 3 = `add x3, x0, x2` (delayed to hide ldp latency!), row 4 = `ret`.
+    // Pairing compacts the block and keeps the independent adds in source order.
     assert_eq!(framed.blocks[0].instructions.len(), 5);
     assert_eq!(
         framed.blocks[0].instructions[0].bytes,
@@ -411,11 +455,11 @@ fn optimize_function_fragment_and_replay_preserve_prologue_epilogue_and_offsets(
     assert!(framed.blocks[0].instructions[1].bytes.is_empty());
     assert_eq!(
         framed.blocks[0].instructions[2].bytes,
-        add_reg(4, 5, 6).to_le_bytes()
+        add_reg(3, 0, 2).to_le_bytes()
     );
     assert_eq!(
         framed.blocks[0].instructions[3].bytes,
-        add_reg(3, 0, 2).to_le_bytes()
+        add_reg(4, 5, 6).to_le_bytes()
     );
     for (f_row, r_row) in framed.blocks[0]
         .instructions

@@ -12,7 +12,9 @@ public trait PostAllocOptTests {
         terminates?;
 }
 
-machine require_true(cond: bool)
+machine require_true(
+    cond: bool
+)
     crashes? Trap
 {
     transition cond {
@@ -20,7 +22,8 @@ machine require_true(cond: bool)
         _ -> fail()
     }
 
-    machine ok() {}
+    machine ok() {
+    }
 
     machine fail()
         crashes? Trap
@@ -31,43 +34,103 @@ machine require_true(cond: bool)
 
 // --- AArch64 Test Instruction Builders ---
 
-machine ldr_x(rt: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+machine ldr_x(
+    rt: u32,
+    rn: u32,
+    byte_off: u32
+) -> u32
+    terminates?
+{
     4181721088u32 | (((byte_off / 8u32) & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32)
 }
 
-machine str_x(rt: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+machine str_x(
+    rt: u32,
+    rn: u32,
+    byte_off: u32
+) -> u32
+    terminates?
+{
     4177526784u32 | (((byte_off / 8u32) & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32)
 }
 
-machine ldr_q(rt: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+machine ldr_q(
+    rt: u32,
+    rn: u32,
+    byte_off: u32
+) -> u32
+    terminates?
+{
     1035993088u32 | (((byte_off / 16u32) & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32)
 }
 
-machine str_q(rt: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+machine str_q(
+    rt: u32,
+    rn: u32,
+    byte_off: u32
+) -> u32
+    terminates?
+{
     1031798784u32 | (((byte_off / 16u32) & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32)
 }
 
-machine add_imm(rd: u32, rn: u32, imm12: u32) -> u32 terminates? {
+machine add_imm(
+    rd: u32,
+    rn: u32,
+    imm12: u32
+) -> u32
+    terminates?
+{
     2432696320u32 | ((imm12 & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
 }
 
-machine sub_imm(rd: u32, rn: u32, imm12: u32) -> u32 terminates? {
+machine sub_imm(
+    rd: u32,
+    rn: u32,
+    imm12: u32
+) -> u32
+    terminates?
+{
     3506438144u32 | ((imm12 & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
 }
 
-machine add_reg(rd: u32, rn: u32, rm: u32) -> u32 terminates? {
+machine add_reg(
+    rd: u32,
+    rn: u32,
+    rm: u32
+) -> u32
+    terminates?
+{
     2332033024u32 | ((rm & 31u32) << 16u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
 }
 
-machine subs_reg(rd: u32, rn: u32, rm: u32) -> u32 terminates? {
+machine subs_reg(
+    rd: u32,
+    rn: u32,
+    rm: u32
+) -> u32
+    terminates?
+{
     3942645760u32 | ((rm & 31u32) << 16u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
 }
 
-machine csel_eq(rd: u32, rn: u32, rm: u32) -> u32 terminates? {
+machine csel_eq(
+    rd: u32,
+    rn: u32,
+    rm: u32
+) -> u32
+    terminates?
+{
     2592079872u32 | ((rm & 31u32) << 16u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
 }
 
-machine mul_reg(rd: u32, rn: u32, rm: u32) -> u32 terminates? {
+machine mul_reg(
+    rd: u32,
+    rn: u32,
+    rm: u32
+) -> u32
+    terminates?
+{
     2600499200u32 | ((rm & 31u32) << 16u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
 }
 
@@ -134,16 +197,23 @@ public machine test_aliasing_store_blocks_pairing_but_disjoint_allows_it()
     crashes? Trap
     terminates?
 {
-    mutable aliasing: [u32; 3] = [ldr_x(0u32, 1u32, 0u32), str_x(9u32, 5u32, 0u32), ldr_x(2u32, 1u32, 8u32)];
+    mutable aliasing: [u32; 3] = [
+        ldr_x(0u32, 1u32, 0u32),
+        str_x(9u32, 5u32, 0u32),
+        ldr_x(2u32, 1u32, 8u32)
+    ];
     mutable av: [u8; 3] = [1u8, 1u8, 1u8];
     require_true(!|lp|::optimize_aarch64_region(@mutable aliasing[..], @mutable av[..], 3u64));
 
-    mutable disjoint: [u32; 3] = [ldr_x(0u32, 1u32, 0u32), str_x(9u32, 1u32, 64u32), ldr_x(2u32, 1u32, 8u32)];
+    mutable disjoint: [u32; 3] = [
+        ldr_x(0u32, 1u32, 0u32),
+        str_x(9u32, 1u32, 64u32),
+        ldr_x(2u32, 1u32, 8u32)
+    ];
     mutable dv: [u8; 3] = [1u8, 1u8, 1u8];
     let ok_d: bool = |lp|::optimize_aarch64_region(@mutable disjoint[..], @mutable dv[..], 3u64);
     let exp_d: |lp|::OptWord = |lp|::encode_ldp_stp(true, |lp|::PCLS_X, 0u32, 2u32, 1u32, 0i64);
-    require_true(ok_d && exp_d.some && dv[0u64] == 1u8 && disjoint[0u64] == exp_d.word
-        && dv[1u64] == 1u8 && disjoint[1u64] == str_x(9u32, 1u32, 64u32)
+    require_true(ok_d && exp_d.some && dv[0u64] == 1u8 && disjoint[0u64] == exp_d.word && dv[1u64] == 1u8 && disjoint[1u64] == str_x(9u32, 1u32, 64u32)
         && dv[2u64] == 0u8);
 }
 
@@ -165,12 +235,15 @@ public machine test_folds_post_index_single_and_pair()
     let exp2: |lp|::OptWord = |lp|::encode_post_index_single(false, |lp|::CLS_Q, 2u32, 3u32, -16i64);
     require_true(ok2 && exp2.some && v2[0u64] == 1u8 && q_seq[0u64] == exp2.word && v2[1u64] == 0u8);
 
-    mutable pair_post: [u32; 3] = [ldr_x(0u32, 1u32, 0u32), ldr_x(2u32, 1u32, 8u32), add_imm(1u32, 1u32, 16u32)];
+    mutable pair_post: [u32; 3] = [
+        ldr_x(0u32, 1u32, 0u32),
+        ldr_x(2u32, 1u32, 8u32),
+        add_imm(1u32, 1u32, 16u32)
+    ];
     mutable v3: [u8; 3] = [1u8, 1u8, 1u8];
     let ok3: bool = |lp|::optimize_aarch64_region(@mutable pair_post[..], @mutable v3[..], 3u64);
     let exp3: |lp|::OptWord = |lp|::encode_post_index_pair(true, |lp|::PCLS_X, 0u32, 2u32, 1u32, 16i64);
-    require_true(ok3 && exp3.some && v3[0u64] == 1u8 && pair_post[0u64] == exp3.word
-        && v3[1u64] == 0u8 && v3[2u64] == 0u8);
+    require_true(ok3 && exp3.some && v3[0u64] == 1u8 && pair_post[0u64] == exp3.word && v3[1u64] == 0u8 && v3[2u64] == 0u8);
 }
 
 // 6. Negative twins: reject base == rt, base == sp, intervening read of base, and delta == 256.
@@ -187,7 +260,11 @@ public machine test_rejects_illegal_post_index_cases()
     mutable v2: [u8; 2] = [1u8, 1u8];
     require_true(!|lp|::optimize_aarch64_region(@mutable sp_base[..], @mutable v2[..], 2u64));
 
-    mutable intervening: [u32; 3] = [ldr_x(0u32, 1u32, 0u32), add_reg(4u32, 1u32, 5u32), add_imm(1u32, 1u32, 8u32)];
+    mutable intervening: [u32; 3] = [
+        ldr_x(0u32, 1u32, 0u32),
+        add_reg(4u32, 1u32, 5u32),
+        add_imm(1u32, 1u32, 8u32)
+    ];
     mutable v3: [u8; 3] = [1u8, 1u8, 1u8];
     require_true(!|lp|::optimize_aarch64_region(@mutable intervening[..], @mutable v3[..], 3u64));
 
@@ -268,10 +345,13 @@ public machine test_x86_64_list_scheduler_and_rflags()
     mutable tmp: [u8; 9] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let chg: bool = |sched|::optimize_x64_region_spans(@mutable bytes[..], @starts[..], @lens[..], 3u64, @mutable tmp[..]);
     // Expected reordered bytes: [0: 48 8b 07] [2: 4d 89 c8] [1: 48 89 c2]
-    require_true(chg
-        && bytes[0u64] == 72u8 && bytes[1u64] == 139u8 && bytes[2u64] == 7u8
-        && bytes[3u64] == 77u8 && bytes[4u64] == 137u8 && bytes[5u64] == 200u8
+    require_true(chg && bytes[0u64] == 72u8 && bytes[1u64] == 139u8 && bytes[2u64] == 7u8 && bytes[3u64] == 77u8 && bytes[4u64] == 137u8 && bytes[5u64] == 200u8
         && bytes[6u64] == 72u8 && bytes[7u64] == 137u8 && bytes[8u64] == 194u8);
+
+    // Replacing the independent move with cmp must keep the flag setter last.
+    mutable cmp_bytes: [u8; 9] = [72u8, 139u8, 7u8, 72u8, 137u8, 194u8, 72u8, 57u8, 242u8];
+    let moved_cmp: bool = |sched|::optimize_x64_region_spans(@mutable cmp_bytes[..], @starts[..], @lens[..], 3u64, @mutable tmp[..]);
+    require_true(!moved_cmp && cmp_bytes[7u64] == 57u8);
 
     // Negative twin: flag-setting ALU ops stay ordered by WAW on RFLAGS.
     // 0: add rax, rbx (48 01 d8)
@@ -287,8 +367,8 @@ public machine test_x86_64_list_scheduler_and_rflags()
     require_true(!|sched|::schedule_region(@flag_dec[..], 3u64, @mutable ford[..]));
 }
 
-// 10. End-to-end AArch64 OutputBuffer block optimization: pairs ldp, hoists independent add,
-//     compacts out.len by 4 bytes, and shifts trailing branch fixup patch_pos from 16 -> 12.
+// 10. End-to-end AArch64 OutputBuffer block optimization: pairs ldp, preserves add order,
+//     compacts out.len by 4 bytes, and shifts trailing branch fixup patch_pos from 20 -> 16.
 public machine test_a64_output_buffer_block_compacts_and_shifts_fixups()
     satisfies PostAllocOptTests::run
     crashes? Trap
@@ -303,7 +383,7 @@ public machine test_a64_output_buffer_block_compacts_and_shifts_fixups()
     //   [4]:  ldr x0, [x1, #0]
     //   [8]:  ldr x2, [x1, #8]
     //   [12]: add x3, x0, x2   (depends on ldp)
-    //   [16]: add x4, x5, x6   (independent -> hoisted before add x3!)
+    //   [16]: add x4, x5, x6   (independent)
     //   [20]: b #0 (fixup at patch_pos = 20)
     |lp|::write_u32_le(@mutable out.bytes[..], 4u64, ldr_x(0u32, 1u32, 0u32));
     |lp|::write_u32_le(@mutable out.bytes[..], 8u64, ldr_x(2u32, 1u32, 8u32));
@@ -317,12 +397,7 @@ public machine test_a64_output_buffer_block_compacts_and_shifts_fixups()
     let changed: bool = |sched|::optimize_a64_block_in_buffer(@mutable out, 4u64, 0u64);
     let exp_ldp: |lp|::OptWord = |lp|::encode_ldp_stp(true, |lp|::PCLS_X, 0u32, 2u32, 1u32, 0i64);
 
-    require_true(changed
-        && out.len == 20u64
-        && out.fixups[0u64].patch_pos == 16u32
-        && |lp|::read_u32_le(@out.bytes[..], 0u64) == sub_imm(31u32, 31u32, 16u32)
-        && exp_ldp.some && |lp|::read_u32_le(@out.bytes[..], 4u64) == exp_ldp.word
-        && |lp|::read_u32_le(@out.bytes[..], 8u64) == add_reg(4u32, 5u32, 6u32)
-        && |lp|::read_u32_le(@out.bytes[..], 12u64) == add_reg(3u32, 0u32, 2u32)
-        && |lp|::read_u32_le(@out.bytes[..], 16u64) == 335544320u32);
+    require_true(changed && out.len == 20u64 && out.fixups[0u64].patch_pos == 16u32 && |lp|::read_u32_le(@out.bytes[..], 0u64) == sub_imm(31u32, 31u32, 16u32)
+        && exp_ldp.some && |lp|::read_u32_le(@out.bytes[..], 4u64) == exp_ldp.word && |lp|::read_u32_le(@out.bytes[..], 8u64) == add_reg(3u32, 0u32, 2u32)
+        && |lp|::read_u32_le(@out.bytes[..], 12u64) == add_reg(4u32, 5u32, 6u32) && |lp|::read_u32_le(@out.bytes[..], 16u64) == 335544320u32);
 }

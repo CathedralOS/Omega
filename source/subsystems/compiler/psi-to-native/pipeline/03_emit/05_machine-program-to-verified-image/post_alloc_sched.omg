@@ -1,5 +1,5 @@
-// Local basic-block post-allocation latency list scheduler (AArch64 & x86-64),
-// conservative x86-64 instruction decoder, and OutputBuffer block driver.
+// Local latency scheduling for x86-64 instruction spans and AArch64 memory
+// folding for emitted OutputBuffer blocks.
 //
 // 1:1 port of `source-rust/.../encoding-and-layout/src/post_alloc_opt/x86_decode.rs`,
 // `scheduler.rs`, and `post_alloc_opt.rs`.
@@ -14,7 +14,11 @@ const NO_EDGE: u16 = 65535u16;
 
 // --- Conservative x86-64 Instruction Decoder ---
 
-machine x86_gpr(reg: u8) -> |lp|::RegMask terminates? {
+machine x86_gpr(
+    reg: u8
+) -> |lp|::RegMask
+    terminates?
+{
     let r: u64 = (reg & 15u8) as u64;
     transition r < 16u64 {
         true -> {
@@ -25,15 +29,24 @@ machine x86_gpr(reg: u8) -> |lp|::RegMask terminates? {
     }
 }
 
-machine sign_extend_i8(b: u8) -> i64 terminates? {
+machine sign_extend_i8(
+    b: u8
+) -> i64
+    terminates?
+{
     match b >= 128u8 {
         true -> (b as i64) - 256i64,
         _ -> b as i64
     }
 }
 
-machine read_i32_le(bytes: @[u8], off: u64) -> i64
-requires bytes.length >= 4u64, off <= bytes.length - 4u64 terminates? {
+machine read_i32_le(
+    bytes: @[u8],
+    off: u64
+) -> i64
+    requires bytes.length >= 4u64, off <= bytes.length - 4u64
+    terminates?
+{
     let w: u32 = |lp|::read_u32_le(bytes, off);
     match w >= 2147483648u32 {
         true -> (w as i64) - 4294967296i64,
@@ -51,7 +64,10 @@ data ModRmResult [copy] {
     end_idx: u64;
 }
 
-machine modrm_fail() -> ModRmResult terminates? {
+machine modrm_fail(
+) -> ModRmResult
+    terminates?
+{
     ModRmResult {
         ok: false,
         reg: 0u8,
@@ -72,7 +88,9 @@ machine decode_modrm(
     rex_b: u8,
     access_size: u8
 ) -> ModRmResult
-requires end_lim <= bytes.length terminates? {
+    requires end_lim <= bytes.length
+    terminates?
+{
     transition idx < end_lim {
         true -> parse_modrm(bytes, idx, end_lim, rex_r, rex_x, rex_b, access_size),
         _ -> modrm_fail()
@@ -87,22 +105,25 @@ requires end_lim <= bytes.length terminates? {
         rex_b: u8,
         access_size: u8
     ) -> ModRmResult
-    requires idx < end_lim, end_lim <= bytes.length terminates? {
+        requires idx < end_lim, end_lim <= bytes.length
+        terminates?
+    {
         let modrm: u8 = bytes[idx];
         let next_idx: u64 = idx + 1u64;
         let mode: u8 = modrm >> 6u8;
         let reg: u8 = ((modrm >> 3u8) & 7u8) | rex_r;
         let rm_low: u8 = modrm & 7u8;
         transition {
-            mode == 3u8 -> ModRmResult {
-                ok: true,
-                reg: reg,
-                is_mem: false,
-                rm_reg: rm_low | rex_b,
-                reads: |lp|::mask_zero(),
-                loc: |lp|::loc_unknown(),
-                end_idx: next_idx
-            },
+            mode == 3u8 ->
+                ModRmResult {
+                    ok: true,
+                    reg: reg,
+                    is_mem: false,
+                    rm_reg: rm_low | rex_b,
+                    reads: |lp|::mask_zero(),
+                    loc: |lp|::loc_unknown(),
+                    end_idx: next_idx
+                },
             // RIP-relative addressing (`mode == 0 && rm_low == 5`) -> barrier.
             mode == 0u8 && rm_low == 5u8 -> modrm_fail(),
             rm_low == 4u8 -> parse_sib(bytes, next_idx, end_lim, mode, reg, rex_x, rex_b, access_size),
@@ -123,7 +144,9 @@ requires end_lim <= bytes.length terminates? {
         rex_b: u8,
         access_size: u8
     ) -> ModRmResult
-    requires end_lim <= bytes.length terminates? {
+        requires end_lim <= bytes.length
+        terminates?
+    {
         transition idx < end_lim {
             true -> do_sib(bytes, idx, end_lim, mode, reg, rex_x, rex_b, access_size),
             _ -> modrm_fail()
@@ -140,7 +163,9 @@ requires end_lim <= bytes.length terminates? {
         rex_b: u8,
         access_size: u8
     ) -> ModRmResult
-    requires idx < end_lim, end_lim <= bytes.length terminates? {
+        requires idx < end_lim, end_lim <= bytes.length
+        terminates?
+    {
         let sib: u8 = bytes[idx];
         let next_idx: u64 = idx + 1u64;
         let index_low: u8 = (sib >> 3u8) & 7u8;
@@ -148,28 +173,30 @@ requires end_lim <= bytes.length terminates? {
         let index: u8 = index_low | rex_x;
         let base: u8 = base_low | rex_b;
         transition mode == 0u8 && base_low == 5u8 {
-            true -> match end_lim >= 4u64 && next_idx <= end_lim - 4u64 {
-                true -> {
-                    let reads: |lp|::RegMask = match index == 4u8 {
-                        true -> |lp|::mask_zero(),
-                        _ -> x86_gpr(index)
-                    };
-                    ModRmResult {
-                        ok: true,
-                        reg: reg,
-                        is_mem: true,
-                        rm_reg: 0u8,
-                        reads: reads,
-                        loc: |lp|::loc_unknown(),
-                        end_idx: next_idx + 4u64
-                    }
+            true ->
+                match end_lim >= 4u64 && next_idx <= end_lim - 4u64 {
+                    true -> {
+                        let reads: |lp|::RegMask = match index == 4u8 {
+                            true -> |lp|::mask_zero(),
+                            _ -> x86_gpr(index)
+                        };
+                        ModRmResult {
+                            ok: true,
+                            reg: reg,
+                            is_mem: true,
+                            rm_reg: 0u8,
+                            reads: reads,
+                            loc: |lp|::loc_unknown(),
+                            end_idx: next_idx + 4u64
+                        }
+                    },
+                    _ -> modrm_fail()
                 },
-                _ -> modrm_fail()
-            },
-            _ -> match index == 4u8 {
-                true -> parse_disp(bytes, next_idx, end_lim, mode, reg, x86_gpr(base), true, base, access_size),
-                _ -> parse_disp(bytes, next_idx, end_lim, mode, reg, |lp|::mask_or(x86_gpr(base), x86_gpr(index)), false, 0u8, access_size)
-            }
+            _ ->
+                match index == 4u8 {
+                    true -> parse_disp(bytes, next_idx, end_lim, mode, reg, x86_gpr(base), true, base, access_size),
+                    _ -> parse_disp(bytes, next_idx, end_lim, mode, reg, |lp|::mask_or(x86_gpr(base), x86_gpr(index)), false, 0u8, access_size)
+                }
         }
     }
 
@@ -184,7 +211,9 @@ requires end_lim <= bytes.length terminates? {
         base: u8,
         access_size: u8
     ) -> ModRmResult
-    requires end_lim <= bytes.length terminates? {
+        requires end_lim <= bytes.length
+        terminates?
+    {
         transition {
             mode == 0u8 -> finish(reg, reads, has_base, base, 0i64, access_size, idx),
             mode == 1u8 && idx < end_lim -> finish(reg, reads, has_base, base, sign_extend_i8(bytes[idx]), access_size, idx + 1u64),
@@ -201,7 +230,9 @@ requires end_lim <= bytes.length terminates? {
         disp: i64,
         access_size: u8,
         end_idx: u64
-    ) -> ModRmResult terminates? {
+    ) -> ModRmResult
+        terminates?
+    {
         let loc: |lp|::MemLoc = match has_base {
             true -> |lp|::loc_base_offset(base, disp, access_size),
             _ -> |lp|::loc_unknown()
@@ -220,37 +251,71 @@ requires end_lim <= bytes.length terminates? {
 
 // Decode a single x86-64 instruction byte slice `bytes[start..start+len]` into its
 // register/flag footprint, memory access classification, and Zen4-oriented latency.
-public machine decode_x86_64(bytes: @[u8], start: u64, len: u64) -> |lp|::DecodedInsn
-requires start <= bytes.length, len <= bytes.length - start terminates? {
+public machine decode_x86_64(
+    bytes: @[u8],
+    start: u64,
+    len: u64
+) -> |lp|::DecodedInsn
+    requires start <= bytes.length, len <= bytes.length - start
+    terminates?
+{
     transition len > 0u64 {
         true -> parse_prefix(bytes, start, start + len),
         _ -> |lp|::decoded_barrier()
     }
 
-    machine parse_prefix(bytes: @[u8], idx: u64, end_lim: u64) -> |lp|::DecodedInsn
-    requires idx < end_lim, end_lim <= bytes.length terminates? {
+    machine parse_prefix(
+        bytes: @[u8],
+        idx: u64,
+        end_lim: u64
+    ) -> |lp|::DecodedInsn
+        requires idx < end_lim, end_lim <= bytes.length
+        terminates?
+    {
         let b0: u8 = bytes[idx];
-        let idx1: u64 = match b0 == 102u8 { true -> idx + 1u64, _ -> idx }; // 0x66
+        let idx1: u64 = match b0 == 102u8 {
+            true -> idx + 1u64,
+            _ -> idx
+        }; // 0x66
         transition idx1 < end_lim {
             true -> parse_rex(bytes, idx1, end_lim),
             _ -> |lp|::decoded_barrier()
         }
     }
 
-    machine parse_rex(bytes: @[u8], idx: u64, end_lim: u64) -> |lp|::DecodedInsn
-    requires idx < end_lim, end_lim <= bytes.length terminates? {
+    machine parse_rex(
+        bytes: @[u8],
+        idx: u64,
+        end_lim: u64
+    ) -> |lp|::DecodedInsn
+        requires idx < end_lim, end_lim <= bytes.length
+        terminates?
+    {
         let b: u8 = bytes[idx];
         let has_rex: bool = (b & 240u8) == 64u8; // 0x40..=0x4f
-        let rex: u8 = match has_rex { true -> b, _ -> 0u8 };
-        let idx2: u64 = match has_rex { true -> idx + 1u64, _ -> idx };
+        let rex: u8 = match has_rex {
+            true -> b,
+            _ -> 0u8
+        };
+        let idx2: u64 = match has_rex {
+            true -> idx + 1u64,
+            _ -> idx
+        };
         transition idx2 < end_lim {
             true -> dispatch_op(bytes, idx2, end_lim, rex),
             _ -> |lp|::decoded_barrier()
         }
     }
 
-    machine dispatch_op(bytes: @[u8], idx: u64, end_lim: u64, rex: u8) -> |lp|::DecodedInsn
-    requires idx < end_lim, end_lim <= bytes.length terminates? {
+    machine dispatch_op(
+        bytes: @[u8],
+        idx: u64,
+        end_lim: u64,
+        rex: u8
+    ) -> |lp|::DecodedInsn
+        requires idx < end_lim, end_lim <= bytes.length
+        terminates?
+    {
         let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
         let rex_x: u8 = ((rex >> 1u8) & 1u8) << 3u8;
         let rex_b: u8 = (rex & 1u8) << 3u8;
@@ -259,7 +324,10 @@ requires start <= bytes.length, len <= bytes.length - start terminates? {
         transition {
             // `mov r64/r32, imm` (`0xb8..=0xbf`)
             op >= 184u8 && op <= 191u8 -> {
-                let imm_len: u64 = match (rex & 8u8) != 0u8 { true -> 8u64, _ -> 4u64 };
+                let imm_len: u64 = match (rex & 8u8) != 0u8 {
+                    true -> 8u64,
+                    _ -> 4u64
+                };
                 match end_lim - next_idx == imm_len {
                     true -> |lp|::decoded_pure(|lp|::mask_zero(), x86_gpr((op - 184u8) | rex_b), 1u16),
                     _ -> |lp|::decoded_barrier()
@@ -281,23 +349,43 @@ requires start <= bytes.length, len <= bytes.length - start terminates? {
         }
     }
 
-    machine is_std_alu_op(op: u8) -> bool terminates? {
-        op == 1u8 || op == 3u8 || op == 9u8 || op == 11u8
-            || op == 33u8 || op == 35u8 || op == 41u8 || op == 43u8
-            || op == 49u8 || op == 51u8 || op == 57u8 || op == 59u8
-            || op == 133u8
+    machine is_std_alu_op(
+        op: u8
+    ) -> bool
+        terminates?
+    {
+        op == 1u8 || op == 3u8 || op == 9u8 || op == 11u8 || op == 33u8 || op == 35u8 || op == 41u8 || op == 43u8 || op == 49u8 || op == 51u8
+            || op == 57u8 || op == 59u8 || op == 133u8
     }
 
-    machine dispatch_0f(bytes: @[u8], idx: u64, end_lim: u64, rex_r: u8, rex_x: u8, rex_b: u8) -> |lp|::DecodedInsn
-    requires end_lim <= bytes.length terminates? {
+    machine dispatch_0f(
+        bytes: @[u8],
+        idx: u64,
+        end_lim: u64,
+        rex_r: u8,
+        rex_x: u8,
+        rex_b: u8
+    ) -> |lp|::DecodedInsn
+        requires end_lim <= bytes.length
+        terminates?
+    {
         transition idx < end_lim {
             true -> step_0f(bytes, idx, end_lim, rex_r, rex_x, rex_b),
             _ -> |lp|::decoded_barrier()
         }
     }
 
-    machine step_0f(bytes: @[u8], idx: u64, end_lim: u64, rex_r: u8, rex_x: u8, rex_b: u8) -> |lp|::DecodedInsn
-    requires idx < end_lim, end_lim <= bytes.length terminates? {
+    machine step_0f(
+        bytes: @[u8],
+        idx: u64,
+        end_lim: u64,
+        rex_r: u8,
+        rex_x: u8,
+        rex_b: u8
+    ) -> |lp|::DecodedInsn
+        requires idx < end_lim, end_lim <= bytes.length
+        terminates?
+    {
         let op2: u8 = bytes[idx];
         let next_idx: u64 = idx + 1u64;
         transition {
@@ -305,38 +393,41 @@ requires start <= bytes.length, len <= bytes.length - start terminates? {
             op2 == 175u8 -> {
                 let m: ModRmResult = decode_modrm(bytes, next_idx, end_lim, rex_r, rex_x, rex_b, 8u8);
                 match m.ok && m.end_idx == end_lim {
-                    true -> match m.is_mem {
-                        false -> |lp|::decoded_pure(
-                            |lp|::mask_or(x86_gpr(m.reg), x86_gpr(m.rm_reg)),
-                            |lp|::mask_or(x86_gpr(m.reg), |lp|::mask_flags()),
-                            3u16
-                        ),
-                        _ -> |lp|::DecodedInsn {
-                            reads: |lp|::mask_or(x86_gpr(m.reg), m.reads),
-                            writes: |lp|::mask_or(x86_gpr(m.reg), |lp|::mask_flags()),
-                            mem: |lp|::mem_load(m.loc),
-                            latency: 4u16,
-                            is_barrier: false
-                        }
-                    },
+                    true ->
+                        match m.is_mem {
+                            false ->
+                                |lp|::decoded_pure(|lp|::mask_or(x86_gpr(m.reg), x86_gpr(m.rm_reg)), |lp|::mask_or(x86_gpr(m.reg), |lp|::mask_flags()), 3u16),
+                            _ ->
+                                |lp|::DecodedInsn {
+                                    reads: |lp|::mask_or(x86_gpr(m.reg), m.reads),
+                                    writes: |lp|::mask_or(x86_gpr(m.reg), |lp|::mask_flags()),
+                                    mem: |lp|::mem_load(m.loc),
+                                    latency: 4u16,
+                                    is_barrier: false
+                                }
+                        },
                     _ -> |lp|::decoded_barrier()
                 }
             },
             // `movzx` (`0xb6`, `0xb7`) and `movsx` (`0xbe`, `0xbf`)
             op2 == 182u8 || op2 == 183u8 || op2 == 190u8 || op2 == 191u8 -> {
-                let sz: u8 = match op2 == 182u8 || op2 == 190u8 { true -> 1u8, _ -> 2u8 };
+                let sz: u8 = match op2 == 182u8 || op2 == 190u8 {
+                    true -> 1u8,
+                    _ -> 2u8
+                };
                 let m: ModRmResult = decode_modrm(bytes, next_idx, end_lim, rex_r, rex_x, rex_b, sz);
                 match m.ok && m.end_idx == end_lim {
-                    true -> match m.is_mem {
-                        false -> |lp|::decoded_pure(x86_gpr(m.rm_reg), x86_gpr(m.reg), 1u16),
-                        _ -> |lp|::DecodedInsn {
-                            reads: m.reads,
-                            writes: x86_gpr(m.reg),
-                            mem: |lp|::mem_load(m.loc),
-                            latency: 4u16,
-                            is_barrier: false
-                        }
-                    },
+                    true ->
+                        match m.is_mem {
+                            false -> |lp|::decoded_pure(x86_gpr(m.rm_reg), x86_gpr(m.reg), 1u16),
+                            _ -> |lp|::DecodedInsn {
+                                    reads: m.reads,
+                                    writes: x86_gpr(m.reg),
+                                    mem: |lp|::mem_load(m.loc),
+                                    latency: 4u16,
+                                    is_barrier: false
+                                }
+                        },
                     _ -> |lp|::decoded_barrier()
                 }
             },
@@ -344,65 +435,109 @@ requires start <= bytes.length, len <= bytes.length - start terminates? {
         }
     }
 
-    machine dispatch_mov_lea(bytes: @[u8], idx: u64, end_lim: u64, op: u8, rex: u8, rex_r: u8, rex_x: u8, rex_b: u8) -> |lp|::DecodedInsn
-    requires end_lim <= bytes.length terminates? {
-        let sz: u8 = match (rex & 8u8) != 0u8 { true -> 8u8, _ -> 4u8 };
+    machine dispatch_mov_lea(
+        bytes: @[u8],
+        idx: u64,
+        end_lim: u64,
+        op: u8,
+        rex: u8,
+        rex_r: u8,
+        rex_x: u8,
+        rex_b: u8
+    ) -> |lp|::DecodedInsn
+        requires end_lim <= bytes.length
+        terminates?
+    {
+        let sz: u8 = match (rex & 8u8) != 0u8 {
+            true -> 8u8,
+            _ -> 4u8
+        };
         let m: ModRmResult = decode_modrm(bytes, idx, end_lim, rex_r, rex_x, rex_b, sz);
         transition m.ok && m.end_idx == end_lim {
-            true -> match {
-                op == 139u8 && !m.is_mem -> |lp|::decoded_pure(x86_gpr(m.rm_reg), x86_gpr(m.reg), 1u16),
-                op == 139u8 && m.is_mem -> |lp|::DecodedInsn {
-                    reads: m.reads,
-                    writes: x86_gpr(m.reg),
-                    mem: |lp|::mem_load(m.loc),
-                    latency: 4u16,
-                    is_barrier: false
+            true ->
+                match {
+                    op == 139u8 && !m.is_mem -> |lp|::decoded_pure(x86_gpr(m.rm_reg), x86_gpr(m.reg), 1u16),
+                    op == 139u8 && m.is_mem ->
+                        |lp|::DecodedInsn {
+                            reads: m.reads,
+                            writes: x86_gpr(m.reg),
+                            mem: |lp|::mem_load(m.loc),
+                            latency: 4u16,
+                            is_barrier: false
+                        },
+                    op == 137u8 && !m.is_mem -> |lp|::decoded_pure(x86_gpr(m.reg), x86_gpr(m.rm_reg), 1u16),
+                    op == 137u8 && m.is_mem ->
+                        |lp|::DecodedInsn {
+                            reads: |lp|::mask_or(m.reads, x86_gpr(m.reg)),
+                            writes: |lp|::mask_zero(),
+                            mem: |lp|::mem_store(m.loc),
+                            latency: 1u16,
+                            is_barrier: false
+                        },
+                    op == 141u8 && m.is_mem -> |lp|::decoded_pure(m.reads, x86_gpr(m.reg), 1u16),
+                    _ -> |lp|::decoded_barrier()
                 },
-                op == 137u8 && !m.is_mem -> |lp|::decoded_pure(x86_gpr(m.reg), x86_gpr(m.rm_reg), 1u16),
-                op == 137u8 && m.is_mem -> |lp|::DecodedInsn {
-                    reads: |lp|::mask_or(m.reads, x86_gpr(m.reg)),
-                    writes: |lp|::mask_zero(),
-                    mem: |lp|::mem_store(m.loc),
-                    latency: 1u16,
-                    is_barrier: false
-                },
-                op == 141u8 && m.is_mem -> |lp|::decoded_pure(m.reads, x86_gpr(m.reg), 1u16),
-                _ -> |lp|::decoded_barrier()
-            },
             _ -> |lp|::decoded_barrier()
         }
     }
 
-    machine dispatch_mov8(bytes: @[u8], idx: u64, end_lim: u64, op: u8, rex_r: u8, rex_x: u8, rex_b: u8) -> |lp|::DecodedInsn
-    requires end_lim <= bytes.length terminates? {
+    machine dispatch_mov8(
+        bytes: @[u8],
+        idx: u64,
+        end_lim: u64,
+        op: u8,
+        rex_r: u8,
+        rex_x: u8,
+        rex_b: u8
+    ) -> |lp|::DecodedInsn
+        requires end_lim <= bytes.length
+        terminates?
+    {
         let m: ModRmResult = decode_modrm(bytes, idx, end_lim, rex_r, rex_x, rex_b, 1u8);
         transition m.ok && m.end_idx == end_lim {
-            true -> match {
-                op == 138u8 && !m.is_mem -> |lp|::decoded_pure(x86_gpr(m.rm_reg), x86_gpr(m.reg), 1u16),
-                op == 138u8 && m.is_mem -> |lp|::DecodedInsn {
-                    reads: m.reads,
-                    writes: x86_gpr(m.reg),
-                    mem: |lp|::mem_load(m.loc),
-                    latency: 4u16,
-                    is_barrier: false
+            true ->
+                match {
+                    op == 138u8 && !m.is_mem -> |lp|::decoded_pure(x86_gpr(m.rm_reg), x86_gpr(m.reg), 1u16),
+                    op == 138u8 && m.is_mem ->
+                        |lp|::DecodedInsn {
+                            reads: m.reads,
+                            writes: x86_gpr(m.reg),
+                            mem: |lp|::mem_load(m.loc),
+                            latency: 4u16,
+                            is_barrier: false
+                        },
+                    op == 136u8 && !m.is_mem -> |lp|::decoded_pure(x86_gpr(m.reg), x86_gpr(m.rm_reg), 1u16),
+                    op == 136u8 && m.is_mem ->
+                        |lp|::DecodedInsn {
+                            reads: |lp|::mask_or(m.reads, x86_gpr(m.reg)),
+                            writes: |lp|::mask_zero(),
+                            mem: |lp|::mem_store(m.loc),
+                            latency: 1u16,
+                            is_barrier: false
+                        },
+                    _ -> |lp|::decoded_barrier()
                 },
-                op == 136u8 && !m.is_mem -> |lp|::decoded_pure(x86_gpr(m.reg), x86_gpr(m.rm_reg), 1u16),
-                op == 136u8 && m.is_mem -> |lp|::DecodedInsn {
-                    reads: |lp|::mask_or(m.reads, x86_gpr(m.reg)),
-                    writes: |lp|::mask_zero(),
-                    mem: |lp|::mem_store(m.loc),
-                    latency: 1u16,
-                    is_barrier: false
-                },
-                _ -> |lp|::decoded_barrier()
-            },
             _ -> |lp|::decoded_barrier()
         }
     }
 
-    machine dispatch_std_alu(bytes: @[u8], idx: u64, end_lim: u64, op: u8, rex: u8, rex_r: u8, rex_x: u8, rex_b: u8) -> |lp|::DecodedInsn
-    requires end_lim <= bytes.length terminates? {
-        let sz: u8 = match (rex & 8u8) != 0u8 { true -> 8u8, _ -> 4u8 };
+    machine dispatch_std_alu(
+        bytes: @[u8],
+        idx: u64,
+        end_lim: u64,
+        op: u8,
+        rex: u8,
+        rex_r: u8,
+        rex_x: u8,
+        rex_b: u8
+    ) -> |lp|::DecodedInsn
+        requires end_lim <= bytes.length
+        terminates?
+    {
+        let sz: u8 = match (rex & 8u8) != 0u8 {
+            true -> 8u8,
+            _ -> 4u8
+        };
         let m: ModRmResult = decode_modrm(bytes, idx, end_lim, rex_r, rex_x, rex_b, sz);
         transition m.ok && m.end_idx == end_lim {
             true -> {
@@ -442,9 +577,21 @@ requires start <= bytes.length, len <= bytes.length - start terminates? {
         }
     }
 
-    machine dispatch_imm_alu(bytes: @[u8], idx: u64, end_lim: u64, op: u8, rex_x: u8, rex_b: u8) -> |lp|::DecodedInsn
-    requires end_lim <= bytes.length terminates? {
-        let imm_len: u64 = match op == 129u8 { true -> 4u64, _ -> 1u64 };
+    machine dispatch_imm_alu(
+        bytes: @[u8],
+        idx: u64,
+        end_lim: u64,
+        op: u8,
+        rex_x: u8,
+        rex_b: u8
+    ) -> |lp|::DecodedInsn
+        requires end_lim <= bytes.length
+        terminates?
+    {
+        let imm_len: u64 = match op == 129u8 {
+            true -> 4u64,
+            _ -> 1u64
+        };
         let m: ModRmResult = decode_modrm(bytes, idx, end_lim, 0u8, rex_x, rex_b, 8u8);
         transition m.ok && !m.is_mem && m.end_idx <= end_lim && (end_lim - m.end_idx) == imm_len {
             true -> {
@@ -465,25 +612,36 @@ requires start <= bytes.length, len <= bytes.length - start terminates? {
         }
     }
 
-    machine dispatch_imul_imm(bytes: @[u8], idx: u64, end_lim: u64, op: u8, rex_r: u8, rex_x: u8, rex_b: u8) -> |lp|::DecodedInsn
-    requires end_lim <= bytes.length terminates? {
-        let imm_len: u64 = match op == 105u8 { true -> 4u64, _ -> 1u64 };
+    machine dispatch_imul_imm(
+        bytes: @[u8],
+        idx: u64,
+        end_lim: u64,
+        op: u8,
+        rex_r: u8,
+        rex_x: u8,
+        rex_b: u8
+    ) -> |lp|::DecodedInsn
+        requires end_lim <= bytes.length
+        terminates?
+    {
+        let imm_len: u64 = match op == 105u8 {
+            true -> 4u64,
+            _ -> 1u64
+        };
         let m: ModRmResult = decode_modrm(bytes, idx, end_lim, rex_r, rex_x, rex_b, 8u8);
         transition m.ok && m.end_idx <= end_lim && (end_lim - m.end_idx) == imm_len {
-            true -> match m.is_mem {
-                false -> |lp|::decoded_pure(
-                    x86_gpr(m.rm_reg),
-                    |lp|::mask_or(x86_gpr(m.reg), |lp|::mask_flags()),
-                    3u16
-                ),
-                _ -> |lp|::DecodedInsn {
-                    reads: m.reads,
-                    writes: |lp|::mask_or(x86_gpr(m.reg), |lp|::mask_flags()),
-                    mem: |lp|::mem_load(m.loc),
-                    latency: 4u16,
-                    is_barrier: false
-                }
-            },
+            true ->
+                match m.is_mem {
+                    false -> |lp|::decoded_pure(x86_gpr(m.rm_reg), |lp|::mask_or(x86_gpr(m.reg), |lp|::mask_flags()), 3u16),
+                    _ ->
+                        |lp|::DecodedInsn {
+                            reads: m.reads,
+                            writes: |lp|::mask_or(x86_gpr(m.reg), |lp|::mask_flags()),
+                            mem: |lp|::mem_load(m.loc),
+                            latency: 4u16,
+                            is_barrier: false
+                        }
+                },
             _ -> |lp|::decoded_barrier()
         }
     }
@@ -491,7 +649,13 @@ requires start <= bytes.length, len <= bytes.length - start terminates? {
 
 // --- Local Basic-Block Post-Alloc Latency List Scheduler ---
 
-machine mem_may_alias_across(a: |lp|::MemLoc, b: |lp|::MemLoc, modified_between: |lp|::RegMask) -> bool terminates? {
+machine mem_may_alias_across(
+    a: |lp|::MemLoc,
+    b: |lp|::MemLoc,
+    modified_between: |lp|::RegMask
+) -> bool
+    terminates?
+{
     transition a.kind == |lp|::LOC_BASE_OFFSET && b.kind == |lp|::LOC_BASE_OFFSET && a.base == b.base {
         true -> {
             let bmask: |lp|::RegMask = |lp|::gpr_or_sp(a.base as u32);
@@ -504,12 +668,28 @@ machine mem_may_alias_across(a: |lp|::MemLoc, b: |lp|::MemLoc, modified_between:
     }
 }
 
-machine max_u16(a: u16, b: u16) -> u16 terminates? {
-    match a >= b { true -> a, _ -> b }
+machine max_u16(
+    a: u16,
+    b: u16
+) -> u16
+    terminates?
+{
+    match a >= b {
+        true -> a,
+        _ -> b
+    }
 }
 
-machine max_u32(a: u32, b: u32) -> u32 terminates? {
-    match a >= b { true -> a, _ -> b }
+machine max_u32(
+    a: u32,
+    b: u32
+) -> u32
+    terminates?
+{
+    match a >= b {
+        true -> a,
+        _ -> b
+    }
 }
 
 // Schedule a straight-line pure region of `n` (`n <= 64`) decoded instructions.
@@ -520,7 +700,9 @@ public machine schedule_region(
     n: u64,
     order_out: @mutable [u64]
 ) -> bool
-requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length terminates? {
+    requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length
+    terminates?
+{
     transition n >= 3u64 {
         true -> run_sched(insns, n, order_out),
         _ -> false
@@ -531,7 +713,9 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
         n: u64,
         order_out: @mutable [u64]
     ) -> bool
-    requires n >= 3u64, n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length terminates? {
+        requires n >= 3u64, n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length
+        terminates?
+    {
         mutable edge_lat: [u16; 4096];
         mutable in_deg: [u64; 64];
         mutable height: [u32; 64];
@@ -544,25 +728,40 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
         is_reordered(order_out, n, 0u64)
     }
 
-    machine init_edges(edge_lat: @mutable [u16; 4096], i: u64, n: u64)
-    requires n <= MAX_SCHED_REGION terminates? {
+    machine init_edges(
+        edge_lat: @mutable [u16; 4096],
+        i: u64,
+        n: u64
+    )
+        requires n <= MAX_SCHED_REGION
+        terminates?
+    {
         transition i < n {
             true -> {
                 init_row(edge_lat, i, 0u64, n);
                 init_edges(edge_lat, i + 1u64, n)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine init_row(edge_lat: @mutable [u16; 4096], i: u64, j: u64, n: u64)
-    requires i < n, n <= MAX_SCHED_REGION terminates? {
+    machine init_row(
+        edge_lat: @mutable [u16; 4096],
+        i: u64,
+        j: u64,
+        n: u64
+    )
+        requires i < n, n <= MAX_SCHED_REGION
+        terminates?
+    {
         transition j < n {
             true -> {
                 edge_lat[i * 64u64 + j] = NO_EDGE;
                 init_row(edge_lat, i, j + 1u64, n)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -573,13 +772,16 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
         edge_lat: @mutable [u16; 4096],
         in_deg: @mutable [u64; 64]
     )
-    requires n <= MAX_SCHED_REGION, n <= insns.length terminates? {
+        requires n <= MAX_SCHED_REGION, n <= insns.length
+        terminates?
+    {
         transition i < n {
             true -> {
                 build_dag_j(insns, n, i, i + 1u64, insns[i], |lp|::mask_zero(), edge_lat, in_deg);
                 build_dag(insns, n, i + 1u64, edge_lat, in_deg)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -593,7 +795,9 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
         edge_lat: @mutable [u16; 4096],
         in_deg: @mutable [u64; 64]
     )
-    requires i < n, n <= MAX_SCHED_REGION, n <= insns.length terminates? {
+        requires i < n, n <= MAX_SCHED_REGION, n <= insns.length
+        terminates?
+    {
         transition j < n {
             true -> {
                 let b: |lp|::DecodedInsn = insns[j];
@@ -601,23 +805,37 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
                 let waw: bool = |lp|::mask_overlaps(a.writes, b.writes);
                 let war: bool = |lp|::mask_overlaps(a.reads, b.writes);
 
-                let mem_sl: bool = a.mem.kind == |lp|::MEM_STORE && b.mem.kind == |lp|::MEM_LOAD
-                    && mem_may_alias_across(a.mem.loc, b.mem.loc, modified_between);
-                let mem_ls: bool = a.mem.kind == |lp|::MEM_LOAD && b.mem.kind == |lp|::MEM_STORE
-                    && mem_may_alias_across(a.mem.loc, b.mem.loc, modified_between);
-                let mem_ss: bool = a.mem.kind == |lp|::MEM_STORE && b.mem.kind == |lp|::MEM_STORE
-                    && mem_may_alias_across(a.mem.loc, b.mem.loc, modified_between);
+                let mem_sl: bool = a.mem.kind == |lp|::MEM_STORE && b.mem.kind == |lp|::MEM_LOAD && mem_may_alias_across(a.mem.loc, b.mem.loc, modified_between);
+                let mem_ls: bool = a.mem.kind == |lp|::MEM_LOAD && b.mem.kind == |lp|::MEM_STORE && mem_may_alias_across(a.mem.loc, b.mem.loc, modified_between);
+                let mem_ss: bool = a.mem.kind == |lp|::MEM_STORE && b.mem.kind == |lp|::MEM_STORE && mem_may_alias_across(
+                    a.mem.loc,
+                    b.mem.loc,
+                    modified_between
+                );
 
                 let has_dep: bool = raw || waw || war || mem_sl || mem_ls || mem_ss;
-                let lat0: u16 = match raw { true -> a.latency, _ -> 0u16 };
-                let lat1: u16 = match waw { true -> max_u16(lat0, 1u16), _ -> lat0 };
-                let lat2: u16 = match mem_sl { true -> max_u16(lat1, 4u16), _ -> lat1 };
-                let lat3: u16 = match mem_ss { true -> max_u16(lat2, 1u16), _ -> lat2 };
+                let lat0: u16 = match raw {
+                    true -> a.latency,
+                    _ -> 0u16
+                };
+                let lat1: u16 = match waw {
+                    true -> max_u16(lat0, 1u16),
+                    _ -> lat0
+                };
+                let lat2: u16 = match mem_sl {
+                    true -> max_u16(lat1, 4u16),
+                    _ -> lat1
+                };
+                let lat3: u16 = match mem_ss {
+                    true -> max_u16(lat2, 1u16),
+                    _ -> lat2
+                };
 
                 record_edge(has_dep, i, j, lat3, edge_lat, in_deg);
                 build_dag_j(insns, n, i, j + 1u64, a, |lp|::mask_or(modified_between, b.writes), edge_lat, in_deg)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -629,14 +847,20 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
         edge_lat: @mutable [u16; 4096],
         in_deg: @mutable [u64; 64]
     )
-    requires i < MAX_SCHED_REGION, j < MAX_SCHED_REGION terminates? {
+        requires i < MAX_SCHED_REGION, j < MAX_SCHED_REGION
+        terminates?
+    {
         transition has_dep {
             true -> {
                 edge_lat[i * 64u64 + j] = lat;
                 let cur: u64 = in_deg[j];
-                in_deg[j] = match cur < 64u64 { true -> cur + 1u64, _ -> 64u64 };
+                in_deg[j] = match cur < 64u64 {
+                    true -> cur + 1u64,
+                    _ -> 64u64
+                };
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -647,7 +871,9 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
         edge_lat: @[u16; 4096],
         height: @mutable [u32; 64]
     )
-    requires n <= MAX_SCHED_REGION, n <= insns.length, rem <= n terminates? {
+        requires n <= MAX_SCHED_REGION, n <= insns.length, rem <= n
+        terminates?
+    {
         transition rem > 0u64 {
             true -> {
                 let i: u64 = rem - 1u64;
@@ -656,7 +882,8 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
                 height[i] = h;
                 compute_heights(insns, n, i, edge_lat, height)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -668,7 +895,9 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
         edge_lat: @[u16; 4096],
         height: @[u32; 64]
     ) -> u32
-    requires i < n, n <= MAX_SCHED_REGION terminates? {
+        requires i < n, n <= MAX_SCHED_REGION
+        terminates?
+    {
         transition j < n {
             true -> {
                 let w: u16 = edge_lat[i * 64u64 + j];
@@ -693,10 +922,13 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
         scheduled: @mutable [u8; 64],
         order_out: @mutable [u64]
     )
-    requires n <= MAX_SCHED_REGION, n <= order_out.length terminates? {
+        requires n <= MAX_SCHED_REGION, n <= order_out.length
+        terminates?
+    {
         transition step_idx < n {
             true -> step_emit(n, step_idx, cycle, edge_lat, in_deg, height, earliest, scheduled, order_out),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -711,18 +943,24 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
         scheduled: @mutable [u8; 64],
         order_out: @mutable [u64]
     )
-    requires step_idx < n, n <= MAX_SCHED_REGION, n <= order_out.length terminates? {
+        requires step_idx < n, n <= MAX_SCHED_REGION, n <= order_out.length
+        terminates?
+    {
         let chosen: u64 = pick_best(n, 0u64, cycle, in_deg, height, earliest, scheduled, n, 4294967295u32, 0u32);
         transition chosen < n {
             true -> {
                 scheduled[chosen] = 1u8;
                 order_out[step_idx] = chosen;
                 let issue: u32 = max_u32(cycle, earliest[chosen]);
-                let next_cycle: u32 = match issue < 1000000u32 { true -> issue + 1u32, _ -> issue };
+                let next_cycle: u32 = match issue < 1000000u32 {
+                    true -> issue + 1u32,
+                    _ -> issue
+                };
                 release_succs(chosen, 0u64, n, issue, edge_lat, in_deg, earliest);
                 emit_list(n, step_idx + 1u64, next_cycle, edge_lat, in_deg, height, earliest, scheduled, order_out)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -738,7 +976,9 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
         best_stall: u32,
         best_height: u32
     ) -> u64
-    requires n <= MAX_SCHED_REGION terminates? {
+        requires n <= MAX_SCHED_REGION
+        terminates?
+    {
         transition node < n {
             true -> {
                 let ready: bool = scheduled[node] == 0u8 && in_deg[node] == 0u64;
@@ -747,14 +987,19 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
                     _ -> 0u32
                 };
                 let h: u32 = height[node];
-                let better: bool = ready && (
-                    best_node >= n
-                    || stall < best_stall
-                    || (stall == best_stall && h > best_height)
-                );
-                let nb: u64 = match better { true -> node, _ -> best_node };
-                let ns: u32 = match better { true -> stall, _ -> best_stall };
-                let nh: u32 = match better { true -> h, _ -> best_height };
+                let better: bool = ready && (best_node >= n || stall < best_stall || (stall == best_stall && h > best_height));
+                let nb: u64 = match better {
+                    true -> node,
+                    _ -> best_node
+                };
+                let ns: u32 = match better {
+                    true -> stall,
+                    _ -> best_stall
+                };
+                let nh: u32 = match better {
+                    true -> h,
+                    _ -> best_height
+                };
                 pick_best(n, node + 1u64, cycle, in_deg, height, earliest, scheduled, nb, ns, nh)
             },
             _ -> best_node
@@ -770,14 +1015,17 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
         in_deg: @mutable [u64; 64],
         earliest: @mutable [u32; 64]
     )
-    requires chosen < n, n <= MAX_SCHED_REGION terminates? {
+        requires chosen < n, n <= MAX_SCHED_REGION
+        terminates?
+    {
         transition j < n {
             true -> {
                 let w: u16 = edge_lat[chosen * 64u64 + j];
                 update_one(w != NO_EDGE, j, issue, w, in_deg, earliest);
                 release_succs(chosen, j + 1u64, n, issue, edge_lat, in_deg, earliest)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -789,7 +1037,9 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
         in_deg: @mutable [u64; 64],
         earliest: @mutable [u32; 64]
     )
-    requires j < MAX_SCHED_REGION terminates? {
+        requires j < MAX_SCHED_REGION
+        terminates?
+    {
         transition has_edge {
             true -> {
                 let ready_at: u32 = match issue <= 1000000u32 && w <= 1000u16 {
@@ -798,22 +1048,38 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
                 };
                 earliest[j] = max_u32(earliest[j], ready_at);
                 let d: u64 = in_deg[j];
-                in_deg[j] = match d > 0u64 { true -> d - 1u64, _ -> 0u64 };
+                in_deg[j] = match d > 0u64 {
+                    true -> d - 1u64,
+                    _ -> 0u64
+                };
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine is_reordered(order_out: @[u64], n: u64, i: u64) -> bool
-    requires n <= order_out.length terminates? {
+    machine is_reordered(
+        order_out: @[u64],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= order_out.length
+        terminates?
+    {
         transition i < n {
             true -> check_ord(order_out, n, i),
             _ -> false
         }
     }
 
-    machine check_ord(order_out: @[u64], n: u64, i: u64) -> bool
-    requires i < n, n <= order_out.length terminates? {
+    machine check_ord(
+        order_out: @[u64],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i < n, n <= order_out.length
+        terminates?
+    {
         transition order_out[i] != i {
             true -> true,
             _ -> is_reordered(order_out, n, i + 1u64)
@@ -821,190 +1087,16 @@ requires n <= MAX_SCHED_REGION, n <= insns.length, n <= order_out.length termina
     }
 }
 
-// --- Combined AArch64 Region Driver (Pass 1 ldp/stp + post-index, Pass 2 scheduler) ---
-
-data CollectRes [copy] {
-    cursor: u64;
-    count: u64;
-}
-
-public machine optimize_a64_region_words(words: @mutable [u32], valid: @mutable [u8], len: u64) -> bool
-requires len <= words.length, len <= valid.length terminates? {
-    let c1: bool = |lp|::optimize_aarch64_region(words, valid, len);
-    sched_loop(words, valid, len, 0u64, c1)
-
-    machine sched_loop(words: @mutable [u32], valid: @mutable [u8], len: u64, sub_start: u64, changed: bool) -> bool
-    requires len <= words.length, len <= valid.length terminates? {
-        transition sub_start < len {
-            true -> step_sub(words, valid, len, sub_start, changed),
-            _ -> changed
-        }
-    }
-
-    machine step_sub(words: @mutable [u32], valid: @mutable [u8], len: u64, sub_start: u64, changed: bool) -> bool
-    requires sub_start < len, len <= words.length, len <= valid.length terminates? {
-        let first_barrier: bool = valid[sub_start] != 0u8 && |lp|::decode_aarch64(words[sub_start]).is_barrier;
-        transition first_barrier {
-            true -> sched_loop(words, valid, len, sub_start + 1u64, changed),
-            _ -> collect_and_sched(words, valid, len, sub_start, changed)
-        }
-    }
-
-    machine collect_and_sched(words: @mutable [u32], valid: @mutable [u8], len: u64, sub_start: u64, changed: bool) -> bool
-    requires sub_start < len, len <= words.length, len <= valid.length terminates? {
-        mutable active_idx: [u64; 64];
-        mutable decoded: [|lp|::DecodedInsn; 64];
-        mutable order: [u64; 64];
-        mutable snap_w: [u32; 64];
-        mutable snap_v: [u8; 64];
-        let res: CollectRes = collect_active(words, valid, len, sub_start, 0u64, @mutable active_idx, @mutable decoded);
-        let did_sched: bool = match res.count >= 3u64 && res.count <= MAX_SCHED_REGION {
-            true -> try_apply(words, valid, len, res.count, @active_idx, @decoded, @mutable order, @mutable snap_w, @mutable snap_v),
-            _ -> false
-        };
-        let next_start: u64 = match res.cursor == sub_start { true -> sub_start + 1u64, _ -> res.cursor };
-        sched_loop(words, valid, len, next_start, changed || did_sched)
-    }
-
-    machine collect_active(
-        words: @[u32],
-        valid: @[u8],
-        len: u64,
-        cursor: u64,
-        count: u64,
-        active_idx: @mutable [u64; 64],
-        decoded: @mutable [|lp|::DecodedInsn; 64]
-    ) -> CollectRes
-    requires len <= words.length, len <= valid.length, count <= MAX_SCHED_REGION terminates? {
-        transition cursor < len && count < MAX_SCHED_REGION {
-            true -> step_collect(words, valid, len, cursor, count, active_idx, decoded),
-            _ -> CollectRes { cursor: cursor, count: count }
-        }
-    }
-
-    machine step_collect(
-        words: @[u32],
-        valid: @[u8],
-        len: u64,
-        cursor: u64,
-        count: u64,
-        active_idx: @mutable [u64; 64],
-        decoded: @mutable [|lp|::DecodedInsn; 64]
-    ) -> CollectRes
-    requires cursor < len, len <= words.length, len <= valid.length, count < MAX_SCHED_REGION terminates? {
-        transition valid[cursor] == 0u8 {
-            true -> collect_active(words, valid, len, cursor + 1u64, count, active_idx, decoded),
-            _ -> push_collect(words, valid, len, cursor, count, active_idx, decoded, |lp|::decode_aarch64(words[cursor]))
-        }
-    }
-
-    machine push_collect(
-        words: @[u32],
-        valid: @[u8],
-        len: u64,
-        cursor: u64,
-        count: u64,
-        active_idx: @mutable [u64; 64],
-        decoded: @mutable [|lp|::DecodedInsn; 64],
-        d: |lp|::DecodedInsn
-    ) -> CollectRes
-    requires cursor < len, len <= words.length, len <= valid.length, count < MAX_SCHED_REGION terminates? {
-        transition d.is_barrier {
-            true -> CollectRes { cursor: cursor, count: count },
-            _ -> {
-                active_idx[count] = cursor;
-                decoded[count] = d;
-                collect_active(words, valid, len, cursor + 1u64, count + 1u64, active_idx, decoded)
-            }
-        }
-    }
-
-    machine try_apply(
-        words: @mutable [u32],
-        valid: @mutable [u8],
-        len: u64,
-        count: u64,
-        active_idx: @[u64; 64],
-        decoded: @[|lp|::DecodedInsn; 64],
-        order: @mutable [u64; 64],
-        snap_w: @mutable [u32; 64],
-        snap_v: @mutable [u8; 64]
-    ) -> bool
-    requires len <= words.length, len <= valid.length, count >= 3u64, count <= MAX_SCHED_REGION terminates? {
-        let reordered: bool = schedule_region(@decoded[0u64..count], count, @mutable order[0u64..count]);
-        transition reordered {
-            true -> {
-                snapshot(words, valid, len, active_idx, snap_w, snap_v, 0u64, count);
-                scatter(words, valid, len, active_idx, order, snap_w, snap_v, 0u64, count);
-                true
-            },
-            _ -> false
-        }
-    }
-
-    machine snapshot(
-        words: @[u32],
-        valid: @[u8],
-        len: u64,
-        active_idx: @[u64; 64],
-        snap_w: @mutable [u32; 64],
-        snap_v: @mutable [u8; 64],
-        k: u64,
-        count: u64
-    )
-    requires len <= words.length, len <= valid.length, count <= MAX_SCHED_REGION terminates? {
-        transition k < count {
-            true -> {
-                let slot: u64 = active_idx[k];
-                snap_w[k] = match slot < len { true -> words[slot], _ -> 0u32 };
-                snap_v[k] = match slot < len { true -> valid[slot], _ -> 0u8 };
-                snapshot(words, valid, len, active_idx, snap_w, snap_v, k + 1u64, count)
-            },
-            _ -> {}
-        }
-    }
-
-    machine scatter(
-        words: @mutable [u32],
-        valid: @mutable [u8],
-        len: u64,
-        active_idx: @[u64; 64],
-        order: @[u64; 64],
-        snap_w: @[u32; 64],
-        snap_v: @[u8; 64],
-        k: u64,
-        count: u64
-    )
-    requires len <= words.length, len <= valid.length, count <= MAX_SCHED_REGION terminates? {
-        transition k < count {
-            true -> {
-                let slot: u64 = active_idx[k];
-                let src: u64 = order[k];
-                write_one(words, valid, len, slot, src, snap_w, snap_v);
-                scatter(words, valid, len, active_idx, order, snap_w, snap_v, k + 1u64, count)
-            },
-            _ -> {}
-        }
-    }
-
-    machine write_one(
-        words: @mutable [u32],
-        valid: @mutable [u8],
-        len: u64,
-        slot: u64,
-        src: u64,
-        snap_w: @[u32; 64],
-        snap_v: @[u8; 64]
-    )
-    requires len <= words.length, len <= valid.length terminates? {
-        transition slot < len && src < MAX_SCHED_REGION {
-            true -> {
-                words[slot] = snap_w[src];
-                valid[slot] = snap_v[src];
-            },
-            _ -> {}
-        }
-    }
+// Preserve source order on wide out-of-order AArch64 after memory folding.
+public machine optimize_a64_region_words(
+    words: @mutable [u32],
+    valid: @mutable [u8],
+    len: u64
+) -> bool
+    requires len <= words.length, len <= valid.length
+    terminates?
+{
+    |lp|::optimize_aarch64_region(words, valid, len)
 }
 
 // --- AArch64 OutputBuffer Block Driver ---
@@ -1030,13 +1122,12 @@ public machine optimize_a64_block_in_buffer(
     out: @mutable |obuf|::OutputBuffer,
     blk_start: u64,
     fixup_start: u64
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let blk_end: u64 = out.len;
     let fix_end: u64 = out.fixup_count;
-    transition blk_start <= blk_end && blk_end <= |obuf|::OUT_BUF_CAP
-        && ((blk_end - blk_start) & 3u64) == 0u64
-        && fixup_start <= fix_end && fix_end <= |obuf|::OUT_MAX_FIXUPS
-    {
+    transition blk_start <= blk_end && blk_end <= |obuf|::OUT_BUF_CAP && ((blk_end - blk_start) & 3u64) == 0u64 && fixup_start <= fix_end && fix_end <= |obuf|::OUT_MAX_FIXUPS {
         true -> run_blk(out, blk_start, blk_end, fixup_start, fix_end),
         _ -> false
     }
@@ -1048,7 +1139,9 @@ public machine optimize_a64_block_in_buffer(
         fixup_start: u64,
         fix_end: u64
     ) -> bool
-    requires blk_start <= blk_end, blk_end <= |obuf|::OUT_BUF_CAP, fixup_start <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS terminates? {
+        requires blk_start <= blk_end, blk_end <= |obuf|::OUT_BUF_CAP, fixup_start <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS
+        terminates?
+    {
         mutable ctx: BlkOptCtx;
         ctx.rpos = blk_start;
         ctx.wpos = blk_start;
@@ -1065,7 +1158,9 @@ public machine optimize_a64_block_in_buffer(
         pos: u64,
         f: u64
     ) -> bool
-    requires fix_end <= |obuf|::OUT_MAX_FIXUPS terminates? {
+        requires fix_end <= |obuf|::OUT_MAX_FIXUPS
+        terminates?
+    {
         transition f < fix_end {
             true -> check_fix(out, fix_end, pos, f),
             _ -> false
@@ -1078,7 +1173,9 @@ public machine optimize_a64_block_in_buffer(
         pos: u64,
         f: u64
     ) -> bool
-    requires f < fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS terminates? {
+        requires f < fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS
+        terminates?
+    {
         transition (out.fixups[f].patch_pos as u64) == pos {
             true -> true,
             _ -> has_fixup_at(out, fix_end, pos, f + 1u64)
@@ -1092,13 +1189,16 @@ public machine optimize_a64_block_in_buffer(
         new_pos: u64,
         f: u64
     )
-    requires fix_end <= |obuf|::OUT_MAX_FIXUPS, new_pos <= |obuf|::OUT_BUF_CAP terminates? {
+        requires fix_end <= |obuf|::OUT_MAX_FIXUPS, new_pos <= |obuf|::OUT_BUF_CAP
+        terminates?
+    {
         transition f < fix_end {
             true -> {
                 update_fix(out, f, old_pos, new_pos);
                 shift_fixups_at(out, fix_end, old_pos, new_pos, f + 1u64)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -1108,15 +1208,25 @@ public machine optimize_a64_block_in_buffer(
         old_pos: u64,
         new_pos: u64
     )
-    requires f < |obuf|::OUT_MAX_FIXUPS, new_pos <= |obuf|::OUT_BUF_CAP terminates? {
+        requires f < |obuf|::OUT_MAX_FIXUPS, new_pos <= |obuf|::OUT_BUF_CAP
+        terminates?
+    {
         transition (out.fixups[f].patch_pos as u64) == old_pos {
-            true -> { out.fixups[f].patch_pos = new_pos as u32; },
-            _ -> {}
+            true -> {
+                out.fixups[f].patch_pos = new_pos as u32;
+            },
+            _ -> {
+            }
         }
     }
 
-    machine walk_segments(out: @mutable |obuf|::OutputBuffer, ctx: @mutable BlkOptCtx) -> bool
-    requires ctx.wpos <= ctx.rpos, ctx.rpos <= ctx.blk_end, ctx.blk_end <= |obuf|::OUT_BUF_CAP, ctx.fixup_start <= ctx.fix_end, ctx.fix_end <= |obuf|::OUT_MAX_FIXUPS terminates? {
+    machine walk_segments(
+        out: @mutable |obuf|::OutputBuffer,
+        ctx: @mutable BlkOptCtx
+    ) -> bool
+        requires ctx.wpos <= ctx.rpos, ctx.rpos <= ctx.blk_end, ctx.blk_end <= |obuf|::OUT_BUF_CAP, ctx.fixup_start <= ctx.fix_end, ctx.fix_end <= |obuf|::OUT_MAX_FIXUPS
+        terminates?
+    {
         transition ctx.rpos + 4u64 <= ctx.blk_end {
             true -> step_seg(out, ctx),
             _ -> {
@@ -1126,8 +1236,13 @@ public machine optimize_a64_block_in_buffer(
         }
     }
 
-    machine step_seg(out: @mutable |obuf|::OutputBuffer, ctx: @mutable BlkOptCtx) -> bool
-    requires ctx.wpos <= ctx.rpos, ctx.rpos <= ctx.blk_end, ctx.blk_end <= |obuf|::OUT_BUF_CAP, ctx.rpos + 4u64 <= ctx.blk_end, ctx.fixup_start <= ctx.fix_end, ctx.fix_end <= |obuf|::OUT_MAX_FIXUPS terminates? {
+    machine step_seg(
+        out: @mutable |obuf|::OutputBuffer,
+        ctx: @mutable BlkOptCtx
+    ) -> bool
+        requires ctx.wpos <= ctx.rpos, ctx.rpos <= ctx.blk_end, ctx.blk_end <= |obuf|::OUT_BUF_CAP, ctx.rpos + 4u64 <= ctx.blk_end, ctx.fixup_start <= ctx.fix_end, ctx.fix_end <= |obuf|::OUT_MAX_FIXUPS
+        terminates?
+    {
         let rpos: u64 = ctx.rpos;
         let wpos: u64 = ctx.wpos;
         let fix_start: u64 = ctx.fixup_start;
@@ -1145,8 +1260,13 @@ public machine optimize_a64_block_in_buffer(
         }
     }
 
-    machine run_seg(out: @mutable |obuf|::OutputBuffer, ctx: @mutable BlkOptCtx) -> bool
-    requires ctx.wpos <= ctx.rpos, ctx.rpos <= ctx.blk_end, ctx.blk_end <= |obuf|::OUT_BUF_CAP, ctx.rpos + 4u64 <= ctx.blk_end, ctx.fixup_start <= ctx.fix_end, ctx.fix_end <= |obuf|::OUT_MAX_FIXUPS terminates? {
+    machine run_seg(
+        out: @mutable |obuf|::OutputBuffer,
+        ctx: @mutable BlkOptCtx
+    ) -> bool
+        requires ctx.wpos <= ctx.rpos, ctx.rpos <= ctx.blk_end, ctx.blk_end <= |obuf|::OUT_BUF_CAP, ctx.rpos + 4u64 <= ctx.blk_end, ctx.fixup_start <= ctx.fix_end, ctx.fix_end <= |obuf|::OUT_MAX_FIXUPS
+        terminates?
+    {
         let rpos: u64 = ctx.rpos;
         let count: u64 = load_seg(out, ctx, rpos, 0u64);
         transition count <= MAX_BLK_CHUNK && count * 4u64 <= ctx.blk_end - rpos {
@@ -1155,8 +1275,14 @@ public machine optimize_a64_block_in_buffer(
         }
     }
 
-    machine commit_seg(out: @mutable |obuf|::OutputBuffer, ctx: @mutable BlkOptCtx, count: u64) -> bool
-    requires ctx.wpos <= ctx.rpos, ctx.rpos <= ctx.blk_end, ctx.blk_end <= |obuf|::OUT_BUF_CAP, count <= MAX_BLK_CHUNK, count * 4u64 <= ctx.blk_end - ctx.rpos, ctx.fixup_start <= ctx.fix_end, ctx.fix_end <= |obuf|::OUT_MAX_FIXUPS terminates? {
+    machine commit_seg(
+        out: @mutable |obuf|::OutputBuffer,
+        ctx: @mutable BlkOptCtx,
+        count: u64
+    ) -> bool
+        requires ctx.wpos <= ctx.rpos, ctx.rpos <= ctx.blk_end, ctx.blk_end <= |obuf|::OUT_BUF_CAP, count <= MAX_BLK_CHUNK, count * 4u64 <= ctx.blk_end - ctx.rpos, ctx.fixup_start <= ctx.fix_end, ctx.fix_end <= |obuf|::OUT_MAX_FIXUPS
+        terminates?
+    {
         let c: bool = match count >= 2u64 {
             true -> optimize_a64_region_words(@mutable ctx.chunk_w[0u64..count], @mutable ctx.chunk_v[0u64..count], count),
             _ -> false
@@ -1180,7 +1306,9 @@ public machine optimize_a64_block_in_buffer(
         pos: u64,
         count: u64
     ) -> u64
-    requires pos <= ctx.blk_end, ctx.blk_end <= |obuf|::OUT_BUF_CAP, ctx.fixup_start <= ctx.fix_end, ctx.fix_end <= |obuf|::OUT_MAX_FIXUPS, count <= MAX_BLK_CHUNK terminates? {
+        requires pos <= ctx.blk_end, ctx.blk_end <= |obuf|::OUT_BUF_CAP, ctx.fixup_start <= ctx.fix_end, ctx.fix_end <= |obuf|::OUT_MAX_FIXUPS, count <= MAX_BLK_CHUNK
+        terminates?
+    {
         transition pos + 4u64 <= ctx.blk_end && count < MAX_BLK_CHUNK {
             true -> step_load(out, ctx, pos, count),
             _ -> count
@@ -1193,7 +1321,9 @@ public machine optimize_a64_block_in_buffer(
         pos: u64,
         count: u64
     ) -> u64
-    requires pos <= ctx.blk_end, ctx.blk_end <= |obuf|::OUT_BUF_CAP, pos + 4u64 <= ctx.blk_end, ctx.fixup_start <= ctx.fix_end, ctx.fix_end <= |obuf|::OUT_MAX_FIXUPS, count < MAX_BLK_CHUNK terminates? {
+        requires pos <= ctx.blk_end, ctx.blk_end <= |obuf|::OUT_BUF_CAP, pos + 4u64 <= ctx.blk_end, ctx.fixup_start <= ctx.fix_end, ctx.fix_end <= |obuf|::OUT_MAX_FIXUPS, count < MAX_BLK_CHUNK
+        terminates?
+    {
         transition has_fixup_at(out, ctx.fix_end, pos, ctx.fixup_start) {
             true -> count,
             _ -> {
@@ -1211,7 +1341,9 @@ public machine optimize_a64_block_in_buffer(
         k: u64,
         count: u64
     ) -> u64
-    requires count <= MAX_BLK_CHUNK, wpos <= |obuf|::OUT_BUF_CAP terminates? {
+        requires count <= MAX_BLK_CHUNK, wpos <= |obuf|::OUT_BUF_CAP
+        terminates?
+    {
         transition k < count && wpos + 4u64 <= |obuf|::OUT_BUF_CAP {
             true -> step_write(out, ctx, wpos, k, count),
             _ -> wpos
@@ -1225,7 +1357,9 @@ public machine optimize_a64_block_in_buffer(
         k: u64,
         count: u64
     ) -> u64
-    requires k < count, count <= MAX_BLK_CHUNK, wpos <= |obuf|::OUT_BUF_CAP, wpos + 4u64 <= |obuf|::OUT_BUF_CAP terminates? {
+        requires k < count, count <= MAX_BLK_CHUNK, wpos <= |obuf|::OUT_BUF_CAP, wpos + 4u64 <= |obuf|::OUT_BUF_CAP
+        terminates?
+    {
         transition ctx.chunk_v[k] != 0u8 {
             true -> {
                 |lp|::write_u32_le(@mutable out.bytes[..], wpos, ctx.chunk_w[k]);
@@ -1248,7 +1382,9 @@ public machine optimize_x64_region_spans(
     count: u64,
     tmp: @mutable [u8]
 ) -> bool
-requires count <= starts.length, count <= lens.length, bytes.length <= tmp.length terminates? {
+    requires count <= starts.length, count <= lens.length, bytes.length <= tmp.length
+    terminates?
+{
     sched_x64(bytes, starts, lens, count, tmp, 0u64, false)
 
     machine sched_x64(
@@ -1260,7 +1396,9 @@ requires count <= starts.length, count <= lens.length, bytes.length <= tmp.lengt
         sub_start: u64,
         changed: bool
     ) -> bool
-    requires count <= starts.length, count <= lens.length, bytes.length <= tmp.length terminates? {
+        requires count <= starts.length, count <= lens.length, bytes.length <= tmp.length
+        terminates?
+    {
         transition sub_start < count {
             true -> step_x64(bytes, starts, lens, count, tmp, sub_start, changed),
             _ -> changed
@@ -1276,15 +1414,28 @@ requires count <= starts.length, count <= lens.length, bytes.length <= tmp.lengt
         sub_start: u64,
         changed: bool
     ) -> bool
-    requires sub_start < count, count <= starts.length, count <= lens.length, bytes.length <= tmp.length terminates? {
+        requires sub_start < count, count <= starts.length, count <= lens.length, bytes.length <= tmp.length
+        terminates?
+    {
         mutable decoded: [|lp|::DecodedInsn; 64];
         mutable order: [u64; 64];
         let n: u64 = collect_x64(bytes, starts, lens, count, sub_start, 0u64, @mutable decoded);
-        let did: bool = match n >= 3u64 && n <= MAX_SCHED_REGION && n <= count - sub_start {
-            true -> apply_x64(bytes, starts, lens, count, tmp, sub_start, n, @decoded, @mutable order),
+        let active: u64 = match n > 0u64 && n <= MAX_SCHED_REGION && |lp|::mask_overlaps(decoded[n - 1u64].writes, |lp|::mask_flags()) {
+            true -> n - 1u64,
+            _ -> n
+        };
+        let did: bool = match active >= 3u64 && active <= MAX_SCHED_REGION && active <= count - sub_start {
+            true -> apply_x64(bytes, starts, lens, count, tmp, sub_start, active, @decoded, @mutable order),
             _ -> false
         };
-        let next_start: u64 = match n == 0u64 { true -> sub_start + 1u64, _ -> match n <= count - sub_start { true -> sub_start + n, _ -> count } };
+        let next_start: u64 = match n == 0u64 {
+            true -> sub_start + 1u64,
+            _ ->
+                match n <= count - sub_start {
+                    true -> sub_start + n,
+                    _ -> count
+                }
+        };
         sched_x64(bytes, starts, lens, count, tmp, next_start, changed || did)
     }
 
@@ -1297,7 +1448,9 @@ requires count <= starts.length, count <= lens.length, bytes.length <= tmp.lengt
         k: u64,
         decoded: @mutable [|lp|::DecodedInsn; 64]
     ) -> u64
-    requires base <= count, count <= starts.length, count <= lens.length, k <= MAX_SCHED_REGION terminates? {
+        requires base <= count, count <= starts.length, count <= lens.length, k <= MAX_SCHED_REGION
+        terminates?
+    {
         transition k < count - base && k < MAX_SCHED_REGION {
             true -> step_collect_x64(bytes, starts, lens, count, base, k, decoded),
             _ -> k
@@ -1313,7 +1466,9 @@ requires count <= starts.length, count <= lens.length, bytes.length <= tmp.lengt
         k: u64,
         decoded: @mutable [|lp|::DecodedInsn; 64]
     ) -> u64
-    requires base <= count, k < count - base, count <= starts.length, count <= lens.length, k < MAX_SCHED_REGION terminates? {
+        requires base <= count, k < count - base, count <= starts.length, count <= lens.length, k < MAX_SCHED_REGION
+        terminates?
+    {
         let s: u64 = starts[base + k];
         let l: u64 = lens[base + k];
         transition s <= bytes.length && l <= bytes.length - s {
@@ -1332,7 +1487,9 @@ requires count <= starts.length, count <= lens.length, bytes.length <= tmp.lengt
         decoded: @mutable [|lp|::DecodedInsn; 64],
         d: |lp|::DecodedInsn
     ) -> u64
-    requires base <= count, k < count - base, count <= starts.length, count <= lens.length, k < MAX_SCHED_REGION terminates? {
+        requires base <= count, k < count - base, count <= starts.length, count <= lens.length, k < MAX_SCHED_REGION
+        terminates?
+    {
         transition d.is_barrier {
             true -> k,
             _ -> {
@@ -1353,7 +1510,9 @@ requires count <= starts.length, count <= lens.length, bytes.length <= tmp.lengt
         decoded: @[|lp|::DecodedInsn; 64],
         order: @mutable [u64; 64]
     ) -> bool
-    requires base < count, n <= count - base, count <= starts.length, count <= lens.length, bytes.length <= tmp.length, n >= 3u64, n <= MAX_SCHED_REGION terminates? {
+        requires base < count, n <= count - base, count <= starts.length, count <= lens.length, bytes.length <= tmp.length, n >= 3u64, n <= MAX_SCHED_REGION
+        terminates?
+    {
         let reordered: bool = schedule_region(@decoded[0u64..n], n, @mutable order[0u64..n]);
         transition reordered && base <= starts.length && n <= starts.length - base && base <= lens.length && n <= lens.length - base {
             true -> {
@@ -1377,7 +1536,9 @@ requires count <= starts.length, count <= lens.length, bytes.length <= tmp.lengt
         k: u64,
         dst_off: u64
     ) -> u64
-    requires n <= MAX_SCHED_REGION, base <= starts.length, n <= starts.length - base, base <= lens.length, n <= lens.length - base, bytes.length <= tmp.length terminates? {
+        requires n <= MAX_SCHED_REGION, base <= starts.length, n <= starts.length - base, base <= lens.length, n <= lens.length - base, bytes.length <= tmp.length
+        terminates?
+    {
         transition k < n {
             true -> step_pack(bytes, starts, lens, base, n, order, tmp, k, dst_off),
             _ -> dst_off
@@ -1395,7 +1556,9 @@ requires count <= starts.length, count <= lens.length, bytes.length <= tmp.lengt
         k: u64,
         dst_off: u64
     ) -> u64
-    requires k < n, n <= MAX_SCHED_REGION, base <= starts.length, n <= starts.length - base, base <= lens.length, n <= lens.length - base, bytes.length <= tmp.length terminates? {
+        requires k < n, n <= MAX_SCHED_REGION, base <= starts.length, n <= starts.length - base, base <= lens.length, n <= lens.length - base, bytes.length <= tmp.length
+        terminates?
+    {
         let idx_rel: u64 = order[k];
         transition idx_rel < n {
             true -> {
@@ -1415,13 +1578,19 @@ requires count <= starts.length, count <= lens.length, bytes.length <= tmp.lengt
         dst: @mutable [u8],
         d: u64,
         i: u64
-    ) -> u64 terminates? {
+    ) -> u64
+        terminates?
+    {
         transition i < l && s <= src.length && i < src.length - s && d <= dst.length && i < dst.length - d {
             true -> {
                 dst[d + i] = src[s + i];
                 copy_span(src, s, l, dst, d, i + 1u64)
             },
-            _ -> match d <= dst.length && i <= dst.length - d { true -> (d + i), _ -> d }
+            _ ->
+                match d <= dst.length && i <= dst.length - d {
+                    true -> (d + i),
+                    _ -> d
+                }
         }
     }
 
@@ -1431,13 +1600,16 @@ requires count <= starts.length, count <= lens.length, bytes.length <= tmp.lengt
         dst_base: u64,
         i: u64,
         len: u64
-    ) terminates? {
+    )
+        terminates?
+    {
         transition i < len && dst_base <= dst.length && i < dst.length - dst_base && i < src.length {
             true -> {
                 dst[dst_base + i] = src[i];
                 copy_back(dst, src, dst_base, i + 1u64, len)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 }

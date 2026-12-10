@@ -644,13 +644,21 @@ public machine test_post_alloc_latency_scheduler_and_aliasing()
             is_barrier: false
         }
     ];
-    let r1: |pas|::ScheduleResult = |pas|::schedule_region(@insns_stall[..], @mutable ws);
+    let r1: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_stall[..], @mutable ws);
     require_true(r1.ok && r1.changed && r1.count == 3u64);
     require_true(ws.order[0u64] == 0u8 && ws.order[1u64] == 2u8 && ws.order[2u64] == 1u8);
 
+    let a64: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_AARCH64, @insns_stall[..], @mutable ws);
+    require_true(a64.ok && !a64.changed && a64.count == 3u64 && ws.order[1u64] == 1u8);
+
+    mutable ends_in_cmp: [|pas|::DecodedInsn; 3] = insns_stall;
+    ends_in_cmp[2u64].writes_flags = true;
+    let pinned: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @ends_in_cmp[..], @mutable ws);
+    require_true(pinned.ok && !pinned.changed && pinned.count == 3u64 && ws.order[2u64] == 2u8);
+
     // 3. Already-optimal order stays unchanged (`changed == false`).
     let insns_opt: [|pas|::DecodedInsn; 3] = [insns_stall[0u64], insns_stall[2u64], insns_stall[1u64]];
-    let r2: |pas|::ScheduleResult = |pas|::schedule_region(@insns_opt[..], @mutable ws);
+    let r2: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_opt[..], @mutable ws);
     require_true(r2.ok && !r2.changed && r2.count == 3u64);
 
     // 4. Aliasing store-to-load serializes (no reordering past aliasing store).
@@ -686,6 +694,6 @@ public machine test_post_alloc_latency_scheduler_and_aliasing()
             is_barrier: false
         }
     ];
-    let r3: |pas|::ScheduleResult = |pas|::schedule_region(@insns_alias[..], @mutable ws);
+    let r3: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_alias[..], @mutable ws);
     require_true(r3.ok && !r3.changed);
 }

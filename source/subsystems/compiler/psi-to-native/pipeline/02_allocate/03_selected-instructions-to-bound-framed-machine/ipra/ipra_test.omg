@@ -37,7 +37,22 @@ public machine test_call_graph_tarjan_order_and_eligibility()
         |ipra|::CallEdge { caller: 3u32, callee: 4u32 },
         |ipra|::CallEdge { caller: 4u32, callee: 3u32 }
     ];
-    let hw: [bool; 6] = [false, false, false, false, false, true];
+    let leaf: |ipra|::FunctionCallFacts = |ipra|::FunctionCallFacts {
+        is_hw_entry: false,
+        has_any_call: false,
+        virtual_register_count: 16u64
+    };
+    let caller: |ipra|::FunctionCallFacts = |ipra|::FunctionCallFacts {
+        is_hw_entry: false,
+        has_any_call: true,
+        virtual_register_count: 1u64
+    };
+    let hw: |ipra|::FunctionCallFacts = |ipra|::FunctionCallFacts {
+        is_hw_entry: true,
+        has_any_call: false,
+        virtual_register_count: 0u64
+    };
+    mutable functions: [|ipra|::FunctionCallFacts; 6] = [caller, leaf, caller, caller, caller, hw];
     let empty_entry: |ipra|::CallGraphOrderEntry = |ipra|::CallGraphOrderEntry { index: 0u32, ipra_eligible: false, preserve_arg_regs: false };
     mutable out: [|ipra|::CallGraphOrderEntry; 6] = [
         empty_entry,
@@ -47,10 +62,16 @@ public machine test_call_graph_tarjan_order_and_eligibility()
         empty_entry,
         empty_entry
     ];
-    let n: u64 = |ipra|::compute_call_graph_order(6u64, @edges[..], @hw[..], @mutable out[..]);
+    let n: u64 = |ipra|::compute_call_graph_order(6u64, @edges[..], @functions[..], @mutable out[..]);
     require_ok(n == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && out[0u64].preserve_arg_regs && out[1u64].index == 0u32 && out[1u64].ipra_eligible
         && !out[1u64].preserve_arg_regs && out[2u64].index == 2u32 && !out[2u64].ipra_eligible && out[3u64].index == 3u32 && !out[3u64].ipra_eligible
         && out[4u64].index == 4u32 && !out[4u64].ipra_eligible && out[5u64].index == 5u32 && !out[5u64].ipra_eligible);
+    functions[1u64].virtual_register_count = 17u64;
+    let high: u64 = |ipra|::compute_call_graph_order(6u64, @edges[..], @functions[..], @mutable out[..]);
+    require_ok(high == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && !out[0u64].preserve_arg_regs);
+    functions[1u64] = caller;
+    let non_leaf: u64 = |ipra|::compute_call_graph_order(6u64, @edges[..], @functions[..], @mutable out[..]);
+    require_ok(non_leaf == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && !out[0u64].preserve_arg_regs);
 }
 
 public machine test_record_function_exact_clobbers_and_callee_saved_subtraction()
