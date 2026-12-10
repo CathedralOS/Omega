@@ -1521,18 +1521,24 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "omega_source",
             "compiler_foundation",
             "compiler_math_kernel",
+            "compiler_psi",
             "omega_bignum",
         ],
         "compiler_source_to_psi must not depend on psi-to-native or interpreter",
     ),
     (
         "source/subsystems/compiler/psi-to-native",
-        &["omega", "compiler_foundation"],
+        &["omega", "compiler_foundation", "compiler_psi"],
         "compiler_psi_to_native must not depend on omega_source, compiler_source_to_psi, or interpreter",
     ),
     (
         "source/subsystems/interpreter",
-        &["omega", "compiler_foundation", "omega_bignum"],
+        &[
+            "omega",
+            "compiler_foundation",
+            "compiler_psi",
+            "omega_bignum",
+        ],
         "omega_interpreter must not depend on omega_source, compiler_source_to_psi, or compiler_psi_to_native",
     ),
     (
@@ -1552,6 +1558,7 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "source/subsystems/compiler/math-kernel",
         "compiler_math_kernel",
     ),
+    ("source/subsystems/compiler/psi", "compiler_psi"),
     (
         "source/subsystems/compiler/psi/artifact/optimization-selections",
         "psi_optimization_selections",

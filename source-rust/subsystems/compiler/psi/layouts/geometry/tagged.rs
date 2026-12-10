@@ -74,18 +74,26 @@ impl TaggedSumLayout {
         for field in std::iter::once(&self.tag).chain(&self.common) {
             self.place(*field, &mut shared)?;
         }
-        let mut tags = std::collections::BTreeSet::new();
+        let mut tags = Vec::with_capacity(self.cases.len());
+        let check_linear = self.cases.len() <= 16;
         let shared_count = shared.len();
         for case in &self.cases {
             if tag_bytes < 8 && case.tag >= 1 << (8 * tag_bytes) {
                 return Err(TaggedLayoutError::UnrepresentableTag);
             }
-            if !tags.insert(case.tag) {
+            if check_linear && tags.contains(&case.tag) {
                 return Err(TaggedLayoutError::DuplicateTag);
             }
+            tags.push(case.tag);
             shared.truncate(shared_count);
             for field in &case.payload {
                 self.place(*field, &mut shared)?;
+            }
+        }
+        if !check_linear {
+            tags.sort_unstable();
+            if tags.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(TaggedLayoutError::DuplicateTag);
             }
         }
         Ok(())

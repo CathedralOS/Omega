@@ -163,16 +163,17 @@ pub mod field_identities {
         renamed: impl Fn(&str, &str) -> String,
         refragmented: impl Fn(&str) -> String,
     ) -> Result<(), MaterializationDiagnostic> {
-        let mut identity_names = std::collections::BTreeMap::new();
-        let mut name_identities = std::collections::BTreeMap::new();
+        let mut identity_names: BTreeMap<(Option<u64>, Option<&'a str>), &'a str> = BTreeMap::new();
+        let mut name_identities: BTreeMap<&'a str, (Option<u64>, Option<&'a str>)> =
+            BTreeMap::new();
         for (field, member_identity) in members {
-            let key = materialization_field_key(field, member_identity);
-            if let Some(prior_name) = identity_names.insert(key.clone(), field)
+            let key = (member_identity, member_identity.is_none().then_some(field));
+            if let Some(prior_name) = identity_names.insert(key, field)
                 && prior_name != field
             {
                 return Err(MaterializationDiagnostic(renamed(prior_name, field)));
             }
-            if let Some(prior_identity) = name_identities.insert(field, key.clone())
+            if let Some(prior_identity) = name_identities.insert(field, key)
                 && prior_identity != key
             {
                 return Err(MaterializationDiagnostic(refragmented(field)));

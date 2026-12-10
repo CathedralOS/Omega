@@ -1,0 +1,637 @@
+// Compute field offsets and aggregate size from supplied storage geometry.
+// Mirrors `source-rust/subsystems/compiler/psi/layouts/geometry/packing.rs` 1:1.
+
+use layouts/geometry/geometry.omg as geom;
+
+public data AlignResult [copy] {
+    error: u8;
+    value: u64;
+}
+
+public data PackResult [copy] {
+    error: u8;
+    count: u64;
+    geometry: |geom|::StorageGeometry;
+}
+
+public data ConventionalSumResult [copy] {
+    error: u8;
+    header: |geom|::ConventionalSumHeader;
+    total_case_offsets: u64;
+}
+
+public machine align_up(
+    value: u64,
+    alignment: u64
+) -> AlignResult {
+    transition alignment == 0u64 {
+        true -> AlignResult { error: |geom|::AGG_ERR_ZERO_ALIGNMENT, value: 0u64 },
+        _ -> align_nonzero(value, alignment)
+    }
+
+    machine align_nonzero(
+        value: u64,
+        alignment: u64
+    ) -> AlignResult
+        requires alignment > 0u64
+    {
+        transition |geom|::is_power_of_two_u64(alignment) {
+            true -> align_pow2(value, alignment),
+            _ -> align_general(value, alignment)
+        }
+    }
+
+    machine align_pow2(
+        value: u64,
+        alignment: u64
+    ) -> AlignResult
+        requires alignment > 0u64
+    {
+        let mask: u64 = alignment - 1u64;
+        let sum: |geom|::CheckedU64 = |geom|::checked_add_u64(value, mask);
+        match sum.ok {
+            true -> AlignResult { error: |geom|::AGG_ERR_NONE, value: sum.value & (~mask) },
+            _ -> AlignResult { error: |geom|::AGG_ERR_SIZE_OVERFLOW, value: 0u64 }
+        }
+    }
+
+    machine align_general(
+        value: u64,
+        alignment: u64
+    ) -> AlignResult
+        requires alignment > 0u64
+    {
+        let rem: u64 = value % alignment;
+        match rem == 0u64 {
+            true -> AlignResult { error: |geom|::AGG_ERR_NONE, value: value },
+            _ -> add_pad(value, alignment - rem)
+        }
+    }
+
+    machine add_pad(
+        value: u64,
+        pad: u64
+    ) -> AlignResult {
+        let sum: |geom|::CheckedU64 = |geom|::checked_add_u64(value, pad);
+        match sum.ok {
+            true -> AlignResult { error: |geom|::AGG_ERR_NONE, value: sum.value },
+            _ -> AlignResult { error: |geom|::AGG_ERR_SIZE_OVERFLOW, value: 0u64 }
+        }
+    }
+}
+
+public machine pack_fields_at(
+    fields: @[|geom|::StorageGeometry],
+    base: u64,
+    out_offsets: @mutable [u64],
+    out_start: u64
+) -> PackResult
+    terminates?
+{
+    transition out_start <= out_offsets.length && fields.length <= out_offsets.length - out_start {
+        true -> step(fields, base, 1u64, out_offsets, out_start, 0u64),
+        _ -> PackResult {
+                error: |geom|::AGG_ERR_OUTPUT_TOO_SMALL,
+                count: 0u64,
+                geometry: |geom|::storage_geometry(0u64, 1u64)
+            }
+    }
+
+    machine step(
+        fields: @[|geom|::StorageGeometry],
+        end: u64,
+        alignment: u64,
+        out_offsets: @mutable [u64],
+        out_start: u64,
+        i: u64
+    ) -> PackResult
+        requires out_start <= out_offsets.length, fields.length <= out_offsets.length - out_start, i <= fields.length
+        terminates?
+    {
+        transition i < fields.length {
+            true -> place_one(fields, end, alignment, out_offsets, out_start, i),
+            _ -> finish(fields.length, end, alignment)
+        }
+    }
+
+    machine place_one(
+        fields: @[|geom|::StorageGeometry],
+        end: u64,
+        alignment: u64,
+        out_offsets: @mutable [u64],
+        out_start: u64,
+        i: u64
+    ) -> PackResult
+        requires out_start <= out_offsets.length, fields.length <= out_offsets.length - out_start, i < fields.length
+        terminates?
+    {
+        let field: |geom|::StorageGeometry = fields[i];
+        transition field.byte_alignment == 0u64 {
+            true -> PackResult {
+                    error: |geom|::AGG_ERR_ZERO_ALIGNMENT,
+                    count: 0u64,
+                    geometry: |geom|::storage_geometry(0u64, 1u64)
+                },
+            _ -> place_aligned(fields, end, alignment, field, out_offsets, out_start, i)
+        }
+    }
+
+    machine place_aligned(
+        fields: @[|geom|::StorageGeometry],
+        end: u64,
+        alignment: u64,
+        field: |geom|::StorageGeometry,
+        out_offsets: @mutable [u64],
+        out_start: u64,
+        i: u64
+    ) -> PackResult
+        requires out_start <= out_offsets.length, fields.length <= out_offsets.length - out_start, i < fields.length
+        terminates?
+    {
+        let aligned: AlignResult = align_up(end, field.byte_alignment);
+        transition aligned.error == |geom|::AGG_ERR_NONE {
+            true -> advance(fields, aligned.value, alignment, field, out_offsets, out_start, i),
+            _ -> PackResult {
+                    error: aligned.error,
+                    count: 0u64,
+                    geometry: |geom|::storage_geometry(0u64, 1u64)
+                }
+        }
+    }
+
+    machine advance(
+        fields: @[|geom|::StorageGeometry],
+        offset: u64,
+        alignment: u64,
+        field: |geom|::StorageGeometry,
+        out_offsets: @mutable [u64],
+        out_start: u64,
+        i: u64
+    ) -> PackResult
+        requires out_start <= out_offsets.length, fields.length <= out_offsets.length - out_start, i < fields.length
+        terminates?
+    {
+        out_offsets[out_start + i] = offset;
+        let next_end: |geom|::CheckedU64 = |geom|::checked_add_u64(offset, field.byte_size);
+        transition next_end.ok {
+            true -> step(fields, next_end.value, |geom|::max_u64(alignment, field.byte_alignment), out_offsets, out_start, i + 1u64),
+            _ -> PackResult {
+                    error: |geom|::AGG_ERR_SIZE_OVERFLOW,
+                    count: 0u64,
+                    geometry: |geom|::storage_geometry(0u64, 1u64)
+                }
+        }
+    }
+
+    machine finish(
+        count: u64,
+        end: u64,
+        alignment: u64
+    ) -> PackResult {
+        let final_size: AlignResult = align_up(end, alignment);
+        match final_size.error == |geom|::AGG_ERR_NONE {
+            true -> PackResult {
+                    error: |geom|::AGG_ERR_NONE,
+                    count: count,
+                    geometry: |geom|::storage_geometry(final_size.value, alignment)
+                },
+            _ -> PackResult {
+                    error: final_size.error,
+                    count: 0u64,
+                    geometry: |geom|::storage_geometry(0u64, 1u64)
+                }
+        }
+    }
+}
+
+public machine conventional_record_geometry(
+    fields: @[|geom|::StorageGeometry],
+    out_offsets: @mutable [u64]
+) -> PackResult
+    terminates?
+{
+    pack_fields_at(fields, 0u64, out_offsets, 0u64)
+}
+
+machine empty_sum_error(
+    err: u8
+) -> ConventionalSumResult {
+    ConventionalSumResult {
+        error: err,
+        header: |geom|::ConventionalSumHeader {
+            tag_byte_offset: 0u64,
+            tag: |geom|::storage_geometry(0u64, 1u64),
+            storage: |geom|::storage_geometry(0u64, 1u64),
+            common_offset_count: 0u64,
+            payload_byte_offset: 0u64,
+            case_count: 0u64,
+            discriminant: |geom|::SUM_DISC_TAGGED,
+            has_case_tag_values: false
+        },
+        total_case_offsets: 0u64
+    }
+}
+
+public machine conventional_sum_geometry(
+    tag: |geom|::StorageGeometry,
+    common_fields: @[|geom|::StorageGeometry],
+    case_field_ranges: @[|geom|::U64SliceRange],
+    all_case_fields: @[|geom|::StorageGeometry],
+    out_common_offsets: @mutable [u64],
+    out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+    out_case_offsets: @mutable [u64]
+) -> ConventionalSumResult
+    terminates?
+{
+    transition case_field_ranges.length == 0u64 {
+        true -> empty_sum_error(|geom|::AGG_ERR_EMPTY_CASE_SET),
+        _ -> check_tag_and_caps(tag, common_fields, case_field_ranges, all_case_fields, out_common_offsets, out_case_offset_ranges, out_case_offsets)
+    }
+
+    machine check_tag_and_caps(
+        tag: |geom|::StorageGeometry,
+        common_fields: @[|geom|::StorageGeometry],
+        case_field_ranges: @[|geom|::U64SliceRange],
+        all_case_fields: @[|geom|::StorageGeometry],
+        out_common_offsets: @mutable [u64],
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64]
+    ) -> ConventionalSumResult
+        terminates?
+    {
+        transition tag.byte_alignment == 0u64 {
+            true -> empty_sum_error(|geom|::AGG_ERR_ZERO_ALIGNMENT),
+            _ -> check_out_ranges(tag, common_fields, case_field_ranges, all_case_fields, out_common_offsets, out_case_offset_ranges, out_case_offsets)
+        }
+    }
+
+    machine check_out_ranges(
+        tag: |geom|::StorageGeometry,
+        common_fields: @[|geom|::StorageGeometry],
+        case_field_ranges: @[|geom|::U64SliceRange],
+        all_case_fields: @[|geom|::StorageGeometry],
+        out_common_offsets: @mutable [u64],
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64]
+    ) -> ConventionalSumResult
+        terminates?
+    {
+        transition case_field_ranges.length <= out_case_offset_ranges.length {
+            true -> pack_common(tag, common_fields, case_field_ranges, all_case_fields, out_common_offsets, out_case_offset_ranges, out_case_offsets),
+            _ -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL)
+        }
+    }
+
+    machine pack_common(
+        tag: |geom|::StorageGeometry,
+        common_fields: @[|geom|::StorageGeometry],
+        case_field_ranges: @[|geom|::U64SliceRange],
+        all_case_fields: @[|geom|::StorageGeometry],
+        out_common_offsets: @mutable [u64],
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64]
+    ) -> ConventionalSumResult
+        requires case_field_ranges.length <= out_case_offset_ranges.length
+        terminates?
+    {
+        let common: PackResult = pack_fields_at(common_fields, tag.byte_size, out_common_offsets, 0u64);
+        transition common.error == |geom|::AGG_ERR_NONE {
+            true ->
+                find_payload_align(tag, common.count, common.geometry, case_field_ranges, all_case_fields, out_case_offset_ranges, out_case_offsets, 0u64, 1u64),
+            _ -> empty_sum_error(common.error)
+        }
+    }
+
+    machine find_payload_align(
+        tag: |geom|::StorageGeometry,
+        common_count: u64,
+        common_geom: |geom|::StorageGeometry,
+        case_field_ranges: @[|geom|::U64SliceRange],
+        all_case_fields: @[|geom|::StorageGeometry],
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64],
+        case_idx: u64,
+        payload_align: u64
+    ) -> ConventionalSumResult
+        requires case_field_ranges.length <= out_case_offset_ranges.length, case_idx <= case_field_ranges.length
+        terminates?
+    {
+        transition case_idx < case_field_ranges.length {
+            true ->
+                scan_case_align(
+                    tag,
+                    common_count,
+                    common_geom,
+                    case_field_ranges,
+                    all_case_fields,
+                    out_case_offset_ranges,
+                    out_case_offsets,
+                    case_idx,
+                    case_field_ranges[case_idx],
+                    0u64,
+                    payload_align
+                ),
+            _ ->
+                compute_payload_offset(
+                    tag,
+                    common_count,
+                    common_geom,
+                    payload_align,
+                    case_field_ranges,
+                    all_case_fields,
+                    out_case_offset_ranges,
+                    out_case_offsets
+                )
+        }
+    }
+
+    machine scan_case_align(
+        tag: |geom|::StorageGeometry,
+        common_count: u64,
+        common_geom: |geom|::StorageGeometry,
+        case_field_ranges: @[|geom|::U64SliceRange],
+        all_case_fields: @[|geom|::StorageGeometry],
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64],
+        case_idx: u64,
+        range: |geom|::U64SliceRange,
+        fi: u64,
+        payload_align: u64
+    ) -> ConventionalSumResult
+        requires case_field_ranges.length <= out_case_offset_ranges.length, case_idx < case_field_ranges.length
+        terminates?
+    {
+        transition fi < range.len {
+            true ->
+                check_field_align(
+                    tag,
+                    common_count,
+                    common_geom,
+                    case_field_ranges,
+                    all_case_fields,
+                    out_case_offset_ranges,
+                    out_case_offsets,
+                    case_idx,
+                    range,
+                    fi,
+                    payload_align
+                ),
+            _ ->
+                find_payload_align(
+                    tag,
+                    common_count,
+                    common_geom,
+                    case_field_ranges,
+                    all_case_fields,
+                    out_case_offset_ranges,
+                    out_case_offsets,
+                    case_idx + 1u64,
+                    payload_align
+                )
+        }
+    }
+
+    machine check_field_align(
+        tag: |geom|::StorageGeometry,
+        common_count: u64,
+        common_geom: |geom|::StorageGeometry,
+        case_field_ranges: @[|geom|::U64SliceRange],
+        all_case_fields: @[|geom|::StorageGeometry],
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64],
+        case_idx: u64,
+        range: |geom|::U64SliceRange,
+        fi: u64,
+        payload_align: u64
+    ) -> ConventionalSumResult
+        requires case_field_ranges.length <= out_case_offset_ranges.length, case_idx < case_field_ranges.length, fi < range.len
+        terminates?
+    {
+        transition range.start <= all_case_fields.length && fi < all_case_fields.length - range.start {
+            true -> {
+                let fa: u64 = all_case_fields[range.start + fi].byte_alignment;
+                transition fa == 0u64 {
+                    true -> empty_sum_error(|geom|::AGG_ERR_ZERO_ALIGNMENT),
+                    _ ->
+                        scan_case_align(
+                            tag,
+                            common_count,
+                            common_geom,
+                            case_field_ranges,
+                            all_case_fields,
+                            out_case_offset_ranges,
+                            out_case_offsets,
+                            case_idx,
+                            range,
+                            fi + 1u64,
+                            |geom|::max_u64(payload_align, fa)
+                        )
+                }
+            },
+            _ -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL)
+        }
+    }
+
+    machine compute_payload_offset(
+        tag: |geom|::StorageGeometry,
+        common_count: u64,
+        common_geom: |geom|::StorageGeometry,
+        payload_align: u64,
+        case_field_ranges: @[|geom|::U64SliceRange],
+        all_case_fields: @[|geom|::StorageGeometry],
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64]
+    ) -> ConventionalSumResult
+        requires case_field_ranges.length <= out_case_offset_ranges.length
+        terminates?
+    {
+        let aligned: AlignResult = align_up(common_geom.byte_size, payload_align);
+        transition aligned.error == |geom|::AGG_ERR_NONE {
+            true ->
+                pack_cases(
+                    tag,
+                    common_count,
+                    common_geom,
+                    payload_align,
+                    aligned.value,
+                    common_geom.byte_size,
+                    case_field_ranges,
+                    all_case_fields,
+                    out_case_offset_ranges,
+                    out_case_offsets,
+                    0u64,
+                    0u64
+                ),
+            _ -> empty_sum_error(aligned.error)
+        }
+    }
+
+    machine pack_cases(
+        tag: |geom|::StorageGeometry,
+        common_count: u64,
+        common_geom: |geom|::StorageGeometry,
+        payload_align: u64,
+        payload_offset: u64,
+        max_end: u64,
+        case_field_ranges: @[|geom|::U64SliceRange],
+        all_case_fields: @[|geom|::StorageGeometry],
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64],
+        case_idx: u64,
+        out_cursor: u64
+    ) -> ConventionalSumResult
+        requires case_field_ranges.length <= out_case_offset_ranges.length, case_idx <= case_field_ranges.length
+        terminates?
+    {
+        transition case_idx < case_field_ranges.length {
+            true ->
+                pack_one_case(
+                    tag,
+                    common_count,
+                    common_geom,
+                    payload_align,
+                    payload_offset,
+                    max_end,
+                    case_field_ranges,
+                    all_case_fields,
+                    out_case_offset_ranges,
+                    out_case_offsets,
+                    case_idx,
+                    out_cursor
+                ),
+            _ -> finish_sum(tag, common_count, common_geom, payload_align, payload_offset, max_end, case_field_ranges.length, out_cursor)
+        }
+    }
+
+    machine pack_one_case(
+        tag: |geom|::StorageGeometry,
+        common_count: u64,
+        common_geom: |geom|::StorageGeometry,
+        payload_align: u64,
+        payload_offset: u64,
+        max_end: u64,
+        case_field_ranges: @[|geom|::U64SliceRange],
+        all_case_fields: @[|geom|::StorageGeometry],
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64],
+        case_idx: u64,
+        out_cursor: u64
+    ) -> ConventionalSumResult
+        requires case_field_ranges.length <= out_case_offset_ranges.length, case_idx < case_field_ranges.length
+        terminates?
+    {
+        let range: |geom|::U64SliceRange = case_field_ranges[case_idx];
+        transition range.start <= all_case_fields.length && range.len <= all_case_fields.length - range.start {
+            true -> {
+                let packed: PackResult = pack_fields_at(all_case_fields[range.start..range.start + range.len], payload_offset, out_case_offsets, out_cursor);
+                transition packed.error == |geom|::AGG_ERR_NONE && out_cursor <= out_case_offsets.length && packed.count <= out_case_offsets.length - out_cursor {
+                    true -> {
+                        out_case_offset_ranges[case_idx] = |geom|::slice_range(out_cursor, packed.count);
+                        pack_cases(
+                            tag,
+                            common_count,
+                            common_geom,
+                            payload_align,
+                            payload_offset,
+                            |geom|::max_u64(max_end, packed.geometry.byte_size),
+                            case_field_ranges,
+                            all_case_fields,
+                            out_case_offset_ranges,
+                            out_case_offsets,
+                            case_idx + 1u64,
+                            out_cursor + packed.count
+                        )
+                    },
+                    _ -> empty_sum_error(packed.error)
+                }
+            },
+            _ -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL)
+        }
+    }
+
+    machine finish_sum(
+        tag: |geom|::StorageGeometry,
+        common_count: u64,
+        common_geom: |geom|::StorageGeometry,
+        payload_align: u64,
+        payload_offset: u64,
+        max_end: u64,
+        case_count: u64,
+        total_case_offsets: u64
+    ) -> ConventionalSumResult {
+        let total_align: u64 = |geom|::max_u64(|geom|::max_u64(tag.byte_alignment, common_geom.byte_alignment), payload_align);
+        let final_size: AlignResult = align_up(max_end, total_align);
+        match final_size.error == |geom|::AGG_ERR_NONE {
+            true ->
+                ConventionalSumResult {
+                    error: |geom|::AGG_ERR_NONE,
+                    header: |geom|::ConventionalSumHeader {
+                        tag_byte_offset: 0u64,
+                        tag: tag,
+                        storage: |geom|::storage_geometry(final_size.value, total_align),
+                        common_offset_count: common_count,
+                        payload_byte_offset: payload_offset,
+                        case_count: case_count,
+                        discriminant: |geom|::SUM_DISC_TAGGED,
+                        has_case_tag_values: false
+                    },
+                    total_case_offsets: total_case_offsets
+                },
+            _ -> empty_sum_error(final_size.error)
+        }
+    }
+}
+
+public machine zero_sentinel_sum_geometry(
+    payload: |geom|::StorageGeometry,
+    out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+    out_case_offsets: @mutable [u64]
+) -> ConventionalSumResult {
+    transition payload.byte_alignment == 0u64 {
+        true -> empty_sum_error(|geom|::AGG_ERR_ZERO_ALIGNMENT),
+        _ -> check_caps(payload, out_case_offset_ranges, out_case_offsets)
+    }
+
+    machine check_caps(
+        payload: |geom|::StorageGeometry,
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64]
+    ) -> ConventionalSumResult {
+        transition out_case_offset_ranges.length >= 2u64 && out_case_offsets.length >= 1u64 {
+            true -> build_sentinel(payload, out_case_offset_ranges, out_case_offsets),
+            _ -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL)
+        }
+    }
+
+    machine build_sentinel(
+        payload: |geom|::StorageGeometry,
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64]
+    ) -> ConventionalSumResult
+        requires out_case_offset_ranges.length >= 2u64, out_case_offsets.length >= 1u64
+    {
+        let aligned: AlignResult = align_up(payload.byte_size, payload.byte_alignment);
+        transition aligned.error == |geom|::AGG_ERR_NONE {
+            true -> {
+                out_case_offset_ranges[0u64] = |geom|::slice_range(0u64, 0u64);
+                out_case_offset_ranges[1u64] = |geom|::slice_range(0u64, 1u64);
+                out_case_offsets[0u64] = 0u64;
+                ConventionalSumResult {
+                    error: |geom|::AGG_ERR_NONE,
+                    header: |geom|::ConventionalSumHeader {
+                        tag_byte_offset: 0u64,
+                        tag: payload,
+                        storage: |geom|::storage_geometry(aligned.value, payload.byte_alignment),
+                        common_offset_count: 0u64,
+                        payload_byte_offset: 0u64,
+                        case_count: 2u64,
+                        discriminant: |geom|::SUM_DISC_ZERO_SENTINEL,
+                        has_case_tag_values: false
+                    },
+                    total_case_offsets: 1u64
+                }
+            },
+            _ -> empty_sum_error(aligned.error)
+        }
+    }
+}

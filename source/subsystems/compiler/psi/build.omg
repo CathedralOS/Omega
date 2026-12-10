@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use layouts/geometry/geometry_test.omg as gtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_psi" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = builder.tests.group::<|gtest|::LayoutGeometryTests::run>();
+}
