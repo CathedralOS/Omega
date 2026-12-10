@@ -58,7 +58,9 @@ pub fn record_field_carrier<'types>(
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<RecordFieldCarrier> {
-    let (structural_type, runtime_path, _) = walk_record_fields(types.clone(), root, path)?;
+    let mut runtime_path = Vec::with_capacity(path.len());
+    let (structural_type, _) =
+        walk_record_fields_with(types.clone(), root, path, Some(&mut runtime_path))?;
     crate::structural_shape(types.clone(), structural_type)?
         .direct_fields()
         .is_some()
@@ -83,7 +85,8 @@ pub fn case_payload_carrier<'types>(
     let (CanonicalStructuralPathSegment::Case(case), prefix) = path.split_last()? else {
         return None;
     };
-    let (sum, runtime_path, _) = walk_record_fields(types.clone(), root, prefix)?;
+    let mut runtime_path = Vec::with_capacity(prefix.len());
+    let (sum, _) = walk_record_fields_with(types.clone(), root, prefix, Some(&mut runtime_path))?;
     let cases = crate::structural_shape(types.clone(), sum)?.sum_cases()?;
     let selected = find_structural_case(cases, *case)?;
     Some(CasePayloadCarrier {
@@ -100,12 +103,17 @@ pub fn observed_field_declaration<'types>(
     path: &[CanonicalStructuralPathSegment],
     field: semantic_vocabulary::StructuralFieldId,
 ) -> Option<&'types StructuralFieldDeclaration> {
-    let fields = if let Some(carrier) = case_payload_carrier(types.clone(), root, path) {
-        carrier.fields
+    let fields = if let Some((CanonicalStructuralPathSegment::Case(case), prefix)) =
+        path.split_last()
+        && let Some((sum, _)) = walk_record_fields_with(types.clone(), root, prefix, None)
+        && let Some(cases) = crate::structural_shape(types.clone(), sum).and_then(|s| s.sum_cases())
+        && let Some(selected) = find_structural_case(cases, *case)
+    {
+        selected.fields.as_slice()
     } else {
-        let carrier = record_field_carrier(types.clone(), root, path)?;
+        let (structural_type, _) = walk_record_fields_with(types.clone(), root, path, None)?;
         let (terminal_psi::record_or_mixed_shape_pattern!(fields)) =
-            crate::structural_shape(types.clone(), carrier.structural_type)?
+            crate::structural_shape(types.clone(), structural_type)?
         else {
             return None;
         };
@@ -261,7 +269,7 @@ pub fn observed_field_backing_access<'types>(
         Some((CanonicalStructuralPathSegment::Case(_), prefix)) => prefix,
         _ => path,
     };
-    let (_, _, crosses_view) = walk_record_fields(types, root, prefix)?;
+    let (_, crosses_view) = walk_record_fields_with(types, root, prefix, None)?;
     Some(
         if crosses_view && access != StructuralAccess::WriteOnlyBorrow {
             StructuralAccess::SharedBorrow
@@ -271,13 +279,13 @@ pub fn observed_field_backing_access<'types>(
     )
 }
 
-fn walk_record_fields<'types>(
+fn walk_record_fields_with<'types>(
     types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
-) -> Option<(StructuralTypeId, Vec<StructuralPathSegment>, bool)> {
+    mut runtime_path: Option<&mut Vec<StructuralPathSegment>>,
+) -> Option<(StructuralTypeId, bool)> {
     let mut structural_type = root;
-    let mut runtime_path = Vec::with_capacity(path.len());
     let mut crosses_view = false;
     let mut payload_fields = None;
     for segment in path {
@@ -292,7 +300,9 @@ fn walk_record_fields<'types>(
             if access == terminal_psi::StructuralAccess::WriteOnlyBorrow {
                 return None;
             }
-            runtime_path.push(StructuralPathSegment::Referent);
+            if let Some(runtime_path) = runtime_path.as_deref_mut() {
+                runtime_path.push(StructuralPathSegment::Referent);
+            }
             structural_type = referent;
             crosses_view = true;
             continue;
@@ -309,7 +319,9 @@ fn walk_record_fields<'types>(
                     .fields
                     .as_slice(),
             );
-            runtime_path.push(StructuralPathSegment::Case(*case));
+            if let Some(runtime_path) = runtime_path.as_deref_mut() {
+                runtime_path.push(StructuralPathSegment::Case(*case));
+            }
             continue;
         }
         if payload_fields.is_some() && !matches!(segment, CanonicalStructuralPathSegment::Field(_))
@@ -333,7 +345,9 @@ fn walk_record_fields<'types>(
                 }
                 _ => return None,
             };
-            runtime_path.push(StructuralPathSegment::FixedIndex(*element_index));
+            if let Some(runtime_path) = runtime_path.as_deref_mut() {
+                runtime_path.push(StructuralPathSegment::FixedIndex(*element_index));
+            }
             structural_type = element;
             continue;
         }
@@ -346,11 +360,13 @@ fn walk_record_fields<'types>(
         };
         let field = live_field_by_id(fields, *field)?;
         let child = field.field_type.as_structural()?;
-        runtime_path.push(StructuralPathSegment::Field(field.identity));
+        if let Some(runtime_path) = runtime_path.as_deref_mut() {
+            runtime_path.push(StructuralPathSegment::Field(field.identity));
+        }
         structural_type = child;
     }
     if payload_fields.is_some() {
         return None;
     }
-    Some((structural_type, runtime_path, crosses_view))
+    Some((structural_type, crosses_view))
 }
