@@ -491,6 +491,69 @@ completed first generation, add `--reuse-tape PATH` and supply the matching
 `product.result.json` from `construct.py --epsilon-compiler` beside the input.
 A refusal leaves the recorded stages available for inspection.
 
+### Interpret Epsilon for the first generation
+
+The self-rebuild verifier can start from the Delta-written Epsilon
+evaluator. It reconstructs the Epsilon constructor from the repository
+manifest and the exact Product packet. For v2 it embeds the package roots
+and approved packet from the selected Git revision. The evaluator receives
+the authenticated EEREQ. A direct Delta interpreter additionally receives
+the complete checked evaluator program before that EEREQ. The independent
+`--bootstrap-revision` option selects the Epsilon constructor and evaluator
+sources from a Git commit. A compiled evaluator must match the selected
+evaluator closure. The direct Delta route executes the archived evaluator
+program itself.
+
+On Linux, the following selection builds the evaluator natively with the
+same seed-built Delta and Gamma stages as the compiled constructor. It
+regenerates the ordinary evaluator Gamma from the checked evaluator source
+and support bundle. It then selects the application's input limit from the
+[64 MiB Epsilon deployment profile](../../../bootstrap/delta/interpreter/epsilon_deployment.gamma).
+The original and selected Gamma and executable hashes are in
+`evaluator-profile/result.json`. Both executables run the deployment
+input/identity controls when supplied a prepared v2 packet.
+
+```sh
+python3 tests/bootstrap/independent/epsilon/deployment_evaluator.py \
+  "$work/compiled" "$work/evaluator-profile" --deployment-controls "$work"
+python3 tests/bootstrap/independent/whole_rebuild.py \
+  "$work/product.bin" "$work/evaluator-profile/deployed-evaluator" "$work/interpreted-rebuild" \
+  --deployment-revision "$revision" --bootstrap-revision "$(git rev-parse HEAD)" \
+  --first-route epsilon-evaluator
+```
+
+With a [direct Delta interpreter](../../interpreted/delta/interpreter.md#pass-the-complete-deployment-to-the-epsilon-evaluator),
+pass its executable and select `--first-route direct-delta`. The verifier
+records the exact runner, Epsilon constructor, checked Delta evaluator,
+EEREQ and outer process input hashes for the first generation. A successful
+Epsilon exit hands its tape to the same Alpha stamping, runtime controls
+and self-rebuild as the compiled constructor. The later Omega generations
+always receive `product.bin` itself.
+
+The Linux Gamma compiler with SHA-256
+`4791e75194d39340b85bb235e97ac2db4e5864241a2522f9ca2df017ebe9a08b`
+built both 589,185-byte Epsilon evaluators. The deployed executable
+(SHA-256 `6736df665ac633348fe52f4886cac5842231a11c9e1385589c2efad9b56b4c46`)
+agreed with the direct interpreter on the hosted deployment input and
+identity controls. Using the bootstrap sources at `468cab1bc2c8` and
+the construction product at `a675929dc4bc`, the ordinary evaluator received
+a 10,274,623-byte EEREQ (SHA-256
+`d494f8fdf341a79112ff104f16660596e5fc0c6fd3e3e75a48eefb6bd74dd7d1`).
+The direct Delta interpreter received 10,903,533 bytes, including the checked
+evaluator. Both 8 MiB configurations returned status 253 with zero output.
+The Rust-built comparator returned the known 373,975-byte raw Alpha tape on
+the same Product. The compiled-constructor route rejected its missing Epsilon
+exit frame before stamping a first generation.
+
+Selecting `a675929dc4bc` independently for **both** revisions reproduced
+the original seed trial's Epsilon constructor source and its 10,272,069-byte
+EEREQ (SHA-256 `23b5a62b02f7b52055cedbe363d714d9a090838f93336480121ad99bc4e090b2`).
+The deployed evaluator also ran the full Epsilon constructor at
+`468cab1bc2c8` on the 111-byte scalar fixture. The resulting 22-byte tape
+(SHA-256 `25c789ed6ce473847a1dc82854aad7b59d3ff336d4ed73a64a56c540b5d78384`)
+exited 42 silently on both the Linux seed and the independent Alpha
+interpreter. Evaluation took 118.50 CPU seconds with 361 MiB peak RSS.
+
 On macOS ARM64 (`Darwin arm64`, `alpha_arm64_macos` seed) at product revision
 `2e7be68b84d7bbcb42fd0db6b4cbc0078fb7dfb4`, `whole_rebuild.py --deployment-revision`
 verified the complete `D -> omega-1 -> omega-2 == omega-3` self-rebuild

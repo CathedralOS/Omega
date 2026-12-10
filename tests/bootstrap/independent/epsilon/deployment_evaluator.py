@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Compile the Epsilon evaluator with the deployed-input budget using seed-built Linux stages."""
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from compiled import ROOT, delta_request, execute, gamma_program, pack, produce
+from independent.construct import digest
+from independent.epsilon.wide_output import replace_member
+from interpreted.delta.interpreter import checked_evaluator, evaluator_deployment_cases
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stages", type=Path, help="offline Linux bootstrap directory with Delta and Gamma compilers")
+    parser.add_argument("output", type=Path, help="fresh directory for the source, executables and receipt")
+    parser.add_argument("--deployment-controls", type=Path, metavar="PREPARED",
+                        help="verify both executables on a prepared whole_request.py v2 deployment")
+    args = parser.parse_args()
+    work = args.output.resolve()
+    work.mkdir(parents=True)
+    delta = (args.stages / "program").resolve(strict=True)
+    gamma = (args.stages / "gamma-compiler").resolve(strict=True)
+    closure, evaluator = checked_evaluator(work)
+    support = pack("bootstrap/delta/compiler/support/support.gamma.sources", work / "support.bin")
+    request = delta_request(evaluator, support, profile=2)
+    original = produce(delta, request, work / "evaluator.gamma", None)
+
+    # Select only the generated application's stdin guard. The retained Delta
+    # source checks, EEREQ identity, guest source and result budget are shared.
+    helper = (ROOT / "bootstrap/delta/compiler/support/construction.gamma").read_bytes()
+    config = (ROOT / "bootstrap/delta/interpreter/epsilon_deployment.gamma").read_bytes()
+    limits = re.findall(rb"^\(def di_input_limit \(\) Int ([0-9]+)\)$", config, re.MULTILINE)
+    if len(limits) != 1:
+        raise ValueError("expected one application input extent in the Epsilon deployment profile")
+    replacement = replace_member(helper, b"(lt 8388608 (input))", b"(lt " + limits[0] + b" (input))")
+    selected = replace_member(original, helper, replacement)
+    (work / "deployed-evaluator.gamma").write_bytes(selected)
+    stock, _ = gamma_program("linux", gamma, original, work / "evaluator", None)
+    wide, _ = gamma_program("linux", gamma, selected, work / "deployed-evaluator", None)
+
+    report = {"delta_sha256": digest(delta.read_bytes()), "gamma_sha256": digest(gamma.read_bytes()),
+              "evaluator_program_sha256": digest(evaluator), "delta_request_sha256": digest(request),
+              "evaluator_gamma_sha256": digest(original), "deployed_gamma_sha256": digest(selected),
+              "evaluator_sha256": digest(stock.read_bytes()), "deployed_evaluator_sha256": digest(wide.read_bytes())}
+    if args.deployment_controls:
+        controls = []
+        for label, envelope, expected in evaluator_deployment_cases(closure, args.deployment_controls):
+            if len(envelope) > int(limits[0]):
+                raise ValueError(f"{label}: request exceeds the selected deployment input budget")
+            baseline = (253, b"") if len(envelope) > 8388608 else expected
+            if execute(stock, envelope) != baseline or execute(wide, envelope) != expected:
+                raise ValueError(f"{label}: compiled Epsilon evaluator observation differs")
+            controls.append({"case": label, "input_sha256": digest(envelope), "stdout_sha256": digest(expected[1])})
+        report["controls"] = controls
+    (work / "result.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()
