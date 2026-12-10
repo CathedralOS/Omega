@@ -24,8 +24,8 @@ pub(crate) fn print(model: &TokenModel<'_>, rules: &FormatRules) -> String {
         scratch_clauses: Vec::with_capacity(16),
     };
     printer.format_block_items(0, model.tokens.len(), 0, BlockKind::File);
-    printer.emit_eof_comments(model.eof_leading_comments());
-    printer.emit_eof_comments(model.eof_inline_comments());
+    printer.emit_end_of_file_comments(model.eof_leading_comments());
+    printer.emit_end_of_file_comments(model.eof_inline_comments());
     if !printer.output.is_empty() && !printer.output.ends_with('\n') {
         printer.output.push('\n');
     }
@@ -99,17 +99,17 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn emit_leading_comments_and_blank(
+    fn emit_leading_comments_and_blank_lines(
         &mut self,
         token_index: usize,
         indent: usize,
-        allow_leading_blank: bool,
+        allow_leading_blank_line: bool,
     ) {
         let token = &self.tokens[token_index];
         let leading_comments = self.model.leading_comments(token_index);
         if !leading_comments.is_empty() {
             for (comment_index, comment) in leading_comments.iter().enumerate() {
-                if (comment_index > 0 || allow_leading_blank) && comment.blank_line_before {
+                if (comment_index > 0 || allow_leading_blank_line) && comment.blank_line_before {
                     self.ensure_blank_line();
                 }
                 self.start_line(indent);
@@ -119,14 +119,14 @@ impl<'a> Printer<'a> {
             if token.blank_line_before() {
                 self.ensure_blank_line();
             }
-        } else if allow_leading_blank && token.blank_line_before() {
+        } else if allow_leading_blank_line && token.blank_line_before() {
             self.ensure_blank_line();
         }
     }
 
     fn emit_inline_comments_before(&mut self, token_index: usize) {
-        let comments = self.model.inline_comments_before(token_index);
-        for comment in comments {
+        let inline_comments = self.model.inline_comments_before(token_index);
+        for comment in inline_comments {
             if !self.output.is_empty() && !self.output.ends_with([' ', '\n', '(', '[']) {
                 self.output.push(' ');
             }
@@ -142,8 +142,8 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn emit_eof_comments(&mut self, comments: &[Comment<'a>]) {
-        for comment in comments {
+    fn emit_end_of_file_comments(&mut self, end_of_file_comments: &[Comment<'a>]) {
+        for comment in end_of_file_comments {
             if comment.blank_line_before {
                 self.ensure_blank_line();
             } else if !self.output.is_empty() && !self.output.ends_with('\n') {
@@ -162,7 +162,7 @@ impl<'a> Printer<'a> {
 
     /// Emit any trailing comment on `previous_token_index`, any leading comments on `token_index`,
     /// or the appropriate inline spacing between them. Never drops a comment.
-    fn emit_gap(
+    fn emit_token_gap(
         &mut self,
         previous_token_index: Option<usize>,
         token_index: usize,
@@ -177,7 +177,7 @@ impl<'a> Printer<'a> {
             needs_line_break = true;
         }
         if !is_first && self.tokens[token_index].has_leading_comments() {
-            self.emit_leading_comments_and_blank(token_index, indent, false);
+            self.emit_leading_comments_and_blank_lines(token_index, indent, false);
             needs_line_break = true;
         }
         if needs_line_break {
@@ -191,14 +191,14 @@ impl<'a> Printer<'a> {
 
     /// Emit a token inside a single-line span, flushing any trailing or leading
     /// comments safely onto their own line so no comment is ever lost.
-    fn emit_token_in_expr(
+    fn emit_token_in_expression(
         &mut self,
         token_index: usize,
         previous_token_index: Option<usize>,
         indent: usize,
         is_first: bool,
     ) {
-        self.emit_gap(previous_token_index, token_index, indent, is_first);
+        self.emit_token_gap(previous_token_index, token_index, indent, is_first);
         self.emit_token_text(token_index);
     }
 
@@ -222,7 +222,7 @@ impl<'a> Printer<'a> {
         let mut item_start_index = first_token_index;
         let mut is_first_item = true;
         while item_start_index < end_token_index {
-            self.emit_leading_comments_and_blank(item_start_index, indent, !is_first_item);
+            self.emit_leading_comments_and_blank_lines(item_start_index, indent, !is_first_item);
             is_first_item = false;
 
             if self.is_use_item(item_start_index, end_token_index) {
@@ -330,7 +330,7 @@ impl<'a> Printer<'a> {
                 needs_continuation_line = true;
             }
             if token_index > import_start_index && token.has_leading_comments() {
-                self.emit_leading_comments_and_blank(
+                self.emit_leading_comments_and_blank_lines(
                     token_index,
                     indent + self.rules.indent_width,
                     false,
@@ -416,7 +416,7 @@ impl<'a> Printer<'a> {
         // Emit modifiers (`public`, `boundary`, `asm`) + `machine`.
         let mut previous_token_index: Option<usize> = None;
         for token_index in declaration_start_index..=machine_keyword_index {
-            self.emit_token_in_expr(
+            self.emit_token_in_expression(
                 token_index,
                 previous_token_index,
                 indent,
@@ -430,7 +430,7 @@ impl<'a> Printer<'a> {
         // Scan name, optional operator, path, and optional `<generics>` until `(` or clause or `{`/`;`.
         let name_end_index = self.scan_machine_name_and_generics(header_cursor, end_token_index);
         for token_index in header_cursor..name_end_index {
-            self.emit_token_in_expr(token_index, previous_token_index, indent, false);
+            self.emit_token_in_expression(token_index, previous_token_index, indent, false);
             previous_token_index = Some(token_index);
         }
         header_cursor = name_end_index;
@@ -457,7 +457,7 @@ impl<'a> Printer<'a> {
                 && (self.tokens[previous_index].has_trailing_comment()
                     || self.tokens[open_paren_index].has_leading_comments())
             {
-                self.emit_gap(Some(previous_index), open_paren_index, indent, false);
+                self.emit_token_gap(Some(previous_index), open_paren_index, indent, false);
             }
             self.format_machine_params(
                 open_paren_index,
@@ -480,10 +480,10 @@ impl<'a> Printer<'a> {
         {
             let return_type_end_index =
                 self.scan_until_clause_start(header_cursor + 1, header_end_index);
-            self.emit_gap(last_header_token_index, header_cursor, indent, false);
+            self.emit_token_gap(last_header_token_index, header_cursor, indent, false);
             self.emit_token_text(header_cursor);
             if header_cursor + 1 < return_type_end_index {
-                self.emit_gap(
+                self.emit_token_gap(
                     Some(header_cursor),
                     header_cursor + 1,
                     indent + self.rules.indent_width,
@@ -513,7 +513,7 @@ impl<'a> Printer<'a> {
             last_header_token_index = None;
             for clause_index in clauses_base..clauses_end {
                 let (clause_start_index, clause_end_index) = self.scratch_clauses[clause_index];
-                self.emit_leading_comments_and_blank(
+                self.emit_leading_comments_and_blank_lines(
                     clause_start_index,
                     indent + self.rules.clause_indent_width,
                     false,
@@ -547,7 +547,7 @@ impl<'a> Printer<'a> {
                     needs_line_break = true;
                 }
                 if self.tokens[semicolon_index].has_leading_comments() {
-                    self.emit_leading_comments_and_blank(semicolon_index, indent, false);
+                    self.emit_leading_comments_and_blank_lines(semicolon_index, indent, false);
                     needs_line_break = true;
                 }
                 if needs_line_break {
@@ -573,7 +573,7 @@ impl<'a> Printer<'a> {
                     needs_line_break = true;
                 }
                 if self.tokens[open_brace_index].has_leading_comments() {
-                    self.emit_leading_comments_and_blank(open_brace_index, indent, false);
+                    self.emit_leading_comments_and_blank_lines(open_brace_index, indent, false);
                     needs_line_break = true;
                 }
                 if needs_line_break {
@@ -607,7 +607,7 @@ impl<'a> Printer<'a> {
                         body_kind,
                     );
                 }
-                self.emit_leading_comments_and_blank(
+                self.emit_leading_comments_and_blank_lines(
                     close_brace_index,
                     indent + self.rules.indent_width,
                     false,
@@ -645,7 +645,7 @@ impl<'a> Printer<'a> {
                 self.emit_trailing_comment(item_end - 1);
             }
             if comma_has_leading {
-                self.emit_leading_comments_and_blank(c_idx, indent, false);
+                self.emit_leading_comments_and_blank_lines(c_idx, indent, false);
             }
             if keep_comma {
                 if item_has_trailing || comma_has_leading {
@@ -705,7 +705,7 @@ impl<'a> Printer<'a> {
                     let (parameter_start_index, parameter_end_index, comma) =
                         self.scratch_items[parameter_index];
                     let is_last = parameter_index + 1 == end_parameter_index;
-                    self.emit_leading_comments_and_blank(
+                    self.emit_leading_comments_and_blank_lines(
                         parameter_start_index,
                         item_indent,
                         parameter_index > first_parameter_index,
@@ -725,7 +725,7 @@ impl<'a> Printer<'a> {
                     );
                     self.push_newline();
                 }
-                self.emit_leading_comments_and_blank(close_paren_index, item_indent, false);
+                self.emit_leading_comments_and_blank_lines(close_paren_index, item_indent, false);
                 self.start_line(indent);
                 self.emit_token_text(close_paren_index);
             }
@@ -760,7 +760,7 @@ impl<'a> Printer<'a> {
                 if let Some(previous_index) = previous_token_index {
                     self.emit_trailing_comment(previous_index);
                 }
-                self.emit_leading_comments_and_blank(token_index, continuation_indent, false);
+                self.emit_leading_comments_and_blank_lines(token_index, continuation_indent, false);
                 self.start_line(continuation_indent);
                 self.emit_token_text(token_index);
                 previous_token_index = Some(token_index);
@@ -782,7 +782,7 @@ impl<'a> Printer<'a> {
                 }
                 _ => {}
             }
-            self.emit_token_in_expr(
+            self.emit_token_in_expression(
                 token_index,
                 previous_token_index,
                 continuation_indent,
@@ -818,7 +818,7 @@ impl<'a> Printer<'a> {
                 needs_line_break = true;
             }
             if self.tokens[after_expression_index].has_leading_comments() {
-                self.emit_leading_comments_and_blank(after_expression_index, indent, false);
+                self.emit_leading_comments_and_blank_lines(after_expression_index, indent, false);
                 needs_line_break = true;
             }
             if needs_line_break {
@@ -851,7 +851,7 @@ impl<'a> Printer<'a> {
         // Emit `transition` / `match` + optional scrutinee.
         self.emit_token_text(start);
         if start + 1 < open_brace_index {
-            self.emit_gap(
+            self.emit_token_gap(
                 Some(start),
                 start + 1,
                 indent + self.rules.indent_width,
@@ -872,7 +872,7 @@ impl<'a> Printer<'a> {
             needs_break_before_brace = true;
         }
         if self.tokens[open_brace_index].has_leading_comments() {
-            self.emit_leading_comments_and_blank(open_brace_index, indent, false);
+            self.emit_leading_comments_and_blank_lines(open_brace_index, indent, false);
             needs_break_before_brace = true;
         }
         if needs_break_before_brace {
@@ -896,7 +896,7 @@ impl<'a> Printer<'a> {
                 indent + self.rules.indent_width,
             );
         }
-        self.emit_leading_comments_and_blank(
+        self.emit_leading_comments_and_blank_lines(
             close_brace_index,
             indent + self.rules.indent_width,
             false,
@@ -914,7 +914,7 @@ impl<'a> Printer<'a> {
         for arm_index in first_arm_index..end_arm_index {
             let (arm_start_index, arm_end_index, comma) = self.scratch_items[arm_index];
             let is_last = arm_index + 1 == end_arm_index;
-            self.emit_leading_comments_and_blank(
+            self.emit_leading_comments_and_blank_lines(
                 arm_start_index,
                 indent,
                 arm_index > first_arm_index,
@@ -930,7 +930,7 @@ impl<'a> Printer<'a> {
                 } else {
                     None
                 };
-                self.emit_gap(
+                self.emit_token_gap(
                     before_arrow_index,
                     arrow_index,
                     indent,
@@ -966,7 +966,7 @@ impl<'a> Printer<'a> {
                         );
                     } else {
                         self.emit_trailing_comment(arrow_index);
-                        self.emit_leading_comments_and_blank(
+                        self.emit_leading_comments_and_blank_lines(
                             arm_body_start_index,
                             indent + self.rules.indent_width,
                             false,
@@ -1020,7 +1020,7 @@ impl<'a> Printer<'a> {
                 BlockKind::MachineBody,
             );
         }
-        self.emit_leading_comments_and_blank(
+        self.emit_leading_comments_and_blank_lines(
             close_brace_index,
             indent + self.rules.indent_width,
             false,
@@ -1057,7 +1057,7 @@ impl<'a> Printer<'a> {
             .find_matching_delimiter(open_brace_index, end_token_index)
             .unwrap_or(end_token_index - 1);
         self.format_inline_tokens(start_token_index, open_brace_index, indent);
-        self.emit_gap(Some(open_brace_index - 1), open_brace_index, indent, false);
+        self.emit_token_gap(Some(open_brace_index - 1), open_brace_index, indent, false);
 
         let inline_body_width = self.measure_inline_width(open_brace_index + 1, close_brace_index);
         let has_comments =
@@ -1088,7 +1088,7 @@ impl<'a> Printer<'a> {
                 close_brace_index,
                 indent + self.rules.indent_width,
             );
-            self.emit_leading_comments_and_blank(
+            self.emit_leading_comments_and_blank_lines(
                 close_brace_index,
                 indent + self.rules.indent_width,
                 false,
@@ -1108,7 +1108,7 @@ impl<'a> Printer<'a> {
                 needs_line_break = true;
             }
             if self.tokens[after_statement_index].has_leading_comments() {
-                self.emit_leading_comments_and_blank(after_statement_index, indent, false);
+                self.emit_leading_comments_and_blank_lines(after_statement_index, indent, false);
                 needs_line_break = true;
             }
             if needs_line_break {
@@ -1128,7 +1128,7 @@ impl<'a> Printer<'a> {
         let mut token_index = start_token_index;
         let mut is_first_instruction = true;
         while token_index < end_token_index {
-            self.emit_leading_comments_and_blank(token_index, indent, !is_first_instruction);
+            self.emit_leading_comments_and_blank_lines(token_index, indent, !is_first_instruction);
             is_first_instruction = false;
             self.start_line(indent);
             let semicolon_index =
@@ -1236,7 +1236,7 @@ impl<'a> Printer<'a> {
         }
         for clause_index in first_clause_index..end_clause_index {
             let (clause_start_index, clause_end_index) = self.scratch_clauses[clause_index];
-            self.emit_leading_comments_and_blank(
+            self.emit_leading_comments_and_blank_lines(
                 clause_start_index,
                 indent + self.rules.clause_indent_width,
                 false,
@@ -1272,7 +1272,7 @@ impl<'a> Printer<'a> {
 
         let mut needs_break_before_brace = header_has_trailing_comment && !has_clauses;
         if self.tokens[open_brace_index].has_leading_comments() {
-            self.emit_leading_comments_and_blank(open_brace_index, indent, false);
+            self.emit_leading_comments_and_blank_lines(open_brace_index, indent, false);
             needs_break_before_brace = true;
         }
         if needs_break_before_brace {
@@ -1301,7 +1301,7 @@ impl<'a> Printer<'a> {
                 BlockKind::DeclBody,
             );
         }
-        self.emit_leading_comments_and_blank(
+        self.emit_leading_comments_and_blank_lines(
             close_brace_index,
             indent + self.rules.indent_width,
             false,
@@ -1334,7 +1334,7 @@ impl<'a> Printer<'a> {
                 needs_line_break = true;
             }
             if self.tokens[semicolon_index].has_leading_comments() {
-                self.emit_leading_comments_and_blank(semicolon_index, indent, false);
+                self.emit_leading_comments_and_blank_lines(semicolon_index, indent, false);
                 needs_line_break = true;
             }
             if needs_line_break {
@@ -1435,7 +1435,7 @@ impl<'a> Printer<'a> {
                 .find_top_level(token_index + 1, end_token_index, PunctuationKind::LeftBrace)
                 .is_some()
             {
-                self.emit_gap(
+                self.emit_token_gap(
                     previous_token_index,
                     token_index,
                     indent,
@@ -1453,7 +1453,7 @@ impl<'a> Printer<'a> {
                 && let Some(close_bracket_index) =
                     self.find_matching_delimiter(token_index, end_token_index)
             {
-                self.emit_gap(
+                self.emit_token_gap(
                     previous_token_index,
                     token_index,
                     indent,
@@ -1469,7 +1469,7 @@ impl<'a> Printer<'a> {
                 && let Some(close_brace_index) =
                     self.find_matching_delimiter(token_index, end_token_index)
             {
-                self.emit_gap(
+                self.emit_token_gap(
                     previous_token_index,
                     token_index,
                     indent,
@@ -1485,7 +1485,7 @@ impl<'a> Printer<'a> {
                 && let Some(close_paren_index) =
                     self.find_matching_delimiter(token_index, end_token_index)
             {
-                self.emit_gap(
+                self.emit_token_gap(
                     previous_token_index,
                     token_index,
                     indent,
@@ -1518,7 +1518,7 @@ impl<'a> Printer<'a> {
                         self.emit_trailing_comment(previous_index);
                     }
                     if token_index > start_token_index {
-                        self.emit_leading_comments_and_blank(
+                        self.emit_leading_comments_and_blank_lines(
                             token_index,
                             indent + self.rules.indent_width,
                             false,
@@ -1543,7 +1543,7 @@ impl<'a> Printer<'a> {
                 if let Some(previous_index) = previous_token_index {
                     self.emit_trailing_comment(previous_index);
                 }
-                self.emit_leading_comments_and_blank(
+                self.emit_leading_comments_and_blank_lines(
                     token_index,
                     indent + self.rules.indent_width,
                     false,
@@ -1555,7 +1555,7 @@ impl<'a> Printer<'a> {
                 continue;
             }
 
-            self.emit_token_in_expr(
+            self.emit_token_in_expression(
                 token_index,
                 previous_token_index,
                 indent + self.rules.indent_width,
@@ -1619,7 +1619,7 @@ impl<'a> Printer<'a> {
         for item_index in first_item_index..end_item_index {
             let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
             let is_last = item_index + 1 == end_item_index;
-            self.emit_leading_comments_and_blank(
+            self.emit_leading_comments_and_blank_lines(
                 item_start_index,
                 item_indent,
                 item_index > first_item_index,
@@ -1635,7 +1635,7 @@ impl<'a> Printer<'a> {
             );
             self.push_newline();
         }
-        self.emit_leading_comments_and_blank(close_bracket_index, item_indent, false);
+        self.emit_leading_comments_and_blank_lines(close_bracket_index, item_indent, false);
         self.start_line(indent);
         self.emit_token_text(close_bracket_index);
         self.scratch_items.truncate(first_item_index);
@@ -1710,7 +1710,7 @@ impl<'a> Printer<'a> {
         for item_index in first_item_index..end_item_index {
             let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
             let is_last = item_index + 1 == end_item_index;
-            self.emit_leading_comments_and_blank(
+            self.emit_leading_comments_and_blank_lines(
                 item_start_index,
                 item_indent,
                 item_index > first_item_index,
@@ -1726,7 +1726,7 @@ impl<'a> Printer<'a> {
             );
             self.push_newline();
         }
-        self.emit_leading_comments_and_blank(close_brace_index, item_indent, false);
+        self.emit_leading_comments_and_blank_lines(close_brace_index, item_indent, false);
         self.start_line(indent);
         self.emit_token_text(close_brace_index);
         self.scratch_items.truncate(first_item_index);
@@ -1785,7 +1785,7 @@ impl<'a> Printer<'a> {
         for item_index in first_item_index..end_item_index {
             let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
             let is_last = item_index + 1 == end_item_index;
-            self.emit_leading_comments_and_blank(
+            self.emit_leading_comments_and_blank_lines(
                 item_start_index,
                 item_indent,
                 item_index > first_item_index,
@@ -1801,7 +1801,7 @@ impl<'a> Printer<'a> {
             );
             self.push_newline();
         }
-        self.emit_leading_comments_and_blank(close_paren_index, item_indent, false);
+        self.emit_leading_comments_and_blank_lines(close_paren_index, item_indent, false);
         self.start_line(indent);
         self.emit_token_text(close_paren_index);
         self.scratch_items.truncate(first_item_index);
@@ -1810,7 +1810,7 @@ impl<'a> Printer<'a> {
     fn format_inline_tokens(&mut self, start: usize, end: usize, indent: usize) {
         let mut previous_token_index: Option<usize> = None;
         for token_index in start..end {
-            self.emit_token_in_expr(
+            self.emit_token_in_expression(
                 token_index,
                 previous_token_index,
                 indent,
