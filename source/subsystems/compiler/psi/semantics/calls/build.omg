@@ -1,0 +1,8 @@
+use calls_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "calls" };
+    _ = builder.tests.group::<|test|::CallsTests::run>();
+}

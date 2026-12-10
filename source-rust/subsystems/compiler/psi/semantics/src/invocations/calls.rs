@@ -50,7 +50,7 @@ pub(crate) fn folded_nominal_types_match(
     if nominal_calls.is_empty() {
         return false;
     }
-    let mut folded_edges = Vec::new();
+    let mut formations = Vec::new();
     for formation in &machine.call_formations {
         let (CallSite::Edge(edge), Some(callee_id)) = (formation.site, formation.tail_callee)
         else {
@@ -59,41 +59,69 @@ pub(crate) fn folded_nominal_types_match(
         let Some(callee) = module.machine(callee_id) else {
             continue;
         };
-        let Some(arguments) = machine
-            .blocks
-            .iter()
-            .find_map(|block| match &block.terminator {
-                Terminator::Jump {
-                    edge: jump_edge,
-                    arguments,
-                    ..
-                } if *jump_edge == edge => Some(arguments.as_slice()),
-                _ => None,
-            })
+        formations.push((edge, callee));
+    }
+    if formations.is_empty() {
+        return false;
+    }
+    if !formations.windows(2).all(|pair| pair[0].0 <= pair[1].0) {
+        formations.sort_unstable_by_key(|(edge, _)| *edge);
+    }
+    let mut matched = vec![false; formations.len()];
+    let mut folded_edges = Vec::with_capacity(formations.len());
+    for block in &machine.blocks {
+        let Terminator::Jump {
+            edge: jump_edge,
+            arguments,
+            ..
+        } = &block.terminator
         else {
             continue;
         };
-        folded_edges.push((edge, callee, arguments));
+        let start = formations.partition_point(|(edge, _)| *edge < *jump_edge);
+        let end = formations.partition_point(|(edge, _)| *edge <= *jump_edge);
+        for index in start..end {
+            if !matched[index] {
+                matched[index] = true;
+                let (edge, callee) = formations[index];
+                folded_edges.push((edge, callee, arguments.as_slice()));
+            }
+        }
     }
     if folded_edges.is_empty() {
         return false;
     }
-    let mut visited = std::collections::BTreeSet::from([from]);
+    folded_edges.sort_by_key(|(edge, callee, _)| (*edge, callee.id));
+    folded_edges.dedup_by_key(|(edge, callee, _)| (*edge, callee.id));
+    let mut caller_rows = Vec::new();
+    for row in nominal_calls {
+        if row.caller != machine.id {
+            continue;
+        }
+        let CallSite::Edge(edge) = row.site else {
+            continue;
+        };
+        let Ok(edge_idx) = folded_edges
+            .binary_search_by_key(&(edge, row.callee), |(candidate, callee, _)| {
+                (*candidate, callee.id)
+            })
+        else {
+            continue;
+        };
+        let (_, callee, arguments) = folded_edges[edge_idx];
+        caller_rows.push((row, callee, arguments));
+    }
+    if caller_rows.is_empty() {
+        return false;
+    }
+    let mut visited = std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
+    visited.insert(from);
     let mut pending = vec![from];
     while let Some(current) = pending.pop() {
-        for row in nominal_calls {
-            if row.caller != machine.id || row.actual != current {
+        for &(row, callee, arguments) in &caller_rows {
+            if row.actual != current {
                 continue;
             }
-            let CallSite::Edge(edge) = row.site else {
-                continue;
-            };
-            let Some((_, callee, arguments)) = folded_edges
-                .iter()
-                .find(|(candidate, callee, _)| *candidate == edge && callee.id == row.callee)
-            else {
-                continue;
-            };
             if !nominal_call_type_matches(module, machine, callee, arguments, row) {
                 continue;
             }
@@ -372,7 +400,7 @@ fn dependent_argument_matches(
         return false;
     }
     let mut pending = vec![(actual, expected)];
-    let mut visited = std::collections::BTreeSet::new();
+    let mut visited = std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
     while let Some((actual, expected)) = pending.pop() {
         if !visited.insert((actual, expected)) {
             continue;
