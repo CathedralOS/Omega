@@ -13,9 +13,28 @@
 // (`.<name>.<pid>.tmp`) is process-scoped, so callers must serialize
 // publication to any shared destination path.
 
+use std::io::Read;
+
 pub fn publish_exact_file_bytes(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    let product = stage_exact_bytes(path, bytes, false)?;
-    install_staged_files(std::slice::from_ref(&product))
+    let staged = stage_path_for(path)?;
+    write_and_replay_staged(&staged, bytes, false)?;
+    install_staged(&staged, path)?;
+    if let Err(mut error) = replay_path_exact(
+        path,
+        bytes,
+        "published native output bytes failed exact replay",
+    ) {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(cleanup_error) if cleanup_error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(cleanup_error) => error.push_str(&format!(
+                "; failed to remove incomplete publication {}: {cleanup_error}",
+                path.display()
+            )),
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub struct StagedFile {
@@ -24,11 +43,7 @@ pub struct StagedFile {
     bytes: Vec<u8>, // Owned for post-install replay after producer buffers drop.
 }
 
-pub fn stage_exact_bytes(
-    path: &std::path::Path,
-    bytes: &[u8],
-    executable: bool,
-) -> Result<StagedFile, String> {
+fn stage_path_for(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let parent = path
         .parent()
         .ok_or_else(|| "native publication path has no parent directory".to_owned())?;
@@ -38,38 +53,91 @@ pub fn stage_exact_bytes(
     let mut staged_name = std::ffi::OsString::from(".");
     staged_name.push(file_name);
     staged_name.push(format!(".{}.tmp", std::process::id()));
-    let staged = parent.join(staged_name);
-    let _ = std::fs::remove_file(&staged);
-    std::fs::write(&staged, bytes)
-        .map_err(|error| format!("failed to stage {}: {error}", staged.display()))?;
-    let staged_bytes = std::fs::read(&staged)
-        .map_err(|error| format!("failed to replay {}: {error}", staged.display()))?;
-    if staged_bytes != bytes {
-        let _ = std::fs::remove_file(&staged);
-        return Err("staged native output bytes failed exact replay".to_owned());
+    Ok(parent.join(staged_name))
+}
+
+fn replay_path_exact(
+    path: &std::path::Path,
+    expected: &[u8],
+    mismatch_message: &str,
+) -> Result<(), String> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("failed to replay {}: {error}", path.display()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("failed to replay {}: {error}", path.display()))?;
+    if metadata.len() != expected.len() as u64 {
+        return Err(mismatch_message.to_owned());
     }
-    if executable && let Err(error) = make_executable(&staged) {
-        let _ = std::fs::remove_file(&staged);
+    let mut buffer = [0u8; 8192];
+    for chunk in expected.chunks(buffer.len()) {
+        let slice = &mut buffer[..chunk.len()];
+        match file.read_exact(slice) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+                return Err(mismatch_message.to_owned());
+            }
+            Err(error) => {
+                return Err(format!("failed to replay {}: {error}", path.display()));
+            }
+        }
+        if slice != chunk {
+            return Err(mismatch_message.to_owned());
+        }
+    }
+    if file
+        .read(&mut buffer[..1])
+        .map_err(|error| format!("failed to replay {}: {error}", path.display()))?
+        != 0
+    {
+        return Err(mismatch_message.to_owned());
+    }
+    Ok(())
+}
+
+fn write_and_replay_staged(
+    staged: &std::path::Path,
+    bytes: &[u8],
+    executable: bool,
+) -> Result<(), String> {
+    let _ = std::fs::remove_file(staged);
+    std::fs::write(staged, bytes)
+        .map_err(|error| format!("failed to stage {}: {error}", staged.display()))?;
+    if let Err(error) = replay_path_exact(
+        staged,
+        bytes,
+        "staged native output bytes failed exact replay",
+    ) {
+        let _ = std::fs::remove_file(staged);
         return Err(error);
     }
+    if executable && let Err(error) = make_executable(staged) {
+        let _ = std::fs::remove_file(staged);
+        return Err(error);
+    }
+    Ok(())
+}
+
+pub fn stage_exact_bytes(
+    path: &std::path::Path,
+    bytes: &[u8],
+    executable: bool,
+) -> Result<StagedFile, String> {
+    let staged = stage_path_for(path)?;
+    write_and_replay_staged(&staged, bytes, executable)?;
     Ok(StagedFile {
         staged,
         destination: path.to_path_buf(),
-        bytes: staged_bytes,
+        bytes: bytes.to_vec(),
     })
 }
 
 fn replay_installed_product(product: &StagedFile) -> Result<(), String> {
-    let installed = std::fs::read(&product.destination).map_err(|error| {
-        format!(
-            "failed to replay {}: {error}",
-            product.destination.display()
-        )
-    })?;
-    if installed != product.bytes {
-        return Err("published native output bytes failed exact replay".to_owned());
-    }
-    Ok(())
+    replay_path_exact(
+        &product.destination,
+        &product.bytes,
+        "published native output bytes failed exact replay",
+    )
 }
 
 pub fn install_staged_files(products: &[StagedFile]) -> Result<(), String> {
@@ -153,5 +221,15 @@ mod tests {
         install_staged_files(&products).unwrap();
         assert_eq!(std::fs::read(binary).unwrap(), b"program");
         assert_eq!(std::fs::read(companion).unwrap(), b"proof");
+    }
+
+    #[test]
+    fn streaming_publish_exact_file_bytes_verifies_multi_chunk_payloads() {
+        let directory = TemporaryDirectory::create("streaming-publish", false).unwrap();
+        let output = directory.path().join("artifact.bin");
+        let payload: Vec<u8> = (0..20_000usize).map(|i| (i % 251) as u8).collect();
+        publish_exact_file_bytes(&output, &payload).unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), payload);
+        assert!(replay_path_exact(&output, &payload[..19_999], "mismatch").is_err());
     }
 }

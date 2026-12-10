@@ -1,0 +1,274 @@
+// Bounded, symlink-safe record file validation, identity verification,
+// stage filename formatting, and exact replay semantics.
+// Mirrors `source-rust/foundation/filesystem/record_file/{record_file.rs, stage.rs}` 1:1.
+
+public const REC_FILE_OK: u8 = 0u8;
+public const REC_FILE_ERR_INVALID_DEST: u8 = 1u8;
+public const REC_FILE_ERR_NOT_REGULAR: u8 = 2u8;
+public const REC_FILE_ERR_DEST_EXISTS: u8 = 3u8;
+public const REC_FILE_ERR_UNCONFIRMED: u8 = 4u8;
+public const REC_FILE_ERR_CONTENTS_CHANGED: u8 = 5u8;
+public const REC_FILE_ERR_BYTE_LIMIT: u8 = 6u8;
+public const REC_FILE_ERR_OVERFLOW: u8 = 7u8;
+public const REC_FILE_ERR_STAGE_EXHAUSTED: u8 = 8u8;
+public const REC_FILE_ERR_CAPACITY: u8 = 9u8;
+
+public const MAXIMUM_STAGE_ATTEMPTS: u64 = 256u64;
+
+public data RecordFileLimits [copy] {
+    maximum_bytes: u64;
+}
+
+public data FileIdentity [copy] {
+    volume: u64;
+    object: u64;
+}
+
+public data FormatNameResult [copy] {
+    status: u8;
+    len: u64;
+}
+
+public data BoundedReserveResult [copy] {
+    status: u8;
+    reserve_bytes: u64;
+}
+
+machine scan_single_name_loop(
+    path: @[u8],
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < path.length {
+        true -> {
+            let b: u8 = path[idx];
+            match b == 0u8 || b == 47u8 || b == 92u8 {
+                true -> false,
+                false -> scan_single_name_loop(path, idx + 1u64)
+            }
+        },
+        false -> true
+    }
+}
+
+// Validate a single-component relative filename (`single_file_name`).
+public machine is_single_file_name(
+    path: @[u8]
+) -> bool
+    terminates?
+{
+    match path.length == 0u64 {
+        true -> false,
+        false ->
+            match path.length == 1u64 {
+                true ->
+                    match path[0u64] == 46u8 {
+                        true -> false,
+                        false -> scan_single_name_loop(path, 0u64)
+                    },
+                false ->
+                    match path.length == 2u64 {
+                        true ->
+                            match path[0u64] == 46u8 && path[1u64] == 46u8 {
+                                true -> false,
+                                false -> scan_single_name_loop(path, 0u64)
+                            },
+                        false -> scan_single_name_loop(path, 0u64)
+                    }
+            }
+    }
+}
+
+public machine enforce_record_byte_limit(
+    actual: u64,
+    limits: RecordFileLimits
+) -> u8 {
+    match actual > limits.maximum_bytes {
+        true -> REC_FILE_ERR_BYTE_LIMIT,
+        false -> REC_FILE_OK
+    }
+}
+
+// Compute the bounded initial pre-allocation capacity hint from observed metadata length.
+public machine bounded_read_reserve_hint(
+    reported_len: u64,
+    limits: RecordFileLimits
+) -> BoundedReserveResult {
+    match reported_len > limits.maximum_bytes {
+        true -> BoundedReserveResult { status: REC_FILE_ERR_BYTE_LIMIT, reserve_bytes: 0u64 },
+        false -> BoundedReserveResult { status: REC_FILE_OK, reserve_bytes: reported_len }
+    }
+}
+
+public machine verify_regular_file_identity(
+    path_is_symlink: bool,
+    path_is_file: bool,
+    handle_is_file: bool,
+    path_id: FileIdentity,
+    handle_id: FileIdentity
+) -> u8 {
+    let ok: bool = !path_is_symlink && path_is_file && handle_is_file && path_id.volume == handle_id.volume && path_id.object == handle_id.object;
+    match ok {
+        true -> REC_FILE_OK,
+        false -> REC_FILE_ERR_NOT_REGULAR
+    }
+}
+
+machine bytes_equal_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    terminates?
+{
+    match idx < a.length {
+        true ->
+            match a[idx] == b[idx] {
+                true -> bytes_equal_loop(a, b, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+public machine verify_exact_replay_bytes(
+    expected: @[u8],
+    actual: @[u8],
+    limits: RecordFileLimits
+) -> u8
+    terminates?
+{
+    let exp_lim: u8 = enforce_record_byte_limit(expected.length, limits);
+    match exp_lim != REC_FILE_OK {
+        true -> exp_lim,
+        false -> {
+            let act_lim: u8 = enforce_record_byte_limit(actual.length, limits);
+            match act_lim != REC_FILE_OK {
+                true -> act_lim,
+                false ->
+                    match actual.length != expected.length {
+                        true -> REC_FILE_ERR_CONTENTS_CHANGED,
+                        false ->
+                            match bytes_equal_loop(expected, actual, 0u64) {
+                                true -> REC_FILE_OK,
+                                false -> REC_FILE_ERR_CONTENTS_CHANGED
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine copy_slice_at(
+    dst: @mutable [u8],
+    src: @[u8],
+    idx: u64
+)
+    requires dst.length == src.length
+    terminates?
+{
+    match idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_slice_at(dst, src, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine count_u64_digits_loop(
+    n: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    match n >= 10u64 {
+        true ->
+            match acc < 20u64 {
+                true -> count_u64_digits_loop(n / 10u64, acc + 1u64),
+                false -> acc
+            },
+        false -> acc
+    }
+}
+
+machine write_u64_digits_rev(
+    out: @mutable [u8],
+    n: u64,
+    pos: u64
+)
+    requires pos < out.length
+    terminates?
+{
+    let d: u64 = n % 10u64;
+    out[pos] = (48u64 + d) as u8;
+    let next: u64 = n / 10u64;
+    match next > 0u64 {
+        true ->
+            match pos > 0u64 {
+                true -> write_u64_digits_rev(out, next, pos - 1u64),
+                false -> {
+                }
+            },
+        false -> {
+        }
+    }
+}
+
+machine append_u64_decimal(
+    out: @mutable [u8],
+    offset: u64,
+    value: u64
+) -> FormatNameResult
+    terminates?
+{
+    let digits: u64 = count_u64_digits_loop(value, 1u64);
+    match offset <= out.length {
+        true ->
+            match digits <= out.length - offset {
+                true ->
+                    match digits > 0u64 {
+                        true -> {
+                            let end: u64 = offset + digits;
+                            write_u64_digits_rev(@mutable out[offset..end], value, digits - 1u64);
+                            FormatNameResult { status: REC_FILE_OK, len: end }
+                        },
+                        false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 }
+                    },
+                false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 }
+            },
+        false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 }
+    }
+}
+
+// Format `.omega-record-stage-<pid>-<stage_id>` without heap allocation.
+public machine format_record_stage_name(
+    pid: u64,
+    stage_id: u64,
+    out: @mutable [u8]
+) -> FormatNameResult
+    terminates?
+{
+    let prefix: [u8; 20] = ".omega-record-stage-";
+    match out.length < 24u64 {
+        true -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 },
+        false -> {
+            copy_slice_at(@mutable out[0u64..20u64], @prefix[..], 0u64);
+            let r1: FormatNameResult = append_u64_decimal(out, 20u64, pid);
+            match r1.status != REC_FILE_OK {
+                true -> r1,
+                false ->
+                    match r1.len < out.length {
+                        true -> {
+                            out[r1.len] = 45u8;
+                            append_u64_decimal(out, r1.len + 1u64, stage_id)
+                        },
+                        false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 }
+                    }
+            }
+        }
+    }
+}
