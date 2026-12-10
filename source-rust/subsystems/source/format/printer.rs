@@ -211,47 +211,66 @@ impl<'a> Printer<'a> {
 
     fn format_block_items(
         &mut self,
-        block_start_index: usize,
-        block_end_index: usize,
+        block_start_token_index: usize,
+        block_token_limit_index: usize,
         indent: usize,
         block_kind: BlockKind,
     ) {
         match block_kind {
             BlockKind::AssemblyBody => {
-                self.format_assembly_body(block_start_index, block_end_index, indent);
+                self.format_assembly_body(block_start_token_index, block_token_limit_index, indent);
                 return;
             }
             BlockKind::File | BlockKind::MachineBody | BlockKind::DeclarationBody => {}
         }
 
-        let mut item_start_index = block_start_index;
+        let mut item_start_token_index = block_start_token_index;
         let mut is_first_item = true;
-        while item_start_index < block_end_index {
-            self.emit_leading_comments_and_blank_lines(item_start_index, indent, !is_first_item);
+        while item_start_token_index < block_token_limit_index {
+            self.emit_leading_comments_and_blank_lines(
+                item_start_token_index,
+                indent,
+                !is_first_item,
+            );
             is_first_item = false;
 
-            if self.is_use_item(item_start_index, block_end_index) {
-                item_start_index = self.format_use_item(item_start_index, block_end_index, indent);
-            } else if let Some(machine_keyword_index) =
-                self.find_machine_declaration_keyword(item_start_index, block_end_index)
+            if self.is_use_item(item_start_token_index, block_token_limit_index) {
+                item_start_token_index =
+                    self.format_use_item(item_start_token_index, block_token_limit_index, indent);
+            } else if let Some(machine_keyword_token_index) = self
+                .find_machine_declaration_keyword(item_start_token_index, block_token_limit_index)
             {
-                item_start_index = self.format_machine_declaration(
-                    item_start_index,
-                    machine_keyword_index,
-                    block_end_index,
+                item_start_token_index = self.format_machine_declaration(
+                    item_start_token_index,
+                    machine_keyword_token_index,
+                    block_token_limit_index,
                     indent,
                 );
-            } else if self.starts_transition_or_match(item_start_index, block_end_index) {
-                item_start_index =
-                    self.format_transition_statement(item_start_index, block_end_index, indent);
-            } else if self.is_assembly_statement(item_start_index, block_end_index) {
-                item_start_index =
-                    self.format_assembly_statement(item_start_index, block_end_index, indent);
-            } else if self.is_declaration_with_block(item_start_index, block_end_index) {
-                item_start_index =
-                    self.format_declaration_block_item(item_start_index, block_end_index, indent);
+            } else if self
+                .starts_transition_or_match(item_start_token_index, block_token_limit_index)
+            {
+                item_start_token_index = self.format_transition_statement(
+                    item_start_token_index,
+                    block_token_limit_index,
+                    indent,
+                );
+            } else if self.is_assembly_statement(item_start_token_index, block_token_limit_index) {
+                item_start_token_index = self.format_assembly_statement(
+                    item_start_token_index,
+                    block_token_limit_index,
+                    indent,
+                );
+            } else if self
+                .is_declaration_with_block(item_start_token_index, block_token_limit_index)
+            {
+                item_start_token_index = self.format_declaration_block_item(
+                    item_start_token_index,
+                    block_token_limit_index,
+                    indent,
+                );
             } else {
-                item_start_index = self.format_statement(item_start_index, block_end_index, indent);
+                item_start_token_index =
+                    self.format_statement(item_start_token_index, block_token_limit_index, indent);
             }
         }
     }
