@@ -400,9 +400,9 @@ machine lower_contract_plain_leaf(
         let av: u64 = |lcor|::lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, pos, len);
         let f_pos: u64 = |lcor|::ctok_abs_start(ts, i + 2, base);
         let f_len: u64 = |lcor|::ctok_len(ts, i + 2);
-        let kw_len: [u8; 6] = "length";
+        let is_slice: bool = av > 0 && av < |fir|::MAX_VALS && |fir|::strip_domains(prog, ir.vals[av].type_id) == |fir|::TY_SLICE;
         transition {
-            av > 0 && av < |fir|::MAX_VALS && |lcor|::span_eq(src, f_pos, f_len, @kw_len[..]) -> unwrap_sl_len(prog, i + 3, av, exp_ty, pos, 0, ir),
+            is_slice && av < |fir|::MAX_VALS && |lcor|::span_eq(src, f_pos, f_len, "length") -> unwrap_sl_len(prog, i + 3, av, exp_ty, pos, 0, ir),
             av > 0 && av < |fir|::MAX_VALS -> unwrap_arg_field(src, prog, ts, i, av, exp_ty, pos, base, 0, subst_did, subst_ca, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
@@ -514,6 +514,8 @@ machine lower_contract_plain_leaf(
     {
         let ins: |fir|::Inst = ir.insts[di];
         let pid: u64 = ins.arg0;
+        let record_did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, ins.type_id));
+        let copy_record: bool = record_did > 0 && record_did < |arena|::MAX_DECLS && prog.decls[record_did].copy_kind == |arena|::COPY_COPY && (prog.decls[record_did].flags & |arena|::FLAG_IS_SUM) == 0;
         let saved: u64 = match di < 1023 && di + 1 <= ir.inst_count {
             true -> |lcor|::saved_record_place(ir, ins.dst, di + 1),
             false -> 0
@@ -562,6 +564,10 @@ machine lower_contract_plain_leaf(
             (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_DEREF_READ || (ins.op == |fir|::OP_MOVE && ins.arg1 == |fir|::FIELD_WHOLE) || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_REBORROW) && current && pid > 0 && pid < |fir|::MAX_PLACES ->
                 chk_place_field(src, prog, ts, i, pid, exp_ty, pos, base, owner, actuals, ir),
             saved > 0 && saved < 128 -> chk_place_field(src, prog, ts, i, saved, exp_ty, pos, base, owner, actuals, ir),
+            // The argument value is materialized before the proof reads it.
+            // Project that value without reopening the caller's source place.
+            ir.erased_mode != 0 && copy_record && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && (ins.op == |fir|::OP_CALL || observes_value) ->
+                try_result_field_chain(src, prog, ts, i + 1, ins.dst, exp_ty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
     }
@@ -3562,7 +3568,7 @@ public machine lower_contract_leaf_sub(
     let len: u64 = |lcor|::ctok_len(ts, i);
     let kw_old: [u8; 3] = "old";
     let domain_owner: bool = subst_did > 0 && subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind == |arena|::DECL_DOMAIN;
-    let scope_file: u64 = match domain_owner && subst_did < |arena|::MAX_DECLS {
+    let scope_file: u64 = match subst_did > 0 && subst_did < |arena|::MAX_DECLS {
         true -> prog.decls[subst_did].file_id,
         _ -> prog.mods.active_fid
     };

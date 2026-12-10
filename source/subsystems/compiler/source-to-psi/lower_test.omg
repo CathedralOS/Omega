@@ -1506,6 +1506,57 @@ machine lower_signed_field_index(
     ));
 }
 
+machine lower_record_length_contract(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 217] = "data Extent [copy] { length: u32; } machine take(extent: Extent, index: u32) -> u32 requires index < extent.length { index } machine caller() -> u32 { let extent: Extent = Extent { length: 4u32 }; take(extent, 3u32) }";
+    let invalid: [u8; 217] = "data Extent [copy] { length: u32; } machine take(extent: Extent, index: u32) -> u32 requires index < extent.length { index } machine caller() -> u32 { let extent: Extent = Extent { length: 4u32 }; take(extent, 4u32) }";
+    require_true(|index|::scan_file(@valid[..], ts, prog) && lower_plain(@valid[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(lower_plain(@valid[..], prog, mono, 3, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(@invalid[..], ts, prog) && lower_plain(@invalid[..], prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+}
+
+machine lower_nested_record_actual(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 300] = "data Leaf [copy] { value: u64; } data Record [copy] { leaf: Leaf; } machine build_record() -> Record ensures result.leaf.value == 7 { Record { leaf: Leaf { value: 7 } } } machine take(arg: Record) -> u64 requires arg.leaf.value == 7 { arg.leaf.value } machine caller() -> u64 { take(build_record()) }";
+    let invalid: [u8; 300] = "data Leaf [copy] { value: u64; } data Record [copy] { leaf: Leaf; } machine build_record() -> Record ensures result.leaf.value == 7 { Record { leaf: Leaf { value: 7 } } } machine take(arg: Record) -> u64 requires arg.leaf.value == 8 { arg.leaf.value } machine caller() -> u64 { take(build_record()) }";
+    require_true(|index|::scan_file(@valid[..], ts, prog) && lower_plain(@valid[..], prog, mono, 5, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(|index|::scan_file(@invalid[..], ts, prog) && lower_plain(@invalid[..], prog, mono, 5, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+}
+
 machine lower_signed_slice_length_contract(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
