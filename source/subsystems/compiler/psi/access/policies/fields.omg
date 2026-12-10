@@ -1,0 +1,313 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/access/policies/fields.rs`.
+// Observation models, exposure, atomic/stable/access permissions, and field access descriptions.
+
+public const OBS_MODEL_STABLE: u8 = 0u8;
+public const OBS_MODEL_EXTERNAL: u8 = 1u8;
+public const OBS_MODEL_ATOMIC: u8 = 2u8;
+
+public const EXPOSURE_EXPORTED: u8 = 0u8;
+public const EXPOSURE_BINDING_PRIVATE: u8 = 1u8;
+
+public const EXT_READ_NONE: u8 = 0u8;
+public const EXT_READ_READ: u8 = 1u8;
+public const EXT_READ_TAKE: u8 = 2u8;
+
+// --- AtomicPermissions (12-bit mask in exact field order) -------------------
+
+public const AP_BIT_LOAD: u16 = 1u16;
+public const AP_BIT_STORE: u16 = 2u16;
+public const AP_BIT_FETCH_ADD: u16 = 4u16;
+public const AP_BIT_FETCH_SUB: u16 = 8u16;
+public const AP_BIT_FETCH_XOR: u16 = 16u16;
+public const AP_BIT_FETCH_OR: u16 = 32u16;
+public const AP_BIT_FETCH_AND: u16 = 64u16;
+public const AP_BIT_SWAP: u16 = 128u16;
+public const AP_BIT_COMPARE_EXCHANGE: u16 = 256u16;
+public const AP_BIT_COMPARE_EXCHANGE_ONCE: u16 = 512u16;
+public const AP_BIT_TRY_EXCHANGE: u16 = 1024u16;
+public const AP_BIT_TRY_EXCHANGE_ONCE: u16 = 2048u16;
+public const AP_ALL_BITS_MASK: u16 = 4095u16;
+
+public data AtomicPermissions [copy] {
+    mask: u16;
+}
+
+public machine atomic_perms_empty(
+) -> AtomicPermissions
+    reaches none
+{
+    AtomicPermissions { mask: 0u16 }
+}
+
+public machine atomic_perms_from_mask(
+    mask: u16
+) -> AtomicPermissions
+    reaches none
+{
+    AtomicPermissions { mask: mask & AP_ALL_BITS_MASK }
+}
+
+public machine atomic_perms_any(
+    perms: AtomicPermissions
+) -> bool
+    reaches none
+{
+    (perms.mask & AP_ALL_BITS_MASK) != 0u16
+}
+
+public machine atomic_perms_contains(
+    granted: AtomicPermissions,
+    required: AtomicPermissions
+) -> bool
+    reaches none
+{
+    let g: u16 = granted.mask & AP_ALL_BITS_MASK;
+    let r: u16 = required.mask & AP_ALL_BITS_MASK;
+    (r & ~g) == 0u16
+}
+
+// Lexicographic comparison matching Rust's derived `Ord` on the 12 booleans in field order (bit 0 most significant).
+public machine atomic_perms_cmp(
+    a: AtomicPermissions,
+    b: AtomicPermissions
+) -> u8
+    reaches none
+{
+    cmp_bit(a.mask & AP_ALL_BITS_MASK, b.mask & AP_ALL_BITS_MASK, 0u16)
+
+    machine cmp_bit(
+        am: u16,
+        bm: u16,
+        bit: u16
+    ) -> u8
+        requires bit <= 12u16
+        reaches none
+        terminates by 12u16 - bit
+    {
+        transition bit >= 12u16 {
+            true -> 1u8,
+            _ -> {
+                let ab: u16 = (am >> bit) & 1u16;
+                let bb: u16 = (bm >> bit) & 1u16;
+                transition {
+                    ab < bb -> 0u8,
+                    ab > bb -> 2u8,
+                    _ -> cmp_bit(am, bm, bit + 1u16)
+                }
+            }
+        }
+    }
+}
+
+// --- StablePermissions ------------------------------------------------------
+
+public data StablePermissions [copy] {
+    read: bool;
+    take: bool;
+    write: bool;
+    swap: bool;
+}
+
+public data SupplyRequirements [copy] {
+    needs_read: bool;
+    needs_write: bool;
+}
+
+public data StoredStableFlags [copy] {
+    reads: u8;
+    writes: u8;
+}
+
+public data StablePermissionsResult [copy] {
+    valid: bool;
+    perms: StablePermissions;
+}
+
+public machine stable_perms_empty(
+) -> StablePermissions
+    reaches none
+{
+    StablePermissions { read: false, take: false, write: false, swap: false }
+}
+
+public machine stable_perms_supply_requirements(
+    perms: StablePermissions
+) -> SupplyRequirements
+    reaches none
+{
+    let transfer: bool = perms.take || perms.swap;
+    SupplyRequirements {
+        needs_read: perms.read || transfer,
+        needs_write: perms.write || transfer
+    }
+}
+
+public machine stable_perms_stored_flags(
+    perms: StablePermissions
+) -> StoredStableFlags
+    reaches none
+{
+    let r0: u8 = match perms.read {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let r1: u8 = match perms.take {
+        true -> 2u8,
+        _ -> 0u8
+    };
+    let w0: u8 = match perms.write {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let w1: u8 = match perms.swap {
+        true -> 2u8,
+        _ -> 0u8
+    };
+    StoredStableFlags { reads: r0 | r1, writes: w0 | w1 }
+}
+
+public machine stable_perms_from_stored_flags(
+    reads: u8,
+    writes: u8
+) -> StablePermissionsResult
+    reaches none
+{
+    transition reads > 3u8 || writes > 3u8 {
+        true -> StablePermissionsResult { valid: false, perms: stable_perms_empty() },
+        _ ->
+            StablePermissionsResult {
+                valid: true,
+                perms: StablePermissions {
+                    read: (reads & 1u8) != 0u8,
+                    take: (reads & 2u8) != 0u8,
+                    write: (writes & 1u8) != 0u8,
+                    swap: (writes & 2u8) != 0u8
+                }
+            }
+    }
+}
+
+public machine stable_perms_operation_count(
+    perms: StablePermissions
+) -> u64
+    reaches none
+{
+    let c0: u64 = match perms.read {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let c1: u64 = match perms.take {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let c2: u64 = match perms.write {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let c3: u64 = match perms.swap {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    c0 + c1 + c2 + c3
+}
+
+// --- AccessPermissions ------------------------------------------------------
+
+public data AccessPermissions [copy] {
+    read: bool;
+    take: bool;
+    write: bool;
+    swap: bool;
+    atomic: AtomicPermissions;
+}
+
+public data AccessPermissionsResult [copy] {
+    valid: bool;
+    perms: AccessPermissions;
+}
+
+public machine access_perms_empty(
+) -> AccessPermissions
+    reaches none
+{
+    AccessPermissions {
+        read: false,
+        take: false,
+        write: false,
+        swap: false,
+        atomic: atomic_perms_empty()
+    }
+}
+
+public machine access_perms_any(
+    perms: AccessPermissions
+) -> bool
+    reaches none
+{
+    perms.read || perms.take || perms.write || perms.swap || atomic_perms_any(perms.atomic)
+}
+
+public machine access_perms_ordinary(
+    perms: AccessPermissions
+) -> StablePermissions
+    reaches none
+{
+    StablePermissions {
+        read: perms.read,
+        take: perms.take,
+        write: perms.write,
+        swap: perms.swap
+    }
+}
+
+public machine access_perms_from_region_flags(
+    read: bool,
+    take: bool,
+    writes: u8
+) -> AccessPermissionsResult
+    reaches none
+{
+    let r0: u8 = match read {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let r1: u8 = match take {
+        true -> 2u8,
+        _ -> 0u8
+    };
+    let res: StablePermissionsResult = stable_perms_from_stored_flags(r0 | r1, writes);
+    transition res.valid {
+        true ->
+            AccessPermissionsResult {
+                valid: true,
+                perms: AccessPermissions {
+                    read: res.perms.read,
+                    take: res.perms.take,
+                    write: res.perms.write,
+                    swap: res.perms.swap,
+                    atomic: atomic_perms_empty()
+                }
+            },
+        _ -> AccessPermissionsResult { valid: false, perms: access_perms_empty() }
+    }
+}
+
+// Lexicographic comparison matching Rust's derived `Ord` on `AccessPermissions`.
+public machine access_perms_cmp(
+    a: AccessPermissions,
+    b: AccessPermissions
+) -> u8
+    reaches none
+{
+    transition {
+        !a.read && b.read -> 0u8,
+        a.read && !b.read -> 2u8,
+        !a.take && b.take -> 0u8,
+        a.take && !b.take -> 2u8,
+        !a.write && b.write -> 0u8,
+        a.write && !b.write -> 2u8,
+        !a.swap && b.swap -> 0u8,
+        a.swap && !b.swap -> 2u8,
+        _ -> atomic_perms_cmp(a.atomic, b.atomic)
+    }
+}

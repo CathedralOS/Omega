@@ -19,7 +19,7 @@ pub enum ObservationDemand {
 }
 
 impl ObservationDemand {
-    pub fn any(self) -> bool {
+    pub const fn any(self) -> bool {
         match self {
             Self::Stable {
                 read,
@@ -27,7 +27,7 @@ impl ObservationDemand {
                 write,
                 swap,
             } => read || take || write || swap,
-            Self::External { read, write } => read != ExternalRead::None || write,
+            Self::External { read, write } => !matches!(read, ExternalRead::None) || write,
             Self::Atomic(ops) => ops.any(),
         }
     }
@@ -35,8 +35,27 @@ impl ObservationDemand {
     /// Snapshots and Psi artifacts previously stored a family tag followed
     /// by the same permission flags. A fourth tag carries Stable swap while
     /// keeping the original encodings for existing policies.
-    pub fn stored_permissions(self) -> (u8, AccessPermissions) {
-        let mut flags = AccessPermissions::default();
+    pub const fn stored_permissions(self) -> (u8, AccessPermissions) {
+        let mut flags = AccessPermissions {
+            read: false,
+            take: false,
+            write: false,
+            swap: false,
+            atomic: AtomicPermissions {
+                load: false,
+                store: false,
+                fetch_add: false,
+                fetch_sub: false,
+                fetch_xor: false,
+                fetch_or: false,
+                fetch_and: false,
+                swap: false,
+                compare_exchange: false,
+                compare_exchange_once: false,
+                try_exchange: false,
+                try_exchange_once: false,
+            },
+        };
         let tag = match self {
             Self::Stable {
                 read,
@@ -50,8 +69,8 @@ impl ObservationDemand {
                 if swap { 3 } else { 0 }
             }
             Self::External { read, write } => {
-                flags.read = read == ExternalRead::Read;
-                flags.take = read == ExternalRead::Take;
+                flags.read = matches!(read, ExternalRead::Read);
+                flags.take = matches!(read, ExternalRead::Take);
                 flags.write = write;
                 1
             }
@@ -63,7 +82,7 @@ impl ObservationDemand {
         (tag, flags)
     }
 
-    pub fn from_stored_permissions(tag: u8, flags: AccessPermissions) -> Option<Self> {
+    pub const fn from_stored_permissions(tag: u8, flags: AccessPermissions) -> Option<Self> {
         if flags.swap {
             return None;
         }
@@ -158,5 +177,35 @@ mod tests {
         assert_eq!(writer.finish(), bytes);
         let external = |read| ObservationDemand::External { read, write: false };
         assert!(external(ExternalRead::Take) < external(ExternalRead::Read));
+
+        let granted = AtomicPermissions {
+            load: true,
+            swap: true,
+            try_exchange_once: true,
+            ..Default::default()
+        };
+        assert!(granted.any());
+        assert!(!AtomicPermissions::default().any());
+        assert!(granted.contains(AtomicPermissions {
+            load: true,
+            try_exchange_once: true,
+            ..Default::default()
+        }));
+        assert!(!granted.contains(AtomicPermissions {
+            load: true,
+            store: true,
+            ..Default::default()
+        }));
+        let field = crate::FieldAccess::Stable {
+            transfer_width_bits: 64,
+            operations: crate::StablePermissions {
+                read: true,
+                take: false,
+                write: true,
+                swap: true,
+            },
+            exposure: AccessExposure::Exported,
+        };
+        assert_eq!(field.operation_names(), vec!["read", "write", "swap"]);
     }
 }
