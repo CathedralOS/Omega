@@ -20,7 +20,10 @@ pub(super) fn non_address_scalar(scalar: semantic_vocabulary::ScalarType) -> boo
 
 /// Every runtime field belongs to this storage. A descriptor, address,
 /// callable, or alternate layout would need a separate backing account.
-fn inline_data(module: &TerminalModule, root: StructuralTypeId) -> bool {
+fn inline_data(
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+) -> bool {
     let numeric = non_address_scalar;
     let owned_bytes = |carrier| {
         matches!(
@@ -29,13 +32,12 @@ fn inline_data(module: &TerminalModule, root: StructuralTypeId) -> bool {
         )
     };
     let mut pending = vec![root];
-    let mut visited = Vec::new();
+    let mut visited = arena::IdSet::<StructuralTypeId>::new();
     while let Some(id) = pending.pop() {
-        if visited.contains(&id) {
+        if !visited.insert(id) {
             continue;
         }
-        visited.push(id);
-        let Some(ty) = module.structural_type(id) else {
+        let Some(ty) = types.find(id) else {
             return false;
         };
         if ty.has_erased_lifetimes {
@@ -141,7 +143,7 @@ impl Permissions<'_, '_> {
         {
             return None;
         }
-        let mut accesses = Vec::new();
+        let mut accesses = Vec::with_capacity(structural_arguments.len());
         for ((formal, actual), query) in header
             .structural_parameters
             .iter()
@@ -192,7 +194,7 @@ impl Permissions<'_, '_> {
         {
             return false;
         }
-        let types = &self.module.types.structural_types;
+        let types = self.analysis.type_index();
         callee
             .structural_parameters
             .iter()
@@ -203,37 +205,33 @@ impl Permissions<'_, '_> {
                 }
                 let no_borrows_or_shared_mutation = || {
                     crate::borrowed_result_leaves(
-                        types.iter(),
+                        types,
                         formal.structural_type,
                         formal.multiplicity,
                         0,
                     )
                     .is_ok_and(|leaves| leaves.is_empty())
-                        && crate::shared_mutation(types.iter(), formal.structural_type, &[])
+                        && crate::shared_mutation_indexed(types, formal.structural_type, &[])
                             == crate::SharedMutation::None
                 };
                 match formal.access {
                     terminal_psi::StructuralAccess::SharedBorrow => no_borrows_or_shared_mutation(),
                     terminal_psi::StructuralAccess::Owned => {
                         no_borrows_or_shared_mutation()
-                            || (self
-                                .module
-                                .structural_type(formal.structural_type)
-                                .is_some_and(|ty| {
-                                    matches!(ty.shape, StructuralTypeShape::TypeParameter)
-                                })
-                                && formal
-                                    .qualifications
-                                    .iter()
-                                    .copied()
-                                    .chain(
-                                        formal
-                                            .projected_qualifications
-                                            .iter()
-                                            .chain(&formal.additional_input_qualifications)
-                                            .map(|row| row.domain),
-                                    )
-                                    .all(|domain| !has_operation_rules(self.module, domain)))
+                            || (types.find(formal.structural_type).is_some_and(|ty| {
+                                matches!(ty.shape, StructuralTypeShape::TypeParameter)
+                            }) && formal
+                                .qualifications
+                                .iter()
+                                .copied()
+                                .chain(
+                                    formal
+                                        .projected_qualifications
+                                        .iter()
+                                        .chain(&formal.additional_input_qualifications)
+                                        .map(|row| row.domain),
+                                )
+                                .all(|domain| !has_operation_rules(self.module, domain)))
                     }
                     terminal_psi::StructuralAccess::MutableBorrow
                     | terminal_psi::StructuralAccess::WriteOnlyBorrow => false,
@@ -313,6 +311,7 @@ impl Permissions<'_, '_> {
                         && (may_wait || !ceiling.blocks)
                 })
         };
+        let types = self.analysis.type_index();
         if declaration.execution != terminal_psi::CheckedBoundaryExecution::Provider
             || (declaration.source.published_may_block && !closed_envelope(true))
             || declaration.source.published_may_suspend
@@ -347,7 +346,7 @@ impl Permissions<'_, '_> {
             || !header.program_local_root_introductions.is_empty()
             || matches!(&header.result, terminal_psi::BoundaryMachineResult::Structural(result)
                 if !result.qualifications.is_empty() || !result.projected_qualifications.is_empty()
-                    || !closed_envelope(true) || type_has_governed_scalar(self.module, result.structural_type) || !inline_data(self.module, result.structural_type))
+                    || !closed_envelope(true) || type_has_governed_scalar(self.module, result.structural_type) || !inline_data(types, result.structural_type))
             || header.structural_parameters.len() != structural_arguments.len()
             || structural_arguments.len() != call.argument_contents.len()
         {
@@ -356,8 +355,7 @@ impl Permissions<'_, '_> {
         let read_only_reaches_none_provider = !bounded_core_service
             && *write_effect == ProviderWriteEffect::None
             && closed_envelope(true);
-        let mut accesses = Vec::new();
-        let types = self.analysis.type_index();
+        let mut accesses = Vec::with_capacity(structural_arguments.len());
         for ((formal, actual), query) in header
             .structural_parameters
             .iter()
@@ -397,7 +395,7 @@ impl Permissions<'_, '_> {
             {
                 return None;
             }
-            let shape = &self.module.structural_type(formal.structural_type)?.shape;
+            let shape = &types.find(formal.structural_type)?.shape;
             // A byte-view operand is a descriptor. Its data access must also
             // follow the loan back to the storage that produced this view.
             let (shared_can_write, bytes) = match shape {
@@ -413,7 +411,7 @@ impl Permissions<'_, '_> {
                     Some(ByteSequenceAccess::Bytes),
                 ),
                 _ if shared_read_only_value => (false, None),
-                _ if inline_data(self.module, formal.structural_type) && closed_envelope(true) => (
+                _ if inline_data(types, formal.structural_type) && closed_envelope(true) => (
                     crate::shared_mutation_indexed(types, formal.structural_type, &[])
                         != crate::SharedMutation::None,
                     None,
@@ -510,27 +508,6 @@ impl Permissions<'_, '_> {
                     && !ceiling.suspends
                     && !has_unsafe_service(&ceiling.service_reach)
             });
-        let types = &self.module.types.structural_types;
-        let ungoverned_result = match &header.result {
-            terminal_psi::BoundaryMachineResult::Unit => true,
-            terminal_psi::BoundaryMachineResult::Scalar(v) => non_address_scalar(v.scalar_type),
-            terminal_psi::BoundaryMachineResult::Structural(result) => {
-                result
-                    .qualifications
-                    .iter()
-                    .copied()
-                    .chain(result.projected_qualifications.iter().map(|row| row.domain))
-                    .all(|domain| !has_operation_rules(self.module, domain))
-                    && !type_has_governed_scalar(self.module, result.structural_type)
-                    && crate::borrowed_result_leaves(
-                        types.iter(),
-                        result.structural_type,
-                        result.multiplicity,
-                        0,
-                    )
-                    .is_ok_and(|leaves| leaves.is_empty())
-            }
-        };
         if declaration.execution != terminal_psi::CheckedBoundaryExecution::Provider
             || declaration.source.published_may_suspend
             || !closed_non_unsafe_envelope
@@ -549,20 +526,44 @@ impl Permissions<'_, '_> {
             || !header.reference_outputs.is_empty()
             || !header.result_reference_regions.is_empty()
             || !header.program_local_root_introductions.is_empty()
-            || !ungoverned_result
             || arguments.len() != header.scalar_parameters.len()
+            || header.structural_parameters.len() != structural_arguments.len()
+            || structural_arguments.len() != call.argument_contents.len()
+        {
+            return None;
+        }
+        let types = self.analysis.type_index();
+        let ungoverned_result = match &header.result {
+            terminal_psi::BoundaryMachineResult::Unit => true,
+            terminal_psi::BoundaryMachineResult::Scalar(v) => non_address_scalar(v.scalar_type),
+            terminal_psi::BoundaryMachineResult::Structural(result) => {
+                result
+                    .qualifications
+                    .iter()
+                    .copied()
+                    .chain(result.projected_qualifications.iter().map(|row| row.domain))
+                    .all(|domain| !has_operation_rules(self.module, domain))
+                    && !type_has_governed_scalar(self.module, result.structural_type)
+                    && crate::borrowed_result_leaves(
+                        types,
+                        result.structural_type,
+                        result.multiplicity,
+                        0,
+                    )
+                    .is_ok_and(|leaves| leaves.is_empty())
+            }
+        };
+        if !ungoverned_result
             || !arguments
                 .iter()
                 .zip(&header.scalar_parameters)
                 .all(|(actual, declared)| {
                     non_address_scalar(*declared) && scalar_type(*actual) == Some(*declared)
                 })
-            || header.structural_parameters.len() != structural_arguments.len()
-            || structural_arguments.len() != call.argument_contents.len()
         {
             return None;
         }
-        let mut accesses = Vec::new();
+        let mut accesses = Vec::with_capacity(structural_arguments.len());
         for ((formal, actual), query) in header
             .structural_parameters
             .iter()
@@ -591,10 +592,10 @@ impl Permissions<'_, '_> {
             {
                 return None;
             }
-            let shape = &self.module.structural_type(formal.structural_type)?.shape;
+            let shape = &types.find(formal.structural_type)?.shape;
             let bytes = match shape {
                 StructuralTypeShape::ByteSequence(carrier) if carrier.is_borrowed() => {
-                    if crate::shared_mutation(types.iter(), formal.structural_type, &[])
+                    if crate::shared_mutation_indexed(types, formal.structural_type, &[])
                         != crate::SharedMutation::None
                     {
                         return None;
@@ -603,13 +604,13 @@ impl Permissions<'_, '_> {
                 }
                 _ => {
                     if !crate::borrowed_result_leaves(
-                        types.iter(),
+                        types,
                         formal.structural_type,
                         formal.multiplicity,
                         0,
                     )
                     .is_ok_and(|leaves| leaves.is_empty())
-                        || crate::shared_mutation(types.iter(), formal.structural_type, &[])
+                        || crate::shared_mutation_indexed(types, formal.structural_type, &[])
                             != crate::SharedMutation::None
                     {
                         return None;
@@ -667,20 +668,16 @@ pub(super) fn routed_provider_bodies(
     }
     // A descriptor or native address makes the body independently callable.
     // Decline delegated permission until every such call is represented.
-    let mut separately_callable: std::collections::BTreeSet<_> = module
-        .execution
-        .callables
-        .descriptors
-        .iter()
-        .map(|descriptor| descriptor.machine)
-        .collect();
+    let mut separately_callable = arena::IdSet::<MachineId>::new();
+    for descriptor in &module.execution.callables.descriptors {
+        separately_callable.insert(descriptor.machine);
+    }
     for machine in &module.machines {
-        separately_callable.extend(machine.operations().filter_map(
-            |operation| match &operation.kind {
-                OperationKind::MachineAddress { machine } => Some(*machine),
-                _ => None,
-            },
-        ));
+        for operation in machine.operations() {
+            if let OperationKind::MachineAddress { machine } = &operation.kind {
+                separately_callable.insert(*machine);
+            }
+        }
     }
     let mut routed = Vec::new();
     for header in &module.interfaces.boundary_machines {
@@ -700,7 +697,7 @@ pub(super) fn routed_provider_bodies(
         // An unaccounted entry into even one selected body leaves the
         // requirement open. Check all targets before delegating its inputs.
         if bodies.iter().any(|body| {
-            separately_callable.contains(body)
+            separately_callable.contains(*body)
                 || module
                     .interfaces
                     .provider_candidates
@@ -722,7 +719,7 @@ pub(super) fn routed_bodies(
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> Option<&[(semantic_vocabulary::BoundaryMachineId, MachineId)]> {
     let start = routed.partition_point(|(id, _)| *id < boundary);
-    let end = routed.partition_point(|(id, _)| *id <= boundary);
+    let end = start + routed[start..].partition_point(|(id, _)| *id <= boundary);
     (start < end).then_some(&routed[start..end])
 }
 

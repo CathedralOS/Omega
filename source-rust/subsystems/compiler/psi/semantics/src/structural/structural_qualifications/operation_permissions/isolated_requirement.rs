@@ -75,12 +75,12 @@ impl<'a> PrivateInputs<'a> {
                             | StructuralTypeShape::PrimitiveScalar(_)
                     )
                 };
-                let root = module.structural_type(formal.structural_type)?;
+                let root = types.find(formal.structural_type)?;
                 let mut inline = ordinary(root);
                 let mut depth = 0;
                 crate::visit_canonical_inline_carriers(
                     types,
-                    |id| module.structural_type(id),
+                    |id| types.find(id),
                     root,
                     &region,
                     |level, carrier| {
@@ -125,7 +125,7 @@ impl<'a> PrivateInputs<'a> {
             return false;
         };
         let start = self.governed.partition_point(|(place, _)| *place < root);
-        let end = self.governed.partition_point(|(place, _)| *place <= root);
+        let end = start + self.governed[start..].partition_point(|(place, _)| *place <= root);
         let protected = &self.governed[start..end];
         if protected.is_empty() {
             // Reaching this cut without exposing a private input is what
@@ -237,13 +237,23 @@ pub(super) fn sites(
     graph: &DescriptorMachine,
     bindings: &[StaticReachParameter],
 ) -> Option<Vec<(DescriptorPosition, InvocationOwner)>> {
-    if !graph.private_storage.typed_memory || !bindings.iter().any(|row| row.owner == machine.id) {
+    if !graph.private_storage.typed_memory {
+        return None;
+    }
+    let owner_start = bindings.partition_point(|row| row.owner < machine.id);
+    let owner_end =
+        owner_start + bindings[owner_start..].partition_point(|row| row.owner <= machine.id);
+    let owner_bindings = &bindings[owner_start..owner_end];
+    if owner_bindings.is_empty() {
         return None;
     }
     let inputs = PrivateInputs::new(module, types, machine, graph)?;
     let mut candidates = Vec::new();
     let mut pending = Vec::new();
-    let mut exposed = std::collections::BTreeSet::new();
+    let mut exposed =
+        std::collections::HashSet::<DescriptorPosition, arena::BuildIndexHasher>::with_hasher(
+            arena::BuildIndexHasher,
+        );
     for block in &machine.blocks {
         // A block receiving newly qualified storage is another access subject.
         if block.structural_parameters.iter().any(|formal| {
@@ -261,7 +271,13 @@ pub(super) fn sites(
             let step = graph.flow.get(&position)?;
             let may_expose = if let Some(operation) = block.operations.get(index) {
                 let candidate = abstract_call(
-                    module, machine, graph, position, operation, bindings, &inputs,
+                    module,
+                    machine,
+                    graph,
+                    position,
+                    operation,
+                    owner_bindings,
+                    &inputs,
                 );
                 if let Some(owner) = candidate {
                     candidates.push((position, owner));
@@ -303,6 +319,9 @@ pub(super) fn sites(
                     .map(|edge| edge.target),
             );
         }
+    }
+    if candidates.is_empty() {
+        return None;
     }
     while let Some(position) = pending.pop() {
         if exposed.insert(position) {
