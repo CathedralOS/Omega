@@ -1,0 +1,13 @@
+use {omega}/build/dependency.omg;
+use consent_test.omg as ctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_build_consent" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/record-storage" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi-to-native/targets/target" }));
+    _ = builder.tests.group::<|ctest|::BuildConsentTests::run, |ctest|::with_consent_bufs>();
+}
