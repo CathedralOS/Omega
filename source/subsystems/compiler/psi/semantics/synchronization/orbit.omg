@@ -1,0 +1,317 @@
+// 1:1 Omega port of modular orbit analysis for atomic RMW spin loops from
+// `psi/semantics/src/storage/synchronization/spin/orbit.rs`.
+
+public const RMW_FETCH_ADD: u32 = 1u32;
+public const RMW_FETCH_SUB: u32 = 2u32;
+public const RMW_FETCH_XOR: u32 = 3u32;
+
+public const ORD_LESS: u32 = 0u32;
+public const ORD_EQUAL: u32 = 1u32;
+public const ORD_GREATER: u32 = 2u32;
+
+public const TRIP_UNKNOWN: u32 = 0u32;
+public const TRIP_STUCK: u32 = 1u32;
+public const TRIP_RETURNS: u32 = 2u32;
+
+public data OrbitCondition [copy] {
+    order: u32;
+    positive: bool;
+    pivot: u64;
+    mask: u64;
+}
+
+public data TripResult [copy] {
+    kind: u32;
+    has_post: bool;
+    post: u64;
+}
+
+public data DecBool [copy] {
+    known: bool;
+    val: bool;
+}
+
+public machine word_mask(
+    width: u64
+) -> u64
+    requires width >= 1u64 && width <= 64u64
+{
+    match width == 64u64 {
+        true -> 18446744073709551615u64,
+        _ -> (1u64 << width) - 1u64
+    }
+}
+
+public machine sign_bit(
+    width: u64,
+    is_signed: bool
+) -> u64
+    requires width >= 1u64 && width <= 64u64
+{
+    match is_signed {
+        true -> 1u64 << (width - 1u64),
+        _ -> 0u64
+    }
+}
+
+public machine cmp_u64(
+    a: u64,
+    b: u64
+) -> u32 {
+    match a < b {
+        true -> ORD_LESS,
+        _ ->
+            match a > b {
+                true -> ORD_GREATER,
+                _ -> ORD_EQUAL
+            }
+    }
+}
+
+public machine accepts(
+    order: u32,
+    positive: bool,
+    actual: u32
+) -> bool {
+    (actual == order) == positive
+}
+
+public machine rmw_step(
+    op: u32,
+    val: u64,
+    operand: u64,
+    word: u64
+) -> u64 {
+    let a: u64 = val & word;
+    let b: u64 = operand & word;
+    match op == RMW_FETCH_XOR {
+        true -> (a ^ b) & word,
+        _ ->
+            match op == RMW_FETCH_ADD {
+                true -> (a +% b) & word,
+                _ -> (a -% b) & word
+            }
+    }
+}
+
+public machine condition_matches(
+    cond: OrbitCondition,
+    observed: u64,
+    word: u64,
+    sign: u64
+) -> bool {
+    let masked_obs: u64 = observed & cond.mask & word;
+    let rank_obs: u64 = masked_obs ^ sign;
+    let rank_piv: u64 = (cond.pivot & word) ^ sign;
+    accepts(cond.order, cond.positive, cmp_u64(rank_obs, rank_piv))
+}
+
+public machine blocks_rank(
+    cond: OrbitCondition,
+    rank: u64,
+    sign: u64
+) -> bool {
+    accepts(cond.order, cond.positive, cmp_u64(rank, cond.pivot ^ sign))
+}
+
+public machine highest_bit_u64(
+    x: u64
+) -> u64 {
+    match x == 0u64 {
+        true -> 0u64,
+        _ -> scan(x, 63u64)
+    }
+
+    machine scan(
+        x: u64,
+        bit: u64
+    ) -> u64
+        requires bit <= 63u64
+        terminates by bit
+    {
+        let m: u64 = 1u64 << bit;
+        let hit: bool = (x & m) != 0u64;
+        transition !hit && bit > 0u64 {
+            true -> scan(x, bit - 1u64),
+            _ ->
+                match hit {
+                    true -> m,
+                    _ -> 0u64
+                }
+        }
+    }
+}
+
+public machine is_power_of_two_u64(
+    x: u64
+) -> bool {
+    x != 0u64 && (x & (x - 1u64)) == 0u64
+}
+
+/// 1:1 port of `View::additive`.
+public machine view_additive(
+    cond: OrbitCondition,
+    sign: u64,
+    low: u64,
+    has_seed: bool,
+    seed: u64
+) -> DecBool {
+    let free: u64 = cond.mask & ~low;
+    let fixed: u64 = match has_seed {
+        true -> seed & cond.mask & low,
+        _ -> 0u64
+    };
+    let unknown: u64 = match has_seed {
+        true -> 0u64,
+        _ -> cond.mask & low
+    };
+    match cond.order == ORD_EQUAL {
+        true -> {
+            let possible: bool = (cond.pivot & ~(free | unknown)) == fixed;
+            match !possible {
+                true -> DecBool { known: true, val: !cond.positive },
+                _ ->
+                    match cond.positive && free != 0u64 {
+                        true -> DecBool { known: true, val: false },
+                        _ ->
+                            match unknown == 0u64 {
+                                true -> DecBool { known: true, val: cond.positive },
+                                _ -> DecBool { known: false, val: false }
+                            }
+                    }
+            }
+        },
+        _ -> {
+            let lowest: u64 = (fixed ^ sign) & ~(free | unknown);
+            let first: bool = blocks_rank(cond, lowest, sign) && blocks_rank(cond, lowest | free, sign);
+            let second_lo: u64 = lowest | unknown;
+            let second: bool = blocks_rank(cond, second_lo, sign) && blocks_rank(cond, second_lo | free, sign);
+            match first == second {
+                true -> DecBool { known: true, val: first },
+                _ -> DecBool { known: false, val: false }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `View::xor`.
+public machine view_xor(
+    cond: OrbitCondition,
+    sign: u64,
+    step: u64
+) -> DecBool {
+    let changed: u64 = step & cond.mask;
+    match cond.order == ORD_EQUAL {
+        true ->
+            match (cond.pivot & ~cond.mask) != 0u64 {
+                true -> DecBool { known: true, val: !cond.positive },
+                _ ->
+                    match cond.mask == 0u64 {
+                        true -> DecBool { known: true, val: cond.positive },
+                        _ ->
+                            match changed != 0u64 && (cond.positive || is_power_of_two_u64(cond.mask)) {
+                                true -> DecBool { known: true, val: false },
+                                _ -> DecBool { known: false, val: false }
+                            }
+                    }
+            },
+        _ -> {
+            let minimum: u64 = sign & ~cond.mask;
+            let maximum: u64 = minimum | cond.mask;
+            let high: u64 = highest_bit_u64(changed);
+            let less_acc: bool = accepts(cond.order, cond.positive, ORD_LESS);
+            let all: bool = match less_acc {
+                true -> blocks_rank(cond, maximum, sign),
+                _ -> blocks_rank(cond, minimum, sign)
+            };
+            let possible: bool = match less_acc {
+                true -> blocks_rank(cond, minimum | high, sign),
+                _ -> blocks_rank(cond, maximum & ~high, sign)
+            };
+            match all == possible {
+                true -> DecBool { known: true, val: all },
+                _ -> DecBool { known: false, val: false }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Orbit::trip` over up to 64-bit signed or unsigned words.
+public machine orbit_trip(
+    op: u32,
+    operand: u64,
+    width: u64,
+    is_signed: bool,
+    raw_cond: OrbitCondition,
+    has_initial: bool,
+    initial: u64
+) -> TripResult
+    requires width >= 1u64 && width <= 64u64
+{
+    let word: u64 = word_mask(width);
+    let sign: u64 = sign_bit(width, is_signed);
+    let step: u64 = operand & word;
+    let cond: OrbitCondition = OrbitCondition {
+        order: raw_cond.order,
+        positive: raw_cond.positive,
+        pivot: raw_cond.pivot & word,
+        mask: raw_cond.mask & word
+    };
+    let early: TripResult = match has_initial {
+        true -> {
+            let prior: u64 = initial & word;
+            let next: u64 = rmw_step(op, prior, step, word);
+            match !condition_matches(cond, prior, word, sign) {
+                true -> TripResult { kind: TRIP_RETURNS, has_post: true, post: next },
+                _ ->
+                    match !condition_matches(cond, next, word, sign) {
+                        true -> TripResult {
+                                kind: TRIP_RETURNS,
+                                has_post: true,
+                                post: rmw_step(op, next, step, word)
+                            },
+                        _ ->
+                            match op == RMW_FETCH_XOR {
+                                true -> TripResult { kind: TRIP_STUCK, has_post: false, post: 0u64 },
+                                _ -> TripResult { kind: TRIP_UNKNOWN, has_post: false, post: 0u64 }
+                            }
+                    }
+            }
+        },
+        _ -> TripResult { kind: TRIP_UNKNOWN, has_post: false, post: 0u64 }
+    };
+    match early.kind != TRIP_UNKNOWN {
+        true -> early,
+        _ -> {
+            let dec: DecBool = match op == RMW_FETCH_XOR {
+                true -> view_xor(cond, sign, step),
+                _ ->
+                    match op == RMW_FETCH_ADD || op == RMW_FETCH_SUB {
+                        true -> {
+                            let low: u64 = (step -% 1u64) & ~step & word;
+                            view_additive(cond, sign, low, has_initial, initial & word)
+                        },
+                        _ -> DecBool { known: false, val: false }
+                    }
+            };
+            match !dec.known {
+                true -> TripResult { kind: TRIP_UNKNOWN, has_post: false, post: 0u64 },
+                _ ->
+                    match dec.val {
+                        true -> TripResult { kind: TRIP_STUCK, has_post: false, post: 0u64 },
+                        _ -> {
+                            let known_post: bool = cond.order == ORD_EQUAL && !cond.positive && cond.mask == word;
+                            TripResult {
+                                kind: TRIP_RETURNS,
+                                has_post: known_post,
+                                post: match known_post {
+                                    true -> rmw_step(op, cond.pivot, step, word),
+                                    _ -> 0u64
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
