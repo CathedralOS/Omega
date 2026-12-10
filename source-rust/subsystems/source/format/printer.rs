@@ -685,7 +685,7 @@ impl<'a> Printer<'a> {
         parameter_open_paren_index: usize,
         parameter_close_paren_index: usize,
         indent: usize,
-        has_return_type: bool,
+        has_immediate_return_type: bool,
     ) {
         let first_scratch_parameter_index = self.scratch_items.len();
         self.collect_comma_separated_item_ranges(
@@ -702,7 +702,7 @@ impl<'a> Printer<'a> {
             && !parameter_delimiters_have_comments
         {
             self.scratch_items.truncate(first_scratch_parameter_index);
-            if has_return_type && self.rules.break_empty_parameters_before_return_type {
+            if has_immediate_return_type && self.rules.break_empty_parameters_before_return_type {
                 self.emit_token_text(parameter_open_paren_index);
                 self.push_newline();
                 self.start_line(indent);
@@ -719,7 +719,7 @@ impl<'a> Printer<'a> {
                 self.emit_token_text(parameter_open_paren_index);
                 self.emit_trailing_comment(parameter_open_paren_index);
                 self.push_newline();
-                let parameter_indent = indent + self.rules.indent_width;
+                let parameter_indent_columns = indent + self.rules.indent_width;
                 for scratch_parameter_index in
                     first_scratch_parameter_index..scratch_parameter_limit_index
                 {
@@ -732,27 +732,27 @@ impl<'a> Printer<'a> {
                         scratch_parameter_index + 1 == scratch_parameter_limit_index;
                     self.emit_leading_comments_and_blank_lines(
                         parameter_start_token_index,
-                        parameter_indent,
+                        parameter_indent_columns,
                         scratch_parameter_index > first_scratch_parameter_index,
                     );
-                    self.start_line(parameter_indent);
+                    self.start_line(parameter_indent_columns);
                     self.format_inline_tokens(
                         parameter_start_token_index,
                         parameter_limit_token_index,
-                        parameter_indent,
+                        parameter_indent_columns,
                     );
                     self.emit_list_item_comma_and_trailing(
                         parameter_start_token_index,
                         parameter_limit_token_index,
                         following_comma_token_index,
                         is_last_parameter,
-                        parameter_indent,
+                        parameter_indent_columns,
                     );
                     self.push_newline();
                 }
                 self.emit_leading_comments_and_blank_lines(
                     parameter_close_paren_index,
-                    parameter_indent,
+                    parameter_indent_columns,
                     false,
                 );
                 self.start_line(indent);
