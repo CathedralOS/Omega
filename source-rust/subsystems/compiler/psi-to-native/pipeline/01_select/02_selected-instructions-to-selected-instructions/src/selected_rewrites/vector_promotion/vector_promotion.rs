@@ -1350,7 +1350,13 @@ fn promote_function(
             multi_def_vregs_pre.contains(&v)
         });
     }
-    if cleanup::fold_constant_branches(function, environment, keys, &multi_def_vregs_pre, true) {
+    if cleanup::fold_constant_branches(
+        function,
+        environment,
+        keys,
+        |v| multi_def_vregs_pre.contains(&v),
+        true,
+    ) {
         let copy_i64_row = environment
             .constraint(keys.copy_i64)
             .ok_or(StructuralRewriteError::MissingConstraint(keys.copy_i64))?;
@@ -2121,10 +2127,12 @@ fn promote_function(
         packed_keys,
         vec128_class,
         gpr64_class,
-        &multi_def_vregs,
+        |v| multi_def_vregs.contains(&v),
         &mut next_inst_id,
         &mut next_vreg_id,
-        &mut mem_delete,
+        |id| {
+            mem_delete.insert(id);
+        },
     );
     all_non_escaping.extend(split_forwarded_slots);
     let mut all_edge_reads = slot_analysis.structural_edge_read_slots.clone();
@@ -2168,7 +2176,9 @@ fn promote_function(
 
     // AArch64 NEON register-level fusion (mla.4s, sqrshrn/sqrshrn2) runs after
     // dead local stores are eliminated so promoted vregs have single-use counts.
-    if cleanup::fuse_neon_reg_ops(function, environment, packed_keys, &multi_def_vregs) {
+    if cleanup::fuse_neon_reg_ops(function, environment, packed_keys, |v| {
+        multi_def_vregs.contains(&v)
+    }) {
         dce_and_copy_prop(
             function,
             &slot_sizes,
@@ -2185,13 +2195,19 @@ fn promote_function(
         environment,
         keys,
         vec128_class,
-        &post_multi_def,
+        |v| post_multi_def.contains(&v),
         &mut next_inst_id,
         &mut next_vreg_id,
     );
     cleanup::fold_scalar_immediates(function, environment, keys, |v| post_multi_def.contains(&v));
     cleanup::fold_boolean_branches(function, environment, &post_multi_def);
-    cleanup::fold_constant_branches(function, environment, keys, &post_multi_def, true);
+    cleanup::fold_constant_branches(
+        function,
+        environment,
+        keys,
+        |v| post_multi_def.contains(&v),
+        true,
+    );
     dce_and_copy_prop(
         function,
         &slot_sizes,
@@ -2304,7 +2320,7 @@ fn promote_function(
                 function,
                 environment,
                 keys,
-                &post_contract_multi_def,
+                |v| post_contract_multi_def.contains(&v),
                 true,
             )
         {
@@ -2328,7 +2344,7 @@ fn promote_function(
             function,
             environment,
             keys,
-            &post_contract_multi_def,
+            |v| post_contract_multi_def.contains(&v),
             true,
         ) {
             dce_and_copy_prop(
@@ -2444,7 +2460,7 @@ fn promote_function(
         function,
         environment,
         keys,
-        &pre_ext_multi_def,
+        |v| pre_ext_multi_def.contains(&v),
         proved_value_ranges,
     );
     post_fold |= elided_ext;
@@ -2528,7 +2544,13 @@ pub(crate) fn fold_constant_branches_in_function(
 ) -> bool {
     let keys = environment.selected_keys();
     let multi_def = collect_multi_def_vregs(function);
-    cleanup::fold_constant_branches(function, environment, &keys, &multi_def, preserve_calls)
+    cleanup::fold_constant_branches(
+        function,
+        environment,
+        &keys,
+        |v| multi_def.contains(&v),
+        preserve_calls,
+    )
 }
 
 fn run_baseline_dce(function: &mut SelectedFunction) {
@@ -2686,7 +2708,7 @@ pub(crate) fn normalize_baseline_addressing(
                 function,
                 environment,
                 &keys,
-                &ext_multi_def,
+                |v| ext_multi_def.contains(&v),
                 proved_value_ranges.machine(function.machine),
             ) {
                 run_baseline_dce(function);

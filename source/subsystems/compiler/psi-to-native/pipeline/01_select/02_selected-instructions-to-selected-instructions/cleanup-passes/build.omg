@@ -1,0 +1,8 @@
+use cleanup_passes_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "cleanup_passes" };
+    _ = builder.tests.group::<|test|::CleanupPassesTests::run>();
+}

@@ -1,0 +1,101 @@
+use cleanup_passes.omg as cp;
+
+public trait CleanupPassesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    require_true(actual == expected);
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    require_true(actual == expected);
+}
+
+public machine test_select_conditions_tbl_bytes_and_range_overlap()
+    satisfies CleanupPassesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Signed vs unsigned comparisons around -1 (u64::MAX) vs 1.
+    let neg1: u64 = |cp|::ALL_BITS_U64;
+    assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_U64_LT, neg1, 1u64), false);
+    assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_I64_LT, neg1, 1u64), true);
+    assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_I64_GT, 1u64, neg1), true);
+    assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_U64_GT, neg1, 1u64), true);
+    assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_EQUAL, 42u64, 42u64), true);
+    assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_NOT_EQUAL, 42u64, 43u64), true);
+
+    // x86 tbl byte sanitization: bytes < 16 or >= 128 are valid; 16..127 invalid.
+    // 0x80_0f_00_ff_01_02_03_04 -> all bytes valid.
+    assert_eq_bool(|cp|::bytes_already_valid_for_x86_tbl(0x800f00ff01020304u64), true);
+    // Byte 0 = 16 (0x10) -> invalid.
+    assert_eq_bool(|cp|::bytes_already_valid_for_x86_tbl(16u64), false);
+
+    // Range overlap checks.
+    assert_eq_bool(|cp|::ranges_overlap_u32(0u32, 4u32, 4u32, 4u32), false);
+    assert_eq_bool(|cp|::ranges_overlap_u32(0u32, 4u32, 3u32, 4u32), true);
+    assert_eq_bool(|cp|::ranges_overlap_u32(8u32, 8u32, 4u32, 4u32), false);
+}
+
+public machine test_redundant_extension_widths_and_protected_reachability()
+    satisfies CleanupPassesTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_eq_u8(|cp|::unsigned_bits_of_u64(0u64), 1u8);
+    assert_eq_u8(|cp|::unsigned_bits_of_u64(15u64), 4u8);
+    assert_eq_u8(|cp|::unsigned_bits_of_u64(255u64), 8u8);
+    assert_eq_u8(|cp|::unsigned_bits_of_u64(256u64), 9u8);
+
+    // Signed bits: -1 -> 1 bit, -128 (0xffff...ff80) -> 8 bits, 127 -> 8 bits, 128 -> 9 bits.
+    assert_eq_u8(|cp|::signed_bits_of_i64_bits(|cp|::ALL_BITS_U64), 1u8);
+    assert_eq_u8(|cp|::signed_bits_of_i64_bits(127u64), 8u8);
+    assert_eq_u8(|cp|::signed_bits_of_i64_bits(128u64), 9u8);
+
+    // Redundancy checks.
+    assert_eq_bool(|cp|::is_extension_redundant(|cp|::EXT_ZERO_U8, 0u64, true, 8u8, false, 64u8), true);
+    assert_eq_bool(|cp|::is_extension_redundant(|cp|::EXT_ZERO_U8, 0u64, true, 9u8, false, 64u8), false);
+    assert_eq_bool(|cp|::is_extension_redundant(|cp|::EXT_SIGN_I16, 0u64, false, 64u8, true, 16u8), true);
+    assert_eq_bool(|cp|::is_extension_redundant(|cp|::EXT_AND_IMM, 255u64, true, 7u8, false, 64u8), true);
+    assert_eq_bool(|cp|::is_extension_redundant(|cp|::EXT_AND_IMM, 254u64, true, 7u8, false, 64u8), false);
+    assert_eq_bool(|cp|::is_extension_redundant(|cp|::EXT_EXTRACT_ZERO_SHIFT, 16u64, true, 12u8, false, 64u8), true);
+
+    // CFG: 0 -> {1, 2}, 1 -> 3, 2 -> 3.
+    // Folding block 0 to target 1 leaves block 2 unreachable (mask bit 2 = 4) and block 3 reachable (mask bit 3 = 8).
+    let succs: [u64; 4] = [6u64, 8u64, 8u64, 0u64];
+    assert_eq_bool(|cp|::all_protected_reachable_after_fold(@succs[..], 4u64, 0u64, 0u64, 1u64, 8u64), true);
+    assert_eq_bool(|cp|::all_protected_reachable_after_fold(@succs[..], 4u64, 0u64, 0u64, 1u64, 4u64), false);
+}
