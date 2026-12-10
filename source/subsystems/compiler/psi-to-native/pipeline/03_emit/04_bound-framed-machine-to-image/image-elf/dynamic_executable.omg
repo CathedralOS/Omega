@@ -1,0 +1,369 @@
+// Step 3 of the dynamic ELF pipeline: assemble deterministic ELF64 executable
+// bytes directly from a `DynamicLayoutPlan` and section payloads, checking
+// exact section lengths and disjoint fragment coverage.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/src/dynamic_executable.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use static_executable.omg as se;
+use dynamic_tables.omg as dt;
+use dynamic_layout.omg as dl;
+
+public const DYN_EMIT_OK: u8 = 0u8;
+public const DYN_EMIT_ERR_INVALID_PLAN: u8 = 1u8;
+public const DYN_EMIT_ERR_BUFFER_TOO_SMALL: u8 = 2u8;
+public const DYN_EMIT_ERR_SIZE_DRIFT: u8 = 3u8;
+public const DYN_EMIT_ERR_OVERLAP: u8 = 4u8;
+
+public data DynamicEmitResult [copy] {
+    status: u8;
+    total_bytes: u64;
+    fragment_count: u64;
+}
+
+machine zero_range(
+    dst: @mutable [u8],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= dst.length
+    reaches none
+{
+    loop (dst, start, end)
+
+    machine loop(
+        dst: @mutable [u8],
+        i: u64,
+        end: u64
+    )
+        requires i <= end && end <= dst.length
+        reaches none
+        terminates by end - i
+    {
+        transition i < end {
+            true -> {
+                dst[i] = 0u8;
+                loop (dst, i + 1u64, end)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine copy_at(
+    src: @[u8],
+    dst: @mutable [u8],
+    pos: u64
+)
+    requires src.length <= dst.length && pos <= dst.length - src.length
+    reaches none
+{
+    loop (src, dst, pos, 0u64)
+
+    machine loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        dst_pos: u64,
+        i: u64
+    )
+        requires i <= src.length && dst_pos <= dst.length
+        reaches none
+        terminates by src.length - i
+    {
+        transition i < src.length && dst_pos < dst.length {
+            true -> {
+                dst[dst_pos] = src[i];
+                loop (src, dst, dst_pos + 1u64, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine put_u16(
+    dst: @mutable [u8],
+    off: u64,
+    v: u16
+)
+    requires dst.length >= 2u64 && off <= dst.length - 2u64
+    reaches none
+{
+    let b: [u8; 2] = |cb|::u16_to_le_bytes(v);
+    dst[off] = b[0];
+    dst[off + 1u64] = b[1];
+}
+
+machine put_u32(
+    dst: @mutable [u8],
+    off: u64,
+    v: u32
+)
+    requires dst.length >= 4u64 && off <= dst.length - 4u64
+    reaches none
+{
+    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
+    dst[off] = b[0];
+    dst[off + 1u64] = b[1];
+    dst[off + 2u64] = b[2];
+    dst[off + 3u64] = b[3];
+}
+
+machine put_u64(
+    dst: @mutable [u8],
+    off: u64,
+    v: u64
+)
+    requires dst.length >= 8u64 && off <= dst.length - 8u64
+    reaches none
+{
+    let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
+    dst[off] = b[0];
+    dst[off + 1u64] = b[1];
+    dst[off + 2u64] = b[2];
+    dst[off + 3u64] = b[3];
+    dst[off + 4u64] = b[4];
+    dst[off + 5u64] = b[5];
+    dst[off + 6u64] = b[6];
+    dst[off + 7u64] = b[7];
+}
+
+data FragWriteResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine write_fragment(
+    out: @mutable [u8],
+    file_size: u64,
+    frags: @mutable [|dt|::FileFragment; 32],
+    count: u64,
+    file_offset: u64,
+    payload: @[u8]
+) -> FragWriteResult
+    requires file_size <= out.length && count <= 32u64
+    ensures result.count <= 32u64
+    reaches none
+{
+    match payload.length > file_size || file_offset > file_size - payload.length || payload.length > out.length || file_offset > out.length - payload.length {
+        true -> FragWriteResult { ok: false, count: count },
+        false -> {
+            copy_at(payload, out, file_offset);
+            match payload.length == 0u64 {
+                true -> FragWriteResult { ok: true, count: count },
+                false ->
+                    match count >= 32u64 {
+                        true -> FragWriteResult { ok: false, count: count },
+                        false -> {
+                            frags[count] = |dt|::FileFragment { start: file_offset, end: file_offset + payload.length };
+                            FragWriteResult { ok: true, count: count + 1u64 }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine write_section_fragment(
+    out: @mutable [u8],
+    file_size: u64,
+    frags: @mutable [|dt|::FileFragment; 32],
+    prev: FragWriteResult,
+    sec: |dl|::PlannedSection,
+    payload: @[u8]
+) -> FragWriteResult
+    requires file_size <= out.length && prev.count <= 32u64
+    ensures result.count <= 32u64
+    reaches none
+{
+    match !prev.ok || payload.length != sec.byte_size {
+        true -> FragWriteResult { ok: false, count: prev.count },
+        false -> write_fragment(out, file_size, frags, prev.count, sec.file_offset, payload)
+    }
+}
+
+// Emits a complete dynamic ELF64 `ET_EXEC` container directly into `out` in a
+// single pass (no intermediate header or section-header Vec allocations) and
+// proves all written file fragments are pairwise disjoint.
+// Mirrors `emit_dynamic_bytes` in `dynamic_executable.rs`.
+public machine emit_dynamic_elf_executable(
+    plan: @|dl|::DynamicLayoutPlan,
+    text_bytes: @[u8],
+    data_bytes: @[u8],
+    interp_bytes: @[u8],
+    dynstr_bytes: @[u8],
+    dynsym_bytes: @[u8],
+    sysv_hash_bytes: @[u8],
+    versym_bytes: @[u8],
+    verneed_bytes: @[u8],
+    gnu_hash_bytes: @[u8],
+    plt_bytes: @[u8],
+    got_plt_bytes: @[u8],
+    rela_plt_bytes: @[u8],
+    rela_dyn_bytes: @[u8],
+    dynamic_bytes: @[u8],
+    out: @mutable [u8],
+    frags: @mutable [|dt|::FileFragment; 32]
+) -> DynamicEmitResult
+    ensures result.total_bytes <= out.length
+    reaches none
+    terminates?
+{
+    let machine_id: u16 = |se|::elf_machine_for_arch(plan.arch);
+    let file_size: u64 = plan.total_file_size;
+    let shdr_off: u64 = plan.shdr_file_offset;
+    let shdr_bytes: u64 = 14u64 * |se|::ELF64_SECTION_HEADER_SIZE;
+    match !plan.ok || machine_id == 0u16 {
+        true -> DynamicEmitResult {
+                status: DYN_EMIT_ERR_INVALID_PLAN,
+                total_bytes: 0u64,
+                fragment_count: 0u64
+            },
+        false ->
+            match file_size < 344u64 || file_size > out.length || shdr_bytes > file_size || shdr_off > file_size - shdr_bytes {
+                true -> DynamicEmitResult {
+                        status: DYN_EMIT_ERR_BUFFER_TOO_SMALL,
+                        total_bytes: 0u64,
+                        fragment_count: 0u64
+                    },
+                false -> {
+                    zero_range(out, 0u64, file_size);
+                    // Write ELF64 header (0..64) directly into `out`.
+                    out[0] = 127u8;
+                    out[1] = 69u8; // 'E'
+                    out[2] = 76u8; // 'L'
+                    out[3] = 70u8; // 'F'
+                    out[4] = 2u8; // ELFCLASS64
+                    out[5] = 1u8; // ELFDATA2LSB
+                    out[6] = 1u8; // EV_CURRENT
+                    put_u16(out, 16u64, |se|::ET_EXEC);
+                    put_u16(out, 18u64, machine_id);
+                    put_u32(out, 20u64, |se|::EV_CURRENT);
+                    put_u64(out, 24u64, plan.entry_address);
+                    put_u64(out, 32u64, |se|::ELF_HEADER_SIZE);
+                    put_u64(out, 40u64, shdr_off);
+                    put_u32(out, 48u64, 0u32);
+                    put_u16(out, 52u64, |se|::ELF_HEADER_SIZE as u16);
+                    put_u16(out, 54u64, |se|::PROGRAM_HEADER_SIZE as u16);
+                    put_u16(out, 56u64, |se|::DYNAMIC_PROGRAM_HEADER_COUNT as u16);
+                    put_u16(out, 58u64, |se|::ELF64_SECTION_HEADER_SIZE as u16);
+                    put_u16(out, 60u64, |se|::ELF_SECTION_COUNT as u16);
+                    put_u16(out, 62u64, |dl|::SECTION_NAME_TABLE_INDEX);
+
+                    // Write all 5 program headers (64..344) directly into `out`.
+                    write_phdrs(out, @plan.program_headers, 0u64, 64u64);
+                    frags[0] = |dt|::FileFragment { start: 0u64, end: 344u64 };
+
+                    let f1: FragWriteResult = write_fragment(out, file_size, frags, 1u64, plan.text_file_offset, text_bytes);
+                    let f2: FragWriteResult = match f1.ok {
+                        true -> write_fragment(out, file_size, frags, f1.count, plan.data_file_offset, data_bytes),
+                        false -> f1
+                    };
+                    let f3: FragWriteResult = write_section_fragment(out, file_size, frags, f2, plan.sections[1], interp_bytes);
+                    let f4: FragWriteResult = write_section_fragment(out, file_size, frags, f3, plan.sections[2], dynstr_bytes);
+                    let f5: FragWriteResult = write_section_fragment(out, file_size, frags, f4, plan.sections[3], dynsym_bytes);
+                    let f6: FragWriteResult = write_section_fragment(out, file_size, frags, f5, plan.sections[4], sysv_hash_bytes);
+                    let f7: FragWriteResult = write_section_fragment(out, file_size, frags, f6, plan.sections[5], versym_bytes);
+                    let f8: FragWriteResult = write_section_fragment(out, file_size, frags, f7, plan.sections[6], verneed_bytes);
+                    let f9: FragWriteResult = write_section_fragment(out, file_size, frags, f8, plan.sections[7], gnu_hash_bytes);
+                    let f10: FragWriteResult = write_section_fragment(out, file_size, frags, f9, plan.sections[8], plt_bytes);
+                    let f11: FragWriteResult = write_section_fragment(out, file_size, frags, f10, plan.sections[9], got_plt_bytes);
+                    let f12: FragWriteResult = write_section_fragment(out, file_size, frags, f11, plan.sections[10], rela_plt_bytes);
+                    let f13: FragWriteResult = write_section_fragment(out, file_size, frags, f12, plan.sections[11], rela_dyn_bytes);
+                    let f14: FragWriteResult = write_section_fragment(out, file_size, frags, f13, plan.sections[12], dynamic_bytes);
+                    let shstr: @[u8] = |dl|::complete_section_name_table();
+                    let f15: FragWriteResult = write_section_fragment(out, file_size, frags, f14, plan.sections[13], shstr);
+                    match !f15.ok || f15.count >= 32u64 {
+                        true -> DynamicEmitResult {
+                                status: DYN_EMIT_ERR_SIZE_DRIFT,
+                                total_bytes: 0u64,
+                                fragment_count: 0u64
+                            },
+                        false -> {
+                            // Write all 14 section headers directly at `shdr_off`.
+                            write_shdrs(out, @plan.sections, 0u64, shdr_off);
+                            let shdr_end: u64 = shdr_off + shdr_bytes;
+                            frags[f15.count] = |dt|::FileFragment { start: shdr_off, end: shdr_end };
+                            let total_frags: u64 = f15.count + 1u64;
+                            let disjoint: bool = |dt|::require_disjoint_fragments(@frags[0..total_frags]);
+                            match disjoint {
+                                true -> DynamicEmitResult {
+                                        status: DYN_EMIT_OK,
+                                        total_bytes: file_size,
+                                        fragment_count: total_frags
+                                    },
+                                false -> DynamicEmitResult {
+                                        status: DYN_EMIT_ERR_OVERLAP,
+                                        total_bytes: 0u64,
+                                        fragment_count: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine write_phdrs(
+        out: @mutable [u8],
+        phdrs: @[|dt|::PlannedProgramHeader; 5],
+        idx: u64,
+        pos: u64
+    )
+        requires idx <= 5u64 && out.length >= 344u64 && pos == 64u64 + idx * 56u64
+        reaches none
+        terminates by 5u64 - idx
+    {
+        transition idx < 5u64 {
+            false -> {
+            },
+            true -> {
+                let ph: |dt|::PlannedProgramHeader = phdrs[idx];
+                put_u32(out, pos, ph.segment_type);
+                put_u32(out, pos + 4u64, ph.flags);
+                put_u64(out, pos + 8u64, ph.file_offset);
+                put_u64(out, pos + 16u64, ph.virtual_address);
+                put_u64(out, pos + 24u64, ph.physical_address);
+                put_u64(out, pos + 32u64, ph.file_size);
+                put_u64(out, pos + 40u64, ph.memory_size);
+                put_u64(out, pos + 48u64, ph.alignment);
+                write_phdrs(out, phdrs, idx + 1u64, pos + 56u64)
+            }
+        }
+    }
+
+    machine write_shdrs(
+        out: @mutable [u8],
+        secs: @[|dl|::PlannedSection; 14],
+        idx: u64,
+        pos: u64
+    )
+        requires idx <= 14u64 && pos <= out.length
+        reaches none
+        terminates by 14u64 - idx
+    {
+        transition idx < 14u64 {
+            false -> {
+            },
+            true ->
+                match out.length >= 64u64 && pos <= out.length - 64u64 {
+                    false -> {
+                    },
+                    true -> {
+                        let s: |dl|::PlannedSection = secs[idx];
+                        put_u32(out, pos, s.name_offset);
+                        put_u32(out, pos + 4u64, s.section_type);
+                        put_u64(out, pos + 8u64, s.flags);
+                        put_u64(out, pos + 16u64, s.virtual_address);
+                        put_u64(out, pos + 24u64, s.file_offset);
+                        put_u64(out, pos + 32u64, s.byte_size);
+                        put_u32(out, pos + 40u64, s.link);
+                        put_u32(out, pos + 44u64, s.info);
+                        put_u64(out, pos + 48u64, s.alignment);
+                        put_u64(out, pos + 56u64, s.entry_size);
+                        write_shdrs(out, secs, idx + 1u64, pos + 64u64)
+                    }
+                }
+        }
+    }
+}

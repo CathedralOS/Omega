@@ -1,0 +1,501 @@
+// Step 1 of the dynamic ELF pipeline: plan all 14 ELF64 sections and 5 program
+// headers (`PT_INTERP`, 3 `PT_LOAD` segments, `PT_DYNAMIC`), assign virtual
+// addresses and file offsets under `elf_page_size` (`0x1000` on x86-64,
+// `0x1_0000` on AArch64), and verify segment congruence, W^X policy, and ISA
+// placement envelopes.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/src/dynamic_layout.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+use static_executable.omg as se;
+use dynamic_tables.omg as dt;
+
+public const SECTION_NAME_TABLE_INDEX: u16 = 13u16;
+public const COMPLETE_SECTION_NAME_TABLE_LEN: u64 = 122u64;
+
+public const SHT_NULL: u32 = 0u32;
+public const SHT_PROGBITS: u32 = 1u32;
+public const SHT_STRTAB: u32 = 3u32;
+public const SHT_RELA: u32 = 4u32;
+public const SHT_HASH: u32 = 5u32;
+public const SHT_DYNAMIC: u32 = 6u32;
+public const SHT_DYNSYM: u32 = 11u32;
+public const SHT_GNU_HASH: u32 = 1879048182u32; // 0x6fff_fff6
+public const SHT_GNU_VERNEED: u32 = 1879048190u32; // 0x6fff_fffe
+public const SHT_GNU_VERSYM: u32 = 1879048191u32; // 0x6fff_ffff
+
+public const REGION_NONE: u8 = 0u8;
+public const REGION_RO: u8 = 1u8;
+public const REGION_RX: u8 = 2u8;
+public const REGION_RW: u8 = 3u8;
+public const REGION_FILE_ONLY: u8 = 4u8;
+
+public const SEC_NULL: u32 = 0u32;
+public const SEC_INTERP: u32 = 1u32;
+public const SEC_DYNSTR: u32 = 2u32;
+public const SEC_DYNSYM: u32 = 3u32;
+public const SEC_HASH: u32 = 4u32;
+public const SEC_VERSYM: u32 = 5u32;
+public const SEC_VERNEED: u32 = 6u32;
+public const SEC_GNU_HASH: u32 = 7u32;
+public const SEC_PLT: u32 = 8u32;
+public const SEC_GOT_PLT: u32 = 9u32;
+public const SEC_RELA_PLT: u32 = 10u32;
+public const SEC_RELA_DYN: u32 = 11u32;
+public const SEC_DYNAMIC: u32 = 12u32;
+public const SEC_SHSTRTAB: u32 = 13u32;
+
+public data PlannedSection [copy] {
+    index: u32;
+    name_offset: u32;
+    section_type: u32;
+    flags: u64;
+    region: u8;
+    file_offset: u64;
+    virtual_address: u64;
+    byte_size: u64;
+    link: u32;
+    info: u32;
+    alignment: u64;
+    entry_size: u64;
+}
+
+public data DynamicLayoutInputs [copy] {
+    arch: u8;
+    text_len: u64;
+    data_len: u64;
+    bss_size: u64;
+    bss_alignment: u64;
+    pointer_alignment: u64;
+    entry_offset: u64;
+    interp_len: u64;
+    dynstr_len: u64;
+    dynsym_len: u64;
+    sysv_hash_len: u64;
+    versym_len: u64;
+    verneed_len: u64;
+    verneed_count: u32;
+    gnu_hash_len: u64;
+    plt_len: u64;
+    got_plt_len: u64;
+    rela_plt_len: u64;
+    rela_dyn_len: u64;
+    dynamic_len: u64;
+}
+
+public data DynamicLayoutPlan {
+    ok: bool;
+    arch: u8;
+    entry_address: u64;
+    text_file_offset: u64;
+    data_file_offset: u64;
+    text_address: u64;
+    data_address: u64;
+    bss_address: u64;
+    sections: [PlannedSection; 14];
+    program_headers: [|dt|::PlannedProgramHeader; 5];
+    shdr_file_offset: u64;
+    total_file_size: u64;
+}
+
+public machine complete_section_name_table(
+) -> @[u8]
+    reaches none
+{
+    "\0.interp\0.dynstr\0.dynsym\0.hash\0.gnu.version\0.gnu.version_r\0.shstrtab\0.gnu.hash\0.plt\0.got.plt\0.rela.plt\0.rela.dyn\0.dynamic\0"
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> |cb|::OptU64
+    reaches none
+{
+    match a <= 18446744073709551615u64 - b {
+        true -> |cb|::OptU64 { some: true, value: a + b },
+        false -> |cb|::OptU64 { some: false, value: 0u64 }
+    }
+}
+
+machine abs_diff_u64(
+    a: u64,
+    b: u64
+) -> u64
+    reaches none
+{
+    match a >= b {
+        true -> a - b,
+        false -> b - a
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64
+    reaches none
+{
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine make_section(
+    index: u32,
+    name_offset: u32,
+    section_type: u32,
+    flags: u64,
+    region: u8,
+    byte_size: u64,
+    link: u32,
+    info: u32,
+    alignment: u64,
+    entry_size: u64
+) -> PlannedSection
+    reaches none
+{
+    PlannedSection {
+        index: index,
+        name_offset: name_offset,
+        section_type: section_type,
+        flags: flags,
+        region: region,
+        file_offset: 0u64,
+        virtual_address: 0u64,
+        byte_size: byte_size,
+        link: link,
+        info: info,
+        alignment: alignment,
+        entry_size: entry_size
+    }
+}
+
+machine place_one_section(
+    sections: @mutable [PlannedSection; 14],
+    idx: u64,
+    cursor: u64,
+    allocated: bool
+) -> |cb|::OptU64
+    requires idx < 14u64
+    reaches none
+{
+    let align: u64 = sections[idx].alignment;
+    let sz: u64 = sections[idx].byte_size;
+    let aligned: |cb|::OptU64 = |se|::checked_align_u64(cursor, align);
+    match !aligned.some {
+        true -> |cb|::OptU64 { some: false, value: 0u64 },
+        false -> {
+            let vaddr_opt: |cb|::OptU64 = match allocated {
+                true -> checked_add_u64(|se|::IMAGE_BASE, aligned.value),
+                false -> |cb|::OptU64 { some: true, value: 0u64 }
+            };
+            let end_opt: |cb|::OptU64 = checked_add_u64(aligned.value, sz);
+            match !vaddr_opt.some || !end_opt.some {
+                true -> |cb|::OptU64 { some: false, value: 0u64 },
+                false -> {
+                    sections[idx].file_offset = aligned.value;
+                    sections[idx].virtual_address = vaddr_opt.value;
+                    end_opt
+                }
+            }
+        }
+    }
+}
+
+// Plans all 14 ELF64 sections and 5 program headers into `plan` and validates
+// PT_LOAD congruence, W^X policy, `.got.plt` alignment, and ISA placement
+// envelopes. Mirrors `plan_dynamic_layout` in `dynamic_layout.rs`.
+public machine plan_dynamic_layout(
+    inp: DynamicLayoutInputs,
+    plan: @mutable DynamicLayoutPlan
+) -> bool
+    reaches none
+    terminates?
+{
+    plan.ok = false;
+    let is_x64: bool = inp.arch == |tp|::ARCH_X86_64;
+    let is_a64: bool = inp.arch == |tp|::ARCH_AARCH64;
+    match (!is_x64 && !is_a64) || !|se|::is_power_of_two_u64(inp.bss_alignment) || !|se|::is_power_of_two_u64(inp.pointer_alignment) || inp.text_len == 0u64
+            || inp.entry_offset >= inp.text_len || inp.plt_len == 0u64 || inp.got_plt_len == 0u64 {
+        true -> false,
+        false -> {
+            let plt_flags: u64 = match is_x64 {
+                true -> |se|::SHF_ALLOC | |se|::SHF_EXECINSTR,
+                false -> |se|::SHF_ALLOC | |se|::SHF_EXECINSTR | |se|::SHF_AARCH64_PURECODE
+            };
+            plan.sections[0] = make_section(SEC_NULL, 0u32, SHT_NULL, 0u64, REGION_NONE, 0u64, 0u32, 0u32, 0u64, 0u64);
+            plan.sections[1] = make_section(SEC_INTERP, 1u32, SHT_PROGBITS, |se|::SHF_ALLOC, REGION_RO, inp.interp_len, 0u32, 0u32, 1u64, 0u64);
+            plan.sections[2] = make_section(SEC_DYNSTR, 9u32, SHT_STRTAB, |se|::SHF_ALLOC, REGION_RO, inp.dynstr_len, 0u32, 0u32, 1u64, 0u64);
+            plan.sections[3] = make_section(
+                SEC_DYNSYM,
+                17u32,
+                SHT_DYNSYM,
+                |se|::SHF_ALLOC,
+                REGION_RO,
+                inp.dynsym_len,
+                SEC_DYNSTR,
+                1u32,
+                8u64,
+                |se|::ELF64_SYMBOL_SIZE
+            );
+            plan.sections[4] = make_section(SEC_HASH, 25u32, SHT_HASH, |se|::SHF_ALLOC, REGION_RO, inp.sysv_hash_len, SEC_DYNSYM, 0u32, 4u64, 4u64);
+            plan.sections[5] = make_section(SEC_VERSYM, 31u32, SHT_GNU_VERSYM, |se|::SHF_ALLOC, REGION_RO, inp.versym_len, SEC_DYNSYM, 0u32, 2u64, 2u64);
+            plan.sections[6] = make_section(
+                SEC_VERNEED,
+                44u32,
+                SHT_GNU_VERNEED,
+                |se|::SHF_ALLOC,
+                REGION_RO,
+                inp.verneed_len,
+                SEC_DYNSTR,
+                inp.verneed_count,
+                4u64,
+                0u64
+            );
+            plan.sections[7] = make_section(SEC_GNU_HASH, 69u32, SHT_GNU_HASH, |se|::SHF_ALLOC, REGION_RO, inp.gnu_hash_len, SEC_DYNSYM, 0u32, 8u64, 0u64);
+            plan.sections[8] = make_section(SEC_PLT, 79u32, SHT_PROGBITS, plt_flags, REGION_RX, inp.plt_len, 0u32, 0u32, 16u64, 0u64);
+            plan.sections[9] = make_section(
+                SEC_GOT_PLT,
+                84u32,
+                SHT_PROGBITS,
+                |se|::SHF_ALLOC | |se|::SHF_WRITE,
+                REGION_RW,
+                inp.got_plt_len,
+                0u32,
+                0u32,
+                8u64,
+                0u64
+            );
+            plan.sections[10] = make_section(
+                SEC_RELA_PLT,
+                93u32,
+                SHT_RELA,
+                |se|::SHF_ALLOC | |se|::SHF_INFO_LINK,
+                REGION_RO,
+                inp.rela_plt_len,
+                SEC_DYNSYM,
+                SEC_GOT_PLT,
+                8u64,
+                |se|::ELF64_RELA_SIZE
+            );
+            plan.sections[11] = make_section(
+                SEC_RELA_DYN,
+                103u32,
+                SHT_RELA,
+                |se|::SHF_ALLOC | |se|::SHF_INFO_LINK,
+                REGION_RO,
+                inp.rela_dyn_len,
+                SEC_DYNSYM,
+                0u32,
+                8u64,
+                |se|::ELF64_RELA_SIZE
+            );
+            plan.sections[12] = make_section(
+                SEC_DYNAMIC,
+                113u32,
+                SHT_DYNAMIC,
+                |se|::SHF_ALLOC | |se|::SHF_WRITE,
+                REGION_RW,
+                inp.dynamic_len,
+                SEC_DYNSTR,
+                0u32,
+                8u64,
+                |se|::ELF64_DYNAMIC_ROW_SIZE
+            );
+            plan.sections[13] = make_section(SEC_SHSTRTAB, 59u32, SHT_STRTAB, 0u64, REGION_FILE_ONLY, COMPLETE_SECTION_NAME_TABLE_LEN, 0u32, 0u32, 1u64, 0u64);
+
+            // Physical packing order:
+            // RO: 1, 2, 3, 4, 5, 6, 7, 11, 10 (max align = 8; header_end = 64 + 5*56 = 344).
+            let ro0: |cb|::OptU64 = |se|::checked_align_u64(344u64, 8u64);
+            let ro1: |cb|::OptU64 = place_if(ro0, @mutable plan.sections, 1u64, true);
+            let ro2: |cb|::OptU64 = place_if(ro1, @mutable plan.sections, 2u64, true);
+            let ro3: |cb|::OptU64 = place_if(ro2, @mutable plan.sections, 3u64, true);
+            let ro4: |cb|::OptU64 = place_if(ro3, @mutable plan.sections, 4u64, true);
+            let ro5: |cb|::OptU64 = place_if(ro4, @mutable plan.sections, 5u64, true);
+            let ro6: |cb|::OptU64 = place_if(ro5, @mutable plan.sections, 6u64, true);
+            let ro7: |cb|::OptU64 = place_if(ro6, @mutable plan.sections, 7u64, true);
+            let ro8: |cb|::OptU64 = place_if(ro7, @mutable plan.sections, 11u64, true);
+            let ro_end: |cb|::OptU64 = place_if(ro8, @mutable plan.sections, 10u64, true);
+
+            let page_size: u64 = |se|::elf_page_size(inp.arch);
+            let rx_base: |cb|::OptU64 = align_if(ro_end, page_size);
+            let text_end: |cb|::OptU64 = add_if(rx_base, inp.text_len);
+            let rx_plt_base: |cb|::OptU64 = align_if(text_end, 16u64);
+            let rx_end: |cb|::OptU64 = place_if(rx_plt_base, @mutable plan.sections, 8u64, true);
+
+            let rw_base: |cb|::OptU64 = align_if(rx_end, page_size);
+            let rw1: |cb|::OptU64 = place_if(rw_base, @mutable plan.sections, 9u64, true);
+            let rw2: |cb|::OptU64 = place_if(rw1, @mutable plan.sections, 12u64, true);
+            let data_off: |cb|::OptU64 = align_if(rw2, inp.pointer_alignment);
+            let data_end: |cb|::OptU64 = add_if(data_off, inp.data_len);
+            let bss_cur: |cb|::OptU64 = align_if(data_end, inp.bss_alignment);
+            let rw_mem_end: |cb|::OptU64 = add_if(bss_cur, inp.bss_size);
+
+            let shstr_end: |cb|::OptU64 = place_if(data_end, @mutable plan.sections, 13u64, false);
+            let shdr_off: |cb|::OptU64 = align_if(shstr_end, 8u64);
+            let total_sz: |cb|::OptU64 = add_if(shdr_off, 14u64 * |se|::ELF64_SECTION_HEADER_SIZE);
+
+            let text_addr: |cb|::OptU64 = add_if(rx_base, |se|::IMAGE_BASE);
+            let data_addr: |cb|::OptU64 = add_if(data_off, |se|::IMAGE_BASE);
+            let bss_addr: |cb|::OptU64 = add_if(bss_cur, |se|::IMAGE_BASE);
+            let rw_vaddr: |cb|::OptU64 = add_if(rw_base, |se|::IMAGE_BASE);
+            let entry_addr: |cb|::OptU64 = add_if(text_addr, inp.entry_offset);
+
+            match !ro_end.some || !rx_base.some || !rx_end.some || !rw_base.some || !data_off.some || !data_end.some || !bss_cur.some || !rw_mem_end.some
+                    || !shdr_off.some || !total_sz.some || !text_addr.some || !data_addr.some || !bss_addr.some || !rw_vaddr.some || !entry_addr.some
+                    || rx_end.value < rx_base.value || data_end.value < rw_base.value || rw_mem_end.value < rw_base.value {
+                true -> false,
+                false -> {
+                    let interp: PlannedSection = plan.sections[1];
+                    let dyn_sec: PlannedSection = plan.sections[12];
+                    plan.program_headers[0] = |dt|::PlannedProgramHeader {
+                        segment_type: |se|::PT_INTERP,
+                        flags: |se|::PF_R,
+                        file_offset: interp.file_offset,
+                        virtual_address: interp.virtual_address,
+                        physical_address: interp.virtual_address,
+                        file_size: interp.byte_size,
+                        memory_size: interp.byte_size,
+                        alignment: 1u64
+                    };
+                    plan.program_headers[1] = |dt|::PlannedProgramHeader {
+                        segment_type: |se|::PT_LOAD,
+                        flags: |se|::PF_R,
+                        file_offset: 0u64,
+                        virtual_address: |se|::IMAGE_BASE,
+                        physical_address: |se|::IMAGE_BASE,
+                        file_size: ro_end.value,
+                        memory_size: ro_end.value,
+                        alignment: page_size
+                    };
+                    plan.program_headers[2] = |dt|::PlannedProgramHeader {
+                        segment_type: |se|::PT_LOAD,
+                        flags: |se|::PF_R | |se|::PF_X,
+                        file_offset: rx_base.value,
+                        virtual_address: text_addr.value,
+                        physical_address: text_addr.value,
+                        file_size: rx_end.value - rx_base.value,
+                        memory_size: rx_end.value - rx_base.value,
+                        alignment: page_size
+                    };
+                    plan.program_headers[3] = |dt|::PlannedProgramHeader {
+                        segment_type: |se|::PT_LOAD,
+                        flags: |se|::PF_R | |se|::PF_W,
+                        file_offset: rw_base.value,
+                        virtual_address: rw_vaddr.value,
+                        physical_address: rw_vaddr.value,
+                        file_size: data_end.value - rw_base.value,
+                        memory_size: rw_mem_end.value - rw_base.value,
+                        alignment: page_size
+                    };
+                    plan.program_headers[4] = |dt|::PlannedProgramHeader {
+                        segment_type: |se|::PT_DYNAMIC,
+                        flags: |se|::PF_R | |se|::PF_W,
+                        file_offset: dyn_sec.file_offset,
+                        virtual_address: dyn_sec.virtual_address,
+                        physical_address: dyn_sec.virtual_address,
+                        file_size: dyn_sec.byte_size,
+                        memory_size: dyn_sec.byte_size,
+                        alignment: dyn_sec.alignment
+                    };
+
+                    let pt_status: u8 = |dt|::validate_pt_load_headers(@plan.program_headers[1..4], page_size);
+                    let plt: PlannedSection = plan.sections[8];
+                    let got: PlannedSection = plan.sections[9];
+                    let env_ok: bool = validate_envelopes(is_x64, plt, got);
+                    match pt_status != |dt|::LAYOUT_OK || !env_ok {
+                        true -> false,
+                        false -> {
+                            plan.ok = true;
+                            plan.arch = inp.arch;
+                            plan.entry_address = entry_addr.value;
+                            plan.text_file_offset = rx_base.value;
+                            plan.data_file_offset = data_off.value;
+                            plan.text_address = text_addr.value;
+                            plan.data_address = data_addr.value;
+                            plan.bss_address = bss_addr.value;
+                            plan.shdr_file_offset = shdr_off.value;
+                            plan.total_file_size = total_sz.value;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine place_if(
+        cur: |cb|::OptU64,
+        sections: @mutable [PlannedSection; 14],
+        idx: u64,
+        allocated: bool
+    ) -> |cb|::OptU64
+        requires idx < 14u64
+        reaches none
+    {
+        match cur.some {
+            false -> cur,
+            true -> place_one_section(sections, idx, cur.value, allocated)
+        }
+    }
+
+    machine align_if(
+        cur: |cb|::OptU64,
+        align: u64
+    ) -> |cb|::OptU64
+        reaches none
+    {
+        match cur.some {
+            false -> cur,
+            true -> |se|::checked_align_u64(cur.value, align)
+        }
+    }
+
+    machine add_if(
+        cur: |cb|::OptU64,
+        delta: u64
+    ) -> |cb|::OptU64
+        reaches none
+    {
+        match cur.some {
+            false -> cur,
+            true -> checked_add_u64(cur.value, delta)
+        }
+    }
+
+    machine validate_envelopes(
+        is_x64: bool,
+        plt: PlannedSection,
+        got: PlannedSection
+    ) -> bool
+        reaches none
+    {
+        match got.alignment < 8u64 || (got.virtual_address & 7u64) != 0u64 || plt.byte_size == 0u64 || got.byte_size == 0u64 {
+            true -> false,
+            false -> {
+                let plt_last_opt: |cb|::OptU64 = checked_add_u64(plt.virtual_address, plt.byte_size - 1u64);
+                let got_last_opt: |cb|::OptU64 = checked_add_u64(got.virtual_address, got.byte_size - 1u64);
+                match !plt_last_opt.some || !got_last_opt.some {
+                    true -> false,
+                    false ->
+                        match is_x64 {
+                            true -> {
+                                let span: u64 = max_u64(
+                                    abs_diff_u64(plt.virtual_address, got.virtual_address),
+                                    abs_diff_u64(plt_last_opt.value, got_last_opt.value)
+                                );
+                                span <= 2147483647u64
+                            },
+                            false ->
+                                |dt|::aarch64_page_delta_covers_extent(plt.virtual_address, got.virtual_address, got.byte_size) && |dt|::aarch64_page_delta_covers_extent(
+                                    plt_last_opt.value,
+                                    got.virtual_address,
+                                    got.byte_size
+                                )
+                        }
+                }
+            }
+        }
+    }
+}
