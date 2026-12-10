@@ -1,8 +1,43 @@
-use semantic_vocabulary::StructuralTypeId;
-use std::collections::BTreeSet;
+use semantic_vocabulary::{ScalarType, StructuralTypeId};
+use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
-    StructuralPathSegment, StructuralResultClaimBinding, StructuralTypeDeclaration,
+    StructuralFieldDeclaration, StructuralFieldType, StructuralPathSegment,
+    StructuralResultClaimBinding, StructuralTypeDeclaration,
 };
+
+#[derive(Clone, Copy)]
+struct SortedUniqueDeclarations<'a>(&'a [&'a StructuralTypeDeclaration]);
+
+impl<'a> crate::StructuralDeclarations<'a> for SortedUniqueDeclarations<'a> {
+    fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        self.0
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()
+            .map(|index| self.0[index])
+    }
+
+    fn representation_view(
+        &self,
+        view: StructuralTypeId,
+        stored: Option<ScalarType>,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        terminal_psi::types::representation_views::declaration(self.0.iter().copied(), view, stored)
+    }
+
+    fn inline_carrier(
+        &self,
+        field: &StructuralFieldDeclaration,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        crate::inline_carrier_declaration(self.0.iter().copied(), field)
+    }
+
+    fn leaf_declaration(
+        &self,
+        field_type: &StructuralFieldType,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        field_type.leaf_declaration(self.0.iter().copied())
+    }
+}
 
 pub fn structural_claim_paths_may_overlap<'types>(
     declarations: impl crate::StructuralDeclarations<'types>,
@@ -30,14 +65,17 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> Result<(), ResultClaimCatalogError> {
     let mut declarations = declarations.collect::<Vec<_>>();
-    declarations.sort_unstable_by_key(|row| row.id);
-    if declarations.windows(2).any(|rows| rows[0].id == rows[1].id) {
-        return Err(ResultClaimCatalogError::NonStaticOwnedPath);
+    if declarations.len() > 1 {
+        declarations.sort_unstable_by_key(|row| row.id);
+        if declarations.windows(2).any(|rows| rows[0].id == rows[1].id) {
+            return Err(ResultClaimCatalogError::NonStaticOwnedPath);
+        }
     }
-    crate::canonical_static_projection(declarations.iter().copied(), root, &[])
+    let lookup = SortedUniqueDeclarations(&declarations);
+    crate::canonical_static_projection(lookup, root, &[])
         .ok_or(ResultClaimCatalogError::NonStaticOwnedPath)?;
     for binding in catalogue {
-        crate::canonical_static_projection(declarations.iter().copied(), root, &binding.path)
+        crate::canonical_static_projection(lookup, root, &binding.path)
             .ok_or(ResultClaimCatalogError::NonStaticOwnedPath)?;
     }
     if catalogue.iter().enumerate().any(|(index, binding)| {
@@ -79,29 +117,42 @@ fn matches_paths<'catalogue, 'returns>(
     catalogue: impl IntoIterator<Item = &'catalogue [StructuralPathSegment]>,
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> bool {
-    let mut catalogue_paths = BTreeSet::new();
+    let mut catalogue_paths = BTreeMap::new();
+    let mut unconditional_count = 0usize;
     for path in catalogue {
-        if !catalogue_paths.insert(path) {
+        let is_unconditional = !path
+            .iter()
+            .any(|segment| matches!(segment, StructuralPathSegment::Case(_)));
+        if catalogue_paths.insert(path, is_unconditional).is_some() {
             return false;
         }
+        if is_unconditional {
+            unconditional_count += 1;
+        }
     }
+    let mut seen_paths = BTreeSet::new();
     for bindings in returns {
-        let paths = bindings
-            .iter()
-            .map(|binding| binding.path.as_slice())
-            .collect::<BTreeSet<_>>();
-        if paths.len() != bindings.len()
-            || bindings
-                .windows(2)
-                .any(|pair| pair[0].claim >= pair[1].claim)
-            || paths.iter().any(|path| !catalogue_paths.contains(path))
-            || catalogue_paths.iter().any(|path| {
-                !path
-                    .iter()
-                    .any(|segment| matches!(segment, StructuralPathSegment::Case(_)))
-                    && !paths.contains(path)
-            })
+        if bindings
+            .windows(2)
+            .any(|pair| pair[0].claim >= pair[1].claim)
         {
+            return false;
+        }
+        seen_paths.clear();
+        let mut unconditional_seen = 0usize;
+        for binding in bindings {
+            let path = binding.path.as_slice();
+            if !seen_paths.insert(path) {
+                return false;
+            }
+            let Some(&is_unconditional) = catalogue_paths.get(path) else {
+                return false;
+            };
+            if is_unconditional {
+                unconditional_seen += 1;
+            }
+        }
+        if unconditional_seen != unconditional_count {
             return false;
         }
     }

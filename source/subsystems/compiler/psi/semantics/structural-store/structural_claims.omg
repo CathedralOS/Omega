@@ -1,0 +1,468 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_claims.rs`.
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_INDEX: u8 = 2u8;
+
+public data ClaimPathSeg [copy] {
+    kind: u8;
+    id: u32;
+}
+
+public data ClaimPathRange [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ReturnClaimBindingRow [copy] {
+    claim_id: u32;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data ReturnEdgeRange [copy] {
+    start: u64;
+    len: u64;
+}
+
+machine seg_eq(
+    a: ClaimPathSeg,
+    b: ClaimPathSeg
+) -> bool
+    terminates?
+{
+    a.kind == b.kind && a.id == b.id
+}
+
+machine path_prefix_step(
+    segs: @[ClaimPathSeg],
+    a_start: u64,
+    b_start: u64,
+    idx: u64,
+    prefix_len: u64
+) -> bool
+    requires idx <= prefix_len
+    requires a_start <= segs.length
+    requires prefix_len <= segs.length - a_start
+    requires b_start <= segs.length
+    requires prefix_len <= segs.length - b_start
+    terminates?
+{
+    transition idx == prefix_len {
+        true -> true,
+        false -> {
+            transition seg_eq(segs[a_start + idx], segs[b_start + idx]) {
+                false -> false,
+                true -> path_prefix_step(segs, a_start, b_start, idx + 1u64, prefix_len)
+            }
+        }
+    }
+}
+
+public machine claim_paths_equal(
+    segs: @[ClaimPathSeg],
+    a: ClaimPathRange,
+    b: ClaimPathRange
+) -> bool
+    terminates?
+{
+    transition a.len != b.len {
+        true -> false,
+        false -> {
+            transition a.start <= segs.length {
+                false -> false,
+                true -> {
+                    transition b.start <= segs.length {
+                        false -> false,
+                        true -> {
+                            transition a.len <= segs.length - a.start {
+                                false -> false,
+                                true -> {
+                                    transition a.len <= segs.length - b.start {
+                                        false -> false,
+                                        true -> path_prefix_step(segs, a.start, b.start, 0u64, a.len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `left.starts_with(right) || right.starts_with(left)` in
+// `structural_claim_paths_may_overlap`.
+public machine claim_paths_may_overlap(
+    segs: @[ClaimPathSeg],
+    left: ClaimPathRange,
+    right: ClaimPathRange
+) -> bool
+    terminates?
+{
+    let min_len: u64 = match left.len <= right.len {
+        true -> left.len,
+        false -> right.len
+    };
+    transition left.start <= segs.length {
+        false -> false,
+        true -> {
+            transition right.start <= segs.length {
+                false -> false,
+                true -> {
+                    transition min_len <= segs.length - left.start {
+                        false -> false,
+                        true -> {
+                            transition min_len <= segs.length - right.start {
+                                false -> false,
+                                true -> path_prefix_step(segs, left.start, right.start, 0u64, min_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pair_overlap_inner_step(
+    paths: @[ClaimPathRange],
+    i: u64,
+    j: u64,
+    len: u64,
+    segs: @[ClaimPathSeg]
+) -> bool
+    requires i < len
+    requires j <= len
+    requires len <= paths.length
+    terminates?
+{
+    transition j == len {
+        true -> false,
+        false -> {
+            transition claim_paths_may_overlap(segs, paths[i], paths[j]) {
+                true -> true,
+                false -> pair_overlap_inner_step(paths, i, j + 1u64, len, segs)
+            }
+        }
+    }
+}
+
+machine pair_overlap_outer_step(
+    paths: @[ClaimPathRange],
+    i: u64,
+    len: u64,
+    segs: @[ClaimPathSeg]
+) -> bool
+    requires i <= len
+    requires len <= paths.length
+    terminates?
+{
+    transition i == len {
+        true -> false,
+        false -> {
+            transition pair_overlap_inner_step(paths, i, i + 1u64, len, segs) {
+                true -> true,
+                false -> pair_overlap_outer_step(paths, i + 1u64, len, segs)
+            }
+        }
+    }
+}
+
+public machine catalogue_has_overlapping_paths(
+    paths: @[ClaimPathRange],
+    len: u64,
+    segs: @[ClaimPathSeg]
+) -> bool
+    requires len <= paths.length
+    terminates?
+{
+    pair_overlap_outer_step(paths, 0u64, len, segs)
+}
+
+machine path_has_case_step(
+    segs: @[ClaimPathSeg],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end
+    requires end <= segs.length
+    terminates?
+{
+    transition idx == end {
+        true -> false,
+        false -> {
+            transition segs[idx].kind == SEG_CASE {
+                true -> true,
+                false -> path_has_case_step(segs, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+machine path_is_unconditional(
+    segs: @[ClaimPathSeg],
+    p: ClaimPathRange
+) -> bool
+    terminates?
+{
+    transition p.start <= segs.length {
+        false -> false,
+        true -> {
+            transition p.len <= segs.length - p.start {
+                false -> false,
+                true -> {
+                    !path_has_case_step(segs, p.start, p.start + p.len)
+                }
+            }
+        }
+    }
+}
+
+machine catalogue_contains_path_step(
+    cat: @[ClaimPathRange],
+    idx: u64,
+    len: u64,
+    segs: @[ClaimPathSeg],
+    target: ClaimPathRange
+) -> bool
+    requires idx <= len
+    requires len <= cat.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition claim_paths_equal(segs, cat[idx], target) {
+                true -> true,
+                false -> catalogue_contains_path_step(cat, idx + 1u64, len, segs, target)
+            }
+        }
+    }
+}
+
+machine catalogue_has_dups_step(
+    cat: @[ClaimPathRange],
+    i: u64,
+    len: u64,
+    segs: @[ClaimPathSeg]
+) -> bool
+    requires i <= len
+    requires len <= cat.length
+    terminates?
+{
+    transition i == len {
+        true -> false,
+        false -> {
+            transition catalogue_contains_path_step(cat, i + 1u64, len, segs, cat[i]) {
+                true -> true,
+                false -> catalogue_has_dups_step(cat, i + 1u64, len, segs)
+            }
+        }
+    }
+}
+
+machine count_unconditional_step(
+    cat: @[ClaimPathRange],
+    idx: u64,
+    len: u64,
+    segs: @[ClaimPathSeg],
+    acc: u64
+) -> u64
+    requires idx <= len
+    requires len <= cat.length
+    terminates?
+{
+    transition idx == len {
+        true -> acc,
+        false -> {
+            transition path_is_unconditional(segs, cat[idx]) {
+                false -> count_unconditional_step(cat, idx + 1u64, len, segs, acc),
+                true -> {
+                    transition acc < len {
+                        true -> count_unconditional_step(cat, idx + 1u64, len, segs, acc + 1u64),
+                        false -> acc
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine return_has_dup_path_before_step(
+    bindings: @[ReturnClaimBindingRow],
+    idx: u64,
+    end: u64,
+    segs: @[ClaimPathSeg],
+    target: ClaimPathRange
+) -> bool
+    requires idx <= end
+    requires end <= bindings.length
+    terminates?
+{
+    transition idx == end {
+        true -> false,
+        false -> {
+            let b: ReturnClaimBindingRow = bindings[idx];
+            let bp: ClaimPathRange = ClaimPathRange { start: b.path_start, len: b.path_len };
+            transition claim_paths_equal(segs, bp, target) {
+                true -> true,
+                false -> return_has_dup_path_before_step(bindings, idx + 1u64, end, segs, target)
+            }
+        }
+    }
+}
+
+machine check_one_return_step(
+    cat: @[ClaimPathRange],
+    cat_len: u64,
+    bindings: @[ReturnClaimBindingRow],
+    start: u64,
+    idx: u64,
+    end: u64,
+    segs: @[ClaimPathSeg],
+    has_prev: bool,
+    prev_claim: u32,
+    uncond_expected: u64,
+    uncond_seen: u64
+) -> bool
+    requires cat_len <= cat.length
+    requires start <= idx
+    requires idx <= end
+    requires end <= bindings.length
+    terminates?
+{
+    transition idx == end {
+        true -> {
+            uncond_seen == uncond_expected
+        },
+        false -> {
+            let b: ReturnClaimBindingRow = bindings[idx];
+            let claim_ok: bool = !has_prev || prev_claim < b.claim_id;
+            let bp: ClaimPathRange = ClaimPathRange { start: b.path_start, len: b.path_len };
+            transition !claim_ok {
+                true -> false,
+                false -> {
+                    transition return_has_dup_path_before_step(bindings, start, idx, segs, bp) {
+                        true -> false,
+                        false -> {
+                            transition !catalogue_contains_path_step(cat, 0u64, cat_len, segs, bp) {
+                                true -> false,
+                                false -> {
+                                    transition path_is_unconditional(segs, bp) {
+                                        false ->
+                                            check_one_return_step(
+                                                cat,
+                                                cat_len,
+                                                bindings,
+                                                start,
+                                                idx + 1u64,
+                                                end,
+                                                segs,
+                                                true,
+                                                b.claim_id,
+                                                uncond_expected,
+                                                uncond_seen
+                                            ),
+                                        true -> {
+                                            transition uncond_seen < end {
+                                                true ->
+                                                    check_one_return_step(
+                                                        cat,
+                                                        cat_len,
+                                                        bindings,
+                                                        start,
+                                                        idx + 1u64,
+                                                        end,
+                                                        segs,
+                                                        true,
+                                                        b.claim_id,
+                                                        uncond_expected,
+                                                        uncond_seen + 1u64
+                                                    ),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_returns_step(
+    cat: @[ClaimPathRange],
+    cat_len: u64,
+    ret_ranges: @[ReturnEdgeRange],
+    idx: u64,
+    ret_ranges_len: u64,
+    bindings: @[ReturnClaimBindingRow],
+    segs: @[ClaimPathSeg],
+    uncond_expected: u64
+) -> bool
+    requires cat_len <= cat.length
+    requires idx <= ret_ranges_len
+    requires ret_ranges_len <= ret_ranges.length
+    terminates?
+{
+    transition idx == ret_ranges_len {
+        true -> true,
+        false -> {
+            let r: ReturnEdgeRange = ret_ranges[idx];
+            transition r.start <= bindings.length {
+                false -> false,
+                true -> {
+                    transition r.len <= bindings.length - r.start {
+                        false -> false,
+                        true -> {
+                            let ok: bool = check_one_return_step(
+                                cat,
+                                cat_len,
+                                bindings,
+                                r.start,
+                                r.start,
+                                r.start + r.len,
+                                segs,
+                                false,
+                                0u32,
+                                uncond_expected,
+                                0u64
+                            );
+                            transition !ok {
+                                true -> false,
+                                false -> check_returns_step(cat, cat_len, ret_ranges, idx + 1u64, ret_ranges_len, bindings, segs, uncond_expected)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `result_claim_paths_match_returns(catalogue, returns)`.
+public machine result_claim_paths_match_returns(
+    cat: @[ClaimPathRange],
+    cat_len: u64,
+    ret_ranges: @[ReturnEdgeRange],
+    ret_ranges_len: u64,
+    bindings: @[ReturnClaimBindingRow],
+    segs: @[ClaimPathSeg]
+) -> bool
+    requires cat_len <= cat.length
+    requires ret_ranges_len <= ret_ranges.length
+    terminates?
+{
+    transition catalogue_has_dups_step(cat, 0u64, cat_len, segs) {
+        true -> false,
+        false -> {
+            let uncond_expected: u64 = count_unconditional_step(cat, 0u64, cat_len, segs, 0u64);
+            check_returns_step(cat, cat_len, ret_ranges, 0u64, ret_ranges_len, bindings, segs, uncond_expected)
+        }
+    }
+}

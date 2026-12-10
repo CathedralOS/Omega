@@ -1,0 +1,291 @@
+use structural_store.omg as ss;
+use structural_claims.omg as sc;
+use atomic_cell.omg as ac;
+
+public trait PsiSemanticsStructuralStoreTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine discardable_store_value_and_cycle_rejection_test()
+    satisfies PsiSemanticsStructuralStoreTests::run
+    crashes? Trap
+    terminates?
+{
+    // T1: Primitive scalar (unrestricted/affine)
+    // T2: Record containing scalar + T1 (disposable)
+    // T3: Record containing T4 (cycle: T3 -> T4 -> T3, NOT disposable)
+    // T4: Record containing T3
+    // T5: BorrowingOpaque (NOT disposable)
+    // T6: ByteSequence(other) with descriptor_cleanup=true (disposable with Affine)
+    mutable types: [|ss|::StructuralTypeRow; 6];
+    types[0u64] = |ss|::StructuralTypeRow {
+        type_id: 1u32,
+        shape: |ss|::SHAPE_PRIMITIVE_SCALAR,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        is_copyable: true,
+        element_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[1u64] = |ss|::StructuralTypeRow {
+        type_id: 2u32,
+        shape: |ss|::SHAPE_RECORD,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        is_copyable: false,
+        element_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 2u64
+    };
+    types[2u64] = |ss|::StructuralTypeRow {
+        type_id: 3u32,
+        shape: |ss|::SHAPE_RECORD,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        is_copyable: false,
+        element_type_id: 0u32,
+        fields_start: 2u64,
+        fields_len: 1u64
+    };
+    types[3u64] = |ss|::StructuralTypeRow {
+        type_id: 4u32,
+        shape: |ss|::SHAPE_RECORD,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        is_copyable: false,
+        element_type_id: 0u32,
+        fields_start: 3u64,
+        fields_len: 1u64
+    };
+    types[4u64] = |ss|::StructuralTypeRow {
+        type_id: 5u32,
+        shape: |ss|::SHAPE_BORROWING_OPAQUE,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        is_copyable: false,
+        element_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[5u64] = |ss|::StructuralTypeRow {
+        type_id: 6u32,
+        shape: |ss|::SHAPE_BYTE_SEQ_OTHER,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: true,
+        is_copyable: false,
+        element_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+
+    mutable fields: [|ss|::StructuralFieldRow; 4];
+    fields[0u64] = |ss|::StructuralFieldRow {
+        field_kind: |ss|::FIELD_SCALAR,
+        is_erased: false,
+        structural_type_id: 0u32
+    };
+    fields[1u64] = |ss|::StructuralFieldRow {
+        field_kind: |ss|::FIELD_STRUCTURAL,
+        is_erased: false,
+        structural_type_id: 1u32
+    };
+    fields[2u64] = |ss|::StructuralFieldRow {
+        field_kind: |ss|::FIELD_STRUCTURAL,
+        is_erased: false,
+        structural_type_id: 4u32
+    };
+    fields[3u64] = |ss|::StructuralFieldRow {
+        field_kind: |ss|::FIELD_STRUCTURAL,
+        is_erased: false,
+        structural_type_id: 3u32
+    };
+
+    expect(|ss|::discardable_store_value(@types[..], 6u64, @fields[..], 2u32, |ss|::MULT_UNRESTRICTED, false));
+    expect(!|ss|::discardable_store_value(@types[..], 6u64, @fields[..], 2u32, |ss|::MULT_UNRESTRICTED, true));
+    expect(!|ss|::discardable_store_value(@types[..], 6u64, @fields[..], 2u32, |ss|::MULT_LINEAR, false));
+    expect(!|ss|::discardable_store_value(@types[..], 6u64, @fields[..], 3u32, |ss|::MULT_UNRESTRICTED, false));
+    expect(!|ss|::discardable_store_value(@types[..], 6u64, @fields[..], 5u32, |ss|::MULT_UNRESTRICTED, false));
+    expect(|ss|::discardable_store_value(@types[..], 6u64, @fields[..], 6u32, |ss|::MULT_AFFINE, false));
+
+    mutable decls: [|ss|::PlaceDeclRow; 2];
+    decls[0u64] = |ss|::PlaceDeclRow {
+        place_id: 10u32,
+        type_id: 2u32,
+        multiplicity: |ss|::MULT_UNRESTRICTED,
+        has_result_claims: false
+    };
+    decls[1u64] = |ss|::PlaceDeclRow {
+        place_id: 11u32,
+        type_id: 2u32,
+        multiplicity: |ss|::MULT_UNRESTRICTED,
+        has_result_claims: false
+    };
+    mutable claimed: [u32; 1];
+    claimed[0u64] = 11u32;
+
+    mutable stores_ok: [|ss|::StoreOpRow; 2];
+    stores_ok[0u64] = |ss|::StoreOpRow {
+        op_id: 1u32,
+        disposition: |ss|::DISP_VACANT,
+        value_place_id: 11u32
+    };
+    stores_ok[1u64] = |ss|::StoreOpRow {
+        op_id: 2u32,
+        disposition: |ss|::DISP_REPLACE_DISCARDABLE,
+        value_place_id: 10u32
+    };
+    expect(|ss|::validate_structural_store_values(@types[..], 6u64, @fields[..], @decls[..], 2u64, @claimed[..], 1u64, @stores_ok[..], 2u64) == |ss|::STORE_OK);
+
+    // Entry-claimed place 11 cannot be discarded on ReplaceDiscardable.
+    stores_ok[1u64] = |ss|::StoreOpRow {
+        op_id: 2u32,
+        disposition: |ss|::DISP_REPLACE_DISCARDABLE,
+        value_place_id: 11u32
+    };
+    expect(|ss|::validate_structural_store_values(@types[..], 6u64, @fields[..], @decls[..], 2u64, @claimed[..], 1u64, @stores_ok[..], 2u64) == |ss|::STORE_ERR_CANNOT_DISCARD);
+}
+
+machine structural_claim_overlap_and_return_matching_test()
+    satisfies PsiSemanticsStructuralStoreTests::run
+    crashes? Trap
+    terminates?
+{
+    // Segs:
+    // [0..1): [Field(1)]                 (unconditional)
+    // [1..3): [Field(2), Case(1)]        (case-guarded)
+    // [3..5): [Field(1), Field(3)]       (overlaps [Field(1)])
+    mutable segs: [|sc|::ClaimPathSeg; 5];
+    segs[0u64] = |sc|::ClaimPathSeg { kind: |sc|::SEG_FIELD, id: 1u32 };
+    segs[1u64] = |sc|::ClaimPathSeg { kind: |sc|::SEG_FIELD, id: 2u32 };
+    segs[2u64] = |sc|::ClaimPathSeg { kind: |sc|::SEG_CASE, id: 1u32 };
+    segs[3u64] = |sc|::ClaimPathSeg { kind: |sc|::SEG_FIELD, id: 1u32 };
+    segs[4u64] = |sc|::ClaimPathSeg { kind: |sc|::SEG_FIELD, id: 3u32 };
+
+    let p0: |sc|::ClaimPathRange = |sc|::ClaimPathRange { start: 0u64, len: 1u64 };
+    let p1: |sc|::ClaimPathRange = |sc|::ClaimPathRange { start: 1u64, len: 2u64 };
+    let p2: |sc|::ClaimPathRange = |sc|::ClaimPathRange { start: 3u64, len: 2u64 };
+    expect(!|sc|::claim_paths_may_overlap(@segs[..], p0, p1));
+    expect(|sc|::claim_paths_may_overlap(@segs[..], p0, p2));
+
+    mutable cat_disjoint: [|sc|::ClaimPathRange; 2];
+    cat_disjoint[0u64] = p0;
+    cat_disjoint[1u64] = p1;
+    expect(!|sc|::catalogue_has_overlapping_paths(@cat_disjoint[..], 2u64, @segs[..]));
+
+    mutable cat_overlap: [|sc|::ClaimPathRange; 2];
+    cat_overlap[0u64] = p0;
+    cat_overlap[1u64] = p2;
+    expect(|sc|::catalogue_has_overlapping_paths(@cat_overlap[..], 2u64, @segs[..]));
+
+    // Return 0 binds unconditional p0 only -> valid.
+    // Return 1 binds p0 (claim 1) + p1 (claim 2) -> valid.
+    mutable bindings: [|sc|::ReturnClaimBindingRow; 3];
+    bindings[0u64] = |sc|::ReturnClaimBindingRow { claim_id: 1u32, path_start: 0u64, path_len: 1u64 };
+    bindings[1u64] = |sc|::ReturnClaimBindingRow { claim_id: 1u32, path_start: 0u64, path_len: 1u64 };
+    bindings[2u64] = |sc|::ReturnClaimBindingRow { claim_id: 2u32, path_start: 1u64, path_len: 2u64 };
+    mutable ret_ranges: [|sc|::ReturnEdgeRange; 2];
+    ret_ranges[0u64] = |sc|::ReturnEdgeRange { start: 0u64, len: 1u64 };
+    ret_ranges[1u64] = |sc|::ReturnEdgeRange { start: 1u64, len: 2u64 };
+    expect(|sc|::result_claim_paths_match_returns(@cat_disjoint[..], 2u64, @ret_ranges[..], 2u64, @bindings[..], @segs[..]));
+
+    // Omitting unconditional p0 on a return edge must fail.
+    ret_ranges[0u64] = |sc|::ReturnEdgeRange { start: 2u64, len: 1u64 };
+    expect(!|sc|::result_claim_paths_match_returns(@cat_disjoint[..], 2u64, @ret_ranges[..], 2u64, @bindings[..], @segs[..]));
+
+    // Out-of-order claim IDs on a return edge must fail.
+    ret_ranges[0u64] = |sc|::ReturnEdgeRange { start: 0u64, len: 1u64 };
+    bindings[1u64] = |sc|::ReturnClaimBindingRow { claim_id: 5u32, path_start: 0u64, path_len: 1u64 };
+    expect(!|sc|::result_claim_paths_match_returns(@cat_disjoint[..], 2u64, @ret_ranges[..], 2u64, @bindings[..], @segs[..]));
+}
+
+machine atomic_cell_projection_resolution_test()
+    satisfies PsiSemanticsStructuralStoreTests::run
+    crashes? Trap
+    terminates?
+{
+    // T1: Record with field 10 -> Atomic(u32), field 11 -> Structural(T2), field 12 -> Atomic(addr64, unsupported)
+    // T2: AtomicCell(i64)
+    mutable types: [|ac|::AtomicCellTypeRow; 2];
+    types[0u64] = |ac|::AtomicCellTypeRow {
+        type_id: 1u32,
+        shape: |ac|::CELL_SHAPE_RECORD,
+        cell_bit_width: 0u8,
+        cell_is_signed: false,
+        cell_is_address: false,
+        fields_start: 0u64,
+        fields_len: 3u64
+    };
+    types[1u64] = |ac|::AtomicCellTypeRow {
+        type_id: 2u32,
+        shape: |ac|::CELL_SHAPE_ATOMIC,
+        cell_bit_width: 64u8,
+        cell_is_signed: true,
+        cell_is_address: false,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+
+    mutable fields: [|ac|::AtomicCellFieldRow; 3];
+    fields[0u64] = |ac|::AtomicCellFieldRow {
+        field_id: 10u32,
+        is_erased: false,
+        kind: |ac|::CELL_FIELD_ATOMIC,
+        cell_bit_width: 32u8,
+        cell_is_signed: false,
+        cell_is_address: false,
+        structural_type_id: 0u32
+    };
+    fields[1u64] = |ac|::AtomicCellFieldRow {
+        field_id: 11u32,
+        is_erased: false,
+        kind: |ac|::CELL_FIELD_STRUCTURAL,
+        cell_bit_width: 0u8,
+        cell_is_signed: false,
+        cell_is_address: false,
+        structural_type_id: 2u32
+    };
+    fields[2u64] = |ac|::AtomicCellFieldRow {
+        field_id: 12u32,
+        is_erased: false,
+        kind: |ac|::CELL_FIELD_ATOMIC,
+        cell_bit_width: 64u8,
+        cell_is_signed: false,
+        cell_is_address: true,
+        structural_type_id: 0u32
+    };
+
+    mutable p1: [u32; 1];
+    p1[0u64] = 10u32;
+    let r1: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 1u32, @p1[..], 1u64);
+    expect(r1.found && r1.bit_width == 32u8 && !r1.is_signed);
+
+    p1[0u64] = 11u32;
+    let r2: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 1u32, @p1[..], 1u64);
+    expect(r2.found && r2.bit_width == 64u8 && r2.is_signed);
+
+    // Address-typed atomic cell is not supported.
+    p1[0u64] = 12u32;
+    let r3: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 1u32, @p1[..], 1u64);
+    expect(!r3.found);
+
+    // Direct root AtomicCell(T2) with empty path.
+    let r4: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 2u32, @p1[..], 0u64);
+    expect(r4.found && r4.bit_width == 64u8 && r4.is_signed);
+}
