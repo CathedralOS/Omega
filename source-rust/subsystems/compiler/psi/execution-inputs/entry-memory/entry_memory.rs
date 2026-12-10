@@ -40,6 +40,8 @@ pub struct PrivateEntryRamScalarInitialization {
     pub value: ScalarTerm,
 }
 
+pub const OBSERVATION_HEADER_LEN: usize = 84;
+
 impl CheckedPrivateEntryRamRecipe {
     pub const fn terminal(&self) -> terminal_psi::TerminalPsiIdentity {
         self.terminal
@@ -66,14 +68,19 @@ impl CheckedPrivateEntryRamRecipe {
     pub fn correspondence(&self) -> &terminal_psi::AccessRamCorrespondence {
         &self.correspondence
     }
-    pub fn observation_header(&self) -> Vec<u8> {
-        let mut header = b"OMEGARAM".to_vec();
-        header.extend(self.terminal.program_fingerprint.as_bytes());
-        header.extend(self.input.placement_commitment);
-        header.extend(self.input.position.to_le_bytes());
-        header.extend(self.input.runtime_position.to_le_bytes());
-        header.extend((self.contents.len() as u32).to_le_bytes());
+    pub fn observation_header_bytes(&self) -> [u8; OBSERVATION_HEADER_LEN] {
+        let mut header = [0u8; OBSERVATION_HEADER_LEN];
+        header[0..8].copy_from_slice(b"OMEGARAM");
+        header[8..40].copy_from_slice(self.terminal.program_fingerprint.as_bytes());
+        header[40..72].copy_from_slice(&self.input.placement_commitment);
+        header[72..76].copy_from_slice(&self.input.position.to_le_bytes());
+        header[76..80].copy_from_slice(&self.input.runtime_position.to_le_bytes());
+        header[80..84].copy_from_slice(&(self.contents.len() as u32).to_le_bytes());
         header
+    }
+
+    pub fn observation_header(&self) -> Vec<u8> {
+        self.observation_header_bytes().to_vec()
     }
 
     pub fn fields(&self) -> &[PrivateEntryRamScalarInitialization] {
@@ -184,14 +191,19 @@ pub fn admit_private_entry_ram(
             changed_slots.push(key.slot());
         }
     }
-    changed_slots.sort_unstable();
-    let mut changing: Vec<_> = correspondence
-        .fields
-        .iter()
-        .filter(|field| changed_slots.binary_search(&field.access_slot).is_ok())
-        .map(|field| field.source_field)
-        .collect();
-    changing.sort_unstable();
+    let changing: Vec<_> = if changed_slots.is_empty() {
+        Vec::new()
+    } else {
+        changed_slots.sort_unstable();
+        let mut changing: Vec<_> = correspondence
+            .fields
+            .iter()
+            .filter(|field| changed_slots.binary_search(&field.access_slot).is_ok())
+            .map(|field| field.source_field)
+            .collect();
+        changing.sort_unstable();
+        changing
+    };
     let initializers = initialize_record(
         module,
         artifact.closed_module().closed_types(),
@@ -235,7 +247,7 @@ fn initialize_record(
     if schema.scalar_restriction.is_some() {
         return Err("private entry RAM does not establish declaration predicates".into());
     }
-    let mut initialized = vec![false; contents.len()];
+    let mut initialized = vec![0u64; contents.len().div_ceil(64)];
     let mut initializers = Vec::with_capacity(fields.len());
     for field in fields {
         let scalar = match &field.field_type {
@@ -279,10 +291,8 @@ fn initialize_record(
         let bytes = contents
             .get(start..end)
             .ok_or("private entry RAM field lies outside its allocation")?;
-        let occupied = initialized
-            .get_mut(start..end)
-            .ok_or("private entry RAM field has invalid extent")?;
-        if occupied.iter().any(|value| *value) || projection.logical_scalar != scalar {
+        let overlaps = (start..end).any(|pos| (initialized[pos >> 6] & (1u64 << (pos & 63))) != 0);
+        if overlaps || projection.logical_scalar != scalar {
             return Err(
                 "private entry RAM field encoding overlaps or changes its scalar carrier".into(),
             );
@@ -346,14 +356,23 @@ fn initialize_record(
             byte_width: width,
             value,
         });
-        occupied.fill(true);
+        for pos in start..end {
+            initialized[pos >> 6] |= 1u64 << (pos & 63);
+        }
     }
-    if initialized
-        .iter()
-        .zip(contents)
-        .any(|(live, byte)| !live && *byte != 0)
-    {
-        return Err("private entry RAM padding must be initialized to canonical zero".into());
+    for (word_idx, &word) in initialized.iter().enumerate() {
+        if word == u64::MAX {
+            continue;
+        }
+        let base = word_idx << 6;
+        let chunk = &contents[base..(base + 64).min(contents.len())];
+        for (bit, &byte) in chunk.iter().enumerate() {
+            if (word & (1u64 << bit)) == 0 && byte != 0 {
+                return Err(
+                    "private entry RAM padding must be initialized to canonical zero".into(),
+                );
+            }
+        }
     }
     // The initial bytes prove a fact about this loan only while its inputs
     // stay fixed. The raw accessor's scalar contract cannot preserve a
@@ -382,9 +401,9 @@ pub fn decode_private_entry_observations(
     bytes: &[u8],
 ) -> Result<Vec<(u32, Vec<u8>)>, String> {
     let mut offset = 0usize;
-    let mut observations = Vec::new();
+    let mut observations = Vec::with_capacity(recipes.len());
     for recipe in recipes {
-        let header = recipe.observation_header();
+        let header = recipe.observation_header_bytes();
         let header_end = offset
             .checked_add(header.len())
             .ok_or("private observation header overflows")?;

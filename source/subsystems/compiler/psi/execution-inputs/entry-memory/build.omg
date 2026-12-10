@@ -1,0 +1,8 @@
+use entry_memory_test.omg as emtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_entry_memory" };
+    _ = builder.tests.group::<|emtest|::PsiEntryMemoryTests::run>();
+}
