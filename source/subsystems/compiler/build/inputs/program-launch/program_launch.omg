@@ -1,0 +1,660 @@
+// Logical program-path validation, longest-prefix remapping, sorted
+// `ProgramLaunchTable` grant comparison, and sorted `TestFixture` file tables.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/build/inputs/build_execution/programs.rs`
+// - `source-rust/subsystems/compiler/build/evaluation/host/bindings/test_fixtures.rs`
+
+public const LAUNCH_OK: i32 = 0i32;
+public const LAUNCH_ERR_INVALID_PATH: i32 = -1i32;
+public const LAUNCH_ERR_DUPLICATE: i32 = -2i32;
+public const LAUNCH_ERR_CAPACITY: i32 = -3i32;
+
+public const EXPECT_OBSERVE: u8 = 0u8;
+public const EXPECT_MISSING: u8 = 1u8;
+public const EXPECT_BYTES: u8 = 2u8;
+
+// -----------------------------------------------------------------------------
+// 1. Canonical logical program/directory path validation and prefix remapping
+// -----------------------------------------------------------------------------
+
+machine segment_valid(
+    seg: @[u8]
+) -> bool
+    terminates?
+{
+    transition (seg.length == 0u64) {
+        true -> false,
+        false -> {
+            transition (seg.length == 1u64) {
+                true -> {
+                    seg[0u64] != 46u8
+                },
+                false -> {
+                    transition (seg.length == 2u64) {
+                        true -> {
+                            seg[0u64] != 46u8 || seg[1u64] != 46u8
+                        },
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_tail_segments(
+    bytes: @[u8],
+    cursor: u64,
+    seg_start: u64
+) -> bool
+    requires seg_start <= cursor && cursor <= bytes.length
+    terminates?
+{
+    transition (cursor >= bytes.length) {
+        true -> segment_valid(@bytes[seg_start..cursor]),
+        false -> {
+            let b: u8 = bytes[cursor];
+            transition (b == 0u8 || b == 92u8) {
+                true -> false,
+                false -> {
+                    transition (b == 47u8) {
+                        true -> {
+                            transition (segment_valid(@bytes[seg_start..cursor])) {
+                                false -> false,
+                                true -> scan_tail_segments(bytes, cursor + 1u64, cursor + 1u64)
+                            }
+                        },
+                        false -> scan_tail_segments(bytes, cursor + 1u64, seg_start)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_logical_program_path(
+    path: @[u8]
+) -> bool
+    terminates?
+{
+    transition (path.length < 2u64) {
+        true -> false,
+        false -> {
+            transition (path[0u64] != 47u8) {
+                true -> false,
+                false -> scan_tail_segments(path, 1u64, 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_logical_directory_path(
+    path: @[u8]
+) -> bool
+    terminates?
+{
+    transition (path.length == 0u64) {
+        true -> false,
+        false -> {
+            transition (path[0u64] != 47u8) {
+                true -> false,
+                false -> {
+                    transition (path.length == 1u64) {
+                        true -> true,
+                        false -> scan_tail_segments(path, 1u64, 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data RemapRule [copy] {
+    from_start: u64;
+    from_end: u64;
+    to_start: u64;
+    to_end: u64;
+}
+
+public data RemapResult [copy] {
+    ok: bool;
+    out_len: u64;
+}
+
+machine bytes_eq_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= a.length && idx <= b.length
+    terminates?
+{
+    transition (a.length != b.length) {
+        true -> false,
+        false -> {
+            transition (idx == a.length) {
+                true -> true,
+                false -> {
+                    transition (a[idx] != b[idx]) {
+                        true -> false,
+                        false -> bytes_eq_loop(a, b, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_bytes_loop(
+    dst: @mutable [u8],
+    dst_offset: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
+    terminates?
+{
+    transition (idx == src.length) {
+        true -> {
+        },
+        false -> {
+            dst[dst_offset + idx] = src[idx];
+            copy_bytes_loop(dst, dst_offset, src, idx + 1u64)
+        }
+    }
+}
+
+data BestRemap [copy] {
+    valid: bool;
+    matched: bool;
+    best_from_len: u64;
+    best_to_start: u64;
+    best_to_end: u64;
+    best_suffix_start: u64;
+}
+
+machine match_remap_rule(
+    path: @[u8],
+    from_bytes: @[u8],
+    rule: RemapRule,
+    best: BestRemap
+) -> BestRemap
+    requires path.length <= 1048576u64
+    terminates?
+{
+    let is_root_from: bool = from_bytes.length == 1u64 && from_bytes[0u64] == 47u8;
+    transition (is_root_from) {
+        true -> {
+            transition (path.length >= 2u64 && path[0u64] == 47u8 && (!best.matched || from_bytes.length > best.best_from_len)) {
+                false -> best,
+                true ->
+                    BestRemap {
+                        valid: true,
+                        matched: true,
+                        best_from_len: from_bytes.length,
+                        best_to_start: rule.to_start,
+                        best_to_end: rule.to_end,
+                        best_suffix_start: 1u64
+                    }
+            }
+        },
+        false -> {
+            transition (from_bytes.length < path.length) {
+                false -> best,
+                true -> {
+                    let suffix_start: u64 = from_bytes.length + 1u64;
+                    transition (bytes_eq_loop(@path[0u64..from_bytes.length], from_bytes, 0u64) && path[from_bytes.length] == 47u8 && (!best.matched
+                            || from_bytes.length > best.best_from_len)) {
+                        false -> best,
+                        true ->
+                            BestRemap {
+                                valid: true,
+                                matched: true,
+                                best_from_len: from_bytes.length,
+                                best_to_start: rule.to_start,
+                                best_to_end: rule.to_end,
+                                best_suffix_start: suffix_start
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_best_remap_loop(
+    path: @[u8],
+    rules: @[RemapRule],
+    rule_pool: @[u8],
+    idx: u64,
+    best: BestRemap
+) -> BestRemap
+    requires idx <= rules.length && path.length <= 1048576u64
+    terminates?
+{
+    transition (idx == rules.length) {
+        true -> best,
+        false -> {
+            let rule: RemapRule = rules[idx];
+            transition (rule.from_start < rule.from_end && rule.from_end <= rule_pool.length && rule.to_start < rule.to_end && rule.to_end <= rule_pool.length) {
+                false -> BestRemap {
+                        valid: false,
+                        matched: false,
+                        best_from_len: 0u64,
+                        best_to_start: 0u64,
+                        best_to_end: 0u64,
+                        best_suffix_start: 0u64
+                    },
+                true -> {
+                    let from_bytes: @[u8] = @rule_pool[rule.from_start..rule.from_end];
+                    let to_bytes: @[u8] = @rule_pool[rule.to_start..rule.to_end];
+                    transition (validate_logical_directory_path(from_bytes) && validate_logical_directory_path(to_bytes)) {
+                        false ->
+                            BestRemap {
+                                valid: false,
+                                matched: false,
+                                best_from_len: 0u64,
+                                best_to_start: 0u64,
+                                best_to_end: 0u64,
+                                best_suffix_start: 0u64
+                            },
+                        true -> {
+                            let next_best: BestRemap = match_remap_rule(path, from_bytes, rule, best);
+                            find_best_remap_loop(path, rules, rule_pool, idx + 1u64, next_best)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_prefixed_path(
+    prefix: @[u8],
+    suffix: @[u8],
+    out: @mutable [u8]
+) -> RemapResult
+    requires out.length <= 1048576u64
+    ensures result.out_len <= out.length
+    terminates?
+{
+    let is_root_to: bool = prefix.length == 1u64 && prefix[0u64] == 47u8;
+    transition (is_root_to) {
+        true -> {
+            transition (1u64 <= out.length) {
+                false -> RemapResult { ok: false, out_len: 0u64 },
+                true -> {
+                    transition (suffix.length <= out.length - 1u64) {
+                        false -> RemapResult { ok: false, out_len: 0u64 },
+                        true -> {
+                            out[0u64] = 47u8;
+                            copy_bytes_loop(out, 1u64, suffix, 0u64);
+                            let total: u64 = 1u64 + suffix.length;
+                            RemapResult {
+                                ok: validate_logical_program_path(@out[0u64..total]),
+                                out_len: total
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (prefix.length < out.length) {
+                false -> RemapResult { ok: false, out_len: 0u64 },
+                true -> {
+                    let slash_end: u64 = prefix.length + 1u64;
+                    transition (suffix.length <= out.length - slash_end) {
+                        false -> RemapResult { ok: false, out_len: 0u64 },
+                        true -> {
+                            copy_bytes_loop(out, 0u64, prefix, 0u64);
+                            out[prefix.length] = 47u8;
+                            copy_bytes_loop(out, slash_end, suffix, 0u64);
+                            let total: u64 = slash_end + suffix.length;
+                            RemapResult {
+                                ok: validate_logical_program_path(@out[0u64..total]),
+                                out_len: total
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine remap_logical_program_path(
+    path: @[u8],
+    rules: @[RemapRule],
+    rule_pool: @[u8],
+    out: @mutable [u8]
+) -> RemapResult
+    requires path.length <= 1048576u64 && out.length <= 1048576u64
+    ensures result.out_len <= out.length
+    terminates?
+{
+    transition (validate_logical_program_path(path)) {
+        false -> RemapResult { ok: false, out_len: 0u64 },
+        true -> {
+            let init: BestRemap = BestRemap {
+                valid: true,
+                matched: false,
+                best_from_len: 0u64,
+                best_to_start: 0u64,
+                best_to_end: 0u64,
+                best_suffix_start: 0u64
+            };
+            let best: BestRemap = find_best_remap_loop(path, rules, rule_pool, 0u64, init);
+            transition (!best.valid) {
+                true -> RemapResult { ok: false, out_len: 0u64 },
+                false -> {
+                    transition (!best.matched) {
+                        true -> {
+                            transition (path.length <= out.length) {
+                                false -> RemapResult { ok: false, out_len: 0u64 },
+                                true -> {
+                                    copy_bytes_loop(out, 0u64, path, 0u64);
+                                    RemapResult { ok: true, out_len: path.length }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (best.best_to_start <= best.best_to_end && best.best_to_end <= rule_pool.length && best.best_suffix_start <= path.length) {
+                                false -> RemapResult { ok: false, out_len: 0u64 },
+                                true -> write_prefixed_path(@rule_pool[best.best_to_start..best.best_to_end], @path[best.best_suffix_start..path.length], out)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 2. Sorted `ProgramLaunchTable` and `TestFixture` file upsert table
+// -----------------------------------------------------------------------------
+
+public data LaunchGrantRow [copy] {
+    path_start: u64;
+    path_end: u64;
+    digest_tag: u64;
+    timeout_ms: u64;
+}
+
+public data TableLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data TableMutation [copy] {
+    status: i32;
+    new_count: u64;
+    new_pool_used: u64;
+}
+
+machine cmp_bytes(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> i32
+    requires idx <= a.length && idx <= b.length
+    terminates?
+{
+    transition (idx == a.length || idx == b.length) {
+        true -> {
+            transition (a.length < b.length) {
+                true -> -1i32,
+                false -> {
+                    transition (a.length > b.length) {
+                        true -> 1i32,
+                        false -> 0i32
+                    }
+                }
+            }
+        },
+        false -> {
+            let ca: u8 = a[idx];
+            let cb: u8 = b[idx];
+            transition (ca < cb) {
+                true -> -1i32,
+                false -> {
+                    transition (ca > cb) {
+                        true -> 1i32,
+                        false -> cmp_bytes(a, b, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_grants(
+    rows: @[LaunchGrantRow],
+    pool: @[u8],
+    lo: u64,
+    hi: u64,
+    path: @[u8]
+) -> TableLookup
+    requires lo <= hi && hi <= rows.length
+    terminates?
+{
+    transition (lo >= hi) {
+        true -> TableLookup { found: false, index: lo },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let row: LaunchGrantRow = rows[mid];
+            transition (row.path_start <= row.path_end && row.path_end <= pool.length) {
+                false -> TableLookup { found: false, index: mid },
+                true -> {
+                    let ord: i32 = cmp_bytes(@pool[row.path_start..row.path_end], path, 0u64);
+                    transition (ord == 0i32) {
+                        true -> TableLookup { found: true, index: mid },
+                        false -> {
+                            transition (ord < 0i32) {
+                                true -> bsearch_grants(rows, pool, mid + 1u64, hi, path),
+                                false -> bsearch_grants(rows, pool, lo, mid, path)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_grants_right(
+    rows: @mutable [LaunchGrantRow],
+    dst_idx: u64,
+    stop_idx: u64
+)
+    requires stop_idx <= dst_idx && dst_idx < rows.length
+    terminates?
+{
+    transition (dst_idx == stop_idx) {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = dst_idx - 1u64;
+            rows[dst_idx] = rows[prev];
+            shift_grants_right(rows, prev, stop_idx)
+        }
+    }
+}
+
+public machine insert_launch_grant(
+    rows: @mutable [LaunchGrantRow],
+    count: u64,
+    pool: @mutable [u8],
+    pool_used: u64,
+    path: @[u8],
+    digest_tag: u64,
+    timeout_ms: u64
+) -> TableMutation
+    requires count <= rows.length && pool_used <= pool.length
+    ensures result.new_count <= rows.length && result.new_pool_used <= pool.length
+    terminates?
+{
+    transition (validate_logical_program_path(path)) {
+        false -> TableMutation {
+                status: LAUNCH_ERR_INVALID_PATH,
+                new_count: count,
+                new_pool_used: pool_used
+            },
+        true -> {
+            let lookup: TableLookup = bsearch_grants(@rows[..], @pool[..], 0u64, count, path);
+            transition (lookup.found) {
+                true -> TableMutation {
+                        status: LAUNCH_ERR_DUPLICATE,
+                        new_count: count,
+                        new_pool_used: pool_used
+                    },
+                false -> {
+                    let insert_idx: u64 = lookup.index;
+                    transition (count >= rows.length || insert_idx > count || path.length > pool.length - pool_used) {
+                        true -> TableMutation {
+                                status: LAUNCH_ERR_CAPACITY,
+                                new_count: count,
+                                new_pool_used: pool_used
+                            },
+                        false -> {
+                            copy_bytes_loop(pool, pool_used, path, 0u64);
+                            shift_grants_right(rows, count, insert_idx);
+                            rows[insert_idx] = LaunchGrantRow {
+                                path_start: pool_used,
+                                path_end: pool_used + path.length,
+                                digest_tag: digest_tag,
+                                timeout_ms: timeout_ms
+                            };
+                            TableMutation {
+                                status: LAUNCH_OK,
+                                new_count: count + 1u64,
+                                new_pool_used: pool_used + path.length
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Linear O(n) zip equality over two sorted grant tables.
+machine same_grants_loop(
+    left: @[LaunchGrantRow],
+    left_pool: @[u8],
+    right: @[LaunchGrantRow],
+    right_pool: @[u8],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx <= count && count <= left.length && count <= right.length
+    terminates?
+{
+    transition (idx == count) {
+        true -> true,
+        false -> {
+            let l: LaunchGrantRow = left[idx];
+            let r: LaunchGrantRow = right[idx];
+            transition (l.digest_tag == r.digest_tag && l.timeout_ms == r.timeout_ms && l.path_start <= l.path_end && l.path_end <= left_pool.length
+                    && r.path_start <= r.path_end && r.path_end <= right_pool.length) {
+                false -> false,
+                true -> {
+                    let lp: @[u8] = @left_pool[l.path_start..l.path_end];
+                    let rp: @[u8] = @right_pool[r.path_start..r.path_end];
+                    transition (bytes_eq_loop(lp, rp, 0u64)) {
+                        false -> false,
+                        true -> same_grants_loop(left, left_pool, right, right_pool, idx + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine same_launch_grants(
+    left: @[LaunchGrantRow],
+    left_count: u64,
+    left_pool: @[u8],
+    right: @[LaunchGrantRow],
+    right_count: u64,
+    right_pool: @[u8]
+) -> bool
+    requires left_count <= left.length && right_count <= right.length
+    terminates?
+{
+    transition (left_count != right_count) {
+        true -> false,
+        false -> same_grants_loop(left, left_pool, right, right_pool, 0u64, left_count)
+    }
+}
+
+// Overwrite-preserving sorted upsert mirroring `TestFixture::upsert_sorted`
+// (zero path pool growth when updating an existing path).
+public machine upsert_fixture_file(
+    rows: @mutable [LaunchGrantRow],
+    count: u64,
+    pool: @mutable [u8],
+    pool_used: u64,
+    path: @[u8],
+    kind_or_tag: u64,
+    byte_size: u64
+) -> TableMutation
+    requires count <= rows.length && pool_used <= pool.length
+    ensures result.new_count <= rows.length && result.new_pool_used <= pool.length
+    terminates?
+{
+    let lookup: TableLookup = bsearch_grants(@rows[..], @pool[..], 0u64, count, path);
+    transition (lookup.found) {
+        true -> {
+            let idx: u64 = lookup.index;
+            transition (idx >= count) {
+                true -> TableMutation {
+                        status: LAUNCH_ERR_CAPACITY,
+                        new_count: count,
+                        new_pool_used: pool_used
+                    },
+                false -> {
+                    let existing: LaunchGrantRow = rows[idx];
+                    rows[idx] = LaunchGrantRow {
+                        path_start: existing.path_start,
+                        path_end: existing.path_end,
+                        digest_tag: kind_or_tag,
+                        timeout_ms: byte_size
+                    };
+                    TableMutation {
+                        status: LAUNCH_OK,
+                        new_count: count,
+                        new_pool_used: pool_used
+                    }
+                }
+            }
+        },
+        false -> {
+            let insert_idx: u64 = lookup.index;
+            transition (count >= rows.length || insert_idx > count || path.length > pool.length - pool_used) {
+                true -> TableMutation {
+                        status: LAUNCH_ERR_CAPACITY,
+                        new_count: count,
+                        new_pool_used: pool_used
+                    },
+                false -> {
+                    copy_bytes_loop(pool, pool_used, path, 0u64);
+                    shift_grants_right(rows, count, insert_idx);
+                    rows[insert_idx] = LaunchGrantRow {
+                        path_start: pool_used,
+                        path_end: pool_used + path.length,
+                        digest_tag: kind_or_tag,
+                        timeout_ms: byte_size
+                    };
+                    TableMutation {
+                        status: LAUNCH_OK,
+                        new_count: count + 1u64,
+                        new_pool_used: pool_used + path.length
+                    }
+                }
+            }
+        }
+    }
+}
