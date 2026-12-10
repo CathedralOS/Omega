@@ -56,7 +56,20 @@ impl DependencyReach {
     }
 
     pub fn is_subset_of(&self, limit: &Self) -> bool {
-        self.services.iter().all(|service| limit.admits(service))
+        if self.services.len() > limit.services.len() {
+            return false;
+        }
+        let mut limit_idx = 0;
+        for service in &self.services {
+            while limit_idx < limit.services.len() && limit.services[limit_idx] < *service {
+                limit_idx += 1;
+            }
+            if limit_idx == limit.services.len() || limit.services[limit_idx] != *service {
+                return false;
+            }
+            limit_idx += 1;
+        }
+        true
     }
 
     pub fn services(&self) -> impl Iterator<Item = &str> {

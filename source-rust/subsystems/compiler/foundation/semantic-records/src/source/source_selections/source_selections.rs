@@ -59,16 +59,46 @@ impl ProductTarget {
     }
 
     pub fn from_canonical_name(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|target| target.canonical_name() == name)
+        Some(match name {
+            "linux_arm64" => Self::LinuxArm64,
+            "linux_x86_64" => Self::LinuxX86_64,
+            "macos_arm64" => Self::MacosArm64,
+            "macos_x86_64" => Self::MacosX86_64,
+            "windows_x86_64" => Self::WindowsX86_64,
+            "uefi_x86_64" => Self::UefiX86_64,
+            "cross_platform_cli" => Self::CrossPlatformCli,
+            "local_unchecked" => Self::LocalUnchecked,
+            "alpha_bootstrap" => Self::AlphaBootstrap,
+            "windows_arm64" => Self::WindowsArm64,
+            "interpreter" => Self::Interpreter,
+            "wasm32_wasi" => Self::Wasm32Wasi,
+            "wasm32_freestanding" => Self::Wasm32Freestanding,
+            "wasm32_wasi_p2" => Self::Wasm32WasiP2,
+            "wasm64_wasi" => Self::Wasm64Wasi,
+            "wasm64_freestanding" => Self::Wasm64Freestanding,
+            _ => return None,
+        })
     }
 
-    pub fn code(self) -> u64 {
-        Self::ALL
-            .into_iter()
-            .position(|target| target == self)
-            .expect("complete target catalog") as u64
+    pub const fn code(self) -> u64 {
+        match self {
+            Self::LinuxArm64 => 0,
+            Self::LinuxX86_64 => 1,
+            Self::MacosArm64 => 2,
+            Self::MacosX86_64 => 3,
+            Self::WindowsX86_64 => 4,
+            Self::UefiX86_64 => 5,
+            Self::CrossPlatformCli => 6,
+            Self::LocalUnchecked => 7,
+            Self::AlphaBootstrap => 8,
+            Self::WindowsArm64 => 9,
+            Self::Interpreter => 10,
+            Self::Wasm32Wasi => 11,
+            Self::Wasm32Freestanding => 12,
+            Self::Wasm32WasiP2 => 13,
+            Self::Wasm64Wasi => 14,
+            Self::Wasm64Freestanding => 15,
+        }
     }
 
     pub const fn canonical_name(self) -> &'static str {

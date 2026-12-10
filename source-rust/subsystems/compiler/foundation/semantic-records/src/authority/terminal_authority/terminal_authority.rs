@@ -1,7 +1,6 @@
 //! Canonical sets of physical terminal-authority classes and their filesystem facets.
 use crate::TerminalAuthorityClass;
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
-use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PortableFilesystemAuthorityFacet {
@@ -43,6 +42,7 @@ impl From<PortableFilesystemAuthorityFacet> for TerminalAuthorityClass {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalAuthorityDisposition {
+    mask: u16,
     classes: Vec<TerminalAuthorityClass>,
 }
 
@@ -64,20 +64,34 @@ impl TerminalAuthorityDisposition {
     pub fn try_from_canonical_classes(
         classes: Vec<TerminalAuthorityClass>,
     ) -> Result<Self, Vec<TerminalAuthorityClass>> {
-        if classes.windows(2).any(|pair| pair[0] >= pair[1]) {
-            Err(classes)
-        } else {
-            Ok(Self { classes })
+        let mut mask = 0u16;
+        let mut previous: Option<TerminalAuthorityClass> = None;
+        for &class in &classes {
+            if previous.is_some_and(|prev| prev >= class) {
+                return Err(classes);
+            }
+            mask |= 1u16 << class.canonical_tag();
+            previous = Some(class);
         }
+        Ok(Self { mask, classes })
     }
 
     pub fn from_classes(classes: impl IntoIterator<Item = TerminalAuthorityClass>) -> Self {
-        let classes = classes
-            .into_iter()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        Self { classes }
+        let mut mask = 0u16;
+        for class in classes {
+            mask |= 1u16 << class.canonical_tag();
+        }
+        let mut sorted = Vec::with_capacity(mask.count_ones() as usize);
+        let mut remaining = mask;
+        while remaining != 0 {
+            let tag = remaining.trailing_zeros() as usize;
+            sorted.push(TerminalAuthorityClass::ALL[tag]);
+            remaining &= remaining - 1;
+        }
+        Self {
+            mask,
+            classes: sorted,
+        }
     }
 
     pub fn from_filesystem_facets(
@@ -91,15 +105,12 @@ impl TerminalAuthorityDisposition {
     }
 
     pub fn contains_all(&self, other: &Self) -> bool {
-        self.first_missing_class(other).is_none()
+        (other.mask & !self.mask) == 0
     }
 
     pub fn first_missing_class(&self, other: &Self) -> Option<TerminalAuthorityClass> {
-        other
-            .classes
-            .iter()
-            .find(|class| self.classes.binary_search(class).is_err())
-            .copied()
+        let missing = other.mask & !self.mask;
+        (missing != 0).then(|| TerminalAuthorityClass::ALL[missing.trailing_zeros() as usize])
     }
 }
 

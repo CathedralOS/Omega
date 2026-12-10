@@ -1,0 +1,308 @@
+// Product targets, composition mode, wire-compatibility facts, and selection purpose vocabulary.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/source/source_selections/source_selections.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+// ProductTarget canonical codes (0..=15).
+public const TARGET_LINUX_ARM64: u8 = 0u8;
+public const TARGET_LINUX_X86_64: u8 = 1u8;
+public const TARGET_MACOS_ARM64: u8 = 2u8;
+public const TARGET_MACOS_X86_64: u8 = 3u8;
+public const TARGET_WINDOWS_X86_64: u8 = 4u8;
+public const TARGET_UEFI_X86_64: u8 = 5u8;
+public const TARGET_CROSS_PLATFORM_CLI: u8 = 6u8;
+public const TARGET_LOCAL_UNCHECKED: u8 = 7u8;
+public const TARGET_ALPHA_BOOTSTRAP: u8 = 8u8;
+public const TARGET_WINDOWS_ARM64: u8 = 9u8;
+public const TARGET_INTERPRETER: u8 = 10u8;
+public const TARGET_WASM32_WASI: u8 = 11u8;
+public const TARGET_WASM32_FREESTANDING: u8 = 12u8;
+public const TARGET_WASM32_WASI_P2: u8 = 13u8;
+public const TARGET_WASM64_WASI: u8 = 14u8;
+public const TARGET_WASM64_FREESTANDING: u8 = 15u8;
+public const TARGET_COUNT: u8 = 16u8;
+public const TARGET_NONE: u8 = 255u8;
+
+// CompositionMode.
+public const COMP_MODE_FUSED: u8 = 0u8;
+public const COMP_MODE_INDEPENDENT: u8 = 1u8;
+
+// WireCompatibilityFact.
+public const WIRE_FACT_READABLE: u8 = 0u8;
+public const WIRE_FACT_WRITABLE: u8 = 1u8;
+public const WIRE_FACT_PRESERVE_UNKNOWN: u8 = 2u8;
+public const WIRE_FACT_CANONICAL: u8 = 3u8;
+public const WIRE_FACT_COMPLETE_MIGRATION: u8 = 4u8;
+public const WIRE_FACT_NONE: u8 = 255u8;
+
+// SelectionPurpose.
+public const SEL_PURPOSE_BUILD: u8 = 0u8;
+public const SEL_PURPOSE_PRODUCT: u8 = 1u8;
+
+const TARGET_NAME_POOL_LEN: u64 = 217u64;
+const TARGET_NAME_POOL: [u8; 217] = "linux_arm64linux_x86_64macos_arm64macos_x86_64windows_x86_64uefi_x86_64cross_platform_clilocal_uncheckedalpha_bootstrapwindows_arm64interpreterwasm32_wasiwasm32_freestandingwasm32_wasi_p2wasm64_wasiwasm64_freestanding";
+const TARGET_NAME_START: [u64; 16] = [
+    0u64,
+    11u64,
+    23u64,
+    34u64,
+    46u64,
+    60u64,
+    71u64,
+    89u64,
+    104u64,
+    119u64,
+    132u64,
+    143u64,
+    154u64,
+    173u64,
+    187u64,
+    198u64
+];
+const TARGET_NAME_LEN: [u64; 16] = [
+    11u64,
+    12u64,
+    11u64,
+    12u64,
+    14u64,
+    11u64,
+    18u64,
+    15u64,
+    15u64,
+    13u64,
+    11u64,
+    11u64,
+    19u64,
+    14u64,
+    11u64,
+    19u64
+];
+
+const TARGET_CASE_POOL_LEN: u64 = 200u64;
+const TARGET_CASE_POOL: [u8; 200] = "LinuxArm64LinuxX86_64MacosArm64MacosX86_64WindowsX86_64UefiX86_64CrossPlatformCliLocalUncheckedAlphaBootstrapWindowsArm64InterpreterWasm32WasiWasm32FreestandingWasm32WasiP2Wasm64WasiWasm64Freestanding";
+const TARGET_CASE_START: [u64; 16] = [
+    0u64,
+    10u64,
+    21u64,
+    31u64,
+    42u64,
+    55u64,
+    65u64,
+    81u64,
+    95u64,
+    109u64,
+    121u64,
+    132u64,
+    142u64,
+    160u64,
+    172u64,
+    182u64
+];
+const TARGET_CASE_LEN: [u64; 16] = [
+    10u64,
+    11u64,
+    10u64,
+    11u64,
+    13u64,
+    10u64,
+    16u64,
+    14u64,
+    14u64,
+    12u64,
+    11u64,
+    10u64,
+    18u64,
+    12u64,
+    10u64,
+    18u64
+];
+
+const WF_READABLE: [u8; 8] = "Readable";
+const WF_WRITABLE: [u8; 8] = "Writable";
+const WF_PRESERVE_UNKNOWN: [u8; 15] = "PreserveUnknown";
+const WF_CANONICAL: [u8; 9] = "Canonical";
+const WF_COMPLETE_MIGRATION: [u8; 17] = "CompleteMigration";
+
+machine pool_eq(
+    pool: @[u8],
+    start: u64,
+    len: u64,
+    name: @[u8]
+) -> bool
+    requires start <= pool.length && len <= pool.length - start
+    terminates?
+{
+    match name.length == len {
+        true -> loop_cmp(pool, start, name, 0u64),
+        _ -> false
+    }
+
+    machine loop_cmp(
+        pool: @[u8],
+        start: u64,
+        name: @[u8],
+        i: u64
+    ) -> bool
+        requires start <= pool.length && name.length <= pool.length - start && i <= name.length
+        terminates?
+    {
+        transition i < name.length {
+            true ->
+                match pool[start + i] == name[i] {
+                    true -> loop_cmp(pool, start, name, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine product_target_from_code(
+    code: u64
+) -> u8 {
+    match code < 16u64 {
+        true -> code as u8,
+        _ -> TARGET_NONE
+    }
+}
+
+public machine product_target_from_canonical_name(
+    name: @[u8]
+) -> u8
+    terminates?
+{
+    scan(name, 0u64)
+
+    machine scan(
+        name: @[u8],
+        idx: u64
+    ) -> u8
+        requires idx <= 16u64
+        terminates?
+    {
+        transition idx < 16u64 {
+            true -> check_row(name, idx),
+            _ -> TARGET_NONE
+        }
+    }
+
+    machine check_row(
+        name: @[u8],
+        idx: u64
+    ) -> u8
+        requires idx < 16u64
+        terminates?
+    {
+        let start: u64 = TARGET_NAME_START[idx];
+        let len: u64 = TARGET_NAME_LEN[idx];
+        match start <= TARGET_NAME_POOL_LEN && len <= TARGET_NAME_POOL_LEN - start {
+            true ->
+                match pool_eq(@TARGET_NAME_POOL[..], start, len, name) {
+                    true -> idx as u8,
+                    _ -> scan(name, idx + 1u64)
+                },
+            _ -> scan(name, idx + 1u64)
+        }
+    }
+}
+
+public machine product_target_write_canonical_name(
+    target: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    let idx: u64 = target as u64;
+    match idx < 16u64 {
+        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+        true -> write_slice(idx, out, pos)
+    }
+
+    machine write_slice(
+        idx: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires idx < 16u64 && pos <= out.length
+        terminates?
+    {
+        let start: u64 = TARGET_NAME_START[idx];
+        let len: u64 = TARGET_NAME_LEN[idx];
+        match start <= TARGET_NAME_POOL_LEN && len <= TARGET_NAME_POOL_LEN - start {
+            true -> |cb|::write_bytes(out, pos, @TARGET_NAME_POOL[start..(start + len)]),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        }
+    }
+}
+
+public machine product_target_write_source_case(
+    target: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    let idx: u64 = target as u64;
+    match idx < 16u64 {
+        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+        true -> write_slice(idx, out, pos)
+    }
+
+    machine write_slice(
+        idx: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires idx < 16u64 && pos <= out.length
+        terminates?
+    {
+        let start: u64 = TARGET_CASE_START[idx];
+        let len: u64 = TARGET_CASE_LEN[idx];
+        match start <= TARGET_CASE_POOL_LEN && len <= TARGET_CASE_POOL_LEN - start {
+            true -> |cb|::write_bytes(out, pos, @TARGET_CASE_POOL[start..(start + len)]),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        }
+    }
+}
+
+public machine wire_compat_fact_from_name(
+    name: @[u8]
+) -> u8
+    terminates?
+{
+    match pool_eq(@WF_READABLE[..], 0u64, 8u64, name) {
+        true -> WIRE_FACT_READABLE,
+        _ ->
+            match pool_eq(@WF_WRITABLE[..], 0u64, 8u64, name) {
+                true -> WIRE_FACT_WRITABLE,
+                _ ->
+                    match pool_eq(@WF_PRESERVE_UNKNOWN[..], 0u64, 15u64, name) {
+                        true -> WIRE_FACT_PRESERVE_UNKNOWN,
+                        _ ->
+                            match pool_eq(@WF_CANONICAL[..], 0u64, 9u64, name) {
+                                true -> WIRE_FACT_CANONICAL,
+                                _ ->
+                                    match pool_eq(@WF_COMPLETE_MIGRATION[..], 0u64, 17u64, name) {
+                                        true -> WIRE_FACT_COMPLETE_MIGRATION,
+                                        _ -> WIRE_FACT_NONE
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine selection_purpose_for_declaring_package(
+    purpose: u8,
+    has_build_root: bool,
+    build_root_id: u64,
+    declaring_id: u64
+) -> u8 {
+    match has_build_root && build_root_id == declaring_id {
+        true -> purpose,
+        _ -> SEL_PURPOSE_PRODUCT
+    }
+}

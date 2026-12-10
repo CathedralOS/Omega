@@ -1,0 +1,261 @@
+// Unit tests for `source/subsystems/compiler/foundation/semantic-records/`.
+
+use {wire}/codec_bytes.omg as cb;
+use semantic-records/authority.omg as auth;
+use semantic-records/boundary.omg as bnd;
+use semantic-records/declaration_contracts.omg as dc;
+use semantic-records/source_selections.omg as ss;
+
+public data SemanticRecordsTestBufs {
+    buf: [u8; 128];
+    tags: [u8; 16];
+}
+
+public trait SemanticRecordsTests {
+    machine run(
+        bufs: @mutable SemanticRecordsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data SemanticRecordsTestFn = machine(bufs: @mutable SemanticRecordsTestBufs) crashes? Trap terminates?;
+
+public machine with_semantic_records_bufs<const Test: SemanticRecordsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SemanticRecordsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> cmp_loop(a, b, 0u64),
+        _ -> false
+    }
+
+    machine cmp_loop(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> cmp_loop(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_authority_dispositions_and_facets(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    let ordered: [u8; 2] = [|auth|::AUTH_MACHINE_CONTROL, |auth|::AUTH_PORT_IO];
+    let reversed: [u8; 2] = [|auth|::AUTH_PORT_IO, |auth|::AUTH_MACHINE_CONTROL];
+    let duped: [u8; 2] = [|auth|::AUTH_PORT_IO, |auth|::AUTH_PORT_IO];
+    let invalid: [u8; 1] = [16u8];
+
+    let ok_disp: |auth|::OptDisposition = |auth|::disposition_try_from_canonical_tags(@ordered[..]);
+    require_true(ok_disp.some);
+    require_true(!|auth|::disposition_try_from_canonical_tags(@reversed[..]).some);
+    require_true(!|auth|::disposition_try_from_canonical_tags(@duped[..]).some);
+    require_true(!|auth|::disposition_try_from_canonical_tags(@invalid[..]).some);
+
+    // Arbitrary input deduplicates and emits canonical ascending tags.
+    let messy: [u8; 4] = [
+        |auth|::AUTH_PORT_IO,
+        |auth|::AUTH_FS_CONTENT_READ,
+        |auth|::AUTH_PORT_IO,
+        |auth|::AUTH_MACHINE_CONTROL
+    ];
+    let d: |auth|::TerminalAuthorityDisposition = |auth|::disposition_from_tags(@messy[..]);
+    let count: u64 = |auth|::disposition_write_canonical_tags(d, @mutable bufs.tags[..]);
+    require_true(count == 3u64 && bufs.tags[0u64] == |auth|::AUTH_FS_CONTENT_READ && bufs.tags[1u64] == |auth|::AUTH_MACHINE_CONTROL && bufs.tags[2u64] == |auth|::AUTH_PORT_IO);
+
+    // Containment and first missing class.
+    require_true(|auth|::disposition_contains_all(d, ok_disp.disposition));
+    require_true(!|auth|::disposition_contains_all(ok_disp.disposition, d));
+    require_true(|auth|::disposition_first_missing(ok_disp.disposition, d) == |auth|::AUTH_FS_CONTENT_READ);
+    require_true(|auth|::disposition_first_missing(d, ok_disp.disposition) == |auth|::AUTH_CLASS_NONE);
+
+    // Filesystem facets map to 0..5.
+    let facets: [u8; 2] = [
+        |auth|::FS_FACET_METADATA_MUTATION,
+        |auth|::FS_FACET_CONTENT_READ
+    ];
+    let fs_disp: |auth|::TerminalAuthorityDisposition = |auth|::disposition_from_fs_facets(@facets[..]);
+    let fs_count: u64 = |auth|::disposition_write_canonical_tags(fs_disp, @mutable bufs.tags[..]);
+    require_true(fs_count == 2u64 && bufs.tags[0u64] == |auth|::AUTH_FS_CONTENT_READ && bufs.tags[1u64] == |auth|::AUTH_FS_METADATA_MUTATION);
+}
+
+public machine test_boundary_fingerprints_and_contracts(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    let req_a: [u8; 10] = "Trait::run";
+    let req_b: [u8; 11] = "Trait::step";
+    let p_name: [u8; 4] = "item";
+    let id_a: u64 = |bnd|::callback_requirement_id(@req_a[..]);
+    let id_b: u64 = |bnd|::callback_requirement_id(@req_b[..]);
+    require_true(id_a != 0u64 && id_b != 0u64 && id_a != id_b);
+    require_true(|bnd|::nominal_callback_native_parameter_id(@req_a[..], @p_name[..]) != 0u64);
+    let b0: u64 = |bnd|::nominal_callback_binder_id(@req_a[..], 0u32, @p_name[..]);
+    let b1: u64 = |bnd|::nominal_callback_binder_id(@req_a[..], 1u32, @p_name[..]);
+    require_true(b0 != 0u64 && b1 != 0u64 && b0 != b1);
+
+    // Ranking view catalog round-trip.
+    let p_desc: [u8; 15] = "Nat::Descending";
+    let p_inc: [u8; 17] = "Nat::IncreasingTo";
+    let p_slice: [u8; 13] = "Slice::Length";
+    let p_bad: [u8; 16] = "Card::PowerOrder";
+    require_true(|dc|::ranking_view_from_canonical_path(@p_desc[..]) == |dc|::RANKING_VIEW_NAT_DESCENDING);
+    require_true(|dc|::ranking_view_from_canonical_path(@p_inc[..]) == |dc|::RANKING_VIEW_NAT_INCREASING_TO);
+    require_true(|dc|::ranking_view_from_canonical_path(@p_slice[..]) == |dc|::RANKING_VIEW_SLICE_LENGTH);
+    require_true(|dc|::ranking_view_from_canonical_path(@p_bad[..]) == |dc|::RANKING_VIEW_NULL);
+
+    let ns_nat: [u8; 3] = "Nat";
+    let nm_bd: [u8; 15] = "BoundedDistance";
+    let row: |dc|::RankingViewCatalogRow = |dc|::ranking_view_from_catalog_declaration(@ns_nat[..], @nm_bd[..]);
+    require_true(row.valid && row.view_id == |dc|::RANKING_VIEW_NAT_BOUNDED_DISTANCE && row.subject_count == 2u64);
+
+    // Invocation path formatting: `.items[12]::Ready.*[*]`.
+    let names_pool: [u8; 10] = "itemsReady";
+    let steps: [|dc|::InvocationStepView; 5] = [
+        |dc|::InvocationStepView {
+            kind: |dc|::INVOC_STEP_FIELD,
+            name_start: 0u64,
+            name_len: 5u64,
+            fixed_index: 0u64
+        },
+        |dc|::InvocationStepView {
+            kind: |dc|::INVOC_STEP_FIXED_INDEX,
+            name_start: 0u64,
+            name_len: 0u64,
+            fixed_index: 12u64
+        },
+        |dc|::InvocationStepView {
+            kind: |dc|::INVOC_STEP_CASE,
+            name_start: 5u64,
+            name_len: 5u64,
+            fixed_index: 0u64
+        },
+        |dc|::InvocationStepView {
+            kind: |dc|::INVOC_STEP_REFERENT,
+            name_start: 0u64,
+            name_len: 0u64,
+            fixed_index: 0u64
+        },
+        |dc|::InvocationStepView {
+            kind: |dc|::INVOC_STEP_ELEMENT,
+            name_start: 0u64,
+            name_len: 0u64,
+            fixed_index: 0u64
+        }
+    ];
+    let expected_path: [u8; 22] = ".items[12]::Ready.*[*]";
+    let pwr: |cb|::WriteResult = |dc|::format_invocation_path(@steps[..], @names_pool[..], @mutable bufs.buf[..], 0u64);
+    match pwr.ok && pwr.next_pos <= 128u64 {
+        true -> require_true(bytes_eq(@bufs.buf[..pwr.next_pos], @expected_path[..])),
+        _ -> require_true(false)
+    };
+
+    // Deferred product service stripping.
+    let def_svc: [u8; 50] = "deferred-product-service(|producer|::AddressParts)";
+    let inner_exp: [u8; 24] = "|producer|::AddressParts";
+    let rng: |dc|::DeferredSliceRange = |dc|::strip_deferred_service_path(@def_svc[..]);
+    match rng.some && rng.start <= rng.end && rng.end <= 50u64 {
+        true -> require_true(bytes_eq(@def_svc[rng.start..rng.end], @inner_exp[..])),
+        _ -> require_true(false)
+    };
+}
+
+public machine test_product_targets_and_selections(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    verify_all_targets(0u8, bufs);
+    require_true(|ss|::product_target_from_code(16u64) == |ss|::TARGET_NONE);
+
+    let wf_cm: [u8; 17] = "CompleteMigration";
+    let wf_no: [u8; 7] = "Unknown";
+    require_true(|ss|::wire_compat_fact_from_name(@wf_cm[..]) == |ss|::WIRE_FACT_COMPLETE_MIGRATION);
+    require_true(|ss|::wire_compat_fact_from_name(@wf_no[..]) == |ss|::WIRE_FACT_NONE);
+    require_true(|ss|::selection_purpose_for_declaring_package(|ss|::SEL_PURPOSE_BUILD, true, 7u64, 7u64) == |ss|::SEL_PURPOSE_BUILD);
+    require_true(|ss|::selection_purpose_for_declaring_package(|ss|::SEL_PURPOSE_BUILD, true, 7u64, 8u64) == |ss|::SEL_PURPOSE_PRODUCT);
+
+    machine verify_all_targets(
+        code: u8,
+        bufs: @mutable SemanticRecordsTestBufs
+    )
+        requires code <= 16u8
+        crashes? Trap
+        terminates?
+    {
+        transition code < 16u8 {
+            true -> check_target(code, bufs),
+            _ -> done()
+        }
+    }
+
+    machine check_target(
+        code: u8,
+        bufs: @mutable SemanticRecordsTestBufs
+    )
+        requires code < 16u8
+        crashes? Trap
+        terminates?
+    {
+        require_true(|ss|::product_target_from_code(code as u64) == code);
+        let wr: |cb|::WriteResult = |ss|::product_target_write_canonical_name(code, @mutable bufs.buf[..], 0u64);
+        match wr.ok && wr.next_pos > 0u64 && wr.next_pos <= 128u64 {
+            true -> require_true(|ss|::product_target_from_canonical_name(@bufs.buf[..wr.next_pos]) == code),
+            _ -> require_true(false)
+        };
+        let wc: |cb|::WriteResult = |ss|::product_target_write_source_case(code, @mutable bufs.buf[..], 0u64);
+        require_true(wc.ok && wc.next_pos > 0u64);
+        verify_all_targets(code + 1u8, bufs);
+    }
+
+    machine done() {
+    }
+}

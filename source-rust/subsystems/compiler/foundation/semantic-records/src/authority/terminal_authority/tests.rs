@@ -27,3 +27,26 @@ fn stored_dispositions_require_the_canonical_class_order() {
         );
     }
 }
+
+#[test]
+fn disposition_bitmask_deduplicates_and_reports_first_missing_class() {
+    use TerminalAuthorityClass::{FilesystemContentRead, MachineControl, PortIo};
+    let wider = TerminalAuthorityDisposition::from_classes([
+        PortIo,
+        FilesystemContentRead,
+        PortIo,
+        MachineControl,
+    ]);
+    assert_eq!(
+        wider.classes(),
+        &[FilesystemContentRead, MachineControl, PortIo]
+    );
+    let narrower = TerminalAuthorityDisposition::from_classes([MachineControl, PortIo]);
+    assert!(wider.contains_all(&narrower));
+    assert!(!narrower.contains_all(&wider));
+    assert_eq!(
+        narrower.first_missing_class(&wider),
+        Some(FilesystemContentRead)
+    );
+    assert_eq!(wider.first_missing_class(&narrower), None);
+}

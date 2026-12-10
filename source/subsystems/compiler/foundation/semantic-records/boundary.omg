@@ -1,0 +1,104 @@
+// Boundary callback nominal fingerprints and foreign locator / export candidate vocabularies.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/boundary/` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/fnv1a.omg as fnv;
+
+const DOMAIN_CALLBACK_REQ: [u8; 29] = "omega.callback-requirement.v1";
+const DOMAIN_CALLBACK_PARAM: [u8; 34] = "omega.callback-native-parameter.v2";
+const DOMAIN_CALLBACK_BINDER: [u8; 24] = "omega.callback-binder.v1";
+
+// ForeignLocatorCandidate kinds.
+public const FOREIGN_LOC_PE_BY_NAME: u8 = 0u8;
+public const FOREIGN_LOC_PE_BY_ORDINAL: u8 = 1u8;
+public const FOREIGN_LOC_ELF_VERSIONED: u8 = 2u8;
+public const FOREIGN_LOC_MACHO_DYLIB_SYMBOL: u8 = 3u8;
+public const FOREIGN_LOC_WASM_IMPORT: u8 = 4u8;
+
+// ForeignExportCandidate kinds.
+public const FOREIGN_EXP_PE_BY_NAME: u8 = 0u8;
+public const FOREIGN_EXP_PE_BY_ORDINAL: u8 = 1u8;
+public const FOREIGN_EXP_ELF_VERSIONED: u8 = 2u8;
+public const FOREIGN_EXP_MACHO_SYMBOL: u8 = 3u8;
+public const FOREIGN_EXP_WASM_EXPORT: u8 = 4u8;
+
+// BoundaryNativeParameterOrigin kinds.
+public const PARAM_ORIGIN_SEMANTIC_FORMAL: u8 = 0u8;
+public const PARAM_ORIGIN_PRIVATE_CALLBACK: u8 = 1u8;
+
+public data BoundaryNativeParameterOrigin [copy] {
+    kind: u8;
+    formal_ordinal: u32;
+    binder_id: u64;
+    requirement_id: u64;
+}
+
+public machine callback_fingerprint_1(
+    domain: @[u8],
+    p0: @[u8]
+) -> u64
+    terminates?
+{
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes_framed(@mutable h, domain);
+    |fnv|::fnv1a_bytes_framed(@mutable h, p0);
+    |fnv|::fnv1a_finish_or(h, 1u64)
+}
+
+public machine callback_fingerprint_2(
+    domain: @[u8],
+    p0: @[u8],
+    p1: @[u8]
+) -> u64
+    terminates?
+{
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes_framed(@mutable h, domain);
+    |fnv|::fnv1a_bytes_framed(@mutable h, p0);
+    |fnv|::fnv1a_bytes_framed(@mutable h, p1);
+    |fnv|::fnv1a_finish_or(h, 1u64)
+}
+
+public machine callback_fingerprint_3(
+    domain: @[u8],
+    p0: @[u8],
+    p1: @[u8],
+    p2: @[u8]
+) -> u64
+    terminates?
+{
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes_framed(@mutable h, domain);
+    |fnv|::fnv1a_bytes_framed(@mutable h, p0);
+    |fnv|::fnv1a_bytes_framed(@mutable h, p1);
+    |fnv|::fnv1a_bytes_framed(@mutable h, p2);
+    |fnv|::fnv1a_finish_or(h, 1u64)
+}
+
+public machine callback_requirement_id(
+    canonical_requirement: @[u8]
+) -> u64
+    terminates?
+{
+    callback_fingerprint_1(@DOMAIN_CALLBACK_REQ[..], canonical_requirement)
+}
+
+public machine nominal_callback_native_parameter_id(
+    canonical_requirement: @[u8],
+    canonical_parameter_name: @[u8]
+) -> u64
+    terminates?
+{
+    callback_fingerprint_2(@DOMAIN_CALLBACK_PARAM[..], canonical_requirement, canonical_parameter_name)
+}
+
+public machine nominal_callback_binder_id(
+    owner: @[u8],
+    ordinal: u32,
+    name: @[u8]
+) -> u64
+    terminates?
+{
+    let ord_bytes: [u8; 4] = |cb|::u32_to_le_bytes(ordinal);
+    callback_fingerprint_3(@DOMAIN_CALLBACK_BINDER[..], owner, @ord_bytes[..], name)
+}

@@ -62,8 +62,8 @@ impl record_storage::Record for TerminalAuthorityClass {
     ) -> Result<Self, record_storage::RecordError> {
         let tag = <u8 as record_storage::Record>::read(input)?;
         Self::ALL
-            .into_iter()
-            .find(|class| class.canonical_tag() == tag)
+            .get(usize::from(tag))
+            .copied()
             .ok_or_else(|| input.error("unknown retained terminal authority class"))
     }
 }
