@@ -8,10 +8,11 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from compiled import ROOT, delta_request, execute, pack, pack_delta_compiler
+from compiled import ROOT, delta_request, execute, gamma_backend_source, pack, pack_delta_compiler, stamp
 from independent.construct import digest
 from independent.epsilon.wide_output import member_sum, replace_member
 from independent.linux_image_compiler import build
+from interpreted.alpha.reference.alpha_ref import observe
 
 
 DELTA = ROOT / "bootstrap/delta/compiler"
@@ -72,6 +73,33 @@ def controls(directory, gamma, original, packed, stock_support, selected_support
             receipt[role + "_elf_bytes"] = application.stat().st_size
         cases.append(receipt)
 
+    content = b"0123456789abcdefghijklmnopqrstuvwxyz"
+    source = (b'(def main ((in Bytes)) Bytes (bytes_single (bytes_get "' + content
+              + b'" (bytes_get in 0))))')
+    for role, compiler, support in (("stock", original, stock_support), ("packed", packed, selected_support)):
+        status, lowered = execute(compiler, delta_request(source, support, profile=2))
+        if status:
+            raise ValueError(f"{role} refused the indexed literal")
+        application = build(directory, gamma, lowered, role + "-lookup")
+        for index, value in enumerate(content):
+            if execute(application, bytes([index])) != (0, bytes([value])):
+                raise ValueError(f"{role} changed literal lookup at byte {index}")
+        if execute(application, bytes([len(content)])) != (249, b""):
+            raise ValueError(f"{role} changed the out-of-bounds literal trap")
+
+    alpha_producer = build(directory, gamma, gamma_backend_source("alpha"), "gamma-to-alpha")
+    status, tape = execute(alpha_producer, (directory / "packed-lookup.gamma").read_bytes())
+    if status or not tape:
+        raise ValueError("Gamma did not publish the packed lookup as Alpha")
+    (directory / "lookup.tape").write_bytes(tape)
+    alpha = directory / "lookup-alpha"
+    stamp(directory / "lookup.tape", alpha)
+    for index in (0, 6, 7, 12, 18, len(content) - 1, len(content)):
+        expected = (0, content[index:index + 1]) if index < len(content) else (249, b"")
+        stdin = bytes([index])
+        if execute(alpha, stdin) != expected or observe(tape, stdin) != expected:
+            raise ValueError(f"Alpha packed literal lookup differed at {index}")
+
     # Profile 1 accepts the original three-member trailer and must emit the
     # same Gamma, without any construction-only support symbol.
     before_tail = len(stock_support) - (DELTA / "support/construction.gamma").stat().st_size
@@ -98,7 +126,7 @@ def controls(directory, gamma, original, packed, stock_support, selected_support
                            16 + len(source) + before_tail, 0, 0)
     if (status, observation) != (1, expected):
         raise ValueError("packed compiler did not refuse altered support before checking source")
-    return cases
+    return {"native_literals": cases, "lookup_alpha_sha256": digest(tape)}
 
 
 def main():

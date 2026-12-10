@@ -214,6 +214,17 @@ bytes. At 4,097 mixed literal bytes, stock and packed Linux applications
 returned the same escaped literal and binary input; the ELF images measured
 171,114 and 58,648 bytes respectively. Altering the final support byte
 refused the whole request before even a malformed source could be checked.
+The generated lookup tape (SHA-256
+`b580ab75374cf27c7cbcdbd9ceb5ecb852e729336c999a3fa01132743817cdc2`)
+returned the same indexed bytes and adjacent bounds trap on the Linux Alpha
+seed and the independent Alpha interpreter.
+
+The ordinary 128 MiB Linux Gamma publisher compiled this 71,419,375-byte
+program into a 74,527,282-byte x86-64 ELF (SHA-256
+`ec8fc5364d96ebd5b9d7876d110d1adce211c0e64240307902a5ad6880bac6e2`)
+in 428.00 wall seconds / 244.43 CPU seconds with 5.44 GiB peak RSS. This is
+the seed-derived native Epsilon constructor for the original three-package
+deployment. Its process input is the 3,730,624-byte frozen Product.
 
 ## Build from the seed
 
