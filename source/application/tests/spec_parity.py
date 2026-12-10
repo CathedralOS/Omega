@@ -641,7 +641,7 @@ def is_native_trap_exit(raw_code: int | None) -> bool:
 def run_cmd(
     argv: list[str],
     cwd: Path,
-    timeout: int,
+    timeout: int | None,
     env: dict[str, str],
     stdin_bytes: bytes | None = None,
 ) -> tuple[int | None, bytes, bytes, bool]:
@@ -1010,13 +1010,13 @@ def make_cluster_id(stage: str, err_code: int | None, msg: str) -> tuple[str, st
     return f"{stage}:{norm}", norm
 
 
-def build_omega_cli(rust_cli: Path, build_dir: Path, timeout: int) -> Path:
+def build_omega_cli(rust_cli: Path, build_dir: Path, timeout: int | None) -> Path:
     env = os.environ.copy()
     env["OMEGA_LIBRARY_ROOT"] = str(LIBRARY_ROOT)
     code, out, err, timed_out = run_cmd(
         [str(rust_cli), "build", "--build-dir", str(build_dir), "source/application/build.omg"],
         cwd=REPO,
-        timeout=max(timeout, 180),
+        timeout=timeout,
         env=env,
     )
     if timed_out or code != 0:
@@ -2292,6 +2292,12 @@ def main() -> int:
         help="Build source/application/build.omg using the Rust CLI into a temporary build dir",
     )
     parser.add_argument(
+        "--build-timeout",
+        type=int,
+        metavar="SECONDS",
+        help="Time limit for constructing the compiler with --build-omega (default: wait for the build)",
+    )
+    parser.add_argument(
         "--rust-only",
         action="store_true",
         help="Run only the Rust CLI baseline across samples/spec/ without requiring a source/ omega binary",
@@ -2363,7 +2369,7 @@ def main() -> int:
         "--timeout",
         type=int,
         default=60,
-        help="Per-invocation timeout in seconds (default: 60)",
+        help="Per-sample compiler invocation timeout in seconds (default: 60)",
     )
     parser.add_argument(
         "--top",
@@ -2389,6 +2395,8 @@ def main() -> int:
         help="Exit non-zero if any parity failures exist",
     )
     args = parser.parse_args()
+    if args.build_timeout is not None and args.build_timeout <= 0:
+        parser.error("--build-timeout must be positive")
 
     try:
         rust_cli = args.rust.resolve(strict=True)
@@ -2430,7 +2438,7 @@ def main() -> int:
         else:
             temp_omega_ctx = tempfile.TemporaryDirectory(prefix="omega_cli_build_")
             try:
-                omega_cli = build_omega_cli(rust_cli, Path(temp_omega_ctx.name), args.timeout)
+                omega_cli = build_omega_cli(rust_cli, Path(temp_omega_ctx.name), args.build_timeout)
             except RuntimeError as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 2

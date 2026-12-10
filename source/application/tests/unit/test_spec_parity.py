@@ -1,3 +1,5 @@
+from contextlib import redirect_stdout
+import io
 import json
 import sys
 import tempfile
@@ -8,6 +10,40 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import spec_parity
+
+
+class CompilerConstructionTests(unittest.TestCase):
+    def test_build_and_sample_timeouts_are_independent(self):
+        project = spec_parity.load_sample_project(
+            spec_parity.REPO / "samples/spec/language/generic_callback_termination/valid", spec_parity.REPO
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            rust = Path(tmp) / "rust"
+            rust.touch()
+            for options, build_limit in [([], None), (["--build-timeout", "301"], 301)]:
+                calls = []
+
+                def run(argv, cwd, timeout, env):
+                    calls.append((argv[1], timeout))
+                    if argv[1] == "build":
+                        built = Path(argv[argv.index("--build-dir") + 1]) / "omega"
+                        built.touch()
+                        return 0, f"published native output to {built}\n".encode(), b"", False
+                    return 0, b"", b"", False
+
+                argv = [
+                    "spec_parity.py", str(rust), "--build-omega", "--mode", "check",
+                    "--jobs", "1", "--timeout", "7", *options,
+                ]
+                with (
+                    self.subTest(options=options),
+                    patch.object(sys, "argv", argv),
+                    patch.object(spec_parity, "discover_spec_samples", return_value=([project], 0)),
+                    patch.object(spec_parity, "run_cmd", side_effect=run),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(spec_parity.main(), 0)
+                self.assertEqual(calls, [("build", build_limit), ("--check", 7), ("--check", 7)])
 
 
 class RejectionReasonTests(unittest.TestCase):
