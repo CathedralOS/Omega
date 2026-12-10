@@ -39,7 +39,9 @@ pub(crate) fn format_text_with_rules(source: &str, rules: &FormatRules) -> Resul
     })?;
     let model = stream::TokenModel::from_stream(source, &parsed.tokens);
     let formatted = printer::print(&model, rules);
-    verify::verify_preserved(source, &parsed.tokens, &formatted)?;
+    if formatted != source {
+        verify::verify_preserved(source, &parsed.tokens, &formatted)?;
+    }
     Ok(formatted)
 }
 
@@ -88,12 +90,11 @@ pub fn format_file(path: &Path, check: bool) -> Result<FormatOutcome, String> {
 
     let model = stream::TokenModel::from_stream(text, &parsed.tokens);
     let formatted = printer::print(&model, &FormatRules::default());
-    verify::verify_preserved(text, &parsed.tokens, &formatted)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-
     if formatted == text {
         return Ok(FormatOutcome::Unchanged);
     }
+    verify::verify_preserved(text, &parsed.tokens, &formatted)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
 
     if !check {
         std::fs::write(path, formatted.as_bytes())

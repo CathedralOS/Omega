@@ -1,0 +1,46 @@
+// Internal formatting ruleset for `omega source format`.
+// Mirrors `source-rust/subsystems/source/format/rules.rs` 1:1.
+
+public const BRACE_SAME_LINE: u8 = 0;
+public const BRACE_HYBRID_BY_CLAUSES: u8 = 1;
+
+public const PARAM_VERTICAL: u8 = 0;
+public const TRAILING_COMMA_NEVER: u8 = 0;
+public const REDUNDANT_ALIAS_STRIP: u8 = 0;
+
+public data FormatRules [copy] {
+    indent_width: u64;
+    max_width: u64;
+    array_width: u64;
+    chain_width: u64;
+    max_blank_lines: u64;
+    machine_braces: u8;
+    control_braces: u8;
+    decl_braces: u8;
+    param_layout: u8;
+    break_empty_params_before_return: bool;
+    clause_indent: u64;
+    trailing_comma: u8;
+    redundant_import_alias: u8;
+}
+
+public machine default_rules(
+) -> FormatRules
+    terminates?
+{
+    FormatRules {
+        indent_width: 4,
+        max_width: 160,
+        array_width: 64,
+        chain_width: 64,
+        max_blank_lines: 1,
+        machine_braces: BRACE_HYBRID_BY_CLAUSES,
+        control_braces: BRACE_SAME_LINE,
+        decl_braces: BRACE_HYBRID_BY_CLAUSES,
+        param_layout: PARAM_VERTICAL,
+        break_empty_params_before_return: true,
+        clause_indent: 4,
+        trailing_comma: TRAILING_COMMA_NEVER,
+        redundant_import_alias: REDUNDANT_ALIAS_STRIP
+    }
+}

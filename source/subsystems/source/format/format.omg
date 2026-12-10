@@ -1,0 +1,234 @@
+// Formatting entry points for `omega source format`.
+// Mirrors `source-rust/subsystems/source/format/format.rs` over caller-owned
+// flat arenas (`FormatWorkspace` or arbitrary growable slices).
+
+use format/rules.omg as rl;
+use format/stream.omg as st;
+use format/scan.omg as sc;
+use format/printer.omg as pr;
+use format/verify.omg as vf;
+
+public const FMT_OK: u8 = 0;
+public const FMT_ERR_UTF8: u8 = 1;
+public const FMT_ERR_LEX: u8 = 2;
+public const FMT_ERR_TOKEN_CAP: u8 = 3;
+public const FMT_ERR_COMMENT_CAP: u8 = 4;
+public const FMT_ERR_OUT_CAP: u8 = 5;
+public const FMT_ERR_VERIFY: u8 = 6;
+
+public data FormatResult [copy] {
+    out_len: u64;
+    err_pos: u64;
+    err_code: u8;
+    changed: bool;
+    ok: bool;
+}
+
+// Reusable caller-owned workspace for formatting small/medium Omega files
+// with zero heap allocations. For arbitrarily large files, call
+// `format_text_slices` directly with dynamically sized buffers.
+public const WS_TOK_CAP: u64 = 4096;
+public const WS_CMT_CAP: u64 = 1024;
+public const WS_SCRATCH_CAP: u64 = 1024;
+public const WS_DELIM_STACK_CAP: u64 = 512;
+public const WS_FRAME_CAP: u64 = 2048;
+
+public data FormatWorkspace {
+    tokens: [|st|::CodeToken; 4096];
+    comments: [|st|::Comment; 1024];
+    delim_match: [u32; 4096];
+    generic_close: [u32; 4096];
+    delim_stack: [u32; 512];
+    scratch: [|sc|::ListItem; 1024];
+    frames: [|pr|::PrintFrame; 2048];
+    verify_tokens: [|st|::CodeToken; 4096];
+    verify_comments: [|st|::Comment; 1024];
+}
+
+machine fail_fmt(
+    code: u8,
+    pos: u64
+) -> FormatResult
+    terminates?
+{
+    FormatResult {
+        out_len: 0,
+        err_pos: pos,
+        err_code: code,
+        changed: false,
+        ok: false
+    }
+}
+
+machine map_stream_err(
+    code: u8
+) -> u8
+    terminates?
+{
+    match code {
+        |st|::STREAM_ERR_UTF8 -> FMT_ERR_UTF8,
+        |st|::STREAM_ERR_LEX -> FMT_ERR_LEX,
+        |st|::STREAM_ERR_TOKEN_CAP -> FMT_ERR_TOKEN_CAP,
+        |st|::STREAM_ERR_COMMENT_CAP -> FMT_ERR_COMMENT_CAP,
+        _ -> FMT_ERR_LEX
+    }
+}
+
+machine bytes_equal_prefix(
+    a: @[u8],
+    b: @[u8],
+    n: u64
+) -> bool
+    terminates?
+{
+    transition a.length == n && n <= b.length {
+        true -> cmp(a, b, n, 0),
+        _ -> false
+    }
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= a.length, n <= b.length
+        terminates?
+    {
+        transition i < n {
+            true -> step(a, b, n, i),
+            _ -> true
+        }
+    }
+    machine step(
+        a: @[u8],
+        b: @[u8],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i < n, n <= a.length, n <= b.length
+        terminates?
+    {
+        transition a[i] == b[i] {
+            true -> cmp(a, b, n, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// Slice-based entry point for arbitrary file sizes (used by both `FormatWorkspace`
+// and the hosted CLI's growable slabs).
+public machine format_text_slices(
+    src: @[u8],
+    rules: |rl|::FormatRules,
+    tokens: @mutable [|st|::CodeToken],
+    comments: @mutable [|st|::Comment],
+    delim_match: @mutable [u32],
+    generic_close: @mutable [u32],
+    delim_stack: @mutable [u32],
+    scratch: @mutable [|sc|::ListItem],
+    frames: @mutable [|pr|::PrintFrame],
+    verify_tokens: @mutable [|st|::CodeToken],
+    verify_comments: @mutable [|st|::Comment],
+    out: @mutable [u8]
+) -> FormatResult
+    terminates?
+{
+    let meta: |st|::TokenModelMeta = |st|::build_token_model(src, tokens, comments);
+    transition !meta.ok {
+        true -> fail_fmt(map_stream_err(meta.err_code), meta.err_pos),
+        _ -> {
+            transition meta.token_count > delim_match.length || meta.token_count > generic_close.length {
+                true -> fail_fmt(FMT_ERR_TOKEN_CAP, 0),
+                _ ->
+                    run_print(src, rules, tokens, comments, meta, delim_match, generic_close, delim_stack, scratch, frames, verify_tokens, verify_comments, out)
+            }
+        }
+    }
+
+    machine run_print(
+        src: @[u8],
+        rules: |rl|::FormatRules,
+        tokens: @mutable [|st|::CodeToken],
+        comments: @[|st|::Comment],
+        meta: |st|::TokenModelMeta,
+        delim_match: @mutable [u32],
+        generic_close: @mutable [u32],
+        delim_stack: @mutable [u32],
+        scratch: @mutable [|sc|::ListItem],
+        frames: @mutable [|pr|::PrintFrame],
+        verify_tokens: @mutable [|st|::CodeToken],
+        verify_comments: @mutable [|st|::Comment],
+        out: @mutable [u8]
+    ) -> FormatResult
+        terminates?
+    {
+        |sc|::compute_pipe_aliases(tokens, meta.token_count);
+        |sc|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
+        |sc|::compute_generic_brackets(src, tokens, meta.token_count, generic_close);
+        let pres: |pr|::PrintResult = |pr|::print(src, tokens, comments, meta, delim_match, generic_close, rules, scratch, frames, out);
+        transition !pres.ok || pres.out_len > out.length {
+            true -> fail_fmt(FMT_ERR_OUT_CAP, pres.out_len),
+            _ -> run_verify(src, tokens, comments, meta, out, pres.out_len, verify_tokens, verify_comments)
+        }
+    }
+
+    machine run_verify(
+        src: @[u8],
+        tokens: @[|st|::CodeToken],
+        comments: @[|st|::Comment],
+        meta: |st|::TokenModelMeta,
+        out: @[u8],
+        out_len: u64,
+        verify_tokens: @mutable [|st|::CodeToken],
+        verify_comments: @mutable [|st|::Comment]
+    ) -> FormatResult
+        requires out_len <= out.length
+        terminates?
+    {
+        transition bytes_equal_prefix(src, out, out_len) {
+            true -> FormatResult {
+                    out_len: out_len,
+                    err_pos: 0,
+                    err_code: FMT_OK,
+                    changed: false,
+                    ok: true
+                },
+            _ -> {
+                let vcode: u8 = |vf|::verify_preserved(src, tokens, comments, meta, @out[0..out_len], verify_tokens, verify_comments);
+                transition vcode != |vf|::VERIFY_OK {
+                    true -> fail_fmt(FMT_ERR_VERIFY, vcode as u64),
+                    _ -> FormatResult {
+                            out_len: out_len,
+                            err_pos: 0,
+                            err_code: FMT_OK,
+                            changed: true,
+                            ok: true
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine format_text(
+    src: @[u8],
+    ws: @mutable FormatWorkspace,
+    out: @mutable [u8]
+) -> FormatResult
+    terminates?
+{
+    format_text_slices(
+        src,
+        |rl|::default_rules(),
+        @mutable ws.tokens[..],
+        @mutable ws.comments[..],
+        @mutable ws.delim_match[..],
+        @mutable ws.generic_close[..],
+        @mutable ws.delim_stack[..],
+        @mutable ws.scratch[..],
+        @mutable ws.frames[..],
+        @mutable ws.verify_tokens[..],
+        @mutable ws.verify_comments[..],
+        out
+    )
+}
