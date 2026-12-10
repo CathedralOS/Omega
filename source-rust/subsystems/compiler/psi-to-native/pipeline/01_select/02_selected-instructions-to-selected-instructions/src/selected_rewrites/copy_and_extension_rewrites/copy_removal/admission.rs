@@ -639,18 +639,17 @@ mod tests {
     use operation_operands::values::ValueBinding;
     use register_environment::baseline_target_register_environment;
     use selected_instruction_analyses::rewriting::instruction;
-    use selected_instructions::{SelectedProgram, SelectedSuccessorRole, SelectedValueBinding};
+    use selected_instructions::{
+        SelectedBlockOrigin, SelectedProgram, SelectedSuccessorRole, SelectedValueBinding,
+    };
     use semantic_vocabulary::ValueId;
     use std::sync::Arc;
 
-    #[test]
-    fn retains_a_snapshot_across_a_write_to_its_loop_parameter_home() {
-        let environment =
-            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+    fn swapping_edge(environment: &ValidatedTargetRegisterEnvironment) -> SelectedFunction {
         let copy_row = environment
             .constraint(environment.selected_keys().copy_i64)
             .unwrap();
-        let mut function = caller_and_callee(&environment).caller;
+        let mut function = caller_and_callee(environment).caller;
         function.calls.clear();
 
         let header = function.blocks[1].id;
@@ -687,15 +686,20 @@ mod tests {
             .collect();
 
         let scalar_type = function.virtual_registers[0].scalar_type;
+        let block = &mut function.blocks[0];
         let SelectedTerminator::Jump {
             instruction,
             successor,
-        } = &mut function.blocks[0].terminator
+        } = &mut block.terminator
         else {
             panic!("expected the fixture's jump");
         };
         instruction.id = SelectedInstructionId(4);
         successor.role = SelectedSuccessorRole::EdgeTransferContinuation;
+        block.origin = SelectedBlockOrigin::EdgeTransfer {
+            edge: successor.psi_edge.unwrap(),
+            target: successor.source_target,
+        };
         successor.bindings = [(5, 0), (4, 1)]
             .into_iter()
             .map(|(argument, parameter)| SelectedValueBinding {
@@ -712,7 +716,14 @@ mod tests {
             .collect();
         terminator_instruction_mut(&mut function.blocks[1].terminator).id =
             SelectedInstructionId(5);
+        function
+    }
 
+    #[test]
+    fn retains_a_snapshot_across_a_write_to_its_loop_parameter_home() {
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let function = swapping_edge(&environment);
         let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
         plan.target = environment.target();
         plan.entry = function.machine;
@@ -734,5 +745,44 @@ mod tests {
         };
         assert!(remove(0).is_ok());
         assert!(matches!(remove(1), Err(CopyRemovalError::UnsupportedUse)));
+    }
+
+    #[test]
+    fn aegraph_consumes_loop_parameter_values_before_writing_their_homes() {
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let mut function = swapping_edge(&environment);
+        let gpr = function.virtual_registers[0].class;
+        crate::aegraph::optimize_function_aegraph(
+            &mut function,
+            &environment,
+            &environment.selected_keys(),
+            gpr,
+            None,
+        );
+        let block = &function.blocks[0];
+        let SelectedTerminator::Jump { successor, .. } = &block.terminator else {
+            panic!("expected the loop-transfer jump");
+        };
+        for binding in &successor.bindings {
+            let SelectedValueTransport::Registers {
+                argument,
+                parameter,
+            } = binding.transport
+            else {
+                panic!("expected a loop-carried register");
+            };
+            let read = block.instructions.iter().rposition(|inst| {
+                inst.operands
+                    .iter()
+                    .any(|operand| operand.access.reads() && operand.virtual_register == parameter)
+            });
+            let write = block.instructions.iter().position(|inst| {
+                inst.operands
+                    .iter()
+                    .any(|operand| operand.access.writes() && operand.virtual_register == argument)
+            });
+            assert!(read.unwrap() < write.unwrap());
+        }
     }
 }
