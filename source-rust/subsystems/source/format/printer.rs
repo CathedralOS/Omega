@@ -372,23 +372,32 @@ impl<'a> Printer<'a> {
 
     // --- `machine` declarations ---------------------------------------------
 
-    fn detect_machine_decl(&self, pos: usize, end: usize) -> Option<usize> {
-        let mut i = pos;
-        if i < end && self.tokens[i].kind == TokenKind::Keyword(KeywordKind::Public) {
-            i += 1;
+    fn detect_machine_decl(
+        &self,
+        declaration_start_index: usize,
+        end_token_index: usize,
+    ) -> Option<usize> {
+        let mut token_index = declaration_start_index;
+        if token_index < end_token_index
+            && self.tokens[token_index].kind == TokenKind::Keyword(KeywordKind::Public)
+        {
+            token_index += 1;
         }
-        if i < end && self.is_ident(i, "boundary") {
-            i += 1;
+        if token_index < end_token_index && self.is_ident(token_index, "boundary") {
+            token_index += 1;
         }
-        if i < end && self.is_ident(i, "asm") {
-            i += 1;
+        if token_index < end_token_index && self.is_ident(token_index, "asm") {
+            token_index += 1;
         }
-        if i < end && self.tokens[i].kind == TokenKind::Keyword(KeywordKind::Machine) {
+        if token_index < end_token_index
+            && self.tokens[token_index].kind == TokenKind::Keyword(KeywordKind::Machine)
+        {
             // `machine(...)` without a name is a machine type expression, not a declaration.
-            if i + 1 < end
-                && self.tokens[i + 1].kind != TokenKind::Punctuation(PunctuationKind::LeftParen)
+            if token_index + 1 < end_token_index
+                && self.tokens[token_index + 1].kind
+                    != TokenKind::Punctuation(PunctuationKind::LeftParen)
             {
-                return Some(i);
+                return Some(token_index);
             }
         }
         None
@@ -1935,10 +1944,14 @@ impl<'a> Printer<'a> {
         None
     }
 
-    fn scan_machine_name_and_generics(&self, start: usize, end: usize) -> usize {
-        let mut i = start;
-        while i < end {
-            match self.tokens[i].kind {
+    fn scan_machine_name_and_generics(
+        &self,
+        name_start_index: usize,
+        end_token_index: usize,
+    ) -> usize {
+        let mut token_index = name_start_index;
+        while token_index < end_token_index {
+            match self.tokens[token_index].kind {
                 TokenKind::Punctuation(
                     PunctuationKind::LeftParen
                     | PunctuationKind::LeftBrace
@@ -1946,18 +1959,22 @@ impl<'a> Printer<'a> {
                     | PunctuationKind::Arrow,
                 ) => break,
                 TokenKind::Punctuation(PunctuationKind::Less) => {
-                    let gc = self.generic_close[i];
-                    if gc != 0 {
-                        i = gc as usize;
+                    let after_generics_index = self.generic_close[token_index];
+                    if after_generics_index != 0 {
+                        token_index = after_generics_index as usize;
                         continue;
                     }
-                    i += 1;
+                    token_index += 1;
                 }
-                TokenKind::Identifier if is_machine_clause_keyword(self.tokens[i].text) => break,
-                _ => i += 1,
+                TokenKind::Identifier
+                    if is_machine_clause_keyword(self.tokens[token_index].text) =>
+                {
+                    break;
+                }
+                _ => token_index += 1,
             }
         }
-        i
+        token_index
     }
 
     fn scan_until_clause_start(&self, start: usize, end: usize) -> usize {
