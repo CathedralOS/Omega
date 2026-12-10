@@ -121,6 +121,7 @@ pub(crate) fn saturate(eg: &mut AeGraph, caps: TargetRewriteCaps, max_iters: usi
     for _ in 0..max_iters {
         pending_equivs.clear();
         pending_unions.clear();
+        super::known_bits::collect(eg, &mut pending_equivs, &mut pending_unions);
 
         let class_count = eg.class_count();
         for c_raw in 0..class_count {

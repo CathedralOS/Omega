@@ -24,6 +24,7 @@
 pub(crate) mod cost_calibrator;
 pub(crate) mod dp_extract;
 pub(crate) mod egraph;
+mod known_bits;
 pub(crate) mod rewrites;
 
 use operation_evidence::value_ranges::MachineValueRanges;
