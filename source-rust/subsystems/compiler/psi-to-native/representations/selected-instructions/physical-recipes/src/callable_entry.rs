@@ -76,8 +76,14 @@ pub fn native_entry_request_from_abi(
     {
         return Err(Error::Mismatch("callable entry formal count differs"));
     }
-    let mut used = Vec::with_capacity(inbound_ordinals.len());
-    let mut parameters = arena::Arena::with_capacity(inbound_ordinals.len());
+    let param_count = inbound_ordinals.len();
+    let mut used_mask = 0u64;
+    let mut used_large = if param_count > 64 {
+        vec![false; param_count]
+    } else {
+        Vec::new()
+    };
+    let mut parameters = arena::Arena::with_capacity(param_count);
     if abi.scalar_parameters.len() + abi.structural_parameters.len() != internal.parameters.len() {
         return Err(Error::Mismatch(
             "callable body parameters differ from its retained ABI",
@@ -85,12 +91,27 @@ pub fn native_entry_request_from_abi(
     }
     for (internal_ordinal, ordinal) in inbound_ordinals.iter().enumerate() {
         let ordinal_index = usize::try_from(*ordinal).map_err(|_| Error::Overflow)?;
-        if used.contains(&ordinal_index) || inbound.call.parameters.get(ordinal_index).is_none() {
+        if inbound.call.parameters.get(ordinal_index).is_none() {
             return Err(Error::Mismatch(
                 "callable entry ordinals are not a permutation",
             ));
         }
-        used.push(ordinal_index);
+        let already_used = if param_count <= 64 {
+            let bit = 1u64 << ordinal_index;
+            let seen = (used_mask & bit) != 0;
+            used_mask |= bit;
+            seen
+        } else {
+            let slot = &mut used_large[ordinal_index];
+            let seen = *slot;
+            *slot = true;
+            seen
+        };
+        if already_used {
+            return Err(Error::Mismatch(
+                "callable entry ordinals are not a permutation",
+            ));
+        }
         let scalar_codec = abi
             .entry_scalar_codecs
             .get(internal_ordinal)
@@ -132,4 +153,89 @@ pub fn identity_transport(request: &NativeEntryBridgeRequest) -> bool {
                     .get(parameter.inbound_ordinal as usize)
                     .is_some_and(|native| placement.has_same_parameter_transport(native))
             })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use calling_conventions::{
+        StateEffectsEvidence, process_entry::exact_hosted_physical_boundary_entry_plan,
+    };
+    use target::{ProgramEntryPhysicalContractPackage as Package, TargetProfile};
+
+    #[test]
+    fn native_entry_request_validates_permutations_and_identity_transport() {
+        let target = TargetProfile::MacosArm64.native_target();
+        let inbound = exact_hosted_physical_boundary_entry_plan(Package::MacosArm64)
+            .unwrap()
+            .plan()
+            .clone();
+        let u64_scalar = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let mut internal = inbound.call.clone();
+        // Permute internal parameters as [3, 0, 1, 2] of inbound parameters.
+        internal.parameters.rotate_right(1);
+        let scalar_parameters = internal
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(i, placement)| target_vocabulary::ScalarAbiValue {
+                value: semantic_vocabulary::ValueId::new((i + 1) as u64).unwrap(),
+                scalar_type: u64_scalar,
+                placement: placement.clone(),
+            })
+            .collect();
+        let abi = target_vocabulary::LegalizedFunctionAbi {
+            assembly_return: None,
+            assembly_register_versions: Vec::new(),
+            assembly_hardware_entry: None,
+            machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+            call_plan: internal,
+            entry_scalar_codecs: vec![Some(0), Some(11), Some(0), Some(0)],
+            scalar_parameters,
+            structural_parameters: Vec::new(),
+            scalar: None,
+            mixed_structural_scalar: None,
+        };
+        let req = native_entry_request_from_abi(
+            target,
+            &abi,
+            StateEffectsEvidence::empty(),
+            &inbound,
+            &[3, 0, 1, 2],
+        )
+        .unwrap();
+        assert!(identity_transport(&req));
+        let non_id = native_entry_request_from_abi(
+            target,
+            &abi,
+            StateEffectsEvidence::empty(),
+            &inbound,
+            &[0, 1, 2, 3],
+        )
+        .unwrap();
+        assert!(!identity_transport(&non_id));
+        assert!(
+            native_entry_request_from_abi(
+                target,
+                &abi,
+                StateEffectsEvidence::empty(),
+                &inbound,
+                &[1, 1, 2, 3],
+            )
+            .is_err()
+        );
+        assert!(
+            native_entry_request_from_abi(
+                target,
+                &abi,
+                StateEffectsEvidence::empty(),
+                &inbound,
+                &[0, 1, 2, 4],
+            )
+            .is_err()
+        );
+    }
 }

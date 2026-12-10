@@ -205,3 +205,35 @@ impl<Origin> FixedCallPlan<Origin> {
         &self.instructions
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use target::TargetProfile;
+
+    #[test]
+    fn fixed_control_layout_matches_all_hosted_target_abis() {
+        let sysv = FixedControlLayout::for_target(TargetProfile::LinuxX64.native_target());
+        assert_eq!(sysv.worker_context, 64);
+        assert_eq!(sysv.backing_length, 128);
+        assert_eq!(sysv.control_bytes, CONTROL_BYTES);
+        assert_eq!(sysv.control_bytes, 208);
+        assert_eq!(sysv.fp_control_offset, MXCSR);
+        assert_eq!(sysv.vector_offset, 0);
+
+        let win64 = FixedControlLayout::for_target(TargetProfile::WindowsX64.native_target());
+        assert_eq!(win64.worker_context, 240);
+        assert_eq!(win64.backing_length, 480);
+        assert_eq!(win64.control_bytes, 560);
+        assert_eq!(win64.fp_control_offset, 72);
+        assert_eq!(win64.vector_offset, 80);
+        assert_eq!(win64.vector_offset % 16, 0);
+
+        let a64 = FixedControlLayout::for_target(TargetProfile::MacosArm64.native_target());
+        assert_eq!(a64.worker_context, 176);
+        assert_eq!(a64.backing_length, 352);
+        assert_eq!(a64.control_bytes, 432);
+        assert_eq!(a64.vector_offset, 104);
+        assert_eq!(a64.fp_control_offset, 168);
+    }
+}

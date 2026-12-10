@@ -1,0 +1,151 @@
+// Hosted entry operations, templates, failure conditions, and symbolic destinations.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/physical-recipes/src/hosted_entry.rs` 1:1.
+// X86Reference kinds.
+public const X86_REF_STORE_RSP: u8 = 0u8;
+public const X86_REF_STORE_RAX: u8 = 1u8;
+public const X86_REF_LOAD_RSP: u8 = 2u8;
+public const X86_REF_LOAD_RCX: u8 = 3u8;
+public const X86_REF_ADDRESS: u8 = 4u8;
+
+// FailureCondition kinds.
+public const FAIL_ZERO: u8 = 0u8;
+public const FAIL_NOT_EQUAL: u8 = 1u8;
+public const FAIL_ABOVE_OR_EQUAL: u8 = 2u8;
+
+// X86Template tags (19 templates).
+public const X86_TMPL_LINUX_ARGUMENT_VIEWS: u8 = 0u8;
+public const X86_TMPL_ALIGN_STACK: u8 = 1u8;
+public const X86_TMPL_OBSERVER_FRAME: u8 = 2u8;
+public const X86_TMPL_ENVIRONMENT_ARGUMENT: u8 = 3u8;
+public const X86_TMPL_OPEN_FILE_ARGUMENTS: u8 = 4u8;
+public const X86_TMPL_FIFTH_POINTER: u8 = 5u8;
+public const X86_TMPL_OBSERVER_STACK: u8 = 6u8;
+public const X86_TMPL_TEST_EAX: u8 = 7u8;
+public const X86_TMPL_CHECK_ENVIRONMENT_EXTENT: u8 = 8u8;
+public const X86_TMPL_CHECK_FILE_HANDLE: u8 = 9u8;
+public const X86_TMPL_WRITE_ARGUMENTS: u8 = 10u8;
+public const X86_TMPL_RETURN_ZERO: u8 = 11u8;
+public const X86_TMPL_RETURN: u8 = 12u8;
+public const X86_TMPL_LINUX_EXIT_ZERO: u8 = 13u8;
+public const X86_TMPL_LINUX_UNIT_EXIT_ZERO: u8 = 14u8;
+public const X86_TMPL_LINUX_WRITE_START: u8 = 15u8;
+public const X86_TMPL_LINUX_WRITE_CHECK: u8 = 16u8;
+public const X86_TMPL_OBSERVER_SUCCESS: u8 = 17u8;
+public const X86_TMPL_OBSERVER_FAILURE: u8 = 18u8;
+
+// A64Template tags (29 templates).
+public const A64_TMPL_LINUX_ARGUMENT_VIEWS: u8 = 0u8;
+public const A64_TMPL_SAVE_STACK_LINK: u8 = 1u8;
+public const A64_TMPL_SWITCH_STACK: u8 = 2u8;
+public const A64_TMPL_LOAD_FD: u8 = 3u8;
+public const A64_TMPL_DARWIN_WRITE: u8 = 4u8;
+public const A64_TMPL_LINUX_WRITE: u8 = 5u8;
+public const A64_TMPL_CHECK_WRITE: u8 = 6u8;
+public const A64_TMPL_DARWIN_FAILURE: u8 = 7u8;
+public const A64_TMPL_LINUX_FAILURE: u8 = 8u8;
+public const A64_TMPL_DARWIN_COMPLETE: u8 = 9u8;
+public const A64_TMPL_LINUX_COMPLETE: u8 = 10u8;
+public const A64_TMPL_SAVE_LOADER_FRAME: u8 = 11u8;
+public const A64_TMPL_RESTORE_LOADER_FRAME: u8 = 12u8;
+public const A64_TMPL_RETURN_ZERO: u8 = 13u8;
+public const A64_TMPL_LINUX_EXIT_ZERO: u8 = 14u8;
+public const A64_TMPL_WINDOWS_SAVE_LOADER_STACK: u8 = 15u8;
+public const A64_TMPL_WINDOWS_ENVIRONMENT_ARGUMENTS: u8 = 16u8;
+public const A64_TMPL_WINDOWS_CHECK_BOOL: u8 = 17u8;
+public const A64_TMPL_WINDOWS_CHECK_ENVIRONMENT_EXTENT: u8 = 18u8;
+public const A64_TMPL_WINDOWS_OPEN_FILE_ARGUMENTS: u8 = 19u8;
+public const A64_TMPL_WINDOWS_CHECK_FILE_HANDLE: u8 = 20u8;
+public const A64_TMPL_WINDOWS_STORE_HANDLE: u8 = 21u8;
+public const A64_TMPL_WINDOWS_RESTORE_OBSERVER_STACK: u8 = 22u8;
+public const A64_TMPL_WINDOWS_LOAD_HANDLE: u8 = 23u8;
+public const A64_TMPL_WINDOWS_WRITE_ARGUMENTS: u8 = 24u8;
+public const A64_TMPL_WINDOWS_CHECK_WRITTEN: u8 = 25u8;
+public const A64_TMPL_WINDOWS_OBSERVER_SUCCESS: u8 = 26u8;
+public const A64_TMPL_WINDOWS_OBSERVER_FAILURE: u8 = 27u8;
+public const A64_TMPL_WINDOWS_RESTORE_AND_RETURN: u8 = 28u8;
+
+// Hosted entry Operation kind tags (14 variants).
+public const HOP_X86_FIXED: u8 = 0u8;
+public const HOP_X86_REFERENCE: u8 = 1u8;
+public const HOP_X86_INITIALIZE: u8 = 2u8;
+public const HOP_X86_STACK: u8 = 3u8;
+public const HOP_X86_STACK_CONSTANT: u8 = 4u8;
+public const HOP_X86_WRITE_LENGTH: u8 = 5u8;
+public const HOP_X86_COMPARE_LENGTH: u8 = 6u8;
+public const HOP_FAILURE: u8 = 7u8;
+public const HOP_FAILURE_LABEL: u8 = 8u8;
+public const HOP_A64_FIXED: u8 = 9u8;
+public const HOP_A64_ADDRESS: u8 = 10u8;
+public const HOP_A64_INITIALIZE: u8 = 11u8;
+public const HOP_A64_COUNT: u8 = 12u8;
+public const HOP_CALL: u8 = 13u8;
+
+public data HostedEntryOperation [copy] {
+    kind: u8;
+    sub_kind: u8;
+    reg_or_bytes: u8;
+    flag: bool;
+    destination_symbol: u32;
+    imm32: u32;
+    addend: i64;
+    contents_start: u64;
+    contents_end: u64;
+}
+
+public data HostedEntryContract [copy] {
+    arch: u8;
+    os: u8;
+    mode: u8;
+    import_count: u32;
+    used_state_mask: u8;
+    clobbered_state_mask: u8;
+    call_overhead: u64;
+}
+
+public machine count_failure_labels(
+    ops: @[HostedEntryOperation]
+) -> u64 {
+    count_failure_labels_loop(ops, 0u64, 0u64)
+}
+
+machine count_failure_labels_loop(
+    ops: @[HostedEntryOperation],
+    i: u64,
+    acc: u64
+) -> u64
+    requires i <= ops.length && acc <= i
+    terminates by ops.length - i
+{
+    match i < ops.length {
+        false -> acc,
+        _ ->
+            match ops[i].kind == HOP_FAILURE_LABEL {
+                true -> count_failure_labels_loop(ops, i + 1u64, acc + 1u64),
+                _ -> count_failure_labels_loop(ops, i + 1u64, acc)
+            }
+    }
+}
+
+public machine count_calls(
+    ops: @[HostedEntryOperation]
+) -> u64 {
+    count_calls_loop(ops, 0u64, 0u64)
+}
+
+machine count_calls_loop(
+    ops: @[HostedEntryOperation],
+    i: u64,
+    acc: u64
+) -> u64
+    requires i <= ops.length && acc <= i
+    terminates by ops.length - i
+{
+    match i < ops.length {
+        false -> acc,
+        _ ->
+            match ops[i].kind == HOP_CALL {
+                true -> count_calls_loop(ops, i + 1u64, acc + 1u64),
+                _ -> count_calls_loop(ops, i + 1u64, acc)
+            }
+    }
+}

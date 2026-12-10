@@ -1,0 +1,239 @@
+// Psi + native tests for `physical_recipes`.
+
+use {backend_target}/target_profile.omg as tp;
+use {post_allocation_machine}/adapters.omg as pam_ad;
+use fixed_activation.omg as fa;
+use hosted_entry.omg as he;
+use frame_and_imports.omg as fi;
+use bridges_and_entry.omg as be;
+
+public data Trap [copy] {}
+
+public trait PhysicalRecipesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    ensures ok
+    crashes? Trap
+    terminates?
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_fixed_control_layouts_across_targets()
+    satisfies PhysicalRecipesTests::run
+    crashes? Trap
+    terminates?
+{
+    // SysV AMD64 (Linux x86-64): 64B context * 2 + 10 * 8B = 208B, fp=56, vec=0
+    let sysv: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::ARCH_X86_64, |tp|::FAMILY_LINUX);
+    require_true(sysv.caller_context == 0u32 && sysv.worker_context == 64u32 && sysv.backing_length == 128u32);
+    require_true(sysv.control_bytes == |fa|::CONTROL_BYTES && sysv.control_bytes == 208u32);
+    require_true(sysv.fp_control_offset == 56u32 && sysv.vector_offset == 0u32);
+
+    // Microsoft x64 (Windows x86-64): 240B context * 2 + 80B = 560B, fp=72, vec=80 (16B-aligned)
+    let win64: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::ARCH_X86_64, |tp|::FAMILY_WINDOWS);
+    require_true(win64.worker_context == 240u32 && win64.backing_length == 480u32 && win64.control_bytes == 560u32);
+    require_true(win64.fp_control_offset == 72u32 && win64.vector_offset == 80u32 && (win64.vector_offset % 16u32) == 0u32);
+
+    // AArch64 (macOS / Linux): 176B context * 2 + 80B = 432B, vec=104, fp=168
+    let a64: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::ARCH_AARCH64, |tp|::FAMILY_MACOS);
+    require_true(a64.worker_context == 176u32 && a64.backing_length == 352u32 && a64.control_bytes == 432u32);
+    require_true(a64.vector_offset == 104u32 && a64.fp_control_offset == 168u32);
+
+    // Wasm: 0B context + 80B = 80B
+    let wasm: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_policy(|fa|::POLICY_WASM32_CORE);
+    require_true(wasm.worker_context == 0u32 && wasm.control_bytes == 80u32 && wasm.fp_control_offset == 0u32);
+}
+
+public machine test_callable_entry_permutation_and_identity_transport()
+    satisfies PhysicalRecipesTests::run
+    crashes? Trap
+    terminates?
+{
+    let codecs: [|be|::EntryScalarCodecOpt; 3] = [
+        |be|::EntryScalarCodecOpt { present: true, codec: 0u64 },
+        |be|::EntryScalarCodecOpt { present: true, codec: 11u64 },
+        |be|::EntryScalarCodecOpt { present: true, codec: 0u64 }
+    ];
+    let perm_ok: [u32; 3] = [2u32, 0u32, 1u32];
+    let perm_dup: [u32; 3] = [1u32, 1u32, 2u32];
+    let perm_oob: [u32; 3] = [0u32, 1u32, 3u32];
+    let z: |be|::NativeEntryParameter = |be|::NativeEntryParameter { inbound_ordinal: 0u32, scalar_codec: 0u64 };
+    mutable out: [|be|::NativeEntryParameter; 3] = [z, z, z];
+
+    require_true(|be|::build_native_entry_parameters(3u64, 3u64, 2u64, 1u64, @perm_ok[0u64..3u64], @codecs[0u64..3u64], @mutable out[0u64..3u64]) == |be|::ENTRY_REQ_OK);
+    require_true(out[0u64].inbound_ordinal == 2u32 && out[1u64].inbound_ordinal == 0u32 && out[1u64].scalar_codec == 11u64 && out[2u64].inbound_ordinal == 1u32);
+
+    // Reject duplicate ordinals, out-of-range ordinals, mismatched body parameter counts, and missing codecs.
+    require_true(|be|::build_native_entry_parameters(3u64, 3u64, 2u64, 1u64, @perm_dup[0u64..3u64], @codecs[0u64..3u64], @mutable out[0u64..3u64]) == |be|::ENTRY_REQ_ERR_NOT_PERMUTATION);
+    require_true(|be|::build_native_entry_parameters(3u64, 3u64, 2u64, 1u64, @perm_oob[0u64..3u64], @codecs[0u64..3u64], @mutable out[0u64..3u64]) == |be|::ENTRY_REQ_ERR_NOT_PERMUTATION);
+    require_true(|be|::build_native_entry_parameters(3u64, 3u64, 2u64, 2u64, @perm_ok[0u64..3u64], @codecs[0u64..3u64], @mutable out[0u64..3u64]) == |be|::ENTRY_REQ_ERR_BODY_PARAMS);
+    require_true(|be|::build_native_entry_parameters(3u64, 3u64, 2u64, 1u64, @perm_ok[0u64..3u64], @codecs[0u64..2u64], @mutable out[0u64..3u64]) == |be|::ENTRY_REQ_ERR_MISSING_CONVERSION);
+
+    let cp: |be|::CallPlanSummary = |be|::CallPlanSummary {
+        policy: |fa|::POLICY_SYSV_AMD64,
+        entry_control: 0u8,
+        result_kind: 1u8,
+        result_reg: 0u32,
+        callback_materialization_hash: 0u64,
+        stack_alignment: 16u32,
+        shadow_bytes: 0u32,
+        ordinary_clobbers_mask: 255u64
+    };
+    let in_params: [|be|::ParameterTransport; 3] = [
+        |be|::ParameterTransport { kind: 1u8, reg_or_slot: 7u32, width_bytes: 8u32 },
+        |be|::ParameterTransport { kind: 1u8, reg_or_slot: 6u32, width_bytes: 8u32 },
+        |be|::ParameterTransport { kind: 1u8, reg_or_slot: 2u32, width_bytes: 8u32 }
+    ];
+    let int_params_match: [|be|::ParameterTransport; 3] = [
+        |be|::ParameterTransport { kind: 1u8, reg_or_slot: 2u32, width_bytes: 8u32 },
+        |be|::ParameterTransport { kind: 1u8, reg_or_slot: 7u32, width_bytes: 8u32 },
+        |be|::ParameterTransport { kind: 1u8, reg_or_slot: 6u32, width_bytes: 8u32 }
+    ];
+    require_true(|be|::identity_transport(cp, cp, @int_params_match[0u64..3u64], @in_params[0u64..3u64], @out[0u64..3u64]));
+    require_true(!|be|::identity_transport(cp, cp, @in_params[0u64..3u64], @in_params[0u64..3u64], @out[0u64..3u64]));
+}
+
+public machine test_stack_switch_validation_and_frame_recipes()
+    satisfies PhysicalRecipesTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|be|::call_stack_bias(|tp|::ARCH_X86_64) == 8u32);
+    require_true(|be|::call_stack_bias(|tp|::ARCH_AARCH64) == 0u32);
+    require_true(|be|::stack_overhead_bytes(32u32) == 40u64);
+
+    let sw_bytes: [u8; 8] = [144u8, 144u8, 144u8, 232u8, 0u8, 0u8, 0u8, 195u8];
+    let br_bytes: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 195u8];
+    let br_bad: [u8; 5] = [232u8, 1u8, 0u8, 0u8, 195u8];
+    let fixups_ok: [|be|::Fixup; 2] = [
+        |be|::Fixup { field: 1u64, destination: |be|::DEST_STACK_TOP },
+        |be|::Fixup { field: 4u64, destination: |be|::DEST_BODY }
+    ];
+    let fixups_dup: [|be|::Fixup; 2] = [
+        |be|::Fixup { field: 4u64, destination: |be|::DEST_BODY },
+        |be|::Fixup { field: 4u64, destination: |be|::DEST_BODY }
+    ];
+    let sw: |be|::StackSwitchSummary = |be|::StackSwitchSummary {
+        outgoing_frame_bytes: 32u32,
+        incoming: |be|::PhysicalIncomingStackRequirement {
+            bytes_below_entry_rsp: 64u64,
+            readable_bytes_from_entry_rsp: 16u64,
+            caller_alignment: 16u64,
+            caller_rsp_bias: 8u64
+        },
+        effects: |be|::StateEffectsMask { used_mask: 1u8, clobbered_mask: 2u8 },
+        body_call: 4u32,
+        complete_effects: |be|::StateEffectsMask { used_mask: 5u8, clobbered_mask: 6u8 }
+    };
+    let bridge: |be|::NativeEntryBridgeCodeSummary = |be|::NativeEntryBridgeCodeSummary {
+        arch: |tp|::ARCH_X86_64,
+        frame_bytes: 16u32,
+        call_field_offset: 1u64,
+        has_body_footprint: true,
+        body_footprint: |be|::StateEffectsMask { used_mask: 4u8, clobbered_mask: 4u8 },
+        inbound_ceiling: |be|::StateCeilingMask { permitted_use_mask: 7u8, saved_state_mask: 7u8 }
+    };
+
+    require_true(|be|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_ok[0u64..2u64], bridge, @br_bytes[0u64..5u64]) == |be|::SWITCH_OK);
+    require_true(|be|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_ok[0u64..2u64], bridge, @br_bad[0u64..5u64]) == |be|::SWITCH_ERR_BRIDGE_BYTES_MISMATCH);
+    require_true(|be|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_dup[0u64..2u64], bridge, @br_bytes[0u64..5u64]) == |be|::SWITCH_ERR_BODY_FIXUP_MISMATCH);
+
+    // Frame function lookup + Hosted entry op counts + Windows steps effects.
+    let fns: [|fi|::PlannedFrameFunction; 2] = [
+        |fi|::PlannedFrameFunction {
+            machine_id: 10u64,
+            used_state_mask: 1u8,
+            clobbered_state_mask: 2u8,
+            recipe_kind: |fi|::FRAME_RECIPE_X86,
+            frame_bytes: 32u32
+        },
+        |fi|::PlannedFrameFunction {
+            machine_id: 20u64,
+            used_state_mask: 3u8,
+            clobbered_state_mask: 4u8,
+            recipe_kind: |fi|::FRAME_RECIPE_AARCH64,
+            frame_bytes: 48u32
+        }
+    ];
+    let hit: |fi|::FrameEffectsLookup = |fi|::find_frame_function_effects(@fns[0u64..2u64], 20u64);
+    require_true(hit.found && hit.used_state_mask == 3u8 && hit.clobbered_state_mask == 4u8);
+    require_true(!|fi|::find_frame_function_effects(@fns[0u64..2u64], 99u64).found);
+
+    let hops: [|he|::HostedEntryOperation; 3] = [
+        |he|::HostedEntryOperation {
+            kind: |he|::HOP_X86_FIXED,
+            sub_kind: |he|::X86_TMPL_ALIGN_STACK,
+            reg_or_bytes: 0u8,
+            flag: false,
+            destination_symbol: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            contents_start: 0u64,
+            contents_end: 0u64
+        },
+        |he|::HostedEntryOperation {
+            kind: |he|::HOP_CALL,
+            sub_kind: 0u8,
+            reg_or_bytes: 0u8,
+            flag: false,
+            destination_symbol: 1u32,
+            imm32: 0u32,
+            addend: 0i64,
+            contents_start: 0u64,
+            contents_end: 0u64
+        },
+        |he|::HostedEntryOperation {
+            kind: |he|::HOP_FAILURE_LABEL,
+            sub_kind: 0u8,
+            reg_or_bytes: 0u8,
+            flag: false,
+            destination_symbol: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            contents_start: 0u64,
+            contents_end: 0u64
+        }
+    ];
+    require_true(|he|::count_calls(@hops[0u64..3u64]) == 1u64 && |he|::count_failure_labels(@hops[0u64..3u64]) == 1u64);
+
+    let call_op: |pam_ad|::AdapterOperation = |pam_ad|::AdapterOperation {
+        kind: |pam_ad|::ADAPTER_CALL,
+        sub_kind: 0u8,
+        reg_a: 0u8,
+        reg_b: 0u8,
+        scratch: 0u8,
+        size: 0u8,
+        flag: false,
+        offset: 0u32,
+        value: 0u64
+    };
+    let wsteps: [|fi|::WindowsInternetStep; 2] = [
+        |fi|::WindowsInternetStep {
+            kind: |fi|::WIN_STEP_LABEL,
+            condition: 0u8,
+            label_or_target: 0u64,
+            instruction: call_op
+        },
+        |fi|::WindowsInternetStep {
+            kind: |fi|::WIN_STEP_INSTRUCTION,
+            condition: 0u8,
+            label_or_target: 0u64,
+            instruction: call_op
+        }
+    ];
+    let weff: |pam_ad|::AdapterEffects = |fi|::windows_steps_effects(@wsteps[0u64..2u64], |tp|::ARCH_X86_64);
+    require_true((weff.clobbered_state_mask & |pam_ad|::STATE_BIT_INSTRUCTION_POINTER) != 0u8);
+}
