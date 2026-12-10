@@ -1,0 +1,366 @@
+use access_ram_correspondence.omg as arc;
+use access_ram_origins.omg as aro;
+
+public trait PsiSemanticsAccessRamTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine access_reference_and_scalar_correspondence_test()
+    satisfies PsiSemanticsAccessRamTests::run
+    crashes? Trap
+    terminates?
+{
+    let shared_ref: |arc|::AccessTypeRow = |arc|::AccessTypeRow {
+        type_id: 1u32,
+        shape: |arc|::AR_SHAPE_REFERENCE,
+        access: |arc|::AR_ACCESS_SHARED,
+        child_type: 2u32,
+        array_len: 0u64,
+        byte_length: 8u64
+    };
+    let mut_ref: |arc|::AccessTypeRow = |arc|::AccessTypeRow {
+        type_id: 2u32,
+        shape: |arc|::AR_SHAPE_REFERENCE,
+        access: |arc|::AR_ACCESS_MUTABLE,
+        child_type: 2u32,
+        array_len: 0u64,
+        byte_length: 8u64
+    };
+
+    // Shared result accepts shared or mutable source; mutable result requires mutable source.
+    expect(|arc|::check_access_reference_gate(shared_ref, |arc|::AR_ACCESS_SHARED) == |arc|::CORR_OK);
+    expect(|arc|::check_access_reference_gate(shared_ref, |arc|::AR_ACCESS_MUTABLE) == |arc|::CORR_OK);
+    expect(|arc|::check_access_reference_gate(mut_ref, |arc|::AR_ACCESS_MUTABLE) == |arc|::CORR_OK);
+    expect(|arc|::check_access_reference_gate(mut_ref, |arc|::AR_ACCESS_SHARED) == |arc|::CORR_BAD_REF_ACCESS);
+    expect(|arc|::check_access_reference_gate(shared_ref, |arc|::AR_ACCESS_WRITE_ONLY) == |arc|::CORR_BAD_REF_ACCESS);
+
+    mutable types: [|arc|::AccessTypeRow; 1];
+    types[0u64] = shared_ref;
+
+    mutable schema_fields: [|arc|::SchemaFieldRow; 2];
+    schema_fields[0u64] = |arc|::SchemaFieldRow {
+        field_id: 10u32,
+        identity: 100u32,
+        erased: false,
+        is_structural: false,
+        structural_child: |arc|::NO_TYPE_ID,
+        byte_offset: 4u64,
+        byte_length: 4u64,
+        scalar_byte_width: 4u16
+    };
+    schema_fields[1u64] = |arc|::SchemaFieldRow {
+        field_id: 11u32,
+        identity: 101u32,
+        erased: true,
+        is_structural: false,
+        structural_child: |arc|::NO_TYPE_ID,
+        byte_offset: 8u64,
+        byte_length: 4u64,
+        scalar_byte_width: 4u16
+    };
+
+    mutable plan_fields: [|arc|::PlanFieldRow; 2];
+    plan_fields[0u64] = |arc|::PlanFieldRow {
+        access_slot: 0u32,
+        schema_field_identity: 100u32,
+        inaccessible: false,
+        has_region: false,
+        region_byte_offset: 0u64,
+        region_byte_length: 0u64,
+        region_observation: |arc|::OBS_STABLE,
+        region_transfer_width_bits: 0u16,
+        has_descriptor: true,
+        desc_fragment_count: 1u8,
+        desc_container_byte_offset: 4u64,
+        desc_transfer_width_bits: 32u16,
+        desc_layout_bit_offset: 32u64,
+        desc_source_bit_offset: 0u64,
+        desc_width_bits: 32u64
+    };
+    plan_fields[1u64] = |arc|::PlanFieldRow {
+        access_slot: 1u32,
+        schema_field_identity: 101u32,
+        inaccessible: true,
+        has_region: false,
+        region_byte_offset: 0u64,
+        region_byte_length: 0u64,
+        region_observation: |arc|::OBS_STABLE,
+        region_transfer_width_bits: 0u16,
+        has_descriptor: false,
+        desc_fragment_count: 0u8,
+        desc_container_byte_offset: 0u64,
+        desc_transfer_width_bits: 0u16,
+        desc_layout_bit_offset: 0u64,
+        desc_source_bit_offset: 0u64,
+        desc_width_bits: 0u64
+    };
+
+    mutable out: [|arc|::FieldCorrRow; 2];
+    out[0u64] = |arc|::FieldCorrRow {
+        access_slot: 0u32,
+        source_field: 0u32,
+        byte_offset: 0u64,
+        transfer_width_bits: 0u16,
+        codec_kind: 0u8,
+        codec_type: 0u32
+    };
+    out[1u64] = out[0u64];
+
+    // Valid scalar descriptor encoding + inaccessible slot skipped.
+    let ok: |arc|::PlanCorrResult = |arc|::access_ram_plan_correspondence(
+        5u32,
+        5u32,
+        false,
+        @types[..],
+        @schema_fields[..],
+        @plan_fields[..],
+        2u64,
+        @mutable out[..]
+    );
+    expect(ok.status == |arc|::CORR_OK && ok.field_count == 1u64);
+    expect(out[0u64].source_field == 10u32 && out[0u64].transfer_width_bits == 32u16 && out[0u64].codec_kind == |arc|::CODEC_SCALAR);
+
+    // Mismatched layout bit offset is refused.
+    plan_fields[0u64] = |arc|::PlanFieldRow {
+        access_slot: 0u32,
+        schema_field_identity: 100u32,
+        inaccessible: false,
+        has_region: false,
+        region_byte_offset: 0u64,
+        region_byte_length: 0u64,
+        region_observation: |arc|::OBS_STABLE,
+        region_transfer_width_bits: 0u16,
+        has_descriptor: true,
+        desc_fragment_count: 1u8,
+        desc_container_byte_offset: 4u64,
+        desc_transfer_width_bits: 32u16,
+        desc_layout_bit_offset: 40u64,
+        desc_source_bit_offset: 0u64,
+        desc_width_bits: 32u64
+    };
+    let bad: |arc|::PlanCorrResult = |arc|::access_ram_plan_correspondence(
+        5u32,
+        5u32,
+        false,
+        @types[..],
+        @schema_fields[..],
+        @plan_fields[..],
+        1u64,
+        @mutable out[..]
+    );
+    expect(bad.status == |arc|::CORR_BAD_SCALAR_ENCODING);
+}
+
+machine access_ram_region_resident_correspondence_test()
+    satisfies PsiSemanticsAccessRamTests::run
+    crashes? Trap
+    terminates?
+{
+    // FixedArray[4] of Record (type_id 20, byte_length 16)
+    mutable types: [|arc|::AccessTypeRow; 2];
+    types[0u64] = |arc|::AccessTypeRow {
+        type_id: 10u32,
+        shape: |arc|::AR_SHAPE_FIXED_ARRAY,
+        access: |arc|::AR_ACCESS_OWNED,
+        child_type: 20u32,
+        array_len: 4u64,
+        byte_length: 64u64
+    };
+    types[1u64] = |arc|::AccessTypeRow {
+        type_id: 20u32,
+        shape: |arc|::AR_SHAPE_RECORD,
+        access: |arc|::AR_ACCESS_OWNED,
+        child_type: |arc|::NO_TYPE_ID,
+        array_len: 0u64,
+        byte_length: 16u64
+    };
+
+    mutable schema_fields: [|arc|::SchemaFieldRow; 1];
+    schema_fields[0u64] = |arc|::SchemaFieldRow {
+        field_id: 7u32,
+        identity: 200u32,
+        erased: false,
+        is_structural: true,
+        structural_child: 10u32,
+        byte_offset: 16u64,
+        byte_length: 64u64,
+        scalar_byte_width: 0u16
+    };
+
+    mutable plan_fields: [|arc|::PlanFieldRow; 1];
+    plan_fields[0u64] = |arc|::PlanFieldRow {
+        access_slot: 3u32,
+        schema_field_identity: 200u32,
+        inaccessible: false,
+        has_region: true,
+        region_byte_offset: 16u64,
+        region_byte_length: 64u64,
+        region_observation: |arc|::OBS_STABLE,
+        region_transfer_width_bits: 64u16,
+        has_descriptor: false,
+        desc_fragment_count: 0u8,
+        desc_container_byte_offset: 0u64,
+        desc_transfer_width_bits: 0u16,
+        desc_layout_bit_offset: 0u64,
+        desc_source_bit_offset: 0u64,
+        desc_width_bits: 0u64
+    };
+
+    mutable out: [|arc|::FieldCorrRow; 1];
+    out[0u64] = |arc|::FieldCorrRow {
+        access_slot: 0u32,
+        source_field: 0u32,
+        byte_offset: 0u64,
+        transfer_width_bits: 0u16,
+        codec_kind: 0u8,
+        codec_type: 0u32
+    };
+
+    // Stable observation admits structural Record resident inside FixedArray[4].
+    let ok: |arc|::PlanCorrResult = |arc|::access_ram_plan_correspondence(
+        1u32,
+        1u32,
+        false,
+        @types[..],
+        @schema_fields[..],
+        @plan_fields[..],
+        1u64,
+        @mutable out[..]
+    );
+    expect(ok.status == |arc|::CORR_OK && ok.field_count == 1u64);
+    expect(out[0u64].codec_kind == |arc|::CODEC_STRUCTURAL && out[0u64].codec_type == 20u32);
+
+    // Volatile observation refuses structural Record resident.
+    plan_fields[0u64] = |arc|::PlanFieldRow {
+        access_slot: 3u32,
+        schema_field_identity: 200u32,
+        inaccessible: false,
+        has_region: true,
+        region_byte_offset: 16u64,
+        region_byte_length: 64u64,
+        region_observation: |arc|::OBS_VOLATILE,
+        region_transfer_width_bits: 64u16,
+        has_descriptor: false,
+        desc_fragment_count: 0u8,
+        desc_container_byte_offset: 0u64,
+        desc_transfer_width_bits: 0u16,
+        desc_layout_bit_offset: 0u64,
+        desc_source_bit_offset: 0u64,
+        desc_width_bits: 0u64
+    };
+    let vol: |arc|::PlanCorrResult = |arc|::access_ram_plan_correspondence(
+        1u32,
+        1u32,
+        false,
+        @types[..],
+        @schema_fields[..],
+        @plan_fields[..],
+        1u64,
+        @mutable out[..]
+    );
+    expect(vol.status == |arc|::CORR_UNSUPPORTED_RESIDENT);
+}
+
+machine access_ram_origins_prefix_and_cycle_test()
+    satisfies PsiSemanticsAccessRamTests::run
+    crashes? Trap
+    terminates?
+{
+    // Prefix search skips Case step at index 1 and matches accessor type 77 at index 2.
+    mutable steps: [|aro|::PrefixStep; 3];
+    steps[0u64] = |aro|::PrefixStep { is_case: false, projected_type: 50u32 };
+    steps[1u64] = |aro|::PrefixStep { is_case: true, projected_type: 77u32 };
+    steps[2u64] = |aro|::PrefixStep { is_case: false, projected_type: 77u32 };
+
+    let pm: |aro|::PrefixMatch = |aro|::select_descriptor_prefix(@steps[..], 3u64, 77u32, 88u32, 88u32);
+    expect(pm.found && pm.prefix_len == 2u64);
+
+    let bad_leaf: |aro|::PrefixMatch = |aro|::select_descriptor_prefix(@steps[..], 3u64, 77u32, 88u32, 99u32);
+    expect(!bad_leaf.found);
+
+    // Origin graph:
+    // node 0: callee incoming -> caller node 1 (entry machine 1, private entry carrier 42)
+    // node 1: entry incoming -> private entry carrier 42
+    // node 2: cycle node -> caller node 3
+    // node 3: cycle node -> caller node 2
+    // node 4: callback incoming -> rejected
+    mutable nodes: [|aro|::OriginNode; 5];
+    nodes[0u64] = |aro|::OriginNode {
+        machine_id: 2u32,
+        kind: |aro|::SRC_KIND_INCOMING,
+        carrier: 0u32,
+        is_callback: false,
+        has_private_entry: false,
+        private_entry_carrier: 0u32,
+        caller_node_idx: 1u64,
+        has_caller: true
+    };
+    nodes[1u64] = |aro|::OriginNode {
+        machine_id: 1u32,
+        kind: |aro|::SRC_KIND_INCOMING,
+        carrier: 0u32,
+        is_callback: false,
+        has_private_entry: true,
+        private_entry_carrier: 42u32,
+        caller_node_idx: 0u64,
+        has_caller: false
+    };
+    nodes[2u64] = |aro|::OriginNode {
+        machine_id: 3u32,
+        kind: |aro|::SRC_KIND_INCOMING,
+        carrier: 0u32,
+        is_callback: false,
+        has_private_entry: false,
+        private_entry_carrier: 0u32,
+        caller_node_idx: 3u64,
+        has_caller: true
+    };
+    nodes[3u64] = |aro|::OriginNode {
+        machine_id: 4u32,
+        kind: |aro|::SRC_KIND_INCOMING,
+        carrier: 0u32,
+        is_callback: false,
+        has_private_entry: false,
+        private_entry_carrier: 0u32,
+        caller_node_idx: 2u64,
+        has_caller: true
+    };
+    nodes[4u64] = |aro|::OriginNode {
+        machine_id: 5u32,
+        kind: |aro|::SRC_KIND_INCOMING,
+        carrier: 0u32,
+        is_callback: true,
+        has_private_entry: false,
+        private_entry_carrier: 0u32,
+        caller_node_idx: 1u64,
+        has_caller: true
+    };
+
+    let r_entry: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 0u64, 1u32, 42u32);
+    expect(r_entry.status == |aro|::ORIGIN_OK && r_entry.origin_kind == |aro|::ORIGIN_PRIVATE_ENTRY && r_entry.carrier == 42u32);
+
+    let r_mismatch: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 0u64, 1u32, 99u32);
+    expect(r_mismatch.status == |aro|::ORIGIN_CARRIER_MISMATCH);
+
+    let r_cyc: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 2u64, 1u32, 42u32);
+    expect(r_cyc.status == |aro|::ORIGIN_CYCLE);
+
+    let r_cb: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 4u64, 1u32, 42u32);
+    expect(r_cb.status == |aro|::ORIGIN_CALLBACK_REJECTED);
+}
