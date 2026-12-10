@@ -12,6 +12,7 @@ public const MAX_FIXUPS: u64 = 2048;
 public const FIXUP_BLOCK: u8 = 1; // Intra-machine jump to BlockId.
 public const FIXUP_CALL: u8 = 2; // Inter-machine call to DeclId.
 public const FIXUP_IAT_EXIT_PROCESS: u8 = 3; // Win64 PE64 IAT ExitProcess call rel32.
+public const FIXUP_INACTIVE_CALL: u8 = 6; // Unreachable branch replaced by a trap.
 public const FIXUP_ELF_IMPORT: u8 = 5; // Linux x86-64 branch handed to the ELF linker.
 public const FIXUP_DLL_IMPORT: u8 = 4; // Win64 multi-DLL PeLinkSpec import call rel32 (`E8 <rel32>` -> thunk).
 
@@ -66,6 +67,11 @@ public data OutputBuffer {
     block_offsets: [u64; 512]; // Start byte offset in bytes[] per BlockId (current machine).
     decl_offsets: [u64; 4096]; // Start byte offset in bytes[] per emitted DeclId (1..4095).
     decl_emitted: [u8; 4096]; // 1 if DeclId has been emitted into bytes[].
+    decl_fixup_first: [u16; 4096];
+    decl_fixup_end: [u16; 4096];
+    tracked_code_end: u64; // Contiguous bodies with fully tracked call edges.
+    tracked_fixup_end: u64;
+    scoped_entry: u64; // Entry fixed by scoped relocation, or zero before scoping.
     dirty_decl_max: u64; // High-water DeclId for O(active) reset_output.
     fixups: [Fixup; 2048]; // Pending branch, call, and Win32 IAT/DLL fixups.
     fixup_count: u64; // Always <= 2048.
@@ -82,6 +88,9 @@ public machine reset_output(
 {
     let lim: u64 = out.dirty_decl_max;
     out.len = 0;
+    out.tracked_code_end = 0;
+    out.tracked_fixup_end = 0;
+    out.scoped_entry = 0;
     out.fixup_count = 0;
     out.has_iat_fixup = 0;
     out.has_dll_import = 0;
@@ -113,6 +122,8 @@ public machine reset_output(
     {
         out.decl_offsets[i] = 0;
         out.decl_emitted[i] = 0;
+        out.decl_fixup_first[i] = 0;
+        out.decl_fixup_end[i] = 0;
         transition {
             _ -> clear_decls(out, i + 1, lim)
         }
