@@ -22,8 +22,8 @@ use crate::errors::parse_error::ParseError;
 use crate::expressions::context::ExpressionContext;
 use crate::expressions::membership::extend_membership;
 use crate::expressions::operators::{
-    ARITHMETIC_OPERATORS, LOGICAL_OPERATORS, RIGHT_SHIFT_PRECEDENCE, UnaryPrefix,
-    apply_unary_prefix, insert_binary_expression, punctuation_label, punctuation_policy,
+    RIGHT_SHIFT_PRECEDENCE, UnaryPrefix, apply_unary_prefix, insert_binary_expression,
+    lookup_arithmetic_operator, lookup_logical_operator, punctuation_label,
     take_right_shift_policy, take_unary_prefix,
 };
 use crate::expressions::postfix::{
@@ -653,24 +653,27 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 policy,
                 rest,
             ))
-        } else {
-            let operators = match kind {
-                ChainKind::Logical => LOGICAL_OPERATORS,
-                ChainKind::Arithmetic | ChainKind::StaticArgument => ARITHMETIC_OPERATORS,
+        } else if let Some(punctuation) = input.tokens.first().and_then(|token| token.punctuation())
+        {
+            let matched = match kind {
+                ChainKind::Logical => lookup_logical_operator(punctuation)
+                    .map(|(operator, precedence)| (operator, precedence, ArithmeticDomain::Exact)),
+                ChainKind::Arithmetic | ChainKind::StaticArgument => {
+                    lookup_arithmetic_operator(punctuation)
+                }
             };
-            match operators
-                .iter()
-                .find(|(punctuation, _, _)| input.at_punctuation(*punctuation))
-            {
-                Some(&(punctuation, operator, precedence)) => Some((
+            match matched {
+                Some((operator, precedence, policy)) => Some((
                     operator,
                     precedence,
                     input.current_source_span(),
-                    punctuation_policy(punctuation),
+                    policy,
                     input.take_punctuation(punctuation, punctuation_label(punctuation))?,
                 )),
                 None => None,
             }
+        } else {
+            None
         };
         let Some((operator, precedence, operator_span, policy, after_operator)) = next else {
             while self.operators.len() > base {

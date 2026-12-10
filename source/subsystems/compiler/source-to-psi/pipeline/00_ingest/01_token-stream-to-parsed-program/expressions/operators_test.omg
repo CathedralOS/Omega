@@ -1,0 +1,121 @@
+// Unit & parity tests for `operators.omg`.
+
+use {source_lexer_compact}/compact.omg as cm;
+use operators.omg as op;
+
+public data OperatorsTestBufs {
+    dummy: u64;
+}
+
+public trait OperatorsTests {
+    machine run(
+        bufs: @mutable OperatorsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data OperatorsTestFn = machine(bufs: @mutable OperatorsTestBufs) crashes? Trap terminates?;
+
+public machine with_operators_bufs<const Test: OperatorsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: OperatorsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_operator_counts_precedences_policies_and_chaining(
+    bufs: @mutable OperatorsTestBufs
+)
+    satisfies OperatorsTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.dummy = 0u64;
+
+    // Count exact number of logical (8) and arithmetic (27) operators across all 120 compact codes,
+    // and verify they are strictly disjoint.
+    count_all(0u8, 0u64, 0u64);
+
+    // Spot-check precedences & policy-suffixed forms.
+    let add_wrap: |op|::OperatorEntry = |op|::lookup_arithmetic_operator(|op|::OP_PLUS_WRAPPING);
+    let mul_trap: |op|::OperatorEntry = |op|::lookup_arithmetic_operator(|op|::OP_STAR_TRAPPING);
+    let shl_sat: |op|::OperatorEntry = |op|::lookup_arithmetic_operator(|op|::OP_SHL_SATURATING);
+    require_true(add_wrap.found && add_wrap.operator == |op|::BIN_ADD && add_wrap.precedence == 4u8 && add_wrap.policy == |op|::POLICY_WRAPPING);
+    require_true(mul_trap.found && mul_trap.operator == |op|::BIN_MULTIPLY && mul_trap.precedence == 5u8 && mul_trap.policy == |op|::POLICY_TRAPPING);
+    require_true(shl_sat.found && shl_sat.operator == |op|::BIN_SHIFT_LEFT && shl_sat.precedence == 3u8 && shl_sat.policy == |op|::POLICY_SATURATING);
+
+    let lt: |op|::OperatorEntry = |op|::lookup_logical_operator(|op|::OP_LESS);
+    let eq: |op|::OperatorEntry = |op|::lookup_logical_operator(|op|::OP_EQUAL_EQUAL);
+    let and_op: |op|::OperatorEntry = |op|::lookup_logical_operator(|op|::OP_AND_AND);
+    require_true(lt.found && lt.precedence == 3u8);
+    require_true(eq.found && eq.precedence == 2u8);
+    require_true(and_op.found && and_op.precedence == 1u8);
+
+    // Touching right-shift suffix vs space-separated negation.
+    let rs_trap: |op|::RightShiftPolicy = |op|::right_shift_policy_from_suffix(|op|::OP_BANG, true);
+    let rs_space: |op|::RightShiftPolicy = |op|::right_shift_policy_from_suffix(|op|::OP_BANG, false);
+    let rs_wrap: |op|::RightShiftPolicy = |op|::right_shift_policy_from_suffix(|op|::OP_PERCENT, true);
+    let rs_sat: |op|::RightShiftPolicy = |op|::right_shift_policy_from_suffix(|op|::OP_PIPE, true);
+    require_true(rs_trap.consumed_suffix && rs_trap.policy == |op|::POLICY_TRAPPING);
+    require_true(!rs_space.consumed_suffix && rs_space.policy == |op|::POLICY_EXACT);
+    require_true(rs_wrap.consumed_suffix && rs_wrap.policy == |op|::POLICY_WRAPPING);
+    require_true(rs_sat.consumed_suffix && rs_sat.policy == |op|::POLICY_SATURATING);
+
+    // Chained comparison refusal and generic call hint.
+    require_true(|op|::comparison_chaining_is_forbidden(|op|::CHAIN_LOGICAL, eq.precedence, lt.precedence));
+    require_true(!|op|::comparison_chaining_is_forbidden(|op|::CHAIN_LOGICAL, and_op.precedence, lt.precedence));
+    require_true(!|op|::comparison_chaining_is_forbidden(|op|::CHAIN_ARITHMETIC, 4u8, 5u8));
+    require_true(|op|::is_generic_call_hint(|op|::BIN_LESS, |op|::BIN_GREATER, true));
+    require_true(!|op|::is_generic_call_hint(|op|::BIN_LESS, |op|::BIN_GREATER, false));
+
+    machine count_all(
+        code: u8,
+        log_count: u64,
+        arith_count: u64
+    )
+        requires log_count <= 120u64 && arith_count <= 120u64
+        crashes? Trap
+        terminates?
+    {
+        transition code < |cm|::COMPACT_KIND_COUNT {
+            true -> {
+                let l: |op|::OperatorEntry = |op|::lookup_logical_operator(code);
+                let a: |op|::OperatorEntry = |op|::lookup_arithmetic_operator(code);
+                require_true(!(l.found && a.found));
+                let next_log: u64 = match l.found && log_count < 120u64 {
+                    true -> log_count + 1u64,
+                    _ -> log_count
+                };
+                let next_arith: u64 = match a.found && arith_count < 120u64 {
+                    true -> arith_count + 1u64,
+                    _ -> arith_count
+                };
+                count_all(code + 1u8, next_log, next_arith)
+            },
+            _ -> {
+                require_true(log_count == 8u64);
+                require_true(arith_count == 27u64);
+            }
+        }
+    }
+}

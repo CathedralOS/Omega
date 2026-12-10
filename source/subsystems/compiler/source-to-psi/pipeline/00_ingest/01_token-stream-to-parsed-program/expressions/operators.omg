@@ -1,0 +1,208 @@
+// O(1) binary operator precedence and arithmetic policy dispatch, touching
+// right-shift policy rules, and comparison-chaining guards, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/{operators.rs,parse.rs}`.
+
+use {source_lexer_compact}/compact.omg as cm;
+
+// Compact punctuation codes (`PUNCT_BASE = 33`, matching `compact.rs::encode_punctuation`).
+public const OP_PLUS_WRAPPING: u8 = 33u8;
+public const OP_PLUS_SATURATING: u8 = 34u8;
+public const OP_PLUS_TRAPPING: u8 = 35u8;
+public const OP_PLUS: u8 = 37u8;
+public const OP_MINUS_WRAPPING: u8 = 38u8;
+public const OP_MINUS_SATURATING: u8 = 39u8;
+public const OP_MINUS_TRAPPING: u8 = 40u8;
+public const OP_MINUS: u8 = 43u8;
+public const OP_STAR_WRAPPING: u8 = 44u8;
+public const OP_STAR_SATURATING: u8 = 45u8;
+public const OP_STAR_TRAPPING: u8 = 46u8;
+public const OP_STAR: u8 = 48u8;
+public const OP_SLASH_WRAPPING: u8 = 49u8;
+public const OP_SLASH_SATURATING: u8 = 50u8;
+public const OP_SLASH_TRAPPING: u8 = 51u8;
+public const OP_SLASH: u8 = 53u8;
+public const OP_PERCENT_WRAPPING: u8 = 54u8;
+public const OP_PERCENT_SATURATING: u8 = 55u8;
+public const OP_PERCENT_TRAPPING: u8 = 56u8;
+public const OP_PERCENT: u8 = 58u8;
+public const OP_SHL_WRAPPING: u8 = 59u8;
+public const OP_SHL_SATURATING: u8 = 60u8;
+public const OP_SHL_TRAPPING: u8 = 61u8;
+public const OP_SHL: u8 = 62u8;
+public const OP_LESS_EQUAL: u8 = 63u8;
+public const OP_LESS: u8 = 64u8;
+public const OP_EQUAL_EQUAL: u8 = 70u8;
+public const OP_BANG_EQUAL: u8 = 72u8;
+public const OP_BANG: u8 = 73u8;
+public const OP_GREATER_EQUAL: u8 = 74u8;
+public const OP_GREATER: u8 = 75u8;
+public const OP_AND_AND: u8 = 79u8;
+public const OP_AMPERSAND: u8 = 80u8;
+public const OP_PIPE_PIPE: u8 = 81u8;
+public const OP_PIPE: u8 = 82u8;
+public const OP_CARET: u8 = 84u8;
+
+public const BIN_NONE: u8 = 0u8;
+public const BIN_OR: u8 = 1u8;
+public const BIN_AND: u8 = 2u8;
+public const BIN_EQUAL: u8 = 3u8;
+public const BIN_NOT_EQUAL: u8 = 4u8;
+public const BIN_LESS_OR_EQUAL: u8 = 5u8;
+public const BIN_GREATER_OR_EQUAL: u8 = 6u8;
+public const BIN_LESS: u8 = 7u8;
+public const BIN_GREATER: u8 = 8u8;
+public const BIN_BIT_OR: u8 = 9u8;
+public const BIN_BIT_XOR: u8 = 10u8;
+public const BIN_BIT_AND: u8 = 11u8;
+public const BIN_SHIFT_LEFT: u8 = 12u8;
+public const BIN_SHIFT_RIGHT: u8 = 13u8;
+public const BIN_ADD: u8 = 14u8;
+public const BIN_SUBTRACT: u8 = 15u8;
+public const BIN_MULTIPLY: u8 = 16u8;
+public const BIN_DIVIDE: u8 = 17u8;
+public const BIN_MODULO: u8 = 18u8;
+
+public const POLICY_EXACT: u8 = 0u8;
+public const POLICY_WRAPPING: u8 = 1u8;
+public const POLICY_SATURATING: u8 = 2u8;
+public const POLICY_TRAPPING: u8 = 3u8;
+
+public const CHAIN_LOGICAL: u8 = 0u8;
+public const CHAIN_ARITHMETIC: u8 = 1u8;
+public const CHAIN_STATIC_ARGUMENT: u8 = 2u8;
+
+public const RIGHT_SHIFT_PRECEDENCE: u8 = 3u8;
+
+public data OperatorEntry [copy] {
+    found: bool;
+    operator: u8;
+    precedence: u8;
+    policy: u8;
+}
+
+public data RightShiftPolicy [copy] {
+    policy: u8;
+    consumed_suffix: bool;
+}
+
+machine no_op(
+) -> OperatorEntry {
+    OperatorEntry {
+        found: false,
+        operator: BIN_NONE,
+        precedence: 0u8,
+        policy: POLICY_EXACT
+    }
+}
+
+machine op_entry(
+    operator: u8,
+    precedence: u8,
+    policy: u8
+) -> OperatorEntry {
+    OperatorEntry {
+        found: true,
+        operator: operator,
+        precedence: precedence,
+        policy: policy
+    }
+}
+
+// O(1) lookup for logical chain operators (8 variants, precedences 0..=3).
+public machine lookup_logical_operator(
+    code: u8
+) -> OperatorEntry {
+    match |cm|::compact_is_punctuation(code) {
+        false -> no_op(),
+        _ ->
+            match code {
+                81u8 -> op_entry(BIN_OR, 0u8, POLICY_EXACT),
+                79u8 -> op_entry(BIN_AND, 1u8, POLICY_EXACT),
+                70u8 -> op_entry(BIN_EQUAL, 2u8, POLICY_EXACT),
+                72u8 -> op_entry(BIN_NOT_EQUAL, 2u8, POLICY_EXACT),
+                63u8 -> op_entry(BIN_LESS_OR_EQUAL, 3u8, POLICY_EXACT),
+                74u8 -> op_entry(BIN_GREATER_OR_EQUAL, 3u8, POLICY_EXACT),
+                64u8 -> op_entry(BIN_LESS, 3u8, POLICY_EXACT),
+                75u8 -> op_entry(BIN_GREATER, 3u8, POLICY_EXACT),
+                _ -> no_op()
+            }
+    }
+}
+
+// O(1) lookup for arithmetic chain operators (27 variants, precedences 0..=5),
+// returning the operator, precedence, and arithmetic policy in one dispatch.
+public machine lookup_arithmetic_operator(
+    code: u8
+) -> OperatorEntry {
+    match |cm|::compact_is_punctuation(code) {
+        false -> no_op(),
+        _ ->
+            match code {
+                82u8 -> op_entry(BIN_BIT_OR, 0u8, POLICY_EXACT),
+                84u8 -> op_entry(BIN_BIT_XOR, 1u8, POLICY_EXACT),
+                80u8 -> op_entry(BIN_BIT_AND, 2u8, POLICY_EXACT),
+                62u8 -> op_entry(BIN_SHIFT_LEFT, 3u8, POLICY_EXACT),
+                59u8 -> op_entry(BIN_SHIFT_LEFT, 3u8, POLICY_WRAPPING),
+                60u8 -> op_entry(BIN_SHIFT_LEFT, 3u8, POLICY_SATURATING),
+                61u8 -> op_entry(BIN_SHIFT_LEFT, 3u8, POLICY_TRAPPING),
+                37u8 -> op_entry(BIN_ADD, 4u8, POLICY_EXACT),
+                33u8 -> op_entry(BIN_ADD, 4u8, POLICY_WRAPPING),
+                34u8 -> op_entry(BIN_ADD, 4u8, POLICY_SATURATING),
+                35u8 -> op_entry(BIN_ADD, 4u8, POLICY_TRAPPING),
+                43u8 -> op_entry(BIN_SUBTRACT, 4u8, POLICY_EXACT),
+                38u8 -> op_entry(BIN_SUBTRACT, 4u8, POLICY_WRAPPING),
+                39u8 -> op_entry(BIN_SUBTRACT, 4u8, POLICY_SATURATING),
+                40u8 -> op_entry(BIN_SUBTRACT, 4u8, POLICY_TRAPPING),
+                48u8 -> op_entry(BIN_MULTIPLY, 5u8, POLICY_EXACT),
+                44u8 -> op_entry(BIN_MULTIPLY, 5u8, POLICY_WRAPPING),
+                45u8 -> op_entry(BIN_MULTIPLY, 5u8, POLICY_SATURATING),
+                46u8 -> op_entry(BIN_MULTIPLY, 5u8, POLICY_TRAPPING),
+                53u8 -> op_entry(BIN_DIVIDE, 5u8, POLICY_EXACT),
+                49u8 -> op_entry(BIN_DIVIDE, 5u8, POLICY_WRAPPING),
+                50u8 -> op_entry(BIN_DIVIDE, 5u8, POLICY_SATURATING),
+                51u8 -> op_entry(BIN_DIVIDE, 5u8, POLICY_TRAPPING),
+                58u8 -> op_entry(BIN_MODULO, 5u8, POLICY_EXACT),
+                54u8 -> op_entry(BIN_MODULO, 5u8, POLICY_WRAPPING),
+                55u8 -> op_entry(BIN_MODULO, 5u8, POLICY_SATURATING),
+                56u8 -> op_entry(BIN_MODULO, 5u8, POLICY_TRAPPING),
+                _ -> no_op()
+            }
+    }
+}
+
+// Right-shift policy suffix (`>>%`, `>>|`, `>>!`) binds only when immediately
+// touching the second `>` (no intervening whitespace).
+public machine right_shift_policy_from_suffix(
+    suffix_code: u8,
+    touching: bool
+) -> RightShiftPolicy {
+    match touching {
+        false -> RightShiftPolicy { policy: POLICY_EXACT, consumed_suffix: false },
+        _ ->
+            match suffix_code {
+                58u8 -> RightShiftPolicy { policy: POLICY_WRAPPING, consumed_suffix: true },
+                82u8 -> RightShiftPolicy { policy: POLICY_SATURATING, consumed_suffix: true },
+                73u8 -> RightShiftPolicy { policy: POLICY_TRAPPING, consumed_suffix: true },
+                _ -> RightShiftPolicy { policy: POLICY_EXACT, consumed_suffix: false }
+            }
+    }
+}
+
+// Comparison operators (`==`, `!=`, `<`, `<=`, `>`, `>=`, precedence >= 2)
+// cannot be chained in the same logical chain without parentheses.
+public machine comparison_chaining_is_forbidden(
+    chain_kind: u8,
+    prev_precedence: u8,
+    next_precedence: u8
+) -> bool {
+    chain_kind == CHAIN_LOGICAL && prev_precedence >= 2u8 && next_precedence >= 2u8
+}
+
+// Detects the `f<T>(...)` diagnostic hint (`<` followed by `>` followed by `(`).
+public machine is_generic_call_hint(
+    prev_operator: u8,
+    next_operator: u8,
+    next_is_lparen: bool
+) -> bool {
+    prev_operator == BIN_LESS && next_operator == BIN_GREATER && next_is_lparen
+}
