@@ -1,0 +1,285 @@
+// Canonical BLAKE3 domain-separated digest framing for package compilation
+// inputs, dependency closures, filesystem metadata indices, and component
+// descriptions.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/package/input_identity.rs` 1:1.
+
+use {wire}/digest_encoder.omg as de;
+use dependency_graph.omg as dg;
+
+// Metadata row kind tags (matching `hash_metadata_index` in `input_identity.rs`).
+public const META_ROW_DIRECTORY: u8 = 0u8;
+public const META_ROW_FILE: u8 = 1u8;
+public const META_ROW_SYMLINK: u8 = 2u8;
+
+public data ByteSpan [copy] {
+    offset: u64;
+    len: u64;
+}
+
+public data MetadataRowRecord [copy] {
+    path: ByteSpan;
+    kind: u8;
+    byte_length: u64;
+    executable: bool;
+}
+
+public data ComponentDescriptionRecord [copy] {
+    package: |dg|::PackageKeyDigest;
+    vocabulary_marker: u64;
+    program_fingerprint: [u8; 32];
+    description: ByteSpan;
+}
+
+// Domain strings matching `input_identity.rs` byte-for-byte:
+// `b"OMEGA-COMPILED-REVIEW-CACHE-INPUTS\x08"` (35 bytes).
+public machine inputs_digest_domain(
+) -> [u8; 35] {
+    [
+        79u8,
+        77u8,
+        69u8,
+        71u8,
+        65u8,
+        45u8,
+        67u8,
+        79u8,
+        77u8,
+        80u8,
+        73u8,
+        76u8,
+        69u8,
+        68u8,
+        45u8,
+        82u8,
+        69u8,
+        86u8,
+        73u8,
+        69u8,
+        87u8,
+        45u8,
+        67u8,
+        65u8,
+        67u8,
+        72u8,
+        69u8,
+        45u8,
+        73u8,
+        78u8,
+        80u8,
+        85u8,
+        84u8,
+        83u8,
+        8u8
+    ]
+}
+
+// `b"omega-package-build-products-v6\0"` (32 bytes).
+public machine handoff_digest_domain(
+) -> [u8; 32] {
+    [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        45u8,
+        112u8,
+        97u8,
+        99u8,
+        107u8,
+        97u8,
+        103u8,
+        101u8,
+        45u8,
+        98u8,
+        117u8,
+        105u8,
+        108u8,
+        100u8,
+        45u8,
+        112u8,
+        114u8,
+        111u8,
+        100u8,
+        117u8,
+        99u8,
+        116u8,
+        115u8,
+        45u8,
+        118u8,
+        54u8,
+        0u8
+    ]
+}
+
+machine encode_span_bytes(
+    enc: @mutable |de|::DomainDigestEncoder,
+    pool: @[u8],
+    span: ByteSpan
+)
+    terminates?
+{
+    match span.len <= pool.length && span.offset <= pool.length - span.len {
+        true -> |de|::dde_bytes(enc, @pool[span.offset..span.offset + span.len]),
+        false -> |de|::dde_u64(enc, 0u64)
+    };
+}
+
+// Mirrors `input_identity.rs::hash_edge`.
+public machine encode_dependency_edge(
+    enc: @mutable |de|::DomainDigestEncoder,
+    edge: @|dg|::PackageDependencyEdge,
+    alias_pool: @[u8],
+    max_reach_services: @[ByteSpan],
+    service_pool: @[u8]
+)
+    terminates?
+{
+    |de|::dde_raw(enc, @edge.requester.bytes[..]);
+    let alias_span: ByteSpan = ByteSpan { offset: edge.alias_offset, len: edge.alias_len };
+    encode_span_bytes(enc, alias_pool, alias_span);
+    |de|::dde_raw(enc, @edge.target.bytes[..]);
+    |de|::dde_byte(enc, edge.purpose);
+    |de|::dde_u64(enc, max_reach_services.length);
+    encode_service_spans(enc, max_reach_services, service_pool, 0u64);
+}
+
+machine encode_service_spans(
+    enc: @mutable |de|::DomainDigestEncoder,
+    spans: @[ByteSpan],
+    pool: @[u8],
+    idx: u64
+)
+    terminates?
+{
+    transition idx < spans.length {
+        false -> {
+        },
+        true -> {
+            encode_span_bytes(enc, pool, spans[idx]);
+            encode_service_spans(enc, spans, pool, idx + 1u64)
+        }
+    }
+}
+
+machine encode_package_digests(
+    enc: @mutable |de|::DomainDigestEncoder,
+    packages: @[|dg|::PackageKeyDigest],
+    idx: u64
+)
+    terminates?
+{
+    transition idx < packages.length {
+        false -> {
+        },
+        true -> {
+            |de|::dde_raw(enc, @packages[idx].bytes[..]);
+            encode_package_digests(enc, packages, idx + 1u64)
+        }
+    }
+}
+
+machine encode_closure_edges(
+    enc: @mutable |de|::DomainDigestEncoder,
+    edges: @[|dg|::PackageDependencyEdge],
+    alias_pool: @[u8],
+    empty_services: @[ByteSpan],
+    service_pool: @[u8],
+    idx: u64
+)
+    terminates?
+{
+    transition idx < edges.length {
+        false -> {
+        },
+        true -> {
+            encode_dependency_edge(enc, @edges[idx], alias_pool, empty_services, service_pool);
+            encode_closure_edges(enc, edges, alias_pool, empty_services, service_pool, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `input_identity.rs::hash_dependency_closure`.
+public machine encode_dependency_closure(
+    enc: @mutable |de|::DomainDigestEncoder,
+    root: @|dg|::PackageKeyDigest,
+    root_role: u8,
+    packages: @[|dg|::PackageKeyDigest],
+    edges: @[|dg|::PackageDependencyEdge],
+    alias_pool: @[u8]
+)
+    terminates?
+{
+    |de|::dde_raw(enc, @root.bytes[..]);
+    |de|::dde_byte(enc, root_role);
+    |de|::dde_u64(enc, packages.length);
+    encode_package_digests(enc, packages, 0u64);
+    |de|::dde_u64(enc, edges.length);
+    let empty_spans: [ByteSpan; 1] = [ByteSpan { offset: 0u64, len: 0u64 }];
+    let empty_pool: [u8; 1] = [0u8];
+    encode_closure_edges(enc, edges, alias_pool, @empty_spans[0..0], @empty_pool[0..0], 0u64);
+}
+
+// Mirrors `input_identity.rs::hash_metadata_index`.
+public machine encode_metadata_index(
+    enc: @mutable |de|::DomainDigestEncoder,
+    policy_version: u32,
+    source_content_commitment: @[u8; 32],
+    rows: @[MetadataRowRecord],
+    path_pool: @[u8]
+)
+    terminates?
+{
+    |de|::dde_u32(enc, policy_version);
+    |de|::dde_raw(enc, @source_content_commitment[..]);
+    |de|::dde_u64(enc, rows.length);
+    encode_metadata_rows(enc, rows, path_pool, 0u64);
+}
+
+machine encode_metadata_rows(
+    enc: @mutable |de|::DomainDigestEncoder,
+    rows: @[MetadataRowRecord],
+    path_pool: @[u8],
+    idx: u64
+)
+    terminates?
+{
+    transition idx < rows.length {
+        false -> {
+        },
+        true -> {
+            let row: MetadataRowRecord = rows[idx];
+            encode_span_bytes(enc, path_pool, row.path);
+            match row.kind {
+                0u8 -> |de|::dde_byte(enc, META_ROW_DIRECTORY),
+                1u8 -> {
+                    |de|::dde_byte(enc, META_ROW_FILE);
+                    |de|::dde_u64(enc, row.byte_length);
+                    |de|::dde_bool(enc, row.executable);
+                },
+                _ -> {
+                    |de|::dde_byte(enc, META_ROW_SYMLINK);
+                    |de|::dde_u64(enc, row.byte_length);
+                }
+            };
+            encode_metadata_rows(enc, rows, path_pool, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `input_identity.rs::hash_component_description`.
+public machine encode_component_description(
+    enc: @mutable |de|::DomainDigestEncoder,
+    record: @ComponentDescriptionRecord,
+    suppliers: @[|dg|::PackageKeyDigest],
+    desc_pool: @[u8]
+)
+    terminates?
+{
+    |de|::dde_raw(enc, @record.package.bytes[..]);
+    |de|::dde_u64(enc, record.vocabulary_marker);
+    |de|::dde_raw(enc, @record.program_fingerprint[..]);
+    |de|::dde_u64(enc, suppliers.length);
+    encode_package_digests(enc, suppliers, 0u64);
+    encode_span_bytes(enc, desc_pool, record.description);
+}
