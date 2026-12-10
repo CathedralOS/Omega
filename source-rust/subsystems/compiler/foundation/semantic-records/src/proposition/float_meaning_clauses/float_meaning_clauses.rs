@@ -3,8 +3,6 @@
 //! connected rows retain exact projection and semantic catalog commitments;
 //! declaration templates do not invent runtime values or projection owners.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use numerics::float_projection::{FloatProjectionContractIdentity, FloatProjectionOperation};
 use numerics::float_semantics::{
     FloatSemanticContractIdentity, FloatSemanticOperation, FloatSemanticValueKind,
@@ -173,9 +171,8 @@ impl Table {
         use FloatMeaningClauseValue as Value;
         use FloatSemanticValueKind as Kind;
 
-        let mut unique = BTreeSet::new();
         for (position, value) in self.values.iter().enumerate() {
-            if !unique.insert(value) {
+            if self.values[..position].contains(value) {
                 return Err("float meaning template repeats a value");
             }
             match value {
@@ -298,8 +295,7 @@ impl Table {
         &self,
         mut source: impl FnMut(&ScalarTerm) -> Result<ScalarTerm, E>,
     ) -> Result<Self, E> {
-        let mut values = Vec::with_capacity(self.values.len());
-        let mut positions = BTreeMap::new();
+        let mut values: Vec<FloatMeaningClauseValue> = Vec::with_capacity(self.values.len());
         let mut slots = Vec::with_capacity(self.values.len());
         for value in &self.values {
             let value = match value {
@@ -335,14 +331,17 @@ impl Table {
                         .collect::<Result<Vec<_>, E>>()?,
                 },
             };
-            let next = FloatMeaningSlot(
-                u32::try_from(values.len())
-                    .map_err(|_| E::from("too many float meaning values"))?,
-            );
-            let slot = *positions.entry(value.clone()).or_insert_with(|| {
+            let slot = if let Some(existing) = values.iter().position(|existing| existing == &value)
+            {
+                FloatMeaningSlot(existing as u32)
+            } else {
+                let next = FloatMeaningSlot(
+                    u32::try_from(values.len())
+                        .map_err(|_| E::from("too many float meaning values"))?,
+                );
                 values.push(value);
                 next
-            });
+            };
             slots.push(slot);
         }
         let mut left = slots[self.left.0 as usize];

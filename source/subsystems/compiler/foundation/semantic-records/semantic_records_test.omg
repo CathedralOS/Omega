@@ -12,12 +12,16 @@ use semantic-records/bit_ranges.omg as br;
 use semantic-records/identity.omg as id;
 use semantic-records/scalars.omg as sc;
 use semantic-records/content.omg as cnt;
+use semantic-records/float_meaning_clauses.omg as fm;
 use numerics/integer_carrier.omg as ic;
 
 public data SemanticRecordsTestBufs {
     buf: [u8; 128];
     tags: [u8; 16];
     frags: [|astor|::AuthoredBitFragment; 8];
+    fm_src: |fm|::FloatMeaningClause;
+    fm_dst: |fm|::FloatMeaningClause;
+    fm_scratch: |fm|::FloatMeaningScratch;
 }
 
 public trait SemanticRecordsTests {
@@ -496,4 +500,104 @@ public machine test_identity_scalars_and_content(
         @seg_names[..]
     );
     require_true(fp1.some && fp2.some && fp1.fingerprint != fp2.fingerprint);
+}
+
+public machine test_float_meaning_clauses_validation_and_substitution(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    let zero_ops: [|fm|::FloatMeaningOperand; 4] = [
+        |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
+        |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
+        |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
+        |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 }
+    ];
+    // Slot 0: Projection(source=1, f64), Slot 1: Projection(source=2, f64),
+    // Slot 2: Add(slot 0, slot 1), Slot 3: Projection(result=3, f64). Equation: slot 2 == slot 3.
+    bufs.fm_src.values[0u64] = |fm|::FloatMeaningValue {
+        kind: |fm|::FM_VAL_PROJECTION,
+        contract_id: 10u32,
+        format: |fm|::FM_FMT_BINARY64,
+        source_id: 1u32,
+        has_format_param: false,
+        operand_count: 0u8,
+        operands: zero_ops
+    };
+    bufs.fm_src.values[1u64] = |fm|::FloatMeaningValue {
+        kind: |fm|::FM_VAL_PROJECTION,
+        contract_id: 10u32,
+        format: |fm|::FM_FMT_BINARY64,
+        source_id: 2u32,
+        has_format_param: false,
+        operand_count: 0u8,
+        operands: zero_ops
+    };
+    bufs.fm_src.values[2u64] = |fm|::FloatMeaningValue {
+        kind: |fm|::FM_VAL_APPLICATION,
+        contract_id: 20u32,
+        format: |fm|::FM_FMT_BINARY64,
+        source_id: 0u32,
+        has_format_param: false,
+        operand_count: 2u8,
+        operands: [
+            |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: 0u32 },
+            |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: 1u32 },
+            |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
+            |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 }
+        ]
+    };
+    bufs.fm_src.values[3u64] = |fm|::FloatMeaningValue {
+        kind: |fm|::FM_VAL_PROJECTION,
+        contract_id: 10u32,
+        format: |fm|::FM_FMT_BINARY64,
+        source_id: 3u32,
+        has_format_param: false,
+        operand_count: 0u8,
+        operands: zero_ops
+    };
+    bufs.fm_src.len = 4u64;
+    bufs.fm_src.left = 2u32;
+    bufs.fm_src.right = 3u32;
+
+    // Positive twin 1: valid topological connected clause validates cleanly.
+    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_OK);
+
+    // Positive twin 2: substituting source 2 -> 1 aliases slots 0 and 1 into 1 slot,
+    // collapsing len 4 -> 3 and rewriting Add(0, 1) -> Add(0, 0).
+    require_true(|fm|::fm_intern_substituted(@bufs.fm_src, @mutable bufs.fm_dst, @mutable bufs.fm_scratch, 2u32, 1u32) == |fm|::FM_OK);
+    require_true(bufs.fm_dst.len == 3u64);
+    require_true(bufs.fm_dst.left == 1u32 && bufs.fm_dst.right == 2u32);
+    require_true(bufs.fm_dst.values[1u64].operands[0u64].value == 0u32 && bufs.fm_dst.values[1u64].operands[1u64].value == 0u32);
+
+    // Negative twin 1: unordered roots (left > right) refused.
+    bufs.fm_dst.left = 2u32;
+    bufs.fm_dst.right = 1u32;
+    require_true(|fm|::fm_validate(@bufs.fm_dst, @mutable bufs.fm_scratch) == |fm|::FM_ERR_UNORDERED_ROOTS);
+
+    // Negative twin 2: duplicate value refused.
+    bufs.fm_dst.left = 0u32;
+    bufs.fm_dst.right = 1u32;
+    bufs.fm_dst.values[1u64] = bufs.fm_dst.values[0u64];
+    require_true(|fm|::fm_validate(@bufs.fm_dst, @mutable bufs.fm_scratch) == |fm|::FM_ERR_DUPLICATE_VALUE);
+
+    // Negative twin 3: disconnected extra value refused.
+    bufs.fm_src.values[4u64] = |fm|::FloatMeaningValue {
+        kind: |fm|::FM_VAL_PROJECTION,
+        contract_id: 10u32,
+        format: |fm|::FM_FMT_BINARY64,
+        source_id: 99u32,
+        has_format_param: false,
+        operand_count: 0u8,
+        operands: zero_ops
+    };
+    bufs.fm_src.len = 5u64;
+    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_DISCONNECTED_VALUE);
+
+    // Negative twin 4: format mismatch refused.
+    bufs.fm_src.len = 4u64;
+    bufs.fm_src.values[3u64].format = |fm|::FM_FMT_BINARY32;
+    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_FORMAT_MISMATCH);
 }
