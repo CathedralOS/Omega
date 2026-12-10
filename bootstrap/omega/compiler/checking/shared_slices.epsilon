@@ -657,7 +657,15 @@ machine OmegaScalarCompiler::order_base(@mutable self, expression: i32) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[origin] {
         OmegaCheckedValueKind::ExactAddition -> addition(self.parser.binary_expressions[self.value_payloads[origin]])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> width_addition(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+        OmegaCheckedValueKind::ExactWordArithmetic -> width_addition(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         _ -> return expression
+    }
+    machine width_addition(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> addition(row)
+            _ -> return expression
+        }
     }
     machine addition(row: OmegaBinaryExpressionSyntax) {
         transition self.interval_literal(row.right) == 1 { true -> return row.left _ -> return expression }
@@ -671,7 +679,15 @@ machine OmegaScalarCompiler::shifted_order_base(@mutable self, expression: i32) 
     let origin: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[origin] {
         OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[origin]])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> width_difference(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+        OmegaCheckedValueKind::ExactWordArithmetic -> width_difference(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         _ -> return self.order_base(expression)
+    }
+    machine width_difference(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> difference(row)
+            _ -> return self.order_base(expression)
+        }
     }
     machine difference(row: OmegaBinaryExpressionSyntax) {
         transition self.interval_literal(row.right) == 1 { true -> return row.left _ -> return expression }
@@ -681,7 +697,15 @@ machine OmegaScalarCompiler::shifted_order_base(@mutable self, expression: i32) 
 machine OmegaScalarCompiler::order_shift(@mutable self, expression: i32, base: i32) -> i32 {
     transition base == expression { true -> return 0 _ -> shifted(self.immutable_value_source(expression)) }
     machine shifted(origin: i32) {
-        transition self.value_kinds[origin] { OmegaCheckedValueKind::ExactSubtraction -> return -1 _ -> return 1 }
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactSubtraction -> return -1
+            OmegaCheckedValueKind::WidthBoundArithmetic -> width_op(self.parser.binary_expressions[self.parser.expressions[origin].payload0].operator)
+            OmegaCheckedValueKind::ExactWordArithmetic -> width_op(self.parser.binary_expressions[self.parser.expressions[origin].payload0].operator)
+            _ -> return 1
+        }
+    }
+    machine width_op(op: OmegaBinaryOperatorKind) {
+        transition op { OmegaBinaryOperatorKind::Subtract -> return -1 _ -> return 1 }
     }
 }
 

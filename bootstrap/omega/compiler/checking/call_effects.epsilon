@@ -372,3 +372,296 @@ machine OmegaScalarCompiler::param_in_machine(@mutable self, param: i32, first_s
         }
     }
 }
+
+// Conservative syntactic write pre-summary for a machine's states before
+// checking its bodies. Allows calls to forward-declared sibling helpers
+// (such as leaf field-copy loops) to preserve unrelated fields of @mutable
+// record parameters while falling back to full clobber on any unrecognized
+// statement, call, or assignment shape.
+machine OmegaScalarCompiler::pre_summarize_machine_writes(@mutable self, source: @[u8], machine_index: i32) {
+    let item: OmegaMachineSyntax = self.parser.machine_items[machine_index];
+    transition self.byte_observations[machine_index] {
+        OmegaByteObservation::Absent -> next_state(item.first_state, item.first_state + item.state_count)
+        _ -> return
+    }
+    machine next_state(state: i32, end_state: i32) {
+        transition state < end_state {
+            true -> init_params(state, end_state, self.state_first_parameter(state),
+                self.state_first_parameter(state) + self.state_parameter_count(state), 0)
+            _ -> return
+        }
+    }
+    machine init_params(state: i32, end_state: i32, param: i32, end_param: i32, found: i32) {
+        transition param < end_param {
+            true -> check_param(state, end_state, param, end_param, found, self.parameter_types[param])
+            _ -> maybe_scan(state, end_state, found)
+        }
+    }
+    machine check_param(state: i32, end_state: i32, param: i32, end_param: i32, found: i32, kind: i32) {
+        transition (kind >= 500000) && (kind < 504096) {
+            true -> clear_param(state, end_state, param, end_param)
+            _ -> init_params(state, end_state, param + 1, end_param, found)
+        }
+    }
+    machine clear_param(state: i32, end_state: i32, param: i32, end_param: i32) {
+        self.param_write_start[param] = 2147483647;
+        self.param_write_end[param] = 0;
+        transition true { true -> init_params(state, end_state, param + 1, end_param, 1) }
+    }
+    machine maybe_scan(state: i32, end_state: i32, found: i32) {
+        transition found {
+            1 -> scan_body(state, end_state, self.parser.machine_states[self.local_state_row(state)])
+            _ -> next_state(state + 1, end_state)
+        }
+    }
+    machine scan_body(state: i32, end_state: i32, body: OmegaMachineStateSyntax) {
+        transition true { true -> scan_stmt(state, end_state, body.first_statement, body.first_statement + body.statement_count) }
+    }
+    machine scan_stmt(state: i32, end_state: i32, cursor: i32, limit: i32) {
+        transition cursor < limit {
+            true -> inspect(state, end_state, cursor, limit, self.parser.statements[cursor])
+            _ -> next_state(state + 1, end_state)
+        }
+    }
+    machine inspect(state: i32, end_state: i32, cursor: i32, limit: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::Assignment -> assignment(state, end_state, cursor, limit, self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::LocalData -> local_stmt(state, end_state, cursor, limit, self.parser.local_data_statements[row.item_index])
+            OmegaStatementKind::Call -> call_stmt(state, end_state, cursor, limit, self.parser.call_statements[row.item_index])
+            OmegaStatementKind::Transition -> trans_stmt(state, end_state, cursor, limit, self.parser.transition_statements[row.item_index])
+            OmegaStatementKind::ArmResult -> expr_or_self_call(state, end_state, cursor, limit, row.item_index)
+            OmegaStatementKind::Expression -> expr_or_self_call(state, end_state, cursor, limit, row.item_index)
+            OmegaStatementKind::MatchTest -> pure_expr(state, end_state, cursor, limit, row.item_index)
+            OmegaStatementKind::Discard -> pure_expr(state, end_state, cursor, limit, row.item_index)
+            OmegaStatementKind::MatchOtherwise -> scan_stmt(state, end_state, cursor + 1, limit)
+            OmegaStatementKind::MatchEnd -> scan_stmt(state, end_state, cursor + 1, limit)
+            OmegaStatementKind::ArmJoin -> scan_stmt(state, end_state, cursor + 1, limit)
+            OmegaStatementKind::JoinedResult -> scan_stmt(state, end_state, cursor + 1, limit)
+            OmegaStatementKind::CrashTrap -> scan_stmt(state, end_state, cursor + 1, limit)
+            _ -> fail_state(state, end_state)
+        }
+    }
+    machine assignment(state: i32, end_state: i32, cursor: i32, limit: i32, row: OmegaAssignmentStatementSyntax) {
+        transition (self.pure_value(row.value) == 1) && (self.pre_scan_assign_target(source, state, row.target) == 1) {
+            true -> scan_stmt(state, end_state, cursor + 1, limit)
+            _ -> fail_state(state, end_state)
+        }
+    }
+    machine local_stmt(state: i32, end_state: i32, cursor: i32, limit: i32, row: OmegaLocalDataStatementSyntax) {
+        transition row.has_initial_value {
+            0 -> scan_stmt(state, end_state, cursor + 1, limit)
+            _ -> local_init(state, end_state, cursor, limit, row.initial_value)
+        }
+    }
+    machine local_init(state: i32, end_state: i32, cursor: i32, limit: i32, expr: i32) {
+        transition self.parser.expressions[expr].kind {
+            OmegaExpressionKind::Borrow -> fail_state(state, end_state)
+            _ -> pure_expr(state, end_state, cursor, limit, expr)
+        }
+    }
+    machine pure_expr(state: i32, end_state: i32, cursor: i32, limit: i32, expr: i32) {
+        transition (expr < 0) || (self.pure_value(expr) == 1) {
+            true -> scan_stmt(state, end_state, cursor + 1, limit)
+            _ -> fail_state(state, end_state)
+        }
+    }
+    machine expr_or_self_call(state: i32, end_state: i32, cursor: i32, limit: i32, expr: i32) {
+        transition (expr < 0) || (self.pure_value(expr) == 1) {
+            true -> scan_stmt(state, end_state, cursor + 1, limit)
+            _ -> check_call_expr(state, end_state, cursor, limit, expr, self.parser.expressions[expr])
+        }
+    }
+    machine check_call_expr(state: i32, end_state: i32, cursor: i32, limit: i32, expr: i32, row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Call -> self_call_expr(state, end_state, cursor, limit, self.parser.call_expressions[row.payload0])
+            _ -> fail_state(state, end_state)
+        }
+    }
+    machine self_call_expr(state: i32, end_state: i32, cursor: i32, limit: i32, call: OmegaCallExpressionSyntax) {
+        transition (call.has_receiver == 0) && (call.name_member_count == 0) && (call.machine_argument_count == 0) &&
+            (call.argument_count == self.state_parameter_count(state)) &&
+            (self.resolve_state(source, state, call.target.start, call.target.end) == state) &&
+            (self.pre_self_args(source, state, call.first_argument, call.argument_count) == 1) {
+            true -> scan_stmt(state, end_state, cursor + 1, limit)
+            _ -> fail_state(state, end_state)
+        }
+    }
+    machine call_stmt(state: i32, end_state: i32, cursor: i32, limit: i32, call: OmegaCallStatementSyntax) {
+        let name: OmegaRelativeSpan = self.parser.members[call.target_member];
+        transition (call.owner_type < 0) && (call.name_member_count == 1) && (call.receiver_member_count == 0) &&
+            (call.machine_argument_count == 0) && (call.argument_count == self.state_parameter_count(state)) &&
+            (self.resolve_state(source, state, name.start, name.end) == state) &&
+            (self.pre_self_args(source, state, call.first_argument, call.argument_count) == 1) {
+            true -> scan_stmt(state, end_state, cursor + 1, limit)
+            _ -> fail_state(state, end_state)
+        }
+    }
+    machine trans_stmt(state: i32, end_state: i32, cursor: i32, limit: i32, tr: OmegaTransitionStatementSyntax) {
+        transition (tr.has_subject == 0) || (self.pure_value(tr.subject) == 1) {
+            true -> trans_guard(state, end_state, cursor, limit, tr)
+            _ -> fail_state(state, end_state)
+        }
+    }
+    machine trans_guard(state: i32, end_state: i32, cursor: i32, limit: i32, tr: OmegaTransitionStatementSyntax) {
+        transition tr.guard.kind {
+            OmegaTransitionGuardKind::Predicate -> trans_pred(state, end_state, cursor, limit, tr)
+            _ -> trans_target(state, end_state, cursor, limit, tr)
+        }
+    }
+    machine trans_pred(state: i32, end_state: i32, cursor: i32, limit: i32, tr: OmegaTransitionStatementSyntax) {
+        transition self.pure_value(tr.guard.expression) {
+            1 -> trans_target(state, end_state, cursor, limit, tr)
+            _ -> fail_state(state, end_state)
+        }
+    }
+    machine trans_target(state: i32, end_state: i32, cursor: i32, limit: i32, tr: OmegaTransitionStatementSyntax) {
+        transition tr.target_kind {
+            OmegaTransitionTargetKind::Block{first, end} -> scan_stmt(state, end_state, cursor + 1, limit)
+            OmegaTransitionTargetKind::Terminal -> scan_stmt(state, end_state, cursor + 1, limit)
+            OmegaTransitionTargetKind::Result -> expr_or_self_call(state, end_state, cursor, limit, tr.result_expression)
+            OmegaTransitionTargetKind::Machine -> trans_self(state, end_state, cursor, limit, tr)
+        }
+    }
+    machine trans_self(state: i32, end_state: i32, cursor: i32, limit: i32, tr: OmegaTransitionStatementSyntax) {
+        transition (tr.argument_count == self.state_parameter_count(state)) &&
+            (self.resolve_state(source, state, tr.target.start, tr.target.end) == state) &&
+            (self.pre_self_args(source, state, tr.first_argument, tr.argument_count) == 1) {
+            true -> scan_stmt(state, end_state, cursor + 1, limit)
+            _ -> fail_state(state, end_state)
+        }
+    }
+    machine fail_state(state: i32, end_state: i32) {
+        self.mark_all_mutable_params_full(state);
+        transition true { true -> next_state(state + 1, end_state) }
+    }
+}
+
+machine OmegaScalarCompiler::pre_find_param(@mutable self, source: @[u8], state: i32, name: OmegaRelativeSpan) -> i32 {
+    let first: i32 = self.state_first_parameter(state);
+    transition true { true -> next(first, first + self.state_parameter_count(state)) }
+    machine next(param: i32, limit: i32) {
+        transition param < limit {
+            true -> compare(param, limit, self.parser.machine_parameters[self.parameter_syntax_row(param)].name)
+            _ -> return -1
+        }
+    }
+    machine compare(param: i32, limit: i32, p_name: OmegaRelativeSpan) {
+        transition self.span_equals(source, p_name.start, p_name.end, source[name.start..name.end]) {
+            1 -> return param
+            _ -> next(param + 1, limit)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::pre_self_args(@mutable self, source: @[u8], state: i32, first_arg: i32, count: i32) -> i32 {
+    transition true { true -> next(0, self.state_first_parameter(state)) }
+    machine next(idx: i32, first_p: i32) {
+        transition idx < count {
+            true -> check(idx, first_p, first_p + idx, self.parser.call_arguments[first_arg + idx])
+            _ -> return 1
+        }
+    }
+    machine check(idx: i32, first_p: i32, param: i32, arg: i32) {
+        transition self.pure_value(arg) {
+            1 -> maybe_mut(idx, first_p, param, arg)
+            _ -> return 0
+        }
+    }
+    machine maybe_mut(idx: i32, first_p: i32, param: i32, arg: i32) {
+        transition self.parameter_types[param] >= 500000 {
+            true -> same_param(idx, first_p, param, self.parser.expressions[arg])
+            _ -> next(idx + 1, first_p)
+        }
+    }
+    machine same_param(idx: i32, first_p: i32, param: i32, row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Path -> path_kind(idx, first_p, param, row)
+            _ -> return 0
+        }
+    }
+    machine path_kind(idx: i32, first_p: i32, param: i32, row: OmegaExpressionSyntax) {
+        transition row.path_kind {
+            OmegaPathExpressionKind::Name -> check_name(idx, first_p, param, row)
+            _ -> return 0
+        }
+    }
+    machine check_name(idx: i32, first_p: i32, param: i32, row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 <= 1) &&
+            (self.pre_find_param(source, state, self.parser.members[row.payload0]) == param) {
+            true -> next(idx + 1, first_p)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::pre_scan_assign_target(@mutable self, source: @[u8], state: i32, target: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[target];
+    transition row.kind {
+        OmegaExpressionKind::Indexed -> indexed(self.parser.indexed_expressions[row.payload0])
+        OmegaExpressionKind::Path -> path_kind(row)
+        _ -> return 0
+    }
+    machine indexed(idx: OmegaIndexedExpressionSyntax) {
+        transition self.pure_value(idx.index) {
+            1 -> return self.pre_scan_assign_target(source, state, idx.base)
+            _ -> return 0
+        }
+    }
+    machine path_kind(path: OmegaExpressionSyntax) {
+        transition path.path_kind {
+            OmegaPathExpressionKind::Name -> root(path)
+            OmegaPathExpressionKind::Member -> root(path)
+            _ -> return 0
+        }
+    }
+    machine root(path: OmegaExpressionSyntax) {
+        transition (path.payload1 >= 1) && (path.payload2 == 0) && (path.payload3 <= 1) {
+            true -> lookup(path, self.pre_find_param(source, state, self.parser.members[path.payload0]))
+            _ -> return 0
+        }
+    }
+    machine lookup(path: OmegaExpressionSyntax, param: i32) {
+        transition param < 0 {
+            true -> return 1
+            _ -> param_kind(path, param, self.parameter_types[param])
+        }
+    }
+    machine param_kind(path: OmegaExpressionSyntax, param: i32, kind: i32) {
+        transition (kind >= 500000) && (kind < 504096) && (path.payload1 > 1) {
+            true -> walk(path, param, 1, kind - 400000, 0)
+            _ -> non_mut_record(kind)
+        }
+    }
+    machine non_mut_record(kind: i32) {
+        transition kind < 500000 { true -> return 1 _ -> return 0 }
+    }
+    machine walk(path: OmegaExpressionSyntax, param: i32, offset: i32, kind: i32, acc: i32) {
+        transition offset < path.payload1 {
+            true -> step(path, param, offset, kind, acc)
+            _ -> record_write(param, acc, self.type_size(source, kind))
+        }
+    }
+    machine step(path: OmegaExpressionSyntax, param: i32, offset: i32, kind: i32, acc: i32) {
+        transition (kind >= 100000) && (kind < 104096) && (self.has_known_layout(kind - 100000) == 1) {
+            true -> resolve(path, param, offset, kind - 100000, acc, self.parser.members[path.payload0 + offset])
+            _ -> return 0
+        }
+    }
+    machine resolve(path: OmegaExpressionSyntax, param: i32, offset: i32, decl: i32, acc: i32, name: OmegaRelativeSpan) {
+        let field: i32 = self.resolve_field(source, decl, name.start, name.end);
+        transition field >= 0 {
+            true -> walk(path, param, offset + 1, self.field_types[field], acc + self.field_offsets[field])
+            _ -> return 0
+        }
+    }
+    machine record_write(param: i32, acc: i32, extent: i32) {
+        transition extent > 0 {
+            true -> done(param, acc, extent)
+            _ -> return 0
+        }
+    }
+    machine done(param: i32, acc: i32, extent: i32) {
+        self.union_param_write(param, acc, extent);
+        return 1;
+    }
+}

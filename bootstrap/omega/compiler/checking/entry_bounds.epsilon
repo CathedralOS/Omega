@@ -578,7 +578,8 @@ machine OmegaScalarCompiler::stable_bound_argument(@mutable self, state: i32, ex
             true -> return ((((omega_shared_slice_element(self.parameter_types[slot]) > 0) ||
                 ((self.parameter_types[slot] >= 400000) && (self.parameter_types[slot] < 404096))) &&
                 (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0)) ||
-                (self.parameter_types[slot] / 100000 == 5))
+                ((omega_slice_element(self.parameter_types[slot]) > 0) &&
+                 (self.parameter_types[slot] / 100000 == 5)))
             _ -> return 0
         }
     }

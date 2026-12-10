@@ -18,8 +18,9 @@ machine OmegaScalarCompiler::check_ordinary_call(
         }
     }
     machine contract() {
-        transition self.stable_predicate(caller, self.value_guard.condition) {
-            1 -> obligation(self.value_guard.condition, self.value_guard.truth)
+        transition (self.pure_arguments(first, count) == 1) ||
+            (self.stable_predicate(caller, self.value_guard.condition) == 1) {
+            true -> obligation(self.value_guard.condition, self.value_guard.truth)
             _ -> stable_conjuncts()
         }
     }
