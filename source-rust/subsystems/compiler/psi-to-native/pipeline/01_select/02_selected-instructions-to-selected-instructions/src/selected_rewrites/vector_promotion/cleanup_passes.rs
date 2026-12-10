@@ -2475,13 +2475,18 @@ pub(super) fn eliminate_redundant_extensions(
 
     let copy_in_class = copy_row.operands[0].class;
     let copy_out_class = copy_row.operands[1].class;
+    let protected_foreign_ops = collect_protected_foreign_ops(function);
+    let protected_foreign_inst_ids = collect_protected_foreign_return_transport_inst_ids(function);
 
     let mut changed = false;
     for block in &mut function.blocks {
         let mut local_cb: HashMap<VirtualRegisterId, u8> = HashMap::new();
         let mut local_sb: HashMap<VirtualRegisterId, u8> = HashMap::new();
         for inst in &mut block.instructions {
-            let can_rewrite_to_copy = inst.operands.len() == 2
+            let is_protected_foreign = has_protected_foreign_op(inst, &protected_foreign_ops)
+                || protected_foreign_inst_ids.binary_search(&inst.id).is_ok();
+            let can_rewrite_to_copy = !is_protected_foreign
+                && inst.operands.len() == 2
                 && inst.operands.iter().all(|o| o.fixed_view.is_none())
                 && inst.operands[0].class == copy_in_class
                 && inst.operands[1].class == copy_out_class

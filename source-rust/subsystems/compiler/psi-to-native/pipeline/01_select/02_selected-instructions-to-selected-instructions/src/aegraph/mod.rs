@@ -214,8 +214,13 @@ pub(crate) fn optimize_function_aegraph_with_model(
     propagate_function_vreg_ranges(function, &def_count, &mut entry_ranges);
 
     // Sorted barrier instruction IDs from memory_accesses, boundary_settlements,
-    // and non-entry-live-in virtual registers whose origin anchors an unrelated
-    // instruction (so rewriting a pure region never orphans their origin).
+    // normalized_foreign_calls, and non-entry-live-in virtual registers whose
+    // origin anchors an unrelated instruction (so rewriting a pure region never
+    // orphans their origin).
+    let protected_foreign_ops =
+        crate::selected_rewrites::vector_promotion::cleanup::collect_protected_foreign_ops(
+            function,
+        );
     let mut mem_inst_ids: Vec<SelectedInstructionId> = function
         .memory_accesses
         .iter()
@@ -229,6 +234,11 @@ pub(crate) fn optimize_function_aegraph_with_model(
             mem_inst_ids.push(anchor);
         }
     }
+    mem_inst_ids.extend(
+        crate::selected_rewrites::vector_promotion::cleanup::collect_protected_foreign_return_transport_inst_ids(
+            function,
+        ),
+    );
     mem_inst_ids.sort_unstable();
     mem_inst_ids.dedup();
 
@@ -276,6 +286,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &is_gpr64,
                 &is_vec128,
                 &mem_inst_ids,
+                &protected_foreign_ops,
                 &emit_rows,
             ) {
                 new_block_insts.push(function.blocks[block_idx].instructions[i].clone());
@@ -298,6 +309,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                     &is_gpr64,
                     &is_vec128,
                     &mem_inst_ids,
+                    &protected_foreign_ops,
                     &emit_rows,
                 )
             {
@@ -806,6 +818,7 @@ fn is_pure_aegraph_inst(
     is_gpr64: &[bool],
     is_vec128: &[bool],
     mem_inst_ids: &[SelectedInstructionId],
+    protected_foreign_ops: &[semantic_vocabulary::OperationId],
     emit_rows: &EmitRows<'_>,
 ) -> bool {
     let is_select = matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. });
@@ -813,6 +826,10 @@ fn is_pure_aegraph_inst(
         || !inst.implicit_defs.is_empty()
         || !inst.provenance.edges.is_empty()
         || mem_inst_ids.binary_search(&inst.id).is_ok()
+        || crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(
+            inst,
+            protected_foreign_ops,
+        )
     {
         return false;
     }
@@ -2089,7 +2106,12 @@ impl<'env> EmitRows<'env> {
                 self.ext_row
             }
             ENode::AndMask(_, w) => {
-                if !(1..=63).contains(&w) {
+                let max_width = match self.arch {
+                    Architecture::Aarch64 => 63,
+                    Architecture::X86_64 => 31,
+                    Architecture::Wasm32 | Architecture::Wasm64 => return false,
+                };
+                if !(1..=max_width).contains(&w) {
                     return false;
                 }
                 self.ext_row

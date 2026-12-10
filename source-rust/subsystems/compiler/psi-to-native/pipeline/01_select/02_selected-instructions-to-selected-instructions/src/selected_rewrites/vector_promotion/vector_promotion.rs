@@ -2944,7 +2944,7 @@ mod address_mode_fold;
 mod block_promotion;
 mod block_state;
 mod ccmp;
-mod cleanup;
+pub(crate) mod cleanup;
 mod cleanup_passes;
 mod external_coalescing;
 mod flag_reuse;
