@@ -1,0 +1,1128 @@
+// Live CLI handler for `omega source format [--check] [--] <path>...`.
+// Mirrors `source-rust/subsystems/source/format/format.rs` (`format_paths` /
+// `format_file` / `collect_omg_files`) and `source-rust/application/src/main.rs`
+// (`Invocation::FormatSource`) 1:1 over flat reusable arenas.
+
+use {omega_source}/format/rules.omg as srules;
+use {omega_source}/format/stream.omg as sstrm;
+use {omega_source}/format/scan.omg as sscan;
+use {omega_source}/format/printer.omg as spr;
+use {omega_source}/format/format.omg as sfmt;
+use cli/command_spec.omg as cli_spec;
+use cli/standalone.omg as cli;
+use cli/live_runner_helpers.omg as lr_hlp;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use {system}/stderr.omg as stderr_svc;
+
+const FMT_PATH_BUF_CAP: u64 = 65536;
+const FMT_MAX_FILES: u64 = 1024;
+const FMT_DIR_BUF_CAP: u64 = 16384;
+const FMT_MAX_DIRS: u64 = 128;
+
+const CLI_FMT_SRC_CAP: u64 = 65536;
+const CLI_FMT_OUT_CAP: u64 = 81920;
+
+data FormatFileList {
+    path_buf: [u8; 65536];
+    path_used: u64;
+    starts: [u32; 1024];
+    lens: [u16; 1024];
+    count: u64;
+    dir_buf: [u8; 16384];
+    dir_used: u64;
+    dir_starts: [u32; 128];
+    dir_lens: [u16; 128];
+    dir_sp: u64;
+    overflow: bool;
+}
+
+data CliFormatScratch {
+    tokens: [|sstrm|::CodeToken; 8192];
+    comments: [|sstrm|::Comment; 1024];
+    delim_match: [u32; 8192];
+    generic_close: [u32; 8192];
+    delim_stack: [u32; 512];
+    scratch: [|sscan|::ListItem; 1024];
+    frames: [|spr|::PrintFrame; 1024];
+    verify_tokens: [|sstrm|::CodeToken; 8192];
+    verify_comments: [|sstrm|::Comment; 1024];
+    src_buf: [u8; 65536];
+    out_buf: [u8; 81920];
+}
+
+machine report_path_err(
+    path: @[u8],
+    msg: @[u8]
+)
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    |stderr_svc|::ErrorConsole::write(path);
+    |stderr_svc|::ErrorConsole::write(": ");
+    |stderr_svc|::ErrorConsole::write_line(msg);
+}
+
+machine reset_file_list(
+    list: @mutable FormatFileList
+)
+    terminates?
+{
+    list.path_used = 0;
+    list.count = 0;
+    list.dir_used = 0;
+    list.dir_sp = 0;
+    list.overflow = false;
+}
+
+machine copy_bytes_at(
+    dst: @mutable [u8],
+    base: u64,
+    src: @[u8]
+)
+    requires base <= dst.length, src.length <= dst.length - base
+    terminates?
+{
+    walk(dst, base, src, 0);
+    machine walk(
+        dst: @mutable [u8],
+        base: u64,
+        src: @[u8],
+        i: u64
+    )
+        requires base <= dst.length, src.length <= dst.length - base
+        terminates?
+    {
+        transition i < src.length {
+            true -> step(dst, base, src, i),
+            _ -> {
+            }
+        }
+    }
+    machine step(
+        dst: @mutable [u8],
+        base: u64,
+        src: @[u8],
+        i: u64
+    )
+        requires base <= dst.length, src.length <= dst.length - base, i < src.length
+        terminates?
+    {
+        dst[base + i] = src[i];
+        transition {
+            _ -> walk(dst, base, src, i + 1)
+        }
+    }
+}
+
+machine push_file_path(
+    list: @mutable FormatFileList,
+    path: @[u8]
+) -> bool
+    terminates?
+{
+    let cnt: u64 = list.count;
+    let used: u64 = list.path_used;
+    transition cnt < FMT_MAX_FILES && path.length <= 65535 && used <= FMT_PATH_BUF_CAP && path.length <= FMT_PATH_BUF_CAP - used {
+        true -> wr(list, cnt, used, path),
+        _ -> {
+            list.overflow = true;
+            false
+        }
+    }
+    machine wr(
+        list: @mutable FormatFileList,
+        cnt: u64,
+        used: u64,
+        path: @[u8]
+    ) -> bool
+        requires cnt < FMT_MAX_FILES, path.length <= 65535, used <= FMT_PATH_BUF_CAP, path.length <= FMT_PATH_BUF_CAP - used
+        terminates?
+    {
+        copy_bytes_at(@mutable list.path_buf[..], used, path);
+        list.starts[cnt] = used as u32;
+        list.lens[cnt] = path.length as u16;
+        list.path_used = used + path.length;
+        list.count = cnt + 1;
+        true
+    }
+}
+
+machine push_dir_path(
+    list: @mutable FormatFileList,
+    path: @[u8]
+) -> bool
+    terminates?
+{
+    let sp: u64 = list.dir_sp;
+    let used: u64 = list.dir_used;
+    transition sp < FMT_MAX_DIRS && path.length <= 65535 && used <= FMT_DIR_BUF_CAP && path.length <= FMT_DIR_BUF_CAP - used {
+        true -> wr(list, sp, used, path),
+        _ -> {
+            list.overflow = true;
+            false
+        }
+    }
+    machine wr(
+        list: @mutable FormatFileList,
+        sp: u64,
+        used: u64,
+        path: @[u8]
+    ) -> bool
+        requires sp < FMT_MAX_DIRS, path.length <= 65535, used <= FMT_DIR_BUF_CAP, path.length <= FMT_DIR_BUF_CAP - used
+        terminates?
+    {
+        copy_bytes_at(@mutable list.dir_buf[..], used, path);
+        list.dir_starts[sp] = used as u32;
+        list.dir_lens[sp] = path.length as u16;
+        list.dir_used = used + path.length;
+        list.dir_sp = sp + 1;
+        true
+    }
+}
+
+machine is_dot_or_dotdot(
+    name: @[u8]
+) -> bool
+    terminates?
+{
+    transition {
+        name.length == 1 && name[0] == 46 -> true,
+        name.length == 2 && name[0] == 46 && name[1] == 46 -> true,
+        _ -> false
+    }
+}
+
+machine is_skipped_dir_name(
+    name: @[u8]
+) -> bool
+    terminates?
+{
+    let s_git: [u8; 4] = ".git";
+    let s_tgt: [u8; 6] = "target";
+    let s_bld: [u8; 5] = "build";
+    let s_agt: [u8; 7] = ".agents";
+    is_dot_or_dotdot(name) || |lr_hlp|::slice_eq(name, @s_git[..]) || |lr_hlp|::slice_eq(name, @s_tgt[..]) || |lr_hlp|::slice_eq(name, @s_bld[..])
+        || |lr_hlp|::slice_eq(name, @s_agt[..])
+}
+
+machine ends_with_omg(
+    name: @[u8]
+) -> bool
+    terminates?
+{
+    transition name.length >= 4 {
+        true -> chk(name, name.length - 4),
+        _ -> false
+    }
+    machine chk(
+        name: @[u8],
+        s: u64
+    ) -> bool
+        requires name.length >= 4, s == name.length - 4
+        terminates?
+    {
+        name[s] == 46 && name[s + 1] == 111 && name[s + 2] == 109 && name[s + 3] == 103
+    }
+}
+
+machine cmp_paths_lex(
+    buf: @[u8],
+    s1: u64,
+    l1: u64,
+    s2: u64,
+    l2: u64
+) -> i32
+    requires s1 <= buf.length, l1 <= buf.length - s1, s2 <= buf.length, l2 <= buf.length - s2
+    terminates?
+{
+    let min_l: u64 = match l1 < l2 {
+        true -> l1,
+        _ -> l2
+    };
+    walk(buf, s1, l1, s2, l2, min_l, 0)
+    machine walk(
+        buf: @[u8],
+        s1: u64,
+        l1: u64,
+        s2: u64,
+        l2: u64,
+        min_l: u64,
+        i: u64
+    ) -> i32
+        requires s1 <= buf.length, l1 <= buf.length - s1, s2 <= buf.length, l2 <= buf.length - s2, min_l <= l1, min_l <= l2
+        terminates?
+    {
+        transition i < min_l {
+            true -> step(buf, s1, l1, s2, l2, min_l, i),
+            _ ->
+                match {
+                    l1 < l2 -> -1,
+                    l1 > l2 -> 1,
+                    _ -> 0
+                }
+        }
+    }
+    machine step(
+        buf: @[u8],
+        s1: u64,
+        l1: u64,
+        s2: u64,
+        l2: u64,
+        min_l: u64,
+        i: u64
+    ) -> i32
+        requires s1 <= buf.length, l1 <= buf.length - s1, s2 <= buf.length, l2 <= buf.length - s2, min_l <= l1, min_l <= l2, i < min_l
+        terminates?
+    {
+        let a: u8 = buf[s1 + i];
+        let b: u8 = buf[s2 + i];
+        transition {
+            a < b -> -1,
+            a > b -> 1,
+            _ -> walk(buf, s1, l1, s2, l2, min_l, i + 1)
+        }
+    }
+}
+
+machine sort_and_dedup_files(
+    list: @mutable FormatFileList
+)
+    terminates?
+{
+    let n: u64 = match list.count <= FMT_MAX_FILES {
+        true -> list.count,
+        _ -> FMT_MAX_FILES
+    };
+    sort_outer(list, n, 1);
+    let unique: u64 = dedup(list, n);
+    list.count = unique;
+
+    machine sort_outer(
+        list: @mutable FormatFileList,
+        n: u64,
+        i: u64
+    )
+        requires n <= FMT_MAX_FILES
+        terminates?
+    {
+        transition i < n {
+            true -> insert_one(list, n, i),
+            _ -> {
+            }
+        }
+    }
+    machine insert_one(
+        list: @mutable FormatFileList,
+        n: u64,
+        i: u64
+    )
+        requires n <= FMT_MAX_FILES, i < n
+        terminates?
+    {
+        let ks: u32 = list.starts[i];
+        let kl: u16 = list.lens[i];
+        shift_back(list, i, ks, kl);
+        transition {
+            _ -> sort_outer(list, n, i + 1)
+        }
+    }
+    machine shift_back(
+        list: @mutable FormatFileList,
+        j: u64,
+        ks: u32,
+        kl: u16
+    )
+        requires j < FMT_MAX_FILES
+        terminates?
+    {
+        transition j > 0 {
+            true -> check_prev(list, j, ks, kl),
+            _ -> {
+                list.starts[0] = ks;
+                list.lens[0] = kl;
+            }
+        }
+    }
+    machine check_prev(
+        list: @mutable FormatFileList,
+        j: u64,
+        ks: u32,
+        kl: u16
+    )
+        requires j > 0, j < FMT_MAX_FILES
+        terminates?
+    {
+        let ps: u64 = list.starts[j - 1] as u64;
+        let pl: u64 = list.lens[j - 1] as u64;
+        let ksu: u64 = ks as u64;
+        let klu: u64 = kl as u64;
+        let gt: bool = ps <= FMT_PATH_BUF_CAP && pl <= FMT_PATH_BUF_CAP - ps && ksu <= FMT_PATH_BUF_CAP && klu <= FMT_PATH_BUF_CAP - ksu && cmp_paths_lex(
+            @list.path_buf[..],
+            ps,
+            pl,
+            ksu,
+            klu
+        ) > 0;
+        transition gt {
+            true -> {
+                list.starts[j] = list.starts[j - 1];
+                list.lens[j] = list.lens[j - 1];
+                shift_back(list, j - 1, ks, kl)
+            },
+            _ -> {
+                list.starts[j] = ks;
+                list.lens[j] = kl;
+            }
+        }
+    }
+    machine dedup(
+        list: @mutable FormatFileList,
+        n: u64
+    ) -> u64
+        requires n <= FMT_MAX_FILES
+        terminates?
+    {
+        transition n <= 1 {
+            true -> n,
+            _ -> walk_d(list, n, 1, 1)
+        }
+    }
+    machine walk_d(
+        list: @mutable FormatFileList,
+        n: u64,
+        i: u64,
+        w: u64
+    ) -> u64
+        requires n <= FMT_MAX_FILES, w > 0, w <= i, w <= n
+        terminates?
+    {
+        transition i < n {
+            true -> step_d(list, n, i, w),
+            _ -> w
+        }
+    }
+    machine step_d(
+        list: @mutable FormatFileList,
+        n: u64,
+        i: u64,
+        w: u64
+    ) -> u64
+        requires n <= FMT_MAX_FILES, i < n, w > 0, w <= i
+        terminates?
+    {
+        let ps: u64 = list.starts[w - 1] as u64;
+        let pl: u64 = list.lens[w - 1] as u64;
+        let cs: u64 = list.starts[i] as u64;
+        let cl: u64 = list.lens[i] as u64;
+        let same: bool = ps <= FMT_PATH_BUF_CAP && pl <= FMT_PATH_BUF_CAP - ps && cs <= FMT_PATH_BUF_CAP && cl <= FMT_PATH_BUF_CAP - cs && cmp_paths_lex(
+            @list.path_buf[..],
+            ps,
+            pl,
+            cs,
+            cl
+        ) == 0;
+        transition same {
+            true -> walk_d(list, n, i + 1, w),
+            _ -> {
+                list.starts[w] = list.starts[i];
+                list.lens[w] = list.lens[i];
+                walk_d(list, n, i + 1, w + 1)
+            }
+        }
+    }
+}
+
+machine drain_dir_stack(
+    list: @mutable FormatFileList
+) -> bool
+    blocks?
+    reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    terminates?
+{
+    let sp: u64 = list.dir_sp;
+    transition sp > 0 && sp <= FMT_MAX_DIRS {
+        true -> blocks? pop_one(list, sp - 1),
+        _ -> true
+    }
+
+    machine pop_one(
+        list: @mutable FormatFileList,
+        idx: u64
+    ) -> bool
+        requires idx < FMT_MAX_DIRS
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        let ds: u64 = list.dir_starts[idx] as u64;
+        let dl: u64 = list.dir_lens[idx] as u64;
+        list.dir_sp = idx;
+        transition ds <= FMT_DIR_BUF_CAP && dl <= FMT_DIR_BUF_CAP - ds && dl <= 1024 {
+            true -> blocks? copy_and_walk(list, ds, dl),
+            _ -> false
+        }
+    }
+
+    machine copy_and_walk(
+        list: @mutable FormatFileList,
+        ds: u64,
+        dl: u64
+    ) -> bool
+        requires ds <= FMT_DIR_BUF_CAP, dl <= FMT_DIR_BUF_CAP - ds, dl <= 1024
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        mutable cur_dir: [u8; 1024];
+        copy_bytes_at(@mutable cur_dir[..], 0, @list.dir_buf[ds..ds + dl]);
+        list.dir_used = ds;
+        let ok: bool = blocks? scan_one_dir(@cur_dir[0..dl], list);
+        transition ok {
+            true -> blocks? drain_dir_stack(list),
+            _ -> false
+        }
+    }
+
+    machine scan_one_dir(
+        dir_path: @[u8],
+        list: @mutable FormatFileList
+    ) -> bool
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        transition |bytes|::no_nul(dir_path) {
+            true -> blocks? open_and_read(dir_path, list),
+            _ -> {
+                report_path_err(dir_path, "path contains NUL");
+                false
+            }
+        }
+    }
+
+    machine open_and_read(
+        dir_path: @[u8],
+        list: @mutable FormatFileList
+    ) -> bool
+        requires |bytes|::no_nul(dir_path)
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        let opened: |fs|::OpenDirResult = blocks? |fs|::Filesystem::open_dir(dir_path as + |fshost|::Path);
+        transition opened {
+            |fs|::OpenDirResult::Ok { directory } -> blocks? read_entries(dir_path, directory, list),
+            _ -> {
+                report_path_err(dir_path, "cannot read directory");
+                false
+            }
+        }
+    }
+
+    machine read_entries(
+        dir_path: @[u8],
+        dir_h: |fs|::ReadDir,
+        list: @mutable FormatFileList
+    ) -> bool
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        mutable d: |fs|::ReadDir = dir_h;
+        let ok: bool = blocks? loop_entries(dir_path, @mutable d, list);
+        let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close_dir(d);
+        ok
+    }
+
+    machine loop_entries(
+        dir_path: @[u8],
+        d: @mutable |fs|::ReadDir,
+        list: @mutable FormatFileList
+    ) -> bool
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        let er: |fs|::DirEntryResult = blocks? |fs|::Filesystem::read_dir_next(d);
+        transition er {
+            |fs|::DirEntryResult::End -> true,
+            |fs|::DirEntryResult::Ok { entry } -> {
+                let ok: bool = blocks? handle_entry(dir_path, entry, list);
+                transition ok {
+                    true -> blocks? loop_entries(dir_path, d, list),
+                    _ -> false
+                }
+            },
+            _ -> {
+                report_path_err(dir_path, "cannot enumerate directory entry");
+                false
+            }
+        }
+    }
+
+    machine handle_entry(
+        dir_path: @[u8],
+        entry: |fs|::DirEntry,
+        list: @mutable FormatFileList
+    ) -> bool
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemMetadataQuery
+        terminates?
+    {
+        let nlen: u64 = entry.name_len;
+        let nm: [u8; 765] = entry.name;
+        let ok: bool = match nlen > 0 && nlen <= 765 {
+            true -> blocks? process_named(dir_path, @nm[0..nlen], list),
+            _ -> true
+        };
+        ok
+    }
+
+    machine process_named(
+        dir_path: @[u8],
+        name: @[u8],
+        list: @mutable FormatFileList
+    ) -> bool
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemMetadataQuery
+        terminates?
+    {
+        let ok: bool = match is_dot_or_dotdot(name) {
+            true -> true,
+            _ -> blocks? join_and_stat(dir_path, name, list)
+        };
+        ok
+    }
+
+    machine join_and_stat(
+        dir_path: @[u8],
+        name: @[u8],
+        list: @mutable FormatFileList
+    ) -> bool
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemMetadataQuery
+        terminates?
+    {
+        mutable joined: [u8; 1024];
+        let jlen: u64 = |lr_hlp|::join_dir_file(dir_path, name, @mutable joined[..]);
+        let ok: bool = match jlen > 0 && jlen <= 1024 {
+            true -> blocks? stat_entry(@joined[0..jlen], name, list),
+            _ -> {
+                report_path_err(dir_path, "entry path exceeds 1024 bytes");
+                false
+            }
+        };
+        ok
+    }
+
+    machine stat_entry(
+        full_path: @[u8],
+        name: @[u8],
+        list: @mutable FormatFileList
+    ) -> bool
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemMetadataQuery
+        terminates?
+    {
+        let ok: bool = match |bytes|::no_nul(full_path) {
+            true -> blocks? do_stat(full_path, name, list),
+            _ -> true
+        };
+        ok
+    }
+
+    machine do_stat(
+        full_path: @[u8],
+        name: @[u8],
+        list: @mutable FormatFileList
+    ) -> bool
+        requires |bytes|::no_nul(full_path)
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemMetadataQuery
+        terminates?
+    {
+        let mr: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path(full_path as + |fshost|::Path);
+        let ok: bool = match mr {
+            |fs|::MetadataResult::Ok { meta } -> classify(full_path, name, meta, list),
+            _ -> {
+                report_path_err(full_path, "cannot query metadata");
+                false
+            }
+        };
+        ok
+    }
+
+    machine classify(
+        full_path: @[u8],
+        name: @[u8],
+        meta: |fs|::Metadata,
+        list: @mutable FormatFileList
+    ) -> bool
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        let is_dir: bool = |fs|::metadata_is_dir(@meta);
+        let is_file: bool = |fs|::metadata_is_file(@meta);
+        transition {
+            is_dir && is_skipped_dir_name(name) -> true,
+            is_dir -> {
+                let pushed: bool = push_dir_path(list, full_path);
+                transition pushed {
+                    true -> true,
+                    _ -> {
+                        report_path_err(full_path, "directory traversal capacity exceeded");
+                        false
+                    }
+                }
+            },
+            is_file && ends_with_omg(name) -> {
+                let pushed: bool = push_file_path(list, full_path);
+                transition pushed {
+                    true -> true,
+                    _ -> {
+                        report_path_err(full_path, "file list capacity exceeded");
+                        false
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine collect_cli_path(
+    path: @[u8],
+    list: @mutable FormatFileList
+) -> bool
+    blocks?
+    reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        true -> blocks? stat_root(path, list),
+        _ -> {
+            report_path_err(path, "path contains NUL");
+            false
+        }
+    }
+    machine stat_root(
+        path: @[u8],
+        list: @mutable FormatFileList
+    ) -> bool
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        let mr: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path(path as + |fshost|::Path);
+        transition mr {
+            |fs|::MetadataResult::Ok { meta } -> blocks? handle_root(path, meta, list),
+            _ -> {
+                report_path_err(path, "cannot access path");
+                false
+            }
+        }
+    }
+    machine handle_root(
+        path: @[u8],
+        meta: |fs|::Metadata,
+        list: @mutable FormatFileList
+    ) -> bool
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        let is_file: bool = |fs|::metadata_is_file(@meta);
+        let is_dir: bool = |fs|::metadata_is_dir(@meta);
+        transition {
+            is_file -> {
+                let ok: bool = push_file_path(list, path);
+                transition ok {
+                    true -> true,
+                    _ -> {
+                        report_path_err(path, "file list capacity exceeded");
+                        false
+                    }
+                }
+            },
+            is_dir -> {
+                let ok: bool = push_dir_path(list, path);
+                transition ok {
+                    true -> blocks? drain_dir_stack(list),
+                    _ -> {
+                        report_path_err(path, "directory traversal capacity exceeded");
+                        false
+                    }
+                }
+            },
+            _ -> {
+                report_path_err(path, "not a regular file or directory");
+                false
+            }
+        }
+    }
+}
+
+machine collect_all_paths(
+    av: @|cli_spec|::CliArgv,
+    mask: u32,
+    list: @mutable FormatFileList
+) -> bool
+    blocks?
+    reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    terminates?
+{
+    blocks? walk(av, mask, 0, list)
+    machine walk(
+        av: @|cli_spec|::CliArgv,
+        mask: u32,
+        i: u64,
+        list: @mutable FormatFileList
+    ) -> bool
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        transition i < av.argc && i < 32 {
+            true -> blocks? step(av, mask, i, list),
+            _ -> true
+        }
+    }
+    machine step(
+        av: @|cli_spec|::CliArgv,
+        mask: u32,
+        i: u64,
+        list: @mutable FormatFileList
+    ) -> bool
+        requires i < 32
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        let bit: u32 = 1u32 << (i as u32);
+        transition (mask & bit) != 0 {
+            true -> blocks? take_arg(av, mask, i, list),
+            _ -> blocks? walk(av, mask, i + 1, list)
+        }
+    }
+    machine take_arg(
+        av: @|cli_spec|::CliArgv,
+        mask: u32,
+        i: u64,
+        list: @mutable FormatFileList
+    ) -> bool
+        requires i < 32
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        let s: u64 = av.arg_start[i] as u64;
+        let l: u64 = av.arg_len[i] as u64;
+        transition s <= 2048 && l <= 2048 - s {
+            true -> {
+                let ok: bool = blocks? collect_cli_path(@av.buf[s..s + l], list);
+                transition ok {
+                    true -> blocks? walk(av, mask, i + 1, list),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine report_fmt_err(
+    path: @[u8],
+    code: u8
+)
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    match code {
+        |sfmt|::FMT_ERR_UTF8 -> report_path_err(path, "invalid UTF-8"),
+        |sfmt|::FMT_ERR_LEX -> report_path_err(path, "lexical error"),
+        |sfmt|::FMT_ERR_TOKEN_CAP -> report_path_err(path, "file exceeds 8192-token formatter capacity"),
+        |sfmt|::FMT_ERR_COMMENT_CAP -> report_path_err(path, "file exceeds 1024-comment formatter capacity"),
+        |sfmt|::FMT_ERR_OUT_CAP -> report_path_err(path, "formatted output exceeds 80 KiB buffer"),
+        |sfmt|::FMT_ERR_VERIFY -> report_path_err(path, "internal formatter verification failed"),
+        _ -> report_path_err(path, "formatting failed")
+    }
+}
+
+machine format_one_file(
+    path: @[u8],
+    check: bool,
+    scratch: @mutable CliFormatScratch,
+    any_changed: @mutable bool
+) -> bool
+    blocks?
+    reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        true -> blocks? check_size(path, check, scratch, any_changed),
+        _ -> {
+            report_path_err(path, "path contains NUL");
+            false
+        }
+    }
+
+    machine check_size(
+        path: @[u8],
+        check: bool,
+        scratch: @mutable CliFormatScratch,
+        any_changed: @mutable bool
+    ) -> bool
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let mr: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path(path as + |fshost|::Path);
+        transition mr {
+            |fs|::MetadataResult::Ok { meta } -> blocks? check_len(path, meta.length, check, scratch, any_changed),
+            _ -> {
+                report_path_err(path, "cannot query file metadata");
+                false
+            }
+        }
+    }
+
+    machine check_len(
+        path: @[u8],
+        file_len: i64,
+        check: bool,
+        scratch: @mutable CliFormatScratch,
+        any_changed: @mutable bool
+    ) -> bool
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        transition file_len < 0 || file_len > 65536 {
+            true -> {
+                report_path_err(path, "file exceeds 64 KiB formatter buffer");
+                false
+            },
+            _ -> blocks? read_and_fmt(path, check, scratch, any_changed)
+        }
+    }
+
+    machine read_and_fmt(
+        path: @[u8],
+        check: bool,
+        scratch: @mutable CliFormatScratch,
+        any_changed: @mutable bool
+    ) -> bool
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable scratch.src_buf[..], CLI_FMT_SRC_CAP);
+        transition io_res {
+            |fs|::IoResult::Ok { count } -> blocks? run_fmt(path, count, check, scratch, any_changed),
+            _ -> {
+                report_path_err(path, "cannot read source file");
+                false
+            }
+        }
+    }
+
+    machine run_fmt(
+        path: @[u8],
+        count: u64,
+        check: bool,
+        scratch: @mutable CliFormatScratch,
+        any_changed: @mutable bool
+    ) -> bool
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        transition count <= CLI_FMT_SRC_CAP {
+            true -> blocks? do_fmt(path, count, check, scratch, any_changed),
+            _ -> {
+                report_path_err(path, "file exceeds 64 KiB formatter buffer");
+                false
+            }
+        }
+    }
+
+    machine do_fmt(
+        path: @[u8],
+        count: u64,
+        check: bool,
+        scratch: @mutable CliFormatScratch,
+        any_changed: @mutable bool
+    ) -> bool
+        requires |bytes|::no_nul(path), count <= CLI_FMT_SRC_CAP
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let res: |sfmt|::FormatResult = |sfmt|::format_text_slices(
+            @scratch.src_buf[0..count],
+            |srules|::default_rules(),
+            @mutable scratch.tokens[..],
+            @mutable scratch.comments[..],
+            @mutable scratch.delim_match[..],
+            @mutable scratch.generic_close[..],
+            @mutable scratch.delim_stack[..],
+            @mutable scratch.scratch[..],
+            @mutable scratch.frames[..],
+            @mutable scratch.verify_tokens[..],
+            @mutable scratch.verify_comments[..],
+            @mutable scratch.out_buf[..]
+        );
+        transition {
+            !res.ok -> {
+                report_fmt_err(path, res.err_code);
+                false
+            },
+            !res.changed -> true,
+            check -> {
+                |stderr_svc|::ErrorConsole::write("needs formatting: ");
+                |stderr_svc|::ErrorConsole::write_line(path);
+                $any_changed = true;
+                true
+            },
+            res.out_len <= CLI_FMT_OUT_CAP -> blocks? write_out(path, @scratch.out_buf[0..res.out_len]),
+            _ -> {
+                report_path_err(path, "formatted output exceeds 80 KiB buffer");
+                false
+            }
+        }
+    }
+
+    machine write_out(
+        path: @[u8],
+        data: @[u8]
+    ) -> bool
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let wr: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(path as + |fshost|::Path, data);
+        transition wr {
+            |fs|::UnitResult::Ok -> true,
+            _ -> {
+                report_path_err(path, "cannot write formatted file");
+                false
+            }
+        }
+    }
+}
+
+machine format_collected_files(
+    list: @FormatFileList,
+    check: bool
+) -> i32
+    blocks?
+    reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    mutable scratch: CliFormatScratch;
+    mutable any_changed: bool = false;
+    let n: u64 = match list.count <= FMT_MAX_FILES {
+        true -> list.count,
+        _ -> FMT_MAX_FILES
+    };
+    let ok: bool = blocks? walk(list, n, 0, check, @mutable scratch, @mutable any_changed);
+    transition {
+        !ok -> 1,
+        check && any_changed -> 1,
+        _ -> 0
+    }
+
+    machine walk(
+        list: @FormatFileList,
+        n: u64,
+        i: u64,
+        check: bool,
+        scratch: @mutable CliFormatScratch,
+        any_changed: @mutable bool
+    ) -> bool
+        requires n <= FMT_MAX_FILES
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        transition i < n {
+            true -> blocks? step(list, n, i, check, scratch, any_changed),
+            _ -> true
+        }
+    }
+
+    machine step(
+        list: @FormatFileList,
+        n: u64,
+        i: u64,
+        check: bool,
+        scratch: @mutable CliFormatScratch,
+        any_changed: @mutable bool
+    ) -> bool
+        requires n <= FMT_MAX_FILES, i < n
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let s: u64 = list.starts[i] as u64;
+        let l: u64 = list.lens[i] as u64;
+        transition s <= FMT_PATH_BUF_CAP && l <= FMT_PATH_BUF_CAP - s {
+            true -> {
+                let ok: bool = blocks? format_one_file(@list.path_buf[s..s + l], check, scratch, any_changed);
+                transition ok {
+                    true -> blocks? walk(list, n, i + 1, check, scratch, any_changed),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine os_handle_source_format(
+    av: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan
+) -> i32
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    terminates?
+{
+    transition plan.source_format_help {
+        true -> {
+            |console|::Console::write_line("usage: omega source format [--check] [--] <path>...");
+            0
+        },
+        _ -> blocks? run_paths(av, plan)
+    }
+
+    machine run_paths(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan
+    ) -> i32
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        mutable list: FormatFileList;
+        reset_file_list(@mutable list);
+        let collected: bool = blocks? collect_all_paths(av, plan.source_format_paths_mask, @mutable list);
+        transition !collected {
+            true -> 1,
+            _ -> {
+                sort_and_dedup_files(@mutable list);
+                blocks? format_collected_files(@list, plan.source_format_check)
+            }
+        }
+    }
+}
