@@ -2,12 +2,14 @@
 """Compile the Epsilon evaluator with the deployed-input budget using seed-built Linux stages."""
 import argparse
 import json
+from itertools import chain
 from pathlib import Path
 import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from compiled import ROOT, delta_request, execute, gamma_program, pack, produce
+from conformance.vectors import epsilon_literal_index_cases
 from independent.construct import digest
 from independent.epsilon.wide_output import replace_member
 from interpreted.delta.interpreter import checked_evaluator, evaluator_deployment_cases
@@ -48,7 +50,9 @@ def main():
               "evaluator_sha256": digest(stock.read_bytes()), "deployed_evaluator_sha256": digest(wide.read_bytes())}
     if args.deployment_controls:
         controls = []
-        for label, envelope, expected in evaluator_deployment_cases(closure, args.deployment_controls):
+        cases = chain(evaluator_deployment_cases(closure, args.deployment_controls),
+                      epsilon_literal_index_cases(closure, 586))
+        for label, envelope, expected in cases:
             if len(envelope) > int(limits[0]):
                 raise ValueError(f"{label}: request exceeds the selected deployment input budget")
             baseline = (253, b"") if len(envelope) > 8388608 else expected

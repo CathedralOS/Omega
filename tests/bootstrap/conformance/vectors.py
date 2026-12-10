@@ -124,7 +124,24 @@ def epsilon_input_view_observations(closure):
         yield name, epsilon_request(closure, source, stdin), (0, expected)
 
 
+def epsilon_literal_index_cases(closure, repetitions):
+    """Check an odd-sized decoded subview across chunk boundaries against independent stdin."""
+    template = (EPSILON_FIXTURES / "literal_index.epsilon").read_bytes()
+    escaped = br'A\xff\x00\"\\\nZ' * repetitions + b"end"
+    content = b'A\xff\x00"\\\nZ' * repetitions + b"end"
+    source = template.replace(b"@PAYLOAD@", escaped)
+    admitted = (0, struct.pack("<Bi", 0, 42))
+    refused = (0, struct.pack("<Bi", 0, 3))
+    yield "decoded literal equals stdin", epsilon_request(closure, source, content), admitted
+    for index in (0, len(content) // 2, len(content) - 1):
+        changed = bytearray(content)
+        changed[index] ^= 1
+        yield f"decoded literal differs at {index}", epsilon_request(closure, source, changed), refused
+    yield "decoded literal differs in length", epsilon_request(closure, source, content[:-1]), refused
+
+
 def epsilon_syntax_controls(closure):
+    yield from epsilon_literal_index_cases(closure, 4)
     for name, view, receiver in [
         ("retired & in view type", b"&[u8]", b"@mutable self"),
         ("retired &mut receiver", b"@[u8]", b"&mut self"),

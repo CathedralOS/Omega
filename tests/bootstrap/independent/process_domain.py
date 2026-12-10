@@ -66,18 +66,20 @@ def main():
     (work / 'constructor.epsilon').write_bytes(driver)
     (work / 'deployment.input').write_bytes(approved)
     (work / 'other.input').write_bytes(other)
+    changed = approved[:-1] + bytes([approved[-1] ^ 1])
+    (work / 'changed-last-byte.input').write_bytes(changed)
     if not (args.constructor or args.evaluator):
         return
     if args.evaluator:
         evaluator = pack('bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources', work / 'evaluator.delta')
-    for name, wire in [('deployment', approved), ('other', other)]:
+    for name, wire in [('deployment', approved), ('other', other), ('changed-last-byte', changed)]:
         request = epsilon_request(evaluator, driver, wire) if args.evaluator else wire
         runner = args.evaluator or args.constructor
         code, observed = execute(runner.resolve(), request, args.seconds)
         (work / f'{name}.out').write_bytes(observed)
         if code:
             raise SystemExit(f'{name}: constructor exited {code}')
-        outcome = bytes([0, 3, 0, 0, 0]) if name == 'other' else expected
+        outcome = expected if name == 'deployment' else bytes([0, 3, 0, 0, 0])
         if isinstance(outcome, bytes):
             if observed != outcome:
                 raise SystemExit(f'{name}: expected {outcome.hex()}, got {observed[:32].hex()}')

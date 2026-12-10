@@ -554,6 +554,26 @@ The deployed evaluator also ran the full Epsilon constructor at
 exited 42 silently on both the Linux seed and the independent Alpha
 interpreter. Evaluation took 118.50 CPU seconds with 361 MiB peak RSS.
 
+The interpreter materializes embedded byte literals as balanced concatenations.
+This matters when the Epsilon constructor compares each byte of sealed stdin
+against the immutable deployment before reading its header. On Linux x86-64, a
+fixture scanning identical mixed literal and input bytes took 8.99 and 28.27
+CPU seconds at 8,192 and 16,384 bytes on the earlier deployed evaluator.
+The balanced evaluator took 1.98 and 3.77 CPU seconds on the same requests
+with its own checked closure identity, and 8.56 CPU seconds at 32,768 bytes.
+The native evaluator build above also exercises an exact 4,105-byte subview,
+single-byte differences at its first, middle and final indexes, and a short input.
+
+The same seed-built Delta and Gamma compilers produced a 589,938-byte deployed
+evaluator (SHA-256
+`056a2c7e899f7f72eeff765eb5c695ca2292457e2ac3144105ee88b7d38ca139`).
+It emitted the same 22-byte Alpha tape from the unchanged scalar constructor
+fixture in 100.51 CPU seconds with 361 MiB peak RSS. Both Alpha executions
+again returned 42 silently. The verified 3,730,624-byte construction input
+and its embedded constructor source have independent identities. Changing
+the evaluator changes the EEREQ for that full trial to
+`133a9d0447d5334d726f3861175eca09df41b69b66f8919d2108b35b13dd3fe0`.
+
 On macOS ARM64 (`Darwin arm64`, `alpha_arm64_macos` seed) at product revision
 `2e7be68b84d7bbcb42fd0db6b4cbc0078fb7dfb4`, `whole_rebuild.py --deployment-revision`
 verified the complete `D -> omega-1 -> omega-2 == omega-3` self-rebuild

@@ -47,28 +47,28 @@
 ; Each piece is either a quoted Delta run or one binary octet. Combine adjacent
 ; equal-sized groups as they arrive so even all-binary input has logarithmic
 ; expression depth. Source bytes are decoded in order, never indexed in a rope.
-(def epsilon_string_join ((left Bytes) (right Bytes)) Bytes
+(def epsilon_emit_string_join ((left Bytes) (right Bytes)) Bytes
   (epsilon_emit_call "bytes_concat" (epsilon_emit_spaced left right)))
 
-(def epsilon_string_push ((size Int) (piece Bytes) (pieces EpsilonStringPieces)) EpsilonStringPieces
+(def epsilon_emit_string_push ((size Int) (piece Bytes) (pieces EpsilonStringPieces)) EpsilonStringPieces
   (match pieces
     ((NoEpsilonStringPieces) (EpsilonStringGroup size piece pieces))
     ((EpsilonStringGroup prior left rest)
       (if (eq prior size)
-        (epsilon_string_push (+ size size) (epsilon_string_join left piece) rest)
+        (epsilon_emit_string_push (+ size size) (epsilon_emit_string_join left piece) rest)
         (EpsilonStringGroup size piece pieces)))))
 
-(def epsilon_string_flush ((run Bytes) (pieces EpsilonStringPieces)) EpsilonStringPieces
+(def epsilon_emit_string_flush ((run Bytes) (pieces EpsilonStringPieces)) EpsilonStringPieces
   (if (bytes_length run)
-    (epsilon_string_push 1 (bytes_concat "\"" (bytes_concat run "\"")) pieces)
+    (epsilon_emit_string_push 1 (bytes_concat "\"" (bytes_concat run "\"")) pieces)
     pieces))
 
-(def epsilon_string_finish ((pieces EpsilonStringPieces) (suffix Bytes)) Bytes
+(def epsilon_emit_string_finish ((pieces EpsilonStringPieces) (suffix Bytes)) Bytes
   (match pieces
     ((NoEpsilonStringPieces) (if (bytes_length suffix) suffix "\"\""))
     ((EpsilonStringGroup count left rest)
-      (epsilon_string_finish rest
-        (if (bytes_length suffix) (epsilon_string_join left suffix) left)))))
+      (epsilon_emit_string_finish rest
+        (if (bytes_length suffix) (epsilon_emit_string_join left suffix) left)))))
 
 ; Quote bytes with Delta's escape alphabet. An empty spelling means the byte
 ; needs an ordinary bytes_single expression.
@@ -82,7 +82,7 @@
 (def epsilon_emit_binary_string ((source EpsilonSourceView) (cursor Int) (end Int)
   (run Bytes) (pieces EpsilonStringPieces)) Bytes
   (if (eq cursor end)
-    (epsilon_string_finish (epsilon_string_flush run pieces) "")
+    (epsilon_emit_string_finish (epsilon_emit_string_flush run pieces) "")
     (let c Int (epsilon_source_byte source cursor)
       (if (eq c 92)
         (let escape Int (epsilon_source_byte source (+ cursor 1))
@@ -93,8 +93,8 @@
                 (if (bytes_length spelling)
                   (epsilon_emit_binary_string source (+ cursor 4) end (bytes_concat run spelling) pieces)
                   (epsilon_emit_binary_string source (+ cursor 4) end ""
-                    (epsilon_string_push 1 (epsilon_emit_call "bytes_single" (epsilon_emit_decimal value))
-                      (epsilon_string_flush run pieces))))))
+                    (epsilon_emit_string_push 1 (epsilon_emit_call "bytes_single" (epsilon_emit_decimal value))
+                      (epsilon_emit_string_flush run pieces))))))
             (epsilon_emit_binary_string source (+ cursor 2) end
               (bytes_concat run (bytes_concat "\\" (bytes_single escape))) pieces)))
         (epsilon_emit_binary_string source (+ cursor 1) end (bytes_concat run (bytes_single c)) pieces)))))

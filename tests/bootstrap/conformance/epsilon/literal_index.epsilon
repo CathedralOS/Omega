@@ -1,0 +1,29 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+data Main { console: Console; }
+
+machine Main::main(@mutable self) {
+    let backing: @[u8] = "prefix@PAYLOAD@suffix";
+    let expected: @[u8] = backing[6..backing.len - 6];
+    let actual: @[u8] = self.console.remaining_input;
+    transition expected.len == actual.len {
+        true -> compare(expected, actual, 0)
+        _ -> self.console.exit_process(3)
+    }
+    machine compare(expected: @[u8], actual: @[u8], index: i32) {
+        transition index < expected.len {
+            true -> byte(expected, actual, index)
+            _ -> self.console.exit_process(42)
+        }
+    }
+    machine byte(expected: @[u8], actual: @[u8], index: i32) {
+        transition actual[index] == expected[index] {
+            true -> compare(expected, actual, index + 1)
+            _ -> self.console.exit_process(3)
+        }
+    }
+}

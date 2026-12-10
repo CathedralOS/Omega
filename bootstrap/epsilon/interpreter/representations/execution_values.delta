@@ -13,6 +13,12 @@
   (NoEpsilonRuntimePayloads)
   (MoreEpsilonRuntimePayloads EpsilonRuntimeValue EpsilonRuntimePayloads))
 
+; Decoded literal chunks are ordered newest first, with strictly increasing
+; powers-of-two lengths. Only materialization needs the transient list.
+(data EpsilonLiteralChunks
+  (NoEpsilonLiteralChunks)
+  (EpsilonLiteralChunk Bytes EpsilonLiteralChunks))
+
 ; Views retain their ultimate backing, never another view variable's home.
 ; Ordinary non-place array values already own immutable snapshots; slicing one
 ; shares that snapshot. The place-only .as_slice route never uses that case.
