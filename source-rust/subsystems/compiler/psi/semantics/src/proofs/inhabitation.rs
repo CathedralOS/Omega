@@ -69,6 +69,9 @@ pub fn predicates_exclude_case(
     subject_root: PlaceId,
     selected_case: StructuralCaseId,
 ) -> bool {
+    if predicates.is_empty() {
+        return false;
+    }
     let mut bindings = KnownLiterals(|_| None);
     let mut integers = closed_predicates::ClosedIntegerEvaluator::default();
     predicates.iter().any(|predicate| {
@@ -89,6 +92,9 @@ pub fn predicates_are_false_with(
     predicates: &[Proposition],
     mut scalar_value: impl FnMut(ValueId) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)>,
 ) -> bool {
+    if predicates.is_empty() {
+        return false;
+    }
     let mut bindings = KnownLiterals(|id| compact_literal(scalar_value(id)?));
     let mut integers = closed_predicates::ClosedIntegerEvaluator::default();
     predicates.iter().any(|predicate| {
@@ -314,12 +320,25 @@ struct Type {
 /// Prepared stage-local scratch, not a proof receipt or an inter-stage product.
 /// Only positive exclusions are cached; an unknown cyclic node can become empty
 /// when another node supplies a false requirement. Queries do no catalog scans.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Inhabitation {
     ids: Vec<StructuralTypeId>,
+    dense: bool,
     types: Vec<Type>,
     cases: Vec<Case>,
     links: Vec<Link>,
+}
+
+impl Default for Inhabitation {
+    fn default() -> Self {
+        Self {
+            ids: Vec::new(),
+            dense: true,
+            types: Vec::new(),
+            cases: Vec::new(),
+            links: Vec::new(),
+        }
+    }
 }
 
 impl Inhabitation {
@@ -327,6 +346,15 @@ impl Inhabitation {
         let mut result = Self::default();
         result.extend(contracts)?;
         Ok(result)
+    }
+
+    #[inline]
+    fn find_index(&self, id: StructuralTypeId) -> Option<usize> {
+        if self.dense {
+            let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
+            return (slot < self.ids.len()).then_some(slot);
+        }
+        self.ids.binary_search(&id).ok()
     }
 
     /// Append completed contracts. The stage owner guarantees the old prefix is
@@ -340,18 +368,25 @@ impl Inhabitation {
         }
         let mut new_ids = Vec::with_capacity(contracts.len() - start);
         let mut previous = self.ids.last().copied();
+        let mut new_dense = self.dense;
         for index in start..contracts.len() {
             let id = contracts.type_id(index);
             if previous.is_some_and(|previous| previous >= id) {
                 return Err(Error::UnorderedIdentity(id));
             }
+            if new_dense && id.get() != (index as u64) + 1 {
+                new_dense = false;
+            }
             previous = Some(id);
             new_ids.push(id);
         }
-        let index_of = |id| {
-            self.ids
-                .binary_search(&id)
-                .ok()
+        let total_len = contracts.len();
+        let index_of = |id: StructuralTypeId| {
+            if new_dense {
+                let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
+                return (slot < total_len).then_some(slot);
+            }
+            self.find_index(id)
                 .or_else(|| new_ids.binary_search(&id).ok().map(|index| start + index))
         };
         // Validate links before changing scratch, including identities that do
@@ -378,6 +413,7 @@ impl Inhabitation {
             }
         }
         self.ids.extend(new_ids);
+        self.dense = new_dense;
         let mut queue = Vec::new();
         for index in start..contracts.len() {
             let count = contracts.cases(index);
@@ -394,15 +430,18 @@ impl Inhabitation {
                 first_case,
                 first_link: None,
             });
-            if predicates_are_false(contracts.requires(index)) {
-                self.exclude(index, &mut queue);
-            } else if let Some(count) = count {
-                let subject_root = crate::theorems::data_subjects::invariant_self();
-                for case in 0..count {
-                    if let Some(case_id) = contracts.case_id(index, case)
-                        && predicates_exclude_case(contracts.requires(index), subject_root, case_id)
-                    {
-                        self.notify(Dependent::Case(first_case + case), &mut queue);
+            let requires = contracts.requires(index);
+            if !requires.is_empty() {
+                if predicates_are_false(requires) {
+                    self.exclude(index, &mut queue);
+                } else if let Some(count) = count {
+                    let subject_root = crate::theorems::data_subjects::invariant_self();
+                    for case in 0..count {
+                        if let Some(case_id) = contracts.case_id(index, case)
+                            && predicates_exclude_case(requires, subject_root, case_id)
+                        {
+                            self.notify(Dependent::Case(first_case + case), &mut queue);
+                        }
                     }
                 }
             }
@@ -436,9 +475,7 @@ impl Inhabitation {
     /// A foreign/missing ID has no emptiness proof in this family.
     pub fn status(&self, id: StructuralTypeId) -> Status {
         if self
-            .ids
-            .binary_search(&id)
-            .ok()
+            .find_index(id)
             .is_some_and(|index| self.types[index].empty)
         {
             Status::ProvedEmpty
@@ -450,7 +487,7 @@ impl Inhabitation {
     /// A case position belongs to one prepared type, not to a global case
     /// namespace. Validate it before using even an empty owner's contract.
     pub fn case_status(&self, owner: StructuralTypeId, case: usize) -> Status {
-        let Some(index) = self.ids.binary_search(&owner).ok() else {
+        let Some(index) = self.find_index(owner) else {
             return Status::Unknown;
         };
         let row = &self.types[index];
@@ -626,16 +663,30 @@ pub fn external_result_is_erased(
 /// A sorted borrowed catalog; declaration order and shapes stay untouched.
 pub struct TerminalContracts<'a> {
     declarations: Vec<&'a StructuralTypeDeclaration>,
+    dense: bool,
 }
 
 impl<'a> TerminalContracts<'a> {
     pub fn new(declarations: impl IntoIterator<Item = &'a StructuralTypeDeclaration>) -> Self {
         let mut declarations: Vec<_> = declarations.into_iter().collect();
-        declarations.sort_unstable_by_key(|declaration| declaration.id);
-        Self { declarations }
+        if !declarations.windows(2).all(|pair| pair[0].id <= pair[1].id) {
+            declarations.sort_unstable_by_key(|declaration| declaration.id);
+        }
+        let dense = declarations
+            .iter()
+            .enumerate()
+            .all(|(idx, row)| row.id.get() == (idx as u64) + 1);
+        Self {
+            declarations,
+            dense,
+        }
     }
 
     fn declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        if self.dense {
+            let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
+            return self.declarations.get(slot).copied();
+        }
         let index = self
             .declarations
             .binary_search_by_key(&id, |row| row.id)

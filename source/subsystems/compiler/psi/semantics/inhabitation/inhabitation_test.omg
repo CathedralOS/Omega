@@ -1,0 +1,469 @@
+use inhabitation.omg as inh;
+
+public trait InhabitationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_record_sum_and_case_exclusions()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    // 6 types:
+    //   0 (id=1): false-seeded type -> ProvedEmpty
+    //   1 (id=2): ordinary live type -> Unknown
+    //   2 (id=3): record owning type 1 -> ProvedEmpty (via common field)
+    //   3 (id=4): sum(2 cases): case 0 owns type 1, case 1 owns type 2 -> Unknown (case 0 empty, case 1 live)
+    //   4 (id=5): sum(2 cases): case 0 owns type 1, case 1 excluded by requires -> ProvedEmpty!
+    //   5 (id=6): 0-case sum -> Unknown (never vacuously proved empty)
+    let types: [|inh|::TypeContractDesc; 6] = [
+        |inh|::TypeContractDesc {
+            id: 1u64,
+            is_sum: false,
+            case_count: 0u64,
+            requires_false: true,
+            excluded_case_mask: 0u64
+        },
+        |inh|::TypeContractDesc {
+            id: 2u64,
+            is_sum: false,
+            case_count: 0u64,
+            requires_false: false,
+            excluded_case_mask: 0u64
+        },
+        |inh|::TypeContractDesc {
+            id: 3u64,
+            is_sum: false,
+            case_count: 0u64,
+            requires_false: false,
+            excluded_case_mask: 0u64
+        },
+        |inh|::TypeContractDesc {
+            id: 4u64,
+            is_sum: true,
+            case_count: 2u64,
+            requires_false: false,
+            excluded_case_mask: 0u64
+        },
+        |inh|::TypeContractDesc {
+            id: 5u64,
+            is_sum: true,
+            case_count: 2u64,
+            requires_false: false,
+            excluded_case_mask: |inh|::bit_u64(1u64)
+        },
+        |inh|::TypeContractDesc {
+            id: 6u64,
+            is_sum: true,
+            case_count: 0u64,
+            requires_false: false,
+            excluded_case_mask: 0u64
+        }
+    ];
+    let edges: [|inh|::OwnedFieldEdge; 4] = [
+        |inh|::OwnedFieldEdge {
+            owner_idx: 2u64,
+            is_case: false,
+            case_idx: 0u64,
+            child_id: 1u64
+        },
+        |inh|::OwnedFieldEdge {
+            owner_idx: 3u64,
+            is_case: true,
+            case_idx: 0u64,
+            child_id: 1u64
+        },
+        |inh|::OwnedFieldEdge {
+            owner_idx: 3u64,
+            is_case: true,
+            case_idx: 1u64,
+            child_id: 2u64
+        },
+        |inh|::OwnedFieldEdge {
+            owner_idx: 4u64,
+            is_case: true,
+            case_idx: 0u64,
+            child_id: 1u64
+        }
+    ];
+    mutable case_empty: [bool; 128] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let res: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 6u64, @edges[..], 4u64, @mutable case_empty[..]);
+    require_true(res.status == |inh|::INHAB_OK);
+    // Empty types: {0, 2, 4}. Live/unknown: {1, 3, 5}.
+    let expected: u64 = |inh|::bit_u64(0u64) | |inh|::bit_u64(2u64) | |inh|::bit_u64(4u64);
+    require_true(res.empty_type_mask == expected);
+    // Sum 3 cases at slots 0, 1: case 0 empty, case 1 live.
+    require_true(case_empty[0u64]);
+    require_true(!case_empty[1u64]);
+    // Sum 4 cases at slots 2, 3: both empty!
+    require_true(case_empty[2u64]);
+    require_true(case_empty[3u64]);
+}
+
+public machine test_cycles_and_validation_errors()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    mutable case_empty: [bool; 128] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+
+    // Pure cycle without false seed (sparse IDs 10 <-> 20): stays Unknown!
+    let cyc_unknown: [|inh|::TypeContractDesc; 2] = [
+        |inh|::TypeContractDesc {
+            id: 10u64,
+            is_sum: false,
+            case_count: 0u64,
+            requires_false: false,
+            excluded_case_mask: 0u64
+        },
+        |inh|::TypeContractDesc {
+            id: 20u64,
+            is_sum: false,
+            case_count: 0u64,
+            requires_false: false,
+            excluded_case_mask: 0u64
+        }
+    ];
+    let cyc_edges: [|inh|::OwnedFieldEdge; 2] = [
+        |inh|::OwnedFieldEdge {
+            owner_idx: 0u64,
+            is_case: false,
+            case_idx: 0u64,
+            child_id: 20u64
+        },
+        |inh|::OwnedFieldEdge {
+            owner_idx: 1u64,
+            is_case: false,
+            case_idx: 0u64,
+            child_id: 10u64
+        }
+    ];
+    let r1: |inh|::SolveResult = |inh|::solve_inhabitation(@cyc_unknown[..], 2u64, @cyc_edges[..], 2u64, @mutable case_empty[..]);
+    require_true(r1.status == |inh|::INHAB_OK && r1.empty_type_mask == 0u64);
+
+    // Same cycle WITH a false seed on 20: propagates to both 10 and 20!
+    let cyc_seeded: [|inh|::TypeContractDesc; 2] = [
+        |inh|::TypeContractDesc {
+            id: 10u64,
+            is_sum: false,
+            case_count: 0u64,
+            requires_false: false,
+            excluded_case_mask: 0u64
+        },
+        |inh|::TypeContractDesc {
+            id: 20u64,
+            is_sum: false,
+            case_count: 0u64,
+            requires_false: true,
+            excluded_case_mask: 0u64
+        }
+    ];
+    let r2: |inh|::SolveResult = |inh|::solve_inhabitation(@cyc_seeded[..], 2u64, @cyc_edges[..], 2u64, @mutable case_empty[..]);
+    require_true(r2.status == |inh|::INHAB_OK && r2.empty_type_mask == (|inh|::bit_u64(0u64) | |inh|::bit_u64(1u64)));
+
+    // Validation errors: unordered IDs, missing child, invalid case index.
+    let bad_order: [|inh|::TypeContractDesc; 2] = [
+        |inh|::TypeContractDesc {
+            id: 5u64,
+            is_sum: false,
+            case_count: 0u64,
+            requires_false: false,
+            excluded_case_mask: 0u64
+        },
+        |inh|::TypeContractDesc {
+            id: 5u64,
+            is_sum: false,
+            case_count: 0u64,
+            requires_false: false,
+            excluded_case_mask: 0u64
+        }
+    ];
+    let r_ord: |inh|::SolveResult = |inh|::solve_inhabitation(@bad_order[..], 2u64, @cyc_edges[..], 0u64, @mutable case_empty[..]);
+    require_true(r_ord.status == |inh|::INHAB_ERR_UNORDERED && r_ord.offending_id == 5u64);
+
+    let miss_edge: [|inh|::OwnedFieldEdge; 1] = [|inh|::OwnedFieldEdge { owner_idx: 0u64, is_case: false, case_idx: 0u64, child_id: 99u64 }];
+    let r_miss: |inh|::SolveResult = |inh|::solve_inhabitation(@cyc_unknown[..], 2u64, @miss_edge[..], 1u64, @mutable case_empty[..]);
+    require_true(r_miss.status == |inh|::INHAB_ERR_MISSING_TYPE && r_miss.offending_id == 99u64);
+
+    let bad_case_edge: [|inh|::OwnedFieldEdge; 1] = [|inh|::OwnedFieldEdge { owner_idx: 0u64, is_case: true, case_idx: 0u64, child_id: 20u64 }];
+    let r_case: |inh|::SolveResult = |inh|::solve_inhabitation(@cyc_unknown[..], 2u64, @bad_case_edge[..], 1u64, @mutable case_empty[..]);
+    require_true(r_case.status == |inh|::INHAB_ERR_INVALID_CASE && r_case.offending_id == 10u64);
+}
