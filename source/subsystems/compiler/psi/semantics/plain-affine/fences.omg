@@ -1,0 +1,490 @@
+/// 1:1 port of `storage/plain_affine/fences.rs`:
+/// - `requirement_fence` (boundary requirement contract fence)
+/// - `may_hold_callable` (structural type graph reachability to callables/opaques)
+/// - `bodyless_fence` (bodyless machine ceiling fence)
+/// - `propagate_machine_fences` (O(V + E) CSR reverse call-graph fence propagation)
+
+public const FENCE_NONE: u32 = 0u32;
+public const FENCE_CALLBACK: u32 = 1u32;
+public const FENCE_SERVICE_REACH: u32 = 2u32;
+public const FENCE_UNKNOWN_ACCESS: u32 = 3u32;
+public const FENCE_SUSPENSION: u32 = 4u32;
+
+public const MAX_MACHINES: u64 = 64u64;
+public const MAX_CALLABLE_TYPES: u64 = 64u64;
+
+public const CTYPE_PLAIN_LEAF: u32 = 0u32;
+public const CTYPE_OPAQUE_OR_CALLABLE: u32 = 1u32;
+public const CTYPE_CHILDREN: u32 = 2u32;
+
+public data CallableTypeDesc [copy] {
+    kind: u32;
+    child_start: u64;
+    child_len: u64;
+}
+
+machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of `fences::requirement`.
+public machine requirement_fence(
+    has_checked_and_envelope: bool,
+    has_invocations: bool,
+    has_published_entries: bool,
+    has_service_reach: bool,
+    has_fixed_service: bool,
+    has_published_ceiling: bool,
+    envelope_suspends: bool,
+    published_may_suspend: bool
+) -> u32 {
+    match !has_checked_and_envelope {
+        true -> FENCE_UNKNOWN_ACCESS,
+        _ ->
+            match has_invocations || has_published_entries {
+                true -> FENCE_CALLBACK,
+                _ ->
+                    match has_service_reach || has_fixed_service || has_published_ceiling {
+                        true -> FENCE_SERVICE_REACH,
+                        _ ->
+                            match envelope_suspends || published_may_suspend {
+                                true -> FENCE_SUSPENSION,
+                                _ -> FENCE_NONE
+                            }
+                    }
+            }
+    }
+}
+
+/// 1:1 port of `fences::may_hold_callable` using a dense bitset `visited`
+/// and fixed worklist stack. 1-based structural type IDs; an out-of-range ID
+/// conservatively returns `true` (matching Rust `find_structural_type -> None`).
+public machine may_hold_callable(
+    types: @[CallableTypeDesc],
+    num_types: u64,
+    children: @[u64],
+    root_id: u64
+) -> bool
+    requires num_types <= MAX_CALLABLE_TYPES && num_types <= types.length && children.length <= 256u64
+{
+    mutable stack: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    stack[0u64] = root_id;
+    dfs(types, num_types, children, @mutable stack[..], 1u64, 0u64, 256u64)
+
+    machine push_children(
+        children: @[u64],
+        start: u64,
+        len: u64,
+        i: u64,
+        stack: @mutable [u64],
+        sp: u64,
+        visited: u64,
+        num_types: u64
+    ) -> u64
+        requires children.length <= 256u64 && stack.length == MAX_CALLABLE_TYPES && sp <= MAX_CALLABLE_TYPES && i <= len
+        ensures result <= MAX_CALLABLE_TYPES
+        terminates by len - i
+    {
+        transition i < len {
+            true ->
+                match start <= 256u64 && i <= 256u64 && start + i < children.length {
+                    false -> sp,
+                    _ -> {
+                        let cid: u64 = children[start + i];
+                        let already: bool = match cid >= 1u64 && cid - 1u64 < num_types {
+                            true -> (visited & bit_u64(cid - 1u64)) != 0u64,
+                            _ -> false
+                        };
+                        match !already && sp < MAX_CALLABLE_TYPES {
+                            true -> {
+                                stack[sp] = cid;
+                                push_children(children, start, len, i + 1u64, stack, sp + 1u64, visited, num_types)
+                            },
+                            _ -> push_children(children, start, len, i + 1u64, stack, sp, visited, num_types)
+                        }
+                    }
+                },
+            _ -> sp
+        }
+    }
+
+    machine dfs(
+        types: @[CallableTypeDesc],
+        num_types: u64,
+        children: @[u64],
+        stack: @mutable [u64],
+        sp: u64,
+        visited: u64,
+        fuel: u64
+    ) -> bool
+        requires num_types <= MAX_CALLABLE_TYPES
+            && num_types <= types.length
+            && children.length <= 256u64
+            && stack.length == MAX_CALLABLE_TYPES
+            && sp <= MAX_CALLABLE_TYPES
+        terminates by fuel
+    {
+        transition sp > 0u64 && fuel > 0u64 {
+            true -> {
+                let top: u64 = sp - 1u64;
+                let cur: u64 = stack[top];
+                match cur >= 1u64 {
+                    false -> true,
+                    _ -> {
+                        let raw: u64 = cur - 1u64;
+                        match raw < num_types && raw < types.length {
+                            false -> true,
+                            _ ->
+                                match (visited & bit_u64(raw)) != 0u64 {
+                                    true -> dfs(types, num_types, children, stack, top, visited, fuel - 1u64),
+                                    _ -> {
+                                        let next_vis: u64 = visited | bit_u64(raw);
+                                        let d: CallableTypeDesc = types[raw];
+                                        match d.kind == CTYPE_OPAQUE_OR_CALLABLE {
+                                            true -> true,
+                                            _ ->
+                                                match d.kind == CTYPE_CHILDREN {
+                                                    true -> {
+                                                        let next_sp: u64 = push_children(
+                                                            children,
+                                                            d.child_start,
+                                                            d.child_len,
+                                                            0u64,
+                                                            stack,
+                                                            top,
+                                                            next_vis,
+                                                            num_types
+                                                        );
+                                                        dfs(types, num_types, children, stack, next_sp, next_vis, fuel - 1u64)
+                                                    },
+                                                    _ -> dfs(types, num_types, children, stack, top, next_vis, fuel - 1u64)
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+/// 1:1 port of `fences::bodyless`.
+public machine bodyless_fence(
+    declared_entries_open_or_nonempty: bool,
+    published_entries_nonempty: bool,
+    has_callable_scalar_formal: bool,
+    types: @[CallableTypeDesc],
+    num_types: u64,
+    children: @[u64],
+    structural_param_types: @[u64],
+    declared_service_open_or_nonempty: bool,
+    published_service_nonempty: bool,
+    declared_suspension_not_false: bool,
+    published_may_suspend: bool
+) -> u32
+    requires num_types <= MAX_CALLABLE_TYPES && num_types <= types.length && children.length <= 256u64
+{
+    let param_callable: bool = check_params(types, num_types, children, structural_param_types, 0u64);
+    match declared_entries_open_or_nonempty || published_entries_nonempty || has_callable_scalar_formal || param_callable {
+        true -> FENCE_CALLBACK,
+        _ ->
+            match declared_service_open_or_nonempty || published_service_nonempty {
+                true -> FENCE_SERVICE_REACH,
+                _ ->
+                    match declared_suspension_not_false || published_may_suspend {
+                        true -> FENCE_SUSPENSION,
+                        _ -> FENCE_NONE
+                    }
+            }
+    }
+
+    machine check_params(
+        types: @[CallableTypeDesc],
+        num_types: u64,
+        children: @[u64],
+        params: @[u64],
+        i: u64
+    ) -> bool
+        requires num_types <= MAX_CALLABLE_TYPES && num_types <= types.length && children.length <= 256u64 && i <= params.length
+        terminates by params.length - i
+    {
+        transition i < params.length {
+            true ->
+                match may_hold_callable(types, num_types, children, params[i]) {
+                    true -> true,
+                    _ -> check_params(types, num_types, children, params, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+/// 1:1 port of `fences::machine_fences` reverse call-graph propagation over CSR.
+/// `rev_offsets` has length >= `num_machines + 1`, and for each callee `c`,
+/// `rev_callers[rev_offsets[c] .. rev_offsets[c + 1]]` lists its callers in ascending order.
+public machine propagate_machine_fences(
+    num_machines: u64,
+    local_fences: @[u32],
+    rev_offsets: @[u64],
+    rev_callers: @[u64],
+    out_fences: @mutable [u32]
+)
+    requires num_machines <= MAX_MACHINES
+        && num_machines <= local_fences.length
+        && num_machines <= out_fences.length
+        && num_machines + 1u64 <= rev_offsets.length
+{
+    mutable pending: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let sp0: u64 = seed(num_machines, local_fences, out_fences, @mutable pending[..], 0u64, 0u64);
+    let _done: u64 = work(num_machines, rev_offsets, rev_callers, out_fences, @mutable pending[..], sp0, 128u64);
+
+    machine seed(
+        num_machines: u64,
+        local_fences: @[u32],
+        out_fences: @mutable [u32],
+        pending: @mutable [u64],
+        i: u64,
+        sp: u64
+    ) -> u64
+        requires num_machines <= MAX_MACHINES
+            && num_machines <= local_fences.length
+            && num_machines <= out_fences.length
+            && pending.length == MAX_MACHINES
+            && i <= num_machines
+            && sp <= i
+        ensures result <= MAX_MACHINES
+        terminates by num_machines - i
+    {
+        transition i < num_machines {
+            true -> {
+                let f: u32 = local_fences[i];
+                out_fences[i] = f;
+                match f != FENCE_NONE {
+                    true -> {
+                        pending[sp] = i;
+                        seed(num_machines, local_fences, out_fences, pending, i + 1u64, sp + 1u64)
+                    },
+                    _ -> seed(num_machines, local_fences, out_fences, pending, i + 1u64, sp)
+                }
+            },
+            _ -> sp
+        }
+    }
+
+    machine spread_callers(
+        num_machines: u64,
+        rev_callers: @[u64],
+        out_fences: @mutable [u32],
+        pending: @mutable [u64],
+        fence: u32,
+        idx: u64,
+        end: u64,
+        sp: u64
+    ) -> u64
+        requires num_machines <= MAX_MACHINES
+            && num_machines <= out_fences.length
+            && pending.length == MAX_MACHINES
+            && end <= rev_callers.length
+            && idx <= end
+            && sp <= MAX_MACHINES
+        ensures result <= MAX_MACHINES
+        terminates by end - idx
+    {
+        transition idx < end {
+            true -> {
+                let caller: u64 = rev_callers[idx];
+                match caller < num_machines && caller < out_fences.length && sp < MAX_MACHINES {
+                    true ->
+                        match out_fences[caller] == FENCE_NONE {
+                            true -> {
+                                out_fences[caller] = fence;
+                                pending[sp] = caller;
+                                spread_callers(num_machines, rev_callers, out_fences, pending, fence, idx + 1u64, end, sp + 1u64)
+                            },
+                            _ -> spread_callers(num_machines, rev_callers, out_fences, pending, fence, idx + 1u64, end, sp)
+                        },
+                    _ -> spread_callers(num_machines, rev_callers, out_fences, pending, fence, idx + 1u64, end, sp)
+                }
+            },
+            _ -> sp
+        }
+    }
+
+    machine work(
+        num_machines: u64,
+        rev_offsets: @[u64],
+        rev_callers: @[u64],
+        out_fences: @mutable [u32],
+        pending: @mutable [u64],
+        sp: u64,
+        fuel: u64
+    ) -> u64
+        requires num_machines <= MAX_MACHINES
+            && num_machines <= out_fences.length
+            && num_machines + 1u64 <= rev_offsets.length
+            && pending.length == MAX_MACHINES
+            && sp <= MAX_MACHINES
+        terminates by fuel
+    {
+        transition sp > 0u64 && fuel > 0u64 {
+            true -> {
+                let top: u64 = sp - 1u64;
+                let callee: u64 = pending[top];
+                match callee < num_machines {
+                    false -> work(num_machines, rev_offsets, rev_callers, out_fences, pending, top, fuel - 1u64),
+                    _ -> {
+                        let fence: u32 = out_fences[callee];
+                        let start: u64 = rev_offsets[callee];
+                        let end: u64 = rev_offsets[callee + 1u64];
+                        match start <= end && end <= rev_callers.length {
+                            true -> {
+                                let next_sp: u64 = spread_callers(num_machines, rev_callers, out_fences, pending, fence, start, end, top);
+                                work(num_machines, rev_offsets, rev_callers, out_fences, pending, next_sp, fuel - 1u64)
+                            },
+                            _ -> work(num_machines, rev_offsets, rev_callers, out_fences, pending, top, fuel - 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> sp
+        }
+    }
+}
