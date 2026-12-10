@@ -181,9 +181,12 @@ pub(super) fn invocation(
         .zip(structural_positions)
         .enumerate()
     {
+        if actual.access != formal.access {
+            return None;
+        }
         let root = machine.structural_place_type(actual.place)?;
         let tip = crate::runtime_structural_path_tip(types.iter(), root, &actual.path)?;
-        if formal.structural_type != tip.id || actual.access != formal.access {
+        if formal.structural_type != tip.id {
             return None;
         }
         arguments.push(Some(descriptor_location(
@@ -220,7 +223,8 @@ pub(super) fn invocation(
             _ => return None,
         };
         let forward = |tail: Vec<DescriptorPathSegment>| {
-            let mut destination = path.clone();
+            let mut destination = Vec::with_capacity(path.len() + tail.len());
+            destination.extend_from_slice(&path);
             destination.extend_from_slice(&tail);
             DescriptorResultSlot {
                 path: destination,

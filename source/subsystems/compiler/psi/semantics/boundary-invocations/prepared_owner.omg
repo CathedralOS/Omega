@@ -1,0 +1,142 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/invocation/prepared_owner.rs`.
+
+public const XFER_PREPARE: u8 = 0u8;
+public const XFER_STEP: u8 = 1u8;
+public const XFER_RESUME: u8 = 2u8;
+public const XFER_OPEN_LEASE: u8 = 3u8;
+public const XFER_RESUME_LEASE: u8 = 4u8;
+
+public const SLOT_FORWARD: u8 = 0u8;
+public const SLOT_SKIP: u8 = 1u8;
+public const SLOT_INVALID: u8 = 2u8;
+
+public const ACT_PREPARE: u8 = 0u8;
+public const ACT_STEP: u8 = 1u8;
+public const ACT_RESUME: u8 = 2u8;
+
+// Mirrors the `(transfer, source_position)` forwarding table in `prepared_owner::invocation`.
+public machine transfer_argument_forwarding(
+    transfer_kind: u8,
+    source_position: u64,
+    step_has_rejected: bool
+) -> u8
+    terminates?
+{
+    transition transfer_kind {
+        0u8 -> {
+            transition source_position == 0u64 || source_position == 1u64 {
+                true -> SLOT_FORWARD,
+                false -> SLOT_INVALID
+            }
+        },
+        1u8 -> {
+            transition source_position == 0u64 {
+                true -> {
+                    transition step_has_rejected {
+                        true -> SLOT_FORWARD,
+                        false -> SLOT_SKIP
+                    }
+                },
+                false -> {
+                    transition source_position == 1u64 && step_has_rejected {
+                        true -> SLOT_SKIP,
+                        false -> SLOT_INVALID
+                    }
+                }
+            }
+        },
+        2u8 -> {
+            transition source_position <= 2u64 {
+                true -> SLOT_FORWARD,
+                false -> SLOT_INVALID
+            }
+        },
+        3u8 -> {
+            transition source_position <= 1u64 {
+                true -> SLOT_FORWARD,
+                false -> SLOT_INVALID
+            }
+        },
+        4u8 -> {
+            transition source_position <= 1u64 {
+                true -> SLOT_SKIP,
+                false -> SLOT_INVALID
+            }
+        },
+        _ -> SLOT_INVALID
+    }
+}
+
+// Mirrors `ActivationAccess` selection per `Transfer` kind.
+public machine transfer_activation_access(
+    transfer_kind: u8
+) -> u8
+    terminates?
+{
+    transition transfer_kind {
+        0u8 -> ACT_PREPARE,
+        1u8 -> ACT_STEP,
+        _ -> ACT_RESUME
+    }
+}
+
+// Mirrors `bind_worker_result` in `prepared_owner::invocation`.
+public machine should_bind_worker_result(
+    transfer_kind: u8,
+    worker_result_non_empty: bool
+) -> bool
+    terminates?
+{
+    transfer_kind == XFER_PREPARE && worker_result_non_empty
+}
+
+// Mirrors `retained_parameter_debts` filter: `Resume` and `OpenLease` consume the permit at formal position 1.
+public machine retains_parameter_lifetime_debt(
+    transfer_kind: u8,
+    formal_position: u32
+) -> bool
+    terminates?
+{
+    let consumes_permit: bool = transfer_kind == XFER_RESUME || transfer_kind == XFER_OPEN_LEASE;
+    !consumes_permit || formal_position != 1u32
+}
+
+// Mirrors `checked_park_anchor` argument & receipt validation.
+public machine checked_park_args_valid(
+    is_plain_park: bool,
+    is_lease_park: bool,
+    arg_count: u64,
+    formal_count: u64,
+    first_is_owned: bool,
+    receipt_count: u64,
+    receipt0_arg_index: u32,
+    receipt0_path_empty: bool
+) -> bool
+    terminates?
+{
+    let expected_args: u64 = park_expected_args(is_plain_park, is_lease_park);
+    transition expected_args == 0u64 {
+        true -> false,
+        false -> {
+            let receipts_ok: bool = receipt_count == 0u64 || (receipt_count == 1u64 && receipt0_arg_index == 0u32 && receipt0_path_empty);
+            arg_count == expected_args && formal_count == expected_args && first_is_owned && receipts_ok
+        }
+    }
+}
+
+machine park_expected_args(
+    is_plain_park: bool,
+    is_lease_park: bool
+) -> u64
+    terminates?
+{
+    transition is_plain_park {
+        true -> 1u64,
+        false -> {
+            transition is_lease_park {
+                true -> 2u64,
+                false -> 0u64
+            }
+        }
+    }
+}
