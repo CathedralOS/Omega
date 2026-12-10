@@ -35,9 +35,12 @@ public LinuxCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         let line: u64 = positive_or(LinuxCpuTopologyIo::sysconf(190i32), 64u64);
         let l1d: u64 = positive_or(LinuxCpuTopologyIo::sysconf(188i32), 32768u64);
         let l2: u64 = positive_or(LinuxCpuTopologyIo::sysconf(191i32), 524288u64);
+        let physical: u64 = linux_physical_core_count(logical);
         |cpu_topology|::CpuTopology {
-            physical_cores: linux_physical_core_count(logical),
+            physical_cores: physical,
             logical_cores: logical,
+            performance_cores: physical,
+            efficiency_cores: 0u64,
             cache_line_bytes: line,
             l1d_cache_bytes: l1d,
             l2_cache_bytes: l2

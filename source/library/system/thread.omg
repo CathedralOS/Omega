@@ -11,7 +11,8 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 //   - Linux (`linux_x86_64`, `linux_arm64`): `libc.so.6`
 //     (`pthread_create`, `pthread_join`, `sysconf`).
 //   - macOS (`macos_arm64`, `macos_x86_64`): `/usr/lib/libSystem.B.dylib`
-//     (`_pthread_create`, `_pthread_join`, `_sysconf`).
+//     (`_pthread_create`, `_pthread_join`, `_sysconf`,
+//     `_pthread_set_qos_class_self_np`).
 public boundary trait ThreadHost {
     // Query the host's logical CPU count (clamped to >= 1).
     machine logical_cpu_count() -> u64
@@ -30,6 +31,22 @@ public boundary trait ThreadHost {
     reaches |core_wait|::WaitWake
     blocks?
     crashes? Trap crashes? Abort;
+
+    // Hint the OS scheduler to run the calling thread at high interactive
+    // priority (`QOS_CLASS_USER_INTERACTIVE` on macOS so Apple Silicon
+    // schedules it on Performance cores; clean no-op on Linux and Windows).
+    // Returns `true` when the hint succeeded or is a portable no-op.
+    machine set_high_priority_hint() -> bool
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+}
+
+// Hint the OS scheduler to run the calling thread at high interactive priority
+// (`QOS_CLASS_USER_INTERACTIVE` on macOS; clean no-op on Linux and Windows).
+public machine set_current_thread_high_priority() -> bool
+reaches |core_wait|::WaitWake
+crashes? Trap crashes? Abort {
+    ThreadHost::set_high_priority_hint()
 }
 
 // Separate OS thread spawner for custom `WorkerTask` pools (`worker_pool::start_tasks`).

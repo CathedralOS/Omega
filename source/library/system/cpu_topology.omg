@@ -12,22 +12,29 @@ use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
 //     `_SC_NPROCESSORS_ONLN`, `_SC_LEVEL1_DCACHE_LINESIZE`,
 //     `_SC_LEVEL1_DCACHE_SIZE`, `_SC_LEVEL2_CACHE_SIZE`).
 //   - macOS (`macos_arm64`, `macos_x86_64`): `/usr/lib/libSystem.B.dylib`
-//     (`_sysctlbyname` for `hw.physicalcpu`, `hw.logicalcpu`, `hw.cachelinesize`,
-//     `hw.l1dcachesize`, `hw.l2cachesize`, with `_sysconf` fallback).
+//     (`_sysctlbyname` for `hw.physicalcpu`, `hw.logicalcpu`,
+//     `hw.perflevel0.physicalcpu`, `hw.perflevel1.physicalcpu`,
+//     `hw.cachelinesize`, `hw.l1dcachesize`, `hw.l2cachesize`, with `_sysconf`
+//     and `ENOENT` fallbacks).
 //
-// All fields are guaranteed positive after normalization with safe fallback
+// All fields are guaranteed valid after normalization with safe fallback
 // defaults when an OS query is unavailable on a target:
-//   - logical_cores    >= 1
-//   - physical_cores   >= 1; Linux returns logical_cores when it cannot read
+//   - logical_cores     >= 1
+//   - physical_cores    >= 1; Linux returns logical_cores when it cannot read
 //     a complete topology. Equal counts may mean one online thread per core
 //     or unavailable topology.
-//   - cache_line_bytes >= 64  (default 64)
-//   - l1d_cache_bytes  >= 1   (default 32768 = 32 KiB)
-//   - l2_cache_bytes   >= 1   (default 524288 = 512 KiB)
+//   - performance_cores >= 1; falls back to physical_cores when asymmetric
+//     perf-level topology is unavailable or symmetric.
+//   - efficiency_cores  >= 0; 0 on symmetric CPUs or when unavailable.
+//   - cache_line_bytes  >= 64  (default 64)
+//   - l1d_cache_bytes   >= 1   (default 32768 = 32 KiB)
+//   - l2_cache_bytes    >= 1   (default 524288 = 512 KiB)
 
 public data CpuTopology {
     physical_cores: u64;
     logical_cores: u64;
+    performance_cores: u64;
+    efficiency_cores: u64;
     cache_line_bytes: u64;
     l1d_cache_bytes: u64;
     l2_cache_bytes: u64;
@@ -45,12 +52,16 @@ crashes? Trap crashes? Abort {
     let raw: CpuTopology = CpuTopologyHost::query();
     let logical: u64 = fallback_nonzero(raw.logical_cores, 1u64);
     let physical: u64 = fallback_nonzero(raw.physical_cores, logical);
+    let perf: u64 = fallback_nonzero(raw.performance_cores, physical);
+    let eff: u64 = raw.efficiency_cores;
     let line: u64 = fallback_nonzero(raw.cache_line_bytes, 64u64);
     let l1d: u64 = fallback_nonzero(raw.l1d_cache_bytes, 32768u64);
     let l2: u64 = fallback_nonzero(raw.l2_cache_bytes, 524288u64);
     CpuTopology {
         physical_cores: physical,
         logical_cores: logical,
+        performance_cores: perf,
+        efficiency_cores: eff,
         cache_line_bytes: line,
         l1d_cache_bytes: l1d,
         l2_cache_bytes: l2
@@ -76,6 +87,20 @@ reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
 crashes? Trap crashes? Abort {
     let topo: CpuTopology = query();
     topo.logical_cores
+}
+
+public machine performance_core_count() -> u64
+reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
+crashes? Trap crashes? Abort {
+    let topo: CpuTopology = query();
+    topo.performance_cores
+}
+
+public machine efficiency_core_count() -> u64
+reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
+crashes? Trap crashes? Abort {
+    let topo: CpuTopology = query();
+    topo.efficiency_cores
 }
 
 public machine cache_line_bytes() -> u64

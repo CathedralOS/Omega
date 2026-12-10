@@ -150,6 +150,7 @@ fn reviewed_import(
             (b"__exit", &[Class::ProcessTermination]),
             (b"_pthread_create", &[]),
             (b"_pthread_join", &[]),
+            (b"_pthread_set_qos_class_self_np", &[]),
             (b"___ulock_wait", &[]),
             (b"___ulock_wake", &[]),
             (b"_sysconf", &[]),
@@ -402,6 +403,7 @@ mod tests {
         for symbol in [
             b"_pthread_create".as_slice(),
             b"_pthread_join",
+            b"_pthread_set_qos_class_self_np",
             b"___ulock_wait",
             b"___ulock_wake",
             b"_sysconf",

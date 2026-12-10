@@ -444,3 +444,227 @@ fn strip_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
         }
     }
 }
+
+fn write_pe_topology_qos_project(dir: &std::path::Path) {
+    fs::write(
+        dir.join("main.omg"),
+        r#"use {system}/console.omg as console;
+use {system}/cpu_topology.omg as cpu_topology;
+use {system}/thread.omg as thread;
+use {system}/worker_pool.omg as worker_pool;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+
+machine fail() reaches none crashes? Trap {
+    crash Trap;
+}
+
+machine write_u64(n: u64)
+reaches |process|::StandardOutput {
+    write_digits(n, 1000000000u64, false, 10u64);
+
+    machine write_digits(n: u64, div: u64, started: bool, rem: u64)
+    requires div > 0u64
+    reaches |process|::StandardOutput
+    terminates by rem {
+        let digit: u64 = (n / div) % 10u64;
+        let emit: bool = started || digit > 0u64 || div == 1u64;
+        transition emit {
+            true -> emit_and_next(n, div, digit, rem),
+            false -> next_digit(n, div, false, rem)
+        }
+    }
+
+    machine emit_and_next(n: u64, div: u64, digit: u64, rem: u64)
+    requires div > 0u64, digit < 10u64
+    reaches |process|::StandardOutput
+    terminates by rem {
+        |console|::Console::write_byte((48u64 + digit) as i32);
+        next_digit(n, div, true, rem)
+    }
+
+    machine next_digit(n: u64, div: u64, started: bool, rem: u64)
+    requires div > 0u64
+    reaches |process|::StandardOutput
+    terminates by rem {
+        let smaller: u64 = div / 10u64;
+        transition smaller > 0u64 && rem > 0u64 {
+            true -> write_digits(n, smaller, started, rem - 1u64),
+            false -> done()
+        }
+    }
+
+    machine done() reaches none {}
+}
+
+public machine main()
+reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead + |process|::StandardOutput
+crashes? Trap crashes? Abort {
+    let qos_ok: bool = |thread|::set_current_thread_high_priority();
+    let topo: |cpu_topology|::CpuTopology = |cpu_topology|::query();
+    let perf: u64 = |cpu_topology|::performance_core_count();
+    let eff: u64 = |cpu_topology|::efficiency_core_count();
+    let perf_conc: u64 = |worker_pool|::performance_concurrency();
+
+    |console|::Console::write("perf=");
+    write_u64(topo.performance_cores);
+    |console|::Console::write(" eff=");
+    write_u64(topo.efficiency_cores);
+    |console|::Console::write(" phys=");
+    write_u64(topo.physical_cores);
+    |console|::Console::write(" log=");
+    write_u64(topo.logical_cores);
+    |console|::Console::write("\n");
+
+    let valid: bool = qos_ok
+        && topo.logical_cores >= 1u64
+        && topo.physical_cores >= 1u64
+        && topo.performance_cores >= 1u64
+        && topo.performance_cores <= topo.physical_cores
+        && topo.performance_cores +% topo.efficiency_cores <= topo.logical_cores
+        && perf == topo.performance_cores
+        && eff == topo.efficiency_cores
+        && perf_conc >= 1u64
+        && perf_conc <= 64u64;
+
+    transition valid {
+        true -> ok(),
+        false -> fail()
+    }
+
+    machine ok() reaches none {}
+}
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        dir.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "pe_topology_qos_test" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 3] = [
+        Build::service::<|core_wait|::WaitWake>(plan),
+        Build::service::<|filesystem|::FilesystemContentRead>(plan),
+        Build::service::<|process|::StandardOutput>(plan)
+    ];
+    _ = |dependency|::add(plan, system, @system_reach[..]);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn cpu_topology_pe_cores_and_qos_hint_build_across_hosted_targets_and_run_on_host() {
+    let scratch = TempDir::new("omega_pe_topology_qos_test");
+    let app_dir = scratch.path().join("app");
+    fs::create_dir(&app_dir).unwrap();
+    write_pe_topology_qos_project(&app_dir);
+
+    let library_root = workspace_root().join("source").join("library");
+    for target in [
+        "windows_x86_64",
+        "windows_arm64",
+        "linux_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "macos_x86_64",
+    ] {
+        let out_dir = scratch.path().join(format!("out_{target}"));
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(&app_dir)
+            .env("OMEGA_LIBRARY_ROOT", &library_root)
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
+            .stdin(Stdio::null())
+            .args([
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir.to_str().unwrap(),
+                "build.omg",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "native P/E topology + QoS build failed for {target}:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let exe_name = if target.starts_with("windows") {
+            "omega-program.exe"
+        } else {
+            "omega-program"
+        };
+        let exe_path = out_dir.join(exe_name);
+        assert!(
+            exe_path.is_file(),
+            "missing published native executable for {target}: {}",
+            exe_path.display()
+        );
+
+        let is_current_host = (cfg!(all(target_os = "windows", target_arch = "x86_64"))
+            && target == "windows_x86_64")
+            || (cfg!(all(target_os = "windows", target_arch = "aarch64"))
+                && target == "windows_arm64")
+            || (cfg!(all(target_os = "linux", target_arch = "x86_64")) && target == "linux_x86_64")
+            || (cfg!(all(target_os = "linux", target_arch = "aarch64")) && target == "linux_arm64")
+            || (cfg!(all(target_os = "macos", target_arch = "aarch64")) && target == "macos_arm64")
+            || (cfg!(all(target_os = "macos", target_arch = "x86_64")) && target == "macos_x86_64");
+
+        if is_current_host {
+            let run = Command::new(&exe_path)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(
+                run.status.success(),
+                "native P/E topology + QoS execution failed on {target}: {run:?}"
+            );
+            let stdout = String::from_utf8_lossy(&run.stdout);
+            eprintln!("[{target}] native stdout: {}", stdout.trim());
+            assert!(
+                stdout.starts_with("perf="),
+                "unexpected native stdout on {target}: {stdout:?}"
+            );
+
+            // Verify Psi execution agrees with native on the current host.
+            let psi = Command::new(env!("CARGO_BIN_EXE_omega"))
+                .current_dir(&app_dir)
+                .env("OMEGA_LIBRARY_ROOT", &library_root)
+                .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+                .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
+                .stdin(Stdio::null())
+                .args(["run", "--target", target, "build.omg"])
+                .output()
+                .unwrap();
+            assert!(
+                psi.status.success(),
+                "Psi P/E topology + QoS execution failed on {target}:\n{}\n{}",
+                String::from_utf8_lossy(&psi.stdout),
+                String::from_utf8_lossy(&psi.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&psi.stdout),
+                stdout,
+                "native/Psi stdout mismatch on {target}"
+            );
+        }
+    }
+}
