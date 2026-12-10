@@ -93,35 +93,40 @@ pub(crate) fn check(
         // shrink a clamped difference. Strict operand order matters
         // only when the larger difference is above the zero plateau.
         match strict_premises {
-            [] if conclusion == &Proposition::LessOrEqual(smaller.clone(), larger.clone()) => {
+            [] if matches!(conclusion, Proposition::LessOrEqual(a, b) if a == smaller && b == larger) =>
+            {
                 return Ok(());
             }
             [positive]
                 if (minuends || subtrahends)
                     && ordered(positive, larger_subtrahend, larger_minuend) == Some(true)
-                    && conclusion == &Proposition::LessThan(smaller.clone(), larger.clone()) =>
+                    && matches!(conclusion, Proposition::LessThan(a, b) if a == smaller && b == larger) =>
             {
                 return Ok(());
             }
             _ => return Err(invalid),
         }
     }
-    let difference = |proposition: &Proposition| match proposition {
-        Proposition::Equal(
-            result,
-            ScalarTerm::ExactIntegerSubtract {
-                scalar_type,
-                left,
-                right,
-            },
-        ) => Some((
-            result.clone(),
-            *scalar_type,
-            left.as_ref().clone(),
-            right.as_ref().clone(),
-        )),
-        _ => None,
-    };
+    fn difference(
+        proposition: &Proposition,
+    ) -> Option<(
+        &ScalarTerm,
+        semantic_vocabulary::IntegerType,
+        &ScalarTerm,
+        &ScalarTerm,
+    )> {
+        match proposition {
+            Proposition::Equal(
+                result,
+                ScalarTerm::ExactIntegerSubtract {
+                    scalar_type,
+                    left,
+                    right,
+                },
+            ) => Some((result, *scalar_type, left.as_ref(), right.as_ref())),
+            _ => None,
+        }
+    }
     let (
         Some((smaller_result, scalar_type, minuend, large)),
         Some((larger_result, larger_type, larger_minuend, small)),
@@ -136,13 +141,13 @@ pub(crate) fn check(
         || larger_minuend != minuend
         || smaller_result.scalar_type() != ScalarType::Integer(scalar_type)
         || larger_result.scalar_type() != ScalarType::Integer(scalar_type)
-        || order != &Proposition::LessThan(small, large)
+        || !matches!(order, Proposition::LessThan(a, b) if a == small && b == large)
     {
         return Err(ProofError::RulePremiseMismatch(
             "integer subtraction antitonicity",
         ));
     }
-    (conclusion == &Proposition::LessThan(smaller_result, larger_result))
+    matches!(conclusion, Proposition::LessThan(a, b) if a == smaller_result && b == larger_result)
         .then_some(())
         .ok_or(ProofError::IntegerOrderConclusionMismatch)
 }
