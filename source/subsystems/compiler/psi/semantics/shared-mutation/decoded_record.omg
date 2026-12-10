@@ -1,0 +1,294 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/decoded_record.rs`.
+
+public const DECODED_OK: u8 = 0u8;
+public const DECODED_VIOLATED: u8 = 1u8;
+public const DECODED_UNSUPPORTED: u8 = 2u8;
+
+public const OPERAND_LITERAL: u8 = 0u8;
+public const OPERAND_DIRECT_FIELD: u8 = 1u8;
+public const OPERAND_UNSUPPORTED: u8 = 2u8;
+
+public const CMP_EQ: u8 = 0u8;
+public const CMP_NE: u8 = 1u8;
+public const CMP_LT: u8 = 2u8;
+public const CMP_LE: u8 = 3u8;
+public const CMP_GT: u8 = 4u8;
+public const CMP_GE: u8 = 5u8;
+
+public data DecodedFieldRow [copy] {
+    field_id: u32;
+    scalar_type_tag: u16;
+    value: i64;
+}
+
+public data DecodedOperand [copy] {
+    kind: u8;
+    is_current_root_one: bool;
+    field_id: u32;
+    scalar_type_tag: u16;
+    literal_value: i64;
+}
+
+public data DecodedRequirementRow [copy] {
+    cmp_op: u8;
+    lhs: DecodedOperand;
+    rhs: DecodedOperand;
+}
+
+data ResolvedVal [copy] {
+    ok: bool;
+    value: i64;
+}
+
+machine insert_field_sorted_step(
+    rows: @mutable [DecodedFieldRow],
+    pos: u64,
+    key: DecodedFieldRow
+) -> bool
+    requires pos < rows.length
+    terminates?
+{
+    transition pos == 0u64 {
+        true -> {
+            rows[0u64] = key;
+            true
+        },
+        false -> {
+            let prev: DecodedFieldRow = rows[pos - 1u64];
+            transition prev.field_id == key.field_id {
+                true -> false,
+                false -> {
+                    transition prev.field_id < key.field_id {
+                        true -> {
+                            rows[pos] = key;
+                            true
+                        },
+                        false -> {
+                            rows[pos] = prev;
+                            insert_field_sorted_step(rows, pos - 1u64, key)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sort_unique_fields_step(
+    rows: @mutable [DecodedFieldRow],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= rows.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let key: DecodedFieldRow = rows[idx];
+            transition insert_field_sorted_step(rows, idx, key) {
+                false -> false,
+                true -> sort_unique_fields_step(rows, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+machine bsearch_field_step(
+    rows: @[DecodedFieldRow],
+    lo: u64,
+    hi: u64,
+    field_id: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates?
+{
+    transition lo == hi {
+        true -> rows.length,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> rows.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let row: DecodedFieldRow = rows[mid];
+                    transition row.field_id == field_id {
+                        true -> mid,
+                        false -> {
+                            transition row.field_id < field_id {
+                                true -> bsearch_field_step(rows, mid + 1u64, hi, field_id),
+                                false -> bsearch_field_step(rows, lo, mid, field_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_operand(
+    rows: @[DecodedFieldRow],
+    rows_len: u64,
+    op: DecodedOperand
+) -> ResolvedVal
+    requires rows_len <= rows.length
+    terminates?
+{
+    transition op.kind == OPERAND_LITERAL {
+        true -> ResolvedVal { ok: true, value: op.literal_value },
+        false -> {
+            transition op.kind == OPERAND_DIRECT_FIELD && op.is_current_root_one {
+                false -> ResolvedVal { ok: false, value: 0i64 },
+                true -> {
+                    let pos: u64 = bsearch_field_step(rows, 0u64, rows_len, op.field_id);
+                    transition pos < rows.length {
+                        false -> ResolvedVal { ok: false, value: 0i64 },
+                        true -> {
+                            let r: DecodedFieldRow = rows[pos];
+                            transition r.scalar_type_tag == op.scalar_type_tag {
+                                true -> ResolvedVal { ok: true, value: r.value },
+                                false -> ResolvedVal { ok: false, value: 0i64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_cmp(
+    cmp_op: u8,
+    lhs: i64,
+    rhs: i64
+) -> u8
+    terminates?
+{
+    transition cmp_op == CMP_EQ {
+        true -> {
+            match lhs == rhs {
+                true -> DECODED_OK,
+                false -> DECODED_VIOLATED
+            }
+        },
+        false -> {
+            transition cmp_op == CMP_NE {
+                true -> {
+                    match lhs != rhs {
+                        true -> DECODED_OK,
+                        false -> DECODED_VIOLATED
+                    }
+                },
+                false -> {
+                    transition cmp_op == CMP_LT {
+                        true -> {
+                            match lhs < rhs {
+                                true -> DECODED_OK,
+                                false -> DECODED_VIOLATED
+                            }
+                        },
+                        false -> {
+                            transition cmp_op == CMP_LE {
+                                true -> {
+                                    match lhs <= rhs {
+                                        true -> DECODED_OK,
+                                        false -> DECODED_VIOLATED
+                                    }
+                                },
+                                false -> {
+                                    transition cmp_op == CMP_GT {
+                                        true -> {
+                                            match lhs > rhs {
+                                                true -> DECODED_OK,
+                                                false -> DECODED_VIOLATED
+                                            }
+                                        },
+                                        false -> {
+                                            transition cmp_op == CMP_GE {
+                                                true -> {
+                                                    match lhs >= rhs {
+                                                        true -> DECODED_OK,
+                                                        false -> DECODED_VIOLATED
+                                                    }
+                                                },
+                                                false -> DECODED_UNSUPPORTED
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_requirements_step(
+    reqs: @[DecodedRequirementRow],
+    idx: u64,
+    reqs_len: u64,
+    rows: @[DecodedFieldRow],
+    rows_len: u64
+) -> u8
+    requires idx <= reqs_len
+    requires reqs_len <= reqs.length
+    requires rows_len <= rows.length
+    terminates?
+{
+    transition idx == reqs_len {
+        true -> DECODED_OK,
+        false -> {
+            let req: DecodedRequirementRow = reqs[idx];
+            let lv: ResolvedVal = resolve_operand(rows, rows_len, req.lhs);
+            transition !lv.ok {
+                true -> DECODED_UNSUPPORTED,
+                false -> {
+                    let rv: ResolvedVal = resolve_operand(rows, rows_len, req.rhs);
+                    transition !rv.ok {
+                        true -> DECODED_UNSUPPORTED,
+                        false -> {
+                            let status: u8 = eval_cmp(req.cmp_op, lv.value, rv.value);
+                            transition status != DECODED_OK {
+                                true -> status,
+                                false -> eval_requirements_step(reqs, idx + 1u64, reqs_len, rows, rows_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `check_decoded_record_requirements`.
+public machine check_decoded_record_requirements(
+    reqs: @[DecodedRequirementRow],
+    reqs_len: u64,
+    rows: @mutable [DecodedFieldRow],
+    rows_len: u64
+) -> u8
+    requires reqs_len <= reqs.length
+    requires rows_len <= rows.length
+    terminates?
+{
+    transition reqs_len == 0u64 {
+        true -> DECODED_OK,
+        false -> {
+            transition rows_len <= 1u64 {
+                true -> eval_requirements_step(reqs, 0u64, reqs_len, rows, rows_len),
+                false -> {
+                    transition sort_unique_fields_step(rows, 1u64, rows_len) {
+                        false -> DECODED_UNSUPPORTED,
+                        true -> eval_requirements_step(reqs, 0u64, reqs_len, rows, rows_len)
+                    }
+                }
+            }
+        }
+    }
+}

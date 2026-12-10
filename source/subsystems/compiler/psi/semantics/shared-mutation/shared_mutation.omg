@@ -1,0 +1,485 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/shared_mutation.rs`.
+
+public const MUT_NONE: u8 = 0u8;
+public const MUT_INLINE: u8 = 1u8;
+public const MUT_UNBOUNDED: u8 = 2u8;
+
+public const SM_SHAPE_OPAQUE: u8 = 0u8;
+public const SM_SHAPE_PRIMITIVE_SCALAR: u8 = 1u8;
+public const SM_SHAPE_ATOMIC_CELL: u8 = 2u8;
+public const SM_SHAPE_BYTE_SEQ_SHARED: u8 = 3u8;
+public const SM_SHAPE_BYTE_SEQ_MUT_VIEW: u8 = 4u8;
+public const SM_SHAPE_REF_SHARED: u8 = 5u8;
+public const SM_SHAPE_REF_OTHER: u8 = 6u8;
+public const SM_SHAPE_ELEMENT_VIEW: u8 = 7u8;
+public const SM_SHAPE_FIXED_ARRAY: u8 = 8u8;
+public const SM_SHAPE_COMPOSITE: u8 = 9u8;
+
+public const SM_FIELD_SCALAR: u8 = 0u8;
+public const SM_FIELD_ATOMIC: u8 = 1u8;
+public const SM_FIELD_STRUCTURAL: u8 = 2u8;
+public const SM_FIELD_BYTE_SHARED: u8 = 3u8;
+public const SM_FIELD_BYTE_MUT_VIEW: u8 = 4u8;
+
+public data SharedMutTypeRow [copy] {
+    type_id: u32;
+    shape: u8;
+    array_len_zero: bool;
+    child_type_id: u32;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data SharedMutFieldRow [copy] {
+    is_erased: bool;
+    kind: u8;
+    structural_type_id: u32;
+}
+
+data MutFrame [copy] {
+    type_id: u32;
+    promote_nonzero: bool;
+    single_child_pending: bool;
+    single_child_id: u32;
+    next_field: u64;
+    end_field: u64;
+    best: u8;
+}
+
+machine max_mut(
+    a: u8,
+    b: u8
+) -> u8
+    terminates?
+{
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine find_first_type_step(
+    types: @[SharedMutTypeRow],
+    idx: u64,
+    len: u64,
+    target: u32
+) -> u64
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len {
+        true -> types.length,
+        false -> {
+            transition types[idx].type_id == target {
+                true -> idx,
+                false -> find_first_type_step(types, idx + 1u64, len, target)
+            }
+        }
+    }
+}
+
+machine active_contains_step(
+    frames: @[MutFrame],
+    idx: u64,
+    sp: u64,
+    target: u32
+) -> bool
+    requires idx <= sp
+    requires sp <= frames.length
+    terminates?
+{
+    transition idx == sp {
+        true -> false,
+        false -> {
+            transition frames[idx].type_id == target {
+                true -> true,
+                false -> active_contains_step(frames, idx + 1u64, sp, target)
+            }
+        }
+    }
+}
+
+// Returns 0/1/2 for leaf shapes, or 3 when composite traversal is needed.
+machine leaf_type_mutation(
+    row: SharedMutTypeRow
+) -> u8
+    terminates?
+{
+    transition row.shape == SM_SHAPE_OPAQUE || row.shape == SM_SHAPE_BYTE_SEQ_MUT_VIEW || row.shape == SM_SHAPE_REF_OTHER {
+        true -> MUT_UNBOUNDED,
+        false -> {
+            transition row.shape == SM_SHAPE_PRIMITIVE_SCALAR || row.shape == SM_SHAPE_BYTE_SEQ_SHARED {
+                true -> MUT_NONE,
+                false -> {
+                    transition row.shape == SM_SHAPE_ATOMIC_CELL {
+                        true -> MUT_INLINE,
+                        false -> {
+                            transition row.shape == SM_SHAPE_FIXED_ARRAY && row.array_len_zero {
+                                true -> MUT_NONE,
+                                false -> 3u8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_composite_frame(
+    row: SharedMutTypeRow,
+    fields_len_cap: u64,
+    frames: @mutable [MutFrame],
+    sp: u64
+) -> bool
+    requires sp < frames.length
+    terminates?
+{
+    transition row.shape == SM_SHAPE_REF_SHARED || row.shape == SM_SHAPE_ELEMENT_VIEW {
+        true -> {
+            frames[sp] = MutFrame {
+                type_id: row.type_id,
+                promote_nonzero: true,
+                single_child_pending: true,
+                single_child_id: row.child_type_id,
+                next_field: 0u64,
+                end_field: 0u64,
+                best: MUT_NONE
+            };
+            true
+        },
+        false -> {
+            transition row.shape == SM_SHAPE_FIXED_ARRAY {
+                true -> {
+                    frames[sp] = MutFrame {
+                        type_id: row.type_id,
+                        promote_nonzero: false,
+                        single_child_pending: true,
+                        single_child_id: row.child_type_id,
+                        next_field: 0u64,
+                        end_field: 0u64,
+                        best: MUT_NONE
+                    };
+                    true
+                },
+                false -> {
+                    transition row.fields_start <= fields_len_cap {
+                        false -> false,
+                        true -> {
+                            transition row.fields_len <= fields_len_cap - row.fields_start {
+                                false -> false,
+                                true -> {
+                                    frames[sp] = MutFrame {
+                                        type_id: row.type_id,
+                                        promote_nonzero: false,
+                                        single_child_pending: false,
+                                        single_child_id: 0u32,
+                                        next_field: row.fields_start,
+                                        end_field: row.fields_start + row.fields_len,
+                                        best: MUT_NONE
+                                    };
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finalize_frame_result(
+    frame: MutFrame
+) -> u8
+    terminates?
+{
+    transition frame.promote_nonzero && frame.best != MUT_NONE {
+        true -> MUT_UNBOUNDED,
+        false -> frame.best
+    }
+}
+
+machine mut_dfs_step(
+    types: @[SharedMutTypeRow],
+    types_len: u64,
+    fields: @[SharedMutFieldRow],
+    frames: @mutable [MutFrame],
+    sp: u64,
+    has_child_res: bool,
+    child_res: u8,
+    fuel: u64
+) -> u8
+    requires types_len <= types.length
+    requires sp <= frames.length
+    terminates?
+{
+    transition fuel == 0u64 {
+        true -> MUT_UNBOUNDED,
+        false -> {
+            transition sp == 0u64 {
+                true -> child_res,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let top: MutFrame = frames[top_idx];
+                    transition has_child_res {
+                        true -> {
+                            let merged: u8 = max_mut(top.best, child_res);
+                            let done_early: bool = merged == MUT_UNBOUNDED || (top.promote_nonzero && merged != MUT_NONE);
+                            transition done_early {
+                                true -> mut_dfs_step(types, types_len, fields, frames, top_idx, true, MUT_UNBOUNDED, fuel - 1u64),
+                                false -> {
+                                    frames[top_idx] = MutFrame {
+                                        type_id: top.type_id,
+                                        promote_nonzero: top.promote_nonzero,
+                                        single_child_pending: top.single_child_pending,
+                                        single_child_id: top.single_child_id,
+                                        next_field: top.next_field,
+                                        end_field: top.end_field,
+                                        best: merged
+                                    };
+                                    mut_dfs_step(types, types_len, fields, frames, sp, false, MUT_NONE, fuel - 1u64)
+                                }
+                            }
+                        },
+                        false -> {
+                            transition top.single_child_pending {
+                                true -> {
+                                    let cid: u32 = top.single_child_id;
+                                    frames[top_idx] = MutFrame {
+                                        type_id: top.type_id,
+                                        promote_nonzero: top.promote_nonzero,
+                                        single_child_pending: false,
+                                        single_child_id: 0u32,
+                                        next_field: top.next_field,
+                                        end_field: top.end_field,
+                                        best: top.best
+                                    };
+                                    transition active_contains_step(frames, 0u64, sp, cid) {
+                                        true -> mut_dfs_step(types, types_len, fields, frames, sp, true, MUT_NONE, fuel - 1u64),
+                                        false -> {
+                                            let pos: u64 = find_first_type_step(types, 0u64, types_len, cid);
+                                            transition pos < types.length {
+                                                false -> mut_dfs_step(types, types_len, fields, frames, sp, true, MUT_UNBOUNDED, fuel - 1u64),
+                                                true -> {
+                                                    let child: SharedMutTypeRow = types[pos];
+                                                    let leaf: u8 = leaf_type_mutation(child);
+                                                    transition leaf < 3u8 {
+                                                        true -> mut_dfs_step(types, types_len, fields, frames, sp, true, leaf, fuel - 1u64),
+                                                        false -> {
+                                                            transition sp < frames.length {
+                                                                false -> MUT_UNBOUNDED,
+                                                                true -> {
+                                                                    transition push_composite_frame(child, fields.length, frames, sp) {
+                                                                        false ->
+                                                                            mut_dfs_step(types, types_len, fields, frames, sp, true, MUT_UNBOUNDED, fuel - 1u64),
+                                                                        true ->
+                                                                            mut_dfs_step(
+                                                                                types,
+                                                                                types_len,
+                                                                                fields,
+                                                                                frames,
+                                                                                sp + 1u64,
+                                                                                false,
+                                                                                MUT_NONE,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition top.next_field >= top.end_field {
+                                        true -> {
+                                            let res: u8 = finalize_frame_result(top);
+                                            mut_dfs_step(types, types_len, fields, frames, top_idx, true, res, fuel - 1u64)
+                                        },
+                                        false -> {
+                                            transition top.next_field < fields.length {
+                                                false -> mut_dfs_step(types, types_len, fields, frames, top_idx, true, MUT_UNBOUNDED, fuel - 1u64),
+                                                true -> {
+                                                    let f: SharedMutFieldRow = fields[top.next_field];
+                                                    frames[top_idx] = MutFrame {
+                                                        type_id: top.type_id,
+                                                        promote_nonzero: top.promote_nonzero,
+                                                        single_child_pending: false,
+                                                        single_child_id: 0u32,
+                                                        next_field: top.next_field + 1u64,
+                                                        end_field: top.end_field,
+                                                        best: top.best
+                                                    };
+                                                    transition f.is_erased || f.kind == SM_FIELD_SCALAR || f.kind == SM_FIELD_BYTE_SHARED {
+                                                        true -> mut_dfs_step(types, types_len, fields, frames, sp, false, MUT_NONE, fuel - 1u64),
+                                                        false -> {
+                                                            transition f.kind == SM_FIELD_ATOMIC {
+                                                                true -> mut_dfs_step(types, types_len, fields, frames, sp, true, MUT_INLINE, fuel - 1u64),
+                                                                false -> {
+                                                                    transition f.kind == SM_FIELD_BYTE_MUT_VIEW {
+                                                                        true ->
+                                                                            mut_dfs_step(types, types_len, fields, frames, sp, true, MUT_UNBOUNDED, fuel - 1u64),
+                                                                        false -> {
+                                                                            let cid: u32 = f.structural_type_id;
+                                                                            transition active_contains_step(frames, 0u64, sp, cid) {
+                                                                                true ->
+                                                                                    mut_dfs_step(
+                                                                                        types,
+                                                                                        types_len,
+                                                                                        fields,
+                                                                                        frames,
+                                                                                        sp,
+                                                                                        true,
+                                                                                        MUT_NONE,
+                                                                                        fuel - 1u64
+                                                                                    ),
+                                                                                false -> {
+                                                                                    let pos: u64 = find_first_type_step(types, 0u64, types_len, cid);
+                                                                                    transition pos < types.length {
+                                                                                        false ->
+                                                                                            mut_dfs_step(
+                                                                                                types,
+                                                                                                types_len,
+                                                                                                fields,
+                                                                                                frames,
+                                                                                                sp,
+                                                                                                true,
+                                                                                                MUT_UNBOUNDED,
+                                                                                                fuel - 1u64
+                                                                                            ),
+                                                                                        true -> {
+                                                                                            let child: SharedMutTypeRow = types[pos];
+                                                                                            let leaf: u8 = leaf_type_mutation(child);
+                                                                                            transition leaf < 3u8 {
+                                                                                                true ->
+                                                                                                    mut_dfs_step(
+                                                                                                        types,
+                                                                                                        types_len,
+                                                                                                        fields,
+                                                                                                        frames,
+                                                                                                        sp,
+                                                                                                        true,
+                                                                                                        leaf,
+                                                                                                        fuel - 1u64
+                                                                                                    ),
+                                                                                                false -> {
+                                                                                                    transition sp < frames.length {
+                                                                                                        false -> MUT_UNBOUNDED,
+                                                                                                        true -> {
+                                                                                                            transition push_composite_frame(
+                                                                                                                    child,
+                                                                                                                    fields.length,
+                                                                                                                    frames,
+                                                                                                                    sp
+                                                                                                                ) {
+                                                                                                                false ->
+                                                                                                                    mut_dfs_step(
+                                                                                                                        types,
+                                                                                                                        types_len,
+                                                                                                                        fields,
+                                                                                                                        frames,
+                                                                                                                        sp,
+                                                                                                                        true,
+                                                                                                                        MUT_UNBOUNDED,
+                                                                                                                        fuel - 1u64
+                                                                                                                    ),
+                                                                                                                true ->
+                                                                                                                    mut_dfs_step(
+                                                                                                                        types,
+                                                                                                                        types_len,
+                                                                                                                        fields,
+                                                                                                                        frames,
+                                                                                                                        sp + 1u64,
+                                                                                                                        false,
+                                                                                                                        MUT_NONE,
+                                                                                                                        fuel - 1u64
+                                                                                                                    )
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `shared_mutation` for a structural type ID (with zero-stack leaf fast-path).
+public machine shared_mutation_for_type(
+    types: @[SharedMutTypeRow],
+    types_len: u64,
+    fields: @[SharedMutFieldRow],
+    root_type_id: u32
+) -> u8
+    requires types_len <= types.length
+    terminates?
+{
+    let pos: u64 = find_first_type_step(types, 0u64, types_len, root_type_id);
+    transition pos < types.length {
+        false -> MUT_UNBOUNDED,
+        true -> {
+            let root: SharedMutTypeRow = types[pos];
+            let leaf: u8 = leaf_type_mutation(root);
+            transition leaf < 3u8 {
+                true -> leaf,
+                false -> {
+                    mutable frames: [MutFrame; 32];
+                    transition push_composite_frame(root, fields.length, @mutable frames[..], 0u64) {
+                        false -> MUT_UNBOUNDED,
+                        true -> mut_dfs_step(types, types_len, fields, @mutable frames[..], 1u64, false, MUT_NONE, 1024u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `field_mutation` for a direct field row.
+public machine shared_mutation_for_field(
+    types: @[SharedMutTypeRow],
+    types_len: u64,
+    fields: @[SharedMutFieldRow],
+    field: SharedMutFieldRow
+) -> u8
+    requires types_len <= types.length
+    terminates?
+{
+    transition field.is_erased || field.kind == SM_FIELD_SCALAR || field.kind == SM_FIELD_BYTE_SHARED {
+        true -> MUT_NONE,
+        false -> {
+            transition field.kind == SM_FIELD_ATOMIC {
+                true -> MUT_INLINE,
+                false -> {
+                    transition field.kind == SM_FIELD_BYTE_MUT_VIEW {
+                        true -> MUT_UNBOUNDED,
+                        false -> shared_mutation_for_type(types, types_len, fields, field.structural_type_id)
+                    }
+                }
+            }
+        }
+    }
+}

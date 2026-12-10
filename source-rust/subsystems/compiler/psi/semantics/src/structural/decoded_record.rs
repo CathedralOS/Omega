@@ -37,14 +37,16 @@ pub fn check_decoded_record_requirements<Row, Literal: FnMut(&Row) -> Option<Sca
         return Ok(());
     }
     closed_predicates::check_predicate_evaluation_size(requirements).map_err(|_| LIMIT)?;
-    rows.sort_unstable_by_key(field_id);
-    if rows
-        .windows(2)
-        .any(|pair| field_id(&pair[0]) == field_id(&pair[1]))
-    {
-        return Err(DecodedRecordError::Unsupported(
-            "decoded record repeats a field",
-        ));
+    if rows.len() > 1 {
+        rows.sort_unstable_by_key(field_id);
+        if rows
+            .windows(2)
+            .any(|pair| field_id(&pair[0]) == field_id(&pair[1]))
+        {
+            return Err(DecodedRecordError::Unsupported(
+                "decoded record repeats a field",
+            ));
+        }
     }
     let mut fields = DecodedFields {
         rows,

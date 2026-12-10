@@ -1,0 +1,8 @@
+use shared_mutation_test.omg as smtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_shared_mutation" };
+    _ = builder.tests.group::<|smtest|::PsiSemanticsSharedMutationTests::run>();
+}
